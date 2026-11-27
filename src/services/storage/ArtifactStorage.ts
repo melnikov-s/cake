@@ -3,10 +3,12 @@ import type { CakeArtifactV1 } from "../../contracts/artifacts/artifact-contract
 import type {
   ArtifactCatalog,
   ArtifactDigest,
+  ArtifactLineage,
   ArtifactLineageId,
   ArtifactLink,
   ArtifactLinkTarget,
   ArtifactRevision,
+  ArtifactRevisionMetadata,
   ArtifactRevisionNumber,
 } from "../../contracts/artifacts/artifact-lineage";
 import type {
@@ -58,6 +60,13 @@ interface ResolvedArtifactLink {
   readonly latestRevision: ArtifactRevisionNumber;
 }
 
+type ArtifactLineageHead = Pick<
+  ArtifactLineage,
+  "id" | "global" | "createdAt" | "latestRevision"
+> & {
+  readonly latest: ArtifactRevisionMetadata;
+};
+
 export interface ArtifactStorageService {
   readonly readState: (
     lineageId: ArtifactLineageId,
@@ -99,6 +108,11 @@ export interface ArtifactStorageService {
     target: ArtifactLinkTarget,
   ) => Effect.Effect<void, ArtifactStorageError>;
   readonly catalog: () => Effect.Effect<ArtifactCatalog, ArtifactStorageError>;
+  /** Read-only list projection; not an authority for mutations or reachability. */
+  readonly listLineageHeads: () => Effect.Effect<
+    ReadonlyArray<ArtifactLineageHead>,
+    ArtifactStorageError
+  >;
   readonly setArtifactGlobal: (
     lineageId: ArtifactLineageId,
     global: boolean,

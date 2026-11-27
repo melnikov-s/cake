@@ -59,13 +59,13 @@ import {
   runtimeOperation,
 } from "./session-runtime-operations";
 import {
-  loadDurableArtifactReferences,
   loadPiChangelog,
   loadWorkspacePiSessionSummary,
   loadWorkspacePiSessionPreview,
   streamWorkspaceSessionIds,
   streamWorkspaceSessions,
 } from "./runtime/session-discovery";
+import { makeDurableArtifactReferenceReader } from "./runtime/durable-artifact-references";
 import { firstTurnEvidence, type FirstTurnEvidence } from "./runtime/first-turn-evidence";
 import type { ReviewParentContext } from "./runtime/sidecar-runtime";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
@@ -954,6 +954,7 @@ export const makeCakeSessionRuntimesLive = (
     Effect.gen(function* () {
       const durable = yield* CakeChatDurable;
       const coordinatorCatalog = durable.catalogEntry;
+      const loadDurableArtifactReferences = yield* makeDurableArtifactReferenceReader();
       return makeCakeSessionRuntimesLayer({
         sessionIds: (query) =>
           query.cakeChatSessionId
@@ -1022,11 +1023,7 @@ export const makeCakeSessionRuntimesLive = (
                   catch: (cause) => cause,
                 }),
         changelog: () => Effect.sync(loadPiChangelog),
-        durableArtifactReferences: (sessionRoots) =>
-          Effect.tryPromise({
-            try: () => loadDurableArtifactReferences(sessionRoots),
-            catch: (cause) => cause,
-          }),
+        durableArtifactReferences: loadDurableArtifactReferences,
       });
     }),
   );

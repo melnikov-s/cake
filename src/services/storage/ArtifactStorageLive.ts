@@ -1,5 +1,6 @@
 import { WidgetBrowserOutput } from "../../contracts/widgets/widget-browser-output";
-import { DateTime, Effect, FileSystem, Layer, Path, Schema, Semaphore } from "effect";
+import { Cache, DateTime, Effect, Exit, FileSystem, Layer, Path, Schema, Semaphore } from "effect";
+import { stat } from "node:fs/promises";
 import {
   ArtifactCatalog,
   ArtifactDigest,
@@ -428,6 +429,63 @@ export const makeArtifactStorageLive = (root: string) =>
       const catalog = Effect.fn("ArtifactStorage.catalog")(() =>
         lock.withPermits(1)(loadUnlocked()),
       );
+      const catalogVersion = Effect.fn("ArtifactStorage.catalogVersion")(() =>
+        Effect.tryPromise({
+          try: async () => {
+            try {
+              const info = await stat(catalogPath, { bigint: true });
+              if (!info.isFile()) throw new Error("Expected a regular artifact catalog file");
+              return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+            } catch (cause) {
+              if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+                return undefined;
+              throw cause;
+            }
+          },
+          catch: (cause) => storageError("listLineageHeads", cause),
+        }),
+      );
+      // The single persisted catalog remains authoritative. Keep only one
+      // generation of latest metadata, never history, links, or mutable state
+      // in the list cache. Writes and GC still load/validate the whole catalog.
+      const lineageHeads = yield* Cache.makeWith(
+        (_version: string | undefined) =>
+          loadUnlocked().pipe(
+            Effect.map((catalog) =>
+              Object.freeze(
+                catalog.lineages.map(({ id, global, createdAt, latestRevision, revisions }) =>
+                  Object.freeze({
+                    id,
+                    global,
+                    createdAt,
+                    latestRevision,
+                    // loadUnlocked validated that revisions are contiguous and nonempty.
+                    latest: Object.freeze({ ...revisions[latestRevision - 1]! }),
+                  }),
+                ),
+              ),
+            ),
+          ),
+        { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? Infinity : 0) },
+      );
+      const listLineageHeads = Effect.fn("ArtifactStorage.listLineageHeads")(() =>
+        lock.withPermits(1)(
+          Effect.gen(function* () {
+            // Migration/initialization can replace the catalog as part of the
+            // first load. Retry that replacement like any other change.
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const before = yield* catalogVersion();
+              const heads = yield* Cache.get(lineageHeads, before);
+              const after = yield* catalogVersion();
+              if (before !== undefined && before === after) return heads;
+            }
+            return yield* storageError(
+              "listLineageHeads",
+              "Artifact catalog changed during listing",
+            );
+          }),
+        ),
+      );
       const collectionSnapshot = Effect.fn("ArtifactStorage.collectionSnapshot")(() =>
         lock.withPermits(1)(
           loadUnlocked().pipe(Effect.map((catalog) => ({ catalog, token: catalogToken(catalog) }))),
@@ -707,6 +765,7 @@ export const makeArtifactStorageLive = (root: string) =>
         resolveLinks,
         removeTargetLinks,
         catalog,
+        listLineageHeads,
         setArtifactGlobal,
         deleteArtifact,
         collectionSnapshot,

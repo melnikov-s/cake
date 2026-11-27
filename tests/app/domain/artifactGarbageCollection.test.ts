@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
@@ -11,6 +11,7 @@ import { ArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lin
 import type { CakeArtifactV1 } from "../../../src/contracts/artifacts/artifact-contract";
 import { makeArtifactProjectionLive } from "../../../src/services/artifacts/ArtifactProjectionLive";
 import { PiSessionError } from "../../../src/services/pi/CakeSessionRuntimes";
+import { makeDurableArtifactReferenceReader } from "../../../src/services/pi/runtime/durable-artifact-references";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -41,10 +42,17 @@ const testLayer = async (options: {
   readonly pointerIds?: ReadonlyArray<string>;
   readonly familyIds?: ReadonlyArray<string>;
   readonly pointerFailure?: boolean;
+  readonly scanFilesystem?: boolean;
 }) => {
   const root = await mkdtemp(join(tmpdir(), "cake-artifact-gc-"));
   roots.push(root);
   const platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
+  const sessionDirectory = join(root, "sessions");
+  const resolvedSessionDirectory = join(root, "resolved");
+  const load = options.scanFilesystem
+    ? await Effect.runPromise(makeDurableArtifactReferenceReader())
+    : undefined;
+  if (load) await Promise.all([mkdir(sessionDirectory), mkdir(resolvedSessionDirectory)]);
   return {
     root,
     layer: Layer.mergeAll(
@@ -52,13 +60,19 @@ const testLayer = async (options: {
       makeArtifactStorageLive(join(root, "artifacts")).pipe(Layer.provide(platform)),
       makeArtifactProjectionLive(join(root, "cache")).pipe(Layer.provide(platform)),
       fakeCakeSessionRuntimes({
-        durableArtifactReferences: () =>
-          options.pointerFailure
-            ? Effect.fail(new PiSessionError({ operation: "scan", message: "uncertain" }))
-            : Effect.succeed({
-                sessionIds: options.sessionIds ?? [],
-                lineageIds: options.pointerIds ?? [],
-              }),
+        durableArtifactReferences: (roots) =>
+          load
+            ? load(roots).pipe(
+                Effect.mapError(
+                  (cause) => new PiSessionError({ operation: "scan", message: String(cause) }),
+                ),
+              )
+            : options.pointerFailure
+              ? Effect.fail(new PiSessionError({ operation: "scan", message: "uncertain" }))
+              : Effect.succeed({
+                  sessionIds: options.sessionIds ?? [],
+                  lineageIds: options.pointerIds ?? [],
+                }),
       }),
       fakeSessionFamilyStorage({
         list: () =>
@@ -75,8 +89,8 @@ const testLayer = async (options: {
       }),
       Layer.succeed(ProjectSessionConfiguration, {
         agentDirectory: "/agent",
-        sessionDirectory: "/sessions",
-        resolvedSessionDirectory: "/resolved",
+        sessionDirectory,
+        resolvedSessionDirectory,
       }),
     ),
   };
@@ -290,6 +304,22 @@ describe("artifact reachability garbage collection", () => {
         const result = yield* collectGarbage().pipe(Effect.result);
         expect(result._tag).toBe("Failure");
         expect((yield* (yield* ArtifactStorage).catalog()).lineages).toHaveLength(1);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("does not collect an orphan after a previously verified root goes missing", () =>
+    Effect.gen(function* () {
+      const { root, layer } = yield* Effect.promise(() => testLayer({ scanFilesystem: true }));
+      yield* Effect.gen(function* () {
+        expect((yield* collectGarbage()).lineagesRemoved).toBe(0);
+        const orphan = yield* publish("uncertain-orphan", "deleted-session");
+        const storage = yield* ArtifactStorage;
+        const before = yield* storage.collectionSnapshot();
+        yield* Effect.promise(() => rename(join(root, "resolved"), join(root, "moved")));
+        expect((yield* collectGarbage().pipe(Effect.result))._tag).toBe("Failure");
+        expect(yield* storage.collectionSnapshot()).toEqual(before);
+        expect(yield* storage.read(orphan.lineageId)).toEqual(orphan);
       }).pipe(Effect.provide(layer));
     }),
   );

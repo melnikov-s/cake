@@ -8,6 +8,7 @@ import { fakeClientEvents } from "../../helpers/fakes/clientEvents";
 export const globalArtifactTestLayer = Layer.mergeAll(
   Layer.mock(ArtifactStorage, {
     catalog: () => Effect.succeed({ lineages: [], links: [] }),
+    listLineageHeads: () => Effect.succeed([]),
     resolveLinks: () => Effect.succeed([]),
     read: () => Effect.succeed(undefined),
   }),

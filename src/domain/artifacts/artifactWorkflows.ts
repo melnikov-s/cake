@@ -394,43 +394,35 @@ export const searchGlobalLineages = Effect.fn("Artifacts.searchGlobalLineages")(
   readonly offset?: number;
   readonly limit?: number;
 }) {
-  const catalog = yield* (yield* ArtifactStorage).catalog();
+  const heads = yield* (yield* ArtifactStorage).listLineageHeads();
   const search = input?.search?.trim().toLocaleLowerCase();
   const offset = Math.max(0, input?.offset ?? 0);
   const limit = Math.min(100, Math.max(1, input?.limit ?? 50));
-  const summaries = catalog.lineages
-    .filter((lineage) => input?.global === undefined || lineage.global === input.global)
-    .map((lineage) => {
-      const latest = lineage.revisions.find(
-        (revision) => revision.revision === lineage.latestRevision,
-      )!;
-      return {
-        id: lineage.id,
-        global: lineage.global,
-        createdAt: lineage.createdAt,
-        latestRevision: lineage.latestRevision,
-        latest,
-        ...(latest.title === undefined ? null : { title: latest.title }),
-        ...(latest.description === undefined ? null : { description: latest.description }),
-        stableRef: formatArtifactRef({ lineageId: lineage.id }),
-      };
-    })
-    .filter((summary) => {
+  const matches = heads
+    .filter(({ id, global, latest }) => {
+      if (input?.global !== undefined && global !== input.global) return false;
       if (!search) return true;
       return (
-        summary.id.toLocaleLowerCase().includes(search) ||
-        summary.title?.toLocaleLowerCase().includes(search) ||
-        summary.description?.toLocaleLowerCase().includes(search) ||
-        summary.latest.kind.toLocaleLowerCase().includes(search)
+        id.toLocaleLowerCase().includes(search) ||
+        latest.title?.toLocaleLowerCase().includes(search) ||
+        latest.description?.toLocaleLowerCase().includes(search) ||
+        latest.kind.toLocaleLowerCase().includes(search)
       );
     })
-    .toSorted((left, right) => right.latest.publishedAt.localeCompare(left.latest.publishedAt));
+    .sort((left, right) => right.latest.publishedAt.localeCompare(left.latest.publishedAt));
   return {
-    items: summaries.slice(offset, offset + limit),
+    items: matches.slice(offset, offset + limit).map((lineage) => ({
+      ...lineage,
+      ...(lineage.latest.title === undefined ? null : { title: lineage.latest.title }),
+      ...(lineage.latest.description === undefined
+        ? null
+        : { description: lineage.latest.description }),
+      stableRef: formatArtifactRef({ lineageId: lineage.id }),
+    })),
     offset,
     limit,
-    total: summaries.length,
-    hasMore: offset + limit < summaries.length,
+    total: matches.length,
+    hasMore: offset + limit < matches.length,
   };
 });
 
