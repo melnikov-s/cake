@@ -123,7 +123,9 @@ test("Tutor answers from displayed PDF pages, grades another chapter, and restor
   const view = () => workspace().getByRole("region", { name: `PDF: ${bookTitle}` });
   const viewedPageBadge = () => page.locator('[data-slot="tutor-viewed-page"]');
   const assertViewedPage = (physicalPage: number) =>
-    expect(viewedPageBadge()).toHaveText(`Viewing PDF ${physicalPage}`);
+    expect(viewedPageBadge()).toHaveText(
+      `Viewing PDF ${physicalPage} · printed ${physicalPage - 1}`,
+    );
   const map = () => workspace().getByRole("region", { name: "Mind Map", exact: true });
   let originalHintPhysicalPage = 0;
   const assertFocus = async () => {

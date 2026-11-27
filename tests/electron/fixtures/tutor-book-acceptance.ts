@@ -227,6 +227,10 @@ function assertPdfTools(tools: Request["tools"], system: string) {
     assert(system.includes(name), `${name} is advertised without prompt instructions`);
   }
   assert.match(system, /this page.{0,50}PDF viewer at submit, not the active lesson/i);
+  assert.match(
+    system,
+    /no page of the active book was visible.{0,100}ask which page; do not guess/i,
+  );
   assert.match(system, /bare numbered page means printed numbering/i);
 }
 const text = (message: Message | undefined): string => {
@@ -256,6 +260,7 @@ async function assertDiagramResult(reply: Message | undefined, images: string[])
   assert(data, "diagram tool did not send a PNG to the model");
   const png = Buffer.from(data, "base64");
   assert(png.length > 1_000 && png.length <= 512 * 1024);
+  assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
   const bitmap = await loadImage(png);
   assert.equal(bitmap.width, result.width);
   assert.equal(bitmap.height, result.height);
@@ -606,6 +611,7 @@ async function script({ messages, tools }: Request, onMemoryRequest: () => void)
   // SAFETY: this is app-owned fixture context; malformed tool shapes fail the test.
   const active = JSON.parse(context) as {
     id: string;
+    pageOneOffset: number;
     chapter: { id: string; title: string };
     section: { title: string };
     recentCheckpointResults: { title: string; scorePct: number; weakAreas: unknown }[];
@@ -639,6 +645,8 @@ async function script({ messages, tools }: Request, onMemoryRequest: () => void)
     "another chapter's results leaked into teaching context",
   );
   if (!replies.length) assertPdfTools(tools, system);
+  if (userText === diagramPrompt)
+    assert.equal(active.pageOneOffset, 2, "named printed page needs the book's numbering offset");
   if (userText !== observedPagePrompt || replies.length < 2)
     assert(
       !requestText.includes(observedPageSource),
