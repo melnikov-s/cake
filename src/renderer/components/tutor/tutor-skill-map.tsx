@@ -2,18 +2,23 @@ import { tutorLevelLabels, type TutorTopic } from "../../../contracts/tutor/tuto
 import { Badge } from "../ui/badge";
 import { cn } from "../../lib/utils";
 
-export function TutorSkillMap({ topic, inline = false }: { topic: TutorTopic; inline?: boolean }) {
+export function TutorSkillMap({
+  learning,
+  inline = false,
+}: {
+  learning: Pick<TutorTopic, "title" | "skills" | "focusSkillId">;
+  inline?: boolean;
+}) {
+  const { title, skills, focusSkillId } = learning;
   const now = Date.now();
-  const overall = topic.skills.length
+  const overall = skills.length
     ? Math.round(
-        (topic.skills.reduce((total, skill) => total + skill.level, 0) /
-          (5 * topic.skills.length)) *
-          100,
+        (skills.reduce((total, skill) => total + skill.level, 0) / (5 * skills.length)) * 100,
       )
     : 0;
   return (
     <section
-      aria-label={`${topic.title} skill map`}
+      aria-label={`${title} skill map`}
       data-slot={inline ? "tutor-inline-skill-map" : "tutor-accessory-skill-map"}
       className={cn(
         "min-w-0 w-full",
@@ -22,13 +27,13 @@ export function TutorSkillMap({ topic, inline = false }: { topic: TutorTopic; in
     >
       <header className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
         <h2 className="break-words text-sm font-semibold">
-          {inline ? `${topic.title} · Skill map` : topic.title}
+          {inline ? `${title} · Skill map` : title}
         </h2>
-        {topic.skills.length > 0 && <Badge size="sm">{overall}% mastery</Badge>}
+        {skills.length > 0 && <Badge size="sm">{overall}% mastery</Badge>}
       </header>
-      {topic.skills.length ? (
+      {skills.length ? (
         <ul className="mt-2 divide-y divide-hairline-subtle">
-          {topic.skills.map((skill) => (
+          {skills.map((skill) => (
             <li key={skill.id} className="space-y-1.5 py-2">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 break-words text-xs font-medium">{skill.title}</div>
@@ -60,7 +65,7 @@ export function TutorSkillMap({ topic, inline = false }: { topic: TutorTopic; in
                 <span className="text-xs text-muted-foreground">
                   {tutorLevelLabels[skill.level]}
                 </span>
-                {topic.focusSkillId === skill.id && (
+                {focusSkillId === skill.id && (
                   <Badge size="xs" variant="accent">
                     Focus
                   </Badge>

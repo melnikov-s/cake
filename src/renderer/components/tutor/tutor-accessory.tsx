@@ -7,9 +7,11 @@ import { WorkspaceTabStrip } from "../workspace-tab-strip";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { NavItem } from "../ui/nav-item";
-import { FileIcon, GraduationCapIcon, PlusIcon, SkillIcon } from "../ui/icons";
+import { IconButton } from "../ui/icon-button";
+import { BranchIcon, FileIcon, GraduationCapIcon, LogIcon, PlusIcon, SkillIcon } from "../ui/icons";
 import { LoadingState } from "../ui/loading-state";
 import { TutorSkillMap } from "./tutor-skill-map";
+import { TutorMindMapView } from "./tutor-mind-map-view";
 
 const TutorPdfViewer = lazy(() => import("./tutor-pdf-viewer"));
 
@@ -19,7 +21,8 @@ export const TutorAccessory = observer(function TutorAccessory() {
   const hasScopedTab =
     state?.active?.kind === "book" ? tutor.tab === "chapters" : tutor.tab === "skills";
   const showPdf = tutor.tab === "pdf" && tutor.pdfBook;
-  const library = !showPdf && !hasScopedTab;
+  const showMindMap = Boolean(state?.active && tutor.tab === "mind-map");
+  const library = !showPdf && !hasScopedTab && !showMindMap;
   const scope = state?.active?.kind === "book" ? "chapters" : "skills";
   return (
     <>
@@ -42,6 +45,17 @@ export const TutorAccessory = observer(function TutorAccessory() {
               active: hasScopedTab,
               onSelect: () => tutor.show(scope),
             },
+            ...(state?.active
+              ? [
+                  {
+                    id: "mind-map",
+                    label: "Mind Map",
+                    icon: <BranchIcon />,
+                    active: showMindMap,
+                    onSelect: () => tutor.show("mind-map"),
+                  },
+                ]
+              : []),
             ...(tutor.pdfBook
               ? [
                   {
@@ -69,8 +83,14 @@ export const TutorAccessory = observer(function TutorAccessory() {
         <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
           {library ? (
             <TutorLibrary tutor={tutor} />
+          ) : showMindMap ? (
+            tutor.center?.kind === "mind-map" ? (
+              <p className="text-xs text-muted-foreground">Mind Map is open in the center.</p>
+            ) : (
+              <TutorMindMapView tutor={tutor} />
+            )
           ) : state?.active?.kind === "topic" ? (
-            <TutorSkillMap topic={state.active} />
+            <TutorSkillMap learning={state.active} />
           ) : tutor.book ? (
             <TutorChapters tutor={tutor} />
           ) : (
@@ -219,7 +239,22 @@ const TutorChapters = observer(function TutorChapters({ tutor }: { tutor: TutorS
             <li key={chapter.id}>
               <NavItem
                 label={chapter.title}
-                description={range(chapter.startPage, chapter.endPage)}
+                description={
+                  `${range(chapter.startPage, chapter.endPage)}` +
+                  (selected
+                    ? ` · Diagnostic ${book.diagnosticComplete ? "complete" : "pending"}`
+                    : "")
+                }
+                trailing={
+                  <IconButton
+                    tooltip={`Chapter checkpoint: ${chapter.title}`}
+                    onClick={() =>
+                      tutor.openCheckpoint({ itemId: book.id, chapterId: chapter.id }, "quiz")
+                    }
+                  >
+                    <LogIcon />
+                  </IconButton>
+                }
                 active={selected}
                 disabled={tutor.busy}
                 wholeRowAction
@@ -235,28 +270,39 @@ const TutorChapters = observer(function TutorChapters({ tutor }: { tutor: TutorS
                 }}
               />
               {selected && (
-                <ol className="ml-2.5 mt-1 space-y-0.5 border-l border-hairline-subtle pl-2">
-                  {chapter.sections.map((section) => (
-                    <li key={section.id}>
-                      <NavItem
-                        label={section.title}
-                        description={`${range(section.startPage, section.endPage)} · ${section.tokenEstimate.toLocaleString()} est. tokens`}
-                        active={section.id === book.activeSectionId}
-                        disabled={tutor.busy}
-                        wholeRowAction
-                        onClick={() => {
-                          if (section.id !== book.activeSectionId)
-                            void tutor.select({
-                              _tag: "SelectBookSection",
-                              bookId: book.id,
-                              chapterId: chapter.id,
-                              sectionId: section.id,
-                            });
-                        }}
-                      />
-                    </li>
-                  ))}
-                </ol>
+                <div className="ml-2.5 mt-1 border-l border-hairline-subtle pl-2">
+                  <ol className="space-y-0.5">
+                    {chapter.sections.map((section) => (
+                      <li key={section.id}>
+                        <NavItem
+                          label={section.title}
+                          description={`${range(section.startPage, section.endPage)} · ${section.tokenEstimate.toLocaleString()} est. tokens`}
+                          active={section.id === book.activeSectionId}
+                          disabled={tutor.busy}
+                          wholeRowAction
+                          onClick={() => {
+                            if (section.id !== book.activeSectionId)
+                              void tutor.select({
+                                _tag: "SelectBookSection",
+                                bookId: book.id,
+                                chapterId: chapter.id,
+                                sectionId: section.id,
+                              });
+                          }}
+                        />
+                      </li>
+                    ))}
+                  </ol>
+                  <div className="border-t border-hairline-subtle px-1.5 py-2">
+                    <TutorSkillMap
+                      learning={{
+                        title: "Chapter mastery",
+                        skills: book.skills,
+                        focusSkillId: book.focusSkillId,
+                      }}
+                    />
+                  </div>
+                </div>
               )}
             </li>
           );

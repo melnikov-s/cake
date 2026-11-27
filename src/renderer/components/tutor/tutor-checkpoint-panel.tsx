@@ -327,7 +327,7 @@ export function TutorCheckpointPanel({
   return (
     <div data-slot="tutor-checkpoint-panel" className="flex h-full min-h-0 flex-col">
       <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline-subtle px-4 py-1.5">
-        <Button variant="ghost" size="sm" onClick={() => onBack(checkpoint?.id)}>
+        <Button variant="ghost" size="sm" onClick={() => onBack(checkpoint?.id)} autoFocus>
           <ArrowLeftIcon /> Back to Tutor Chat
         </Button>
         <SegmentedControlGroup size="sm" aria-label="Checkpoint type">

@@ -196,7 +196,19 @@ test("Tutor isolates its tools and restores one conversation and two topics afte
     const inline = () => page.locator('[data-slot="tutor-inline-skill-map"]');
     await expect(inline()).toContainText("Span and independence");
     await expect(page.getByRole("separator", { name: "Topic: Linear Algebra" })).toBeAttached();
-    const tools = ["tutor_get_active_context", "tutor_record_diagnostic", "tutor_update_skill_map"];
+    const tools = [
+      "tutor_finalize_oral_exam",
+      "tutor_get_active_context",
+      "tutor_get_checkpoint_source",
+      "tutor_get_checkpoint_turn",
+      "tutor_record_diagnostic",
+      "tutor_record_quiz_result",
+      "tutor_set_mind_map",
+      "tutor_start_oral_exam",
+      "tutor_start_quiz",
+      "tutor_update_oral_rubric",
+      "tutor_update_skill_map",
+    ];
     expect(requests[0]?.tools?.map(({ function: spec }) => spec.name).sort()).toEqual(tools);
     expect(JSON.stringify(requests[0]?.messages)).toContain("Current Tutor topic");
     await accessory().getByRole("button", { name: "Skill Map" }).click();

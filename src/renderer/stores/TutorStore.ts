@@ -1,9 +1,24 @@
 import { Store } from "r-state-tree";
-import { tutorPageLabel } from "../../contracts/tutor/tutor-page-display";
+import {
+  encodeTutorCheckpointTurn,
+  sameCheckpointTarget,
+  type TutorCheckpointKind,
+  type TutorCheckpointTarget,
+  type TutorCheckpointTurn,
+} from "../../contracts/tutor/tutor-checkpoint";
+import {
+  TUTOR_GENERATE_MIND_MAP,
+  tutorMindMapDrillPrompt,
+} from "../../contracts/tutor/tutor-mind-map";
+import { tutorPageLabel, tutorPhysicalPage } from "../../contracts/tutor/tutor-page-display";
 import type { TutorCitation, TutorSelection } from "../../contracts/tutor/tutor-state";
 import type { TutorLearning } from "../models/TutorLearning";
 import type { CakeChatSessionStore } from "./CakeChatSessionStore";
 import { ClientContext } from "./context/ClientContext";
+
+type TutorCenter =
+  | { kind: "mind-map"; scope: TutorCheckpointTarget }
+  | { kind: "checkpoint"; target: TutorCheckpointTarget; assessment: TutorCheckpointKind };
 
 export class TutorStore extends Store<{
   learning: TutorLearning;
@@ -11,7 +26,9 @@ export class TutorStore extends Store<{
   open(): void;
   revealLibrary(): void;
 }> {
-  tab: "library" | "skills" | "chapters" | "pdf" = "library";
+  tab: "library" | "skills" | "chapters" | "mind-map" | "pdf" = "library";
+  private centerView: TutorCenter | undefined;
+  private inspectedNode: { scope: TutorCheckpointTarget; id: string } | undefined;
   citation: TutorCitation | undefined;
   pdfPosition: { bookId: string; sectionId: string | undefined; page: number } | undefined;
   pdfZoom: number | undefined;
@@ -35,6 +52,112 @@ export class TutorStore extends Store<{
 
   get section() {
     return this.chapter?.sections.find((section) => section.id === this.book?.activeSectionId);
+  }
+
+  get activeScope(): TutorCheckpointTarget | undefined {
+    const active = this.active;
+    if (!active) return undefined;
+    return active.kind === "book"
+      ? { itemId: active.id, chapterId: active.activeChapterId }
+      : { itemId: active.id };
+  }
+
+  get mindMap() {
+    const scope = this.activeScope;
+    const map = this.props.learning.state?.mindMap;
+    return scope && map && sameCheckpointTarget(map, scope) ? map : null;
+  }
+
+  get mapSkills() {
+    return this.active?.skills ?? [];
+  }
+
+  get selectedNodeId() {
+    const node = this.inspectedNode;
+    const map = this.mindMap;
+    return node &&
+      map &&
+      sameCheckpointTarget(node.scope, map) &&
+      map.nodes.some(({ id }) => id === node.id)
+      ? node.id
+      : (this.focusedNode?.id ?? null);
+  }
+
+  get focusedNode() {
+    const id = this.props.learning.state?.focusedMindMapNodeId;
+    return this.mindMap?.nodes.find((node) => node.id === id);
+  }
+
+  get center() {
+    const view = this.centerView;
+    if (!view) return undefined;
+    if (view.kind === "checkpoint") return this.checkpointTitle(view.target) ? view : undefined;
+    const scope = this.activeScope;
+    return scope && sameCheckpointTarget(view.scope, scope) ? view : undefined;
+  }
+
+  checkpointTitle(target: TutorCheckpointTarget) {
+    const active = this.active;
+    if (!active || target.itemId !== active.id) return undefined;
+    if (active.kind === "topic") return target.chapterId === undefined ? active.title : undefined;
+    return active.chapters.find((chapter) => chapter.id === target.chapterId)?.title;
+  }
+
+  openCheckpoint(target: TutorCheckpointTarget, assessment: TutorCheckpointKind) {
+    if (!this.checkpointTitle(target)) return;
+    this.centerView = { kind: "checkpoint", target, assessment };
+  }
+
+  async sendCheckpointTurn(turn: TutorCheckpointTurn) {
+    return this.send(encodeTutorCheckpointTurn(turn));
+  }
+
+  backFromCheckpoint(checkpointId: string | undefined) {
+    const center = this.center;
+    if (center?.kind !== "checkpoint") return;
+    this.showChat();
+    if (checkpointId)
+      void this.sendCheckpointTurn({ _tag: "ReturnToChat", target: center.target, checkpointId });
+  }
+
+  expandMindMap() {
+    const scope = this.activeScope;
+    if (scope && this.mindMap) this.centerView = { kind: "mind-map", scope };
+  }
+
+  showChat() {
+    this.centerView = undefined;
+    this.props.session()?.conversationSessionStore.composerStore.draftStore.requestFocus();
+  }
+
+  selectNode(id: string) {
+    const scope = this.activeScope;
+    if (scope && this.mindMap?.nodes.some((node) => node.id === id))
+      this.inspectedNode = { scope, id };
+  }
+
+  generateMindMap() {
+    void this.send(TUTOR_GENERATE_MIND_MAP);
+  }
+
+  async drillNode(id: string) {
+    const scope = this.activeScope;
+    const node = this.mindMap?.nodes.find((node) => node.id === id);
+    if (!scope || !node || !this.canSendCommand) return;
+    const center = this.centerView;
+    if (!(await this.select({ _tag: "FocusMindMapNode", ...scope, nodeId: id }))) return;
+    const active = this.activeScope;
+    if (!active || !sameCheckpointTarget(active, scope)) return;
+    if ((await this.send(tutorMindMapDrillPrompt(node))) && this.centerView === center)
+      this.showChat();
+  }
+
+  viewPrintedPage(itemId: string, printedPage: number) {
+    const book = this.props.learning.state?.items.find((item) => item.id === itemId);
+    if (book?.kind !== "book" || !Number.isSafeInteger(printedPage) || printedPage < 1) return;
+    const physicalPage = tutorPhysicalPage(printedPage, book.pageOneOffset);
+    if (physicalPage > book.pageCount) return;
+    this.viewCitation({ bookId: book.id, physicalPage, printedPage: String(printedPage) });
   }
 
   get pdfBook() {
@@ -105,7 +228,10 @@ export class TutorStore extends Store<{
 
   private get hasDraft() {
     return Boolean(
-      this.chat?.draft.trim() || this.chat?.attachments.length || this.chat?.annotations.length,
+      this.chat?.draft.trim() ||
+      this.chat?.attachments.length ||
+      this.chat?.annotations.length ||
+      this.chat?.editingMessage,
     );
   }
 
@@ -160,6 +286,7 @@ export class TutorStore extends Store<{
         { signal: this.signal },
       );
       if (state) {
+        this.centerView = undefined;
         this.resetPdfNavigation();
         this.show("chapters");
       }
@@ -192,14 +319,16 @@ export class TutorStore extends Store<{
 
   async select(input: TutorSelection) {
     const preference = input._tag === "SetBookInverted" || input._tag === "SetBookPageOne";
-    if (preference ? this.busy : !this.canChangeLesson()) return false;
+    const changesLesson = !preference && input._tag !== "FocusMindMapNode";
+    if (changesLesson ? !this.canChangeLesson() : this.busy) return false;
     this.pending = true;
     this.error = undefined;
     try {
       const state = await ClientContext.consume(this)!.cakeChats.tutorSelect(input, {
         signal: this.signal,
       });
-      if (!preference) {
+      if (changesLesson) {
+        this.centerView = undefined;
         this.resetPdfNavigation();
         if (input._tag === "SelectItem" && state.active?.kind === "book") this.show("chapters");
       }
@@ -212,7 +341,9 @@ export class TutorStore extends Store<{
     }
   }
 
-  send(command: string) {
-    if (this.canSendCommand) void this.chat?.submit(command);
+  async send(command: string) {
+    const chat = this.chat;
+    if (!this.canSendCommand || !chat?.canSubmitValue(command)) return false;
+    return chat.submit(command);
   }
 }

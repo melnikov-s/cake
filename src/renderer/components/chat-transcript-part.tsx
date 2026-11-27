@@ -388,7 +388,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
     );
   }
   if (part.kind === "context") {
-    if (part.tutorSkillMap) return <TutorSkillMap topic={part.tutorSkillMap} inline />;
+    if (part.tutorSkillMap) return <TutorSkillMap learning={part.tutorSkillMap} inline />;
     if (part.tutorCitation) return <TutorCitationChip citation={part.tutorCitation} />;
     if (part.tutorTopic || part.tutorBookContext)
       return (
