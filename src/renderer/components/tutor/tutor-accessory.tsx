@@ -34,13 +34,13 @@ const TutorPdfViewer = lazy(() => import("./tutor-pdf-viewer"));
 
 type TutorTab = TutorStore["tab"];
 
-const tutorTabs: Record<TutorTab, { label: string; icon: ReactNode }> = {
+const tutorTabs = {
   library: { label: "Library", icon: <GraduationCapIcon /> },
   chapters: { label: "Chapters", icon: <SkillIcon /> },
   pdf: { label: "PDF", icon: <FileIcon /> },
   skills: { label: "Skill Map", icon: <SkillIcon /> },
   "mind-map": { label: "Mind Map", icon: <BranchIcon /> },
-};
+} satisfies Record<TutorTab, { label: string; icon: ReactNode }>;
 
 export function tutorAccessory(tutor: TutorStore) {
   const active = tutor.props.learning.state?.active;
