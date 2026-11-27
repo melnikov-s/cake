@@ -1,0 +1,4 @@
+::highlight(tutor-cited-passage) {
+  background-color: color-mix(in oklab, var(--warning) 55%, transparent);
+  color: transparent;
+}

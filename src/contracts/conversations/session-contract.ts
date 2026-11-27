@@ -20,7 +20,7 @@ import { sourceLocationSchema } from "../editor/source-location";
 import { TaskInputReference } from "./task-input";
 import { SubagentReportOrigin } from "../subagents/subagent-data";
 import { WidgetItemAttachment } from "../widgets/widget-composer-item";
-import { TutorTopic } from "../tutor/tutor-state";
+import { TutorCitation, TutorQuote, TutorTopic } from "../tutor/tutor-state";
 
 export const SESSION_TITLE_MAX_LENGTH = 144;
 
@@ -198,8 +198,14 @@ const sourceAttachmentLocationSchema = Schema.Struct({
   range: Schema.Struct({ start: sourceLineSchema, end: sourceLineSchema }),
 });
 
+export const TutorQuoteAttachment = Schema.Struct({
+  kind: Schema.Literal("tutor-quote"),
+  name: stringMax(512),
+  citation: TutorCitation.pipe(Schema.fieldsAssign({ quote: TutorQuote })),
+});
 export const attachmentSchema = Schema.Union([
   TaskInputReference,
+  TutorQuoteAttachment,
   Schema.Struct({
     kind: Schema.Literal("text"),
     inputReference: Schema.optionalKey(TaskInputReference),
@@ -334,7 +340,9 @@ export const uiPartSchema = Schema.Union([
     title: ipcProjectionString(512),
     text: boundedText,
     tutorTopic: Schema.optionalKey(Schema.Literal(true)),
+    tutorBookContext: Schema.optionalKey(Schema.Literal(true)),
     tutorSkillMap: Schema.optionalKey(TutorTopic),
+    tutorCitation: Schema.optionalKey(TutorCitation),
   }),
   Schema.Struct({
     ...partBase,
@@ -440,7 +448,15 @@ export const uiPartSchema = Schema.Union([
     inputReference: Schema.optionalKey(TaskInputReference),
     name: ipcProjectionString(512),
     mediaType: stringMax(128),
-    attachmentKind: Schema.Literals(["file", "image", "source", "browser", "widget-item"]),
+    attachmentKind: Schema.Literals([
+      "file",
+      "image",
+      "source",
+      "browser",
+      "widget-item",
+      "tutor-quote",
+    ]),
+    tutorCitation: Schema.optionalKey(TutorCitation),
     data: Schema.optional(stringMax(20_000_000)),
     location: Schema.optional(sourceLocationSchema),
     selectedText: Schema.optional(ipcProjectionString(48_000)),

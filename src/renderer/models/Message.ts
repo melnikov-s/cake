@@ -5,7 +5,7 @@ import {
   type ToolOutputContent,
   type UiPart,
 } from "../../contracts/conversations/session-contract";
-import type { TutorTopic } from "../../contracts/tutor/tutor-state";
+import type { TutorCitation, TutorTopic } from "../../contracts/tutor/tutor-state";
 import type { SourceLocation } from "../../contracts/editor/source-location";
 
 type TextRole = Extract<UiPart, { kind: "text" }>["role"];
@@ -69,6 +69,8 @@ export class Message extends Model {
   origin: WorkLogOrigin | undefined;
   title: string | undefined;
   tutorTopic: true | undefined;
+  tutorBookContext: true | undefined;
+  tutorCitation: TutorCitation | undefined;
   tutorSkillMap: TutorTopic | undefined;
   url: string | undefined;
   mediaType: string | undefined;
@@ -105,6 +107,8 @@ export class Message extends Model {
         this.title = part.title;
         this.text = part.text;
         this.tutorTopic = part.tutorTopic;
+        this.tutorBookContext = part.tutorBookContext;
+        this.tutorCitation = part.tutorCitation;
         this.tutorSkillMap = part.tutorSkillMap;
         return true;
       case "text":
@@ -174,6 +178,7 @@ export class Message extends Model {
         this.name = part.name;
         this.mediaType = part.mediaType;
         this.attachmentKind = part.attachmentKind;
+        this.tutorCitation = part.tutorCitation;
         this.data = part.data;
         this.location = part.location;
         this.selectedText = part.selectedText;
@@ -228,6 +233,8 @@ export class Message extends Model {
           title: this.title!,
           text: this.text!,
           ...(this.tutorTopic ? { tutorTopic: this.tutorTopic } : null),
+          ...(this.tutorBookContext ? { tutorBookContext: this.tutorBookContext } : null),
+          ...(this.tutorCitation ? { tutorCitation: this.tutorCitation } : null),
           ...(this.tutorSkillMap ? { tutorSkillMap: this.tutorSkillMap } : null),
         };
       case "text":
@@ -315,6 +322,7 @@ export class Message extends Model {
           name: this.name!,
           mediaType: this.mediaType!,
           attachmentKind: this.attachmentKind!,
+          ...(this.tutorCitation ? { tutorCitation: this.tutorCitation } : null),
           inputReference: this.inputReference,
           data: this.data,
           location: this.location,

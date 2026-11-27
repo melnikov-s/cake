@@ -1,9 +1,10 @@
 import {
   TUTOR_CONTEXT_ENTRY,
+  TUTOR_CITE_PAGE,
   TUTOR_RECORD_DIAGNOSTIC,
   TUTOR_UPDATE_SKILL_MAP,
 } from "../../contracts/tutor/tutor-state";
-import { decodeTutorInlineMap } from "./durable-tutor";
+import { decodeTutorCitation, decodeTutorInlineMap } from "./durable-tutor";
 import { ASSISTANT_CONTEXT_ENTRY } from "./durable-assistant-context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -314,9 +315,12 @@ export async function readDurableOriginalPage(
         if (original) projected.push(...mark(projectImportedHistory(original)));
       } else if (entry.type === "custom" && entry.customType === TUTOR_CONTEXT_ENTRY) {
         flush();
-        const { text } = Schema.decodeUnknownSync(Schema.Struct({ text: Schema.String }))(
-          entry.data,
-        );
+        const { text, mode } = Schema.decodeUnknownSync(
+          Schema.Struct({
+            text: Schema.String,
+            mode: Schema.optionalKey(Schema.Literals(["book", "topic"])),
+          }),
+        )(entry.data);
         projected.push(
           ...mark([
             {
@@ -324,7 +328,9 @@ export async function readDurableOriginalPage(
               kind: "context",
               title: text,
               text: "",
-              tutorTopic: true,
+              ...(mode === "book"
+                ? { tutorBookContext: true as const }
+                : { tutorTopic: true as const }),
             },
           ]),
         );
@@ -332,6 +338,17 @@ export async function readDurableOriginalPage(
     }
     flush();
     const parts = projected.map((part): UiPart => {
+      if (part.kind === "tool" && part.name === TUTOR_CITE_PAGE && part.state === "success") {
+        const citation = decodeTutorCitation(part.output);
+        if (citation)
+          return {
+            id: `tutor-citation-${part.id}`,
+            kind: "context",
+            title: `p. ${citation.printedPage}`,
+            text: "",
+            tutorCitation: citation,
+          };
+      }
       if (
         part.kind === "tool" &&
         part.state === "success" &&

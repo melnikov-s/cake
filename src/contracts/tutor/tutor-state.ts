@@ -27,15 +27,70 @@ export const TutorTopic = Schema.Struct({
 });
 export interface TutorTopic extends Schema.Schema.Type<typeof TutorTopic> {}
 
+const TutorPage = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5000 }));
+export const TutorQuote = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1200));
+const TutorBookItem = Schema.Struct({
+  id: TutorItemId,
+  kind: Schema.Literal("book"),
+  title: TutorTitle,
+  pageCount: TutorPage,
+  pageOneOffset: TutorPage,
+  warning: Schema.NullOr(Schema.String),
+  outlineSource: Schema.Literals(["bookmarks", "estimated", "local"]),
+  inverted: Schema.Boolean,
+});
+export interface TutorBookItem extends Schema.Schema.Type<typeof TutorBookItem> {}
+export const TutorSection = Schema.Struct({
+  id: TutorItemId,
+  title: TutorTitle,
+  startPage: TutorPage,
+  endPage: TutorPage,
+  tokenEstimate: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3000 })),
+});
+export interface TutorSection extends Schema.Schema.Type<typeof TutorSection> {}
+export const TutorChapter = Schema.Struct({
+  id: TutorItemId,
+  title: TutorTitle,
+  startPage: TutorPage,
+  endPage: TutorPage,
+  sections: Schema.Array(TutorSection),
+});
+export const TutorBook = Schema.Struct({
+  ...TutorBookItem.fields,
+  activeChapterId: TutorItemId,
+  activeSectionId: TutorItemId,
+  chapters: Schema.Array(TutorChapter),
+});
+export interface TutorBook extends Schema.Schema.Type<typeof TutorBook> {}
+
+export const TutorCitation = Schema.Struct({
+  bookId: TutorItemId,
+  physicalPage: TutorPage,
+  printedPage: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(16)),
+  quote: Schema.optionalKey(TutorQuote),
+});
+export interface TutorCitation extends Schema.Schema.Type<typeof TutorCitation> {}
+export const TUTOR_CITE_PAGE = "tutor_cite_page";
+export const TUTOR_LOAD_SECTION = "tutor_load_section";
+export const TutorPdfChunk = Schema.Struct({ size: Schema.Int, data: Schema.String });
+export interface TutorPdfChunk extends Schema.Schema.Type<typeof TutorPdfChunk> {}
+
 export const TutorState = Schema.Struct({
-  items: Schema.Array(Schema.Struct(tutorItemFields)),
-  active: Schema.NullOr(TutorTopic),
+  items: Schema.Array(Schema.Union([Schema.Struct(tutorItemFields), TutorBookItem])),
+  active: Schema.NullOr(Schema.Union([TutorTopic, TutorBook])),
 });
 export interface TutorState extends Schema.Schema.Type<typeof TutorState> {}
 
 export const TutorSelection = Schema.Union([
   Schema.TaggedStruct("CreateTopic", { title: TutorTitle }),
   Schema.TaggedStruct("SelectItem", { itemId: TutorItemId }),
+  Schema.TaggedStruct("SelectBookSection", {
+    bookId: TutorItemId,
+    chapterId: TutorItemId,
+    sectionId: TutorItemId,
+  }),
+  Schema.TaggedStruct("SetBookPageOne", { bookId: TutorItemId, physicalPage: TutorPage }),
+  Schema.TaggedStruct("SetBookInverted", { bookId: TutorItemId, inverted: Schema.Boolean }),
 ]);
 export type TutorSelection = typeof TutorSelection.Type;
 

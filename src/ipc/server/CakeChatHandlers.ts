@@ -1,5 +1,6 @@
 import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
-import { Effect, Stream } from "effect";
+import { Effect, Option, Stream } from "effect";
+import { chooseTutorPdf } from "../../services/tutor/native-tutor-picker";
 import {
   CAKE_CHAT_SESSION_ID,
   TUTOR_SESSION_ID,
@@ -14,7 +15,10 @@ import type { CakeChatRuntimeConfiguration } from "../../services/pi-durable/Cak
 import { CakeChatComposerPresence } from "../../services/session-catalogs/CakeChatComposerPresence";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { CakeChatRpc } from "../protocol/CakeChatRpc";
-import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
+import {
+  RendererConnection,
+  RendererDocumentLifetime,
+} from "../protocol/RendererConnectionMiddleware";
 import { interactiveModelSubmit } from "./InteractiveModelSubmit";
 import { admitTurnAttachments } from "./AttachmentUploadHandlers";
 
@@ -36,7 +40,33 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
     false,
     configuration,
   );
+  const bookDirectory = Effect.fn("Tutor.desktopBookDirectory")(function* () {
+    const document = yield* Effect.serviceOption(RendererDocumentLifetime);
+    if (Option.isSome(document) && !document.value.aborted && configuration.tutorBooksDirectory)
+      return { directory: configuration.tutorBooksDirectory, document: document.value };
+    return yield* new CakeChatError({
+      operation: "tutorPdf",
+      message: "Use the local Cake window to access this PDF",
+    });
+  });
   return CakeChatRpc.of({
+    "cakeChats.tutorImportPdf": () =>
+      Effect.gen(function* () {
+        const { directory, document } = yield* bookDirectory();
+        const { connectionId } = yield* RendererConnection;
+        const source = yield* chooseTutorPdf(connectionId, document);
+        if (!source) return null;
+        yield* acquireTutor;
+        const durable = yield* CakeChatDurable;
+        return yield* durable.importTutorPdf(directory, source, document);
+      }).pipe(Effect.scoped, cakeChatMetadata.asError("importTutorPdf")),
+    "cakeChats.tutorPdfChunk": ({ bookId, offset }) =>
+      Effect.gen(function* () {
+        const { directory } = yield* bookDirectory();
+        yield* acquireTutor;
+        const durable = yield* CakeChatDurable;
+        return yield* durable.readTutorPdfChunk(directory, bookId, offset);
+      }).pipe(Effect.scoped, cakeChatMetadata.asError("readTutorPdfChunk")),
     "cakeChats.tutorSelect": (input) =>
       acquireTutor.pipe(
         Effect.andThen(Effect.flatMap(CakeChatDurable, (durable) => durable.selectTutor(input))),

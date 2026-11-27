@@ -5,7 +5,7 @@ import type { SessionInspectionQuery } from "../../contracts/conversations/sessi
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 
 import { Context, Deferred, Effect, Layer, Queue, Stream } from "effect";
-import type { TutorSelection, TutorState } from "../../contracts/tutor/tutor-state";
+import type { TutorPdfChunk, TutorSelection, TutorState } from "../../contracts/tutor/tutor-state";
 import type { CakeSessionRuntimeSetup } from "../pi/CakeSessionRuntimes";
 import type {
   PiSessionPreview,
@@ -51,6 +51,16 @@ export class CakeChatDurable extends Context.Service<
       options: CakeSessionRuntimeSetup,
     ) => Effect.Effect<CakeSessionRuntime, DurableChatError>;
     readonly selectTutor: (input: TutorSelection) => Effect.Effect<TutorState, DurableChatError>;
+    readonly importTutorPdf: (
+      directory: string,
+      source: string,
+      ownerSignal: AbortSignal,
+    ) => Effect.Effect<TutorState, DurableChatError>;
+    readonly readTutorPdfChunk: (
+      directory: string,
+      bookId: string,
+      offset: number,
+    ) => Effect.Effect<TutorPdfChunk, DurableChatError>;
     readonly observeTutor: () => Stream.Stream<TutorState, DurableChatError>;
     readonly taskContext: (
       parentSessionId: string,
@@ -88,7 +98,7 @@ export class CakeChatDurable extends Context.Service<
   }
 >()("cake/services/pi-durable/CakeChatDurable") {}
 
-const operation = <A>(name: string, evaluate: () => Promise<A>) =>
+const operation = <A>(name: string, evaluate: (signal: AbortSignal) => Promise<A>) =>
   Effect.tryPromise({
     try: evaluate,
     catch: (error) =>
@@ -184,6 +194,18 @@ export const makeCakeChatDurableLive = (
           const tutor = live.get(TUTOR_SESSION_ID)?.tutor;
           if (!tutor) throw new Error("Open Tutor before selecting a topic");
           return tutor.select(input);
+        }),
+      importTutorPdf: (directory, source, ownerSignal) =>
+        operation("importTutorPdf", (signal) => {
+          const tutor = live.get(TUTOR_SESSION_ID)?.tutor;
+          if (!tutor) throw new Error("Open Tutor before importing a PDF");
+          return tutor.importPdf(directory, source, AbortSignal.any([signal, ownerSignal]));
+        }),
+      readTutorPdfChunk: (directory, bookId, offset) =>
+        operation("readTutorPdfChunk", async () => {
+          const tutor = live.get(TUTOR_SESSION_ID)?.tutor;
+          if (!tutor) throw new Error("Open Tutor before viewing a PDF");
+          return tutor.readPdfChunk(directory, bookId, offset);
         }),
       observeTutor: () =>
         Stream.callback<TutorState, DurableChatError>(

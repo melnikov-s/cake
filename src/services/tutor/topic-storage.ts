@@ -8,6 +8,8 @@ import {
   type TutorSelection,
 } from "../../contracts/tutor/tutor-state";
 
+import { bookStorage } from "./book-storage";
+
 const persistedEvidence = Schema.Struct({
   checks: Schema.Int,
   recall: Schema.Literals([0, 1]),
@@ -55,6 +57,7 @@ export function openTopicStorage(path: string, now = Date.now) {
       singleton INTEGER PRIMARY KEY CHECK(singleton = 1), item_id TEXT NOT NULL REFERENCES tutor_items(id)
     );
   `);
+  const books = bookStorage(db);
   const listeners = new Set<(value: TutorState) => void>();
   const activeItem = db.prepare("SELECT item_id FROM tutor_active_state WHERE singleton = 1");
   const itemFields = "id, kind, title, diagnostic_at IS NOT NULL AS diagnosticComplete";
@@ -78,10 +81,11 @@ export function openTopicStorage(path: string, now = Date.now) {
       ? Schema.decodeUnknownSync(TutorTopic)({ ...diagnosticBoolean(row), skills: skills.all(id) })
       : null;
   };
+  const getContext = () => books.getActive() ?? getActive();
   const read = () =>
     Schema.decodeUnknownSync(TutorState)({
-      items: list.all().map(diagnosticBoolean),
-      active: getActive(),
+      items: [...list.all().map(diagnosticBoolean), ...books.list()],
+      active: getContext(),
     });
   const mutate = <T>(operation: () => T): T => {
     db.exec("BEGIN IMMEDIATE");
@@ -115,6 +119,16 @@ export function openTopicStorage(path: string, now = Date.now) {
     close: () => db.close(),
     read,
     getActive,
+    getContext,
+    activeBookSection: books.activeSection,
+    readBookChapter: books.readChapter,
+    readBookSection: books.readSection,
+    citePage: books.cite,
+    hasBook: books.known,
+    findBookHash: books.findHash,
+    insertBook: (
+      ...args: Parameters<typeof books.insert> extends [...infer Input, number] ? Input : never
+    ) => mutate(() => books.insert(...args, now())),
     subscribe(notify: (value: TutorState) => void) {
       notify(read());
       listeners.add(notify);
@@ -124,6 +138,23 @@ export function openTopicStorage(path: string, now = Date.now) {
     },
     select(selection: TutorSelection) {
       return mutate(() => {
+        switch (selection._tag) {
+          case "SetBookPageOne":
+            books.setPageOne(selection.bookId, selection.physicalPage);
+            return getContext();
+          case "SetBookInverted":
+            books.setInverted(selection.bookId, selection.inverted);
+            return getContext();
+          case "SelectBookSection":
+            books.selectSection(selection.bookId, selection.chapterId, selection.sectionId);
+            return getContext();
+          case "SelectItem":
+            if (books.known(selection.itemId)) {
+              books.activate(selection.itemId);
+              return getContext();
+            }
+        }
+        books.clear();
         const id = selection._tag === "CreateTopic" ? randomUUID() : selection.itemId;
         if (selection._tag === "CreateTopic") {
           db.prepare(

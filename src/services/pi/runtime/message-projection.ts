@@ -254,6 +254,17 @@ export function partsFromMessage(
         });
         return;
       }
+      if (attachment.kind === "tutor-quote") {
+        parts.push({
+          id: `${baseId}-tutor-quote-${index}`,
+          kind: "attachment",
+          name: attachment.name,
+          mediaType: "text/plain",
+          attachmentKind: "tutor-quote",
+          tutorCitation: attachment.citation,
+        });
+        return;
+      }
       if (attachment.kind === "widget-item") {
         parts.push(widgetItemPart(`${baseId}-widget-item-${index}`, attachment));
         return;

@@ -28,10 +28,19 @@ import { durableAssistantEntryId } from "./durable-operation-context";
 import { randomUUID } from "node:crypto";
 import { copyJson } from "@earendil-works/chord/json";
 import { mkdir } from "node:fs/promises";
-import type { TutorSelection, TutorState } from "../../contracts/tutor/tutor-state";
-import { openTopicStorage } from "../tutor/topic-storage";
 import {
-  markTutorTopic,
+  TUTOR_CITE_PAGE,
+  TUTOR_LOAD_SECTION,
+  TUTOR_RECORD_DIAGNOSTIC,
+  TUTOR_UPDATE_SKILL_MAP,
+  type TutorPdfChunk,
+  type TutorSelection,
+  type TutorState,
+} from "../../contracts/tutor/tutor-state";
+import { openTopicStorage } from "../tutor/topic-storage";
+import { importTutorBook, readTutorPdfChunk } from "../tutor/book-files";
+import {
+  markTutorContext,
   tutorContextSection,
   tutorTools,
   TUTOR_INSTRUCTIONS,
@@ -153,6 +162,8 @@ export type DurableCakeChatRuntime = CakeSessionRuntime & {
   readonly sideChats?: DurableSideChats;
   readonly tutor?: {
     select: (input: TutorSelection) => Promise<TutorState>;
+    importPdf: (directory: string, source: string, signal: AbortSignal) => Promise<TutorState>;
+    readPdfChunk: (directory: string, bookId: string, offset: number) => Promise<TutorPdfChunk>;
     subscribe: (notify: (state: TutorState) => void) => () => void;
   };
   readonly catalog: ReturnType<typeof createDurableChatCatalog>;
@@ -512,6 +523,15 @@ export async function createDurableCakeChatRuntime(
         ...(localTools?.active ?? []),
         createCakeChatMcpTool(mcp),
       ];
+  const toolsForCurrentContext = () => {
+    if (!topics) return tools;
+    const book = topics.getContext()?.kind === "book";
+    return tools.filter(({ name }) =>
+      book
+        ? name !== TUTOR_RECORD_DIAGNOSTIC && name !== TUTOR_UPDATE_SKILL_MAP
+        : name !== TUTOR_CITE_PAGE && name !== TUTOR_LOAD_SECTION,
+    );
+  };
   const registeredTools: ToolRegistration[] = [...tools, ...(localTools?.inactive ?? [])];
   registry.install(
     defineExtension({
@@ -585,7 +605,7 @@ export async function createDurableCakeChatRuntime(
     agent: {
       model: selection,
       thinkingLevel,
-      tools,
+      tools: toolsForCurrentContext(),
       instructions: await instructions(),
     },
     contextLimitTokens: () =>
@@ -713,7 +733,7 @@ export async function createDurableCakeChatRuntime(
       model: next.selection ?? null,
       thinkingLevel: next.thinkingLevel,
       // Saved coordinators predate some tools; the offered set is code-owned, not persisted policy.
-      tools,
+      tools: toolsForCurrentContext(),
       instructions: await instructions(),
     };
     await engine.root.commit(async (tx) => {
@@ -763,7 +783,8 @@ export async function createDurableCakeChatRuntime(
         (attachment) =>
           attachment.kind !== "input" &&
           attachment.kind !== "annotation" &&
-          attachment.kind !== "widget-item",
+          attachment.kind !== "widget-item" &&
+          !(tutor && attachment.kind === "tutor-quote"),
       )
     )
       throw new Error("Cake Chat accepts attachment references only");
@@ -837,16 +858,46 @@ export async function createDurableCakeChatRuntime(
   };
   const admit = async (...args: Parameters<typeof admitInput>) => {
     if (!topics) return admitInput(...args);
-    if (selectingTutorItem) throw new Error("Wait for the Tutor topic to finish switching");
-    const active = topics.getActive();
-    if (!active) throw new Error("Choose a Tutor topic before sending a message");
-    if (args[2].length || args[5] || args[7]) throw new Error("Tutor accepts learner text only");
+    if (selectingTutorItem) throw new Error("Wait for Tutor to finish switching");
+    const active = topics.getContext();
+    if (!active) throw new Error("Choose a book or topic before sending a message");
+    if (args[2].length > 1 || args[5] || args[7])
+      throw new Error("Tutor accepts learner text and a single PDF selection only");
+    for (const attachment of args[2]) {
+      if (
+        active.kind !== "book" ||
+        attachment.kind !== "tutor-quote" ||
+        attachment.citation.bookId !== active.id
+      )
+        throw new Error("Attach selections from the active Tutor book only");
+      topics.citePage(
+        active.id,
+        { physicalPage: attachment.citation.physicalPage },
+        attachment.citation.quote,
+      );
+    }
     tutorAdmissions++;
     try {
-      await markTutorTopic(engine.root, active);
+      await markTutorContext(engine.root, active);
       return await admitInput(...args);
     } finally {
       tutorAdmissions--;
+    }
+  };
+  const switchTutorItem = async <A>(action: () => A | Promise<A>): Promise<A> => {
+    if (selectingTutorItem || tutorAdmissions)
+      throw new Error("Finish the current Tutor turn before switching books or topics");
+    selectingTutorItem = true;
+    try {
+      const waiting = await queueSnapshot();
+      const live = await engine.harness.snapshot(LiveDoc, engine.root.id, BACKGROUND_CONTEXT);
+      if (waiting.items.length || live?.run || engine.isCompacting())
+        throw new Error(
+          "Finish or stop the Tutor turn and clear queued messages before changing the active lesson",
+        );
+      return await action();
+    } finally {
+      selectingTutorItem = false;
     }
   };
   const sideChats = tutor
@@ -875,23 +926,24 @@ export async function createDurableCakeChatRuntime(
     sideChats,
     tutor: topics && {
       subscribe: topics.subscribe,
-      async select(input) {
-        if (selectingTutorItem || tutorAdmissions)
-          throw new Error("Finish the current Tutor turn before switching topics");
-        selectingTutorItem = true;
-        try {
-          const waiting = await queueSnapshot();
-          const live = await engine.harness.snapshot(LiveDoc, engine.root.id, BACKGROUND_CONTEXT);
-          if (waiting.items.length || live?.run || engine.isCompacting())
-            throw new Error(
-              "Finish or stop the Tutor turn and clear queued messages before switching topics",
-            );
+      select: (input) =>
+        switchTutorItem(() => {
           topics.select(input);
           return topics.read();
-        } finally {
-          selectingTutorItem = false;
-        }
-      },
+        }),
+      importPdf: (directory, source, signal) =>
+        switchTutorItem(() =>
+          importTutorBook(topics, directory, source, signal, (instructions, context, signal) =>
+            preferences.summarize({
+              instructions,
+              context,
+              signal,
+              caller: currentConfiguration(),
+            }),
+          ),
+        ),
+      readPdfChunk: (directory, bookId, offset) =>
+        readTutorPdfChunk(topics, directory, bookId, offset),
     },
     assistantContext: (context) => {
       if (!companion) throw new Error("Context transitions belong to the companion");

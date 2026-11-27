@@ -46,7 +46,10 @@ export const makeMainLive = (options: MainLiveOptions) => {
   );
   // One home directory for backend services and window endpoints alike.
   const backendOptions = { paths: options.paths, homeDirectory };
-  const cakeChat = cakeChatLocations.configuration(backendOptions);
+  const cakeChat = {
+    ...cakeChatLocations.configuration(backendOptions),
+    tutorBooksDirectory: join(options.userData, "tutor", "books"),
+  };
   const BackendLive = makeBackendLive(backendOptions, (foundation) => {
     const ElectronLive = makeElectronLive({
       application: options.application,

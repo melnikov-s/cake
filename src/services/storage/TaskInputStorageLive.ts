@@ -199,6 +199,7 @@ export const makeTaskInputStorageLive = (state: string) =>
         yield* sessionKey(ownerSessionId);
         const result: TaskInputReference[] = [];
         for (const attachment of attachments) {
+          if (attachment.kind === "tutor-quote") return yield* failure("snapshot");
           if (attachment.kind === "forwarded-input") {
             result.push(...(yield* grant(ownerSessionId, [attachment.reference])));
             continue;

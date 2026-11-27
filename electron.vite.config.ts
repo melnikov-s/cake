@@ -5,6 +5,7 @@ import react from "@vitejs/plugin-react";
 import { rStateTreeInspector } from "r-state-tree/devtools/vite";
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 
+import { tutorPdfAssets } from "./scripts/vite-tutor-pdf-assets";
 import { standardDecorators } from "./scripts/vite-standard-decorators";
 import { buildIdentity } from "./scripts/build-identity.mjs";
 import { buildNativeAssets } from "./scripts/native-build-mode.mjs";
@@ -44,6 +45,10 @@ export default defineConfig({
       rollupOptions: {
         input: {
           main: resolve(import.meta.dirname, "src/main/main-bootstrap.ts"),
+          "tutor-pdf-extraction": resolve(
+            import.meta.dirname,
+            "src/services/tutor/pdf-extraction.ts",
+          ),
         },
         // The dynamic desktop entry uses import.meta.dirname for native/preload assets.
         // Keep it beside the bootstrap, not in Rollup's default chunks/ directory.
@@ -79,6 +84,7 @@ export default defineConfig({
     // redundant Lightning CSS pass reports this valid selector as unsupported.
     plugins: [
       react(),
+      tutorPdfAssets(),
       tailwindcss({ optimize: false }),
       rStateTreeInspector({
         relayFile: resolve(import.meta.dirname, ".r-state-tree-inspector.json"),

@@ -152,10 +152,10 @@ export const start = Effect.fn("CakeChats.start")(function* (
     yield* publishCatalogChange(input.sessionId, false);
     return external;
   }
-  if (tutor && input.attachments.length)
+  if (tutor && input.attachments.some((item) => item.kind !== "tutor-quote"))
     return yield* new CakeChatError({
       operation: "start",
-      message: "Tutor accepts learner text only",
+      message: "Tutor accepts learner text and a PDF text selection only",
     });
   const prepared = tutor
     ? { text: input.text }
@@ -166,7 +166,7 @@ export const start = Effect.fn("CakeChats.start")(function* (
       prepared.text,
       projectAttachments(
         tutor
-          ? []
+          ? input.attachments
           : yield* prepareTaskInputs(input.sessionId, true, input.attachments).pipe(
               asError("start"),
             ),

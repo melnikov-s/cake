@@ -113,6 +113,8 @@ export const ElectronRpcServerProtocolLive = Layer.effect(
         (message.tag === "sessionChats.prompt" ||
           message.tag === "projectSessions.start" ||
           message.tag === "cakeChats.start" ||
+          message.tag === "cakeChats.tutorImportPdf" ||
+          message.tag === "cakeChats.tutorPdfChunk" ||
           message.tag === "savedDrafts.activate" ||
           message.tag === "dictation.prepareSpeaker" ||
           message.tag === "dictation.transcribe")

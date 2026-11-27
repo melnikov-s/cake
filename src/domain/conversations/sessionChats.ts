@@ -174,10 +174,14 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
 ) {
   const handle = yield* acquire(input.sessionId);
   if (input.sessionId === TUTOR_SESSION_ID) {
-    if (delivery === "fyi" || input.crossSession || input.attachments.length)
+    if (
+      delivery === "fyi" ||
+      input.crossSession ||
+      input.attachments.some((item) => item.kind !== "tutor-quote")
+    )
       return yield* new SessionChatError({
         operation: "deliver",
-        message: "Tutor accepts learner text only",
+        message: "Tutor accepts learner text and a PDF text selection only",
       });
     return TurnId.make(
       yield* handle
@@ -185,7 +189,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
           turnId: input.clientId ?? crypto.randomUUID(),
           delivery,
           text: input.text,
-          attachments: [],
+          attachments: projectAttachments(input.attachments),
           markdown: input.renderUserMessageAsMarkdown,
           ...(input.resumeQueue ? { resumeQueue: true } : null),
         })

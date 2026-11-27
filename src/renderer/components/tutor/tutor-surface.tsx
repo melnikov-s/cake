@@ -1,4 +1,5 @@
 import { observer, useStore } from "r-state-tree/react";
+import { tutorPageLabel } from "../../../contracts/tutor/tutor-page-display";
 import { tutorCommands } from "../../../contracts/tutor/tutor-state";
 import { RootStore } from "../../stores/RootStore";
 import { Chat } from "../chat";
@@ -55,42 +56,96 @@ export const TutorSurface = observer(function TutorSurface() {
         <h1 title={active.title} className="min-w-0 truncate text-sm font-semibold">
           {active.title}
         </h1>
-        <Badge size="sm" variant={active.diagnosticComplete ? "success" : "default"}>
-          {active.diagnosticComplete ? "Practice" : "Diagnostic"}
-        </Badge>
+        {active.kind === "topic" && (
+          <Badge size="sm" variant={active.diagnosticComplete ? "success" : "default"}>
+            {active.diagnosticComplete ? "Practice" : "Diagnostic"}
+          </Badge>
+        )}
         <Button variant="ghost" size="sm" className="ml-auto" onClick={() => tutor.showLibrary()}>
           Library
         </Button>
       </header>
+      {active.kind === "book" && tutor.section && (
+        <div
+          className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-hairline-subtle px-4 py-1.5 text-xs"
+          data-slot="tutor-section-context"
+        >
+          <button
+            type="button"
+            className="text-left font-medium hover:underline"
+            onClick={() => tutor.show("chapters")}
+          >
+            {tutor.chapter?.title} · {tutor.section.title}
+          </button>
+          <span className="text-muted-foreground">
+            PDF {tutor.section.startPage}–{tutor.section.endPage} ·{" "}
+            {tutor.section.tokenEstimate.toLocaleString()} est. tokens
+          </span>
+          <button
+            type="button"
+            className="ml-auto text-accent hover:underline"
+            onClick={() => {
+              if (!tutor.section) return;
+              const page = tutor.section.startPage;
+              tutor.viewCitation({
+                bookId: active.id,
+                physicalPage: page,
+                printedPage: tutorPageLabel(page, active.pageOneOffset),
+              });
+            }}
+          >
+            Open section in PDF
+          </button>
+          {active.warning && (
+            <span className="basis-full text-muted-foreground">{active.warning}</span>
+          )}
+        </div>
+      )}
       <div className="min-h-0 flex-1">
         <Chat
           store={chat}
           showContextUsage={false}
           empty={
             <div className="grid min-h-44 place-content-center text-center text-sm text-muted-foreground">
-              Start with a short diagnostic.
+              {active.kind === "book"
+                ? "Ask about the selected section."
+                : "Start with a short diagnostic."}
             </div>
           }
           composerHeader={
-            <div className="flex flex-wrap gap-1.5 pb-1">
-              {!active.diagnosticComplete && (
+            active.kind === "topic" ? (
+              <div className="flex flex-wrap gap-1.5 pb-1">
+                {!active.diagnosticComplete && (
+                  <Chip
+                    disabled={!tutor.canSendCommand}
+                    onClick={() => tutor.send("Start the diagnostic")}
+                  >
+                    Start diagnostic
+                  </Chip>
+                )}
+                {tutorCommands.map((command) => (
+                  <Chip
+                    key={command}
+                    disabled={!tutor.canSendCommand}
+                    onClick={() => tutor.send(command)}
+                  >
+                    {command}
+                  </Chip>
+                ))}
+              </div>
+            ) : (
+              <div className="flex gap-1.5 pb-1">
                 <Chip
                   disabled={!tutor.canSendCommand}
-                  onClick={() => tutor.send("Start the diagnostic")}
+                  onClick={() => tutor.send("Start the chapter diagnostic")}
                 >
-                  Start diagnostic
+                  Start chapter diagnostic
                 </Chip>
-              )}
-              {tutorCommands.map((command) => (
-                <Chip
-                  key={command}
-                  disabled={!tutor.canSendCommand}
-                  onClick={() => tutor.send(command)}
-                >
-                  {command}
+                <Chip disabled={!tutor.canSendCommand} onClick={() => tutor.send("Just tell me")}>
+                  Just tell me
                 </Chip>
-              ))}
-            </div>
+              </div>
+            )
           }
         />
       </div>

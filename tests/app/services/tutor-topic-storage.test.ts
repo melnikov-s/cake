@@ -13,6 +13,7 @@ it("places only the active topic, gates mastery on distinct answers, and restore
     const observed: Array<string | undefined> = [];
     const unsubscribe = storage.subscribe((state) => observed.push(state.active?.title));
     const algebra = storage.select({ _tag: "CreateTopic", title: " Linear Algebra " });
+    if (algebra?.kind !== "topic") throw new Error("Topic was not activated");
     const placements = [{ title: "Independence", rationale: "Confuses span with basis", level: 2 }];
     const placed = storage.recordDiagnostic(algebra.id, placements, 0);
     expect(() => storage.recordDiagnostic(algebra.id, placements, 0)).toThrow("already recorded");
@@ -29,6 +30,7 @@ it("places only the active topic, gates mastery on distinct answers, and restore
     expect(check("11", "unprompted")).toBe(3);
     storage.updateSkills(algebra.id, { difficulty: "harder" });
     const music = storage.select({ _tag: "CreateTopic", title: "Counterpoint" });
+    if (music?.kind !== "topic") throw new Error("Topic was not activated");
     expect(music.skills).toEqual([]);
     expect(() => storage.updateSkills(algebra.id, {})).toThrow("not active");
     expect(() =>
@@ -52,6 +54,7 @@ it("places only the active topic, gates mastery on distinct answers, and restore
       difficulty: 1,
       skills: [{ id: skill.id, level: 3, misconception: "Confuses span with basis" }],
     });
+    if (restored?.kind !== "topic") throw new Error("Topic was not restored");
     now = restored.skills[0]!.reviewAt!;
     const review = storage.updateSkills(
       algebra.id,

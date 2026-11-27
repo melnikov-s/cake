@@ -17,7 +17,15 @@ const browserAttachmentPattern =
   /(?:^|\n)<cake-browser-attachment>(.*?)<\/cake-browser-attachment>(?=\n|$)/gs;
 const annotationAttachmentPattern = /(?:^|\n)<cake-annotations>(.*?)<\/cake-annotations>(?=\n|$)/gs;
 const widgetItemAttachmentPattern = /(?:^|\n)<cake-widget-item>(.*?)<\/cake-widget-item>(?=\n|$)/gs;
-type ContextAttachmentKind = "source" | "browser" | "annotation" | "input" | "file" | "widget-item";
+const tutorQuotePattern = /(?:^|\n)<cake-tutor-quote>(.*?)<\/cake-tutor-quote>(?=\n|$)/gs;
+type ContextAttachmentKind =
+  | "source"
+  | "browser"
+  | "annotation"
+  | "input"
+  | "file"
+  | "widget-item"
+  | "tutor-quote";
 
 export function parseContextAttachmentBlocks(text: string) {
   const attachments: Extract<Attachment, { kind: ContextAttachmentKind }>[] = [];
@@ -37,7 +45,8 @@ export function parseContextAttachmentBlocks(text: string) {
           attachment.kind !== "annotation" &&
           attachment.kind !== "input" &&
           attachment.kind !== "file" &&
-          attachment.kind !== "widget-item"
+          attachment.kind !== "widget-item" &&
+          attachment.kind !== "tutor-quote"
         )
           return match;
         attachments.push(attachment);
@@ -59,7 +68,12 @@ export function parseContextAttachmentBlocks(text: string) {
     annotationAttachmentPattern,
     "annotation",
   );
-  const visibleText = parseBlocks(withoutAnnotations, widgetItemAttachmentPattern, "widget-item");
+  const withoutWidgets = parseBlocks(
+    withoutAnnotations,
+    widgetItemAttachmentPattern,
+    "widget-item",
+  );
+  const visibleText = parseBlocks(withoutWidgets, tutorQuotePattern, "tutor-quote");
   return { text: visibleText.trim(), attachments };
 }
 
@@ -116,6 +130,7 @@ export function promptText(text: string, attachments: Attachment[]) {
     if (item.kind === "browser")
       return [`<cake-browser-attachment>${encoded}</cake-browser-attachment>`];
     if (item.kind === "annotation") return [`<cake-annotations>${encoded}</cake-annotations>`];
+    if (item.kind === "tutor-quote") return [`<cake-tutor-quote>${encoded}</cake-tutor-quote>`];
     // Label, item ID, widget data and the host-filled widget origin reach the model as data.
     if (item.kind === "widget-item") return [`<cake-widget-item>${encoded}</cake-widget-item>`];
     return [];
