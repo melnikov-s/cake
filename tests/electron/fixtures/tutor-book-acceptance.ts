@@ -335,7 +335,13 @@ async function pdfScript(bookId: string, prompt: string, replies: Message[], ima
       const contextBody = text(replies[0]);
       // SAFETY: check the actual context response against the known book and viewer positions.
       const { activeBook, viewer, supportsPageImages } = JSON.parse(contextBody) as {
-        activeBook: { bookId: string; title: string; pageCount: number; pageOneOffset: number };
+        activeBook: {
+          bookId: string;
+          title: string;
+          pageCount: number;
+          pageOneOffset: number;
+          pageOneSource: string;
+        };
         viewer:
           | { status: "visible"; bookId: string; physicalPage: number; printedPage: string }
           | { status: "not_visible" | "different_book" };
@@ -346,6 +352,7 @@ async function pdfScript(bookId: string, prompt: string, replies: Message[], ima
         title: bookTitle,
         pageCount: bookPages,
         pageOneOffset: 2,
+        pageOneSource: "labels",
       });
       assert.equal(supportsPageImages, true);
       assert(contextBody.length < 512, "viewer snapshot carried source rather than just metadata");
