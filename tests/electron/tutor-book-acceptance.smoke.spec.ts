@@ -303,38 +303,6 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       await capture("tutor-library");
     });
 
-    await test.step("Drill a specific concept and jump to its printed page without moving the lesson", async () => {
-      await tab("Mind Map").click();
-      await map().getByRole("button", { name: "Generate Mind Map" }).click();
-      const selectConcept = () =>
-        map()
-          .getByRole("button", { name: `${mapConcept}, mastery 0 out of 5` })
-          .click();
-      await selectConcept();
-      await map().getByRole("button", { name: "Expand to Center" }).click();
-      const expanded = page.getByRole("region", { name: "Mind Map", exact: true });
-      await expect(expanded.getByRole("button", { name: "Back to Tutor Chat" })).toBeFocused();
-      await expect(
-        expanded.getByRole("button", { name: `${mapConcept}, mastery 0 out of 5` }),
-      ).toHaveAttribute("aria-pressed", "true");
-      await expect(
-        expanded.getByRole("button", { name: "Equal parts, mastery 4 out of 5" }),
-      ).toBeVisible();
-      await capture("tutor-mind-map");
-      await expanded.getByRole("button", { name: "Back to Tutor Chat" }).click();
-      await expect(map().getByRole("button", { name: "Drill in Tutor" })).toBeVisible();
-      await map().getByRole("button", { name: "Drill in Tutor" }).click();
-      await expect(page.getByText(drillQuestion, { exact: true })).toBeVisible();
-      await tab("Mind Map").click();
-      await selectConcept();
-      await map().getByRole("button", { name: "Jump to p. 2", exact: true }).click();
-      await expect(tab("PDF")).toHaveAttribute("aria-pressed", "true");
-      await expect(view().getByLabel(`Displayed page 2, PDF page 3 of ${bookPages}`)).toBeVisible();
-      await expect(view().getByText(jumpPageText, { exact: true })).toBeVisible();
-      await assertFocus();
-      await capture("tutor-drill-citation");
-    });
-
     await test.step("Search beyond the lesson and inspect exactly one explicitly named textless PDF page", async () => {
       await send(searchPrompt);
       await expect(page.getByText(searchReply, { exact: true })).toBeVisible();
@@ -367,6 +335,38 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       await capture("tutor-textless-diagram");
       await send(ambiguousDiagramPrompt);
       await expect(page.getByText(ambiguousDiagramReply, { exact: true })).toBeVisible();
+    });
+
+    await test.step("Drill a specific concept and jump to its printed page without moving the lesson", async () => {
+      await tab("Mind Map").click();
+      await map().getByRole("button", { name: "Generate Mind Map" }).click();
+      const selectConcept = () =>
+        map()
+          .getByRole("button", { name: `${mapConcept}, mastery 0 out of 5` })
+          .click();
+      await selectConcept();
+      await map().getByRole("button", { name: "Expand to Center" }).click();
+      const expanded = page.getByRole("region", { name: "Mind Map", exact: true });
+      await expect(expanded.getByRole("button", { name: "Back to Tutor Chat" })).toBeFocused();
+      await expect(
+        expanded.getByRole("button", { name: `${mapConcept}, mastery 0 out of 5` }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(
+        expanded.getByRole("button", { name: "Equal parts, mastery 4 out of 5" }),
+      ).toBeVisible();
+      await capture("tutor-mind-map");
+      await expanded.getByRole("button", { name: "Back to Tutor Chat" }).click();
+      await expect(map().getByRole("button", { name: "Drill in Tutor" })).toBeVisible();
+      await map().getByRole("button", { name: "Drill in Tutor" }).click();
+      await expect(page.getByText(drillQuestion, { exact: true })).toBeVisible();
+      await tab("Mind Map").click();
+      await selectConcept();
+      await map().getByRole("button", { name: "Jump to p. 2", exact: true }).click();
+      await expect(tab("PDF")).toHaveAttribute("aria-pressed", "true");
+      await expect(view().getByLabel(`Displayed page 2, PDF page 3 of ${bookPages}`)).toBeVisible();
+      await expect(view().getByText(jumpPageText, { exact: true })).toBeVisible();
+      await assertFocus();
+      await capture("tutor-drill-citation");
     });
 
     await test.step("Restart with the same Tutor chat, lesson and both stored results", async () => {
