@@ -385,12 +385,6 @@ it("restores scoped SQLite grades and weak areas in the first lesson request aft
     );
   };
   try {
-    for (let index = 0; index < 5; index++) gradeQuiz(target, `ACTIVE_${index}`);
-    gradeQuiz(foreignChapter, "FOREIGN_CHAPTER");
-    const foreignTopic = stored.select({ _tag: "CreateTopic", title: "Foreign topic" });
-    if (!foreignTopic) throw new Error("Missing topic");
-    gradeQuiz({ itemId: foreignTopic.id }, "FOREIGN_TOPIC");
-    stored.select({ _tag: "SelectItem", itemId: book.id });
     const exam = stored.checkpoints.startOralExam(
       {
         target,
@@ -404,6 +398,12 @@ it("restores scoped SQLite grades and weak areas in the first lesson request aft
       },
       "oral-start",
     );
+    for (let index = 0; index < 5; index++) gradeQuiz(target, `ACTIVE_${index}`);
+    gradeQuiz(foreignChapter, "FOREIGN_CHAPTER");
+    const foreignTopic = stored.select({ _tag: "CreateTopic", title: "Foreign topic" });
+    if (!foreignTopic) throw new Error("Missing topic");
+    gradeQuiz({ itemId: foreignTopic.id }, "FOREIGN_TOPIC");
+    stored.select({ _tag: "SelectItem", itemId: book.id });
     for (const [index, criterionId] of ["Prove", "Transfer", "Counterexample"].entries()) {
       stored.checkpoints.updateOralRubric(
         exam.id,
@@ -437,6 +437,7 @@ it("restores scoped SQLite grades and weak areas in the first lesson request aft
   cleanups.push(() => learning.close());
   const fixture = durableModels(() => durableAnswer("Lesson response"));
   const engine = await openDurableChatEngine({
+    tutor: true,
     projectRequestMessages: tutorRequestMessages(learning),
     storage: new MemoryStorage(),
     models: fixture.models,
@@ -468,6 +469,9 @@ it("restores scoped SQLite grades and weak areas in the first lesson request aft
   expect(tutorContext).toContain("QUIZ_WEAK_ACTIVE_4");
   expect(tutorContext).toContain("ACTIVE_ORAL_WEAKNESS");
   expect(tutorContext).toContain("ACTIVE_ORAL_GRADE");
+  expect(tutorContext.indexOf("ACTIVE_ORAL_GRADE")).toBeLessThan(
+    tutorContext.indexOf("QUIZ_GRADE_ACTIVE_4"),
+  );
   expect(tutorContext).not.toMatch(
     /FOREIGN_CHAPTER|FOREIGN_TOPIC|PENDING_ORAL_NOT_A_GRADE|PRIVATE_|QUIZ_GRADE_ACTIVE_[01]/,
   );

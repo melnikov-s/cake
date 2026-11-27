@@ -321,6 +321,49 @@ describe("Tutor checkpoint learning data", () => {
     );
   });
 
+  it("retains old results during migration and ranks newly completed attempts ahead of them", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cake-checkpoint-completion-order-"));
+    dispose.push(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "learning.sqlite");
+    const first = fixture(path);
+    const resume = first.storage.startOralExam(oralInput, "open-oral");
+    for (const index of [1, 2]) {
+      const quiz = first.storage.startQuiz(
+        { ...quizInput, title: `Legacy ${index}` },
+        `quiz-${index}`,
+      );
+      first.storage.recordQuizResult(quiz.id, answers, grades, "Legacy grade");
+    }
+    // Recreate the exact old table shape. Legacy rows never recorded a completion order.
+    first.db.exec(`DROP INDEX tutor_checkpoints_recent;
+      ALTER TABLE tutor_checkpoints DROP COLUMN completion_order`);
+    first.close();
+
+    const { storage } = fixture(path);
+    expect(storage.readRecentResults(chapter).map(({ title }) => title)).toEqual([
+      "Legacy 2",
+      "Legacy 1",
+    ]);
+    for (const [index, { id }] of oralInput.rubric.entries()) {
+      storage.updateOralRubric(
+        resume.id,
+        { entryId: `defense-${index}`, revision: index + 1 },
+        {
+          criterionId: id,
+          status: "passed",
+          evidenceNote: "Demonstrated",
+          ...(index < 2 && { nextPrompt: "Continue" }),
+        },
+      );
+    }
+    storage.finalizeOralExam(resume.id, []);
+    expect(storage.readRecentResults(chapter).map(({ title }) => title)).toEqual([
+      oralInput.title,
+      "Legacy 2",
+      "Legacy 1",
+    ]);
+  });
+
   it("accepts a freeform topic without PDF or placed skills and escapes learner text in durable inputs", () => {
     const { storage } = fixture();
     const topic = { itemId: "topic" };

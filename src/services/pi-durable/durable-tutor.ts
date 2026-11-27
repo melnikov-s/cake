@@ -27,6 +27,7 @@ import {
   projectCheckpointSource,
   tutorCheckpointTools,
 } from "./durable-tutor-checkpoints";
+import { projectTutorAssessmentHistory } from "./durable-tutor-activity";
 import { tutorMindMapInstructions, tutorMindMapTool } from "./durable-tutor-mind-map";
 import { TUTOR_PDF_INSTRUCTIONS } from "./durable-tutor-pdf";
 
@@ -154,7 +155,12 @@ export function tutorRequestMessages(topics: TopicStorage) {
       ? projectCheckpointSource(topics.checkpoints, messages, userIndex, action)
       : messages;
     // Strip legacy Tutor section deltas too, including for providers that retain mid-chat system messages.
-    const clean = projected.flatMap((message): Message[] => {
+    const history = projectTutorAssessmentHistory(
+      projected,
+      userIndex,
+      action !== undefined && action._tag !== "ReturnToChat",
+    );
+    const clean = history.flatMap((message): Message[] => {
       if (message.role !== "system" || !message.sections || !(contextKey in message.sections))
         return [message];
       const { [contextKey]: _, ...sections } = message.sections;
@@ -224,7 +230,7 @@ async function learnerEntries(root: Conversation, diagnostic = false) {
     for (const entry of page.items) {
       if (entry.kind === TUTOR_CONTEXT_ENTRY) return result;
       if (entry.kind === "pi.assistant") started = true;
-      if (entry.kind === "pi.user" && (result.length === 0 || started)) {
+      if (entry.kind === "pi.user") {
         const user = entry.model?.find((message) => message.role === "user");
         const raw = !user
           ? ""
@@ -236,6 +242,7 @@ async function learnerEntries(root: Conversation, diagnostic = false) {
         const text = durableInputPresentation(raw).text.trim();
         const command = text.toLowerCase();
         if (diagnostic && diagnosticStarts.has(command)) return result;
+        if (result.length !== 0 && !started) continue;
         const checkpoint = isTutorCheckpointTurn(text);
         if (latest && checkpoint)
           throw new Error("Use checkpoint tools to assess this learner turn");

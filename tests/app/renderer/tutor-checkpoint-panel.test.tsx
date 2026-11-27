@@ -108,9 +108,16 @@ it("submits choices and written responses, records a hint jump, and keeps answer
     "disabled",
     true,
   );
-  click("Hint: p. 18");
+  const hint = screen.getByRole("button", { name: "Show page hint" });
+  expect(hint).toHaveProperty("textContent", "Show page hint");
+  expect(hint.outerHTML).not.toContain("18");
+  expect(screen.queryByText(/p\. 18/)).toBeNull();
+  fireEvent.click(hint);
   expect(props.onQuizHint).toHaveBeenCalledWith("quiz", "q2");
+  expect(props.onCitePage).not.toHaveBeenCalled();
   await waitFor(() => expect(props.onCitePage).toHaveBeenCalledWith(target, 18));
+  update({ snapshot: [{ ...quiz, hintedQuestionIds: ["q2"] }] });
+  expect(screen.getByRole("button", { name: "Review p. 18" })).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "Mass" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Answer question 2" }), {
     target: { value: "A closed system" },
@@ -229,12 +236,23 @@ it("restores the TutorStore draft after changing assessment or returning to chat
   expect(screen.getByRole("textbox", { name: "Answer question 2" })).toHaveProperty("value", "");
 });
 
-it("does not reveal the hint source if recording hint use fails", async () => {
-  const { props } = fixture({ snapshot: [quiz], onQuizHint: vi.fn(async () => false) });
-  click("Hint: p. 18");
-  expect((await screen.findByRole("alert")).textContent).toContain("Could not open the hint");
-  expect(props.onCitePage).not.toHaveBeenCalled();
-});
+it.each(["rejected", "write error"])(
+  "keeps the page private after hint persistence is %s",
+  async (failure) => {
+    const { props } = fixture({
+      snapshot: [quiz],
+      onQuizHint: vi.fn(async () => {
+        if (failure === "write error") throw new Error("SQLite write failed");
+        return false;
+      }),
+    });
+    click("Show page hint");
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not open the hint");
+    expect(props.onCitePage).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Show page hint" }).outerHTML).not.toContain("18");
+    expect(screen.queryByText(/p\. 18/)).toBeNull();
+  },
+);
 
 it("plays and releases examiner prompts via Cake speech, and accepts a typed defense without a mic", async () => {
   const speech: WidgetSpeech = {

@@ -1,4 +1,5 @@
-import type { AssistantMessage } from "@earendil-works/pi-durable-ai";
+import type { AssistantMessage, Message } from "@earendil-works/pi-durable-ai";
+import { durableInputPresentation } from "./durable-input-presentation";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { isCanceledAssistantRequest } from "../pi/runtime/message-projection";
 import {
@@ -35,6 +36,52 @@ const toolActivities = new Map([
   ["tutor_update_oral_rubric", "Assessed oral defense"],
   ["tutor_finalize_oral_exam", "Graded oral exam"],
 ]);
+
+export function isTutorAssessmentInput(message: Message) {
+  if (message.role !== "user") return false;
+  const raw =
+    typeof message.content === "string"
+      ? message.content
+      : message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+  return isTutorCheckpointTurn(durableInputPresentation(raw).text);
+}
+
+export function hasTutorAssessmentTool(message: Message) {
+  return message.role === "toolResult"
+    ? toolActivities.has(message.toolName)
+    : message.role === "assistant" &&
+        message.content.some(
+          (block) => block.type === "toolCall" && toolActivities.has(block.name),
+        );
+}
+
+/** Only the current assessment's tool rounds can see private provider history. */
+export function projectTutorAssessmentHistory(
+  messages: readonly Message[],
+  latestUserIndex: number,
+  currentIsAssessment: boolean,
+): readonly Message[] {
+  let historicalAssessment = false;
+  const omittedCalls = new Set<string>();
+  return messages.filter((message, index) => {
+    if (message.role === "user") {
+      historicalAssessment = index < latestUserIndex && isTutorAssessmentInput(message);
+      return !historicalAssessment;
+    }
+    if (message.role === "system") return true;
+    if (currentIsAssessment && index > latestUserIndex) return true;
+    if (message.role === "assistant" && (historicalAssessment || hasTutorAssessmentTool(message))) {
+      for (const block of message.content)
+        if (block.type === "toolCall") omittedCalls.add(block.id);
+      return false;
+    }
+    return (
+      !historicalAssessment &&
+      !hasTutorAssessmentTool(message) &&
+      !(message.role === "toolResult" && omittedCalls.has(message.toolCallId))
+    );
+  });
+}
 
 export function tutorActivityPart(id: string, title: string): Extract<UiPart, { kind: "context" }> {
   return { id, kind: "context", title, text: "" };

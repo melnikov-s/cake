@@ -128,10 +128,22 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
     CREATE TABLE IF NOT EXISTS tutor_checkpoints (
       id TEXT PRIMARY KEY, item_id TEXT NOT NULL, chapter_id TEXT NOT NULL,
       kind TEXT NOT NULL CHECK(kind IN ('quiz', 'oral')), start_entry_id TEXT NOT NULL UNIQUE,
-      data TEXT NOT NULL
+      data TEXT NOT NULL, completion_order INTEGER
     );
     CREATE INDEX IF NOT EXISTS tutor_checkpoints_target ON tutor_checkpoints(item_id, chapter_id, kind);
   `);
+  // Old completed rows have no recoverable grading order. Keep them as a fallback,
+  // with known completions ahead of them and the former rowid order among them.
+  if (
+    !db
+      .prepare("PRAGMA table_info(tutor_checkpoints)")
+      .all()
+      .some(({ name }) => name === "completion_order")
+  )
+    db.exec("ALTER TABLE tutor_checkpoints ADD COLUMN completion_order INTEGER");
+  db.exec(`CREATE INDEX IF NOT EXISTS tutor_checkpoints_recent
+    ON tutor_checkpoints(item_id, chapter_id, completion_order)
+    WHERE json_type(data, '$.result') = 'object'`);
   const byId = db.prepare("SELECT data FROM tutor_checkpoints WHERE id = ?");
   const byEntry = db.prepare("SELECT data FROM tutor_checkpoints WHERE start_entry_id = ?");
   const latest = db.prepare(`SELECT data FROM tutor_checkpoints
@@ -142,9 +154,16 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
     ORDER BY c.rowid DESC`);
   const recentCompleted = db.prepare(`SELECT data FROM tutor_checkpoints
     WHERE item_id = ? AND chapter_id = ? AND json_type(data, '$.result') = 'object'
-    ORDER BY rowid DESC LIMIT ?`);
-  const insert = db.prepare("INSERT INTO tutor_checkpoints VALUES (?, ?, ?, ?, ?, ?)");
+    ORDER BY completion_order DESC, rowid DESC LIMIT ?`);
+  const insert = db.prepare(`INSERT INTO tutor_checkpoints
+    (id, item_id, chapter_id, kind, start_entry_id, data) VALUES (?, ?, ?, ?, ?, ?)`);
   const update = db.prepare("UPDATE tutor_checkpoints SET data = ? WHERE id = ?");
+  const complete = db.prepare(`UPDATE tutor_checkpoints AS attempt SET data = ?,
+    completion_order = 1 + COALESCE((
+      SELECT max(previous.completion_order) FROM tutor_checkpoints AS previous
+      WHERE previous.item_id = attempt.item_id AND previous.chapter_id = attempt.chapter_id
+        AND json_type(previous.data, '$.result') = 'object'
+    ), 0) WHERE id = ?`);
   const get = (id: string) => {
     const row = byId.get(id);
     if (!row) throw new Error("Tutor checkpoint not found");
@@ -153,7 +172,7 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
   const store = (checkpoint: StoredCheckpoint) => {
     const encoded = JSON.stringify(checkpoint);
     decode(encoded); // Validate before writes, not just on the next read.
-    update.run(encoded, checkpoint.id);
+    (checkpoint.result ? complete : update).run(encoded, checkpoint.id);
     return publicCheckpoint(checkpoint);
   };
   const transaction = <T>(fn: () => T) => {

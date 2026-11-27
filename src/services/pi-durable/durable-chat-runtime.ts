@@ -608,6 +608,7 @@ export async function createDurableCakeChatRuntime(
           pdfRetrieval.projectMessages(projectTutorRequest(messages)),
       }),
     storage,
+    tutor,
     shutdownResource: shutdownResource(sessionId),
     models,
     registry,

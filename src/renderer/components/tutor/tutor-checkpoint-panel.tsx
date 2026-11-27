@@ -139,7 +139,7 @@ function QuizSheet({
               >
                 {result || quiz.hintedQuestionIds?.includes(question.id)
                   ? `Review p. ${page}`
-                  : `Hint: p. ${page}`}
+                  : "Show page hint"}
               </Button>
             )}
           </fieldset>

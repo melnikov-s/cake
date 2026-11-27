@@ -64,6 +64,7 @@ import { AntigravityReplyEntry, isAntigravityOriginal } from "./durable-antigrav
 const Boundary = Schema.Struct({
   input: Schema.Int,
   marker: Schema.Int,
+  tutorMemoryMarker: Schema.optionalKey(Schema.Int),
   overflowInput: Schema.optionalKey(Schema.Int),
 });
 type Boundary = Schema.Schema.Type<typeof Boundary>;
@@ -123,6 +124,7 @@ export async function openDurableChatEngine(options: {
   registry: Registry;
   agent?: AgentChange;
   memory: DurableMemoryOptions;
+  tutor?: boolean;
   contextLimitTokens?: () => number;
   /** Project transient sources at the provider boundary; durable entries are never rewritten. */
   projectRequestMessages?: (messages: readonly Message[]) => readonly Message[];
@@ -155,6 +157,7 @@ export async function openDurableChatEngine(options: {
     if (messages[0]?.role === "system") await markSystemCarried(tx, root.id);
     if (input !== undefined) boundary.input = input;
     boundary.marker = reset.id;
+    if (options.tutor) boundary.tutorMemoryMarker = reset.id;
   };
   const now = () => options.now?.() ?? Date.now();
   // A single SDK-boundary worker serializes indexing with request preparation. It does not
@@ -233,6 +236,19 @@ export async function openDurableChatEngine(options: {
   };
   const projectRequest = (messages: readonly Message[]) =>
     options.projectRequestMessages?.(messages) ?? messages;
+  const isLegacyTutorHead = (id: EntryId | undefined, boundary: Boundary | undefined) =>
+    options.tutor && boundary && id === boundary.marker && boundary.tutorMemoryMarker !== id;
+  const withoutLegacyTutorHandoff = (
+    active: Awaited<ReturnType<Conversation["context"]>>,
+    boundary: Boundary | undefined,
+  ) => {
+    // Old Tutor memory may already summarize a key. Omit the derived handoff, not
+    // the originals or any real learner inputs copied into the same reset.
+    if (!isLegacyTutorHead(active.head?.id, boundary)) return active.messages;
+    const head = active.entries.findIndex(({ id }) => id === active.head?.id);
+    const handoff = active.contributions[head]?.find(({ role }) => role === "user");
+    return handoff ? active.messages.filter((message) => message !== handoff) : active.messages;
+  };
   const models = durableModelFacade(options.models, {
     streamSimple(model, request, streamOptions) {
       const stream = createAssistantMessageEventStream();
@@ -325,7 +341,7 @@ export async function openDurableChatEngine(options: {
         const policy = await Schema.decodeUnknownPromise(ContextPolicy)(
           (await harness.snapshot(ContextPolicyDoc, root.id, context)) ?? { requestHead: null },
         );
-        const projected = projectRequest(active.messages);
+        const projected = projectRequest(withoutLegacyTutorHandoff(active, boundary));
         const previousRequest =
           policy?.requestHead === (active.head?.id ?? null) &&
           policy.requestSystem === durableSystemFingerprint(projected) &&
@@ -507,7 +523,7 @@ export async function openDurableChatEngine(options: {
           const requestedAt = now();
           await acknowledgeScheduledInputs(root, options.storage, requestedAt);
           const evidence = durableCacheEvidence(model.api);
-          const outgoing = projectRequest(active.messages);
+          const outgoing = projectRequest(withoutLegacyTutorHandoff(active, boundary));
           preparing = false;
           const source = options.models.streamSimple(
             model,
@@ -663,6 +679,7 @@ export async function openDurableChatEngine(options: {
     );
     memory = createDurableChatMemory(harness, root, options.storage, {
       ...options.memory,
+      ...(options.tutor && { tutor: true }),
       onConsolidating: () => {
         if (activity) {
           activity = "consolidating";
@@ -864,12 +881,12 @@ export async function openDurableChatEngine(options: {
           },
         );
         const handoff =
-          active.head?.id === boundary?.marker
+          active.head?.id === boundary?.marker && !isLegacyTutorHead(active.head?.id, boundary)
             ? active.head?.model?.find((message) => message.role === "user")
             : undefined;
         const configuredLimitTokens =
           options.contextLimitTokens?.() ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS;
-        const projected = projectRequest(active.messages);
+        const projected = projectRequest(withoutLegacyTutorHandoff(active, boundary));
         const cache =
           policy?.requestHead === (active.head?.id ?? null) &&
           policy.requestSystem === durableSystemFingerprint(projected) &&
@@ -894,10 +911,10 @@ export async function openDurableChatEngine(options: {
         // Only Cake's committed memory reset supplies range handles. User-authored
         // lookalike markup (including copied clocks) is still an original message.
         const handoff =
-          context.head?.id === boundary?.marker
+          context.head?.id === boundary?.marker && !isLegacyTutorHead(context.head?.id, boundary)
             ? context.head?.model?.find((message) => message.role === "user")
             : undefined;
-        return durableContextInspection(context.messages, cwd, handoff);
+        return durableContextInspection(withoutLegacyTutorHandoff(context, boundary), cwd, handoff);
       },
       async close() {
         commits.detach();

@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   AssistantEntry,
@@ -9,6 +12,8 @@ import {
   defineExtension,
   type Conversation,
 } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import type { ToolCall } from "@earendil-works/pi-durable-ai";
 import { afterEach, expect, it, vi } from "vitest";
 import { encodeTutorCheckpointTurn } from "../../../../src/contracts/tutor/tutor-checkpoint";
 import {
@@ -18,9 +23,13 @@ import {
 import { openDurableChatEngine } from "../../../../src/services/pi-durable/durable-chat-engine";
 import { readDurableOriginalPage } from "../../../../src/services/pi-durable/durable-chat-history";
 import { durableInputText } from "../../../../src/services/pi-durable/durable-input-presentation";
-import { markTutorContext, tutorTools } from "../../../../src/services/pi-durable/durable-tutor";
+import {
+  markTutorContext,
+  tutorRequestMessages,
+  tutorTools,
+} from "../../../../src/services/pi-durable/durable-tutor";
 import { openTopicStorage } from "../../../../src/services/tutor/topic-storage";
-import { durableAnswer, durableModels } from "../../../fixtures/durable-chat";
+import { durableAnswer, durableModel, durableModels } from "../../../fixtures/durable-chat";
 
 const context = BACKGROUND_CONTEXT;
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -31,6 +40,7 @@ afterEach(async () => {
 async function fixture(
   models = durableModels().models,
   extensions: ReturnType<typeof defineExtension>[] = [],
+  options: Partial<Parameters<typeof openDurableChatEngine>[0]> = {},
 ) {
   const registry = createRegistry();
   for (const extension of extensions) registry.install(extension);
@@ -43,9 +53,16 @@ async function fixture(
     settings: { contextRetentionMs: 0 },
     onChanged: vi.fn(),
     onReport: vi.fn(),
+    ...options,
   });
-  cleanups.push(() => engine.close());
-  return engine;
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    await engine.close();
+  };
+  cleanups.push(close);
+  return { ...engine, close };
 }
 
 it("projects a private quiz as public activity in live, running, settled and result-only pages without changing Pi history", async () => {
@@ -147,62 +164,251 @@ it("projects a private quiz as public activity in live, running, settled and res
   );
 });
 
-it("requires a third real answer when a chapter diagnostic was started from the button", async () => {
-  const storage = openTopicStorage(":memory:");
-  cleanups.push(() => storage.close());
-  const text = "A chapter covering closed operations on the integers.";
-  const outline = {
-    title: "Numbers",
-    outlineSource: "bookmarks",
-    pageOneOffset: 1,
-    pageOneSource: "labels",
-    pageQualities: ["readable"],
-    chapters: [
-      {
-        title: "Closure",
-        startPage: 1,
-        endPage: 1,
-        sections: [{ title: "Closure", startPage: 1, endPage: 1, text, tokenEstimate: 12 }],
-      },
-    ],
-  } as const;
-  storage.insertBook(randomUUID(), "starter-book", [text], null, outline);
-  const book = storage.getContext();
-  if (book?.kind !== "book") throw new Error("Expected the fixture book");
-  let root: Conversation;
-  const tutor = defineExtension({ name: "tutor", tools: tutorTools(storage, () => root) });
-  const models = durableModels((_request, index) => {
-    if (index !== 3 && index !== 5) return durableAnswer("Next diagnostic question?");
-    return durableAnswer("", [
-      {
-        type: "toolCall",
-        id: `place-${index}`,
-        name: TUTOR_RECORD_DIAGNOSTIC,
-        arguments: {
-          itemId: book.id,
-          chapterId: book.activeChapterId,
-          focusIndex: 0,
-          placements: [{ title: "Closure", level: 2, rationale: "Explained using integers" }],
+it.each([{ prior: [] }, { prior: ["How does division work?", "Can we discuss zero?"] }])(
+  "requires three real answers after the latest diagnostic Start ($prior)",
+  async ({ prior }) => {
+    const storage = openTopicStorage(":memory:");
+    cleanups.push(() => storage.close());
+    const text = "A chapter covering closed operations on the integers.";
+    const outline = {
+      title: "Numbers",
+      outlineSource: "bookmarks",
+      pageOneOffset: 1,
+      pageOneSource: "labels",
+      pageQualities: ["readable"],
+      chapters: [
+        {
+          title: "Closure",
+          startPage: 1,
+          endPage: 1,
+          sections: [{ title: "Closure", startPage: 1, endPage: 1, text, tokenEstimate: 12 }],
         },
-      },
-    ]);
-  });
-  ({ root } = await fixture(models.models, [tutor]));
-  await markTutorContext(root, book);
-  const send = async (text: string) => {
-    const submission = await root.submit(
-      { type: "input", content: durableInputText(text, [], false) },
-      context,
+      ],
+    } as const;
+    storage.insertBook(randomUUID(), "starter-book", [text], null, outline);
+    const book = storage.getContext();
+    if (book?.kind !== "book") throw new Error("Expected the fixture book");
+    let root: Conversation;
+    const tutor = defineExtension({ name: "tutor", tools: tutorTools(storage, () => root) });
+    const models = durableModels((_request, index) => {
+      const answerIndex = index - prior.length;
+      if (answerIndex !== 2 && answerIndex !== 4 && answerIndex !== 6)
+        return durableAnswer("Next diagnostic question?");
+      return durableAnswer("", [
+        {
+          type: "toolCall",
+          id: `place-${index}`,
+          name: TUTOR_RECORD_DIAGNOSTIC,
+          arguments: {
+            itemId: book.id,
+            chapterId: book.activeChapterId,
+            focusIndex: 0,
+            placements: [{ title: "Closure", level: 2, rationale: "Explained using integers" }],
+          },
+        },
+      ]);
+    });
+    ({ root } = await fixture(models.models, [tutor]));
+    await markTutorContext(root, book);
+    const send = async (text: string) => {
+      const submission = await root.submit(
+        { type: "input", content: durableInputText(text, [], false) },
+        context,
+      );
+      await submission.wait(context);
+    };
+    for (const question of prior) await send(question);
+    await send(tutorDiagnosticPrompts.book);
+    await send("Two integers add to another integer.");
+    expect(storage.getContext()?.diagnosticComplete).toBe(false);
+    await send("A quotient can be a fraction.");
+    expect(storage.getContext()?.diagnosticComplete).toBe(false);
+    expect(JSON.stringify((await root.entries({}, 30, undefined, context)).items)).toContain(
+      "at least three diagnostic questions",
     );
-    await submission.wait(context);
-  };
-  await send(tutorDiagnosticPrompts.book);
-  await send("Two integers add to another integer.");
-  await send("A quotient can be a fraction.");
-  expect(storage.getContext()?.diagnosticComplete).toBe(false);
-  expect(JSON.stringify((await root.entries({}, 30, undefined, context)).items)).toContain(
-    "at least three diagnostic questions",
+    await send("Doubling an integer never produces a fraction.");
+    expect(storage.getContext()?.diagnosticComplete).toBe(true);
+  },
+);
+
+async function sendTutorInput(root: Conversation, text: string) {
+  const submission = await root.submit(
+    { type: "input", content: durableInputText(text, [], false) },
+    context,
   );
-  await send("Doubling an integer never produces a fraction.");
-  expect(storage.getContext()?.diagnosticComplete).toBe(true);
+  await submission.wait(context);
+}
+
+it("keeps an open quiz's private originals out of Return to Chat, teaching and compaction, but serves them to grading", async () => {
+  const learning = openTopicStorage(":memory:");
+  cleanups.push(() => learning.close());
+  const active = learning.select({ _tag: "CreateTopic", title: "Integer arithmetic" });
+  if (!active) throw new Error("Expected active topic");
+  const target = { itemId: active.id };
+  const secret = "ASSESSMENT_ONLY_RUBRIC";
+  const correctOption = "ASSESSMENT_ONLY_OPTION_KEY";
+  const privateReply = "ASSESSMENT_ONLY_PROSE";
+  const privateReasoning = "ASSESSMENT_ONLY_REASONING";
+  const start = encodeTutorCheckpointTurn({ _tag: "Start", kind: "quiz", target });
+  const tool = (name: string, args: ToolCall["arguments"] = {}): ToolCall => ({
+    type: "toolCall",
+    id: name,
+    name,
+    arguments: args,
+  });
+  let quizId: string;
+  const { models, requests } = durableModels((_request, index) => {
+    if (index === 2)
+      return durableAnswer("", [
+        { type: "thinking", thinking: privateReasoning },
+        tool("tutor_start_quiz", {
+          ...target,
+          title: "Quiz",
+          passThresholdPct: 75,
+          questions: [
+            {
+              id: "q1",
+              kind: "mcq",
+              prompt: "Pick a prime",
+              options: [
+                { id: correctOption, text: "7" },
+                { id: "b", text: "8" },
+              ],
+              correctOptionId: correctOption,
+              rubricHint: secret,
+            },
+            { id: "q2", kind: "short", prompt: "Why is it prime?", rubricHint: secret },
+          ],
+        }),
+      ]);
+    if (index === 3 || index === 9)
+      return durableAnswer(privateReply + " explanation ".repeat(100));
+    if (index === 7) return durableAnswer("", [tool("tutor_get_checkpoint_turn")]);
+    if (index === 8)
+      return durableAnswer("", [
+        tool("tutor_record_quiz_result", {
+          checkpointId: quizId,
+          grades: [
+            { questionId: "q1", points: 2, feedback: "Correct" },
+            { questionId: "q2", points: 2, feedback: "Good explanation" },
+          ],
+          summaryNotes: "Understands primes",
+        }),
+      ]);
+    return durableAnswer("Normal lesson response");
+  });
+  const summarize = vi.fn(async () => "SAFE_TEACHING_SUMMARY");
+  let root: Conversation;
+  const tutor = defineExtension({ name: "tutor", tools: tutorTools(learning, () => root) });
+  const engine = await fixture(models, [tutor], {
+    tutor: true,
+    projectRequestMessages: tutorRequestMessages(learning),
+    memory: { budget: () => 4_000, summarize },
+  });
+  ({ root } = engine);
+  await markTutorContext(root, active);
+  await sendTutorInput(root, "BEFORE_QUIZ " + "Discuss prime numbers. ".repeat(60));
+  await sendTutorInput(root, start);
+  const quiz = learning.checkpoints.read()[0];
+  if (quiz?.kind !== "quiz") throw new Error("Expected an open quiz");
+  quizId = quiz.id;
+  expect(quiz.result).toBeNull();
+  const startFollowup = JSON.stringify(requests[2]);
+  expect(startFollowup).toContain(secret);
+  expect(startFollowup).toContain(`"correctOptionId":"${correctOption}"`);
+  await sendTutorInput(root, encodeTutorCheckpointTurn({ _tag: "ReturnToChat", target }));
+  await sendTutorInput(root, "What is the grader looking for?");
+  expect(JSON.stringify(requests[4])).toContain("What is the grader looking for?");
+  await engine.compact(durableModel);
+  const handoff = JSON.stringify((await root.context(context)).head?.model);
+  expect(handoff).toContain("SAFE_TEACHING_SUMMARY");
+  expect(handoff).not.toContain("ASSESSMENT_ONLY_");
+  await sendTutorInput(root, "Teach me more about primes");
+  expect(JSON.stringify(requests[5])).toContain("SAFE_TEACHING_SUMMARY");
+
+  await sendTutorInput(
+    root,
+    encodeTutorCheckpointTurn({
+      _tag: "QuizAnswers",
+      checkpointId: quizId,
+      answers: [
+        { questionId: "q1", answer: correctOption },
+        { questionId: "q2", answer: "Only two divisors" },
+      ],
+    }),
+  );
+  expect(JSON.stringify(requests[6])).toContain(correctOption); // submitted assessment answer
+  expect(JSON.stringify(requests[6])).not.toContain(secret);
+  expect(JSON.stringify(requests[7])).toContain(secret); // private grading tool result
+  expect(learning.checkpoints.read()[0]?.result).toMatchObject({ scorePct: 100 });
+  await sendTutorInput(root, "Keep teaching");
+  for (const request of [...requests.slice(3, 6), requests[9]])
+    expect(JSON.stringify(request)).not.toContain("ASSESSMENT_ONLY_");
+  expect(JSON.stringify(requests[9])).toContain("Understands primes");
+  await engine.compact(durableModel);
+  await sendTutorInput(root, "Continue after grading and compaction");
+  expect(JSON.stringify(requests[10])).not.toContain("ASSESSMENT_ONLY_");
+  expect(JSON.stringify(requests[10])).toContain("Understands primes");
+  expect(summarize).toHaveBeenCalled();
+  for (const call of summarize.mock.calls)
+    expect(JSON.stringify(call)).not.toContain("ASSESSMENT_ONLY_");
+  const originals = JSON.stringify((await root.entries({}, 100, undefined, context)).items);
+  for (const marker of [secret, correctOption, privateReply, privateReasoning])
+    expect(originals).toContain(marker);
+});
+
+it("does not send legacy Tutor summaries and rebuilds the memory handoff without assessment originals", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cake-tutor-memory-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "history.sqlite");
+  const learning = openTopicStorage(":memory:");
+  cleanups.push(() => learning.close());
+  const active = learning.select({ _tag: "CreateTopic", title: "Arithmetic" });
+  if (!active) throw new Error("Expected active topic");
+  const marker = "LEGACY_ASSESSMENT_SECRET";
+  const oldModels = durableModels((_request, index) =>
+    durableAnswer(index === 2 ? marker + " private prose ".repeat(75) : "Old teaching reply"),
+  );
+  const legacy = await fixture(oldModels.models, [], {
+    storage: await openNodeSqliteStorage(path),
+    memory: {
+      budget: () => 4_000,
+      summarize: async ({ context }) => (context.includes(marker) ? marker : "Legacy lesson"),
+    },
+  });
+  await sendTutorInput(legacy.root, "LEGACY_TEACHING_QUESTION");
+  await sendTutorInput(
+    legacy.root,
+    encodeTutorCheckpointTurn({
+      _tag: "Start",
+      kind: "quiz",
+      target: { itemId: active.id },
+    }),
+  );
+  await legacy.compact(durableModel);
+  expect(JSON.stringify((await legacy.root.context(context)).head?.model)).toContain(marker);
+  await legacy.close();
+
+  const { models, requests } = durableModels();
+  const summarize = vi.fn(async () => "REBUILT_LESSON_SUMMARY");
+  const current = await fixture(models, [], {
+    storage: await openNodeSqliteStorage(path),
+    tutor: true,
+    projectRequestMessages: tutorRequestMessages(learning),
+    memory: { budget: () => 4_000, summarize },
+  });
+  expect(JSON.stringify(await current.contextInspection("/fixture"))).not.toContain(marker);
+  await sendTutorInput(current.root, "Resume lesson. ".repeat(120));
+  expect(JSON.stringify(requests[0])).not.toContain(marker);
+  await current.compact(durableModel);
+  await sendTutorInput(current.root, "What did we study?");
+  const reopened = JSON.stringify(requests.at(-1));
+  expect(reopened).toContain("LEGACY_TEACHING_QUESTION");
+  expect(reopened).toContain("REBUILT_LESSON_SUMMARY");
+  expect(reopened).not.toContain(marker);
+  expect(summarize).toHaveBeenCalled();
+  expect(JSON.stringify(summarize.mock.calls)).not.toContain(marker);
+  expect(JSON.stringify((await current.root.entries({}, 100, undefined, context)).items)).toContain(
+    marker,
+  );
 });
