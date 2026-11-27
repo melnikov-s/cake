@@ -399,7 +399,7 @@ export const makeBackendLive = <HostServices, HostError>(
         Effect.repeat(Schedule.spaced("1 second")),
         Effect.forkScoped,
       );
-      yield* delegatedCompletionReviews.reconcile().pipe(
+      yield* delegatedCompletionReviews.makeReconciler().pipe(
         Effect.catch((error) => Effect.logError("Delegated completion review pass failed", error)),
         Effect.repeat(Schedule.spaced("1 second")),
         Effect.forkScoped,

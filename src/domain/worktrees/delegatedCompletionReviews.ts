@@ -15,7 +15,7 @@ import {
 } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
-import { reviewDelegatedResult } from "../projects/projectTodos";
+import { planDelegatedReviews, reviewDelegatedResult } from "../projects/projectTodos";
 
 // Give the source session and landing admission room to settle before flagging a delay.
 const LANDING_GRACE_MS = 60_000;
@@ -31,14 +31,21 @@ const hasSettled = (request: AutoMergeRequest) =>
   request.state === "landed" ||
   (request.state === "failed" && (request.readyToMerge || request.outcome));
 
+interface ReviewDecision {
+  readonly id: string;
+  readonly workspacePath: string;
+  readonly settledAt: string | null;
+  readonly reason: string;
+  readonly availableAt?: number;
+}
+
 function decision(
   owner: SessionRelationship,
   document: SessionFamilyDocument,
   requests: readonly AutoMergeRequest[],
   application: ApplicationStateValue,
   landing: WorktreeLandingCoordinatorState,
-  now: number,
-) {
+): ReviewDecision | undefined {
   const { sessionId, projectPath, taskCompletion } = owner;
   if (owner.purpose !== "delegated") return;
   const project = application.projects.find((item) => item.path === projectPath);
@@ -105,6 +112,7 @@ function decision(
   )
     return;
   let reason: string | undefined;
+  let availableAt: number | undefined;
   if (request.outcome?.merged && !request.outcome.resolutionSucceeded)
     reason = `Review session resolution; the work was already merged. ${request.outcome.message}`;
   else if (waitingForRepair)
@@ -127,77 +135,150 @@ function decision(
     reason = "Review the worktree. Auto-merge authorization changed; fresh readiness is required.";
   else if (
     settledAt !== null &&
-    now - Date.parse(settledAt) >= LANDING_GRACE_MS &&
     (request.message === "Waiting for session to become idle" ||
       (operation && !["failed", "landed", "complete"].includes(operation.phase)))
-  )
+  ) {
+    availableAt = Date.parse(settledAt) + LANDING_GRACE_MS;
+    if (!Number.isFinite(availableAt)) return;
     reason =
       "Review the completed work; auto-merge is still waiting for the worktree to become available.";
+  }
   return reason
     ? {
         id: `delegated-completion:${root.id}`,
         workspacePath: request.workspacePath,
         settledAt,
         reason,
+        ...(availableAt === undefined ? null : { availableAt }),
       }
     : undefined;
 }
 
-/** A restart-safe projection of outstanding decisions, never an input or landing scheduler. */
-export const reconcile = Effect.fn("DelegatedCompletionReviews.reconcile")(function* () {
-  const storage = yield* SessionFamilyStorage;
-  const application = yield* ApplicationState;
-  const document = yield* storage.state();
-  const now = yield* Clock.currentTimeMillis;
-  const landing = yield* landingState();
-  const state = application.snapshot();
+interface ReviewInputs {
+  readonly document: SessionFamilyDocument;
+  readonly application: ApplicationStateValue;
+  readonly landing: WorktreeLandingCoordinatorState;
+}
+
+function sameInputs(a: ReviewInputs, b: ReviewInputs) {
+  return (
+    a.document === b.document &&
+    a.application.projects === b.application.projects &&
+    a.application.cakeChatTodos === b.application.cakeChatTodos &&
+    a.landing.operations === b.landing.operations &&
+    a.landing.autoMergeProjects === b.landing.autoMergeProjects &&
+    a.landing.autoMergeRunId === b.landing.autoMergeRunId
+  );
+}
+
+function planReviews({ document, application, landing }: ReviewInputs) {
+  if (!document.sessionPurposes?.length) return [];
   const bySession = new Map<string, AutoMergeRequest[]>();
   for (const request of document.autoMergeRequests ?? []) {
     const requests = bySession.get(request.sessionId);
     if (requests) requests.push(request);
     else bySession.set(request.sessionId, [request]);
   }
-  for (const owner of document.sessionPurposes ?? []) {
+  let plan: ReturnType<typeof planDelegatedReviews> | undefined;
+  return document.sessionPurposes.flatMap((owner) => {
     const review = decision(
       owner,
       document,
       bySession.get(owner.sessionId) ?? [],
-      state,
+      application,
       landing,
-      now,
     );
-    if (!review) continue;
-    yield* reviewDelegatedResult(
-      { ...review, sessionId: owner.sessionId },
-      Effect.gen(function* () {
-        const configuration = yield* ProjectSessionConfiguration;
-        if (
-          (yield* resolutionNamespace(owner.sessionId, {
-            cwd: review.workspacePath,
-            activeRoot: configuration.sessionDirectory,
-            resolvedRoot: configuration.resolvedSessionDirectory,
-          })) === "resolved"
-        )
-          return false;
-        const latest = yield* storage.state();
-        const relationship = latest.sessionPurposes?.find(
-          (item) => item.sessionId === owner.sessionId,
-        );
-        // Recheck after the archive lookup: a new assignment, resolution, or landing may have won.
-        const current =
-          relationship &&
-          decision(
-            relationship,
-            latest,
-            latest.autoMergeRequests?.filter((item) => item.sessionId === owner.sessionId) ?? [],
-            application.snapshot(),
-            yield* landingState(),
-            now,
+    if (!review) return [];
+    plan ??= planDelegatedReviews(application);
+    const todo = plan({ ...review, sessionId: owner.sessionId });
+    return todo ? [{ review, todo }] : [];
+  });
+}
+
+/** The serial recovery worker owns one in-memory plan. Snapshots invalidate it; the clock
+ * only wakes pending work. No result is persisted here except through to-do authority. */
+export function makeReconciler() {
+  let previous: ReviewInputs | undefined;
+  let pending: ReturnType<typeof planReviews> = [];
+  let nextPassAt = Infinity;
+
+  return Effect.fn("DelegatedCompletionReviews.reconcile")(function* () {
+    const storage = yield* SessionFamilyStorage;
+    const application = yield* ApplicationState;
+    // Keep reading the file identity even when idle, including out-of-band changes.
+    const document = yield* storage.state();
+    const inputs = {
+      document,
+      application: application.snapshot(),
+      landing: yield* landingState(),
+    };
+    const now = yield* Clock.currentTimeMillis;
+    const unchanged = previous !== undefined && sameInputs(previous, inputs);
+    if (unchanged && now < nextPassAt) return;
+
+    const remaining: typeof pending = [];
+    let next = Infinity;
+    for (const candidate of unchanged ? pending : planReviews(inputs)) {
+      const { review, todo } = candidate;
+      const { sessionId } = todo.input;
+      if (review.availableAt !== undefined && now < review.availableAt) {
+        next = Math.min(next, review.availableAt);
+        remaining.push(candidate);
+        continue;
+      }
+      let retry = false;
+      yield* reviewDelegatedResult(
+        todo,
+        Effect.gen(function* () {
+          const configuration = yield* ProjectSessionConfiguration;
+          if (
+            (yield* resolutionNamespace(sessionId, {
+              cwd: review.workspacePath,
+              activeRoot: configuration.sessionDirectory,
+              resolvedRoot: configuration.resolvedSessionDirectory,
+            })) === "resolved"
+          ) {
+            // Archive visibility is independent of these snapshots. Retry just this candidate.
+            retry = true;
+            return false;
+          }
+          const latest = yield* storage.state();
+          const currentInputs = {
+            document: latest,
+            application: application.snapshot(),
+            landing: yield* landingState(),
+          };
+          if (sameInputs(inputs, currentInputs)) return true;
+          // A new assignment, resolution, or landing may have won during the archive lookup.
+          const relationship = latest.sessionPurposes?.find((item) => item.sessionId === sessionId);
+          const current =
+            relationship &&
+            decision(
+              relationship,
+              latest,
+              latest.autoMergeRequests?.filter((item) => item.sessionId === sessionId) ?? [],
+              currentInputs.application,
+              currentInputs.landing,
+            );
+          return (
+            current?.id === review.id &&
+            current.reason === review.reason &&
+            (current.availableAt === undefined || current.availableAt <= now)
           );
-        return current?.id === review.id && current.reason === review.reason;
-      }),
-    ).pipe(
-      Effect.catch((error) => Effect.logWarning("Could not surface delegated completion", error)),
-    );
-  }
-});
+        }),
+      ).pipe(
+        Effect.catch((error) => {
+          retry = true;
+          return Effect.logWarning("Could not surface delegated completion", error);
+        }),
+      );
+      if (retry) {
+        next = Math.min(next, now);
+        remaining.push(candidate);
+      }
+    }
+    previous = inputs;
+    pending = remaining;
+    nextPassAt = next;
+  })();
+}

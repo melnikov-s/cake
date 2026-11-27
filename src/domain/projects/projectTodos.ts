@@ -119,12 +119,12 @@ const sameSession = (a: string, b: string) => {
   const reverse = resolveSessionReference(b, [a]);
   return (match.ok && match.sessionId === b) || (reverse.ok && reverse.sessionId === a);
 };
+const todoLists = (state: ApplicationStateValue) => [
+  { scope: CAKE_CHAT_TODO_SCOPE, todos: state.cakeChatTodos },
+  ...state.projects.map((project) => ({ scope: project.path, todos: project.todos })),
+];
 function owners(state: ApplicationStateValue, sessionId: string) {
-  const lists = [
-    { scope: CAKE_CHAT_TODO_SCOPE, todos: state.cakeChatTodos },
-    ...state.projects.map((project) => ({ scope: project.path, todos: project.todos })),
-  ];
-  return lists.flatMap(({ scope, todos }) =>
+  return todoLists(state).flatMap(({ scope, todos }) =>
     (todos?.items ?? []).flatMap((item) =>
       ownedSessions(item).some((id) => sameSession(id, sessionId)) ? [{ scope, item }] : [],
     ),
@@ -511,44 +511,90 @@ export function isCompletionReview(item: ProjectTodo) {
   );
 }
 
+interface DelegatedResult {
+  readonly sessionId: string;
+  readonly id: string;
+  readonly reason: string;
+  readonly settledAt: string | null;
+}
+
+function matchesCompletionReview(item: ProjectTodo, input: DelegatedResult) {
+  if (item.state !== "open") return false;
+  if (item.completionReviews?.[input.sessionId] === input.id)
+    // Keep an open automatic decision truthful if landing later stops or partially succeeds.
+    return (
+      item.needsAttention === true &&
+      item.attentionRequestId === input.id &&
+      item.attentionReason !== input.reason
+    );
+  // A historical declaration has no reliable ordering relative to a prior human decision.
+  return (
+    !item.needsAttention &&
+    (input.settledAt ? !item.createdAt || item.createdAt <= input.settledAt : !item.attentionReason)
+  );
+}
+
+interface DelegatedReviewPlan {
+  readonly input: DelegatedResult;
+  readonly state: ApplicationStateValue;
+  readonly owner: { readonly scope: string; readonly item: ProjectTodo };
+}
+
+/** One ownership index per planning snapshot. Bucket exact IDs and legacy suffixes together;
+ * the existing reference matcher still decides equality, and a suffix alone cannot receive a review. */
+export function planDelegatedReviews(state: ApplicationStateValue) {
+  const key = (id: string) => id.slice(-8).toLowerCase();
+  type Entry = DelegatedReviewPlan["owner"] & { readonly ids: readonly string[] };
+  const index = new Map<string, Entry[]>();
+  for (const { scope, todos } of todoLists(state)) {
+    for (const item of todos?.items ?? []) {
+      const ids = ownedSessions(item);
+      const entry = { scope, item, ids };
+      for (const bucket of new Set(ids.map(key))) {
+        const entries = index.get(bucket);
+        if (entries) entries.push(entry);
+        else index.set(bucket, [entry]);
+      }
+    }
+  }
+  return (result: DelegatedResult): DelegatedReviewPlan | undefined => {
+    let owner: Entry | undefined;
+    for (const entry of index.get(key(result.sessionId)) ?? []) {
+      if (!entry.ids.some((id) => sameSession(id, result.sessionId))) continue;
+      if (owner) return;
+      owner = entry;
+    }
+    if (!owner?.ids.includes(result.sessionId)) return;
+    const input = { ...result, reason: result.reason.trim().slice(0, 512).trimEnd() };
+    if (matchesCompletionReview(owner.item, input)) return { input, state, owner };
+  };
+}
+
 /** Project the decision, without enqueuing input or claiming/acknowledging the result report. */
 export const reviewDelegatedResult = Effect.fn("ProjectTodos.reviewDelegatedResult")(function* <
   E,
   R,
->(
-  input: {
-    readonly sessionId: string;
-    readonly id: string;
-    readonly reason: string;
-    readonly settledAt: string | null;
-  },
-  isOutstanding: Effect.Effect<boolean, E, R>,
-) {
+>(plan: DelegatedReviewPlan, isOutstanding: Effect.Effect<boolean, E, R>) {
   const application = yield* ApplicationState;
-  const { sessionId, id, settledAt } = input;
-  const reason = input.reason.trim().slice(0, 512).trimEnd();
-  const matches = (item: ProjectTodo) => {
-    if (item.state !== "open" || !projectTodoSessionIds(item).includes(sessionId)) return false;
-    const shown = item.completionReviews?.[sessionId] === id;
-    if (shown)
-      // Keep an open automatic decision truthful if landing later stops or partially succeeds.
-      return (
-        item.needsAttention === true &&
-        item.attentionRequestId === id &&
-        item.attentionReason !== reason
-      );
-    // A historical declaration has no reliable ordering relative to a prior human decision.
-    return (
-      !item.needsAttention &&
-      (settledAt ? !item.createdAt || item.createdAt <= settledAt : !item.attentionReason)
-    );
-  };
+  const { input, owner } = plan;
+  const { sessionId, id, reason } = input;
   const ownership = (state: ApplicationStateValue) => {
+    if (state.projects === plan.state.projects && state.cakeChatTodos === plan.state.cakeChatTodos)
+      return owner;
     const linked = owners(state, sessionId);
     return linked.length === 1 ? linked[0] : undefined;
   };
-  const owner = ownership(application.snapshot());
-  if (!owner || !matches(owner.item) || !(yield* isOutstanding)) return;
+  const current = ownership(application.snapshot());
+  const matches = (item: ProjectTodo) =>
+    item === owner.item ||
+    (projectTodoSessionIds(item).includes(sessionId) && matchesCompletionReview(item, input));
+  if (
+    !current ||
+    current.scope !== owner.scope ||
+    !matches(current.item) ||
+    !(yield* isOutstanding)
+  )
+    return;
   yield* change(owner.scope, (value, current) => {
     const latest = ownership(current);
     if (!latest || latest.scope !== owner.scope || !matches(latest.item))

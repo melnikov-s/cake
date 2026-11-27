@@ -129,7 +129,6 @@ function fixture(
   const prompts: string[] = [];
   const notices: Array<{ connectionId: number; event: CakeEvent }> = [];
   const recipients: string[] = [];
-  let landing = options.landing ?? "merge";
   const externalRecord = { ...record, projectPath: "/external", worktreePath: "/external-tree" };
   let active: string[] = [];
   let head = options.head ?? commit;
@@ -148,7 +147,10 @@ function fixture(
       lastOpenedAt: record.createdAt,
       settings: {
         ...defaultProjectSettings(),
-        worktreeLanding: path === "/external" ? "pull-request" : "merge",
+        worktreeLanding:
+          path === "/external" || (path === "/project" && options.landing === "pull-request")
+            ? "pull-request"
+            : "merge",
       },
     })),
   };
@@ -273,17 +275,7 @@ function fixture(
           application = yield* transition(application);
           return application;
         }),
-      snapshot: () => ({
-        ...application,
-        projects: application.projects.map((project) =>
-          project.path === "/project"
-            ? {
-                ...project,
-                settings: { ...defaultProjectSettings(), worktreeLanding: landing },
-              }
-            : project,
-        ),
-      }),
+      snapshot: () => application,
     }),
     fakeManagedWorktrees({
       status: () =>
@@ -418,6 +410,7 @@ function fixture(
   );
   return {
     layer,
+    reconcile: reviews.makeReconciler(),
     files: family.files,
     events,
     notices,
@@ -439,7 +432,20 @@ function fixture(
       executingTurns = value;
     },
     setLanding: (value: "merge" | "pull-request") => {
-      landing = value;
+      application = {
+        ...application,
+        projects: application.projects.map((project) =>
+          project.path === "/project"
+            ? {
+                ...project,
+                settings: {
+                  ...(project.settings ?? defaultProjectSettings()),
+                  worktreeLanding: value,
+                },
+              }
+            : project,
+        ),
+      };
     },
     setActive: (paths: string[]) => {
       active = paths;
@@ -817,11 +823,11 @@ it.effect(
       yield* (yield* SessionFamilyStorage).recordTurn(launchTurn);
       yield* report(target, readiness);
       test.setActive(["/tree"]);
-      yield* reviews.reconcile();
+      yield* test.reconcile;
       expect((yield* tracked).needsAttention).toBe(false);
       test.setActive([]);
       yield* (yield* ownerTurnHooks()).onTurnSettled(taskAnswer);
-      yield* reviews.reconcile();
+      yield* test.reconcile;
       const todo = yield* tracked;
       const [request] = yield* requests;
       expect(request).toMatchObject({ state: "ready", readyToMerge: true });
@@ -898,11 +904,11 @@ it.effect.each([false, true])(
 
       yield* runPass();
       expect((yield* requests)[0]?.state).toBe("landing");
-      yield* reviews.reconcile();
+      yield* test.reconcile;
       expect((yield* tracked).needsAttention).toBe(false);
       yield* terminal;
       yield* runPass();
-      yield* reviews.reconcile();
+      yield* test.reconcile;
       expect((yield* requests)[0]).toMatchObject({
         state: resolveFailure ? "failed" : "landed",
         outcome: { merged: true, resolutionSucceeded: !resolveFailure, landedCommit: commit },
@@ -948,7 +954,7 @@ it.effect.each([
       yield* runPass();
       if (state === "failed") yield* terminal;
       yield* runPass();
-      yield* reviews.reconcile();
+      yield* test.reconcile;
       expect((yield* requests)[0]?.state).toBe(state);
       expect(yield* tracked).toMatchObject({
         needsAttention: true,
@@ -972,10 +978,10 @@ it.effect("flags a prolonged source-idle wait, not exhausted result delivery", (
     test.setActive(["/tree"]);
     yield* runPass();
     yield* TestClock.adjust("59 seconds");
-    yield* reviews.reconcile();
+    yield* test.reconcile;
     expect((yield* tracked).needsAttention).toBe(false);
     yield* TestClock.adjust("1 second");
-    yield* reviews.reconcile();
+    yield* test.reconcile;
     expect((yield* tracked).attentionReason).toContain(
       "waiting for the worktree to become available",
     );
@@ -995,7 +1001,7 @@ it.effect(
       yield* (yield* ownerTurnHooks()).onTurnSettled(taskAnswer);
       yield* retainNotification((yield* storage.state()).turns[0]!);
       yield* storage.updateCompletion(launchTurn.senderSessionId, launchTurn.turnId, "handled");
-      yield* reviews.reconcile();
+      yield* test.reconcile;
       expect(yield* requests).toEqual([]);
       expect(yield* tracked).toMatchObject({
         needsAttention: true,
@@ -1027,7 +1033,7 @@ it.effect.each(["follow-up", "aborted", "reported", "superseded", "new input", "
       });
       if (variant === "superseded" || variant === "new input")
         yield* storage.invalidateAutoMerge("/tree", undefined, undefined, "owner");
-      yield* reviews.reconcile();
+      yield* test.reconcile;
       expect((yield* tracked).needsAttention).toBe(false);
     }).pipe(Effect.provide(test.layer));
   },
@@ -1048,7 +1054,7 @@ it.effect(
         autoMergeRunId: "restarted",
       }));
       yield* runPass();
-      yield* reviews.reconcile();
+      yield* test.reconcile;
       const todo = yield* tracked;
       expect(todo.attentionReason).toContain("authorization expired");
       yield* projectTodos.mutateUser("/project", {
@@ -1058,7 +1064,7 @@ it.effect(
         needsAttention: false,
       });
       const dismissed = yield* tracked;
-      yield* reviews.reconcile();
+      yield* test.reconcile;
       expect(yield* tracked).toEqual(dismissed);
       expect(test.events).toEqual([]);
     }).pipe(Effect.provide(test.layer));
@@ -1084,16 +1090,16 @@ it.effect(
       yield* setAttention(true, "Ask the user about scope first");
       yield* report(target, readiness);
       yield* (yield* ownerTurnHooks()).onTurnSettled(taskAnswer);
-      yield* reviews.reconcile();
+      yield* test.reconcile;
       expect((yield* tracked).attentionReason).toBe("Ask the user about scope first");
       yield* setAttention(false);
-      yield* reviews.reconcile();
+      yield* test.reconcile;
       expect((yield* tracked).attentionReason).toContain("Auto-merge is off");
       yield* setAttention(false);
       yield* setAttention(true, "Different question");
       yield* setAttention(false);
       const dismissed = yield* tracked;
-      yield* reviews.reconcile();
+      yield* test.reconcile;
       expect(yield* tracked).toEqual(dismissed);
     }).pipe(Effect.provide(test.layer));
   },
@@ -3323,7 +3329,7 @@ it.effect.each([
       // A conflict repair has a new HEAD; retirement must revoke its linked declaration too.
       if (action === "cancel") {
         expect((yield* requests)[1]?.readyToMerge).toBe(false);
-        yield* reviews.reconcile();
+        yield* test.reconcile;
         expect((yield* tracked).attentionReason).toContain("Automatic landing canceled");
       }
       options.conflict = false;
