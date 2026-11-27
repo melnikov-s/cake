@@ -38,7 +38,9 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
   let page: Page;
   const launch = async () => {
     app = await electron.launch({
-      args: [repo],
+      ...(process.env.CAKE_BOOK_PACKAGED_EXECUTABLE
+        ? { executablePath: process.env.CAKE_BOOK_PACKAGED_EXECUTABLE, args: [] }
+        : { args: [repo] }),
       cwd: repo,
       env: {
         ...process.env,
@@ -124,6 +126,10 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
         .fill(quizAnswer);
       await button("Submit for grading").click();
       await assertQuizGrade();
+      await page.screenshot({
+        path: info.outputPath("tutor-written-quiz.png"),
+        animations: "disabled",
+      });
 
       await panel().getByRole("button", { name: "Oral Exam", exact: true }).click();
       await button("Start oral exam").click();
@@ -134,6 +140,10 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
         await button("Send defense").click();
       }
       await assertOralGrade();
+      await page.screenshot({
+        path: info.outputPath("tutor-oral-exam.png"),
+        animations: "disabled",
+      });
       await button("Back to Tutor Chat").click();
       await assertFocus();
     });
@@ -146,6 +156,18 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
           .getByRole("button", { name: `${mapConcept}, mastery 0 out of 5` })
           .click();
       await selectConcept();
+      await map().getByRole("button", { name: "Expand to Center" }).click();
+      const expanded = page.getByRole("region", { name: "Mind Map", exact: true });
+      await expect(expanded.getByRole("button", { name: "Back to Tutor Chat" })).toBeFocused();
+      await expect(
+        expanded.getByRole("button", { name: `${mapConcept}, mastery 0 out of 5` }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await page.screenshot({
+        path: info.outputPath("tutor-mind-map.png"),
+        animations: "disabled",
+      });
+      await expanded.getByRole("button", { name: "Back to Tutor Chat" }).click();
+      await expect(map().getByRole("button", { name: "Drill in Tutor" })).toBeVisible();
       await map().getByRole("button", { name: "Drill in Tutor" }).click();
       await expect(page.getByText(drillQuestion, { exact: true })).toBeVisible();
       await tab("Mind Map").click();
@@ -155,6 +177,10 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       await expect(view().getByLabel("Displayed page 2, PDF page 3 of 4")).toBeVisible();
       await expect(view().getByText(jumpPageText, { exact: true })).toBeVisible();
       await assertFocus();
+      await page.screenshot({
+        path: info.outputPath("tutor-drill-citation.png"),
+        animations: "disabled",
+      });
     });
 
     await test.step("Restart with the same Tutor chat, lesson and both stored results", async () => {
