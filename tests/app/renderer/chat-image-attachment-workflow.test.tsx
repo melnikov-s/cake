@@ -18,11 +18,14 @@ import { AttachmentReferencePreview } from "../../../src/renderer/components/att
 import { attachmentLink } from "../../../src/contracts/conversations/message-reference";
 import { CakeChatSurface } from "../../../src/renderer/components/cake-chat-surface";
 import { Chat } from "../../../src/renderer/components/chat";
-import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
+import {
+  applyConversationUpdate,
+  unloadConversationProjection,
+} from "../../../src/renderer/reducers/ConversationReducer";
 import { imageContent, promptText } from "../../../src/services/pi/runtime/user-message-transport";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
-import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-fixture";
 import type { TestClientOverrides } from "./test-client";
 
 afterEach(() => {
@@ -335,6 +338,110 @@ const transcriptImages = (container: HTMLElement) =>
   [...container.querySelectorAll<HTMLImageElement>("[data-part-id] figure img")].map((image) =>
     image.getAttribute("src"),
   );
+
+it("does not seed an uncached older same-name reference when a new message reconciles without an image", () => {
+  using fixture = createRendererStoreFixture();
+  const session = fixture.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID);
+  const delivery = session.conversationSessionStore.composerStore.deliveryStore;
+  const saved = savedContextualUserMessage("", [reference]);
+  const publish = (revision: number, parts: UiPart[]) =>
+    applyConversationUpdate(session.model, {
+      _tag: "Snapshot",
+      revision,
+      snapshot: conversationSnapshot(session.sessionId, parts),
+    });
+  publish(1, saved);
+  delivery.optimisticUserMessages.add(
+    "outgoing",
+    "New question",
+    [{ kind: "image", name: reference.name, mimeType: reference.mimeType, data: pixels }],
+    "sending",
+    false,
+  );
+  publish(2, [
+    ...saved,
+    { ...assistantPart, id: "new-question", role: "user", text: "New question" },
+  ]);
+  expect(delivery.optimisticUserMessages.pending).toHaveLength(0);
+  expect(delivery.attachmentImages.image(reference.id)).toBeUndefined();
+});
+
+it("shares one URL budget across conversations, keeping visible images pinned through switch and reload", async () => {
+  const firstId = CAKE_CHAT_SESSION_ID;
+  const secondId = `project-chat:${"b".repeat(64)}`;
+  const firstReference = { ...reference, name: "first.png" };
+  const secondReference = { ...reference, name: "second.png" };
+  const urlSize = 5 * 1024 * 1024;
+  const readAttachment = vi.fn<Client["sessionChats"]["readAttachment"]>(async ({ sessionId }) => ({
+    kind: "image",
+    reference: sessionId === firstId ? firstReference : secondReference,
+    mimeType: "image/png",
+    data: (sessionId === firstId ? "A" : "B").repeat(urlSize),
+  }));
+  using fixture = createRendererStoreFixture({ client: { sessionChats: { readAttachment } } });
+  const registry = fixture.root.cakeChatCollectionStore.registry;
+  const first = registry.load(firstId);
+  const second = registry.load(secondId);
+  const publish = (session: typeof first, input: TaskInputReference) => {
+    applyConversationUpdate(session.model, {
+      _tag: "Snapshot",
+      revision: 1,
+      snapshot: conversationSnapshot(session.sessionId, savedContextualUserMessage("", [input])),
+    });
+    session.conversationSessionStore.chatStore.transcriptInteraction.setTranscriptScrollPosition({
+      kind: "top",
+    });
+  };
+  publish(first, firstReference);
+  publish(second, secondReference);
+  const panes = (visible: (typeof first)[]) => (
+    <StoreProvider store={fixture.root}>
+      <>
+        {visible.map((session) => (
+          <Chat
+            key={session.sessionId}
+            store={session.conversationSessionStore.chatStore}
+            transcriptBehavior={{ messageReferenceSessionId: session.sessionId }}
+            embedded
+            composerFocusEnabled={false}
+          />
+        ))}
+      </>
+    </StoreProvider>
+  );
+  const images = (session: typeof first) =>
+    session.conversationSessionStore.chatStore.attachmentImages!;
+  using view = unmountOnDispose(render(panes([first])));
+  const expectImage = async (name: string, base64: string) => {
+    const image = await screen.findByRole("img", { name });
+    const src = image.getAttribute("src")!;
+    expect(src.startsWith(`data:image/png;base64,${base64}`)).toBe(true);
+    expect(src.length).toBe("data:image/png;base64,".length + urlSize);
+  };
+  await expectImage("first.png", "A");
+  view.rerender(panes([first, second]));
+  await expectImage("second.png", "B");
+  await expectImage("first.png", "A"); // both pins can exceed 8 MiB without flicker
+
+  view.rerender(panes([second]));
+  act(() => unloadConversationProjection(first.model));
+  expect(first.model.uiParts).toHaveLength(0);
+  expect(images(first).image(reference.id)).toBeUndefined();
+  await expectImage("second.png", "B");
+
+  act(() => publish(first, firstReference));
+  view.rerender(panes([first, second]));
+  await expectImage("first.png", "A");
+  await expectImage("second.png", "B");
+  expect(readAttachment.mock.calls.map(([request]) => request.sessionId)).toEqual([
+    firstId,
+    secondId,
+    firstId,
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Collapse image: first.png" }));
+  expect(images(first).image(reference.id)).toBeUndefined();
+  await expectImage("second.png", "B");
+});
 
 describe.each([
   ["Cake Chat", CAKE_CHAT_SESSION_ID],

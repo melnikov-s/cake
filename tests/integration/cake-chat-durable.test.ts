@@ -750,7 +750,7 @@ const ids = {
   second: "00000000-0000-4000-8000-000000000002",
   third: "00000000-0000-4000-8000-000000000003",
 };
-async function fixture() {
+async function fixture(requestBody?: (requestNumber: number) => { marker: string; data: string }) {
   const directory = await mkdtemp(join(tmpdir(), "cake-durable-live-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const agentDir = join(directory, "agent");
@@ -812,7 +812,10 @@ async function fixture() {
           }),
         { once: true },
       );
-    else queueMicrotask(finish);
+    else if (requestBody) {
+      const payload = requestBody(requests.length);
+      void Promise.resolve(options?.onPayload?.(payload, selected)).then(finish);
+    } else queueMicrotask(finish);
     return stream;
   };
   legacy.registerNativeProvider({
@@ -1370,6 +1373,58 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/scoped")])(
     await chat.close();
   },
 );
+
+it("caps diagnostic bodies across eight disposed permanent chat runtimes without losing metadata", async () => {
+  const body = (requestNumber: number) => ({
+    marker: `request-${requestNumber}`,
+    data: "x".repeat(3 * 1024 * 1024),
+  });
+  const f = await fixture(body);
+  const scopes = Array.from({ length: 8 }, (_, index) => ({
+    sessionId: projectChatSessionId(`/inspection-${index}`),
+    sessionDir: join(f.directory, `inspection-${index}`),
+  }));
+  for (const scope of scopes) {
+    const chat = await f.open(undefined, undefined, scope);
+    await chat.runtime.prompt("Capture diagnostics", "prompt", [], false, ids.first);
+    await chat.close();
+  }
+  let retainedBytes = 0;
+  const entryIds = [];
+  for (const [index, { sessionId }] of scopes.entries()) {
+    const history = await f.serviceRuntime.runPromise(f.service.requestHistory(sessionId));
+    expect(history.maxBytes).toBe(16 * 1024 * 1024);
+    expect(history.entries).toHaveLength(1);
+    const entry = history.entries[0]!;
+    entryIds.push(entry.id);
+    expect(entry).toMatchObject({ sessionId, state: "completed", boundary: "provider-payload" });
+    const payload = await f.serviceRuntime.runPromise(
+      f.service.requestPayload(entry.id, sessionId),
+    );
+    if (index < 3) {
+      expect(payload.raw).toBeUndefined();
+      expect(payload.entry.limitation).toContain("Exact body export is unavailable");
+    } else {
+      expect(payload.raw).toBe(JSON.stringify(body(index + 1)));
+      retainedBytes += Buffer.byteLength(payload.raw!);
+    }
+  }
+  expect(retainedBytes).toBeGreaterThan(15 * 1024 * 1024);
+  expect(retainedBytes).toBeLessThanOrEqual(16 * 1024 * 1024);
+  const cleared = scopes.at(-1)!.sessionId;
+  await f.serviceRuntime.runPromise(f.service.clearRequestHistory(cleared));
+  expect((await f.serviceRuntime.runPromise(f.service.requestHistory(cleared))).entries).toEqual(
+    [],
+  );
+  await expect(
+    f.serviceRuntime.runPromise(f.service.requestPayload(entryIds.at(-1)!, cleared)),
+  ).rejects.toThrow("cleared or evicted");
+  const neighbor = scopes.at(-2)!.sessionId;
+  const other = await f.serviceRuntime.runPromise(
+    f.service.requestPayload(entryIds.at(-2)!, neighbor),
+  );
+  expect(other.raw).toBe(JSON.stringify(body(7)));
+});
 
 it("isolates global and project originals, OptMem, requests and side-chat Harnesses across reopen", async () => {
   const f = await fixture();

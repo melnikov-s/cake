@@ -32,6 +32,10 @@ import type { CanvasTarget } from "../../contracts/project-canvas/canvas-link";
 import { ProjectCanvasStore } from "./ProjectCanvasStore";
 import { ClientContext } from "./context/ClientContext";
 import {
+  TranscriptAttachmentImageCache,
+  TranscriptAttachmentImageCacheContext,
+} from "./TranscriptAttachmentImageCache";
+import {
   ChatPresentationContext,
   type ChatPresentationPreferences,
 } from "./context/ChatPresentationContext";
@@ -121,6 +125,7 @@ export class RootStore extends Store<{
   // Typed Context.consume(), not dynamic symbol lookup, owns each provider's value contract.
   [key: symbol]: () => void;
   private readonly defaultSpeechPlayback = createSpeechPlayback();
+  private readonly transcriptImageCache = new TranscriptAttachmentImageCache();
   /** Window-lifetime identity; backend reports also attach their actual RPC connection. */
   private readonly navigationWindowId = crypto.randomUUID();
   readonly commands = createApplicationCommandRegistry({
@@ -279,6 +284,10 @@ export class RootStore extends Store<{
 
   [ClientContext.provide]() {
     return this.client;
+  }
+
+  [TranscriptAttachmentImageCacheContext.provide]() {
+    return this.transcriptImageCache;
   }
 
   [ChatPresentationContext.provide](): ChatPresentationPreferences {

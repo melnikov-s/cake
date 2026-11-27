@@ -708,6 +708,30 @@ commands for the same Managed Worktree, and queueing distinct Managed Worktree
 landings in FIFO order per Repository while their source preparation runs independently.
 A loading flag is presentation state, not a concurrency policy.
 
+### Diagnostic bodies and transcript image caches
+
+- **Cake Chat request inspection:** one in-memory cache per backend, shared by all
+  permanent chats, including after their runtimes close. It retains up to **16 MiB
+  of UTF-8 bodies** total. Pressure removes oldest bodies whole; metadata still
+  records their size, status, capture boundary, and why export is unavailable.
+  Bodies larger than the budget are never retained. Retained bodies export unchanged.
+  Metadata is limited to the latest **40 records per chat** and **32 most recently
+  captured chat histories**. Clearing one chat removes its records and bodies and
+  invalidates its in-flight capture callbacks, without clearing neighboring chats.
+  These are diagnostics, not a transcript or persistent recovery data.
+- **Vault-backed transcript images:** one cache per renderer window, up to **8 MiB
+  of encoded data URLs** (including prefixes) and **128 ready URLs** across chats
+  and worker transcripts. Pressure evicts the oldest unpinned URLs whole; opening
+  an evicted image rereads its original through the authorized vault. Mounted,
+  expanded transcript rows (including virtualizer overscan) pin their URLs and can
+  exceed either limit; releasing the pins reapplies the budget immediately. A
+  hidden or unloaded projection can retain only budgeted, unpinned URLs; disposing
+  the owning Store removes its entries. Drafts, optimistic images, inline transcript
+  data, and vaulted originals are outside this cache and are not evicted by it.
+
+These are cache accounting limits, not process-memory limits: they do not include
+in-flight capture or reads, returned payloads, JavaScript overhead, or decoded pixels.
+
 ## Filesystem, Git, worktrees, VS Code, and terminals
 
 Effect Platform's `FileSystem` owns filesystem operations and observation.

@@ -29,10 +29,11 @@ export const TranscriptImageAttachment = observer(function TranscriptImageAttach
   const bodyId = useId();
   const expanded = interaction.imageExpanded(part.id);
   const reference = part.inputReference;
-  const vaulted = part.data === undefined && reference ? images?.image(reference.id) : undefined;
+  const referenceId = expanded && part.data === undefined ? reference?.id : undefined;
+  const vaulted = referenceId ? images?.image(referenceId) : undefined;
   useEffect(() => {
-    if (part.data === undefined && reference) void images?.load(reference);
-  }, [images, part.data, reference]);
+    if (referenceId) return images?.retain(referenceId);
+  }, [images, referenceId]);
   const src =
     part.data !== undefined
       ? `data:${part.mediaType};base64,${part.data}`

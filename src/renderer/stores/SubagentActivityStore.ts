@@ -309,12 +309,12 @@ export class SubagentActivityStore extends Store<{
     return this.workerChildren.attachments.map((handleId) =>
       createStore(TranscriptAttachmentImagesStore, {
         key: handleId,
-        read: (reference, signal) =>
+        read: (referenceId, signal) =>
           this.client.subagents.readAttachment(
             {
               parentSessionId: this.parentSessionId,
               handleId: SubagentHandleId.make(handleId),
-              reference: reference.id,
+              reference: referenceId,
             },
             { signal },
           ),

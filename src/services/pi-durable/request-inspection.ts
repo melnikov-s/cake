@@ -7,35 +7,66 @@ import type {
   RequestInspectionPayload,
 } from "../../contracts/conversations/request-inspection";
 
+import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+
 type CapturedEntry = { -readonly [K in keyof RequestInspectionEntry]: RequestInspectionEntry[K] };
-type CapturedPayload = {
-  -readonly [K in keyof RequestInspectionPayload]: RequestInspectionPayload[K];
-};
+interface ChatHistory {
+  entries: Map<string, CapturedEntry>;
+  evicted: number;
+}
+
+const MAX_CHAT_HISTORIES = 32;
+const MAX_ENTRIES_PER_CHAT = 40;
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
 
 const PAYLOAD_LIMITATION =
   "Provider onPayload object, NOT an exact serialized outbound body. WebSocket/Bedrock/custom transports and their internal retries are not observable through Pi's fetch hook. Binary values are represented as base64. Provider-internal context is not observable.";
 
-/** Backend-lifetime, local-only diagnostic history, not a transcript. Whole immutable bodies
- * are evicted oldest-first, never truncated. No URLs, headers, credentials or error bodies.
- * Synchronous SDK callbacks serialize mutations; Clear also invalidates in-flight callbacks. */
-export function createRequestInspectionHistory(maxEntries = 40, maxBytes = 64 * 1024 * 1024) {
-  let records: RequestInspectionPayload[] = [];
-  let evicted = 0;
-  let generation = 0;
-  const list = (): RequestInspectionHistory => ({
-    entries: records.map(({ entry }) => ({ ...entry })),
-    evicted,
-    maxEntries,
-    maxBytes,
-  });
-  const get = (id: string) => {
-    const record = records.find(({ entry }) => entry.id === id);
-    return record ? { ...record, entry: { ...record.entry } } : undefined;
+/** One backend-lifetime diagnostic cache. Effect Cache's entry capacity cannot enforce a
+ * shared byte budget or evict bodies independently of metadata. SDK writes are synchronous. */
+export function createRequestInspectionHistory(
+  maxEntries = MAX_ENTRIES_PER_CHAT,
+  maxBytes = MAX_BODY_BYTES,
+  maxChats = MAX_CHAT_HISTORIES,
+) {
+  const chats = new Map<string, ChatHistory>();
+  const bodies = new Map<CapturedEntry, string>();
+  let retainedBytes = 0;
+  const removeBody = (entry: CapturedEntry) => {
+    if (bodies.delete(entry)) retainedBytes -= entry.byteSize;
   };
-  const clear = () => {
-    records = [];
-    evicted = 0;
-    generation += 1;
+  const clear = (sessionId = CAKE_CHAT_SESSION_ID) => {
+    const chat = chats.get(sessionId);
+    if (!chat) return;
+    chats.delete(sessionId);
+    for (const entry of chat.entries.values()) removeBody(entry);
+    chat.entries.clear();
+  };
+  const touch = (sessionId: string, chat: ChatHistory) => {
+    chats.delete(sessionId);
+    chats.set(sessionId, chat);
+    if (chats.size > maxChats) {
+      const oldest = chats.keys().next().value;
+      if (oldest !== undefined) clear(oldest);
+    }
+  };
+  const list = (sessionId = CAKE_CHAT_SESSION_ID): RequestInspectionHistory => {
+    const chat = chats.get(sessionId);
+    return {
+      entries: chat ? Array.from(chat.entries.values(), (entry) => ({ ...entry })) : [],
+      evicted: chat?.evicted ?? 0,
+      maxEntries,
+      maxBytes,
+    };
+  };
+  const get = (
+    id: string,
+    sessionId = CAKE_CHAT_SESSION_ID,
+  ): RequestInspectionPayload | undefined => {
+    const entry = chats.get(sessionId)?.entries.get(id);
+    if (!entry) return undefined;
+    const raw = bodies.get(entry);
+    return raw === undefined ? { entry: { ...entry } } : { entry: { ...entry }, raw };
   };
   const begin = (
     sessionId: string,
@@ -45,9 +76,12 @@ export function createRequestInspectionHistory(maxEntries = 40, maxBytes = 64 * 
     purpose: RequestInspectionEntry["purpose"] = "coordinator",
   ) => {
     const callId = randomUUID();
-    const epoch = generation;
+    const chat = chats.get(sessionId) ?? { entries: new Map<string, CapturedEntry>(), evicted: 0 };
+    touch(sessionId, chat);
+    // Clear or history eviction detaches this bucket, invalidating all its in-flight captures.
+    const isCurrent = () => chats.get(sessionId) === chat;
     let attempt = 0;
-    const ids: string[] = [];
+    let observed = false;
     const settings = JSON.stringify({
       temperature: options?.temperature,
       maxTokens: options?.maxTokens,
@@ -65,7 +99,9 @@ export function createRequestInspectionHistory(maxEntries = 40, maxBytes = 64 * 
       limitation?: string,
     ) => {
       const id = randomUUID();
-      if (epoch !== generation) return id;
+      if (!isCurrent()) return id;
+      observed = true;
+      touch(sessionId, chat);
       const byteSize = raw === undefined ? 0 : Buffer.byteLength(raw);
       if (byteSize > maxBytes) {
         raw = undefined;
@@ -87,31 +123,34 @@ export function createRequestInspectionHistory(maxEntries = 40, maxBytes = 64 * 
         byteSize,
         settings,
       };
-      const record: CapturedPayload = { entry };
       if (limitation !== undefined) entry.limitation = limitation;
-      if (raw !== undefined) record.raw = raw;
-      records.push(record);
-      ids.push(id);
-      while (
-        records.length > maxEntries ||
-        records.reduce(
-          (sum, record) => sum + (record.raw === undefined ? 0 : record.entry.byteSize),
-          0,
-        ) > maxBytes
-      ) {
-        records.shift();
-        evicted += 1;
+      chat.entries.set(id, entry);
+      if (raw !== undefined) {
+        bodies.set(entry, raw);
+        retainedBytes += byteSize;
+      }
+      if (chat.entries.size > maxEntries) {
+        const oldest = chat.entries.values().next().value;
+        if (oldest) {
+          removeBody(oldest);
+          chat.entries.delete(oldest.id);
+          chat.evicted += 1;
+        }
+      }
+      for (const oldest of bodies.keys()) {
+        if (retainedBytes <= maxBytes) break;
+        removeBody(oldest);
+        oldest.limitation =
+          `${oldest.limitation ?? ""} Full body was evicted by the shared local retention budget. Exact body export is unavailable.`.trim();
       }
       return id;
     };
     const update = (id: string, state: RequestInspectionEntry["state"], status?: number) => {
-      if (epoch !== generation) return;
-      records = records.map((record) => {
-        if (record.entry.id !== id) return record;
-        const entry: CapturedEntry = { ...record.entry, state };
-        if (status !== undefined) entry.status = status;
-        return { ...record, entry };
-      });
+      if (!isCurrent()) return;
+      const entry = chat.entries.get(id);
+      if (!entry) return;
+      entry.state = state;
+      if (status !== undefined) entry.status = status;
     };
     return {
       payload(payload: unknown) {
@@ -165,15 +204,16 @@ export function createRequestInspectionHistory(maxEntries = 40, maxBytes = 64 * 
         };
       },
       settle(failed: boolean) {
-        if (ids.length === 0)
+        if (!isCurrent()) return;
+        if (!observed)
           add(
             "provider-payload",
             undefined,
             "This Pi provider did not invoke payload or fetch observation hooks. No outbound context was captured; its requests and retries are unavailable.",
           );
-        for (const id of ids) {
-          const record = records.find((record) => record.entry.id === id);
-          if (record?.entry.state !== "failed") update(id, failed ? "failed" : "completed");
+        for (const entry of chat.entries.values()) {
+          if (entry.callId === callId && entry.state !== "failed")
+            entry.state = failed ? "failed" : "completed";
         }
       },
     };

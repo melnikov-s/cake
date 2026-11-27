@@ -412,6 +412,51 @@ it("bounds whole-body retention, reports oversized bodies explicitly, and Clear 
   expect(history.list()).toMatchObject({ entries: [], evicted: 0 });
 });
 
+it("counts UTF-8 across chat IDs and frees bytes when chat metadata is cleared or ages out", () => {
+  const history = createRequestInspectionHistory(2, 8, 2);
+  const first = history.begin("first", model);
+  first.payload("éé"); // six UTF-8 bytes, including the JSON quotes
+  const firstEntry = history.list("first").entries[0]!;
+  expect(firstEntry.byteSize).toBe(6);
+  const second = history.begin("second", model);
+  second.payload("abc"); // five bytes: the older body can no longer fit
+  const secondEntry = history.list("second").entries[0]!;
+  first.settle(false);
+  expect(history.get(firstEntry.id, "first")).toMatchObject({
+    entry: { state: "completed", limitation: expect.stringContaining("evicted") },
+  });
+  expect(history.get(firstEntry.id, "first")?.raw).toBeUndefined();
+  expect(history.get(secondEntry.id, "first")).toBeUndefined();
+
+  const third = history.begin("third", model); // second is the most recent capture
+  third.payload("d");
+  expect(history.list("first").entries).toEqual([]);
+  first.payload("e"); // an in-flight writer must not recreate the evicted history
+  expect(history.list("first").entries).toEqual([]);
+  expect(history.get(secondEntry.id, "second")?.raw).toBe('"abc"');
+  history.clear("second");
+  second.payload("f");
+  expect(history.list("second").entries).toEqual([]);
+  third.payload("xyz");
+  expect(history.list("third").entries.map(({ id }) => history.get(id, "third")?.raw)).toEqual([
+    '"d"',
+    '"xyz"',
+  ]);
+  third.payload("q"); // per-chat count removes the oldest entry and its bytes
+  expect(history.list("third").evicted).toBe(1);
+  expect(history.list("third").entries.map(({ id }) => history.get(id, "third")?.raw)).toEqual([
+    '"xyz"',
+    '"q"',
+  ]);
+  const fourth = history.begin("fourth", model);
+  const fifth = history.begin("fifth", model); // age out third, including its 8 bytes
+  fourth.payload("m");
+  fifth.payload("n");
+  expect(history.list("third").entries).toEqual([]);
+  expect(history.get(history.list("fourth").entries[0]!.id, "fourth")?.raw).toBe('"m"');
+  expect(history.get(history.list("fifth").entries[0]!.id, "fifth")?.raw).toBe('"n"');
+});
+
 it("labels non-fetch payloads and unavailable hooks honestly, including memory-summary identities and binary data", () => {
   const history = createRequestInspectionHistory();
   const capture = history.begin(CAKE_CHAT_SESSION_ID, model, undefined, false, "memory-summary");

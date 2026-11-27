@@ -1,56 +1,71 @@
-import { Store, observable } from "r-state-tree";
-import type { TaskInputReference } from "../../contracts/conversations/task-input";
+import { Store, batch, observable } from "r-state-tree";
 import type { AttachmentContent } from "../../contracts/conversations/attachment-reference-control";
 import { ClientContext } from "./context/ClientContext";
+import {
+  TranscriptAttachmentImageCache,
+  TranscriptAttachmentImageCacheContext,
+} from "./TranscriptAttachmentImageCache";
 
-export type TranscriptAttachmentImage =
-  | { status: "loading" }
-  | { status: "ready"; src: string }
-  | { status: "unavailable"; error: string };
+type LoadState = { status: "loading" } | { status: "unavailable"; error: string };
 
 export type TranscriptAttachmentImagesStoreProps =
   | { sessionId(): string | undefined }
-  | { read(reference: TaskInputReference, signal: AbortSignal): Promise<AttachmentContent> };
+  | { read(referenceId: string, signal: AbortSignal): Promise<AttachmentContent> };
 
-/**
- * Renderer-only display pixels for a conversation's vaulted image inputs. A sent
- * message seeds its own pixels so the saved reference never flashes a placeholder;
- * older references load from the session-authorized vault. Pixels never reach an agent.
- */
+/** Read pixels under the conversation's vault authority. The window cache only owns
+ * reloadable URLs; inline and unsent images never go through it. */
 export class TranscriptAttachmentImagesStore extends Store<TranscriptAttachmentImagesStoreProps> {
-  private readonly images = observable(new Map<string, TranscriptAttachmentImage>());
+  private readonly loads = observable(new Map<string, LoadState>());
+  private readonly owner = `${crypto.randomUUID()}/`;
+  private imageCache: TranscriptAttachmentImageCache | undefined;
 
-  image(referenceId: string): TranscriptAttachmentImage | undefined {
-    return this.images.get(referenceId);
+  private cacheForWrite() {
+    if (this.imageCache) return this.imageCache;
+    // Isolated Store trees (without a RootStore) still get a bounded cache.
+    const cache =
+      TranscriptAttachmentImageCacheContext.consume(this) ?? new TranscriptAttachmentImageCache();
+    const owner = this.owner;
+    this.signal.addEventListener("abort", () => cache.clearOwner(owner), { once: true });
+    return (this.imageCache = cache);
   }
 
-  has(referenceId: string) {
-    return this.images.has(referenceId);
+  image(referenceId: string) {
+    return this.imageCache?.image(this.owner + referenceId) ?? this.loads.get(referenceId);
   }
 
   remember(referenceId: string, mimeType: string, data: string) {
-    this.images.set(referenceId, { status: "ready", src: `data:${mimeType};base64,${data}` });
+    batch(() => {
+      this.loads.delete(referenceId);
+      this.cacheForWrite().remember(this.owner + referenceId, `data:${mimeType};base64,${data}`);
+    });
   }
 
-  async load(reference: TaskInputReference) {
+  /** Retain for the lifetime of an expanded transcript row, loading only on a miss. */
+  retain(referenceId: string) {
+    const release = this.cacheForWrite().pin(this.owner + referenceId);
+    void this.load(referenceId);
+    return release;
+  }
+
+  private async load(referenceId: string) {
     const props: TranscriptAttachmentImagesStoreProps = this.props;
     const sessionId = "sessionId" in props ? props.sessionId() : undefined;
-    if (("sessionId" in props && !sessionId) || this.images.has(reference.id)) return;
-    this.images.set(reference.id, { status: "loading" });
+    if (("sessionId" in props && !sessionId) || this.image(referenceId)) return;
+    this.loads.set(referenceId, { status: "loading" });
     try {
       const content =
         "read" in props
-          ? await props.read(reference, this.signal)
+          ? await props.read(referenceId, this.signal)
           : await ClientContext.consume(this)!.sessionChats.readAttachment(
-              { sessionId: sessionId!, reference: reference.id },
+              { sessionId: sessionId!, reference: referenceId },
               { signal: this.signal },
             );
-      if (this.signal.aborted || this.images.get(reference.id)?.status !== "loading") return;
+      if (this.signal.aborted || this.loads.get(referenceId)?.status !== "loading") return;
       if (content.kind !== "image") throw new Error("Attachment is not a supported image");
-      this.remember(reference.id, content.mimeType, content.data);
+      this.remember(referenceId, content.mimeType, content.data);
     } catch (error) {
-      if (this.signal.aborted || this.images.get(reference.id)?.status !== "loading") return;
-      this.images.set(reference.id, {
+      if (this.signal.aborted || this.loads.get(referenceId)?.status !== "loading") return;
+      this.loads.set(referenceId, {
         status: "unavailable",
         error: error instanceof Error ? error.message : String(error),
       });

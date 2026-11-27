@@ -120,15 +120,7 @@ export const makeCakeChatDurableLive = (
     const live = new Map<string, DurableCakeChatRuntime>();
     let companionOwner: number | undefined;
     const ready = new Map<string, Deferred.Deferred<DurableCakeChatRuntime>>();
-    const inspections = new Map<string, RequestInspection>();
-    const inspection = (sessionId = CAKE_CHAT_SESSION_ID) => {
-      let history = inspections.get(sessionId);
-      if (!history) {
-        history = createRequestInspectionHistory();
-        inspections.set(sessionId, history);
-      }
-      return history;
-    };
+    const inspection = createRequestInspectionHistory();
     const readiness = Effect.fn("CakeChatDurable.readiness")(function* (sessionId: string) {
       let deferred = ready.get(sessionId);
       if (!deferred) {
@@ -160,22 +152,20 @@ export const makeCakeChatDurableLive = (
           await live.get(SESSION_ASSISTANT_ID)?.assistantContext(null);
         }),
       requestHistory: Effect.fn("CakeChatDurable.requestHistory")((sessionId) =>
-        Effect.sync(() => inspection(sessionId).list()),
+        Effect.sync(() => inspection.list(sessionId)),
       ),
       requestPayload: (id, sessionId) =>
         operation("requestPayload", async () => {
-          const payload = inspection(sessionId).get(id);
+          const payload = inspection.get(id, sessionId);
           if (!payload) throw new Error("Request was cleared or evicted from local history");
           return payload;
         }),
       clearRequestHistory: Effect.fn("CakeChatDurable.clearRequestHistory")((sessionId) =>
-        Effect.sync(() => inspection(sessionId).clear()),
+        Effect.sync(() => inspection.clear(sessionId)),
       ),
       createRuntime: Effect.fn("CakeChatDurable.createRuntime")(function* (options) {
         const sessionId = options.sessionId ?? CAKE_CHAT_SESSION_ID;
-        const runtime = yield* operation("createRuntime", () =>
-          createRuntime(options, inspection(sessionId)),
-        );
+        const runtime = yield* operation("createRuntime", () => createRuntime(options, inspection));
         live.set(sessionId, runtime);
         yield* Deferred.succeed(yield* readiness(sessionId), runtime);
         const dispose = runtime.dispose.bind(runtime);
