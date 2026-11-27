@@ -14,12 +14,18 @@ import {
   type TutorCheckpointKind,
   type TutorCheckpointTarget,
 } from "../../contracts/tutor/tutor-checkpoint";
+import { TutorPage, type TutorCitation } from "../../contracts/tutor/tutor-citation";
 import type { CheckpointSource, ResolveCheckpointSource } from "./checkpoint-source";
+
+const StoredQuestion = Schema.Struct({
+  ...QuizQuestionKey.fields,
+  citedPhysicalPage: Schema.optionalKey(TutorPage),
+});
 
 const StoredCheckpoint = Schema.Union([
   Schema.Struct({
     ...TutorQuiz.fields,
-    questions: Schema.Array(QuizQuestionKey),
+    questions: Schema.Array(StoredQuestion),
   }),
   Schema.Struct({
     ...TutorOralExam.fields,
@@ -74,6 +80,7 @@ interface CheckpointCredit {
 
 export interface CheckpointStorageOptions {
   readonly resolveSource: ResolveCheckpointSource;
+  readonly resolveCitation: (bookId: string, physicalPage: number) => TutorCitation | undefined;
   /** Invoked inside the same SQLite transaction, using the same connection. Do not change focus. */
   readonly applyCredits: (
     target: TutorCheckpointTarget,
@@ -109,12 +116,28 @@ const checkSkill = (source: CheckpointSource, skillId: string | undefined) => {
     throw new Error("Skill does not belong to the checkpoint target");
 };
 
-function publicCheckpoint(checkpoint: StoredCheckpoint): TutorCheckpoint {
+function publicCheckpoint(
+  checkpoint: StoredCheckpoint,
+  resolveCitation: CheckpointStorageOptions["resolveCitation"],
+): TutorCheckpoint {
   if (checkpoint.kind === "quiz") {
     return {
       ...checkpoint,
       questions: checkpoint.questions.map(
-        ({ correctOptionId: _, rubricHint: __, ...question }) => question,
+        ({
+          correctOptionId: _,
+          rubricHint: __,
+          citedPage: ___,
+          citedPhysicalPage,
+          ...question
+        }) => {
+          // Legacy printed-only data has no known creation offset. Never rebase it by guessing.
+          const citation =
+            citedPhysicalPage === undefined
+              ? undefined
+              : resolveCitation(checkpoint.target.itemId, citedPhysicalPage);
+          return citation ? { ...question, citation } : question;
+        },
       ),
     };
   }
@@ -164,6 +187,8 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
       WHERE previous.item_id = attempt.item_id AND previous.chapter_id = attempt.chapter_id
         AND json_type(previous.data, '$.result') = 'object'
     ), 0) WHERE id = ?`);
+  const project = (checkpoint: StoredCheckpoint) =>
+    publicCheckpoint(checkpoint, options.resolveCitation);
   const get = (id: string) => {
     const row = byId.get(id);
     if (!row) throw new Error("Tutor checkpoint not found");
@@ -173,7 +198,7 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
     const encoded = JSON.stringify(checkpoint);
     decode(encoded); // Validate before writes, not just on the next read.
     (checkpoint.result ? complete : update).run(encoded, checkpoint.id);
-    return publicCheckpoint(checkpoint);
+    return project(checkpoint);
   };
   const transaction = <T>(fn: () => T) => {
     db.exec("BEGIN IMMEDIATE");
@@ -198,7 +223,7 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
     ) => StoredCheckpoint,
   ) => {
     const priorTurn = byEntry.get(entryId);
-    if (priorTurn) return publicCheckpoint(decode(priorTurn.data));
+    if (priorTurn) return project(decode(priorTurn.data));
     const row = latest.get(input.target.itemId, input.target.chapterId ?? "", kind);
     if (row && !decode(row.data).result) throw new Error("This checkpoint is already in progress");
     const source = options.resolveSource(input.target);
@@ -227,7 +252,7 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
         entryId,
         encoded,
       );
-      return publicCheckpoint(checkpoint);
+      return project(checkpoint);
     });
   };
 
@@ -263,7 +288,7 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
   };
 
   return {
-    read: () => current.all().map((row) => publicCheckpoint(decode(row.data))),
+    read: () => current.all().map((row) => project(decode(row.data))),
     readRecentResults: ({ itemId, chapterId }: TutorCheckpointTarget) =>
       recentCompleted
         .all(itemId, chapterId ?? "", MAX_RECENT_RESULTS)
@@ -281,14 +306,15 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
           throw new Error("Provide 2–12 questions including both multiple-choice and short-answer");
         uniqueIndex(input.questions, (question) => question.id);
         uniqueIndex(input.questions, (question) => question.prompt.trim().toLowerCase());
-        for (const question of input.questions) {
+        const questions = input.questions.map(({ citedPage, ...question }) => {
           assertText(question.prompt);
           assertText(question.rubricHint);
           checkSkill(source, question.skillId);
-          if (
-            question.citedPage !== undefined &&
-            !source.chapter?.passages.some(({ printedPage }) => printedPage === question.citedPage)
-          )
+          const passage =
+            citedPage === undefined
+              ? undefined
+              : source.chapter?.passages.find(({ printedPage }) => printedPage === citedPage);
+          if (citedPage !== undefined && !passage)
             throw new Error("Quiz citation is outside the sampled checkpoint source");
           if (question.kind === "mcq") {
             const choices = uniqueIndex(question.options ?? [], (option) => option.id);
@@ -310,20 +336,18 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
           } else if (question.options !== undefined || question.correctOptionId !== undefined) {
             throw new Error("A short-answer question cannot include multiple-choice options");
           }
-        }
-        return { ...base, kind: "quiz", questions: input.questions, result: null };
+          return passage ? { ...question, citedPhysicalPage: passage.physicalPage } : question;
+        });
+        return { ...base, kind: "quiz", questions, result: null };
       });
     },
     readQuizForGrading,
     useQuizHint(checkpointId: string, questionId: string) {
       const quiz = get(checkpointId);
       if (quiz.kind !== "quiz" || quiz.result) throw new Error("This quiz is not in progress");
-      if (
-        !quiz.questions.some(
-          (question) => question.id === questionId && question.citedPage !== undefined,
-        )
-      )
-        throw new Error("No page hint for this quiz question");
+      const page = quiz.questions.find((question) => question.id === questionId)?.citedPhysicalPage;
+      if (page === undefined || !options.resolveCitation(quiz.target.itemId, page))
+        throw new Error("No page hint available for this quiz question");
       const hinted = quiz.hintedQuestionIds ?? [];
       if (!hinted.includes(questionId))
         transaction(() => store({ ...quiz, hintedQuestionIds: [...hinted, questionId] }));

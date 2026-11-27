@@ -95,6 +95,22 @@ it("rejects invalid graphs and out-of-scope writes without replacing the saved g
   expect(maps.read(topic)).toEqual(initial);
 });
 
+it("retains legacy map concepts but does not infer a destination from a printed-only range", () => {
+  using db = new DatabaseSync(":memory:");
+  const maps = makeTutorMindMapStorage(db);
+  const legacy = { ...input, itemId: bookId, chapterId, updatedAt: 100 };
+  db.prepare("INSERT INTO tutor_mind_maps VALUES (?, ?, ?)").run(
+    bookId,
+    chapterId,
+    JSON.stringify({
+      ...legacy,
+      nodes: [{ ...input.nodes[0], pages: "3–5" }, input.nodes[1]],
+    }),
+  );
+  expect(maps.read(book)).toEqual(legacy);
+  expect(maps.read({ ...book, book: { ...book.book, pageOneOffset: 3 } })).toEqual(legacy);
+});
+
 it("accepts book printed ranges through the final offset-adjusted page and rejects invalid citations", () => {
   using db = new DatabaseSync(":memory:");
   const maps = makeTutorMindMapStorage(db);
@@ -105,7 +121,11 @@ it("accepts book printed ranges through the final offset-adjusted page and rejec
     nodes: [{ ...input.nodes[0]!, pages: "pp. 7–8" }],
     edges: [],
   };
-  expect(maps.set(cited, book).nodes[0]?.pages).toBe("pp. 7–8");
+  expect(maps.set(cited, book).nodes[0]?.source).toEqual({
+    start: 11,
+    startLabel: "7",
+    label: "pp. 7–8",
+  });
   for (const pages of ["8–9", "5–3", "0", "about seven"]) {
     const nodes = [{ ...cited.nodes[0]!, pages }];
     expect(() => maps.set({ ...cited, nodes }, book)).toThrow(/valid printed page/);

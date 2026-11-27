@@ -1,4 +1,5 @@
 import { Option, Schema } from "effect";
+import { TutorCitation } from "./tutor-citation";
 
 const id = Schema.NonEmptyString.check(Schema.isMaxLength(160));
 const text = Schema.NonEmptyString.check(Schema.isMaxLength(2_000));
@@ -26,11 +27,11 @@ const QuizQuestion = Schema.Struct({
   prompt: text,
   options: Schema.optionalKey(Schema.Array(QuizOption)),
   skillId: Schema.optionalKey(id),
-  citedPage: Schema.optionalKey(Schema.Int),
 });
 
 export const QuizQuestionKey = Schema.Struct({
   ...QuizQuestion.fields,
+  citedPage: Schema.optionalKey(Schema.Int),
   correctOptionId: Schema.optionalKey(id),
   rubricHint: text,
 });
@@ -83,7 +84,9 @@ const OralResult = Schema.Struct({ ...gradeFields, weakestAreas: Schema.Array(te
 export const TutorQuiz = Schema.Struct({
   ...baseFields,
   kind: Schema.Literal("quiz"),
-  questions: Schema.Array(QuizQuestion),
+  questions: Schema.Array(
+    Schema.Struct({ ...QuizQuestion.fields, citation: Schema.optionalKey(TutorCitation) }),
+  ),
   hintedQuestionIds: Schema.optionalKey(Schema.Array(id)),
   result: Schema.NullOr(QuizResult),
 });

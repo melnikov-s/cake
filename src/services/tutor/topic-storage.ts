@@ -8,7 +8,11 @@ import {
   type TutorBook,
   type TutorSelection,
 } from "../../contracts/tutor/tutor-state";
-import type { TutorMindMapInput, TutorMindMapScope } from "../../contracts/tutor/tutor-mind-map";
+import type {
+  TutorMindMap,
+  TutorMindMapInput,
+  TutorMindMapScope,
+} from "../../contracts/tutor/tutor-mind-map";
 import { bookStorage } from "./book-storage";
 import { openCheckpointStorage, type CheckpointStorageOptions } from "./checkpoint-storage";
 import { openTutorMasteryStorage } from "./mastery-storage";
@@ -114,7 +118,7 @@ export function openTopicStorage(path: string, now = Date.now) {
       ? { ...scope, chapterId: active.activeChapterId, book: active }
       : scope;
   };
-  const earnedMap = <T extends TutorMindMapInput>(map: T, skills: TutorTopic["skills"]): T => ({
+  const earnedMap = (map: TutorMindMap, skills: TutorTopic["skills"]): TutorMindMap => ({
     ...map,
     nodes: map.nodes.map((node) => ({
       ...node,
@@ -149,6 +153,7 @@ export function openTopicStorage(path: string, now = Date.now) {
   };
   const checkpoints = openCheckpointStorage(db, {
     resolveSource,
+    resolveCitation: books.checkpointCitation,
     applyCredits: mastery.applyCredits,
     onChange: () => publish(),
   });

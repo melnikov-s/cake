@@ -1,9 +1,5 @@
 import { useMemo } from "react";
-import {
-  tutorMindMapPageRange,
-  type TutorMindMap,
-  type TutorMindMapNode,
-} from "../../../contracts/tutor/tutor-mind-map";
+import { type TutorMindMap, type TutorMindMapNode } from "../../../contracts/tutor/tutor-mind-map";
 import { tutorLevelLabels, type TutorSkill } from "../../../contracts/tutor/tutor-state";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
@@ -18,7 +14,7 @@ interface Props {
   onSelectNode(nodeId: string): void;
   onGenerate(): void;
   onDrill(node: TutorMindMapNode): void;
-  onJumpToPage?(printedPage: number): void;
+  onJumpToPage?(physicalPage: number): void;
   expanded: boolean;
   onToggleExpanded(): void;
   commandsDisabled?: boolean;
@@ -52,7 +48,7 @@ export function TutorMindMapPanel({
       .map((edge) => edge.from),
   );
   const prerequisites = map?.nodes.filter((node) => prerequisiteIds.has(node.id)) ?? [];
-  const range = map?.chapterId && selected ? tutorMindMapPageRange(selected.pages) : undefined;
+  const range = map?.chapterId ? selected?.source : undefined;
   const level = selected ? (levels.get(selected.id) ?? selected.level) : 0;
 
   return (
@@ -138,7 +134,7 @@ export function TutorMindMapPanel({
                 </Button>
                 {range && onJumpToPage && (
                   <Button size="sm" variant="outline" onClick={() => onJumpToPage(range.start)}>
-                    Jump to p. {range.start}
+                    Jump to p. {range.startLabel}
                   </Button>
                 )}
               </div>

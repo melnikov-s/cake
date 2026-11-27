@@ -33,7 +33,12 @@ const quiz: TutorQuiz = {
         { id: "b", text: "Speed" },
       ],
     },
-    { id: "q2", kind: "short", prompt: "Why does it stay constant?", citedPage: 18 },
+    {
+      id: "q2",
+      kind: "short",
+      prompt: "Why does it stay constant?",
+      citation: { bookId: target.itemId, physicalPage: 19, printedPage: "18" },
+    },
   ],
 };
 const oral: TutorOralExam = {
@@ -63,8 +68,7 @@ function fixture(input: Partial<TutorCheckpointPanelProps>) {
     onBack: vi.fn(),
     onTurn: vi.fn(async () => true),
     onQuizAnswer: vi.fn(),
-    onQuizHint: vi.fn(async () => true),
-    onCitePage: vi.fn(),
+    onQuizPage: vi.fn(async () => true),
     ...input,
   };
   function ControlledPanel(panel: TutorCheckpointPanelProps) {
@@ -113,9 +117,7 @@ it("submits choices and written responses, records a hint jump, and keeps answer
   expect(hint.outerHTML).not.toContain("18");
   expect(screen.queryByText(/p\. 18/)).toBeNull();
   fireEvent.click(hint);
-  expect(props.onQuizHint).toHaveBeenCalledWith("quiz", "q2");
-  expect(props.onCitePage).not.toHaveBeenCalled();
-  await waitFor(() => expect(props.onCitePage).toHaveBeenCalledWith(target, 18));
+  await waitFor(() => expect(props.onQuizPage).toHaveBeenCalledWith("quiz", "q2"));
   update({ snapshot: [{ ...quiz, hintedQuestionIds: ["q2"] }] });
   expect(screen.getByRole("button", { name: "Review p. 18" })).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "Mass" }));
@@ -204,10 +206,9 @@ it("restores the TutorStore draft after changing assessment or returning to chat
         onBack={() => store.showChat()}
         onKindChange={(kind) => store.openCheckpoint(topic, kind)}
         onTurn={async () => true}
-        onCitePage={vi.fn()}
         quizDraft={store.currentQuizDraft}
         onQuizAnswer={(...args) => store.setQuizAnswer(...args)}
-        onQuizHint={async () => true}
+        onQuizPage={async () => true}
       />
     );
   });
@@ -239,16 +240,15 @@ it("restores the TutorStore draft after changing assessment or returning to chat
 it.each(["rejected", "write error"])(
   "keeps the page private after hint persistence is %s",
   async (failure) => {
-    const { props } = fixture({
+    fixture({
       snapshot: [quiz],
-      onQuizHint: vi.fn(async () => {
+      onQuizPage: async () => {
         if (failure === "write error") throw new Error("SQLite write failed");
         return false;
-      }),
+      },
     });
     click("Show page hint");
     expect((await screen.findByRole("alert")).textContent).toContain("Could not open the hint");
-    expect(props.onCitePage).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Show page hint" }).outerHTML).not.toContain("18");
     expect(screen.queryByText(/p\. 18/)).toBeNull();
   },

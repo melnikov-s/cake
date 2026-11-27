@@ -77,17 +77,12 @@ export const TutorSurface = observer(function TutorSurface() {
         snapshot={state.checkpoints}
         quizDraft={tutor.currentQuizDraft}
         onQuizAnswer={(id, questionId, answer) => tutor.setQuizAnswer(id, questionId, answer)}
-        onQuizHint={(id, questionId) => tutor.useQuizHint(id, questionId)}
+        onQuizPage={(id, questionId) => tutor.showQuizPage(id, questionId)}
         busy={tutor.busy}
         canSend={tutor.canSendCommand}
         onKindChange={(kind) => tutor.openCheckpoint(center.target, kind)}
         onBack={(id) => tutor.backFromCheckpoint(id)}
         onTurn={(turn) => tutor.sendCheckpointTurn(turn)}
-        onCitePage={
-          center.target.chapterId
-            ? (target, page) => tutor.viewPrintedPage(target.itemId, page)
-            : undefined
-        }
         speech={root.inlineWidgetStore.speech}
         autoPlaySpeech={root.speechSettingsStore.enabled}
       />

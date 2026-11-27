@@ -22,7 +22,7 @@ const map: TutorMindMap = {
       label: "Basis",
       summary: "A minimal spanning set.",
       level: 3,
-      pages: "76–79",
+      source: { start: 80, startLabel: "76", label: "pp. 76–79" },
       skillId,
     },
     { id: "span", label: "Span", summary: "All linear combinations.", level: 4 },
@@ -101,7 +101,7 @@ it("inspects by keyboard with live mastery, and invokes drill, citation and cent
   await user.click(screen.getByRole("button", { name: "Drill in Tutor" }));
   expect(drill).toHaveBeenCalledWith(map.nodes[0]);
   await user.click(screen.getByRole("button", { name: "Jump to p. 76" }));
-  expect(jump).toHaveBeenCalledWith(76);
+  expect(jump).toHaveBeenCalledWith(80);
 
   await user.click(screen.getByRole("button", { name: "Expand to Center" }));
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Back to Tutor Chat" }));

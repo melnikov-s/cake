@@ -94,6 +94,10 @@ function fixture(path = ":memory:") {
   const storage = openCheckpointStorage(db, {
     onChange,
     applyCredits,
+    resolveCitation: (bookId, physicalPage) =>
+      bookId === chapter.itemId && physicalPage === 19
+        ? { bookId, physicalPage, printedPage: "18" }
+        : undefined,
     resolveSource(target) {
       if (target.itemId === "topic" && !target.chapterId)
         return { label: "Linear algebra", skills: [] };
@@ -128,6 +132,23 @@ function oralOf(checkpoint: ReturnType<ReturnType<typeof openCheckpointStorage>[
 }
 
 describe("Tutor checkpoint learning data", () => {
+  it("does not infer a physical hint from a legacy printed label and preserves prior hint use", () => {
+    const { storage, db } = fixture();
+    const quiz = quizOf(storage.startQuiz(quizInput, "legacy-start"));
+    storage.useQuizHint(quiz.id, "q2");
+    db.prepare(
+      `UPDATE tutor_checkpoints SET data =
+        json_set(json_remove(data, '$.questions[1].citedPhysicalPage'), '$.questions[1].citedPage', 18)
+        WHERE id = ?`,
+    ).run(quiz.id);
+
+    const [restored] = storage.read();
+    expect(restored).toMatchObject({ id: quiz.id, hintedQuestionIds: ["q2"] });
+    expect(restored?.kind === "quiz" && restored.questions[1]?.citation).toBeUndefined();
+    expect(() => storage.useQuizHint(quiz.id, "q2")).toThrow(/No page hint available/);
+    expect(storage.readQuizForGrading(quiz.id, answers).responses[1]?.response.usedHint).toBe(true);
+  });
+
   it("grades mixed questions against actual answers, persists the result and evidence, and leaves another active item untouched", () => {
     const dir = mkdtempSync(join(tmpdir(), "cake-checkpoint-"));
     dispose.push(() => rmSync(dir, { recursive: true, force: true }));

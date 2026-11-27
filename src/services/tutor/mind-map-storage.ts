@@ -1,20 +1,60 @@
 import type { DatabaseSync } from "node:sqlite";
 import { Schema } from "effect";
+import { TutorPage } from "../../contracts/tutor/tutor-citation";
 import {
-  TutorMindMap,
+  type TutorMindMap,
   TutorMindMapInput,
+  TutorMindMapInputNode,
   tutorMindMapPageRange,
   type TutorMindMapScope,
 } from "../../contracts/tutor/tutor-mind-map";
 import { tutorMindMapRanks } from "../../contracts/tutor/tutor-mind-map-topology";
-import { tutorPhysicalPage } from "../../contracts/tutor/tutor-page-display";
+import { tutorPageLabel, tutorPhysicalPage } from "../../contracts/tutor/tutor-page-display";
 
 export interface TutorMindMapContext extends TutorMindMapScope {
   readonly skills: readonly { readonly id: string }[];
   readonly book?: { readonly pageCount: number; readonly pageOneOffset: number };
 }
 
-const decodeMap = Schema.decodeUnknownSync(Schema.fromJsonString(TutorMindMap));
+const StoredMap = Schema.Struct({
+  ...TutorMindMapInput.fields,
+  nodes: Schema.Array(
+    Schema.Struct({
+      ...TutorMindMapInputNode.fields,
+      physicalRange: Schema.optionalKey(Schema.Struct({ start: TutorPage, end: TutorPage })),
+    }),
+  ),
+  updatedAt: Schema.Int,
+});
+type StoredMap = typeof StoredMap.Type;
+const decodeMap = Schema.decodeUnknownSync(Schema.fromJsonString(StoredMap));
+
+function project(map: StoredMap, book: TutorMindMapContext["book"]): TutorMindMap {
+  return {
+    ...map,
+    nodes: map.nodes.map(({ pages: _legacy, physicalRange, ...node }) => {
+      // A printed-only legacy range does not identify a physical destination.
+      if (
+        !book ||
+        !physicalRange ||
+        physicalRange.end < physicalRange.start ||
+        physicalRange.end > book.pageCount
+      )
+        return node;
+      const { start, end } = physicalRange;
+      const startLabel = tutorPageLabel(start, book.pageOneOffset);
+      const endLabel = tutorPageLabel(end, book.pageOneOffset);
+      return {
+        ...node,
+        source: {
+          start,
+          startLabel,
+          label: start === end ? `p. ${startLabel}` : `pp. ${startLabel}–${endLabel}`,
+        },
+      };
+    }),
+  };
+}
 const decodeInput = Schema.decodeUnknownSync(TutorMindMapInput, { onExcessProperty: "error" });
 
 /** Store one graph per topic or book chapter using the existing Tutor SQLite connection. */
@@ -36,9 +76,13 @@ export function makeTutorMindMapStorage(db: DatabaseSync, now = Date.now) {
   `);
 
   return {
-    read({ itemId, chapterId }: TutorMindMapScope): TutorMindMap | null {
+    read({
+      itemId,
+      chapterId,
+      book,
+    }: TutorMindMapScope & Pick<TutorMindMapContext, "book">): TutorMindMap | null {
       const row = get.get(itemId, chapterId ?? "");
-      return row ? decodeMap(row.graph_json) : null;
+      return row ? project(decodeMap(row.graph_json), book) : null;
     },
     set(untrusted: TutorMindMapInput, active: TutorMindMapContext | null): TutorMindMap {
       const input = decodeInput(untrusted);
@@ -49,28 +93,26 @@ export function makeTutorMindMapStorage(db: DatabaseSync, now = Date.now) {
 
       tutorMindMapRanks(input);
       const skillIds = new Set(active.skills.map((skill) => skill.id));
-      for (const node of input.nodes) {
+      const nodes = input.nodes.map(({ pages, ...node }) => {
         if (!node.label.trim() || !node.summary.trim())
           throw new Error("Concepts need a label and summary");
         if (node.skillId && !skillIds.has(node.skillId))
           throw new Error("A linked skill must belong to the active learning context");
-        if (node.pages !== undefined) {
-          const range = tutorMindMapPageRange(node.pages);
-          if (
-            !range ||
-            !active.book ||
-            tutorPhysicalPage(range.start, active.book.pageOneOffset) < 1 ||
-            tutorPhysicalPage(range.end, active.book.pageOneOffset) > active.book.pageCount
-          )
-            throw new Error(
-              "Concept citations must name a valid printed page or range in the active book",
-            );
-        }
-      }
+        if (pages === undefined) return node;
+        const range = tutorMindMapPageRange(pages);
+        const book = active.book;
+        const start = range && book && tutorPhysicalPage(range.start, book.pageOneOffset);
+        const end = range && book && tutorPhysicalPage(range.end, book.pageOneOffset);
+        if (start === undefined || end === undefined || !book || start < 1 || end > book.pageCount)
+          throw new Error(
+            "Concept citations must name a valid printed page or range in the active book",
+          );
+        return { ...node, physicalRange: { start, end } };
+      });
 
-      const map: TutorMindMap = { ...input, updatedAt: now() };
+      const map: StoredMap = { ...input, nodes, updatedAt: now() };
       upsert.run(input.itemId, input.chapterId ?? "", JSON.stringify(map));
-      return map;
+      return project(map, active.book);
     },
   };
 }

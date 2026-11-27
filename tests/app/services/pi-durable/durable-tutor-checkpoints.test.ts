@@ -19,6 +19,7 @@ it("uses the latest durable user action, never model arguments or older checkpoi
   cleanups.push(() => db.close());
   const checkpoints = openCheckpointStorage(db, {
     resolveSource: () => ({ label: "A topic", skills: [] }),
+    resolveCitation: () => undefined,
     applyCredits: vi.fn(),
     onChange: vi.fn(),
   });

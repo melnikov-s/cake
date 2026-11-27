@@ -1,3 +1,5 @@
+import type { TutorCitation } from "./tutor-citation";
+
 // Learn Anything's pageTools/pageDisplay convention: the offset is the 1-based PDF page printed as 1.
 export const tutorPhysicalPage = (printedPage: number, pageOneOffset: number) =>
   printedPage + pageOneOffset - 1;
@@ -29,6 +31,19 @@ export function tutorPageLabel(physicalPage: number, pageOneOffset: number): str
     }
   }
   return label;
+}
+
+export function tutorPhysicalCitation(
+  book: { readonly id: string; readonly pageCount: number; readonly pageOneOffset: number },
+  physicalPage: number,
+): TutorCitation | undefined {
+  if (!Number.isInteger(physicalPage) || physicalPage < 1 || physicalPage > book.pageCount)
+    return undefined;
+  return {
+    bookId: book.id,
+    physicalPage,
+    printedPage: tutorPageLabel(physicalPage, book.pageOneOffset),
+  };
 }
 
 export const normalizeTutorQuote = (text: string) =>

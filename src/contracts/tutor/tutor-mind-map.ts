@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { TutorPage } from "./tutor-citation";
 
 const tutorId = Schema.String.check(Schema.isUUID(4));
 
@@ -27,7 +28,7 @@ export interface TutorMindMapScope {
   readonly chapterId?: string;
 }
 
-export const TutorMindMapNode = Schema.Struct({
+const nodeFields = {
   id: TutorMindMapNodeId,
   label: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160)),
   summary: Schema.String.check(
@@ -35,8 +36,17 @@ export const TutorMindMapNode = Schema.Struct({
     Schema.isMaxLength(tutorMindMapLimits.summary),
   ),
   level: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })),
-  pages: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(tutorMindMapLimits.pages))),
   skillId: Schema.optionalKey(tutorId),
+};
+export const TutorMindMapNode = Schema.Struct({
+  ...nodeFields,
+  source: Schema.optionalKey(
+    Schema.Struct({
+      start: TutorPage,
+      startLabel: Schema.NonEmptyString,
+      label: Schema.NonEmptyString,
+    }),
+  ),
 });
 export interface TutorMindMapNode extends Schema.Schema.Type<typeof TutorMindMapNode> {}
 
@@ -46,9 +56,14 @@ const TutorMindMapEdge = Schema.Struct({
   relation: Schema.optionalKey(Schema.Literals(["prerequisite", "related"])),
 });
 
+export const TutorMindMapInputNode = Schema.Struct({
+  ...nodeFields,
+  pages: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(tutorMindMapLimits.pages))),
+});
+
 export const TutorMindMapInput = Schema.Struct({
   ...mapScopeFields,
-  nodes: Schema.Array(TutorMindMapNode).check(
+  nodes: Schema.Array(TutorMindMapInputNode).check(
     Schema.isMinLength(1),
     Schema.isMaxLength(tutorMindMapLimits.nodes),
   ),
@@ -58,6 +73,10 @@ export interface TutorMindMapInput extends Schema.Schema.Type<typeof TutorMindMa
 
 export const TutorMindMap = Schema.Struct({
   ...TutorMindMapInput.fields,
+  nodes: Schema.Array(TutorMindMapNode).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(tutorMindMapLimits.nodes),
+  ),
   updatedAt: Schema.Int,
 });
 export interface TutorMindMap extends Schema.Schema.Type<typeof TutorMindMap> {}
@@ -68,5 +87,5 @@ export function tutorMindMapPageRange(pages: string | undefined) {
   const start = Number(match[1]);
   const end = match[2] ? Number(match[2]) : start;
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return undefined;
-  return { start, end, label: end === start ? `p. ${start}` : `pp. ${start}–${end}` };
+  return { start, end };
 }

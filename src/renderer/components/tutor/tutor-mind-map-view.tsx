@@ -18,7 +18,7 @@ export const TutorMindMapView = observer(function TutorMindMapView({
       onSelectNode={(id) => tutor.selectNode(id)}
       onGenerate={() => tutor.generateMindMap()}
       onDrill={(node) => void tutor.drillNode(node.id)}
-      onJumpToPage={book && ((page) => tutor.viewPrintedPage(book.id, page))}
+      onJumpToPage={book && ((page) => tutor.viewPhysicalPage(book.id, page))}
       expanded={expanded}
       onToggleExpanded={() => (expanded ? tutor.showChat() : tutor.expandMindMap())}
       commandsDisabled={!tutor.canSendCommand}

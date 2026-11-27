@@ -99,6 +99,7 @@ function fixture() {
   const checkpoints = openCheckpointStorage(db, {
     onChange,
     applyCredits: mastery.applyCredits,
+    resolveCitation: books.checkpointCitation,
     resolveSource({ itemId, chapterId }) {
       if (chapterId === undefined && itemId === topic.id)
         return { label: topic.title, skills: mastery.readTopicSkills(itemId) };

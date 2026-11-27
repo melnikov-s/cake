@@ -12,6 +12,7 @@ import {
 import {
   normalizeTutorQuote,
   tutorPageLabel,
+  tutorPhysicalCitation,
   tutorPhysicalPage,
 } from "../../contracts/tutor/tutor-page-display";
 import { PdfSourceQuality, type PlannedTutorOutline } from "./book-pipeline";
@@ -227,6 +228,11 @@ export function bookStorage(db: DatabaseSync) {
   );
   return {
     get,
+    checkpointCitation(bookId: string, physicalPage: number) {
+      const book = rowFor(bookId);
+      const citation = book && tutorPhysicalCitation(book, physicalPage);
+      return citation && pageQuality.get(bookId, physicalPage) ? citation : undefined;
+    },
     readCheckpointChapter(bookId: string, chapterId: string) {
       const row = checkpointChapter.get(bookId, chapterId);
       if (!row) throw new Error("That chapter does not belong to this book");

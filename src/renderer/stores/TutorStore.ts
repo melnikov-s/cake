@@ -10,7 +10,7 @@ import {
   TUTOR_GENERATE_MIND_MAP,
   tutorMindMapDrillPrompt,
 } from "../../contracts/tutor/tutor-mind-map";
-import { tutorPageLabel, tutorPhysicalPage } from "../../contracts/tutor/tutor-page-display";
+import { tutorPageLabel, tutorPhysicalCitation } from "../../contracts/tutor/tutor-page-display";
 import type { TutorCitation, TutorSelection } from "../../contracts/tutor/tutor-state";
 import type { TutorLearning } from "../models/TutorLearning";
 import type { CakeChatSessionStore } from "./CakeChatSessionStore";
@@ -137,11 +137,20 @@ export class TutorStore extends Store<{
     this.quizDrafts = drafts;
   }
 
-  async useQuizHint(checkpointId: string, questionId: string) {
+  async showQuizPage(checkpointId: string, questionId: string) {
     const quiz = this.props.learning.state?.checkpoints.find((entry) => entry.id === checkpointId);
-    if (quiz?.kind !== "quiz" || quiz.result) return false;
-    if (quiz.hintedQuestionIds?.includes(questionId)) return true;
-    return this.select({ _tag: "UseQuizHint", checkpointId, questionId });
+    if (quiz?.kind !== "quiz") return false;
+    const bookId = quiz.target.itemId;
+    const page = quiz.questions.find(({ id }) => id === questionId)?.citation?.physicalPage;
+    if (page === undefined || !this.physicalCitation(bookId, page)) return false;
+    if (!quiz.result && !quiz.hintedQuestionIds?.includes(questionId)) {
+      if (this.busy || this.book?.id !== bookId) return false;
+      // Load the same bytes the viewer will use before durably marking the hint as used.
+      await this.pdfBlob(bookId, this.signal);
+      if (this.book?.id !== bookId || !this.physicalCitation(bookId, page)) return false;
+      if (!(await this.select({ _tag: "UseQuizHint", checkpointId, questionId }))) return false;
+    }
+    return this.viewPhysicalPage(bookId, page);
   }
 
   async sendCheckpointTurn(turn: TutorCheckpointTurn) {
@@ -187,12 +196,16 @@ export class TutorStore extends Store<{
       this.showChat();
   }
 
-  viewPrintedPage(itemId: string, printedPage: number) {
+  private physicalCitation(itemId: string, physicalPage: number): TutorCitation | undefined {
     const book = this.props.learning.state?.items.find((item) => item.id === itemId);
-    if (book?.kind !== "book" || !Number.isSafeInteger(printedPage) || printedPage < 1) return;
-    const physicalPage = tutorPhysicalPage(printedPage, book.pageOneOffset);
-    if (physicalPage > book.pageCount) return;
-    this.viewCitation({ bookId: book.id, physicalPage, printedPage: String(printedPage) });
+    return book?.kind === "book" ? tutorPhysicalCitation(book, physicalPage) : undefined;
+  }
+
+  viewPhysicalPage(itemId: string, physicalPage: number) {
+    const citation = this.physicalCitation(itemId, physicalPage);
+    if (!citation) return false;
+    this.viewCitation(citation);
+    return true;
   }
 
   get pdfBook() {
@@ -355,7 +368,8 @@ export class TutorStore extends Store<{
     }
     signal.throwIfAborted();
     const source = new Blob([bytes], { type: "application/pdf" });
-    if (this.pdfBook?.id === bookId) this.cachedPdf = { bookId, source };
+    if (this.pdfBook?.id === bookId || this.book?.id === bookId)
+      this.cachedPdf = { bookId, source };
     return source;
   }
 

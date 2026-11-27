@@ -33,8 +33,7 @@ export interface TutorCheckpointPanelProps {
   onTurn(turn: TutorCheckpointTurn): Promise<boolean>;
   quizDraft?: ReadonlyMap<string, string>;
   onQuizAnswer(checkpointId: string, questionId: string, answer: string): void;
-  onQuizHint(checkpointId: string, questionId: string): Promise<boolean>;
-  onCitePage?(target: TutorCheckpointTarget, printedPage: number): void;
+  onQuizPage(checkpointId: string, questionId: string): Promise<boolean>;
   speech?: WidgetSpeech;
   autoPlaySpeech?: boolean;
 }
@@ -61,7 +60,7 @@ function QuizSheet({
   answers?: ReadonlyMap<string, string>;
   onAnswer(questionId: string, answer: string): void;
   onGrade(answers: QuizAnswer[]): void;
-  onCitePage?: (questionId: string, printedPage: number) => void;
+  onCitePage(questionId: string): void;
 }) {
   const ready = quiz.questions.every((question) => answers?.get(question.id)?.trim());
   const result = quiz.result;
@@ -80,7 +79,7 @@ function QuizSheet({
       }}
     >
       {quiz.questions.map((question, index) => {
-        const page = question.citedPage;
+        const citation = question.citation;
         const grade = result?.feedback.find((item) => item.questionId === question.id);
         const promptLabel = `${index + 1}. ${question.prompt}`;
         return (
@@ -129,16 +128,16 @@ function QuizSheet({
                 onChange={(event) => onAnswer(question.id, event.currentTarget.value)}
               />
             )}
-            {page !== undefined && onCitePage && (
+            {citation && (
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
                 disabled={!result && disabled}
-                onClick={() => onCitePage(question.id, page)}
+                onClick={() => onCitePage(question.id)}
               >
                 {result || quiz.hintedQuestionIds?.includes(question.id)
-                  ? `Review p. ${page}`
+                  ? `Review p. ${citation.printedPage}`
                   : "Show page hint"}
               </Button>
             )}
@@ -288,8 +287,7 @@ export function TutorCheckpointPanel({
   onTurn,
   quizDraft,
   onQuizAnswer,
-  onQuizHint,
-  onCitePage,
+  onQuizPage,
   speech,
   autoPlaySpeech,
 }: TutorCheckpointPanelProps) {
@@ -323,20 +321,14 @@ export function TutorCheckpointPanel({
       setSending(false);
     }
   }
-  async function citeQuiz(quiz: TutorQuiz, questionId: string, page: number) {
-    if (!onCitePage) return;
-    if (quiz.result) {
-      onCitePage(target, page);
-      return;
-    }
+  async function citeQuiz(quiz: TutorQuiz, questionId: string) {
     // Commit hint use before revealing its source or admitting a grade.
-    if (disabled || inFlight.current) return;
+    if ((!quiz.result && disabled) || inFlight.current) return;
     inFlight.current = true;
     setSending(true);
     setFailedHint(undefined);
     try {
-      if (await onQuizHint(quiz.id, questionId)) onCitePage(target, page);
-      else setFailedHint(quiz.id);
+      if (!(await onQuizPage(quiz.id, questionId))) setFailedHint(quiz.id);
     } catch {
       setFailedHint(quiz.id);
     } finally {
@@ -428,7 +420,7 @@ export function TutorCheckpointPanel({
                 onGrade={(answers) =>
                   void send({ _tag: "QuizAnswers", checkpointId: checkpoint.id, answers })
                 }
-                onCitePage={onCitePage && ((id, page) => void citeQuiz(checkpoint, id, page))}
+                onCitePage={(id) => void citeQuiz(checkpoint, id)}
               />
             </>
           )}

@@ -1,6 +1,9 @@
 import { Schema } from "effect";
+import { TutorPage } from "./tutor-citation";
 import { TutorCheckpointSnapshot, TutorQuiz } from "./tutor-checkpoint";
 import { TutorMindMap, TutorMindMapNodeId } from "./tutor-mind-map";
+
+export { TutorCitation, TutorQuote } from "./tutor-citation";
 
 export const TutorItemId = Schema.String.check(Schema.isUUID(4));
 export const TutorTitle = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160));
@@ -29,8 +32,6 @@ export const TutorTopic = Schema.Struct({
 });
 export interface TutorTopic extends Schema.Schema.Type<typeof TutorTopic> {}
 
-const TutorPage = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5000 }));
-export const TutorQuote = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1200));
 export const TutorPdfPageQuality = Schema.Literals(["empty", "sparse", "garbled", "layout"]);
 export type TutorPdfPageQuality = typeof TutorPdfPageQuality.Type;
 export const TutorPageOneSource = Schema.Literals(["labels", "page-text", "manual", "unconfirmed"]);
@@ -98,13 +99,6 @@ export const TutorBookProgress = Schema.Struct({
 });
 export interface TutorBookProgress extends Schema.Schema.Type<typeof TutorBookProgress> {}
 
-export const TutorCitation = Schema.Struct({
-  bookId: TutorItemId,
-  physicalPage: TutorPage,
-  printedPage: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(16)),
-  quote: Schema.optionalKey(TutorQuote),
-});
-export interface TutorCitation extends Schema.Schema.Type<typeof TutorCitation> {}
 export const TUTOR_CITE_PAGE = "tutor_cite_page";
 export const TUTOR_LOAD_SECTION = "tutor_load_section";
 export const TutorPdfChunk = Schema.Struct({ size: Schema.Int, data: Schema.String });
