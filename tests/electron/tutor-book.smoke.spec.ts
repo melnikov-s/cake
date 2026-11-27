@@ -251,7 +251,7 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
     expect(JSON.stringify(requests)).not.toMatch(/%PDF-|JVBERi0|data:application\/pdf|source\.pdf/);
     await workspace().getByRole("button", { name: "Chapters", exact: true }).click();
     await workspace()
-      .getByRole("button", { name: /Equivalent fractions/ })
+      .getByRole("button", { name: /^Equivalent fractions/ })
       .click();
     await expect(context()).toContainText("Section 2.1 Equal Values");
     await citationChip().click();

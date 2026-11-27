@@ -87,6 +87,9 @@ const tool = (name: string, args: JsonObject = {}) => ({ name, args });
 function script(messages: Message[]) {
   const userIndex = messages.findLastIndex(({ role }) => role === "user");
   const userText = text(messages[userIndex]);
+  // The runtime's compactor uses this same fixture model but is not a Tutor learner turn.
+  if (/^Compaction: (?:compress message|merge lines)/m.test(userText))
+    return "practice: completed a fractions checkpoint";
   const replies = messages.slice(userIndex + 1).filter(({ role }) => role === "tool");
   const context = messages
     .filter(({ role }) => role === "system" || role === "developer")
