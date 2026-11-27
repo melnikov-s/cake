@@ -10,6 +10,7 @@ const native = await vi.hoisted(async () => {
     setBounds = vi.fn();
     url = "";
     attached = false;
+    destroyed = false;
     webContents = Object.assign(new EventEmitter(), {
       setWindowOpenHandler: vi.fn(),
       loadURL: vi.fn(async (url: string) => {
@@ -21,8 +22,11 @@ const native = await vi.hoisted(async () => {
       isLoading: () => false,
       canGoBack: () => false,
       canGoForward: () => false,
-      isDestroyed: () => false,
-      close: vi.fn(() => this.webContents.emit("destroyed")),
+      isDestroyed: () => this.destroyed,
+      close: vi.fn(() => {
+        this.destroyed = true;
+        this.webContents.emit("destroyed");
+      }),
       stop: vi.fn(),
       executeJavaScript: vi.fn(() => new Promise(() => {})),
       debugger: Object.assign(new EventEmitter(), {
@@ -67,10 +71,13 @@ const windowFixture = () => {
   };
 };
 const fixture = () => {
-  const runtime = new BrowserRuntime({ emit: vi.fn() });
+  const emit = vi.fn();
+  const runtime = new BrowserRuntime({ emit });
   const window = windowFixture();
   return {
     runtime,
+    window,
+    emit,
     open: (owner = 7, session = "one", startupUrl?: string, url?: string) =>
       runtime.open(owner, window as never, session, url, undefined, startupUrl),
   };
@@ -241,8 +248,52 @@ describe("BrowserRuntime native deadlines", () => {
       await failure;
       expect(viewAt().webContents.stop).toHaveBeenCalledOnce();
       expectClean();
+      if (operation === "startup") {
+        expect(viewAt().destroyed).toBe(true);
+        expect(() => runtime.state("one")).toThrow("Browser mode is not open");
+      } else {
+        expect(viewAt().destroyed).toBe(false);
+        expect(runtime.state("one").url).toBe("https://www.google.com/");
+      }
     },
   );
+
+  it("rolls back an unaddressable first open on cancellation and can open again", async () => {
+    const { runtime, window, open, emit } = fixture();
+    await open();
+    runtime.updateBounds(7, bounds());
+    emit.mockClear();
+    native.config.hangLoad = true;
+    const controller = new AbortController();
+    const pending = runtime.open(
+      7,
+      window as never,
+      "two",
+      "https://slow.example/",
+      controller.signal,
+    );
+    expect(() => runtime.state("two")).toThrow("Browser mode is not open");
+    await expect(open(7, "two")).rejects.toThrow("Browser mode is opening");
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(native.views.filter((view) => !view.destroyed)).toEqual([viewAt()]);
+    expect(window.contentView.children).toEqual([viewAt()]);
+    expect(viewAt().setVisible).toHaveBeenLastCalledWith(true);
+    expect(emit).not.toHaveBeenCalled();
+    native.config.hangLoad = false;
+    expect(await open(7, "two")).toMatchObject({ sessionId: "two" });
+  });
+
+  it("does not resurrect an opening view after window cleanup", async () => {
+    const { runtime, open, window } = fixture();
+    native.config.hangLoad = true;
+    const pending = open();
+    runtime.closeForWindow(7);
+    await expect(pending).rejects.toThrow("disconnected");
+    expect(window.contentView.children).toEqual([]);
+    expect(viewAt().webContents.close).toHaveBeenCalledOnce();
+    expect(() => runtime.state("one")).toThrow("Browser mode is not open");
+  });
 
   it("stops navigation on caller abort but leaves intentional element selection waiting", async () => {
     vi.useFakeTimers();

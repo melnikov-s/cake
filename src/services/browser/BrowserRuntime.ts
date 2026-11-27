@@ -29,6 +29,7 @@ interface BrowserEntry {
   window: BrowserWindow;
   readonly view: WebContentsView;
   readonly cdpEvents: Array<{ readonly method: string; readonly params: JsonValue }>;
+  ready: boolean;
   inspecting: boolean;
   inspectionRevision: number;
 }
@@ -70,6 +71,11 @@ export class BrowserRuntime {
   ): Promise<BrowserState> {
     signal?.throwIfAborted();
     let entry = this.entries.get(sessionId);
+    if (entry?.view.webContents.isDestroyed()) {
+      this.release(entry);
+      entry = undefined;
+    }
+    if (entry && !entry.ready) throw new Error("Browser mode is opening");
     if (!entry) {
       const view = new WebContentsView({
         webPreferences: {
@@ -85,20 +91,43 @@ export class BrowserRuntime {
         window,
         view,
         cdpEvents: [],
+        ready: false,
         inspecting: false,
         inspectionRevision: 0,
       };
       this.entries.set(sessionId, entry);
-      this.installListeners(entry);
-      const created = entry;
-      view.webContents.setWindowOpenHandler(({ url: target }) => {
-        if (/^https?:/i.test(target)) void this.load(created, target).catch(() => undefined);
-        return { action: "deny" };
-      });
-      window.contentView.addChildView(view);
-      view.setVisible(false);
-      await this.load(entry, url ?? browserStartupUrl(startupUrl), signal, true);
-      signal?.throwIfAborted();
+      let previous: string | undefined;
+      try {
+        this.installListeners(entry);
+        const created = entry;
+        view.webContents.setWindowOpenHandler(({ url: target }) => {
+          if (created.ready && /^https?:/i.test(target))
+            void this.load(created, target).catch(() => undefined);
+          return { action: "deny" };
+        });
+        view.setVisible(false);
+        await this.load(entry, url ?? browserStartupUrl(startupUrl), signal);
+        signal?.throwIfAborted();
+        if (
+          this.entries.get(sessionId) !== entry ||
+          window.isDestroyed() ||
+          view.webContents.isDestroyed()
+        )
+          throw new Error("Browser window or view is unavailable");
+        previous = this.activeByOwner.get(ownerId);
+        const state = this.activate(entry);
+        entry.ready = true;
+        this.options.emit(ownerId, { type: "browser-state-changed", ...state });
+        return state;
+      } catch (error) {
+        this.release(entry);
+        const prior = previous && this.entries.get(previous);
+        if (prior && !prior.view.webContents.isDestroyed()) {
+          this.activeByOwner.set(ownerId, prior.sessionId);
+          this.applyBounds(prior);
+        }
+        throw error;
+      }
     } else if (entry.ownerId !== ownerId) {
       if (this.options.allowOwnerTransfer === false)
         throw new Error("Browser view belongs to another window");
@@ -117,15 +146,8 @@ export class BrowserRuntime {
       signal?.throwIfAborted();
     }
 
-    const previousSessionId = this.activeByOwner.get(ownerId);
-    if (previousSessionId && previousSessionId !== sessionId)
-      this.entries.get(previousSessionId)?.view.setVisible(false);
-    this.activeByOwner.set(ownerId, sessionId);
-    if (!window.contentView.children.includes(entry.view))
-      window.contentView.addChildView(entry.view);
-    this.applyBounds(entry);
-    const state = this.snapshot(entry);
-    this.emitState(entry);
+    const state = this.activate(entry);
+    this.options.emit(ownerId, { type: "browser-state-changed", ...state });
     return state;
   }
 
@@ -222,19 +244,14 @@ export class BrowserRuntime {
     return Schema.decodeUnknownSync(jsonValueSchema)(value ?? null);
   }
 
-  private load(entry: BrowserEntry, url: string, signal?: AbortSignal, startup = false) {
+  private load(entry: BrowserEntry, url: string, signal?: AbortSignal) {
     const contents = entry.view.webContents;
     return browserNativeOperation({
       contents,
       operation: "Browser navigation",
       timeoutMs: BROWSER_NAVIGATION_TIMEOUT_MS,
       signal,
-      start: () =>
-        contents.loadURL(normalizeUrl(url)).catch((error: unknown) => {
-          // Keep Chromium's startup error page usable on ordinary navigation failure.
-          // Deadline, abort and disconnect errors belong to the outer native wait.
-          if (!startup) throw error;
-        }),
+      start: () => contents.loadURL(normalizeUrl(url)),
       cancel: () => contents.stop(),
     });
   }
@@ -258,11 +275,8 @@ export class BrowserRuntime {
     this.activeByOwner.delete(ownerId);
     this.boundsByOwner.delete(ownerId);
     this.fullscreenOwners.delete(ownerId);
-    for (const [sessionId, entry] of this.entries) {
-      if (entry.ownerId !== ownerId) continue;
-      this.entries.delete(sessionId);
-      detach(entry.window, entry.view);
-      if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
+    for (const entry of this.entries.values()) {
+      if (entry.ownerId === ownerId) this.release(entry);
     }
   }
 
@@ -270,6 +284,35 @@ export class BrowserRuntime {
     for (const ownerId of new Set([...this.entries.values()].map((entry) => entry.ownerId)))
       this.closeForWindow(ownerId);
     this.fullscreenOwners.clear();
+  }
+
+  private release(entry: BrowserEntry) {
+    if (this.entries.get(entry.sessionId) !== entry) return;
+    this.entries.delete(entry.sessionId);
+    if (this.activeByOwner.get(entry.ownerId) === entry.sessionId)
+      this.activeByOwner.delete(entry.ownerId);
+    entry.ready = false;
+    entry.inspectionRevision++;
+    detach(entry.window, entry.view);
+    if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
+  }
+
+  private activate(entry: BrowserEntry) {
+    const { window, ownerId, sessionId } = entry;
+    const state = this.snapshot(entry);
+    if (!window.contentView.children.includes(entry.view))
+      window.contentView.addChildView(entry.view);
+    const previous = this.activeByOwner.get(ownerId);
+    this.activeByOwner.set(ownerId, sessionId);
+    try {
+      this.applyBounds(entry);
+    } catch (error) {
+      if (previous === undefined) this.activeByOwner.delete(ownerId);
+      else this.activeByOwner.set(ownerId, previous);
+      throw error;
+    }
+    if (previous && previous !== sessionId) this.entries.get(previous)?.view.setVisible(false);
+    return state;
   }
 
   private installListeners(entry: BrowserEntry) {
@@ -322,7 +365,8 @@ export class BrowserRuntime {
 
   private require(sessionId: string) {
     const entry = this.entries.get(sessionId);
-    if (!entry || entry.view.webContents.isDestroyed()) throw new Error("Browser mode is not open");
+    if (!entry?.ready || entry.view.webContents.isDestroyed())
+      throw new Error("Browser mode is not open");
     return entry;
   }
 
@@ -346,6 +390,7 @@ export class BrowserRuntime {
   }
 
   private emitState(entry: BrowserEntry) {
+    if (!entry.ready || entry.view.webContents.isDestroyed()) return;
     this.options.emit(entry.ownerId, { type: "browser-state-changed", ...this.snapshot(entry) });
   }
 
