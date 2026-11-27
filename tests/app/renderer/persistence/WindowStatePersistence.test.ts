@@ -114,6 +114,61 @@ afterEach(() => {
 });
 
 describe("WindowStatePersistence", () => {
+  it("round-trips parked session preferences and drafts without opening them to save", async () => {
+    const untouchedId = "untouched";
+    const removedId = "removed";
+    const openedId = "opened";
+    let snapshot: StoreSnapshot | undefined;
+    {
+      using fixture = createRendererStoreFixture();
+      for (const id of [untouchedId, removedId, openedId]) {
+        const session = fixture.root.sessionRegistry.load(id, workspace);
+        session.showPresentation("vscode");
+        session.toggleWorkspaceChatSidebar();
+        session.conversationSessionStore.composerStore.draftStore.setText(`draft for ${id}`);
+      }
+      snapshot = toSnapshot(fixture.root);
+    }
+
+    const save = vi.fn<Client["windowState"]["save"]>(async () => undefined);
+    const reportError = vi.fn();
+    using fixture = createRendererStoreFixture({ snapshot, client: { windowState: { save } } });
+    using persistence = new WindowStatePersistence(fixture.client, reportError);
+    const registry = fixture.root.sessionRegistry;
+    persistence.observe(fixture.root);
+    expect(registry.sessions).toEqual([]);
+    registry.removeSession(removedId);
+    const opened = registry.findSession(openedId)!;
+    const draft = opened.conversationSessionStore.composerStore.draftStore;
+    expect(draft.text).toBe(`draft for ${openedId}`);
+    expect(opened.presentationMode).toBe("vscode");
+    expect(opened.workspaceChatSidebarVisible).toBe(false);
+    draft.setText("edited after opening");
+    await persistence.flush();
+    expect(reportError).not.toHaveBeenCalled();
+    expect(registry.sessions).toEqual([opened]);
+    const persisted = save.mock.calls[0]![0] as StoreSnapshot;
+    expect(persisted.children?.sessionRegistry).toMatchObject({
+      children: { sessions: [{ key: untouchedId }, { key: openedId }] },
+    });
+    expect(JSON.stringify(persisted)).not.toContain("parkedSessions");
+    expect(JSON.stringify(persisted)).not.toContain(removedId);
+
+    using reopened = createRendererStoreFixture({ snapshot: persisted });
+    expect(reopened.root.sessionRegistry.sessions).toEqual([]);
+    const untouched = reopened.root.sessionRegistry.findSession(untouchedId)!;
+    expect(untouched.presentationMode).toBe("vscode");
+    expect(untouched.workspaceChatSidebarVisible).toBe(false);
+    expect(untouched.conversationSessionStore.composerStore.draftStore.text).toBe(
+      `draft for ${untouchedId}`,
+    );
+    expect(
+      reopened.root.sessionRegistry.findSession(openedId)?.conversationSessionStore.composerStore
+        .draftStore.text,
+    ).toBe("edited after opening");
+    expect(reopened.root.sessionRegistry.findSession(removedId)).toBeUndefined();
+  });
+
   it("persists an unfinished fork's source rather than a made-up backend identity", async () => {
     const h = await harness();
     const preview = h.root.sessionRegistry.prepareForkPreview(sessionId, "entry", "Source");

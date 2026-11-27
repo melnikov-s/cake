@@ -4,6 +4,7 @@ import type { Client } from "../client/Client";
 import { extractSavedDrafts } from "../../contracts/project-sessions/saved-draft-extraction";
 import { RootStore } from "../stores/RootStore";
 import { withoutSessionForkPreviews } from "./session-fork-preview-snapshot";
+import { serializeParkedProjectSessions } from "./project-session-snapshots";
 
 /** One-way mounted Store snapshot persistence owned by the renderer window. */
 export class WindowStatePersistence implements Disposable {
@@ -54,12 +55,14 @@ export class WindowStatePersistence implements Disposable {
     // Keep JSON normalization and capture isolation before queueing. Parsing our own JSON
     // needs no further tree validation here; the RPC and storage boundaries still validate.
     const snapshot: StoreSnapshot & JsonValue = JSON.parse(JSON.stringify(toSnapshot(root) ?? {}));
-    if (root instanceof RootStore)
+    if (root instanceof RootStore) {
+      serializeParkedProjectSessions(snapshot);
       withoutSessionForkPreviews(
         snapshot,
         root.sessionRegistry.forkPreviewSources,
         root.sessionLayoutStore.history,
       );
+    }
     // After migration commits, this window persists only unsent navigation/composer state.
     const windowSnapshot = this.savedDraftsReady
       ? extractSavedDrafts(snapshot).windowSnapshot

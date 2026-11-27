@@ -28,7 +28,7 @@ export class CakeChatOverlayStore extends Store<{
     if (selection.kind !== "project-session") return CAKE_CHAT_SESSION_ID;
     const workspace =
       this.props.catalog.find(selection.sessionId)?.workingDirectory ??
-      this.props.registry.findSession(selection.sessionId)?.workspacePath;
+      this.props.registry.findTarget(selection.sessionId)?.workspacePath;
     if (!workspace) return CAKE_CHAT_SESSION_ID;
     const projectPath = this.props.catalog.projectPathFor(workspace) ?? workspace;
     return this.props.cakeChat().projectChat(projectPath)?.sessionId ?? CAKE_CHAT_SESSION_ID;

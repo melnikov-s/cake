@@ -34,13 +34,14 @@ describe("Session observation navigation integration", () => {
   it("keeps a growing archive out of active candidates and releases an explicitly viewed archive on leaving", async () => {
     const activity = vi.spyOn(SubagentActivityStore.prototype, "activeRuns", "get");
     using fixture = renderSessionObservation({ restored: true, archivedCount: 1000 });
-    const candidates = fixture.activeCandidates();
-    expect(candidates.map((session) => session.sessionId)).toEqual(["selected", "idle-0"]);
+    expect(fixture.activeCandidates().map((session) => session.sessionId)).toEqual(["selected"]);
     expect([...fixture.workingIds()]).toEqual([]);
     await fixture.user.click(screen.getByRole("button", { name: /^Task idle-0 / }));
     await waitFor(() => expect(fixture.opened).toContain("idle-0"));
-    // Reuse the active membership projection; selection must not rescan historical identities.
-    expect(fixture.activeCandidates()).toBe(candidates);
+    expect(fixture.activeCandidates().map((session) => session.sessionId)).toEqual([
+      "selected",
+      "idle-0",
+    ]);
     // Even restored/materialized archive identities must never enter activity checks.
     expect(activity).toHaveBeenCalled();
     expect(

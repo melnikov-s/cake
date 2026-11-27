@@ -6,7 +6,7 @@ import {
 } from "../../contracts/discussion-sessions/discussion-session-data";
 import type { Annotation, ModelPreset } from "../../contracts/conversations/session-contract";
 import type { ReviewThread } from "../models/ReviewThread";
-import type { Conversation } from "../models/Conversation";
+import type { RootProjection } from "../models/RootProjection";
 import { ClientContext } from "./context/ClientContext";
 import { ActiveProjectSessionContext } from "./context/ActiveProjectSessionContext";
 import { describeError } from "../lib/error-details";
@@ -19,8 +19,7 @@ import { applyDiscussionThread } from "../reducers/DiscussionReducer";
 
 export interface ReviewsStoreProps {
   sessionRegistry: SessionRegistryStore;
-  /** The live conversation Model for one Discussion sidecar (created on demand). */
-  discussionSessionModel(sessionId: string, workingDirectory: string): Conversation;
+  projection: RootProjection;
   operations: SessionOperationCoordinatorStore;
   modelPresets(): readonly ModelPreset[];
   openModelPresetSettings(): void;
@@ -79,7 +78,9 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
   }
 
   threadsForSession(sessionId: string) {
-    return this.props.sessionRegistry.findSession(sessionId)?.props.discussionCatalog.threads ?? [];
+    return this.props.sessionRegistry.findTarget(sessionId)
+      ? (this.props.projection.findDiscussionCatalog(sessionId)?.threads ?? [])
+      : [];
   }
 
   codeThreadsForSession(sessionId: string) {
@@ -105,15 +106,21 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
       .configurationStore;
   }
   private get liveThreads(): ReviewThread[] {
-    return this.props.sessionRegistry.sessions.flatMap((session) =>
-      session.props.discussionCatalog.threads.filter(
+    return this.projectDiscussionCatalogs.flatMap((catalog) =>
+      catalog.threads.filter(
         (thread) => hasSidecarConversation(thread) && this.requestedThreadIds.includes(thread.id),
       ),
     );
   }
+  private get projectDiscussionCatalogs() {
+    return this.props.projection.discussionCatalogs.filter(({ sessionId }) =>
+      this.props.sessionRegistry.findTarget(sessionId),
+    );
+  }
+
   private thread(threadId: string) {
-    return this.props.sessionRegistry.sessions
-      .flatMap((session) => session.props.discussionCatalog.threads)
+    return this.projectDiscussionCatalogs
+      .flatMap((catalog) => catalog.threads)
       .find((thread) => thread.id === threadId);
   }
 
@@ -124,7 +131,10 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
       createStore(DiscussionSessionStore, {
         key: thread.id,
         thread,
-        model: this.props.discussionSessionModel(thread.sidecarSessionId!, thread.workingDirectory),
+        model: this.props.projection.discussionConversation(
+          thread.sidecarSessionId!,
+          thread.workingDirectory,
+        ),
         operations: this.props.operations,
         modelPresets: this.props.modelPresets,
         openModelPresetSettings: this.props.openModelPresetSettings,
@@ -145,9 +155,7 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
 
   threadStreaming(threadId: string) {
     const thread = this.thread(threadId);
-    const catalog =
-      thread &&
-      this.props.sessionRegistry.findSession(thread.parentSessionId)?.props.discussionCatalog;
+    const catalog = thread && this.props.projection.findDiscussionCatalog(thread.parentSessionId);
     return (
       catalog?.metadata.find((thread) => thread.id === threadId)?.running ??
       thread?.pending ??
@@ -293,7 +301,7 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
   ) {
     if (!body.trim() && annotations.length === 0) return undefined;
     this.clearError();
-    const parent = this.props.sessionRegistry.findModel(context.sessionId);
+    const parent = this.props.sessionRegistry.peekSession(context.sessionId)?.model;
     const input: DiscussionSessionStartInput = {
       parentSessionId: context.sessionId,
       workingDirectory: context.workingDirectory,

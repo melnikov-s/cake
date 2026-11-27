@@ -417,7 +417,7 @@ export class ConversationNavigatorStore extends Store<{
     );
     if (chat) return chat.projectPath;
     const registry = this.props.registry;
-    const directory = registry.findSession(sessionId)?.workspacePath;
+    const directory = registry.findTarget(sessionId)?.workspacePath;
     return directory ? this.props.catalog.projectPathFor(directory) : undefined;
   }
 

@@ -45,8 +45,8 @@ describe("Session observation-demand integration", () => {
       registry.observationRetention.retain("session-0");
       fixture.root.navigationStore.selectProjectSession("session-4");
       fixture.root.navigationStore.selectProjectSession("session-0");
-      // Navigation may look up its explicit destination, never all 100 identities.
-      expect(findSession.mock.calls.map(([sessionId]) => sessionId)).toEqual(["session-4"]);
+      // These destinations are already warm; do not resolve additional identities.
+      expect(findSession).not.toHaveBeenCalled();
       expect(activity).not.toHaveBeenCalled();
     } finally {
       findSession.mockRestore();

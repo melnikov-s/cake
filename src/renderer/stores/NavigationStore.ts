@@ -294,7 +294,7 @@ export class NavigationStore extends Store<{
   restoreStagedSession(projectPath: string) {
     const sessionId = this.props.layout.focusedSessionHistory.findLast((candidateId) => {
       if (!this.props.registry.pendingSessions.isStaged(candidateId)) return false;
-      const session = this.props.registry.findSession(candidateId);
+      const session = this.props.registry.findTarget(candidateId);
       if (!session) return false;
       const candidateProjectPath = this.props.catalog.projectPathFor(session.workspacePath);
       return candidateProjectPath === projectPath;
@@ -633,7 +633,7 @@ export class NavigationStore extends Store<{
         : undefined;
     }
     const session = this.props.catalog.find(active.sessionId);
-    const loaded = this.props.registry.findSession(active.sessionId);
+    const loaded = this.props.registry.findTarget(active.sessionId);
     return {
       projectPath:
         session?.projectPath ??
@@ -674,7 +674,7 @@ export class NavigationStore extends Store<{
     if (!session) {
       // An unsent new Session is not cataloged yet; its owner is its Project Chat.
       const staged = this.props.registry.pendingSessions.isTemporary(active.sessionId)
-        ? this.props.registry.findSession(active.sessionId)
+        ? this.props.registry.findTarget(active.sessionId)
         : undefined;
       const projectPath = staged && this.props.catalog.projectPathFor(staged.workspacePath);
       return projectPath ? this.openProjectChat(projectPath) : false;

@@ -1,4 +1,5 @@
 import {
+  applySnapshot,
   untracked,
   Store,
   batch,
@@ -7,7 +8,7 @@ import {
   createStore,
   observable,
   snapshot,
-  updateStore,
+  type StoreChildSnapshot,
 } from "r-state-tree";
 import type { ModelPreset } from "../../contracts/conversations/session-contract";
 import type { Conversation } from "../models/Conversation";
@@ -45,10 +46,13 @@ export interface SessionRegistryStoreProps {
   retirement: WorktreeStoreProps["retirement"];
 }
 
-/** Owns the keyed collection and stable identity of loaded Project Session Stores for a window. */
+/** Owns restored Project Session identities and the keyed Stores opened in this window. */
 export class SessionRegistryStore extends Store<SessionRegistryStoreProps> {
   @snapshot readonly targets: SessionTarget[] = observable([]);
+  /** Snapshot data for identities whose ProjectSessionStore is not mounted yet. */
+  @snapshot private parkedSessions?: readonly StoreChildSnapshot[];
   private readonly sessionsById = observable(new Map<string, ProjectSessionStore>());
+  private readonly sessionDescriptors = observable(new Map<string, ProjectSessionStore>());
   private readonly silentWorktreeLandings = observable(new Set<string>());
   private readonly forkPreviews = observable(
     new Map<string, { title: string; sourceSessionId: string }>(),
@@ -64,6 +68,9 @@ export class SessionRegistryStore extends Store<SessionRegistryStoreProps> {
       catalog: this.props.catalog,
       savedDrafts: this.props.savedDrafts,
       session: (sessionId) => this.findSession(sessionId),
+      target: (sessionId) => this.findTarget(sessionId),
+      registerIdentity: (sessionId, workingDirectory) =>
+        this.registerIdentity(sessionId, workingDirectory),
       prepareIdentity: (sessionId, workingDirectory) =>
         this.prepareIdentity(sessionId, workingDirectory),
       relocateIdentity: (sessionId, workingDirectory) =>
@@ -88,41 +95,39 @@ export class SessionRegistryStore extends Store<SessionRegistryStoreProps> {
 
   @child
   get sessions(): ProjectSessionStore[] {
-    return this.targets.map((target) =>
-      createStore(ProjectSessionStore, {
-        key: target.sessionId,
-        ...target,
-        model: this.props.sessionModel(target.sessionId, target.workspacePath),
-        isForkPreview: () => this.isForkPreview(target.sessionId),
-        discussionCatalog: this.props.discussionCatalog(target.sessionId),
-        subagentCatalog: this.props.subagentCatalog(target.sessionId),
-        scheduledMessageCatalog: this.props.scheduledMessageCatalog(target.sessionId),
-        artifactModel: this.props.artifactModel,
-        operations: this.props.operations,
-        reviews: this.props.reviews,
-        isActive: () => this.props.selectedSessionId() === target.sessionId,
-        worktreeOperation: () => this.props.worktreeOperation(target.workspacePath),
-        projectName: () => this.projects.nameForPath(target.workspacePath),
-        familyId: () =>
-          this.props.catalog?.find(target.sessionId)?.familyId ??
-          this.pendingSessions.familyId(target.sessionId),
-        modelPresets: () => this.props.modelPresets?.() ?? [],
-        openModelPresetSettings: () => this.props.openModelPresetSettings?.(),
-        retirement: this.props.retirement,
-      }),
-    );
+    return [...this.sessionDescriptors.values()];
   }
 
-  /** Membership changes invalidate this projection; navigating between panes does not.
-   * Unknown restored identities are cold until exact lookup or explicit navigation.
-   */
+  private sessionDescriptor(target: SessionTarget) {
+    return createStore(ProjectSessionStore, {
+      key: target.sessionId,
+      ...target,
+      model: this.props.sessionModel(target.sessionId, target.workspacePath),
+      isForkPreview: () => this.isForkPreview(target.sessionId),
+      discussionCatalog: this.props.discussionCatalog(target.sessionId),
+      subagentCatalog: this.props.subagentCatalog(target.sessionId),
+      scheduledMessageCatalog: this.props.scheduledMessageCatalog(target.sessionId),
+      artifactModel: this.props.artifactModel,
+      operations: this.props.operations,
+      reviews: this.props.reviews,
+      isActive: () => this.props.selectedSessionId() === target.sessionId,
+      worktreeOperation: () => this.props.worktreeOperation(target.workspacePath),
+      projectName: () => this.projects.nameForPath(target.workspacePath),
+      familyId: () =>
+        this.props.catalog?.find(target.sessionId)?.familyId ??
+        this.pendingSessions.familyId(target.sessionId),
+      modelPresets: () => this.props.modelPresets?.() ?? [],
+      openModelPresetSettings: () => this.props.openModelPresetSettings?.(),
+      retirement: this.props.retirement,
+    });
+  }
+
+  /** Passive activity readers only need live Stores; unopened identities use catalog signals. */
   @computed
   get activeSessions(): readonly ProjectSessionStore[] {
-    return this.targets.flatMap(({ sessionId }) => {
+    return [...this.sessionsById.values()].filter(({ sessionId }) => {
       const summary = this.props.catalog?.find(sessionId);
-      if (summary ? summary.resolved : !this.pendingSessions.isTemporary(sessionId)) return [];
-      const session = this.findSession(sessionId);
-      return session ? [session] : [];
+      return summary ? !summary.resolved : this.pendingSessions.isTemporary(sessionId);
     });
   }
 
@@ -147,20 +152,38 @@ export class SessionRegistryStore extends Store<SessionRegistryStoreProps> {
     return this.silentWorktreeLandings.has(operationId);
   }
 
-  findModel(sessionId: string) {
-    return this.findSession(sessionId)?.model;
+  @computed
+  private get targetsById(): ReadonlyMap<string, SessionTarget> {
+    return new Map(this.targets.map((target) => [target.sessionId, target]));
   }
 
+  findTarget(sessionId: string) {
+    return this.targetsById.get(sessionId);
+  }
+
+  peekSession(sessionId: string) {
+    return this.sessionsById.get(sessionId);
+  }
+
+  /** Explicit Store demand; metadata readers use findTarget or peekSession instead. */
   findSession(sessionId: string) {
-    const cached = untracked(() => this.sessionsById.get(sessionId));
-    if (cached) return cached;
-    const index = this.targets.findIndex((target) => target.sessionId === sessionId);
-    if (index < 0) return undefined;
-    // Resolving the keyed child array realizes all of its Stores. Index them all
-    // so switching to another already-loaded session does not reconcile the
-    // entire child array again on its first lookup.
-    for (const session of this.sessions) this.sessionsById.set(session.sessionId, session);
-    return untracked(() => this.sessionsById.get(sessionId));
+    const existing = this.peekSession(sessionId);
+    if (existing) return existing;
+    const target = this.findTarget(sessionId);
+    if (!target) return undefined;
+    return untracked(() =>
+      batch(() => {
+        this.sessionDescriptors.set(sessionId, this.sessionDescriptor(target));
+        const session = this.sessions.find((candidate) => candidate.sessionId === sessionId)!;
+        const parked = this.parkedSessions?.find((saved) => saved.key === sessionId);
+        if (parked) {
+          applySnapshot(session, parked);
+          this.removeParkedSession(sessionId);
+        }
+        this.sessionsById.set(sessionId, session);
+        return session;
+      }),
+    );
   }
 
   isForkPreview(sessionId: string) {
@@ -212,19 +235,34 @@ export class SessionRegistryStore extends Store<SessionRegistryStoreProps> {
   }
 
   removeSession(sessionId: string) {
-    const index = this.targets.findIndex((target) => target.sessionId === sessionId);
-    if (index >= 0) this.targets.splice(index, 1);
-    this.sessionsById.delete(sessionId);
-    this.forkPreviews.delete(sessionId);
-    this.pendingSessions.remove(sessionId);
-    this.observationRetention.remove(sessionId);
+    batch(() => {
+      const index = this.targets.findIndex((target) => target.sessionId === sessionId);
+      if (index >= 0) this.targets.splice(index, 1);
+      this.removeParkedSession(sessionId);
+      this.sessionsById.delete(sessionId);
+      this.sessionDescriptors.delete(sessionId);
+      this.forkPreviews.delete(sessionId);
+      this.pendingSessions.remove(sessionId);
+      this.observationRetention.remove(sessionId);
+    });
+  }
+
+  private removeParkedSession(sessionId: string) {
+    const remaining = this.parkedSessions?.filter((saved) => saved.key !== sessionId);
+    if (remaining?.length !== this.parkedSessions?.length)
+      this.parkedSessions = remaining?.length ? remaining : undefined;
+  }
+
+  private registerIdentity(sessionId: string, workingDirectory: string) {
+    const target = this.findTarget(sessionId);
+    const prior = target?.workspacePath ?? this.props.catalog?.find(sessionId)?.workingDirectory;
+    if (prior && prior !== workingDirectory)
+      throw new Error(`Session ID collision detected: ${sessionId}`);
+    if (!target) this.targets.push({ sessionId, workspacePath: workingDirectory });
   }
 
   private prepareIdentity(sessionId: string, workingDirectory: string) {
-    this.assertSessionLocation(sessionId, workingDirectory);
-    const existing = this.findSession(sessionId);
-    if (existing) return existing;
-    this.targets.push({ sessionId, workspacePath: workingDirectory });
+    this.registerIdentity(sessionId, workingDirectory);
     return this.findSession(sessionId)!;
   }
 
@@ -244,16 +282,12 @@ export class SessionRegistryStore extends Store<SessionRegistryStoreProps> {
     const index = this.targets.findIndex((target) => target.sessionId === sessionId);
     if (!session || index < 0) throw new Error("Cake could not find that draft session.");
     if (session.workspacePath === workingDirectory) return session;
-    this.targets.splice(index, 1, { sessionId, workspacePath: workingDirectory });
-    updateStore(session, { ...session.props, workspacePath: workingDirectory });
-    return session;
-  }
-
-  private assertSessionLocation(sessionId: string, workingDirectory: string) {
-    const prior =
-      this.targets.find((target) => target.sessionId === sessionId)?.workspacePath ??
-      this.props.catalog?.find(sessionId)?.workingDirectory;
-    if (prior && prior !== workingDirectory)
-      throw new Error(`Session ID collision detected: ${sessionId}`);
+    const target = { sessionId, workspacePath: workingDirectory };
+    return batch(() => {
+      this.targets.splice(index, 1, target);
+      this.sessionDescriptors.set(sessionId, this.sessionDescriptor(target));
+      // Reconcile props before returning the same mounted session to the pending workflow.
+      return this.sessions.find((candidate) => candidate.sessionId === sessionId)!;
+    });
   }
 }

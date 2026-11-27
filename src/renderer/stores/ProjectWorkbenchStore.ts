@@ -238,7 +238,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
   changeSelectedSession(current: string | undefined, previous: string | undefined) {
     const management = SessionManagementContext.consume(this)!;
     if (previous) {
-      this.sessionRegistry.findSession(previous)?.depart();
+      this.sessionRegistry.peekSession(previous)?.depart();
       void management.acknowledgeVisit(previous);
     }
     if (current) management.beginVisit(current);
@@ -531,7 +531,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
       if (this.signal.aborted || revision !== this.sessionOpenRevision) return false;
       if (
         this.activeSessionId === sessionId &&
-        this.sessionRegistry.findModel(sessionId)?.sessionFile
+        this.sessionRegistry.peekSession(sessionId)?.model.sessionFile
       ) {
         this.setError(error, "Opening Project Session", sessionId);
         return false;
@@ -680,7 +680,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     revision?: number,
     isCurrent = () => true,
   ): Promise<boolean> {
-    const model = this.sessionRegistry.findSession(sessionId)?.model;
+    const model = this.sessionRegistry.peekSession(sessionId)?.model;
     if (model?.sessionFile) return Promise.resolve(true);
     if (model?.observationError) return Promise.reject(new Error(model.observationError));
     if (this.signal.aborted) return Promise.resolve(false);
@@ -697,7 +697,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
       const abort = () => finish(false);
       this.signal.addEventListener("abort", abort, { once: true });
       const dispose = reactiveEffect(() => {
-        const current = this.sessionRegistry.findSession(sessionId)?.model;
+        const current = this.sessionRegistry.peekSession(sessionId)?.model;
         if (!isCurrent() || (revision !== undefined && revision !== this.sessionOpenRevision))
           queueMicrotask(() => finish(false));
         else if (current?.sessionFile) queueMicrotask(() => finish(true));

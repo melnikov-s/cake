@@ -17,6 +17,8 @@ export interface ProjectPendingSessionsStoreProps {
   catalog?: SessionCatalogStore;
   savedDrafts?: SavedDraftClient;
   session(sessionId: string): ProjectSessionStore | undefined;
+  target(sessionId: string): { workspacePath: string } | undefined;
+  registerIdentity(sessionId: string, workingDirectory: string): void;
   prepareIdentity(sessionId: string, workingDirectory: string): ProjectSessionStore;
   relocateIdentity(sessionId: string, workingDirectory: string): ProjectSessionStore;
   materializeIdentity(sessionId: string, workingDirectory: string): ProjectSessionStore;
@@ -97,7 +99,7 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
       }),
     ]);
     return [...visibleIds].flatMap((sessionId) => {
-      const session = this.props.session(sessionId);
+      const session = this.props.target(sessionId);
       const record = this.savedRecords[sessionId];
       const entry = this.sessionsById[sessionId];
       const saved = record && record.status !== "activated" ? record : undefined;
@@ -397,8 +399,8 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
         return;
       }
       this.savedRecords[record.sessionId] = record;
-      if (!this.props.session(record.sessionId))
-        this.props.prepareIdentity(record.sessionId, record.projectPath);
+      if (!this.props.target(record.sessionId))
+        this.props.registerIdentity(record.sessionId, record.projectPath);
       // Saving transfers facts to the shared authority, disposing only unsaved data,
       // not the stable ProjectSessionStore or its composer/pane presentation.
       delete this.sessionsById[record.sessionId];

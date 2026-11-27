@@ -134,6 +134,10 @@ describe("Project pending-session authority integration", () => {
     await pending.refreshSavedDrafts();
     expect(list).toHaveBeenCalledTimes(1);
     expect(pending.savedRecord(sessionId)).toEqual(saved);
+    expect(pending.summaries).toEqual([expect.objectContaining({ sessionId, draft: true })]);
+    expect(registry.findTarget(sessionId)?.workspacePath).toBe(projectPath);
+    expect(registry.peekSession(sessionId)).toBeUndefined();
+    expect(fixture.models.findProjectConversation(sessionId)).toBeUndefined();
     const session = registry.findSession(sessionId);
     expect(session).toBeDefined();
     expect(

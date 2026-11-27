@@ -668,8 +668,6 @@ export const createModelObserver = (
     }: ReturnType<typeof loadedIdentities>) => {
       if (loadedProjectSessions) {
         const loadedIds = new Set(loadedProjectSessions.map(({ sessionId }) => sessionId));
-        for (const target of loadedProjectSessions)
-          source.projection.projectConversation(target.sessionId, target.workingDirectory);
         const projectionIds = new Set([
           ...source.projection.projectConversations.map(({ sessionId }) => sessionId),
           ...source.projection.discussionCatalogs.map(({ sessionId }) => sessionId),

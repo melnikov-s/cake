@@ -165,7 +165,7 @@ export class SidebarStore extends Store<SidebarStoreProps> {
   }
 
   setSessionUnread(sessionId: string, unread: boolean) {
-    if (!unread) this.sessions.findSession(sessionId)?.markRead();
+    if (!unread) this.sessions.peekSession(sessionId)?.markRead();
     return SessionManagementContext.consume(this)!.setSessionUnread(sessionId, unread);
   }
 

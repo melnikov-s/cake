@@ -1,7 +1,7 @@
 import { Effect, Queue, Stream } from "effect";
 import { defaultApplicationState } from "../../../../src/contracts/application/application-data";
 import { decodeArtifactLineageId } from "../../../../src/contracts/artifacts/artifact-lineage";
-import { batch, effect as reactiveEffect, observable } from "r-state-tree";
+import { batch, effect as reactiveEffect, observable, toSnapshot } from "r-state-tree";
 import { describe, expect, it, vi } from "vitest";
 import type { ProjectSessionSignalsUpdate } from "../../../../src/contracts/project-sessions/project-session-signals";
 import type {
@@ -793,6 +793,103 @@ describe("Project Session composition observer", () => {
 // React cannot prove absence of O(loaded sessions) work or exact stream disposal.
 // Internal spies below only measure traversal; they do not replace Models or Stores.
 describe("focused projection lifetimes", () => {
+  it("mounts and lists 512 restored identities without constructing their renderer graphs", async () => {
+    const projectPath = "/project";
+    const targets = Array.from({ length: 512 }, (_, index) => ({
+      sessionId: `restored-${index}`,
+      workspacePath: projectPath,
+    }));
+    const openedId = targets[301]!.sessionId;
+    const nextId = targets[97]!.sessionId;
+    const open = vi.fn(async () => undefined);
+    using fixture = createRendererStoreFixture({
+      projects: [projectRecord({ path: projectPath })],
+      sessions: targets.map(({ sessionId }) => sessionSummary({ sessionId, projectPath })),
+      snapshot: {
+        children: {
+          sessionRegistry: {
+            state: { targets },
+            children: {
+              observationRetention: {
+                state: { materializedSessionIds: targets.map(({ sessionId }) => sessionId) },
+              },
+            },
+          },
+        },
+      },
+      client: { projectSessions: { open } },
+    });
+    const { models, root } = fixture;
+    const registry = root.sessionRegistry;
+    const observe = vi.fn(({ sessionId }: { sessionId: string }) =>
+      Stream.make(conversationSnapshot(sessionId)).pipe(Stream.concat(Stream.never)),
+    );
+    const stop = observeModels(
+      runtimeFor(baseClient({ conversations: { observe } })),
+      models,
+      root,
+    );
+    const observedProjectIds = () =>
+      observe.mock.calls.flatMap(([target]) =>
+        target.sessionId.startsWith("restored-") ? [target.sessionId] : [],
+      );
+    const graphIds = () => [
+      registry.sessions.map(({ sessionId }) => sessionId),
+      models.projectConversations.map(({ sessionId }) => sessionId),
+      ...[models.discussionCatalogs, models.subagentCatalogs, models.scheduledMessageCatalogs].map(
+        (catalogs) =>
+          catalogs.map(({ sessionId }) => sessionId).filter((id) => id.startsWith("restored-")),
+      ),
+    ];
+    try {
+      expect(root.sessionCatalogStore.activeSessions).toHaveLength(512);
+      for (const { sessionId } of targets) {
+        expect(root.sessionMetadataStore.exists(sessionId)).toBe(true);
+        expect(root.sessionMetadataStore.workingDirectory(sessionId)).toBe(projectPath);
+        expect(root.sessionMetadataStore.availableSessionLabels(sessionId)).toEqual([]);
+        expect(root.sessionMetadataStore.sessionActivity(sessionId)).toBeUndefined();
+      }
+      expect(root.reviewsStore.discussionSessions).toEqual([]);
+      expect(toSnapshot(registry)?.state?.targets).toEqual(targets);
+      expect(graphIds()).toEqual([[], [], [], [], []]);
+      expect(root.projectSessionObservationTargets).toEqual([]);
+
+      const session = registry.findSession(openedId)!;
+      expect(graphIds()).toEqual(Array.from({ length: 5 }, () => [openedId]));
+      expect(session.model.parts).toEqual([]);
+      expect(root.projectSessionObservationTargets).toEqual([]);
+
+      await expect(root.projectWorkbenchStore.openSession(openedId)).resolves.not.toBe(false);
+      expect(root.appShellStore.selection).toMatchObject({
+        kind: "project-session",
+        sessionId: openedId,
+      });
+      expect(session.model.parts).toHaveLength(1);
+      expect(observedProjectIds()).toEqual([openedId]);
+      expect(graphIds()).toEqual(Array.from({ length: 5 }, () => [openedId]));
+
+      await expect(root.projectWorkbenchStore.openSession(nextId)).resolves.not.toBe(false);
+      expect(root.appShellStore.selection).toMatchObject({
+        kind: "project-session",
+        sessionId: nextId,
+      });
+      expect(registry.findSession(openedId)).toBe(session);
+      expect(graphIds().map((ids) => ids.toSorted())).toEqual(
+        Array.from({ length: 5 }, () => [openedId, nextId].toSorted()),
+      );
+      expect(observedProjectIds()).toEqual([openedId, nextId]);
+      expect(open).toHaveBeenCalledTimes(2);
+
+      registry.removeSession(openedId);
+      registry.removeSession(targets[511]!.sessionId);
+      expect(session.signal.aborted).toBe(true);
+      expect(registry.targets).toHaveLength(510);
+      expect(graphIds()).toEqual(Array.from({ length: 5 }, () => [nextId]));
+    } finally {
+      stop();
+    }
+  });
+
   it("reconciles in-place registry changes and preserves staged Discussion catalogs until staging ends", () => {
     const loaded = observable([{ sessionId: "loaded", workingDirectory: "/project" }]);
     const staged = observable([{ sessionId: "staged", workingDirectory: "/project" }]);
@@ -818,12 +915,14 @@ describe("focused projection lifetimes", () => {
       cakeChatTargets: () => [],
     });
     try {
-      expect(projection.findProjectConversation("loaded")).toBeDefined();
+      expect(projection.findProjectConversation("loaded")).toBeUndefined();
+      projection.projectConversation("loaded", "/project");
       expect(projection.cakeChatConversations.map((model) => model.sessionId)).toEqual([
         "cake-one",
       ]);
       const stagedCatalog = projection.discussionCatalog("staged");
       loaded.push({ sessionId: "staged", workingDirectory: "/project" });
+      projection.projectConversation("staged", "/project");
       expect(projection.findProjectConversation("staged")).toBeDefined();
       loaded.splice(1, 1);
       expect(projection.findProjectConversation("staged")).toBeUndefined();
@@ -839,7 +938,7 @@ describe("focused projection lifetimes", () => {
       expect(projection.cakeChatControls).not.toContain(controls);
       loaded.splice(0, 1, { sessionId: "new", workingDirectory: "/other" });
       expect(projection.findProjectConversation("loaded")).toBeUndefined();
-      expect(projection.findProjectConversation("new")).toBeDefined();
+      expect(projection.findProjectConversation("new")).toBeUndefined();
     } finally {
       observer.stop();
       projection[Symbol.dispose]();
@@ -993,12 +1092,10 @@ describe("focused projection lifetimes", () => {
       expect(cancellations).toHaveLength(initialObservationCount);
       expect(cancellations.every((cancel) => cancel.mock.calls.length === 0)).toBe(true);
 
-      // A cold identity alone does not demand a transcript, then opening hydrates
-      // the same Model while evicting just the former retained session's streams.
+      // A cold identity alone does not allocate a Model or demand a transcript.
+      // Opening hydrates it while evicting just the former retained session's streams.
       loadedIds.push("cold");
-      const cold = projection.findProjectConversation("cold");
-      expect(cold?.observedSnapshotRevision).toBe(0);
-      expect(cold?.parts).toEqual([]);
+      expect(projection.findProjectConversation("cold")).toBeUndefined();
       expect(conversations).toHaveBeenCalledTimes(3);
       retainedIds.splice(0, 1, "cold");
       await Effect.runPromise(Queue.take(applied));
@@ -1006,7 +1103,7 @@ describe("focused projection lifetimes", () => {
       expect(cancellations.filter((cancel) => cancel.mock.calls.length > 0)).toHaveLength(5);
       expect(conversations).toHaveBeenCalledTimes(4);
       expect(conversations.mock.calls[3]?.[0].sessionId).toBe("cold");
-      expect(projection.findProjectConversation("cold")).toBe(cold);
+      const cold = projection.findProjectConversation("cold");
       expect(cold?.observedSnapshotRevision).toBe(1);
       expect(projection.findProjectConversation("project-0")?.parts).toEqual([]);
       expect(identity?.observedSnapshotRevision).toBe(1);

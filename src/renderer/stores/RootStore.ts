@@ -1107,8 +1107,7 @@ export class RootStore extends Store<{
   get reviewsStore(): ReviewsStore {
     return createStore(ReviewsStore, {
       sessionRegistry: this.sessionRegistry,
-      discussionSessionModel: (sessionId, workingDirectory) =>
-        this.props.projection.discussionConversation(sessionId, workingDirectory),
+      projection: this.props.projection,
       operations: this.sessionOperationCoordinator,
       modelPresets: () => this.settingsStore.modelPresets.presets,
       openModelPresetSettings: () => this.navigationStore.showModelPresetSettings(),

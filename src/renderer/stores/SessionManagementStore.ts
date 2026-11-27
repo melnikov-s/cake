@@ -155,7 +155,7 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
 
   async setSessionLabels(sessionId: string, labelIds: readonly string[]) {
     const session = this.props.catalog.find(sessionId);
-    const pendingSession = this.registry.findSession(sessionId);
+    const pendingSession = this.registry.findTarget(sessionId);
     const projectPath =
       session?.projectPath ??
       (pendingSession

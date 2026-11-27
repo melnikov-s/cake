@@ -1487,7 +1487,7 @@ it("keeps creation order and selection through description/status edits and link
   }
   act(() => fixture.root.sessionRegistry.load("first", "/cake").model.activeTurnIds.push("turn"));
   expect(openOrder()).toEqual(expected);
-  act(() => fixture.root.sessionRegistry.findModel("first")!.activeTurnIds.splice(0));
+  act(() => fixture.root.sessionRegistry.peekSession("first")!.model.activeTurnIds.splice(0));
   await fixture.updateTodos({
     ...fixture.todos(),
     items: items.map((item, index) =>

@@ -19,7 +19,7 @@ export class SessionMetadataStore extends Store<{
   workingDirectory(sessionId: string) {
     return (
       this.props.catalog.backgroundSession(sessionId)?.workingDirectory ??
-      this.props.sessions.findSession(sessionId)?.workspacePath
+      this.props.sessions.findTarget(sessionId)?.workspacePath
     );
   }
 
@@ -46,7 +46,7 @@ export class SessionMetadataStore extends Store<{
 
   exists(sessionId: string) {
     return !!(
-      this.props.catalog.backgroundSession(sessionId) || this.props.sessions.findSession(sessionId)
+      this.props.catalog.backgroundSession(sessionId) || this.props.sessions.findTarget(sessionId)
     );
   }
 
@@ -65,7 +65,7 @@ export class SessionMetadataStore extends Store<{
 
   availableSessionLabels(sessionId: string) {
     const session = this.props.catalog.find(sessionId);
-    const pendingSession = this.props.sessions.findSession(sessionId);
+    const pendingSession = this.props.sessions.findTarget(sessionId);
     const projectPath =
       session?.projectPath ??
       (pendingSession
@@ -229,7 +229,7 @@ export class SessionMetadataStore extends Store<{
   sessionActivity(sessionId: string): SessionActivity | undefined {
     const session = this.props.catalog.backgroundSession(sessionId);
     if (session && "resolved" in session && session.resolved) return undefined;
-    const activity = this.props.sessions.findSession(sessionId)?.activity;
+    const activity = this.props.sessions.peekSession(sessionId)?.activity;
     if (activity === "waiting") return activity;
     // A blocked journal is authoritative even if a retained projection still has
     // the accepted turn id from before the restart.

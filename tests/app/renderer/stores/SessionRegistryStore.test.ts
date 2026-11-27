@@ -105,7 +105,7 @@ describe("Session Registry identity and observation integration", () => {
     expect(registry.pendingSessions.isTemporary("draft")).toBe(true);
   });
 
-  it("indexes restored keyed Stores and avoids reconciling them on lookup or selection", () => {
+  it("indexes each restored Store on demand and preserves it through warm selection", () => {
     let snapshot: StoreSnapshot;
     {
       using fixture = registryFixture();
@@ -117,9 +117,10 @@ describe("Session Registry identity and observation integration", () => {
     const registry = restored.root.sessionRegistry;
     const first = registry.findSession("session-1");
     expect(first).toBeDefined();
-    const sessionsGetter = vi.spyOn(registry, "sessions", "get");
+    expect(registry.sessions).toEqual([first]);
     const second = registry.findSession("session-2");
     expect(second?.sessionId).toBe("session-2");
+    const sessionsGetter = vi.spyOn(registry, "sessions", "get");
     restored.root.navigationStore.selectProjectSession("session-1");
     restored.root.navigationStore.selectProjectSession("session-2");
     expect(registry.findSession("session-1")).toBe(first);

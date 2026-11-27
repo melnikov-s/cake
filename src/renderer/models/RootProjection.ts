@@ -56,15 +56,18 @@ export class RootProjection extends Model {
   // the tree's reactive ID index: scanning these arrays for every loaded Store
   // makes opening another (especially family-child) session quadratic.
   discussionCatalog(sessionId: string) {
-    let model =
-      this.discussionCatalogs.length === 0
-        ? undefined
-        : findModelById(this, DiscussionCatalog, sessionId);
+    let model = this.findDiscussionCatalog(sessionId);
     if (!model) {
       model = DiscussionCatalog.create({ sessionId });
       this.discussionCatalogs.push(model);
     }
     return model;
+  }
+
+  findDiscussionCatalog(sessionId: string) {
+    return this.discussionCatalogs.length === 0
+      ? undefined
+      : findModelById(this, DiscussionCatalog, sessionId);
   }
 
   subagentCatalog(sessionId: string) {
