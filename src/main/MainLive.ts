@@ -11,7 +11,8 @@ import { Layer } from "effect";
 import type { CakePaths } from "../config/CakePaths";
 import * as cakeChatLocations from "../domain/cake-chats/cakeChatLocations";
 import { makeCakeRpcServerLive } from "../ipc/server/CakeRpcServer";
-import { ElectronRpcServerProtocolLive } from "../ipc/transport/ElectronRpcServerProtocol";
+import { CakeRpc } from "../ipc/protocol/CakeRpc";
+import { makeElectronRpcServerProtocolLive } from "../ipc/transport/ElectronRpcServerProtocol";
 import { BrowserLive } from "../services/browser/BrowserLive";
 import { makeDictationLive } from "../services/dictation/DictationLive";
 import { makeElectronLive } from "../services/electron/ElectronLive";
@@ -101,7 +102,7 @@ export const makeMainLive = (options: MainLiveOptions) => {
       makeDesktopHostLive(options.application, options.userData, { kind: "local" }),
     ),
   );
-  const ProtocolLive = ElectronRpcServerProtocolLive.pipe(Layer.provide(BackendLive));
+  const ProtocolLive = makeElectronRpcServerProtocolLive(CakeRpc).pipe(Layer.provide(BackendLive));
   const RpcLive = makeCakeRpcServerLive(homeDirectory, cakeChat).pipe(
     Layer.provide(ProtocolLive),
     Layer.provide(HostLive),

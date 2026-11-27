@@ -411,8 +411,12 @@ process-scoped renderer-request coordinator owns transient reverse-request
 correlation and validates the expected Cake Session and renderer connection
 before completing a request. It publishes only through the existing native-event
 Streams and completes only through the existing Effect RPC response methods.
-Each renderer connection owns the Scope of its streaming RPCs and in-flight
-requests. Closing a window interrupts those subscriptions and requests.
+Native Electron streams belong to the requesting renderer document. Losing the
+renderer process or committing a replacement main-frame document interrupts its
+streams; same-document navigation does not. The WebContents keeps its logical
+connection identity across reloads, but replies to the old document's requests
+are not delivered to the replacement. Closing the window interrupts its remaining
+in-flight requests and releases its connection identity.
 
 A long-lived operation with independent domain lifetime returns a stable ID or
 handle once accepted and reports later progress through a Stream. Interrupting

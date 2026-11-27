@@ -42,7 +42,7 @@ import { windowStateHandlers } from "../ipc/server/WindowStateHandlers";
 import { desktopHostHandlers } from "../ipc/server/DesktopHostHandlers";
 import { makeFoundationHandlers } from "../ipc/server/FoundationHandlers";
 import { nativeTerminalEvents } from "../ipc/server/ClientEventHandlers";
-import { ElectronRpcServerProtocolLive } from "../ipc/transport/ElectronRpcServerProtocol";
+import { makeElectronRpcServerProtocolLive } from "../ipc/transport/ElectronRpcServerProtocol";
 import { ClientConnectionsLive } from "../services/clients/ClientConnections";
 import { ClientEventsLive } from "../services/clients/ClientEventsLive";
 import { RendererRequestCoordinatorLive } from "../services/renderer-requests/RendererRequestCoordinator";
@@ -140,7 +140,7 @@ export const makeRemoteMainLive = (
     Layer.provide(
       Layer.merge(handlers.pipe(Layer.provide(PreviewTunnels)), RendererConnectionMiddlewareLive),
     ),
-    Layer.provide(ElectronRpcServerProtocolLive.pipe(Layer.provide(Clients))),
+    Layer.provide(makeElectronRpcServerProtocolLive(Rpc).pipe(Layer.provide(Clients))),
     Layer.provide(Host),
   );
   return Layer.merge(Host, Endpoint);

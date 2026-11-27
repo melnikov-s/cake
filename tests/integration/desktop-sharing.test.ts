@@ -30,7 +30,7 @@ import { RpcClient } from "effect/rpc";
 import { expect, vi } from "vitest";
 import { BackendRpc } from "../../src/ipc/protocol/BackendRpc";
 import { makeBackendRpcServerLive } from "../../src/ipc/server/BackendRpcServer";
-import { ElectronRpcServerProtocolLive } from "../../src/ipc/transport/ElectronRpcServerProtocol";
+import { makeElectronRpcServerProtocolLive } from "../../src/ipc/transport/ElectronRpcServerProtocol";
 import { makeElectronRpcClientProtocol } from "../../src/ipc/transport/ElectronRpcClientProtocol";
 import { rpcRequestChannel, rpcResponseChannel } from "../../src/ipc/transport/ElectronRpcChannels";
 import { makeDesktopSharingLive } from "../../src/layers/DesktopSharingLive";
@@ -70,7 +70,6 @@ vi.mock("electron", () => ({
     removeListener: (...args: Parameters<EventEmitter["removeListener"]>) =>
       native.emitter?.removeListener(...args),
   },
-  webContents: { fromId: (id: number) => (id === native.sender?.id ? native.sender : undefined) },
 }));
 const configuration = {
   homeDirectory: "/home/test",
@@ -141,7 +140,7 @@ const setup = Effect.fn("DesktopSharingTest.setup")(function* (
   });
   yield* Layer.build(
     makeBackendRpcServerLive(configuration.homeDirectory, configuration.cakeChat).pipe(
-      Layer.provide(ElectronRpcServerProtocolLive),
+      Layer.provide(makeElectronRpcServerProtocolLive(BackendRpc)),
     ),
   ).pipe(Effect.provideContext(backend.context));
   const localProtocol = yield* Layer.build(
@@ -580,10 +579,12 @@ it.live("native Project Chat approvals and queued turns cannot cross renderer ge
     const sender = native.sender;
     assert.ok(sender);
     const events = yield* Queue.unbounded<CakeEvent>();
-    yield* local["artifacts.observeEvents"]().pipe(
-      Stream.runForEach((event) => Queue.offer(events, event)),
-      Effect.forkScoped,
-    );
+    const observe = () =>
+      local["artifacts.observeEvents"]().pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+    const oldObserver = yield* observe();
     expect((yield* Queue.take(events)).type).toBe("renderer-events-ready");
     const input = {
       sessionId: cakeChatLocations.projectChatSessionId("/project"),
@@ -608,7 +609,8 @@ it.live("native Project Chat approvals and queued turns cannot cross renderer ge
     holdAcquire = true;
     const queued = yield* submit.pipe(Effect.flip, Effect.forkScoped);
     yield* Deferred.await(acquiring);
-    sender.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+    // The old document can still receive the consent denial until replacement commits.
+    sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
     expect(old.cakeBridgeOwnerSignal?.aborted).toBe(true);
     expect(yield* Fiber.join(decision)).toBeUndefined();
     expect(yield* Queue.take(events)).toMatchObject({
@@ -618,11 +620,15 @@ it.live("native Project Chat approvals and queued turns cannot cross renderer ge
     });
 
     holdAcquire = false;
-    expect((yield* submit.pipe(Effect.flip)).message).toContain("lost its Project Chat bridge");
-    sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
-    sender.emit("did-navigate", {});
     yield* Deferred.succeed(continueAcquiring, undefined);
     expect((yield* Fiber.join(queued)).message).toContain("lost its Project Chat bridge");
+    expect((yield* submit.pipe(Effect.flip)).message).toContain("lost its Project Chat bridge");
+    sender.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+    // Unlike a real renderer, the mock RPC client still exists after a crash.
+    yield* Fiber.interrupt(oldObserver);
+    sender.emit("did-navigate", {});
+    yield* observe();
+    expect((yield* Queue.take(events)).type).toBe("renderer-events-ready");
     // Settled response IDs remain idempotent no-ops, even in a replacement renderer.
     yield* local["artifacts.respond-ui"]({
       sessionId: prompt.sessionId,
@@ -738,7 +744,7 @@ it.live(
       // Bypass the client header normalizer to exercise duplicate/mixed-case IPC metadata.
       native.emitter?.emit(
         rpcRequestChannel,
-        { sender: native.sender },
+        { sender: native.sender, senderFrame: native.sender?.mainFrame },
         {
           _tag: "Request",
           id: "forged-ipc",
