@@ -19,8 +19,8 @@ export function sameCheckpointTarget(a: TutorCheckpointTarget, b: TutorCheckpoin
   return a.itemId === b.itemId && a.chapterId === b.chapterId;
 }
 
-export const QuizOption = Schema.Struct({ id, text });
-export const QuizQuestion = Schema.Struct({
+const QuizOption = Schema.Struct({ id, text });
+const QuizQuestion = Schema.Struct({
   id,
   kind: Schema.Literals(["mcq", "short"]),
   prompt: text,
@@ -28,7 +28,6 @@ export const QuizQuestion = Schema.Struct({
   skillId: Schema.optionalKey(id),
   citedPage: Schema.optionalKey(Schema.Int),
 });
-export interface QuizQuestion extends Schema.Schema.Type<typeof QuizQuestion> {}
 
 export const QuizQuestionKey = Schema.Struct({
   ...QuizQuestion.fields,
@@ -58,15 +57,13 @@ export const OralCriterion = Schema.Struct({
 });
 export interface OralCriterion extends Schema.Schema.Type<typeof OralCriterion> {}
 
-export const OralRubricStatus = Schema.Literals(["queued", "probing", "passed", "needs_work"]);
-export type OralRubricStatus = typeof OralRubricStatus.Type;
+const OralRubricStatus = Schema.Literals(["queued", "probing", "passed", "needs_work"]);
 
-export const OralRubricItem = Schema.Struct({
+const OralRubricItem = Schema.Struct({
   ...OralCriterion.fields,
   status: OralRubricStatus,
   evidenceNote: Schema.optionalKey(text),
 });
-export interface OralRubricItem extends Schema.Schema.Type<typeof OralRubricItem> {}
 
 const gradeFields = { scorePct: pct, letterGrade: id, passed: Schema.Boolean };
 const baseFields = {

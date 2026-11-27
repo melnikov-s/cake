@@ -198,7 +198,7 @@ const sourceAttachmentLocationSchema = Schema.Struct({
   range: Schema.Struct({ start: sourceLineSchema, end: sourceLineSchema }),
 });
 
-export const TutorQuoteAttachment = Schema.Struct({
+const TutorQuoteAttachment = Schema.Struct({
   kind: Schema.Literal("tutor-quote"),
   name: stringMax(512),
   citation: TutorCitation.pipe(Schema.fieldsAssign({ quote: TutorQuote })),

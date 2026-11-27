@@ -69,7 +69,7 @@ function excerptBudget(pages: readonly string[]) {
   return Math.min(2400, Math.floor(pages.reduce((a, b) => a + b.length, 0) / 5));
 }
 
-export function outlineSample(pages: readonly string[]) {
+function outlineSample(pages: readonly string[]) {
   let budget = excerptBudget(pages);
   if (pages.length < 3 || budget < 180) return "";
   const indexes = new Set<number>();

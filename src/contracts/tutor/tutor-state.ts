@@ -50,7 +50,7 @@ export const TutorSection = Schema.Struct({
   tokenEstimate: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3000 })),
 });
 export interface TutorSection extends Schema.Schema.Type<typeof TutorSection> {}
-export const TutorChapter = Schema.Struct({
+const TutorChapter = Schema.Struct({
   id: TutorItemId,
   title: TutorTitle,
   startPage: TutorPage,

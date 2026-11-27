@@ -40,12 +40,11 @@ export const TutorMindMapNode = Schema.Struct({
 });
 export interface TutorMindMapNode extends Schema.Schema.Type<typeof TutorMindMapNode> {}
 
-export const TutorMindMapEdge = Schema.Struct({
+const TutorMindMapEdge = Schema.Struct({
   from: TutorMindMapNodeId,
   to: TutorMindMapNodeId,
   relation: Schema.optionalKey(Schema.Literals(["prerequisite", "related"])),
 });
-export interface TutorMindMapEdge extends Schema.Schema.Type<typeof TutorMindMapEdge> {}
 
 export const TutorMindMapInput = Schema.Struct({
   ...mapScopeFields,

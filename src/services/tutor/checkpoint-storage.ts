@@ -30,7 +30,7 @@ const StoredCheckpoint = Schema.Union([
 type StoredCheckpoint = typeof StoredCheckpoint.Type;
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(StoredCheckpoint));
 
-export interface CheckpointCredit {
+interface CheckpointCredit {
   readonly skillId: string;
   readonly evidenceId: string;
   readonly recall: boolean;
