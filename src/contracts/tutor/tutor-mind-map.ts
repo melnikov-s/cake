@@ -12,7 +12,7 @@ export const isTutorMindMapCommand = (prompt: string) =>
   prompt.toLowerCase().startsWith(drillPrefix.toLowerCase());
 
 export const tutorMindMapLimits = { nodes: 30, edges: 90, id: 80, summary: 600, pages: 40 };
-const mapId = Schema.String.check(
+export const TutorMindMapNodeId = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(tutorMindMapLimits.id),
   Schema.isPattern(/^\S+$/),
@@ -28,7 +28,7 @@ export interface TutorMindMapScope {
 }
 
 export const TutorMindMapNode = Schema.Struct({
-  id: mapId,
+  id: TutorMindMapNodeId,
   label: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160)),
   summary: Schema.String.check(
     Schema.isMinLength(1),
@@ -41,8 +41,8 @@ export const TutorMindMapNode = Schema.Struct({
 export interface TutorMindMapNode extends Schema.Schema.Type<typeof TutorMindMapNode> {}
 
 export const TutorMindMapEdge = Schema.Struct({
-  from: mapId,
-  to: mapId,
+  from: TutorMindMapNodeId,
+  to: TutorMindMapNodeId,
   relation: Schema.optionalKey(Schema.Literals(["prerequisite", "related"])),
 });
 export interface TutorMindMapEdge extends Schema.Schema.Type<typeof TutorMindMapEdge> {}

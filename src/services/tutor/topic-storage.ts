@@ -7,14 +7,12 @@ import {
   TutorTopic,
   type TutorSelection,
 } from "../../contracts/tutor/tutor-state";
-
+import { type TutorMindMapInput } from "../../contracts/tutor/tutor-mind-map";
 import { bookStorage } from "./book-storage";
-
-const persistedEvidence = Schema.Struct({
-  checks: Schema.Int,
-  recall: Schema.Literals([0, 1]),
-  last_check_entry: Schema.NullOr(Schema.String),
-});
+import { checkpointSectionSource } from "./checkpoint-source";
+import { openCheckpointStorage, type CheckpointStorageOptions } from "./checkpoint-storage";
+import { openTutorMasteryStorage } from "./mastery-storage";
+import { makeTutorMindMapStorage } from "./mind-map-storage";
 
 const DAY = 24 * 60 * 60 * 1000;
 const reviewDelay = [0, 1, 2, 4, 8, 16];
@@ -56,8 +54,14 @@ export function openTopicStorage(path: string, now = Date.now) {
     CREATE TABLE IF NOT EXISTS tutor_active_state (
       singleton INTEGER PRIMARY KEY CHECK(singleton = 1), item_id TEXT NOT NULL REFERENCES tutor_items(id)
     );
+    CREATE TABLE IF NOT EXISTS tutor_mind_map_focus (
+      item_id TEXT NOT NULL, chapter_id TEXT NOT NULL, node_id TEXT NOT NULL,
+      PRIMARY KEY (item_id, chapter_id)
+    );
   `);
   const books = bookStorage(db);
+  const mastery = openTutorMasteryStorage(db, now);
+  const maps = makeTutorMindMapStorage(db, now);
   const listeners = new Set<(value: TutorState) => void>();
   const activeItem = db.prepare("SELECT item_id FROM tutor_active_state WHERE singleton = 1");
   const itemFields = "id, kind, title, diagnostic_at IS NOT NULL AS diagnosticComplete";
@@ -65,9 +69,17 @@ export function openTopicStorage(path: string, now = Date.now) {
   const item = db.prepare(
     `SELECT ${itemFields}, focus_skill_id AS focusSkillId, difficulty FROM tutor_items WHERE id = ?`,
   );
-  const skills = db.prepare(
-    "SELECT id, title, level, misconception, review_at AS reviewAt FROM tutor_skills WHERE item_id = ? ORDER BY position",
+  const mapFocus = db.prepare(
+    "SELECT node_id FROM tutor_mind_map_focus WHERE item_id = ? AND chapter_id = ?",
   );
+  const setMapFocus = db.prepare(`
+    INSERT INTO tutor_mind_map_focus VALUES (?, ?, ?)
+    ON CONFLICT (item_id, chapter_id) DO UPDATE SET node_id = excluded.node_id
+  `);
+  const clearMapFocus = db.prepare(
+    "DELETE FROM tutor_mind_map_focus WHERE item_id = ? AND chapter_id = ?",
+  );
+  const setTopicFocus = db.prepare("UPDATE tutor_items SET focus_skill_id = ? WHERE id = ?");
   const diagnosticBoolean = (row: Record<string, SQLOutputValue>) => ({
     ...row,
     diagnosticComplete: row.diagnosticComplete === 1,
@@ -78,15 +90,82 @@ export function openTopicStorage(path: string, now = Date.now) {
     const id = Schema.decodeUnknownSync(TutorItemId)(selection.item_id);
     const row = item.get(id);
     return row
-      ? Schema.decodeUnknownSync(TutorTopic)({ ...diagnosticBoolean(row), skills: skills.all(id) })
+      ? Schema.decodeUnknownSync(TutorTopic)({
+          ...diagnosticBoolean(row),
+          skills: mastery.readTopicSkills(id),
+        })
       : null;
   };
-  const getContext = () => books.getActive() ?? getActive();
-  const read = () =>
-    Schema.decodeUnknownSync(TutorState)({
-      items: [...list.all().map(diagnosticBoolean), ...books.list()],
-      active: getContext(),
+  const getContext = () => {
+    const book = books.getActive();
+    if (!book) return getActive();
+    const chapter = mastery.readChapter(book.id, book.activeChapterId);
+    if (!chapter) throw new Error("No current Tutor chapter");
+    return { ...book, ...chapter };
+  };
+  const mapContext = (active = getContext()) => {
+    if (!active) return null;
+    const scope = { itemId: active.id, skills: active.skills };
+    return active.kind === "book"
+      ? { ...scope, chapterId: active.activeChapterId, book: active }
+      : scope;
+  };
+  const earnedMap = <T extends TutorMindMapInput>(map: T, skills: TutorTopic["skills"]): T => ({
+    ...map,
+    nodes: map.nodes.map((node) => ({
+      ...node,
+      level: skills.find((skill) => skill.id === node.skillId)?.level ?? 0,
+    })),
+  });
+  const getMap = (active = getContext()) => {
+    const scope = mapContext(active);
+    if (!scope) return { mindMap: null, focusedMindMapNodeId: null };
+    const map = maps.read(scope);
+    const nodeId = mapFocus.get(scope.itemId, scope.chapterId ?? "")?.node_id;
+    return {
+      mindMap: map && earnedMap(map, scope.skills),
+      focusedMindMapNodeId: map?.nodes.find((node) => node.id === nodeId)?.id ?? null,
+    };
+  };
+  const resolveSource: CheckpointStorageOptions["resolveSource"] = ({ itemId, chapterId }) => {
+    if (chapterId === undefined) {
+      const row = item.get(itemId);
+      if (!row) throw new Error("Select a topic or an explicit book chapter for this checkpoint");
+      return {
+        label: title(Schema.decodeUnknownSync(Schema.String)(row.title)),
+        skills: mastery.readTopicSkills(itemId).map(({ id, title }) => ({ id, title })),
+      };
+    }
+    const chapter = books.readChapter(itemId, chapterId);
+    const placed = mastery.readChapter(itemId, chapterId);
+    if (!chapter || !placed) throw new Error("That chapter does not belong to this book");
+    const section = books.readSection(itemId, chapterId);
+    return checkpointSectionSource({
+      chapterTitle: chapter.chapter.title,
+      currentSectionId: chapter.currentSectionId,
+      sections: section ? [section] : [],
+      skills: placed.skills.map(({ id, title }) => ({ id, title })),
     });
+  };
+  const checkpoints = openCheckpointStorage(db, {
+    resolveSource,
+    applyCredits: mastery.applyCredits,
+    onChange: () => publish(),
+  });
+  const read = () => {
+    const active = getContext();
+    return Schema.decodeUnknownSync(TutorState)({
+      items: [...list.all().map(diagnosticBoolean), ...books.list()],
+      active,
+      ...getMap(active),
+      checkpoints: checkpoints.read(),
+    });
+  };
+  const publish = () => {
+    if (!listeners.size) return;
+    const state = read();
+    for (const notify of listeners) notify(state);
+  };
   const mutate = <T>(operation: () => T): T => {
     db.exec("BEGIN IMMEDIATE");
     let value: T;
@@ -97,15 +176,13 @@ export function openTopicStorage(path: string, now = Date.now) {
       db.exec("ROLLBACK");
       throw error;
     }
-    if (listeners.size) {
-      const state = read();
-      for (const notify of listeners) notify(state);
-    }
+    publish();
     return value;
   };
   const requireActive = (id: string) => {
-    const active = getActive();
-    if (!active || active.id !== id) throw new Error("That Tutor item is not active");
+    const active = getContext();
+    if (active?.kind !== "topic" || active.id !== id)
+      throw new Error("That Tutor topic is not active");
     return active;
   };
   const activeAfter = () => {
@@ -120,6 +197,19 @@ export function openTopicStorage(path: string, now = Date.now) {
     read,
     getActive,
     getContext,
+    getMap,
+    checkpoints,
+    setMindMap(input: TutorMindMapInput) {
+      return mutate(() => {
+        const scope = mapContext();
+        const map = maps.set(input, scope);
+        const chapterId = map.chapterId ?? "";
+        const focused = mapFocus.get(map.itemId, chapterId)?.node_id;
+        if (focused !== undefined && !map.nodes.some((node) => node.id === focused))
+          clearMapFocus.run(map.itemId, chapterId);
+        return earnedMap(map, scope?.skills ?? []);
+      });
+    },
     activeBookSection: books.activeSection,
     readBookChapter: books.readChapter,
     readBookSection: books.readSection,
@@ -139,6 +229,27 @@ export function openTopicStorage(path: string, now = Date.now) {
     select(selection: TutorSelection) {
       return mutate(() => {
         switch (selection._tag) {
+          case "FocusMindMapNode": {
+            const active = getContext();
+            const scope = mapContext(active);
+            if (
+              !active ||
+              scope?.itemId !== selection.itemId ||
+              scope.chapterId !== selection.chapterId
+            )
+              throw new Error("Select a concept in the active Tutor Mind Map");
+            const node = maps.read(scope)?.nodes.find(({ id }) => id === selection.nodeId);
+            if (!node) throw new Error("That concept is not in the active Tutor Mind Map");
+            setMapFocus.run(active.id, scope.chapterId ?? "", node.id);
+            if (node.skillId) {
+              if (active.kind === "book")
+                mastery.updateChapterSkills(active.id, active.activeChapterId, {
+                  focusSkillId: node.skillId,
+                });
+              else setTopicFocus.run(node.skillId, active.id);
+            }
+            return getContext();
+          }
           case "SetBookPageOne":
             books.setPageOne(selection.bookId, selection.physicalPage);
             return getContext();
@@ -197,6 +308,24 @@ export function openTopicStorage(path: string, now = Date.now) {
         return activeAfter();
       });
     },
+    recordChapterDiagnostic(
+      bookId: string,
+      chapterId: string,
+      placements: readonly DiagnosticPlacement[],
+      focusIndex: number,
+    ) {
+      return mutate(() =>
+        mastery.recordChapterDiagnostic(bookId, chapterId, placements, focusIndex),
+      );
+    },
+    updateChapterSkills(
+      bookId: string,
+      chapterId: string,
+      input: { updates?: readonly SkillUpdate[]; focusSkillId?: string },
+      learnerEntry?: string,
+    ) {
+      return mutate(() => mastery.updateChapterSkills(bookId, chapterId, input, learnerEntry));
+    },
     updateSkills(
       id: string,
       input: {
@@ -215,57 +344,9 @@ export function openTopicStorage(path: string, now = Date.now) {
         if (input.focusSkillId) {
           if (!current.skills.some((skill) => skill.id === input.focusSkillId))
             throw new Error("Focus must be a skill in the active topic");
-          db.prepare("UPDATE tutor_items SET focus_skill_id = ? WHERE id = ?").run(
-            input.focusSkillId,
-            id,
-          );
+          setTopicFocus.run(input.focusSkillId, id);
         }
-        const get = db.prepare(
-          "SELECT checks, recall, last_check_entry FROM tutor_skills WHERE item_id = ? AND id = ?",
-        );
-        const update = db.prepare(
-          "UPDATE tutor_skills SET level = ?, misconception = ?, review_at = ?, checks = ?, recall = ?, last_check_entry = ? WHERE id = ?",
-        );
-        for (const change of input.updates ?? []) {
-          const previous = current.skills.find((skill) => skill.id === change.skillId);
-          const row = get.get(id, change.skillId);
-          if (!previous || !row) throw new Error("Skill does not belong to the active topic");
-          const desired = level(change.level);
-          const evidence = Schema.decodeUnknownSync(persistedEvidence)(row);
-          let checks = evidence.checks;
-          let recall = evidence.recall === 1;
-          let actual = previous.level;
-          let reviewAt = previous.reviewAt;
-          let last = evidence.last_check_entry;
-          if (learnerEntry && change.check && last !== learnerEntry) {
-            last = learnerEntry;
-            if (change.check === "failed_review") {
-              actual = Math.min(previous.level, desired);
-              checks = 0;
-              recall = false;
-              reviewAt = now();
-            } else {
-              checks += 1;
-              recall ||= change.check === "unprompted";
-              reviewAt = dueAt(actual);
-              if (checks >= 2 && recall && desired > actual) {
-                actual += 1;
-                checks = 0;
-                recall = false;
-                reviewAt = dueAt(actual);
-              }
-            }
-          }
-          update.run(
-            actual,
-            change.misconception ?? previous.misconception,
-            reviewAt,
-            checks,
-            Number(recall),
-            last,
-            change.skillId,
-          );
-        }
+        mastery.updateTopicSkills(id, input.updates ?? [], learnerEntry);
         return activeAfter();
       });
     },

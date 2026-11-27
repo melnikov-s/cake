@@ -1,4 +1,6 @@
 import { Schema } from "effect";
+import { TutorCheckpointSnapshot } from "./tutor-checkpoint";
+import { TutorMindMap, TutorMindMapNodeId } from "./tutor-mind-map";
 
 export const TutorItemId = Schema.String.check(Schema.isUUID(4));
 export const TutorTitle = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160));
@@ -55,11 +57,17 @@ export const TutorChapter = Schema.Struct({
   endPage: TutorPage,
   sections: Schema.Array(TutorSection),
 });
-export const TutorBook = Schema.Struct({
+export const TutorBookOutline = Schema.Struct({
   ...TutorBookItem.fields,
   activeChapterId: TutorItemId,
   activeSectionId: TutorItemId,
   chapters: Schema.Array(TutorChapter),
+});
+export const TutorBook = Schema.Struct({
+  ...TutorBookOutline.fields,
+  diagnosticComplete: TutorTopic.fields.diagnosticComplete,
+  focusSkillId: TutorTopic.fields.focusSkillId,
+  skills: TutorTopic.fields.skills,
 });
 export interface TutorBook extends Schema.Schema.Type<typeof TutorBook> {}
 
@@ -78,6 +86,9 @@ export interface TutorPdfChunk extends Schema.Schema.Type<typeof TutorPdfChunk> 
 export const TutorState = Schema.Struct({
   items: Schema.Array(Schema.Union([Schema.Struct(tutorItemFields), TutorBookItem])),
   active: Schema.NullOr(Schema.Union([TutorTopic, TutorBook])),
+  mindMap: Schema.NullOr(TutorMindMap),
+  focusedMindMapNodeId: Schema.NullOr(TutorMindMapNodeId),
+  checkpoints: TutorCheckpointSnapshot,
 });
 export interface TutorState extends Schema.Schema.Type<typeof TutorState> {}
 
@@ -88,6 +99,11 @@ export const TutorSelection = Schema.Union([
     bookId: TutorItemId,
     chapterId: TutorItemId,
     sectionId: TutorItemId,
+  }),
+  Schema.TaggedStruct("FocusMindMapNode", {
+    itemId: TutorItemId,
+    chapterId: Schema.optionalKey(TutorItemId),
+    nodeId: TutorMindMapNodeId,
   }),
   Schema.TaggedStruct("SetBookPageOne", { bookId: TutorItemId, physicalPage: TutorPage }),
   Schema.TaggedStruct("SetBookInverted", { bookId: TutorItemId, inverted: Schema.Boolean }),

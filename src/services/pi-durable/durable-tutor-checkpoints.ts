@@ -1,5 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineTool, type Conversation } from "@earendil-works/pi-durable";
+import type { Message } from "@earendil-works/pi-durable-ai";
 import { Type } from "typebox";
 import {
   decodeTutorCheckpointTurn,
@@ -17,6 +18,17 @@ QuizAnswers: call tutor_get_checkpoint_turn to read this quiz's submitted answer
 
 OralDefense: call tutor_get_checkpoint_turn, evaluate only the current rubric criterion in order against the learner's latest defense. Mark passed only for demonstrated understanding, needs_work after sufficient evidence of a gap, or probing if you need a follow-up. The nextPrompt should probe the same criterion or open the next criterion, one question only. Flag independentRecall only for a correct, unhinted first defense of the criterion requiring recall, not a coached answer or repeating the prompt. Call tutor_update_oral_rubric even when the defense falls short. When all criteria are terminal, also call tutor_finalize_oral_exam with any weak areas; no more question. FinishOral can retry that finalization. Do not copy the defense into the evidence note; store a brief grading observation. Never invent a score, pass/fail, mastery level, or own summary transcript.`;
 
+const sourceTool = "tutor_get_checkpoint_source";
+
+function actionFromMessage(message: Message | undefined) {
+  if (message?.role !== "user") return undefined;
+  const raw =
+    typeof message.content === "string"
+      ? message.content
+      : message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+  return decodeTutorCheckpointTurn(durableInputPresentation(raw).text);
+}
+
 /** Read the actual durable learner turn; a model cannot supply, substitute, or replay it by argument. */
 async function checkpointTurn(root: Pick<Conversation, "entries">) {
   let cursor: Awaited<ReturnType<Conversation["entries"]>>["next"];
@@ -25,12 +37,7 @@ async function checkpointTurn(root: Pick<Conversation, "entries">) {
     for (const entry of page.items) {
       if (entry.kind === TUTOR_CONTEXT_ENTRY) break;
       if (entry.kind !== "pi.user") continue;
-      const raw = (entry.model ?? []).find((message) => message.role === "user")?.content;
-      const text =
-        typeof raw === "string"
-          ? raw
-          : (raw ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
-      const action = decodeTutorCheckpointTurn(durableInputPresentation(text).text);
+      const action = actionFromMessage(entry.model?.find((message) => message.role === "user"));
       if (!action)
         throw new Error("No matching Tutor checkpoint action in the latest learner turn");
       return { action, entryId: String(entry.id) };
@@ -53,13 +60,35 @@ const output = (value: unknown) => ({
   output: [{ type: "text" as const, text: JSON.stringify(value).replaceAll("<", "\\u003c") }],
 });
 
+/** Ground the current Start only. Never persist the non-active section extract in Pi tool history. */
+export function tutorCheckpointRequestMessages(storage: CheckpointStorage) {
+  return (messages: readonly Message[]): readonly Message[] => {
+    const latest = messages.findLastIndex((message) => message.role === "user");
+    const action = actionFromMessage(messages[latest]);
+    if (action?._tag !== "Start") return messages;
+    const sourceIndex = messages.findLastIndex(
+      (message, index) =>
+        index > latest &&
+        message.role === "toolResult" &&
+        message.toolName === sourceTool &&
+        !message.isError,
+    );
+    const result = messages[sourceIndex];
+    if (result?.role !== "toolResult") return messages;
+    return messages.with(sourceIndex, {
+      ...result,
+      content: output({ action, source: storage.resolveSource(action.target) }).output,
+    });
+  };
+}
+
 export function tutorCheckpointTools(
   storage: CheckpointStorage,
   root: () => Pick<Conversation, "entries">,
 ) {
   return [
     defineTool({
-      name: "tutor_get_checkpoint_source",
+      name: sourceTool,
       description:
         "Read the actual latest Start action and its scoped source/skill IDs without selecting the chapter or topic.",
       parameters: Type.Object({}),
@@ -67,7 +96,15 @@ export function tutorCheckpointTools(
       async execute() {
         const { action } = await checkpointTurn(root());
         if (action._tag !== "Start") throw new Error("The latest learner action is not Start");
-        return output({ action, source: storage.resolveSource(action.target) });
+        const { label, skills, section } = storage.resolveSource(action.target);
+        return output({
+          action,
+          source: {
+            label,
+            skills,
+            ...(section && { section: { printedPages: section.printedPages } }),
+          },
+        });
       },
     }),
     defineTool({

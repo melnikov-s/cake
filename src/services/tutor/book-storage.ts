@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { Option, Schema } from "effect";
-import { TutorBook, TutorItemId, TutorSection } from "../../contracts/tutor/tutor-state";
+import { TutorBookOutline, TutorItemId, TutorSection } from "../../contracts/tutor/tutor-state";
 import {
   normalizeTutorQuote,
   tutorPageLabel,
@@ -11,11 +11,11 @@ import { planTutorSections, type planTutorOutline } from "./book-pipeline";
 
 const BookRow = Schema.Struct({
   id: TutorItemId,
-  title: TutorBook.fields.title,
-  pageCount: TutorBook.fields.pageCount,
-  pageOneOffset: TutorBook.fields.pageOneOffset,
-  warning: TutorBook.fields.warning,
-  outlineSource: TutorBook.fields.outlineSource,
+  title: TutorBookOutline.fields.title,
+  pageCount: TutorBookOutline.fields.pageCount,
+  pageOneOffset: TutorBookOutline.fields.pageOneOffset,
+  warning: TutorBookOutline.fields.warning,
+  outlineSource: TutorBookOutline.fields.outlineSource,
   inverted: Schema.Int,
   activeSectionId: TutorItemId,
 });
@@ -76,7 +76,7 @@ export function bookStorage(db: DatabaseSync) {
         const id = Schema.decodeUnknownSync(TutorItemId)(chapter.id);
         return { ...chapter, id, sections: sections.all(id) };
       });
-    return Schema.decodeUnknownSync(TutorBook)({
+    return Schema.decodeUnknownSync(TutorBookOutline)({
       ...book,
       kind: "book",
       inverted: Boolean(book.inverted),

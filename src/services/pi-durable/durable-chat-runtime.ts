@@ -31,8 +31,6 @@ import { mkdir } from "node:fs/promises";
 import {
   TUTOR_CITE_PAGE,
   TUTOR_LOAD_SECTION,
-  TUTOR_RECORD_DIAGNOSTIC,
-  TUTOR_UPDATE_SKILL_MAP,
   type TutorPdfChunk,
   type TutorSelection,
   type TutorState,
@@ -45,6 +43,7 @@ import {
   tutorTools,
   TUTOR_INSTRUCTIONS,
 } from "./durable-tutor";
+import { tutorCheckpointRequestMessages } from "./durable-tutor-checkpoints";
 import { dirname, join } from "node:path";
 import type {
   Attachment,
@@ -525,12 +524,9 @@ export async function createDurableCakeChatRuntime(
       ];
   const toolsForCurrentContext = () => {
     if (!topics) return tools;
-    const book = topics.getContext()?.kind === "book";
-    return tools.filter(({ name }) =>
-      book
-        ? name !== TUTOR_RECORD_DIAGNOSTIC && name !== TUTOR_UPDATE_SKILL_MAP
-        : name !== TUTOR_CITE_PAGE && name !== TUTOR_LOAD_SECTION,
-    );
+    return topics.getContext()?.kind === "book"
+      ? tools
+      : tools.filter(({ name }) => name !== TUTOR_CITE_PAGE && name !== TUTOR_LOAD_SECTION);
   };
   const registeredTools: ToolRegistration[] = [...tools, ...(localTools?.inactive ?? [])];
   registry.install(
@@ -596,6 +592,7 @@ export async function createDurableCakeChatRuntime(
   };
   const newCoordinator = !(await storage.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT));
   const engine = await openDurableChatEngine({
+    ...(topics && { projectRequestMessages: tutorCheckpointRequestMessages(topics.checkpoints) }),
     storage,
     shutdownResource: shutdownResource(sessionId),
     models,

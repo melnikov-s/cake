@@ -124,6 +124,8 @@ export async function openDurableChatEngine(options: {
   agent?: AgentChange;
   memory: DurableMemoryOptions;
   contextLimitTokens?: () => number;
+  /** Project transient sources at the provider boundary; durable entries are never rewritten. */
+  projectRequestMessages?: (messages: readonly Message[]) => readonly Message[];
   now?: () => number;
   settings?: HarnessSettings;
   env?: HarnessOptions["env"];
@@ -229,6 +231,8 @@ export async function openDurableChatEngine(options: {
         if (consumed && pendingCutoff !== undefined) maintain();
       });
   };
+  const projectRequest = (messages: readonly Message[]) =>
+    options.projectRequestMessages?.(messages) ?? messages;
   const models = durableModelFacade(options.models, {
     streamSimple(model, request, streamOptions) {
       const stream = createAssistantMessageEventStream();
@@ -333,7 +337,7 @@ export async function openDurableChatEngine(options: {
           options.contextLimitTokens?.() ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS,
           streamOptions?.maxTokens,
         );
-        const before = durableContextBreakdown(active.messages);
+        const before = durableContextBreakdown(projectRequest(active.messages));
         const reason = cakeChatSummaryReason(
           { ...before, limitTokens: limit, cache: previousRequest },
           now(),
@@ -399,8 +403,9 @@ export async function openDurableChatEngine(options: {
           const base = [...(system ? [system] : []), ...current];
           const remaining =
             limit -
-            estimateContextTokens(base.map((message) => withoutDurableInputPresentation(message)))
-              .tokens;
+            estimateContextTokens(
+              projectRequest(base).map((message) => withoutDurableInputPresentation(message)),
+            ).tokens;
           if (remaining < 128) {
             if (readyOnly) return defer();
             throw new Error(
@@ -450,7 +455,7 @@ export async function openDurableChatEngine(options: {
                 },
                 ...current,
               );
-              const after = durableContextBreakdown(messages).totalTokens;
+              const after = durableContextBreakdown(projectRequest(messages)).totalTokens;
               if (after >= limit) {
                 if (readyOnly) return defer();
                 throw new Error("Summarized context cannot fit the Cake Chat context limit.");
@@ -505,7 +510,9 @@ export async function openDurableChatEngine(options: {
           const source = options.models.streamSimple(
             model,
             {
-              messages: active.messages.map((message) => withoutDurableInputPresentation(message)),
+              messages: projectRequest(active.messages).map((message) =>
+                withoutDurableInputPresentation(message),
+              ),
             },
             {
               ...streamOptions,
