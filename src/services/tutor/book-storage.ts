@@ -42,6 +42,7 @@ const PageRow = Schema.Struct({
   text: Schema.String,
 });
 const optionalPageQuality = Schema.decodeUnknownOption(PdfSourceQuality);
+const MAX_PAGE_TEXT_CHARACTERS = 6_000;
 
 function upgradePdfSourceMetadata(db: DatabaseSync) {
   if (
@@ -201,6 +202,9 @@ export function bookStorage(db: DatabaseSync) {
   const pageQuality = db.prepare(
     "SELECT source_quality FROM tutor_pdf_pages WHERE book_id = ? AND page_number = ?",
   );
+  const readPage = db.prepare(`SELECT page_number AS physicalPage, source_quality AS quality,
+    CASE WHEN source_quality IN ('readable', 'sparse') THEN substr(plain_text, 1, ?) ELSE '' END AS text
+    FROM tutor_pdf_pages WHERE book_id = ? AND page_number = ?`);
   const searchPages =
     db.prepare(`SELECT page_number AS physicalPage, plain_text AS text, source_quality AS quality
     FROM tutor_pdf_pages WHERE book_id = ? AND page_number BETWEEN ? AND ? ORDER BY page_number`);
@@ -366,6 +370,22 @@ export function bookStorage(db: DatabaseSync) {
         physicalPage,
         printedPage: tutorPageLabel(physicalPage, book.pageOneOffset),
         quality,
+      };
+    },
+    readPdfPage(bookId: string, physicalPage: number) {
+      const book = requireActiveBook(bookId);
+      if (!pageIn(physicalPage, book.pageCount)) throw new Error("That page is not in this PDF");
+      const row = readPage.get(MAX_PAGE_TEXT_CHARACTERS + 1, bookId, physicalPage);
+      if (!row) throw new Error("That page is not indexed. Open it in the PDF viewer.");
+      const { quality, text } = Schema.decodeUnknownSync(PageRow)(row);
+      const excerpt = text.slice(0, MAX_PAGE_TEXT_CHARACTERS).trim();
+      return {
+        bookId,
+        physicalPage,
+        printedPage: tutorPageLabel(physicalPage, book.pageOneOffset),
+        quality,
+        truncated: text.length > MAX_PAGE_TEXT_CHARACTERS,
+        text: excerpt ? `[PDF page ${physicalPage}]\n${excerpt}` : null,
       };
     },
     searchPdf(bookId: string, query: string, range?: { startPage: number; endPage: number }) {

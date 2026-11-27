@@ -428,6 +428,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           responseMode: input.responseMode ?? "text",
           ...(input.clientId === undefined ? null : { clientId: input.clientId }),
           ...(input.resumeQueue ? { resumeQueue: true } : null),
+          ...(input.tutorPdfView === undefined ? null : { tutorPdfView: input.tutorPdfView }),
           ...(input.artifactPresentation === undefined
             ? null
             : { artifactPresentation: input.artifactPresentation }),

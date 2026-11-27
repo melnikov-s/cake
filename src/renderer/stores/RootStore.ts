@@ -1,4 +1,5 @@
 import { TutorStore } from "./TutorStore";
+import { TutorPdfViewContext } from "./context/TutorPdfViewContext";
 import { ActivityHistoryStore } from "./ActivityHistoryStore";
 import { AutoMergeStore } from "./AutoMergeStore";
 import { DraftMoveStore } from "./DraftMoveStore";
@@ -135,6 +136,19 @@ export class RootStore extends Store<{
     assistant: () => this.sessionAssistantStore,
     dictation: () => this.dictationStore,
   });
+
+  [TutorPdfViewContext.provide]() {
+    return () => {
+      const shell = this.appShellStore;
+      const navigator = this.workspaceNavigatorStore;
+      return shell.surface === "tutor" &&
+        navigator.visible &&
+        !navigator.inCompanion &&
+        !shell.applicationSurface
+        ? this.tutorStore.visiblePdfPage
+        : null;
+    };
+  }
 
   @child
   get tutorStore() {

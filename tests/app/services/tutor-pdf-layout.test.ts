@@ -56,7 +56,7 @@ it("excludes unreliable columns from teaching, chapter assessments, text search 
     ]);
     expect(mixed.sections[0]?.sourceQuality).toBe("partial");
     expect(excluded.sections[0].sourceQuality).toBe("unreadable");
-    expect(storage.resolveBookPdfPage(book.id, 2).quality).toBe("layout");
+    expect(storage.readBookPdfPage(book.id, 2)).toMatchObject({ quality: "layout", text: null });
     expect(storage.searchBookPdf(book.id, left)).toMatchObject({ hits: [], skippedPages: 2 });
     expect(storage.searchBookPdf(book.id, "Single-column prose").hits).toMatchObject([
       { physicalPage: 1 },

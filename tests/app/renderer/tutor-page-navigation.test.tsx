@@ -48,6 +48,45 @@ function mountTutor(storage: TopicStorage, bytes: Buffer) {
   };
 }
 
+it("captures only the rendered PDF page, without substituting lesson or citation navigation", () => {
+  const storage = openTopicStorage(":memory:");
+  try {
+    const bookId = randomUUID();
+    const pages = ["First PDF page", "Second PDF page", "Third PDF page"];
+    const chapter = { title: "Lesson", startPage: 1, endPage: 3 };
+    storage.insertBook(bookId, "fixture", pages, null, {
+      title: "Fixture book",
+      outlineSource: "bookmarks",
+      pageOneOffset: 1,
+      pageOneSource: "unconfirmed",
+      pageQualities: pages.map(() => "readable"),
+      chapters: [{ ...chapter, sections: planTutorSections(pages, chapter) }],
+    });
+    using fixture = mountTutor(storage, Buffer.alloc(0));
+    const { tutor } = fixture;
+    expect(tutor.visiblePdfPage).toBeNull();
+    expect(tutor.viewPhysicalPage(bookId, 2)).toBe(true);
+    expect(tutor.visiblePdfPage).toBeNull();
+    tutor.didRenderPdfPage(bookId, 2);
+    const captured = tutor.visiblePdfPage;
+    expect(captured).toEqual({ bookId, physicalPage: 2 });
+    tutor.movePdfPage(3);
+    tutor.clearRenderedPdfPage(bookId, 2);
+    tutor.didRenderPdfPage(bookId, 2); // A stale render cannot retarget the viewer.
+    expect(tutor.visiblePdfPage).toBeNull();
+    tutor.didRenderPdfPage(bookId, 3);
+    expect(tutor.visiblePdfPage).toEqual({ bookId, physicalPage: 3 });
+    tutor.show("chapters");
+    expect(tutor.visiblePdfPage).toBeNull();
+    tutor.clearRenderedPdfPage(bookId, 3);
+    tutor.show("pdf");
+    expect(tutor.visiblePdfPage).toBeNull();
+    expect(captured).toEqual({ bookId, physicalPage: 2 });
+  } finally {
+    storage.close();
+  }
+});
+
 it("opens the original hint and map PDF pages after correcting page one and restarting", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cake-tutor-navigation-"));
   const path = join(dir, "learning.sqlite");

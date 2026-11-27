@@ -7,7 +7,7 @@ export function canUseTutorPdfText(quality: PdfPageQuality) {
 }
 
 export const TUTOR_PDF_SCAN_WARNING =
-  "Little or no readable text was found. This PDF may be scanned. Tutor can inspect one explicitly requested page image with a vision-capable model; text search does not use OCR.";
+  "Little or no readable text was found. This PDF may be scanned. Tutor can inspect individual pages with a vision-capable model; text search does not use OCR.";
 
 // Learn Anything classifies empty, low-density and garbled pages independently.
 // With PDF.js as Cake's only extractor, classification must not imply an OCR fallback.

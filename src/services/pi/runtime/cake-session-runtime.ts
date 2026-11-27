@@ -297,6 +297,7 @@ export interface CakeSessionRuntime {
     responseMode?: ConversationResponseMode,
     internal?: RuntimeRecoveryInput["internal"],
     resumeQueue?: boolean,
+    tutorPdfView?: RuntimeRecoveryInput["tutorPdfView"],
   ): Promise<void>;
   listQueuedMessages(): Promise<{ steering: string[]; followUp: string[] }>;
   pendingMessages(): Promise<PiPendingMessages>;

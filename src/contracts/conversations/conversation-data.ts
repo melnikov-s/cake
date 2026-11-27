@@ -6,6 +6,7 @@ import { ThinkingLevel } from "../pi/model-data";
 import { CrossSessionMessageMetadata } from "./cross-session-message";
 import { ProjectSessionPresentationMode } from "../project-sessions/project-session-presentation";
 import { ConversationResponseMode } from "./response-mode-reminders";
+import { TutorPdfView } from "../tutor/tutor-pdf-view";
 
 const boundedId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 const boundedText = Schema.String.check(Schema.isMaxLength(262_144));
@@ -52,6 +53,7 @@ export const SessionChatPromptInput = Schema.Struct({
   clientId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
   /** An explicit composer submission may resume a paused queue at its head. */
   resumeQueue: Schema.optionalKey(Schema.Boolean),
+  tutorPdfView: Schema.optionalKey(TutorPdfView),
 });
 export interface SessionChatPromptInput extends Schema.Schema.Type<typeof SessionChatPromptInput> {}
 

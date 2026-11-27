@@ -146,6 +146,7 @@ import {
 } from "./durable-input-modes";
 import { applyArtifactExitTransition } from "../../contracts/artifacts/artifact-presentation-context";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
+import type { TutorPdfView } from "../../contracts/tutor/tutor-pdf-view";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 
 const unsupported = async () => {
@@ -784,6 +785,7 @@ export async function createDurableCakeChatRuntime(
     internal?: InternalInput,
     presentationMode?: ProjectSessionPresentationMode,
     resumeQueue?: boolean,
+    tutorPdfView?: TutorPdfView,
   ) => {
     agy?.requireIdle();
     const assertCurrent = await turnStop.beforeInput();
@@ -849,6 +851,7 @@ export async function createDurableCakeChatRuntime(
           previousArtifactTarget,
           attributable ? engine.root.id : undefined,
           taskContext,
+          tutor ? tutorPdfView : undefined,
         ),
       },
       // Reference attachments have no image parts.
@@ -1152,6 +1155,7 @@ export async function createDurableCakeChatRuntime(
       responseMode,
       internal,
       resumeQueue,
+      tutorPdfView,
     ) {
       if (disposed) throw new Error("Coordinator has closed");
       const submission = await admit(
@@ -1165,6 +1169,7 @@ export async function createDurableCakeChatRuntime(
         internal,
         presentationMode,
         resumeQueue,
+        tutorPdfView,
       );
       // The wait rejects only when this engine closes or fails. The submission
       // stays queued or placed in storage, so that is not the request's outcome.

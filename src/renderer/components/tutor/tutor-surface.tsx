@@ -93,6 +93,10 @@ export const TutorSurface = observer(function TutorSurface() {
   const drillLabel = tutor.focusedNode?.label;
   const nextLesson = active.kind === "book" ? nextTutorBookSection(active) : undefined;
   const suggestNext = active.kind === "book" && suggestedTutorBookSection(active);
+  const viewedPage = tutor.visiblePdfPage;
+  const viewedBook = tutor.pdfBook;
+  const printedPage =
+    viewedPage && viewedBook && tutorPageLabel(viewedPage.physicalPage, viewedBook.pageOneOffset);
   return (
     <div className="flex h-full min-h-0 flex-col" data-slot="tutor-surface">
       <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-hairline-subtle px-4">
@@ -175,7 +179,13 @@ export const TutorSurface = observer(function TutorSurface() {
             </div>
           }
           composerHeader={
-            <div className="flex flex-wrap gap-1.5 pb-1">
+            <div className="flex flex-wrap items-center gap-1.5 pb-1">
+              {viewedPage && viewedPage.bookId === active.id && (
+                <Badge size="sm" variant="outline" data-slot="tutor-viewed-page">
+                  Viewing PDF {viewedPage.physicalPage}
+                  {printedPage !== String(viewedPage.physicalPage) && ` · printed ${printedPage}`}
+                </Badge>
+              )}
               {nextLesson && active.kind === "book" && (
                 <Chip
                   title={

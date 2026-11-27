@@ -11,6 +11,7 @@ import {
   tutorMindMapDrillPrompt,
 } from "../../contracts/tutor/tutor-mind-map";
 import { tutorPageLabel, tutorPhysicalCitation } from "../../contracts/tutor/tutor-page-display";
+import type { TutorPdfView } from "../../contracts/tutor/tutor-pdf-view";
 import type { TutorCitation, TutorSelection } from "../../contracts/tutor/tutor-state";
 import type { TutorLearning } from "../models/TutorLearning";
 import type { CakeChatSessionStore } from "./CakeChatSessionStore";
@@ -33,6 +34,7 @@ export class TutorStore extends Store<{
   citation: TutorCitation | undefined;
   pdfPosition: { bookId: string; sectionId: string | undefined; page: number } | undefined;
   pdfZoom: number | undefined;
+  private renderedPdfPage: NonNullable<TutorPdfView> | undefined;
   private cachedPdf: { bookId: string; source: Blob } | undefined;
   importing = false;
   creating = false;
@@ -224,6 +226,29 @@ export class TutorStore extends Store<{
     )
       return this.pdfPosition.page;
     return viewed?.id === this.book?.id ? (this.section?.startPage ?? 1) : 1;
+  }
+
+  get visiblePdfPage(): TutorPdfView {
+    const rendered = this.renderedPdfPage;
+    return this.tab === "pdf" &&
+      rendered &&
+      rendered.bookId === this.pdfBook?.id &&
+      rendered.physicalPage === this.pdfPage
+      ? rendered
+      : null;
+  }
+
+  didRenderPdfPage(bookId: string, physicalPage: number) {
+    if (this.tab === "pdf" && this.pdfBook?.id === bookId && this.pdfPage === physicalPage)
+      this.renderedPdfPage = { bookId, physicalPage };
+  }
+
+  clearRenderedPdfPage(bookId: string, physicalPage: number) {
+    if (
+      this.renderedPdfPage?.bookId === bookId &&
+      this.renderedPdfPage.physicalPage === physicalPage
+    )
+      this.renderedPdfPage = undefined;
   }
 
   get chat() {

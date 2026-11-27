@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,8 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createRegistry, defineExtension, MemoryStorage } from "@earendil-works/pi-durable";
 import type { ToolCall } from "@earendil-works/pi-durable-ai";
 import { expect, it, vi } from "vitest";
+import { encodeTutorCheckpointTurn } from "../../../../src/contracts/tutor/tutor-checkpoint";
+import type { TutorPdfView } from "../../../../src/contracts/tutor/tutor-pdf-view";
 import { openDurableChatEngine } from "../../../../src/services/pi-durable/durable-chat-engine";
 import { durableInputText } from "../../../../src/services/pi-durable/durable-input-presentation";
 import {
@@ -14,11 +17,12 @@ import {
 } from "../../../../src/services/pi-durable/durable-tutor";
 import { tutorPdfRetrieval } from "../../../../src/services/pi-durable/durable-tutor-pdf";
 import { importTutorBook, renderTutorBookPage } from "../../../../src/services/tutor/book-files";
+import { planTutorSections } from "../../../../src/services/tutor/book-sections";
 import { openTopicStorage } from "../../../../src/services/tutor/topic-storage";
 import { durableAnswer, durableModels } from "../../../fixtures/durable-chat";
 import { tutorPdfFixture } from "../../../fixtures/tutor-pdf";
 
-it("sends one bounded result only on the explicit Tutor turn and renders a real diagram among readable pages", async () => {
+it("reads a pinned viewer page, follows up across the active book, and keeps PDF evidence out of history", async () => {
   const root = await mkdtemp(join(tmpdir(), "cake-tutor-retrieval-"));
   const learning = openTopicStorage(join(root, "learning.sqlite"));
   const directory = join(root, "books");
@@ -97,27 +101,22 @@ it("sends one bounded result only on the explicit Tutor turn and renders a real 
     const registry = createRegistry();
     const extension = defineExtension({ name: "tutor-pdf-fixture", tools: retrieval.tools });
     registry.install(extension);
-    const action = (index: number, name: string, args: ToolCall["arguments"]): ToolCall => ({
-      type: "toolCall" as const,
+    let callSequence = 0;
+    const action = (name: string, args: ToolCall["arguments"] = {}): ToolCall => ({
+      type: "toolCall",
       name,
       arguments: args,
-      id: `retrieval-${index}`,
+      id: `retrieval-${callSequence++}`,
     });
-    const search = (index: number, bookId = book.id) =>
-      action(index, "tutor_search_document", { bookId, query: "needle target" });
-    const image = (index: number, physicalPage = 3) =>
-      action(index, "tutor_get_pdf_page_image", { bookId: book.id, physicalPage });
-    const fixture = durableModels((_request, count) => {
-      const index = count - 1;
-      const call = {
-        0: search(0),
-        2: search(2),
-        3: image(3), // A second attempt in the same turn is denied.
-        5: image(5, 4),
-        7: image(7),
-        9: image(9),
-        12: search(12, foreign.id),
-      }[index];
+    const viewer = () => action("tutor_get_pdf_context");
+    const read = (physicalPage: number, bookId = book.id) =>
+      action("tutor_read_pdf_page", { bookId, physicalPage });
+    const search = () =>
+      action("tutor_search_document", { bookId: book.id, query: "needle target" });
+    const image = () => action("tutor_get_pdf_page_image", { bookId: book.id, physicalPage: 3 });
+    let steps: ToolCall[] = [];
+    const fixture = durableModels(() => {
+      const call = steps.shift();
       return call ? durableAnswer("", [call]) : durableAnswer("Fixture response");
     });
     const projectTutor = tutorRequestMessages(learning);
@@ -134,22 +133,67 @@ it("sends one bounded result only on the explicit Tutor turn and renders a real 
     });
     try {
       await markTutorContext(engine.root, book);
-      const send = async (text: string) => {
+      const send = async (text: string, pdfView: TutorPdfView, ...calls: ToolCall[]) => {
+        const start = fixture.requests.length;
+        steps = calls;
         const submission = await engine.root.submit(
-          { type: "input", content: durableInputText(text, [], false) },
+          {
+            type: "input",
+            content: durableInputText(
+              text,
+              [],
+              false,
+              false,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              false,
+              undefined,
+              undefined,
+              pdfView,
+            ),
+          },
           context,
         );
         await submission.wait(context);
+        expect(steps).toEqual([]);
+        return fixture.requests.slice(start).map(({ messages }) => messages);
       };
-      await send("Continue normal teaching about needle target");
-      const request = (index: number) => fixture.requests[index]?.messages ?? [];
-      expect(JSON.stringify(request(1))).toContain("explicit request");
-      expect(JSON.stringify(request(1))).not.toContain(testMarker);
-      await send("Search the PDF for needle target");
-      const searchResult = request(3).findLast(({ role }) => role === "toolResult");
-      if (searchResult?.role !== "toolResult" || searchResult.content[0]?.type !== "text")
-        throw new Error("Missing search result");
-      const found: unknown = JSON.parse(searchResult.content[0].text);
+      const teaching = await send(
+        "What is happening on this page?",
+        { bookId: book.id, physicalPage: 401 },
+        viewer(),
+        read(401),
+        search(),
+        read(3),
+        image(),
+        read(402),
+      );
+      const resultAt = (turn: typeof teaching, index: number) => {
+        const result = turn[index]?.findLast(({ role }) => role === "toolResult");
+        if (result?.role !== "toolResult" || result.content[0]?.type !== "text")
+          throw new Error(`Missing tool result at request ${index}`);
+        return { result, raw: result.content[0].text };
+      };
+      expect(JSON.stringify(teaching[0])).not.toContain(testMarker);
+      expect(JSON.parse(resultAt(teaching, 1).raw)).toMatchObject({
+        activeBook: {
+          bookId: book.id,
+          title: "Large Study Book",
+          pageCount: 420,
+          pageOneOffset: 2,
+        },
+        viewer: { status: "visible", bookId: book.id, physicalPage: 401, printedPage: "400" },
+      });
+      expect(JSON.parse(resultAt(teaching, 2).raw)).toMatchObject({
+        physicalPage: 401,
+        printedPage: "400",
+        quality: "readable",
+        truncated: false,
+        text: expect.stringMatching(/^\[PDF page 401\][\s\S]*ONLY_FROM_REQUESTED_EXCERPT/),
+      });
+      const found: unknown = JSON.parse(resultAt(teaching, 3).raw);
       expect(found).toMatchObject({
         bookId: book.id,
         skippedPages: 1,
@@ -159,21 +203,23 @@ it("sends one bounded result only on the explicit Tutor turn and renders a real 
           excerpt: expect.stringContaining(testMarker),
         })),
       });
-      expect(searchResult.content[0].text.length).toBeLessThan(1500);
-      expect(JSON.stringify(request(4))).toContain("Only one PDF retrieval");
-      await send("Inspect PDF page 3");
-      expect(JSON.stringify(request(6))).toContain("single PDF page");
-      expect(JSON.stringify(request(6))).not.toContain(testMarker);
-      vision = false;
-      await send("Inspect page 2"); // Printed 2 resolves to physical 3.
-      expect(JSON.stringify(request(8))).toContain("vision-capable model");
-      vision = true;
-      await send("Inspect page 2");
-      const result = request(10).findLast(({ role }) => role === "toolResult");
-      const rendered =
-        result?.role === "toolResult"
-          ? result.content.find(({ type }) => type === "image")
-          : undefined;
+      expect(resultAt(teaching, 3).raw.length).toBeLessThan(1500);
+      expect(JSON.parse(resultAt(teaching, 4).raw)).toMatchObject({
+        physicalPage: 3,
+        quality: "empty",
+        hasText: false,
+        text: null,
+      });
+      const { result } = resultAt(teaching, 5);
+      const rendered = result.content.find(({ type }) => type === "image");
+      expect(
+        teaching[5]?.find(
+          (message) => message.role === "toolResult" && message.toolName === "tutor_read_pdf_page",
+        ),
+      ).toMatchObject({
+        content: [{ text: expect.stringContaining(testMarker) }],
+      });
+      expect(resultAt(teaching, 6).raw).toContain("Up to 4 PDF source calls");
       expect(result).toMatchObject({
         role: "toolResult",
         content: [
@@ -197,11 +243,41 @@ it("sends one bounded result only on the explicit Tutor turn and renders a real 
       ).data;
       expect(blue[0]).toBeLessThan(80);
       expect(blue[2]).toBeGreaterThan(170);
-      await send("Next question, please");
-      expect(JSON.stringify(request(11))).not.toContain(rendered.data);
-      expect(JSON.stringify(request(11))).not.toContain(testMarker);
-      await send("Search the PDF for needle target");
-      expect(JSON.stringify(request(13))).toContain("active Tutor book only");
+      vision = false;
+      const hidden = await send("What is this about?", null, viewer(), image(), read(402));
+      expect(JSON.parse(resultAt(hidden, 1).raw)).toMatchObject({
+        viewer: { status: "not_visible" },
+        supportsPageImages: false,
+      });
+      expect(resultAt(hidden, 2).raw).toContain("vision-capable model");
+      expect(resultAt(hidden, 3).raw).toContain("[PDF page 402]");
+      expect(JSON.stringify(hidden[0])).not.toContain(testMarker);
+      expect(JSON.stringify(hidden)).not.toContain(rendered.data);
+      const foreignView = await send(
+        "Can you explain this?",
+        { bookId: foreign.id, physicalPage: 1 },
+        viewer(),
+        read(1, foreign.id),
+        read(421),
+      );
+      expect(JSON.parse(resultAt(foreignView, 1).raw)).toMatchObject({
+        viewer: { status: "different_book" },
+      });
+      expect(resultAt(foreignView, 2).raw).toContain("active Tutor book only");
+      expect(resultAt(foreignView, 3).raw).toContain("not in this PDF");
+      const assessment = await send(
+        encodeTutorCheckpointTurn({
+          _tag: "Start",
+          target: { itemId: book.id, chapterId: book.activeChapterId },
+          kind: "quiz",
+        }),
+        { bookId: book.id, physicalPage: 401 },
+        viewer(),
+        read(401),
+      );
+      expect(resultAt(assessment, 1).raw).toContain("unavailable on checkpoint turns");
+      expect(resultAt(assessment, 2).raw).toContain("unavailable on checkpoint turns");
+      expect(JSON.stringify(assessment)).not.toContain(testMarker);
       expect(JSON.stringify(fixture.requests)).not.toContain("FOREIGN_BOOK_ONLY");
       const history = JSON.stringify(
         (await engine.root.entries({}, 100, undefined, context)).items,
@@ -220,3 +296,31 @@ it("sends one bounded result only on the explicit Tutor turn and renders a real 
     await rm(root, { recursive: true, force: true });
   }
 }, 20_000);
+
+it("marks a long cached page as truncated without including adjacent pages", () => {
+  const storage = openTopicStorage(":memory:");
+  try {
+    const bookId = randomUUID();
+    const pages = [
+      "One page of longer material. ".repeat(300) + "END OF FIRST PAGE",
+      "SECOND PAGE",
+    ];
+    const chapter = { title: "Chapter", startPage: 1, endPage: 2 };
+    storage.insertBook(bookId, "fixture", pages, null, {
+      title: "Long page",
+      outlineSource: "bookmarks",
+      pageOneOffset: 1,
+      pageOneSource: "unconfirmed",
+      pageQualities: ["readable", "sparse"],
+      chapters: [{ ...chapter, sections: planTutorSections(pages, chapter) }],
+    });
+    const result = storage.readBookPdfPage(bookId, 1);
+    expect(result).toMatchObject({ physicalPage: 1, truncated: true });
+    expect(result.text).toMatch(/^\[PDF page 1\]\nOne page/);
+    expect(result.text?.length).toBeLessThanOrEqual(6_013);
+    expect(result.text).not.toContain("END OF FIRST PAGE");
+    expect(result.text).not.toContain("SECOND PAGE");
+  } finally {
+    storage.close();
+  }
+});

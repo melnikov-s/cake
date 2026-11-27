@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { observer } from "r-state-tree/react";
 import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/esm/Page/TextLayer.css";
@@ -49,6 +49,11 @@ const TutorPdfViewer = observer(function TutorPdfViewer({
       : undefined;
   const fit = fitWidth > 0 && intrinsicWidth > 0 ? tutorPdfFitScale(fitWidth, intrinsicWidth) : 0.5;
   const zoom = tutor.pdfZoom ?? fit;
+
+  useLayoutEffect(() => {
+    if (error) tutor.clearRenderedPdfPage(book.id, page);
+    return () => tutor.clearRenderedPdfPage(book.id, page);
+  }, [book.id, page, error, tutor]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -258,6 +263,7 @@ const TutorPdfViewer = observer(function TutorPdfViewer({
                   onLoadSuccess={(proxy) => {
                     setIntrinsicWidth(proxy.getViewport({ scale: 1 }).width);
                   }}
+                  onRenderSuccess={({ pageNumber }) => tutor.didRenderPdfPage(book.id, pageNumber)}
                   onRenderTextLayerSuccess={highlight}
                   onRenderError={(cause) => setError(cause.message)}
                 />

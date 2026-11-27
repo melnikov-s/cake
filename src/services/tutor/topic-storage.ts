@@ -219,6 +219,7 @@ export function openTopicStorage(path: string, now = Date.now) {
     activeBookSection: books.activeSection,
     citePage: books.cite,
     searchBookPdf: books.searchPdf,
+    readBookPdfPage: books.readPdfPage,
     resolveBookPdfPage: books.resolvePdfPage,
     hasBook: books.known,
     findBookHash: books.findHash,

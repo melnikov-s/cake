@@ -192,6 +192,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
           attachments: projectAttachments(input.attachments),
           markdown: input.renderUserMessageAsMarkdown,
           ...(input.resumeQueue ? { resumeQueue: true } : null),
+          ...(input.tutorPdfView === undefined ? null : { tutorPdfView: input.tutorPdfView }),
         })
         .pipe(asError("deliver")),
     );
