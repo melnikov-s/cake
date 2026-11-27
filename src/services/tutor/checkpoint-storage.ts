@@ -35,7 +35,7 @@ const brief = (text: string) =>
 
 function recentResult(checkpoint: StoredCheckpoint) {
   const { result } = checkpoint;
-  if (!result) return [];
+  if (!result) return undefined;
   const grade = {
     kind: checkpoint.kind,
     title: brief(checkpoint.title),
@@ -43,12 +43,16 @@ function recentResult(checkpoint: StoredCheckpoint) {
     letterGrade: result.letterGrade,
     passed: result.passed,
   };
-  if (checkpoint.kind === "oral" && checkpoint.result) {
-    return [{ ...grade, weakAreas: checkpoint.result.weakestAreas.slice(0, 3).map(brief) }];
+  if (checkpoint.kind === "oral") {
+    return (
+      checkpoint.result && {
+        ...grade,
+        weakAreas: checkpoint.result.weakestAreas.slice(0, 3).map(brief),
+      }
+    );
   }
-  if (checkpoint.kind !== "quiz" || !checkpoint.result) return [];
-  return [
-    {
+  return (
+    checkpoint.result && {
       ...grade,
       summary: brief(checkpoint.result.summaryNotes),
       weakAreas: checkpoint.result.feedback
@@ -58,8 +62,8 @@ function recentResult(checkpoint: StoredCheckpoint) {
           question: brief(checkpoint.questions.find(({ id }) => id === questionId)?.prompt ?? ""),
           feedback: brief(feedback),
         })),
-    },
-  ];
+    }
+  );
 }
 
 interface CheckpointCredit {
@@ -239,7 +243,8 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
     readRecentResults: ({ itemId, chapterId }: TutorCheckpointTarget) =>
       recentCompleted
         .all(itemId, chapterId ?? "", MAX_RECENT_RESULTS)
-        .flatMap((row) => recentResult(decode(row.data))),
+        .map((row) => recentResult(decode(row.data)))
+        .filter((result) => result != null),
     resolveSource: options.resolveSource,
     startQuiz(input: StartInput & { questions: readonly QuizQuestionKey[] }, entryId: string) {
       return start(input, "quiz", entryId, (source, base) => {
