@@ -33,6 +33,7 @@ export class TutorStore extends Store<{
   citation: TutorCitation | undefined;
   pdfPosition: { bookId: string; sectionId: string | undefined; page: number } | undefined;
   pdfZoom: number | undefined;
+  private cachedPdf: { bookId: string; source: Blob } | undefined;
   importing = false;
   creating = false;
   title = "";
@@ -332,6 +333,10 @@ export class TutorStore extends Store<{
   }
 
   async pdfBlob(bookId: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (this.cachedPdf?.bookId === bookId) return this.cachedPdf.source;
+    // One immutable source per TutorStore. Reopening the PDF tab does not repeat its chunk RPCs.
+    this.cachedPdf = undefined;
     const client = ClientContext.consume(this)!;
     const load = (offset: number) => client.cakeChats.tutorPdfChunk({ bookId, offset }, { signal });
     let { data, size } = await load(0);
@@ -348,7 +353,10 @@ export class TutorStore extends Store<{
         data = next.data;
       }
     }
-    return new Blob([bytes], { type: "application/pdf" });
+    signal.throwIfAborted();
+    const source = new Blob([bytes], { type: "application/pdf" });
+    if (this.pdfBook?.id === bookId) this.cachedPdf = { bookId, source };
+    return source;
   }
 
   async select(input: TutorSelection) {

@@ -8,6 +8,7 @@ import type {
   QuizQuestionKey,
   TutorCheckpointTarget,
 } from "../../../src/contracts/tutor/tutor-checkpoint";
+import { planTutorSections } from "../../../src/services/tutor/book-sections";
 import { bookStorage } from "../../../src/services/tutor/book-storage";
 import { openCheckpointStorage } from "../../../src/services/tutor/checkpoint-storage";
 import { openTutorMasteryStorage } from "../../../src/services/tutor/mastery-storage";
@@ -61,19 +62,26 @@ function fixture() {
     }
   };
   const bookId = randomUUID();
+  const pages = ["Invariants are preserved.", "Edge cases at the boundary."];
+  const chapters = [
+    { title: "First", startPage: 1, endPage: 1 },
+    { title: "Second", startPage: 2, endPage: 2 },
+  ];
   books.insert(
     bookId,
     "hash",
-    ["Invariants are preserved.", "Edge cases at the boundary."],
+    pages,
     null,
     {
       title: "Book",
       pageOneOffset: 1,
+      pageOneSource: "unconfirmed",
+      pageQualities: ["readable", "readable"],
       outlineSource: "bookmarks",
-      chapters: [
-        { title: "First", startPage: 1, endPage: 1 },
-        { title: "Second", startPage: 2, endPage: 2 },
-      ],
+      chapters: chapters.map((chapter) => ({
+        ...chapter,
+        sections: planTutorSections(pages, chapter),
+      })),
     },
     timestamp,
   );

@@ -1,9 +1,11 @@
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { dirname, join, sep } from "node:path";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import { Option, Schema } from "effect";
-import { getDocument, type PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { planTutorSections } from "./book-sections.ts";
+import { tutorPdfPageQuality, TUTOR_PDF_SCAN_WARNING } from "./pdf-source-quality.ts";
+import { pdfDocumentOptions } from "./pdf-worker-assets.ts";
+import { TutorPdfWorkerRequest } from "./pdf-worker-contract.ts";
 
 export type PdfChapterStart = { title: string; startPage: number };
 export interface ExtractedTutorPdf {
@@ -14,7 +16,6 @@ export interface ExtractedTutorPdf {
   warning: string | null;
 }
 
-const pdfAssets = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
 const MAX_PAGES = 5000;
 const MAX_EXTRACTED_CHARACTERS = 12_000_000;
 
@@ -75,23 +76,19 @@ async function readBookmarks(doc: PDFDocumentProxy): Promise<PdfChapterStart[]> 
 }
 
 function pageOneFromLabels(labels: string[] | null) {
-  const index =
-    labels?.findIndex(
-      (label, position) =>
-        label === "1" && (labels[position + 1] === "2" || position === labels.length - 1),
-    ) ?? -1;
-  return index < 0 ? null : index + 1;
+  const candidates = labels?.flatMap((label, index) =>
+    label === "1" && labels[index + 1] === "2" ? [index + 1] : [],
+  );
+  return candidates?.length === 1 ? (candidates[0] ?? null) : null;
 }
 
 async function extract(path: string): Promise<ExtractedTutorPdf> {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const task = getDocument({
+    ...pdfDocumentOptions,
     data: new Uint8Array(await readFile(path)),
     useSystemFonts: true,
-    isEvalSupported: false,
     disableFontFace: true,
-    cMapUrl: join(pdfAssets, "cmaps") + sep,
-    cMapPacked: true,
-    standardFontDataUrl: join(pdfAssets, "standard_fonts") + sep,
   });
   try {
     const doc = await task.promise;
@@ -99,7 +96,8 @@ async function extract(path: string): Promise<ExtractedTutorPdf> {
       throw new Error(`A Tutor PDF must contain 1–${MAX_PAGES} pages`);
     const pages: string[] = [];
     let characters = 0;
-    let broken = 0;
+    let readable = 0;
+    let garbled = 0;
     for (let number = 1; number <= doc.numPages; number++) {
       const page = await doc.getPage(number);
       try {
@@ -120,7 +118,9 @@ async function extract(path: string): Promise<ExtractedTutorPdf> {
         );
         pages.push(text);
         characters += text.length;
-        broken += (text.match(/\uFFFD|\p{Co}|(?:Ã.|Â.|â€)/gu) ?? []).length;
+        const quality = tutorPdfPageQuality(text);
+        if (quality === "readable") readable++;
+        if (quality === "garbled") garbled++;
         if (characters > MAX_EXTRACTED_CHARACTERS)
           throw new Error("This PDF has more extracted text than Tutor can index");
       } finally {
@@ -141,26 +141,42 @@ async function extract(path: string): Promise<ExtractedTutorPdf> {
       pages,
       bookmarks,
       pageOneOffset: pageOneFromLabels(labels),
-      warning:
-        characters / pages.length < 50
-          ? "Little or no readable text was found. This PDF may be scanned. You can view it, but Tutor cannot read page images."
-          : broken / characters > 0.015
-            ? "Some extracted text appears garbled. Verify Tutor’s quotes against the PDF."
-            : null,
+      warning: !readable
+        ? TUTOR_PDF_SCAN_WARNING
+        : garbled
+          ? "Some pages have garbled text and are excluded from Tutor’s text search. Check the PDF directly."
+          : null,
     };
   } finally {
     await task.destroy();
   }
 }
 
+async function processRequest() {
+  const request = Schema.decodeUnknownSync(TutorPdfWorkerRequest)(workerData);
+  switch (request._tag) {
+    case "Extract":
+      return extract(request.path);
+    case "Render": {
+      const { renderPdfPageImage } = await import("./pdf-page-image.ts");
+      return renderPdfPageImage(request.path, request.physicalPage);
+    }
+    case "Plan": {
+      const pageQualities = request.pages.map(tutorPdfPageQuality);
+      const source = request.pages.map((page, i) => (pageQualities[i] === "garbled" ? "" : page));
+      return {
+        pageQualities,
+        plans: request.chapters.map((chapter) => planTutorSections(source, chapter)),
+      };
+    }
+  }
+}
+
 if (!isMainThread && parentPort) {
   const reply = parentPort;
-  const path = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.String)(workerData));
-  if (!path) reply.postMessage({ error: "Missing staged PDF path" });
-  else
-    void extract(path).then(
-      (pdf) => reply.postMessage({ pdf }),
-      (error: unknown) =>
-        reply.postMessage({ error: error instanceof Error ? error.message : String(error) }),
-    );
+  void processRequest().then(
+    (value) => reply.postMessage({ value }),
+    (error: unknown) =>
+      reply.postMessage({ error: error instanceof Error ? error.message : String(error) }),
+  );
 }

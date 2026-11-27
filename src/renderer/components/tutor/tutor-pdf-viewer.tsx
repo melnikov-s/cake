@@ -43,6 +43,10 @@ const TutorPdfViewer = observer(function TutorPdfViewer({
   const page = tutor.pdfPage;
   const cite = tutor.citation;
   const label = tutorPageLabel(page, book.pageOneOffset);
+  const pageQuality =
+    tutor.book?.id === book.id
+      ? tutor.book.limitedPages?.find(({ physicalPage }) => physicalPage === page)?.quality
+      : undefined;
   const fit = fitWidth > 0 && intrinsicWidth > 0 ? tutorPdfFitScale(fitWidth, intrinsicWidth) : 0.5;
   const zoom = tutor.pdfZoom ?? fit;
 
@@ -126,7 +130,7 @@ const TutorPdfViewer = observer(function TutorPdfViewer({
           <span
             className="text-xs tabular-nums"
             aria-label={`Displayed page ${label}, PDF page ${page} of ${book.pageCount}`}
-            title={`PDF page ${page} of ${book.pageCount}`}
+            title={`PDF page ${page} of ${book.pageCount}${book.pageOneSource === "manual" ? " · Printed numbering set manually" : ""}`}
             data-pdf-location={page}
           >
             p. {label} / {book.pageCount}
@@ -201,6 +205,22 @@ const TutorPdfViewer = observer(function TutorPdfViewer({
           </Button>
         </div>
       </div>
+      {book.pageOneSource === "unconfirmed" && (
+        <p className="px-2 py-1 text-xs text-muted-foreground">
+          Printed numbering is unverified. Use “Set page as 1” to correct it.
+        </p>
+      )}
+      {pageQuality && (
+        <p className="px-2 py-1 text-xs text-muted-foreground">
+          {pageQuality === "empty"
+            ? "No selectable text on this page."
+            : pageQuality === "garbled"
+              ? "Extracted text is garbled."
+              : "This page has little selectable text."}{" "}
+          Text search does not use OCR. With a vision-capable model, ask Tutor to inspect PDF page{" "}
+          {page}.
+        </p>
+      )}
       {cite?.quote && matched === false && (
         <p className="px-2 py-1 text-xs text-muted-foreground">
           Quote not found in this page’s selectable text.

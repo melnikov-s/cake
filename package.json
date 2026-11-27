@@ -65,6 +65,7 @@
     "@effect/platform-node": "4.1.2",
     "@effect/platform-node-shared": "4.1.2",
     "@legendapp/list": "3.7.1",
+    "@napi-rs/canvas": "0.1.100",
     "@preact/signals-react": "3.10.3",
     "@shikijs/langs": "3.23.0",
     "@shikijs/themes": "3.23.0",

@@ -37,6 +37,7 @@ import {
 } from "../../contracts/tutor/tutor-state";
 import { openTopicStorage } from "../tutor/topic-storage";
 import { importTutorBook, readTutorPdfChunk } from "../tutor/book-files";
+import { isTutorPdfTool, tutorPdfRetrieval } from "./durable-tutor-pdf";
 import {
   markTutorContext,
   tutorRequestMessages,
@@ -498,9 +499,17 @@ export async function createDurableCakeChatRuntime(
   const storage = await openNodeSqliteStorage(sessionFile);
   // Only Global Chat offers direct non-project edits. Project Chat stays read-only.
   const topics = tutor ? openTopicStorage(join(options.sessionDir, "learning.sqlite")) : undefined;
+  const pdfRetrieval =
+    topics &&
+    tutorPdfRetrieval({
+      topics,
+      root: () => engine.root,
+      directory: options.tutorBooksDirectory,
+      supportsImages: () => selectedModel(selection)?.input.includes("image") === true,
+    });
   const localTools = tutor ? undefined : createCakeChatLocalTools(sessionId);
   const tools: ToolRegistration[] = topics
-    ? tutorTools(topics, () => engine.root)
+    ? [...tutorTools(topics, () => engine.root), ...(pdfRetrieval?.tools ?? [])]
     : [
         cake,
         zoom,
@@ -525,7 +534,10 @@ export async function createDurableCakeChatRuntime(
     if (!topics) return tools;
     return topics.getContext()?.kind === "book"
       ? tools
-      : tools.filter(({ name }) => name !== TUTOR_CITE_PAGE && name !== TUTOR_LOAD_SECTION);
+      : tools.filter(
+          ({ name }) =>
+            name !== TUTOR_CITE_PAGE && name !== TUTOR_LOAD_SECTION && !isTutorPdfTool(name),
+        );
   };
   const registeredTools: ToolRegistration[] = [...tools, ...(localTools?.inactive ?? [])];
   registry.install(
@@ -588,8 +600,13 @@ export async function createDurableCakeChatRuntime(
     },
   };
   const newCoordinator = !(await storage.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT));
+  const projectTutorRequest = topics && tutorRequestMessages(topics);
   const engine = await openDurableChatEngine({
-    ...(topics && { projectRequestMessages: tutorRequestMessages(topics) }),
+    ...(projectTutorRequest &&
+      pdfRetrieval && {
+        projectRequestMessages: (messages) =>
+          pdfRetrieval.projectMessages(projectTutorRequest(messages)),
+      }),
     storage,
     shutdownResource: shutdownResource(sessionId),
     models,

@@ -21,6 +21,7 @@ import {
   tutorRequestMessages,
   tutorTools,
 } from "../../../../src/services/pi-durable/durable-tutor";
+import { planTutorSections } from "../../../../src/services/tutor/book-sections";
 import { openTopicStorage, type TopicStorage } from "../../../../src/services/tutor/topic-storage";
 import { durableAnswer, durableModel, durableModels } from "../../../fixtures/durable-chat";
 
@@ -33,15 +34,22 @@ const activeText = "Learner section: addition is closed over integers.";
 const targetText = "Assessment section: a prime has exactly two positive divisors.";
 function seedBook(learning: TopicStorage, targetPages = [targetText]) {
   const bookId = randomUUID();
-  learning.insertBook(bookId, "fixture", ["", activeText, ...targetPages], null, {
+  const pages = ["", activeText, ...targetPages];
+  const chapters = [
+    { title: "Cover", startPage: 1, endPage: 1 },
+    { title: "Integer addition", startPage: 2, endPage: 2 },
+    { title: "Divisibility", startPage: 3, endPage: pages.length },
+  ];
+  learning.insertBook(bookId, "fixture", pages, null, {
     title: "Arithmetic",
     outlineSource: "bookmarks",
     pageOneOffset: 2,
-    chapters: [
-      { title: "Cover", startPage: 1, endPage: 1 },
-      { title: "Integer addition", startPage: 2, endPage: 2 },
-      { title: "Divisibility", startPage: 3, endPage: targetPages.length + 2 },
-    ],
+    pageOneSource: "unconfirmed",
+    pageQualities: pages.map((text) => (text ? "readable" : "empty")),
+    chapters: chapters.map((chapter) => ({
+      ...chapter,
+      sections: planTutorSections(pages, chapter),
+    })),
   });
   const book = learning.getContext();
   if (book?.kind !== "book") throw new Error("Expected active book");

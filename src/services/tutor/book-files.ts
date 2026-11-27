@@ -8,6 +8,8 @@ import {
   extractTutorPdf,
   MAX_TUTOR_PDF_BYTES,
   planTutorOutline,
+  prepareTutorSections,
+  renderTutorPdfPhysicalPage,
   type TutorOutlineModel,
 } from "./book-pipeline";
 import type { TopicStorage } from "./topic-storage";
@@ -73,11 +75,12 @@ export async function importTutorBook(
       signal,
       infer,
     );
+    const prepared = await prepareTutorSections(pdf.pages, outline, signal);
     signal.throwIfAborted();
     await rename(staging, final);
     publishedFile = true;
     signal.throwIfAborted();
-    storage.insertBook(id, sha256, pdf.pages, pdf.warning, outline);
+    storage.insertBook(id, sha256, pdf.pages, pdf.warning, prepared);
   } catch (error) {
     if (publishedFile && !storage.hasBook(id)) await rm(final, { recursive: true, force: true });
     throw error;
@@ -85,6 +88,35 @@ export async function importTutorBook(
     await rm(staging, { recursive: true, force: true });
   }
   return storage.read();
+}
+
+/** Authorize one physical page of the active, locally managed book before and after rendering. */
+export async function renderTutorBookPage(
+  storage: TopicStorage,
+  directory: string,
+  bookId: string,
+  physicalPage: number,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  storage.resolveBookPdfPage(bookId, physicalPage);
+  const path = sourcePath(directory, bookId);
+  try {
+    const file = await stat(path);
+    if (!file.isFile() || file.size < 1 || file.size > MAX_TUTOR_PDF_BYTES)
+      throw new Error("Managed Tutor PDF is unavailable");
+    const timeout = AbortSignal.timeout(20_000);
+    const image = await renderTutorPdfPhysicalPage(
+      path,
+      physicalPage,
+      signal ? AbortSignal.any([signal, timeout]) : timeout,
+    );
+    return { ...storage.resolveBookPdfPage(bookId, physicalPage), image };
+  } catch {
+    signal?.throwIfAborted();
+    // Do not put a local filename from a PDF.js/Node error in model tool history.
+    throw new Error("Tutor could not render this PDF page image. Open it in the PDF tab.");
+  }
 }
 
 /** A book-ID-scoped renderer transport only. No paths or bytes enter the model adapter. */

@@ -1,13 +1,21 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { Option, Schema } from "effect";
-import { TutorBookOutline, TutorItemId, TutorSection } from "../../contracts/tutor/tutor-state";
+import {
+  TutorBookOutline,
+  TutorItemId,
+  TutorPageOneSource,
+  TutorPdfPageLimit,
+  TutorSection,
+} from "../../contracts/tutor/tutor-state";
 import {
   normalizeTutorQuote,
   tutorPageLabel,
   tutorPhysicalPage,
 } from "../../contracts/tutor/tutor-page-display";
-import { planTutorSections, type planTutorOutline } from "./book-pipeline";
+import { PdfSourceQuality, type PlannedTutorOutline } from "./book-pipeline";
+import { tutorPdfSearch, TUTOR_PDF_SEARCH_HITS } from "./pdf-document-search";
+import { tutorPdfPageQuality, TUTOR_PDF_SCAN_WARNING } from "./pdf-source-quality";
 import { checkpointChapterSource } from "./checkpoint-source";
 
 const BookRow = Schema.Struct({
@@ -15,23 +23,80 @@ const BookRow = Schema.Struct({
   title: TutorBookOutline.fields.title,
   pageCount: TutorBookOutline.fields.pageCount,
   pageOneOffset: TutorBookOutline.fields.pageOneOffset,
+  pageOneSource: TutorPageOneSource,
   warning: TutorBookOutline.fields.warning,
   outlineSource: TutorBookOutline.fields.outlineSource,
   inverted: Schema.Int,
   activeSectionId: TutorItemId,
 });
 const SectionText = Schema.Struct({ ...TutorSection.fields, text: Schema.String });
+const PageRow = Schema.Struct({
+  physicalPage: TutorPdfPageLimit.fields.physicalPage,
+  quality: PdfSourceQuality,
+  text: Schema.String,
+});
+const optionalPageQuality = Schema.decodeUnknownOption(PdfSourceQuality);
+
+function upgradePdfSourceMetadata(db: DatabaseSync) {
+  if (
+    !db
+      .prepare("PRAGMA table_info(tutor_books)")
+      .all()
+      .some(({ name }) => name === "page_one_source")
+  )
+    db.exec(
+      "ALTER TABLE tutor_books ADD COLUMN page_one_source TEXT NOT NULL DEFAULT 'unconfirmed'",
+    );
+  if (
+    db
+      .prepare("PRAGMA table_info(tutor_pdf_pages)")
+      .all()
+      .some(({ name }) => name === "source_quality")
+  )
+    return;
+  db.function("tutor_pdf_page_quality", { deterministic: true }, (text) =>
+    typeof text === "string" ? tutorPdfPageQuality(text) : "empty",
+  );
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.exec(`ALTER TABLE tutor_pdf_pages ADD COLUMN source_quality TEXT NOT NULL DEFAULT 'readable';
+      UPDATE tutor_pdf_pages SET source_quality = tutor_pdf_page_quality(plain_text);`);
+    db.prepare(
+      "UPDATE tutor_books SET warning = ? WHERE warning LIKE '%Tutor cannot read page images.'",
+    ).run(TUTOR_PDF_SCAN_WARNING);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function sectionQuality(
+  section: { startPage: number; endPage: number },
+  limits: ReadonlyMap<number, string>,
+) {
+  let constrained = false;
+  let anyText = false;
+  for (let page = section.startPage; page <= section.endPage; page++) {
+    const quality = limits.get(page);
+    if (quality) constrained = true;
+    if (quality !== "empty" && quality !== "garbled") anyText = true;
+  }
+  return !anyText ? "unreadable" : constrained ? "partial" : "readable";
+}
 
 export function bookStorage(db: DatabaseSync) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS tutor_books (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, sha256 TEXT NOT NULL UNIQUE,
       page_count INTEGER NOT NULL, page_one INTEGER NOT NULL, warning TEXT,
-      outline_source TEXT NOT NULL, inverted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+      outline_source TEXT NOT NULL, inverted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+      page_one_source TEXT NOT NULL DEFAULT 'unconfirmed'
     );
     CREATE TABLE IF NOT EXISTS tutor_pdf_pages (
       book_id TEXT NOT NULL REFERENCES tutor_books(id), page_number INTEGER NOT NULL,
-      plain_text TEXT NOT NULL, char_count INTEGER NOT NULL, PRIMARY KEY(book_id, page_number)
+      plain_text TEXT NOT NULL, char_count INTEGER NOT NULL, source_quality TEXT NOT NULL,
+      PRIMARY KEY(book_id, page_number)
     );
     CREATE TABLE IF NOT EXISTS tutor_chapters (
       id TEXT PRIMARY KEY, book_id TEXT NOT NULL REFERENCES tutor_books(id),
@@ -50,8 +115,9 @@ export function bookStorage(db: DatabaseSync) {
       singleton INTEGER PRIMARY KEY CHECK(singleton = 1), book_id TEXT NOT NULL REFERENCES tutor_books(id)
     );
   `);
+  upgradePdfSourceMetadata(db);
   const fields =
-    "b.id, b.title, b.page_count AS pageCount, b.page_one AS pageOneOffset, b.warning, b.outline_source AS outlineSource, b.inverted";
+    "b.id, b.title, b.page_count AS pageCount, b.page_one AS pageOneOffset, b.page_one_source AS pageOneSource, b.warning, b.outline_source AS outlineSource, b.inverted";
   const activeId = () =>
     db.prepare("SELECT book_id FROM tutor_active_book WHERE singleton = 1").get()?.book_id;
   const rowFor = (id: string) => {
@@ -62,9 +128,17 @@ export function bookStorage(db: DatabaseSync) {
       .get(id);
     return row && Schema.decodeUnknownSync(BookRow)(row);
   };
+  const pagesWithLimits = db.prepare(`SELECT page_number AS physicalPage, source_quality AS quality
+    FROM tutor_pdf_pages WHERE book_id = ? AND source_quality <> 'readable' ORDER BY page_number`);
   const get = (id: string) => {
     const book = rowFor(id);
     if (!book) return null;
+    const limitedPages = Schema.decodeUnknownSync(Schema.Array(TutorPdfPageLimit))(
+      pagesWithLimits.all(id),
+    );
+    const limits = new Map(
+      limitedPages.map(({ physicalPage, quality }) => [physicalPage, quality]),
+    );
     const sections = db.prepare(
       `SELECT id, title, start_page AS startPage, end_page AS endPage, token_estimate AS tokenEstimate FROM tutor_sections WHERE chapter_id = ? ORDER BY position`,
     );
@@ -75,12 +149,22 @@ export function bookStorage(db: DatabaseSync) {
       .all(id)
       .map((chapter) => {
         const id = Schema.decodeUnknownSync(TutorItemId)(chapter.id);
-        return { ...chapter, id, sections: sections.all(id) };
+        return {
+          ...chapter,
+          id,
+          sections: Schema.decodeUnknownSync(Schema.Array(TutorSection))(sections.all(id)).map(
+            (section) => ({
+              ...section,
+              sourceQuality: sectionQuality(section, limits),
+            }),
+          ),
+        };
       });
     return Schema.decodeUnknownSync(TutorBookOutline)({
       ...book,
       kind: "book",
       inverted: Boolean(book.inverted),
+      limitedPages,
       chapters,
       activeChapterId: chapters.find((chapter) =>
         chapter.sections.some((section) => section.id === book.activeSectionId),
@@ -108,6 +192,20 @@ export function bookStorage(db: DatabaseSync) {
       bookId,
     );
   };
+  const pageQuality = db.prepare(
+    "SELECT source_quality FROM tutor_pdf_pages WHERE book_id = ? AND page_number = ?",
+  );
+  const searchPages =
+    db.prepare(`SELECT page_number AS physicalPage, plain_text AS text, source_quality AS quality
+    FROM tutor_pdf_pages WHERE book_id = ? AND page_number BETWEEN ? AND ? ORDER BY page_number`);
+  const requireActiveBook = (bookId: string) => {
+    if (activeId() !== bookId) throw new Error("Use the active Tutor book only");
+    const book = rowFor(bookId);
+    if (!book) throw new Error("Tutor book not found");
+    return book;
+  };
+  const pageIn = (page: number, count: number) =>
+    Number.isInteger(page) && page >= 1 && page <= count;
   const sectionFields = `s.id, s.title, s.start_page AS startPage, s.end_page AS endPage,
     s.token_estimate AS tokenEstimate, s.plain_text AS text`;
   const checkpointChapter = db.prepare(`SELECT c.title, b.page_one AS pageOneOffset
@@ -165,7 +263,9 @@ export function bookStorage(db: DatabaseSync) {
         !Number.isInteger(physicalPage)
       )
         throw new Error("Page one must be a physical page in this PDF");
-      db.prepare("UPDATE tutor_books SET page_one = ? WHERE id = ?").run(physicalPage, id);
+      db.prepare(
+        "UPDATE tutor_books SET page_one = ?, page_one_source = 'manual' WHERE id = ?",
+      ).run(physicalPage, id);
     },
     setInverted(id: string, inverted: boolean) {
       if (!rowFor(id)) throw new Error("Tutor book not found");
@@ -176,11 +276,11 @@ export function bookStorage(db: DatabaseSync) {
       hash: string,
       pages: readonly string[],
       warning: string | null,
-      outline: Awaited<ReturnType<typeof planTutorOutline>>,
+      outline: PlannedTutorOutline,
       now: number,
     ) {
       db.prepare(
-        "INSERT INTO tutor_books (id, title, sha256, page_count, page_one, warning, outline_source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO tutor_books (id, title, sha256, page_count, page_one, warning, outline_source, created_at, page_one_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ).run(
         id,
         outline.title,
@@ -190,9 +290,16 @@ export function bookStorage(db: DatabaseSync) {
         warning,
         outline.outlineSource,
         now,
+        outline.pageOneSource,
       );
-      const insertPage = db.prepare("INSERT INTO tutor_pdf_pages VALUES (?, ?, ?, ?)");
-      pages.forEach((text, i) => insertPage.run(id, i + 1, text, text.length));
+      const insertPage = db.prepare(
+        "INSERT INTO tutor_pdf_pages (book_id, page_number, plain_text, char_count, source_quality) VALUES (?, ?, ?, ?, ?)",
+      );
+      pages.forEach((text, i) => {
+        const quality = outline.pageQualities[i];
+        if (!quality) throw new Error("Missing PDF page quality");
+        insertPage.run(id, i + 1, text, text.length, quality);
+      });
       const insertChapter = db.prepare("INSERT INTO tutor_chapters VALUES (?, ?, ?, ?, ?)");
       const insertSection = db.prepare(
         "INSERT INTO tutor_sections VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -202,7 +309,7 @@ export function bookStorage(db: DatabaseSync) {
       for (const chapter of outline.chapters) {
         const chapterId = randomUUID();
         insertChapter.run(chapterId, id, chapter.title, chapter.startPage, chapter.endPage);
-        planTutorSections(pages, chapter).forEach((section, position) => {
+        chapter.sections.forEach((section, position) => {
           const sectionId = randomUUID();
           firstSection ??= sectionId;
           const readable = Boolean(section.text.replace(/^\[PDF page \d+\]/gm, "").trim());
@@ -236,6 +343,57 @@ export function bookStorage(db: DatabaseSync) {
         .get();
       return row ? Schema.decodeUnknownSync(SectionText)(row) : null;
     },
+    resolvePdfPage(bookId: string, physicalPage: number) {
+      const book = requireActiveBook(bookId);
+      if (!pageIn(physicalPage, book.pageCount)) throw new Error("That page is not in this PDF");
+      const quality = Option.getOrUndefined(
+        optionalPageQuality(pageQuality.get(bookId, physicalPage)?.source_quality),
+      );
+      if (!quality) throw new Error("That page is not indexed");
+      return {
+        bookId,
+        physicalPage,
+        printedPage: tutorPageLabel(physicalPage, book.pageOneOffset),
+        quality,
+      };
+    },
+    searchPdf(bookId: string, query: string, range?: { startPage: number; endPage: number }) {
+      const book = requireActiveBook(bookId);
+      if (!query.trim() || query.length > 120)
+        throw new Error("Use a PDF search query of 1–120 characters");
+      const { startPage, endPage } = range ?? { startPage: 1, endPage: book.pageCount };
+      if (
+        !pageIn(startPage, book.pageCount) ||
+        !pageIn(endPage, book.pageCount) ||
+        startPage > endPage
+      )
+        throw new Error("Search must use an ordered physical range in the active PDF");
+      const match = tutorPdfSearch(query);
+      const decode = Schema.decodeUnknownSync(PageRow);
+      const hits: { physicalPage: number; printedPage: string; score: number; excerpt: string }[] =
+        [];
+      let skippedPages = 0;
+      let sparsePages = 0;
+      for (const value of searchPages.iterate(bookId, startPage, endPage)) {
+        const { physicalPage, text, quality } = decode(value);
+        if (quality === "empty" || quality === "garbled") {
+          skippedPages++;
+          continue;
+        }
+        if (quality === "sparse") sparsePages++;
+        const hit = match(text);
+        if (!hit) continue;
+        const position = hits.findIndex(({ score }) => score < hit.score);
+        if (position < 0 && hits.length >= TUTOR_PDF_SEARCH_HITS) continue;
+        hits.splice(position < 0 ? hits.length : position, 0, {
+          physicalPage,
+          printedPage: tutorPageLabel(physicalPage, book.pageOneOffset),
+          ...hit,
+        });
+        if (hits.length > TUTOR_PDF_SEARCH_HITS) hits.pop();
+      }
+      return { bookId, startPage, endPage, skippedPages, sparsePages, hits };
+    },
     cite(bookId: string, page: { printedPage: number } | { physicalPage: number }, quote?: string) {
       if (activeId() !== bookId) throw new Error("Cite the active Tutor book only");
       const book = rowFor(bookId);
@@ -249,7 +407,9 @@ export function bookStorage(db: DatabaseSync) {
       const snippet = quote?.trim();
       if (snippet) {
         const extracted = db
-          .prepare("SELECT plain_text FROM tutor_pdf_pages WHERE book_id = ? AND page_number = ?")
+          .prepare(
+            "SELECT plain_text FROM tutor_pdf_pages WHERE book_id = ? AND page_number = ? AND source_quality <> 'garbled'",
+          )
           .get(bookId, physicalPage)?.plain_text;
         if (
           !Schema.is(Schema.String)(extracted) ||

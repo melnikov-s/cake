@@ -213,6 +213,8 @@ export function openTopicStorage(path: string, now = Date.now) {
     hasBook: books.known,
     findBookHash: books.findHash,
     insertBook: (
+    searchBookPdf: books.searchPdf,
+    resolveBookPdfPage: books.resolvePdfPage,
       ...args: Parameters<typeof books.insert> extends [...infer Input, number] ? Input : never
     ) => mutate(() => books.insert(...args, now())),
     subscribe(notify: (value: TutorState) => void) {

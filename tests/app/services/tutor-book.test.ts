@@ -1,16 +1,16 @@
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
 import { tutorRequestMessages } from "../../../src/services/pi-durable/durable-tutor";
 import { importTutorBook, readTutorPdfChunk } from "../../../src/services/tutor/book-files";
+import { extractTutorPdf, planTutorOutline } from "../../../src/services/tutor/book-pipeline";
 import {
-  extractTutorPdf,
-  planTutorOutline,
   planTutorSections,
   SECTION_BUDGET,
   tutorTokenEstimate,
-} from "../../../src/services/tutor/book-pipeline";
+} from "../../../src/services/tutor/book-sections";
 import { openTopicStorage } from "../../../src/services/tutor/topic-storage";
 import { tutorPdfFixture } from "../../fixtures/tutor-pdf";
 
@@ -53,6 +53,7 @@ it("extracts a real PDF in a worker, deduplicates its hash, validates citations 
       title: "Bounded Tutor",
       pageCount: 5,
       pageOneOffset: 2,
+      pageOneSource: "labels",
       outlineSource: "bookmarks",
       warning: null,
     });
@@ -73,6 +74,13 @@ it("extracts a real PDF in a worker, deduplicates its hash, validates citations 
     expect(() =>
       storage.checkpoints.resolveSource({ itemId: second.id, chapterId: second.id }),
     ).toThrow("does not belong");
+    expect(storage.resolveBookPdfPage(book.id, 1)).toMatchObject({
+      physicalPage: 1,
+      quality: "empty",
+    });
+    expect(storage.searchBookPdf(book.id, "PRIVATE_OTHER_SECTION").hits).toMatchObject([
+      { physicalPage: 4, printedPage: "3" },
+    ]);
     expect(storage.getContext()).toMatchObject({ activeChapterId: first.id });
     expect(storage.citePage(book.id, { printedPage: 2 }, "Exact citation phrase")).toEqual({
       bookId: book.id,
@@ -107,6 +115,7 @@ it("extracts a real PDF in a worker, deduplicates its hash, validates citations 
       id: book.id,
       activeChapterId: second.id,
       pageOneOffset: 3,
+      pageOneSource: "manual",
     });
     expect(await readdir(dir)).toEqual([book.id]);
     expect(await readFile(join(dir, book.id, "source.pdf"))).toEqual(bytes);
@@ -147,9 +156,10 @@ it("locally warns on scans, cleans failed imports, and sends at most sampled exc
       expect(input).toContain("Heading 0");
       expect(input.length).toBeLessThan(3400);
       expect(input).not.toContain(body);
+      expect(_instructions).not.toContain("pageOneOffset");
       return JSON.stringify({
         title: "Estimated",
-        pageOneOffset: null,
+        pageOneOffset: 4, // Uncorroborated model values cannot set printed page numbers.
         chapters: [
           { title: "A", startPage: 2 },
           { title: "B", startPage: 13 },
@@ -161,6 +171,8 @@ it("locally warns on scans, cleans failed imports, and sends at most sampled exc
     expect(infer).toHaveBeenCalledTimes(1);
     expect(plan).toMatchObject({
       outlineSource: "estimated",
+      pageOneOffset: 1,
+      pageOneSource: "unconfirmed",
       chapters: [
         { startPage: 1, endPage: 1 },
         { startPage: 2, endPage: 12 },
@@ -171,6 +183,77 @@ it("locally warns on scans, cleans failed imports, and sends at most sampled exc
     storage.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it("backfills quality for an existing book without resetting its page preference", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cake-tutor-legacy-pdf-"));
+  const path = join(root, "old.pdf");
+  const dir = join(root, "books");
+  const database = join(root, "tutor.sqlite");
+  try {
+    await writeFile(path, makeBook());
+    const storage = openTopicStorage(database);
+    let bookId: string;
+    try {
+      const book = (await importTutorBook(storage, dir, path, readSignal())).active;
+      if (book?.kind !== "book") throw new Error("Expected a book");
+      bookId = book.id;
+      storage.select({ _tag: "SetBookPageOne", bookId, physicalPage: 3 });
+    } finally {
+      storage.close();
+    }
+    const prior = new DatabaseSync(database);
+    try {
+      prior.exec(`ALTER TABLE tutor_books DROP COLUMN page_one_source;
+        ALTER TABLE tutor_pdf_pages DROP COLUMN source_quality;`);
+    } finally {
+      prior.close();
+    }
+    const upgraded = openTopicStorage(database);
+    try {
+      expect(upgraded.getContext()).toMatchObject({
+        id: bookId,
+        pageOneOffset: 3,
+        pageOneSource: "unconfirmed",
+        limitedPages: [{ physicalPage: 1, quality: "empty" }],
+        chapters: [
+          { sections: [{ sourceQuality: "unreadable" }] },
+          expect.anything(),
+          expect.anything(),
+        ],
+      });
+      expect(upgraded.resolveBookPdfPage(bookId, 1).quality).toBe("empty");
+    } finally {
+      upgraded.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("corroborates a page-one reset with consecutive edge labels and rejects a lone numeral", async () => {
+  const plan = async (pages: string[]) =>
+    planTutorOutline(
+      {
+        title: null,
+        pages,
+        bookmarks: [],
+        pageOneOffset: null,
+        warning: null,
+      },
+      "Unlabelled PDF",
+      readSignal(),
+    );
+  await expect(
+    plan(["Cover\n1", "Front matter", "Chapter opener\n1", "Body\n2", "Body\n3"]),
+  ).resolves.toMatchObject({
+    pageOneOffset: 3,
+    pageOneSource: "page-text",
+  });
+  await expect(plan(["Cover\n1", "Front matter", "Body\n7"])).resolves.toMatchObject({
+    pageOneOffset: 1,
+    pageOneSource: "unconfirmed",
+  });
 });
 
 it("splits a single dense page under budget without losing text or provenance", () => {

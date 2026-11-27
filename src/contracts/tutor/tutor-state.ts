@@ -31,12 +31,20 @@ export interface TutorTopic extends Schema.Schema.Type<typeof TutorTopic> {}
 
 const TutorPage = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5000 }));
 export const TutorQuote = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1200));
+export const TutorPdfPageQuality = Schema.Literals(["empty", "sparse", "garbled"]);
+export type TutorPdfPageQuality = typeof TutorPdfPageQuality.Type;
+export const TutorPageOneSource = Schema.Literals(["labels", "page-text", "manual", "unconfirmed"]);
+export const TutorPdfPageLimit = Schema.Struct({
+  physicalPage: TutorPage,
+  quality: TutorPdfPageQuality,
+});
 const TutorBookItem = Schema.Struct({
   id: TutorItemId,
   kind: Schema.Literal("book"),
   title: TutorTitle,
   pageCount: TutorPage,
   pageOneOffset: TutorPage,
+  pageOneSource: Schema.optionalKey(TutorPageOneSource),
   warning: Schema.NullOr(Schema.String),
   outlineSource: Schema.Literals(["bookmarks", "estimated", "local"]),
   inverted: Schema.Boolean,
@@ -48,6 +56,7 @@ export const TutorSection = Schema.Struct({
   startPage: TutorPage,
   endPage: TutorPage,
   tokenEstimate: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3000 })),
+  sourceQuality: Schema.optionalKey(Schema.Literals(["readable", "partial", "unreadable"])),
 });
 export interface TutorSection extends Schema.Schema.Type<typeof TutorSection> {}
 const TutorChapter = Schema.Struct({
@@ -61,6 +70,7 @@ export const TutorBookOutline = Schema.Struct({
   ...TutorBookItem.fields,
   activeChapterId: TutorItemId,
   activeSectionId: TutorItemId,
+  limitedPages: Schema.optionalKey(Schema.Array(TutorPdfPageLimit)),
   chapters: Schema.Array(TutorChapter),
 });
 export const TutorBook = Schema.Struct({
