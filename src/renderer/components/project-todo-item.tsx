@@ -265,7 +265,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
             tooltip={`Attach to-do as context: ${item.title}`}
             onClick={(event) => {
               event.stopPropagation();
-              store.reply(item);
+              void store.attachContext(item);
             }}
           >
             <PaperclipIcon />

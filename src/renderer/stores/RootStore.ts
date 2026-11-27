@@ -1052,13 +1052,8 @@ export class RootStore extends Store<{
         return session && session.presentationMode !== "normal" ? session : undefined;
       },
       cakeChat: () => this.cakeChatCollectionStore,
-      replyContext: (name, text) => {
-        const conversation = this.workspaceSession?.conversationSessionStore;
-        (conversation?.sideChatStore.target?.chatStore ?? conversation?.chatStore)?.addReplyContext(
-          name,
-          text,
-        );
-      },
+      attachTodoContext: (scope, name, text) =>
+        this.navigationStore.attachTodoContext(scope, name, text),
     });
   }
 

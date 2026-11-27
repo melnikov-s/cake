@@ -203,8 +203,8 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
         });
       },
       pane: () => WorkspaceNavigatorContext.consume(this)!.todoPane(this.sessionId),
-      replyContext: (name, text) =>
-        WorkspaceNavigatorContext.consume(this)!.replyContext(name, text),
+      attachTodoContext: (scope, name, text) =>
+        WorkspaceNavigatorContext.consume(this)!.attachTodoContext(scope, name, text),
     });
   }
 

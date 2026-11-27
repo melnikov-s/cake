@@ -780,7 +780,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     this.activeSession?.conversationSessionStore.composerStore.draftStore.requestFocus();
   }
 
-  dismissSecondarySurfaces() {
+  dismissSecondarySurfaces(options?: { preserveEditorContext?: boolean }) {
     if (this.pendingNavigationRevision === this.sessionOpenRevision) {
       this.sessionOpenRevision += 1;
       this.pendingNavigationRevision = undefined;
@@ -788,7 +788,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     }
     this.sessionContinuationStore.cancelPrompt();
     this.commandPaneStore.dismiss();
-    this.presentationStore.suspend();
+    this.presentationStore.suspend(options);
   }
 
   sessionContext() {

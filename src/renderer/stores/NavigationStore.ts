@@ -47,6 +47,7 @@ import type {
   AutomationRun,
 } from "../../contracts/automations/automation-data";
 import type { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
+import { isCakeChatTodoScope } from "../../contracts/projects/project-todos";
 import { workspaceAccessoryOverlays } from "../lib/phone-layout";
 
 /** Window-local navigation policy. Selection, history and layout stay with their existing owners.
@@ -515,6 +516,58 @@ export class NavigationStore extends Store<{
     return this.openCakeChat(CAKE_CHAT_SESSION_ID);
   }
 
+  /** The list paperclip stages context in the owning chat's main draft, never a side composer. */
+  async attachTodoContext(scope: string, name: string, text: string) {
+    try {
+      const collection = this.props.cakeChat();
+      const active = this.props.shell.activeConversation;
+      const global =
+        active?.kind === "cake-chat" && active.sessionId === CAKE_CHAT_SESSION_ID
+          ? collection.registry.load(CAKE_CHAT_SESSION_ID)
+          : undefined;
+      const secondary = global?.conversationSessionStore.sideChatStore.target;
+      let home = secondary?.chatStore || secondary?.navigationTarget ? undefined : global;
+      if (!home) {
+        if (isCakeChatTodoScope(scope))
+          throw new Error("Global to-dos can only be attached from Global Cake Chat.");
+        const chat = collection.projectChat(scope) ?? (await collection.loadedProjectChat(scope));
+        if (this.signal.aborted) return;
+        if (!chat || !isProjectChatSessionId(chat.sessionId))
+          throw new Error("Cake could not find the Project Chat that owns this to-do.");
+        home = collection.registry.load(chat.sessionId);
+      }
+
+      const switching = this.props.shell.activeConversation?.sessionId !== home.sessionId;
+      const sideChat = home.conversationSessionStore.sideChatStore;
+      if (switching || sideChat.target) this.props.discussionNavigation().cancelOpening();
+      if (sideChat.target) sideChat.close();
+      if (!switching && home.presentationMode !== "normal")
+        this.workbench.dismissSecondarySurfaces({ preserveEditorContext: true });
+      home.showPresentation("normal");
+      if (
+        switching &&
+        (await this.openCakeChat(home.sessionId, { preserveEditorContext: true })) === false
+      )
+        return;
+      if (this.signal.aborted) return;
+
+      // Stage in the explicit destination even if selection changed while opening it.
+      home.conversationSessionStore.chatStore.addReplyContext(name, text);
+      if (
+        this.props.shell.activeConversation?.sessionId === home.sessionId &&
+        workspaceAccessoryOverlays()
+      )
+        WorkspaceNavigatorContext.consume(this)?.close();
+    } catch (error) {
+      if (this.signal.aborted) return;
+      ToastContext.consume(this)?.show({
+        tone: "error",
+        title: "Could not attach to-do",
+        message: describeError(error).message,
+      });
+    }
+  }
+
   /** Explicit project home intent; does not reset the conversation or its runtime. */
   async openProjectChat(projectPath: string) {
     try {
@@ -793,10 +846,10 @@ export class NavigationStore extends Store<{
     this.props.shell.recordCurrentConversationVisit();
   }
 
-  async openCakeChat(sessionId?: string) {
+  async openCakeChat(sessionId?: string, { preserveEditorContext = false } = {}) {
     try {
       if (!sessionId) return this.startCakeChat();
-      this.workbench.dismissSecondarySurfaces();
+      this.workbench.dismissSecondarySurfaces({ preserveEditorContext });
       const projectChat = isProjectChatSessionId(sessionId);
       if (!projectChat) this.props.shell.selectWorkspace("cake-chat");
       const collection = this.props.cakeChat();

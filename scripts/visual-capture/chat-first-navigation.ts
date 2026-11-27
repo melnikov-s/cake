@@ -1008,9 +1008,9 @@ export function createChatFirstNavigationScenario(
             .locator(`[data-session-id="${sessions[2][0]}"]`)
             .getByRole("button", { name: /^Focus restoration(?: |$)/ })
             .click();
-          await page.getByRole("button", { name: /^Side chats/ }).click();
+          await page.getByRole("button", { name: /^Conversation options \(1 side chat\)/ }).click();
           await page
-            .getByRole("dialog", { name: "Open side chats" })
+            .getByRole("region", { name: "Side chats", exact: true })
             .getByRole("button", { name: "Selection-path audit", exact: true })
             .click();
           await expect(

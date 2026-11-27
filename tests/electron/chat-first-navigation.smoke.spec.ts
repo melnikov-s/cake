@@ -62,7 +62,7 @@ async function expectComposerControlsFit(input: Locator) {
     .toEqual({ outside: [], covered: [], overlapping: [] });
 }
 
-test("project home and native Browser keep conversation drafts, companion identity and To-do context", async () => {
+test("project home and native Browser keep conversation drafts and route To-do context to Project Chat", async ({}, testInfo) => {
   test.setTimeout(120_000);
   const temporary = await mkdtemp(join(tmpdir(), "cake-chat-first-navigation-"));
   const paths = {
@@ -95,11 +95,14 @@ test("project home and native Browser keep conversation drafts, companion identi
     await expect(workerDraft).toHaveValue("Keep the worker conversation draft");
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await expectComposerControlsFit(workerDraft);
-    await page.getByRole("button", { name: /^Side chats/ }).click();
-    await page
-      .getByRole("dialog", { name: "Open side chats" })
-      .getByRole("button", { name: "Selection-path audit", exact: true })
-      .click();
+    const openDiscussion = async () => {
+      await page.getByRole("button", { name: /^Conversation options \(1 side chat\)/ }).click();
+      await page
+        .getByRole("region", { name: "Side chats", exact: true })
+        .getByRole("button", { name: "Selection-path audit", exact: true })
+        .click();
+    };
+    await openDiscussion();
     await expect(
       page.getByRole("region", { name: "Browser workspace", exact: true }),
     ).toBeVisible();
@@ -124,7 +127,6 @@ test("project home and native Browser keep conversation drafts, companion identi
     const companionTabs = page.getByRole("group", { name: "Companion content", exact: true });
     const companion = page.locator("#workspace-companion");
     await companionTabs.getByRole("button", { name: "Todos", exact: true }).click();
-    // Hover, not click: clicking a to-do title focuses its Project Chat on that to-do.
     await companion
       .getByRole("button", { name: "Review conversation navigation", exact: true })
       .hover();
@@ -134,24 +136,22 @@ test("project home and native Browser keep conversation drafts, companion identi
         exact: true,
       })
       .click();
-    await companionTabs.getByRole("button", { name: "Chat", exact: true }).click();
-    await expect(
-      page.getByRole("button", {
-        name: "Remove To-do · Review conversation navigation",
-        exact: true,
-      }),
-    ).toBeVisible();
-    await expect(workerDraft).toHaveValue("Keep the worker conversation draft");
-    await page.getByRole("button", { name: "Main", exact: true }).click();
-    await expect(workerDraft).toHaveValue("Keep the worker conversation draft");
-    await expect(
-      page.getByRole("button", {
-        name: "Remove To-do · Review conversation navigation",
-        exact: true,
-      }),
-    ).toBeVisible();
+    const context = page.getByRole("button", {
+      name: "Remove To-do · Review conversation navigation",
+      exact: true,
+    });
+    await expect(homeDraft).toBeVisible();
+    await expect(homeDraft).toHaveValue("Keep the Project Chat draft");
+    await expect(page.getByRole("button", { name: "Main", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(context).toBeVisible();
+    await expect(workerDraft).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("todo-context-in-project-chat.png") });
 
     await scenario.prepare(page, "side-chat", application);
+    await expect(context).toHaveCount(0);
     const discussionBody = page.getByText(
       "The selection-path audit discussion stays focused here, with its original parent in the breadcrumb.",
       { exact: true },
@@ -168,11 +168,7 @@ test("project home and native Browser keep conversation drafts, companion identi
       .getByRole("button", { name: "Focus restoration", exact: true })
       .click();
     await expect(workerDraft).toHaveValue("Keep the worker conversation draft");
-    await page.getByRole("button", { name: /^Side chats/ }).click();
-    await page
-      .getByRole("dialog", { name: "Open side chats" })
-      .getByRole("button", { name: "Selection-path audit", exact: true })
-      .click();
+    await openDiscussion();
     await expect(discussionBody).toBeVisible();
     await expect(discussionDraft).toHaveValue("Keep the discussion draft");
     await page
@@ -190,6 +186,7 @@ test("project home and native Browser keep conversation drafts, companion identi
     const rail = page.getByRole("navigation", { name: "Projects and global utilities" });
     await rail.getByRole("button", { name: "Open Project Chat for cake", exact: true }).click();
     await expect(homeDraft).toHaveValue("Keep the Project Chat draft");
+    await expect(context).toBeVisible();
     await expect(page.getByRole("button", { name: "Main", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",

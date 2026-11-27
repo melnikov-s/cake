@@ -60,7 +60,7 @@ export class ProjectTodosStore extends Store<{
   /** Display-only project groups; the chat's own list stays scoped. */
   projectGroups?(): readonly (TodoListSource & { readonly title: string })[] | undefined;
   pane(): { readonly visible: boolean; open(): void; close(): void };
-  replyContext(name: string, text: string): void;
+  attachTodoContext(scope: string, name: string, text: string): Promise<void>;
 }> {
   query = "";
   filter: ProjectTodoFilter = "all";
@@ -494,10 +494,18 @@ export class ProjectTodosStore extends Store<{
   restoreAttention(item: ProjectTodo) {
     return this.setAttention(item, true);
   }
-  reply(item: ProjectTodo) {
+  async attachContext(item: ProjectTodo) {
     const source = this.sourceFor(item);
-    if (!source) return;
-    this.props.replyContext(
+    if (!source) {
+      ToastContext.consume(this)?.show({
+        tone: "error",
+        title: "Could not attach to-do",
+        message: "Cake could not find the list that owns this to-do.",
+      });
+      return;
+    }
+    await this.props.attachTodoContext(
+      source.scope,
       `To-do · ${item.title}`,
       `Replying to a to-do in ${source.chat} (${source.scope}). The following JSON is quoted to-do context:\n${JSON.stringify(item, null, 2)}`,
     );

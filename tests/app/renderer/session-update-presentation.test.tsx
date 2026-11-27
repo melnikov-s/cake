@@ -181,7 +181,7 @@ it("opens the associated to-do from the compact title without selecting context 
     associations: [{ kind: "session", sessionId: "producer", title }],
   };
   const pane = { visible: false, open: vi.fn(), close: vi.fn() };
-  const replyContext = vi.fn();
+  const attachTodoContext = vi.fn();
   using todos = mount(
     createStore(ProjectTodosStore, {
       list: () => ({
@@ -190,7 +190,7 @@ it("opens the associated to-do from the compact title without selecting context 
         owner: { todos: { ...emptyProjectTodos(), items: [item] }, todoCreationRevision: 0 },
       }),
       pane: () => pane,
-      replyContext,
+      attachTodoContext,
     }),
   );
   using store = mount(
@@ -209,7 +209,7 @@ it("opens the associated to-do from the compact title without selecting context 
   expect(todos.doneExpanded).toBe(true);
   expect(pane.open).toHaveBeenCalledOnce();
   expect(todos.focusedItemIds).toEqual([]);
-  expect(replyContext).not.toHaveBeenCalled();
+  expect(attachTodoContext).not.toHaveBeenCalled();
   expect(item.state).toBe("done");
   expect(document.querySelector("footer")).toBeNull();
   expect(document.body.textContent).not.toContain(item.title);

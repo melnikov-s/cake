@@ -13,7 +13,7 @@ export class WorkspaceNavigatorStore extends Store<{
   projectPath(): string | undefined;
   activeSessionId(): string | undefined;
   cakeChat(): CakeChatCollectionStore;
-  replyContext(name: string, text: string): void;
+  attachTodoContext(scope: string, name: string, text: string): Promise<void>;
   companionSession():
     | {
         presentationMode: ProjectSessionPresentationMode;
@@ -168,8 +168,8 @@ export class WorkspaceNavigatorStore extends Store<{
     else this.chatWidth = preferred;
   }
 
-  replyContext(name: string, text: string) {
-    this.props.replyContext(name, text);
+  attachTodoContext(scope: string, name: string, text: string) {
+    return this.props.attachTodoContext(scope, name, text);
   }
 
   todoPane(sessionId: string) {

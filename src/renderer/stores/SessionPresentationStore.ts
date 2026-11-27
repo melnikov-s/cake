@@ -122,10 +122,11 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
     });
   }
 
-  suspend() {
-    this.session?.conversationSessionStore.composerStore.draftStore.setEditorContextAttachment(
-      undefined,
-    );
+  suspend({ preserveEditorContext = false } = {}) {
+    if (!preserveEditorContext)
+      this.session?.conversationSessionStore.composerStore.draftStore.setEditorContextAttachment(
+        undefined,
+      );
     this.filePreview = undefined;
     this.embeddedEditorStore.suspend();
     this.browserStore.suspend();

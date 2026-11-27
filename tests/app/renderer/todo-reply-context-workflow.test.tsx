@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { applySnapshot } from "r-state-tree";
+import { applySnapshot, toSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { expect, it, vi } from "vitest";
 import type { Client } from "../../../src/renderer/client/Client";
@@ -132,7 +132,9 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
       const focusA = () => panel.getByRole("button", { name: "Focus to-do: Task A" });
       await user.click(focusA());
       expect(focusA().getAttribute("aria-pressed")).toBe("true");
+      const shellBefore = toSnapshot(f.root.appShellStore);
       await user.click(panel.getByRole("button", { name: "Attach to-do as context: Task B" }));
+      expect(toSnapshot(f.root.appShellStore)).toEqual(shellBefore);
       expect(focusA().getAttribute("aria-pressed")).toBe("true");
       expect(
         panel.getByRole("button", { name: "Focus to-do: Task B" }).getAttribute("aria-pressed"),

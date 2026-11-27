@@ -142,7 +142,7 @@ it.effect(
               },
               close: () => sidePanel.close(),
             }),
-            replyContext: () => {},
+            attachTodoContext: async () => {},
           }),
         );
         const ready = yield* Deferred.make<void>();
