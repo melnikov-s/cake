@@ -28,6 +28,7 @@ export class TutorStore extends Store<{
 }> {
   tab: "library" | "skills" | "chapters" | "mind-map" | "pdf" = "library";
   private centerView: TutorCenter | undefined;
+  private quizDrafts = new Map<string, ReadonlyMap<string, string>>();
   private inspectedNode: { scope: TutorCheckpointTarget; id: string } | undefined;
   citation: TutorCitation | undefined;
   pdfPosition: { bookId: string; sectionId: string | undefined; page: number } | undefined;
@@ -106,6 +107,40 @@ export class TutorStore extends Store<{
   openCheckpoint(target: TutorCheckpointTarget, assessment: TutorCheckpointKind) {
     if (!this.checkpointTitle(target)) return;
     this.centerView = { kind: "checkpoint", target, assessment };
+  }
+
+  get currentQuizDraft() {
+    const center = this.center;
+    if (center?.kind !== "checkpoint" || center.assessment !== "quiz") return;
+    const quiz = this.props.learning.state?.checkpoints.find(
+      (entry) =>
+        entry.kind === "quiz" && !entry.result && sameCheckpointTarget(entry.target, center.target),
+    );
+    return quiz && this.quizDrafts.get(quiz.id);
+  }
+
+  setQuizAnswer(checkpointId: string, questionId: string, answer: string) {
+    const openQuizzes = this.props.learning.state?.checkpoints.filter(
+      (checkpoint) => checkpoint.kind === "quiz" && !checkpoint.result,
+    );
+    if (!openQuizzes?.some((quiz) => quiz.id === checkpointId)) return;
+    const drafts = new Map(
+      openQuizzes.flatMap(({ id }) => {
+        const draft = this.quizDrafts.get(id);
+        return draft ? [[id, draft] as const] : [];
+      }),
+    );
+    const draft = new Map(drafts.get(checkpointId));
+    draft.set(questionId, answer);
+    drafts.set(checkpointId, draft);
+    this.quizDrafts = drafts;
+  }
+
+  async useQuizHint(checkpointId: string, questionId: string) {
+    const quiz = this.props.learning.state?.checkpoints.find((entry) => entry.id === checkpointId);
+    if (quiz?.kind !== "quiz" || quiz.result) return false;
+    if (quiz.hintedQuestionIds?.includes(questionId)) return true;
+    return this.select({ _tag: "UseQuizHint", checkpointId, questionId });
   }
 
   async sendCheckpointTurn(turn: TutorCheckpointTurn) {
@@ -318,7 +353,8 @@ export class TutorStore extends Store<{
 
   async select(input: TutorSelection) {
     const preference = input._tag === "SetBookInverted" || input._tag === "SetBookPageOne";
-    const changesLesson = !preference && input._tag !== "FocusMindMapNode";
+    const changesLesson =
+      !preference && input._tag !== "FocusMindMapNode" && input._tag !== "UseQuizHint";
     if (changesLesson ? !this.canChangeLesson() : this.busy) return false;
     this.pending = true;
     this.error = undefined;

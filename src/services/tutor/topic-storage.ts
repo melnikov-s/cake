@@ -223,6 +223,8 @@ export function openTopicStorage(path: string, now = Date.now) {
       };
     },
     select(selection: TutorSelection) {
+      if (selection._tag === "UseQuizHint")
+        return checkpoints.useQuizHint(selection.checkpointId, selection.questionId);
       return mutate(() => {
         switch (selection._tag) {
           case "FocusMindMapNode": {

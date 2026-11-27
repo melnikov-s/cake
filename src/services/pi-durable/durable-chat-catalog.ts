@@ -51,6 +51,7 @@ export function createDurableChatCatalog(
         sessionFile: durableChatDatabase(directory),
         parts: (
           await readDurableOriginalPage({
+            tutor: sessionId === TUTOR_SESSION_ID,
             entries: (query, limit, cursor, context) =>
               storage.scanEntries(
                 { ...query, conversationId: ROOT_CONVERSATION_ID },

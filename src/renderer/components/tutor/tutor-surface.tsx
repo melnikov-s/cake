@@ -70,6 +70,9 @@ export const TutorSurface = observer(function TutorSurface() {
         targetTitle={tutor.checkpointTitle(center.target) ?? active.title}
         kind={center.assessment}
         snapshot={state.checkpoints}
+        quizDraft={tutor.currentQuizDraft}
+        onQuizAnswer={(id, questionId, answer) => tutor.setQuizAnswer(id, questionId, answer)}
+        onQuizHint={(id, questionId) => tutor.useQuizHint(id, questionId)}
         busy={tutor.busy}
         canSend={tutor.canSendCommand}
         onKindChange={(kind) => tutor.openCheckpoint(center.target, kind)}

@@ -706,6 +706,7 @@ export async function createDurableCakeChatRuntime(
           {
             entries: (query, limit, next) =>
               tx.scanEntries({ ...query, conversationId: engine.root.id }, limit, next),
+            tutor,
           },
           cursor,
           await readDurableActiveTools(tx, engine.root.id),
@@ -1019,6 +1020,7 @@ export async function createDurableCakeChatRuntime(
           {
             entries: (query, limit, cursor) =>
               tx.scanEntries({ ...query, conversationId: engine.root.id }, limit, cursor),
+            tutor,
           },
           undefined,
           await readDurableActiveTools(tx, engine.root.id),

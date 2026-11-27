@@ -5,6 +5,12 @@ import {
   TUTOR_UPDATE_SKILL_MAP,
 } from "../../contracts/tutor/tutor-state";
 import { decodeTutorCitation, decodeTutorInlineMap } from "./durable-tutor";
+import {
+  projectTutorCheckpointTool,
+  publicTutorCheckpointReply,
+  tutorActivityPart,
+  tutorCheckpointActivity,
+} from "./durable-tutor-activity";
 import { ASSISTANT_CONTEXT_ENTRY } from "./durable-assistant-context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -72,7 +78,7 @@ export async function readDurableActiveInterviews(
 /** Original-only GUI projection. Keep each disk scan bounded, including pages containing
  * only derived nodes. No lifetime SessionManager or original-message cache is constructed. */
 export async function readDurableOriginalPage(
-  root: Pick<Conversation, "entries">,
+  root: Pick<Conversation, "entries"> & { tutor?: boolean },
   cursor?: string,
   activeTools: ReadonlyMap<string, number | null> = new Map(),
   presentationOverrides: Readonly<Record<string, boolean>> = {},
@@ -201,23 +207,23 @@ export async function readDurableOriginalPage(
               .flatMap((block) => (block.type === "text" ? [block.text] : []))
               .join("\n"),
       );
+      const assessment = root.tutor ? tutorCheckpointActivity(input.text) : undefined;
       if (
+        assessment ||
         isAutomaticInput(input.internal) ||
         input.subagentReport ||
         parseCrossSessionMessage(input.text)
       )
-        return {};
+        return { assessment };
       const attribution = attributions[entryId];
-      return attribution?.pending || (!attribution && input.attribution)
-        ? { taskAttributionPending: true as const }
-        : attribution
-          ? { taskTodoId: attribution.todoId }
-          : {};
+      return {
+        attribution:
+          attribution?.pending || (!attribution && input.attribution)
+            ? { taskAttributionPending: true as const }
+            : attribution && { taskTodoId: attribution.todoId },
+      };
     };
-    let responseIdentity: Pick<
-      Extract<UiPart, { kind: "text" }>,
-      "taskTodoId" | "taskAttributionPending"
-    > = {};
+    let responseIdentity: ReturnType<typeof identityForInput> | undefined;
     const chronological = page.items.slice().reverse();
     const firstInputOrReply = chronological.find(
       (entry) =>
@@ -334,10 +340,27 @@ export async function readDurableOriginalPage(
             },
           ]),
         );
+      } else if (entry.type === "message" && identities.get(entry.id)?.assessment) {
+        if (entry.message.role === "user") {
+          flush();
+          const title = identities.get(entry.id)?.assessment;
+          if (title)
+            projected.push(...mark([tutorActivityPart(`tutor-checkpoint-${entry.id}`, title)]));
+        } else if (entry.message.role === "assistant") {
+          chunk.push({ ...entry, message: publicTutorCheckpointReply(entry.message) });
+        } else chunk.push(entry);
       } else chunk.push(entry);
     }
     flush();
     const parts = projected.map((part): UiPart => {
+      if (root.tutor && part.kind === "tool") {
+        const activity = projectTutorCheckpointTool(
+          part.state === "interrupted" && activeTools.has(part.id)
+            ? { ...part, state: "running" }
+            : part,
+        );
+        if (activity) return activity;
+      }
       if (part.kind === "tool" && part.name === TUTOR_CITE_PAGE && part.state === "success") {
         const citation = decodeTutorCitation(part.output);
         if (citation)
@@ -374,12 +397,12 @@ export async function readDurableOriginalPage(
           interviews.get(part.id),
         );
       if (part.kind !== "text" || !part.entryId) return part;
-      if (part.role !== "user") return { ...part, ...identities.get(part.entryId) };
+      if (part.role !== "user") return { ...part, ...identities.get(part.entryId)?.attribution };
       const origin = origins.get(part.entryId);
       const markdown = presentationOverrides[part.entryId];
       return {
         ...part,
-        ...identities.get(part.entryId),
+        ...identities.get(part.entryId)?.attribution,
         ...(origin ? { subagentReport: origin } : null),
         renderAs:
           markdown === undefined
@@ -400,23 +423,26 @@ export async function readDurableOriginalPage(
               id: liveResponse.id,
               parentId: null,
               timestamp: new Date(liveResponse.message.timestamp).toISOString(),
-              message: liveResponse.message,
+              message: responseIdentity?.assessment
+                ? publicTutorCheckpointReply(liveResponse.message)
+                : liveResponse.message,
             },
           ],
           undefined,
           { live: true },
-        ).map((part) =>
-          part.kind === "text"
+        ).map((part) => {
+          if (part.kind === "tool" && root.tutor) return projectTutorCheckpointTool(part) ?? part;
+          return part.kind === "text"
             ? {
                 ...part,
-                ...responseIdentity,
+                ...responseIdentity?.attribution,
                 // A LiveDoc projection key is not an original entry. In particular,
                 // freezing a stopped stream's display must not turn it into receipt evidence.
                 entryId: undefined,
                 status: "streaming" as const,
               }
-            : part,
-        ),
+            : part;
+        }),
       );
     // optionalKey(String) requires absence at exhaustion, not an own undefined key.
     // Returning cursor: undefined fails RPC encoding instead of delivering the last page.

@@ -12,6 +12,7 @@ import {
   TutorCitation,
   TutorInlineMap,
   tutorCommands,
+  tutorDiagnosticPrompts,
   type TutorBook,
   type TutorTopic,
 } from "../../contracts/tutor/tutor-state";
@@ -181,7 +182,11 @@ export async function markTutorContext(root: Conversation, item: TutorTopic | Tu
   }, BACKGROUND_CONTEXT);
 }
 
-const controlPrompts = new Set(tutorCommands.map((command) => command.toLowerCase()));
+const controlPrompts = new Set(
+  [...tutorCommands, ...Object.values(tutorDiagnosticPrompts)].map((command) =>
+    command.toLowerCase(),
+  ),
+);
 
 /** Only original learner turns in the current lesson segment qualify as chat mastery evidence. */
 async function learnerEntries(root: Conversation, diagnostic = false) {
@@ -209,11 +214,7 @@ async function learnerEntries(root: Conversation, diagnostic = false) {
         if (latest && checkpoint)
           throw new Error("Use checkpoint tools to assess this learner turn");
         const control =
-          !text ||
-          controlPrompts.has(command) ||
-          command === "start the diagnostic" ||
-          checkpoint ||
-          isTutorMindMapCommand(text);
+          !text || controlPrompts.has(command) || checkpoint || isTutorMindMapCommand(text);
         if (control && (latest || !diagnostic)) return [];
         latest = false;
         started = false;

@@ -233,7 +233,12 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
             ? 2
             : 0
           : undefined;
-      return { question, response, choicePoints };
+      const usedHint = response.usedHint || quiz.hintedQuestionIds?.includes(question.id);
+      return {
+        question,
+        response: usedHint ? { ...response, usedHint: true } : response,
+        choicePoints,
+      };
     });
     return { quiz, responses };
   };
@@ -291,6 +296,19 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
       });
     },
     readQuizForGrading,
+    useQuizHint(checkpointId: string, questionId: string) {
+      const quiz = get(checkpointId);
+      if (quiz.kind !== "quiz" || quiz.result) throw new Error("This quiz is not in progress");
+      if (
+        !quiz.questions.some(
+          (question) => question.id === questionId && question.citedPage !== undefined,
+        )
+      )
+        throw new Error("No page hint for this quiz question");
+      const hinted = quiz.hintedQuestionIds ?? [];
+      if (!hinted.includes(questionId))
+        transaction(() => store({ ...quiz, hintedQuestionIds: [...hinted, questionId] }));
+    },
     recordQuizResult(
       id: string,
       answers: readonly QuizAnswer[],
@@ -308,11 +326,11 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
         if (!grade) throw new Error(`Missing grade for quiz question ${question.id}`);
         assertText(grade.feedback);
         const points = choicePoints ?? grade.points;
-        if (points === 2 && question.skillId)
+        if (points === 2 && question.skillId && !response.usedHint)
           credits.push({
             skillId: question.skillId,
             evidenceId: `${id}:${question.id}`,
-            recall: question.kind === "short" && !response.usedHint,
+            recall: question.kind === "short",
           });
         return { ...grade, points };
       });

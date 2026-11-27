@@ -224,7 +224,7 @@ describe("Tutor checkpoint learning data", () => {
     );
   });
 
-  it("never awards mastery for a failure and treats review using a hint as prompted", () => {
+  it("never awards mastery for a failure or awards independent credit using a client-reported hint", () => {
     const { storage, applyCredits } = fixture();
     const quiz = storage.startQuiz(quizInput, "start");
     const failed = storage.recordQuizResult(
@@ -245,7 +245,29 @@ describe("Tutor checkpoint learning data", () => {
     );
     expect(applyCredits).toHaveBeenCalledWith(chapter, [
       { skillId: "skill", evidenceId: `${retry.id}:q1`, recall: false },
-      { skillId: "skill", evidenceId: `${retry.id}:q2`, recall: false },
+    ]);
+  });
+
+  it("restores recorded quiz hint use and excludes the answer from credit even if the submission omits it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cake-checkpoint-hint-"));
+    dispose.push(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "learning.sqlite");
+    const first = fixture(path);
+    const quiz = first.storage.startQuiz(quizInput, "start");
+    expect(() => first.storage.useQuizHint(quiz.id, "q1")).toThrow("No page hint");
+    first.storage.useQuizHint(quiz.id, "q2");
+    first.storage.useQuizHint(quiz.id, "q2");
+    first.close();
+
+    const reopened = fixture(path);
+    expect(reopened.storage.read()[0]).toMatchObject({ hintedQuestionIds: ["q2"], result: null });
+    expect(
+      reopened.storage.readQuizForGrading(quiz.id, answers).responses[1]?.response.usedHint,
+    ).toBe(true);
+    const graded = reopened.storage.recordQuizResult(quiz.id, answers, grades, "Used the source.");
+    expect(graded.result).toMatchObject({ scorePct: 100, passed: true });
+    expect(reopened.applyCredits).toHaveBeenCalledWith(chapter, [
+      { skillId: "skill", evidenceId: `${quiz.id}:q1`, recall: false },
     ]);
   });
 

@@ -31,6 +31,9 @@ export interface TutorCheckpointPanelProps {
   onKindChange(kind: TutorCheckpointKind): void;
   onBack(checkpointId: string | undefined): void;
   onTurn(turn: TutorCheckpointTurn): Promise<boolean>;
+  quizDraft?: ReadonlyMap<string, string>;
+  onQuizAnswer(checkpointId: string, questionId: string, answer: string): void;
+  onQuizHint(checkpointId: string, questionId: string): Promise<boolean>;
   onCitePage?(target: TutorCheckpointTarget, printedPage: number): void;
   speech?: WidgetSpeech;
   autoPlaySpeech?: boolean;
@@ -48,19 +51,19 @@ const statusLabels = {
 function QuizSheet({
   quiz,
   disabled,
+  answers,
+  onAnswer,
   onGrade,
   onCitePage,
 }: {
   quiz: TutorQuiz;
   disabled: boolean;
+  answers?: ReadonlyMap<string, string>;
+  onAnswer(questionId: string, answer: string): void;
   onGrade(answers: QuizAnswer[]): void;
-  onCitePage?: (printedPage: number) => void;
+  onCitePage?: (questionId: string, printedPage: number) => void;
 }) {
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [hints, setHints] = useState<ReadonlySet<string>>(new Set());
-  const choose = (id: string, value: string) =>
-    setAnswers((current) => ({ ...current, [id]: value }));
-  const ready = quiz.questions.every((question) => answers[question.id]?.trim());
+  const ready = quiz.questions.every((question) => answers?.get(question.id)?.trim());
   const result = quiz.result;
   return (
     <form
@@ -71,8 +74,7 @@ function QuizSheet({
         onGrade(
           quiz.questions.map((question) => ({
             questionId: question.id,
-            answer: answers[question.id]?.trim() ?? "",
-            ...(hints.has(question.id) && { usedHint: true }),
+            answer: answers?.get(question.id)?.trim() ?? "",
           })),
         );
       }}
@@ -109,8 +111,8 @@ function QuizSheet({
                       name={question.id}
                       value={option.id}
                       disabled={disabled}
-                      checked={answers[question.id] === option.id}
-                      onChange={() => choose(question.id, option.id)}
+                      checked={answers?.get(question.id) === option.id}
+                      onChange={() => onAnswer(question.id, option.id)}
                       className="accent-accent"
                     />
                     {option.text}
@@ -122,9 +124,9 @@ function QuizSheet({
                 aria-label={`Answer question ${index + 1}`}
                 maxLength={4000}
                 rows={3}
-                value={answers[question.id] ?? ""}
+                value={answers?.get(question.id) ?? ""}
                 disabled={disabled}
-                onChange={(event) => choose(question.id, event.currentTarget.value)}
+                onChange={(event) => onAnswer(question.id, event.currentTarget.value)}
               />
             )}
             {page !== undefined && onCitePage && (
@@ -133,12 +135,11 @@ function QuizSheet({
                 size="sm"
                 variant="ghost"
                 disabled={!result && disabled}
-                onClick={() => {
-                  setHints((current) => new Set([...current, question.id]));
-                  onCitePage(page);
-                }}
+                onClick={() => onCitePage(question.id, page)}
               >
-                {result ? `Review p. ${page}` : `Hint: p. ${page}`}
+                {result || quiz.hintedQuestionIds?.includes(question.id)
+                  ? `Review p. ${page}`
+                  : `Hint: p. ${page}`}
               </Button>
             )}
           </fieldset>
@@ -285,6 +286,9 @@ export function TutorCheckpointPanel({
   onKindChange,
   onBack,
   onTurn,
+  quizDraft,
+  onQuizAnswer,
+  onQuizHint,
   onCitePage,
   speech,
   autoPlaySpeech,
@@ -294,6 +298,7 @@ export function TutorCheckpointPanel({
   );
   const [pending, setPending] = useState<Pending>();
   const [sending, setSending] = useState(false);
+  const [failedHint, setFailedHint] = useState<string>();
   const inFlight = useRef(false);
   const disabled = !canSend || busy || sending;
   const actionPending =
@@ -318,6 +323,28 @@ export function TutorCheckpointPanel({
       setSending(false);
     }
   }
+  async function citeQuiz(quiz: TutorQuiz, questionId: string, page: number) {
+    if (!onCitePage) return;
+    if (quiz.result) {
+      onCitePage(target, page);
+      return;
+    }
+    // Commit hint use before revealing its source or admitting a grade.
+    if (disabled || inFlight.current) return;
+    inFlight.current = true;
+    setSending(true);
+    setFailedHint(undefined);
+    try {
+      if (await onQuizHint(quiz.id, questionId)) onCitePage(target, page);
+      else setFailedHint(quiz.id);
+    } catch {
+      setFailedHint(quiz.id);
+    } finally {
+      inFlight.current = false;
+      setSending(false);
+    }
+  }
+
   const start = () => send({ _tag: "Start", target, kind });
   const error =
     actionPending?.error ??
@@ -377,6 +404,11 @@ export function TutorCheckpointPanel({
               {error}
             </p>
           )}
+          {checkpoint && failedHint === checkpoint.id && (
+            <p role="alert" className="text-sm text-destructive">
+              Could not open the hint. Try again.
+            </p>
+          )}
           {!canSend && !busy && (
             <p role="status" className="text-xs text-muted-foreground">
               Return to chat to clear or send your draft before continuing.
@@ -391,10 +423,12 @@ export function TutorCheckpointPanel({
                 key={checkpoint.id}
                 quiz={checkpoint}
                 disabled={disabled}
+                answers={quizDraft}
+                onAnswer={(id, answer) => onQuizAnswer(checkpoint.id, id, answer)}
                 onGrade={(answers) =>
                   void send({ _tag: "QuizAnswers", checkpointId: checkpoint.id, answers })
                 }
-                onCitePage={onCitePage && ((page) => onCitePage(target, page))}
+                onCitePage={onCitePage && ((id, page) => void citeQuiz(checkpoint, id, page))}
               />
             </>
           )}

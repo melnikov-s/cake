@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { TutorCheckpointSnapshot } from "./tutor-checkpoint";
+import { TutorCheckpointSnapshot, TutorQuiz } from "./tutor-checkpoint";
 import { TutorMindMap, TutorMindMapNodeId } from "./tutor-mind-map";
 
 export const TutorItemId = Schema.String.check(Schema.isUUID(4));
@@ -93,6 +93,10 @@ export const TutorState = Schema.Struct({
 export interface TutorState extends Schema.Schema.Type<typeof TutorState> {}
 
 export const TutorSelection = Schema.Union([
+  Schema.TaggedStruct("UseQuizHint", {
+    checkpointId: TutorQuiz.fields.id,
+    questionId: TutorQuiz.fields.id,
+  }),
   Schema.TaggedStruct("CreateTopic", { title: TutorTitle }),
   Schema.TaggedStruct("SelectItem", { itemId: TutorItemId }),
   Schema.TaggedStruct("SelectBookSection", {
@@ -116,6 +120,10 @@ export const TUTOR_RECORD_DIAGNOSTIC = "tutor_record_diagnostic";
 export const TUTOR_UPDATE_SKILL_MAP = "tutor_update_skill_map";
 
 export const tutorCommands = ["Show progress", "Harder", "Easier", "Just tell me"] as const;
+export const tutorDiagnosticPrompts = {
+  topic: "Start the diagnostic",
+  book: "Start the chapter diagnostic",
+} as const satisfies Record<TutorState["items"][number]["kind"], string>;
 export const tutorLevelLabels = [
   "Unaware",
   "Heard of it",

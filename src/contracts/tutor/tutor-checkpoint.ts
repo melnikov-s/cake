@@ -84,6 +84,7 @@ export const TutorQuiz = Schema.Struct({
   ...baseFields,
   kind: Schema.Literal("quiz"),
   questions: Schema.Array(QuizQuestion),
+  hintedQuestionIds: Schema.optionalKey(Schema.Array(id)),
   result: Schema.NullOr(QuizResult),
 });
 export interface TutorQuiz extends Schema.Schema.Type<typeof TutorQuiz> {}
