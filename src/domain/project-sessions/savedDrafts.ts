@@ -29,29 +29,52 @@ const requireProject = Effect.fn("SavedDrafts.requireProject")(function* (projec
     });
 });
 
-export const reconcileInterrupted = Effect.fn("SavedDrafts.reconcileInterrupted")(function* () {
-  const storage = yield* SavedDraftStorage;
+// The claim is visible before worktree creation and Pi admission. During that
+// window another client must not release it just because Pi has no input yet.
+const liveActivations = new WeakMap<SavedDraftStorage["Service"], Set<string>>();
+
+const activationEvidence = Effect.fn("SavedDrafts.activationEvidence")(function* (
+  record: SavedDraft,
+) {
   const sessions = yield* CakeSessionRuntimes;
   const configuration = yield* ProjectSessionConfiguration;
+  const target = {
+    workingDirectory: record.workingDirectory,
+    sessionDirectory: configuration.sessionDirectory,
+    sessionId: record.sessionId,
+  };
+  const status = yield* sessions.currentStatus(target);
+  const cold = yield* sessions.firstTurnEvidence(target, record.text);
+  if (cold === "accepted") return cold;
+  // Activity or a recovery intent blocks retry, but is not itself proof that
+  // the input made it through preparation into the transcript.
+  if (status?.pending || status?.streaming) return "active" as const;
+  return status?.recoveryIssue ? ("uncertain" as const) : cold;
+});
+
+export const reconcileInterrupted = Effect.fn("SavedDrafts.reconcileInterrupted")(function* () {
+  const storage = yield* SavedDraftStorage;
   for (const record of yield* storage.list()) {
-    if (record.status !== "activating") continue;
-    const target = {
-      workingDirectory: record.workingDirectory,
-      sessionDirectory: configuration.sessionDirectory,
-      sessionId: record.sessionId,
-    };
-    const active = yield* sessions.currentStatus(target);
-    const persisted = yield* sessions
-      .catalogEntry(target, record.sessionId)
-      .pipe(
-        Effect.mapError(
-          (cause) => new SavedDraftError({ operation: "reconcile", message: cause.message }),
-        ),
-      );
-    if (active?.pending || active?.streaming || (persisted?.messageCount ?? 0) > 0)
-      yield* storage.complete(record.sessionId, record.revision);
-    // No catalog entry is not proof of rejection: Pi may accept the first turn
-    // before a JSONL file exists. Preserve the claim until explicitly resolved.
+    if (record.status !== "activating" || liveActivations.get(storage)?.has(record.sessionId))
+      continue;
+    const evidence = yield* activationEvidence(record).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not check saved Draft activation", record.sessionId, cause),
+      ),
+    );
+    if (evidence !== "accepted") continue;
+    yield* storage.complete(record.sessionId, record.revision).pipe(
+      Effect.catch((cause) =>
+        Effect.gen(function* () {
+          // Another refresh/recovery may have settled the same claim. Do not
+          // overwrite a newer revision or make its list request fail.
+          const latest = (yield* storage.list()).find(
+            (item) => item.sessionId === record.sessionId,
+          );
+          if (latest?.revision === record.revision) return yield* cause;
+        }),
+      ),
+    );
   }
 });
 
@@ -69,8 +92,8 @@ export const observe = Stream.unwrap(
   }),
 );
 
-/** An uncertain claim requires a deliberate user decision after checking the transcript.
- * Absence from Pi's catalog alone can never authorize automatic replay. */
+/** A user can release the claim only after an explicit check and no live or
+ * persisted input evidence. Absence never authorizes automatic replay. */
 export const recoverUncertain = Effect.fn("SavedDrafts.recoverUncertain")(function* (
   sessionId: string,
   expectedRevision: number,
@@ -79,25 +102,29 @@ export const recoverUncertain = Effect.fn("SavedDrafts.recoverUncertain")(functi
   const record = (yield* storage.list()).find((item) => item.sessionId === sessionId);
   if (!record || record.status !== "activating")
     return yield* new SavedDraftError({ operation: "recover", message: "No uncertain activation" });
-  const sessions = yield* CakeSessionRuntimes;
-  const configuration = yield* ProjectSessionConfiguration;
-  const target = {
-    workingDirectory: record.workingDirectory,
-    sessionDirectory: configuration.sessionDirectory,
-    sessionId,
-  };
-  const active = yield* sessions.currentStatus(target);
-  const persisted = yield* sessions
-    .catalogEntry(target, sessionId)
-    .pipe(
-      Effect.mapError(
-        (cause) => new SavedDraftError({ operation: "recover", message: cause.message }),
-      ),
-    );
-  if (active?.pending || active?.streaming || (persisted?.messageCount ?? 0) > 0)
+  if (record.revision !== expectedRevision)
     return yield* new SavedDraftError({
       operation: "recover",
-      message: "Pi already has an accepted turn; refresh the saved Draft instead",
+      message: `Revision conflict: current revision ${record.revision}`,
+    });
+  if (liveActivations.get(storage)?.has(sessionId))
+    return yield* new SavedDraftError({
+      operation: "recover",
+      message: "Draft activation is still running",
+    });
+  const evidence = yield* activationEvidence(record).pipe(
+    Effect.mapError(
+      (cause) => new SavedDraftError({ operation: "recover", message: cause.message }),
+    ),
+  );
+  if (evidence === "accepted") return yield* storage.complete(sessionId, expectedRevision);
+  if (evidence !== "unsubmitted")
+    return yield* new SavedDraftError({
+      operation: "recover",
+      message:
+        evidence === "active"
+          ? "Pi has an active or pending turn"
+          : "Pi's first turn could not be verified; the saved Draft was kept",
     });
   return yield* storage.release(sessionId, expectedRevision);
 });
@@ -199,47 +226,69 @@ export const activate = Effect.fn("SavedDrafts.activate")(function* (
     if (invalidPrompt)
       return yield* new SavedDraftError({ operation: "activate", message: invalidPrompt });
   }
-  const claimed = yield* storage.claim(
-    input.sessionId,
-    input.expectedRevision,
-    input.workingDirectory ?? existing.projectPath,
+  let live = liveActivations.get(storage);
+  if (!live) liveActivations.set(storage, (live = new Set()));
+  const activations = live;
+  return yield* Effect.acquireUseRelease(
+    Effect.sync(() => {
+      if (activations.has(input.sessionId)) return false;
+      activations.add(input.sessionId);
+      return true;
+    }),
+    (acquired) =>
+      Effect.gen(function* () {
+        if (!acquired)
+          return yield* new SavedDraftError({
+            operation: "activate",
+            message: "Draft activation is still running",
+          });
+        const claimed = yield* storage.claim(
+          input.sessionId,
+          input.expectedRevision,
+          input.workingDirectory ?? existing.projectPath,
+        );
+        const worktree = input.worktreeName
+          ? yield* managedWorktrees
+              .create({
+                projectPath: claimed.projectPath,
+                worktreeName: input.worktreeName,
+                backgroundSetup: true,
+              })
+              .pipe(Effect.tapError(() => storage.release(claimed.sessionId, claimed.revision)))
+          : undefined;
+        const actual = worktree
+          ? yield* storage.assignWorkingDirectory(
+              claimed.sessionId,
+              claimed.revision,
+              worktree.worktreePath,
+            )
+          : claimed;
+        const workingDirectory = actual.workingDirectory;
+        yield* projectSessionOperations.start(
+          {
+            sessionId: claimed.sessionId,
+            projectPath: claimed.projectPath,
+            workingDirectory,
+            text: claimed.text,
+            attachments: claimed.attachments,
+            renderUserMessageAsMarkdown: true,
+            name: claimed.title,
+            ...(claimed.configuration ? { configuration: claimed.configuration } : null),
+            ...(claimed.labelIds.length ? { labelIds: claimed.labelIds } : null),
+          },
+          undefined,
+          interactive,
+        );
+        const completed = yield* storage.complete(actual.sessionId, actual.revision);
+        return {
+          record: completed,
+          workingDirectory,
+          ...(worktree ? { managedWorktree: worktree } : null),
+        };
+      }),
+    (acquired) =>
+      Effect.sync(() => {
+        if (acquired) activations.delete(input.sessionId);
+      }),
   );
-  const worktree = input.worktreeName
-    ? yield* managedWorktrees
-        .create({
-          projectPath: claimed.projectPath,
-          worktreeName: input.worktreeName,
-          backgroundSetup: true,
-        })
-        .pipe(Effect.tapError(() => storage.release(claimed.sessionId, claimed.revision)))
-    : undefined;
-  const actual = worktree
-    ? yield* storage.assignWorkingDirectory(
-        claimed.sessionId,
-        claimed.revision,
-        worktree.worktreePath,
-      )
-    : claimed;
-  const workingDirectory = actual.workingDirectory;
-  yield* projectSessionOperations.start(
-    {
-      sessionId: claimed.sessionId,
-      projectPath: claimed.projectPath,
-      workingDirectory,
-      text: claimed.text,
-      attachments: claimed.attachments,
-      renderUserMessageAsMarkdown: true,
-      name: claimed.title,
-      ...(claimed.configuration ? { configuration: claimed.configuration } : null),
-      ...(claimed.labelIds.length ? { labelIds: claimed.labelIds } : null),
-    },
-    undefined,
-    interactive,
-  );
-  const completed = yield* storage.complete(actual.sessionId, actual.revision);
-  return {
-    record: completed,
-    workingDirectory,
-    ...(worktree ? { managedWorktree: worktree } : null),
-  };
 });

@@ -1,16 +1,26 @@
 import assert from "node:assert/strict";
 import { it } from "@effect/vitest";
-import { Deferred, Effect, Queue, Stream } from "effect";
+import { Deferred, Effect, Fiber, Queue, Stream } from "effect";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
+import { activate } from "../../src/domain/project-sessions/savedDrafts";
 import { openNetworkListener } from "../../src/server/NetworkListener";
 import { connectClient } from "./fixtures/network-client";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 
-it.live(
-  "two network clients edit one durable saved Draft and only one activation submits a Pi turn",
-  () =>
+it.live.each(["active", "interrupted"] as const)(
+  "two network clients share revisions and send exactly one Pi turn (%s claim)",
+  (mode) =>
     Effect.gen(function* () {
-      const backend = yield* makeNetworkTestBackend();
+      const releaseRename = yield* Deferred.make<void>();
+      const renaming = yield* Deferred.make<void>();
+      const backend = yield* makeNetworkTestBackend({
+        onSessionRename: () =>
+          Effect.runPromise(
+            Deferred.succeed(renaming, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseRename)),
+            ),
+          ),
+      });
       const listener = yield* openNetworkListener(
         { port: 0, allowMissingOrigin: true },
         {
@@ -76,34 +86,67 @@ it.live(
         }),
       );
       assert.equal(stale._tag, "Failure");
-      const results = yield* Effect.all(
+      const input = { sessionId, expectedRevision: updated.revision, workingDirectory: "/project" };
+      const begin =
+        mode === "interrupted"
+          ? activate(input).pipe(Effect.provideContext(backend.context))
+          : first.client["savedDrafts.activate"](input);
+      const activation = yield* begin.pipe(Effect.forkScoped);
+      yield* Deferred.await(renaming);
+      const claim = (yield* Queue.take(observed)).find((item) => item.sessionId === sessionId);
+      assert.equal(claim?.status, "activating");
+      assert.equal(claim?.text, "Updated prompt");
+      // The claim is visible to the second client before the runtime admits the input.
+      const [duplicate, earlyRecovery] = yield* Effect.all(
         [
-          Effect.result(
-            first.client["savedDrafts.activate"]({
-              sessionId,
-              expectedRevision: updated.revision,
-              workingDirectory: "/project",
-            }),
-          ),
-          Effect.result(
-            second.client["savedDrafts.activate"]({
-              sessionId,
-              expectedRevision: updated.revision,
-              workingDirectory: "/project",
-            }),
-          ),
+          second.client["savedDrafts.activate"]({
+            sessionId,
+            expectedRevision: updated.revision,
+          }).pipe(Effect.result),
+          second.client["savedDrafts.recoverUncertain"]({
+            sessionId,
+            expectedRevision: updated.revision + 1,
+            confirmedNoTurn: true,
+          }).pipe(Effect.result),
         ],
         { concurrency: "unbounded" },
       );
-      assert.equal(results.filter((result) => result._tag === "Success").length, 1);
-      assert.equal(
-        (yield* Queue.take(observed)).find((item) => item.sessionId === sessionId)?.status,
-        "activating",
-      );
-      assert.equal(
-        (yield* Queue.take(observed)).find((item) => item.sessionId === sessionId)?.status,
-        "activated",
-      );
+      assert.equal(duplicate._tag, "Failure");
+      assert.equal(earlyRecovery._tag, "Failure");
+      if (earlyRecovery._tag === "Failure")
+        assert.match(earlyRecovery.failure.message, /activation is still running/i);
+      assert.equal(backend.stats.turns, 0);
+      if (mode === "interrupted") {
+        // Interrupt the backend request itself while it is still before Pi admission.
+        yield* Fiber.interrupt(activation);
+        const recovered = yield* second.client["savedDrafts.recoverUncertain"]({
+          sessionId,
+          expectedRevision: updated.revision + 1,
+          confirmedNoTurn: true,
+        });
+        assert.equal(recovered.status, "saved");
+        assert.equal(recovered.text, "Updated prompt");
+        assert.equal(
+          (yield* Queue.take(observed)).find((item) => item.sessionId === sessionId)?.status,
+          "saved",
+        );
+        yield* Deferred.succeed(releaseRename, undefined);
+        const retry = yield* first.client["savedDrafts.activate"]({
+          ...input,
+          expectedRevision: recovered.revision,
+        });
+        assert.equal(retry.record.status, "activated");
+        assert.equal(
+          (yield* Queue.take(observed)).find((item) => item.sessionId === sessionId)?.status,
+          "activating",
+        );
+      } else {
+        yield* Deferred.succeed(releaseRename, undefined);
+        assert.equal((yield* Fiber.join(activation)).record.status, "activated");
+      }
+      const receipt = (yield* Queue.take(observed)).find((item) => item.sessionId === sessionId);
+      assert.equal(receipt?.status, "activated");
+      assert.equal(receipt?.text, "");
       assert.equal(yield* Queue.take(backend.started), "Updated prompt");
       assert.equal(backend.stats.turns, 1);
       const records = yield* second.client["savedDrafts.list"]({});

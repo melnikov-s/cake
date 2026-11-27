@@ -5,6 +5,9 @@ import { SavedDraftError } from "../../contracts/storage/saved-draft-storage-err
 import { isChangeFeedResync, makeChangeFeed } from "../change-feeds/ChangeFeed";
 
 const Document = Schema.Struct({ version: Schema.Literal(1), records: Schema.Array(SavedDraft) });
+// Activated records are promotion receipts. Their initial input belongs to Pi
+// (or to its recovery intent), never to the saved-Draft catalog.
+const retireInput = (record: SavedDraft): SavedDraft => ({ ...record, text: "", attachments: [] });
 const failure = (operation: string, cause: unknown) =>
   new SavedDraftError({
     operation,
@@ -60,7 +63,7 @@ export const makeSavedDraftStorageLive = (stateDirectory: string) =>
         name: "saved-drafts",
         capacity: 1_024,
       });
-      const read = Effect.fn("SavedDraftStorage.read")(function* () {
+      const readDocument = Effect.fn("SavedDraftStorage.readDocument")(function* () {
         if (!(yield* fs.exists(file).pipe(Effect.mapError((cause) => failure("read", cause)))))
           return [];
         const text = yield* fs
@@ -89,6 +92,22 @@ export const makeSavedDraftStorageLive = (stateDirectory: string) =>
           (stage, cause) => failure(stage, cause),
         );
         yield* changes.publish([...records]);
+      });
+      const read = Effect.fn("SavedDraftStorage.read")(function* () {
+        const records = yield* readDocument();
+        // Older releases retained the original input. Compact once under the
+        // same lock as every mutation, without changing any logical revision.
+        if (
+          !records.some(
+            (record) => record.status === "activated" && (record.text || record.attachments.length),
+          )
+        )
+          return records;
+        const compacted = records.map((record) =>
+          record.status === "activated" ? retireInput(record) : record,
+        );
+        yield* write(compacted);
+        return compacted;
       });
       const list = Effect.fn("SavedDraftStorage.list")(() => lock.withPermits(1)(read()));
       const observe = () =>
@@ -216,11 +235,13 @@ export const makeSavedDraftStorageLive = (stateDirectory: string) =>
         const updated = yield* mutate(sessionId, expectedRevision, "complete", (record) =>
           record.status !== "activating"
             ? Effect.fail(failure("complete", "Saved Draft is not activating"))
-            : Effect.succeed({
-                ...record,
-                revision: record.revision + 1,
-                status: "activated" as const,
-              }),
+            : Effect.succeed(
+                retireInput({
+                  ...record,
+                  revision: record.revision + 1,
+                  status: "activated",
+                }),
+              ),
         );
         if (!updated) return yield* failure("complete", "Saved Draft was removed");
         return updated;

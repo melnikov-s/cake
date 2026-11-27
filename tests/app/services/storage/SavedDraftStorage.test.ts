@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
@@ -83,12 +83,49 @@ describe("Saved Draft authority", () => {
             (yield* Effect.result(storage.remove(record.sessionId, claimed.revision)))._tag,
           ).toBe("Failure");
           const completed = yield* storage.complete(record.sessionId, claimed.revision);
+          expect(completed).toMatchObject({ text: "", attachments: [], status: "activated" });
           expect(
             (yield* Effect.result(storage.remove(record.sessionId, completed.revision)))._tag,
           ).toBe("Failure");
           expect(yield* storage.list()).toEqual([completed]);
         }),
       );
+    });
+  });
+
+  it("compacts older activated receipts without touching saved or claimed inputs", async () => {
+    await withStorage(async (directory) => {
+      const activated = {
+        ...record,
+        workingDirectory: "/worktree",
+        status: "activated",
+        revision: 3,
+        attachments: [
+          {
+            kind: "image",
+            data: "a".repeat(1024 * 1024),
+            mimeType: "image/png",
+            name: "legacy.png",
+          },
+        ],
+      } satisfies SavedDraft;
+      const saved = { ...record, sessionId: crypto.randomUUID(), text: "Unsent draft" };
+      const claimed = {
+        ...record,
+        sessionId: crypto.randomUUID(),
+        status: "activating",
+        revision: 2,
+        text: "Possibly unsent draft",
+      } satisfies SavedDraft;
+      const file = join(directory, "saved-drafts.json");
+      await writeFile(file, JSON.stringify({ version: 1, records: [activated, saved, claimed] }));
+      const expected = [{ ...activated, text: "", attachments: [] }, saved, claimed];
+      const list = Effect.flatMap(SavedDraftStorage, (storage) => storage.list());
+      expect(await run(directory, list)).toEqual(expected);
+      const rewritten = await readFile(file, "utf8");
+      expect(rewritten.length).toBeLessThan(2048);
+      expect(await run(directory, list)).toEqual(expected);
+      expect(await readFile(file, "utf8")).toBe(rewritten);
     });
   });
 

@@ -100,6 +100,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
   adapter?: CakeSessionRuntimesAdapter;
   models?: ReadonlyArray<typeof PiModel.Type>;
   onPrompt?: (text: string, attachments: ReadonlyArray<Attachment>) => void;
+  onSessionRename?: () => Promise<void>;
   projectPath?: string;
   vscode?: Partial<VsCodeServer["Service"]>;
   terminal?: Partial<Terminal["Service"]>;
@@ -134,6 +135,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
     sessionId: "00000000-0000-4000-8000-000000000001",
   };
   const onPrompt = options?.onPrompt;
+  const onSessionRename = options?.onSessionRename;
   const runtimes = makeCakeSessionRuntimesLayer(
     options?.adapter ?? {
       sessionIds: () => Stream.empty,
@@ -152,6 +154,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
               stats.releases++;
             }),
             sessionId: current.sessionId,
+            ...(onSessionRename ? { rename: onSessionRename } : null),
             get streaming() {
               return current.streaming;
             },

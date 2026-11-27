@@ -66,6 +66,7 @@ import {
   streamWorkspaceSessionIds,
   streamWorkspaceSessions,
 } from "./runtime/session-discovery";
+import { firstTurnEvidence, type FirstTurnEvidence } from "./runtime/first-turn-evidence";
 import type { ReviewParentContext } from "./runtime/sidecar-runtime";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
@@ -383,6 +384,11 @@ export class CakeSessionRuntimes extends Context.Service<
         "workingDirectory" | "sessionDirectory" | "sessionId" | "direct"
       >,
     ) => Effect.Effect<boolean, PiSessionError>;
+    /** Targeted cold first-turn evidence for a claimed saved Draft, not catalog metadata. */
+    readonly firstTurnEvidence: (
+      target: PiSessionTarget,
+      expectedText: string,
+    ) => Effect.Effect<FirstTurnEvidence, PiSessionError>;
     readonly inspect: (
       target: PiSessionTarget,
       options?: { readonly includeParts?: boolean; readonly sessionFile?: string },
@@ -585,6 +591,19 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
               direct: decoded.direct,
             }),
           catch: sessionErrorValue("hasTranscript"),
+        });
+      });
+
+      const readFirstTurnEvidence = Effect.fn("CakeSessionRuntimes.firstTurnEvidence")(function* (
+        target: PiSessionTarget,
+        expectedText: string,
+      ) {
+        const decoded = yield* Schema.decodeUnknownEffect(PiSessionTarget)(target).pipe(
+          sessionError("firstTurnEvidence"),
+        );
+        return yield* Effect.tryPromise({
+          try: (signal) => firstTurnEvidence(decoded, expectedText, signal),
+          catch: sessionErrorValue("firstTurnEvidence"),
         });
       });
 
@@ -903,6 +922,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         catalogEntry,
         catalogSnapshot,
         hasTranscript,
+        firstTurnEvidence: readFirstTurnEvidence,
         inspect,
         acquire,
         acquireCurrent,
