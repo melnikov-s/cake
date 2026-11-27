@@ -11,11 +11,13 @@ import {
 } from "@earendil-works/pi-durable-ai";
 import { getCurrentSystemMessage } from "@earendil-works/pi-durable-ai/utils/transcript";
 import {
+  CompactionEntry,
   Harness,
   LiveDoc,
   ProviderDoc,
   ResetEntry,
   SystemEntry,
+  UserEntry,
   defineDoc,
   type CommitChange,
   type CommitPublication,
@@ -238,18 +240,50 @@ export async function openDurableChatEngine(options: {
     options.projectRequestMessages?.(messages) ?? messages;
   const isLegacyTutorHead = (id: EntryId | undefined, boundary: Boundary | undefined) =>
     options.tutor && boundary && id === boundary.marker && boundary.tutorMemoryMarker !== id;
-  const withoutLegacyTutorHandoff = (
+  const withoutUnsafeTutorSummaries = (
     active: Awaited<ReturnType<Conversation["context"]>>,
     boundary: Boundary | undefined,
   ) => {
-    // Old Tutor memory may already summarize a key. Omit the derived handoff, not
-    // the originals or any real learner inputs copied into the same reset.
+    if (!options.tutor) return active.messages;
+    if (CompactionEntry.is(active.head)) {
+      // An old SDK summary may paraphrase the key. Its retained range may also
+      // start inside an assessment, without the input that identifies it as private.
+      const omitted = new Set(active.contributions[0]);
+      for (let i = 1; i < active.entries.length && !UserEntry.is(active.entries[i]); i++)
+        for (const message of active.contributions[i] ?? [])
+          if (message.role === "assistant" || message.role === "toolResult") omitted.add(message);
+      return active.messages.filter((message) => !omitted.has(message));
+    }
+    // An old Cake reset may likewise summarize a key. Keep real learner inputs
+    // copied into the same reset and omit only its derived handoff.
     if (!isLegacyTutorHead(active.head?.id, boundary)) return active.messages;
     const head = active.entries.findIndex(({ id }) => id === active.head?.id);
     const handoff = active.contributions[head]?.find(({ role }) => role === "user");
     return handoff ? active.messages.filter((message) => message !== handoff) : active.messages;
   };
   const models = durableModelFacade(options.models, {
+    ...(options.tutor && {
+      // Pi Durable uses completeSimple for SDK compaction. A pre-upgrade task can
+      // resume at the summarize checkpoint, after the beforeCompact hook.
+      completeSimple: async (model) => ({
+        role: "assistant",
+        content: [],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        timestamp: now(),
+        stopReason: "error",
+        errorMessage: "Tutor uses filtered memory for compaction. Run /compact again.",
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+      }),
+    }),
     streamSimple(model, request, streamOptions) {
       const stream = createAssistantMessageEventStream();
       let preparing = true;
@@ -341,7 +375,7 @@ export async function openDurableChatEngine(options: {
         const policy = await Schema.decodeUnknownPromise(ContextPolicy)(
           (await harness.snapshot(ContextPolicyDoc, root.id, context)) ?? { requestHead: null },
         );
-        const projected = projectRequest(withoutLegacyTutorHandoff(active, boundary));
+        const projected = projectRequest(withoutUnsafeTutorSummaries(active, boundary));
         const previousRequest =
           policy?.requestHead === (active.head?.id ?? null) &&
           policy.requestSystem === durableSystemFingerprint(projected) &&
@@ -523,7 +557,7 @@ export async function openDurableChatEngine(options: {
           const requestedAt = now();
           await acknowledgeScheduledInputs(root, options.storage, requestedAt);
           const evidence = durableCacheEvidence(model.api);
-          const outgoing = projectRequest(withoutLegacyTutorHandoff(active, boundary));
+          const outgoing = projectRequest(withoutUnsafeTutorSummaries(active, boundary));
           preparing = false;
           const source = options.models.streamSimple(
             model,
@@ -819,7 +853,10 @@ export async function openDurableChatEngine(options: {
             throw new Error("Wait for this chat to finish before compacting.");
           const revision = contextRevision;
           const active = await root.context(context);
-          const before = durableContextBreakdown(projectRequest(active.messages));
+          const boundary = await harness.snapshot(BoundaryDoc, root.id, context);
+          const before = durableContextBreakdown(
+            projectRequest(withoutUnsafeTutorSummaries(active, boundary)),
+          );
           const system = getCurrentSystemMessage(active.messages);
           const base = system ? [system] : [];
           const { limit } = durableAdmission(
@@ -886,7 +923,7 @@ export async function openDurableChatEngine(options: {
             : undefined;
         const configuredLimitTokens =
           options.contextLimitTokens?.() ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS;
-        const projected = projectRequest(withoutLegacyTutorHandoff(active, boundary));
+        const projected = projectRequest(withoutUnsafeTutorSummaries(active, boundary));
         const cache =
           policy?.requestHead === (active.head?.id ?? null) &&
           policy.requestSystem === durableSystemFingerprint(projected) &&
@@ -914,7 +951,11 @@ export async function openDurableChatEngine(options: {
           context.head?.id === boundary?.marker && !isLegacyTutorHead(context.head?.id, boundary)
             ? context.head?.model?.find((message) => message.role === "user")
             : undefined;
-        return durableContextInspection(withoutLegacyTutorHandoff(context, boundary), cwd, handoff);
+        return durableContextInspection(
+          withoutUnsafeTutorSummaries(context, boundary),
+          cwd,
+          handoff,
+        );
       },
       async close() {
         commits.detach();

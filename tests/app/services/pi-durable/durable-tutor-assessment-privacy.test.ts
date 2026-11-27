@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   AssistantEntry,
+  CompactionEntry,
   MemoryStorage,
   ToolResultEntry,
   UserEntry,
@@ -355,6 +356,62 @@ it("keeps an open quiz's private originals out of Return to Chat, teaching and c
   const originals = JSON.stringify((await root.entries({}, 100, undefined, context)).items);
   for (const marker of [secret, correctOption, privateReply, privateReasoning])
     expect(originals).toContain(marker);
+});
+
+it("omits an old SDK compaction and any orphaned assessment reply; raw SDK compaction cannot run again", async () => {
+  const learning = openTopicStorage(":memory:");
+  cleanups.push(() => learning.close());
+  const active = learning.select({ _tag: "CreateTopic", title: "Arithmetic" });
+  if (!active) throw new Error("Expected a Tutor topic");
+  const legacySummary = "PRIVATE_SDK_SUMMARY_PARAPHRASE";
+  const privateReply = "PRIVATE_ASSESSMENT_REPLY_AT_CUT";
+  const { models, requests } = durableModels();
+  const completeSimple = vi
+    .spyOn(models, "completeSimple")
+    .mockResolvedValue(durableAnswer("Unexpected raw summary"));
+  const { root, harness, contextInspection } = await fixture(models, [], {
+    tutor: true,
+    projectRequestMessages: tutorRequestMessages(learning),
+    settings: { compaction: { keepRecentTokens: 32 } },
+  });
+  await root.commit(async (tx) => {
+    const user = (content: string) => ({ role: "user" as const, content, timestamp: 1 });
+    await tx.appendEntry(UserEntry, root.id, {
+      model: [
+        user(
+          encodeTutorCheckpointTurn({ _tag: "Start", kind: "quiz", target: { itemId: active.id } }),
+        ),
+      ],
+    });
+    // Pi's cut can point to an assistant entry rather than the preceding learner input.
+    const firstKept = await tx.appendEntry(AssistantEntry, root.id, {
+      model: [durableAnswer(privateReply)],
+    });
+    await tx.appendEntry(UserEntry, root.id, { model: [user("Retained learner question")] });
+    await tx.appendEntry(CompactionEntry, root.id, {
+      head: firstKept.id,
+      data: { reason: "manual" },
+      model: [user(legacySummary)],
+    });
+  }, context);
+  const inspection = JSON.stringify(await contextInspection("/fixture"));
+  expect(inspection).not.toContain(legacySummary);
+  expect(inspection).not.toContain(privateReply);
+  await sendTutorInput(root, "Keep teaching. ".repeat(60));
+  const wire = JSON.stringify(requests.at(-1));
+  expect(wire).not.toContain(legacySummary);
+  expect(wire).not.toContain(privateReply);
+  expect(wire).toContain("Retained learner question");
+  const job = await root.compact(undefined, context);
+  const settled = await harness.waitForTask(job, context);
+  expect(settled.state.outcome).toMatchObject({
+    status: "failed",
+    error: { message: expect.stringContaining("Run /compact again") },
+  });
+  expect(completeSimple).not.toHaveBeenCalled();
+  const originals = JSON.stringify((await root.entries({}, 100, undefined, context)).items);
+  expect(originals).toContain(legacySummary);
+  expect(originals).toContain(privateReply);
 });
 
 it("does not send legacy Tutor summaries and rebuilds the memory handoff without assessment originals", async () => {

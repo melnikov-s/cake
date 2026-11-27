@@ -158,6 +158,7 @@ const unsupported = async () => {
 export type DurableCakeChatRuntime = CakeSessionRuntime & {
   readonly assistantContext: (context: AssistantContext | null) => Promise<void>;
   readonly assistantContextSessionId: () => Promise<string | undefined>;
+  readonly compactMemory: () => Promise<void>;
   readonly sideChats?: DurableSideChats;
   readonly tutor?: {
     select: (input: TutorSelection) => Promise<TutorState>;
@@ -1218,6 +1219,12 @@ export async function createDurableCakeChatRuntime(
       await setDurableUserMessageMarkdown(engine.root, entryId, markdown);
     },
     async compact(instructions) {
+      if (tutor) {
+        // OptMem reuses persisted nodes; it cannot retroactively apply a one-off prompt.
+        if (instructions?.trim()) throw new Error("Use /compact without instructions in Tutor.");
+        await runtime.compactMemory();
+        return;
+      }
       agy?.requireIdle();
       requireSelection();
       const job = await engine.root.compact(instructions, BACKGROUND_CONTEXT);
