@@ -11,6 +11,7 @@ import {
   SECTION_BUDGET,
   tutorTokenEstimate,
 } from "../../../src/services/tutor/book-sections";
+import { tutorPdfPageQuality } from "../../../src/services/tutor/pdf-source-quality";
 import { openTopicStorage } from "../../../src/services/tutor/topic-storage";
 import { tutorPdfFixture } from "../../fixtures/tutor-pdf";
 
@@ -237,6 +238,7 @@ it("corroborates a page-one reset with consecutive edge labels and rejects a lon
       {
         title: null,
         pages,
+        pageQualities: pages.map(tutorPdfPageQuality),
         bookmarks: [],
         pageOneOffset: null,
         warning: null,

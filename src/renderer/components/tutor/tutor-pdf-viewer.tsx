@@ -216,7 +216,9 @@ const TutorPdfViewer = observer(function TutorPdfViewer({
             ? "No selectable text on this page."
             : pageQuality === "garbled"
               ? "Extracted text is garbled."
-              : "This page has little selectable text."}{" "}
+              : pageQuality === "layout"
+                ? "Tutor skips this page’s text because its reading order is unreliable."
+                : "This page has little selectable text."}{" "}
           Text search does not use OCR. With a vision-capable model, ask Tutor to inspect PDF page{" "}
           {page}.
         </p>

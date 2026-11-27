@@ -75,7 +75,7 @@ export async function importTutorBook(
       signal,
       infer,
     );
-    const prepared = await prepareTutorSections(pdf.pages, outline, signal);
+    const prepared = await prepareTutorSections(pdf, outline, signal);
     signal.throwIfAborted();
     await rename(staging, final);
     publishedFile = true;

@@ -31,7 +31,7 @@ export interface TutorTopic extends Schema.Schema.Type<typeof TutorTopic> {}
 
 const TutorPage = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5000 }));
 export const TutorQuote = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1200));
-export const TutorPdfPageQuality = Schema.Literals(["empty", "sparse", "garbled"]);
+export const TutorPdfPageQuality = Schema.Literals(["empty", "sparse", "garbled", "layout"]);
 export type TutorPdfPageQuality = typeof TutorPdfPageQuality.Type;
 export const TutorPageOneSource = Schema.Literals(["labels", "page-text", "manual", "unconfirmed"]);
 export const TutorPdfPageLimit = Schema.Struct({

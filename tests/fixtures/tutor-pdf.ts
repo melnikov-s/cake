@@ -7,6 +7,7 @@ export function tutorPdfFixture({
   fontSize = 18,
   diagramPages = [],
   japaneseTitlePage,
+  positionedText = {},
 }: {
   readonly title?: string;
   readonly pages: readonly (readonly string[])[];
@@ -15,6 +16,9 @@ export function tutorPdfFixture({
   readonly fontSize?: number;
   readonly diagramPages?: readonly number[];
   readonly japaneseTitlePage?: number;
+  readonly positionedText?: Readonly<
+    Record<number, readonly { readonly x: number; readonly y: number; readonly text: string }[]>
+  >;
 }) {
   const objects: string[] = ["", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
   const push = (value: string) => objects.push(value);
@@ -42,7 +46,10 @@ export function tutorPdfFixture({
       japaneseTitlePage === index + 1
         ? "BT /F2 24 Tf 50 440 Td <65E5672C8A9E> Tj ET\n" // 日本語 via a predefined PDF CMap.
         : "";
-    const contents = `${diagram}${japanese}BT /F1 ${fontSize} Tf 50 730 Td 27 TL\n${lines.map((line, i) => `${i ? "T* " : ""}${literal(line)} Tj`).join("\n")}\nET\n`;
+    const positioned = (positionedText[index + 1] ?? [])
+      .map(({ x, y, text }) => `BT /F1 ${fontSize} Tf ${x} ${y} Td ${literal(text)} Tj ET\n`)
+      .join("");
+    const contents = `${diagram}${japanese}${positioned}BT /F1 ${fontSize} Tf 50 730 Td 27 TL\n${lines.map((line, i) => `${i ? "T* " : ""}${literal(line)} Tj`).join("\n")}\nET\n`;
     const stream = push(
       `<< /Length ${Buffer.byteLength(contents)} >>\nstream\n${contents}endstream`,
     );

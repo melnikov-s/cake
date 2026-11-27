@@ -19,6 +19,7 @@ import {
 import { isTutorCheckpointTurn } from "../../contracts/tutor/tutor-checkpoint";
 import { isTutorMindMapCommand } from "../../contracts/tutor/tutor-mind-map";
 import { suggestedTutorBookSection } from "../../contracts/tutor/tutor-book-progress";
+import { canUseTutorPdfText } from "../tutor/pdf-source-quality";
 import type { TopicStorage } from "../tutor/topic-storage";
 import { durableInputPresentation } from "./durable-input-presentation";
 import {
@@ -89,15 +90,17 @@ const sectionContext = (topics: TopicStorage, book: TutorBook) => {
     book.limitedPages?.filter(
       ({ physicalPage }) => physicalPage >= section.startPage && physicalPage <= section.endPage,
     ) ?? [];
-  const garbled = new Set(
-    limited.filter(({ quality }) => quality === "garbled").map(({ physicalPage }) => physicalPage),
+  const excluded = new Set(
+    limited
+      .filter(({ quality }) => !canUseTutorPdfText(quality))
+      .map(({ physicalPage }) => physicalPage),
   );
-  // Books stored before page quality was indexed may still contain garbled fragments.
-  const text = garbled.size
+  // Older books may still contain raw fragments for excluded pages.
+  const text = excluded.size
     ? section.text.replace(
         /^(\[PDF page (\d+)\])[\s\S]*?(?=^\[PDF page \d+\]|(?![\s\S]))/gm,
         (whole, marker: string, page: string) =>
-          garbled.has(Number(page)) ? `${marker}\n\n` : whole,
+          excluded.has(Number(page)) ? `${marker}\n\n` : whole,
       )
     : section.text;
   return { ...section, text, limitedPageCount: limited.length, limitedPages: limited.slice(0, 8) };

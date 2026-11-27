@@ -3,7 +3,11 @@ import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import { Option, Schema } from "effect";
 import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { planTutorSections } from "./book-sections.ts";
-import { tutorPdfPageQuality, TUTOR_PDF_SCAN_WARNING } from "./pdf-source-quality.ts";
+import {
+  tutorPdfPageQuality,
+  TUTOR_PDF_SCAN_WARNING,
+  type PdfPageQuality,
+} from "./pdf-source-quality.ts";
 import { pdfDocumentOptions } from "./pdf-worker-assets.ts";
 import { TutorPdfWorkerRequest } from "./pdf-worker-contract.ts";
 
@@ -11,6 +15,7 @@ export type PdfChapterStart = { title: string; startPage: number };
 export interface ExtractedTutorPdf {
   title: string | null;
   pages: string[];
+  pageQualities: PdfPageQuality[];
   bookmarks: PdfChapterStart[];
   pageOneOffset: number | null;
   warning: string | null;
@@ -19,20 +24,57 @@ export interface ExtractedTutorPdf {
 const MAX_PAGES = 5000;
 const MAX_EXTRACTED_CHARACTERS = 12_000_000;
 
-// Adapted from Learn Anything's outlinePageCleanup.ts: tolerance-group glyphs
-// by vertical position, then read each line from left to right.
-function pageText(items: { text: string; x: number; y: number; height: number }[]) {
-  const lines: { y: number; height: number; items: typeof items }[] = [];
-  for (const item of items.sort((a, b) => b.y - a.y || a.x - b.x)) {
-    const line = lines.at(-1);
-    if (line && Math.abs(line.y - item.y) <= 2.5) line.items.push(item);
-    else lines.push({ y: item.y, height: item.height, items: [item] });
+type TextItem = { text: string; x: number; y: number; height: number; width: number };
+const BASELINE_TOLERANCE = 2.5;
+
+function groupRows(items: TextItem[], visual: boolean) {
+  const rows: { y: number; height: number; items: TextItem[] }[] = [];
+  for (const item of items) {
+    const row = rows.at(-1);
+    // Nearby column baselines need not align exactly. Only use the wider tolerance for detection.
+    const tolerance =
+      visual && row
+        ? Math.max(BASELINE_TOLERANCE, 0.65 * Math.min(row.height, item.height))
+        : BASELINE_TOLERANCE;
+    if (row && row.y - item.y <= tolerance) row.items.push(item);
+    else rows.push({ y: item.y, height: item.height, items: [item] });
   }
+  for (const row of rows) row.items.sort((a, b) => a.x - b.x);
+  return rows;
+}
+
+function hasRepeatedColumnGap(items: TextItem[]) {
+  const alignments = new Map<number, number>();
+  for (const row of groupRows(items, true)) {
+    const starts = new Set<number>();
+    let right = -Infinity;
+    for (const item of row.items) {
+      if (Number.isFinite(right) && item.x - right >= Math.max(10, row.height * 1.2))
+        starts.add(Math.round(item.x / 8));
+      right = Math.max(right, item.x + item.width);
+    }
+    for (const start of starts) {
+      const count = (alignments.get(start) ?? 0) + 1;
+      // A recurring wide gap with an aligned next block indicates separate text blocks,
+      // not a wide heading, an occasional justified line, or ordinary word spacing.
+      if (count >= 3) return true;
+      alignments.set(start, count);
+    }
+  }
+  return false;
+}
+
+// Adapted from Learn Anything's outlinePageCleanup.ts: tolerance-group glyphs
+// by vertical position, then read each line from left to right. Do not use that
+// ordering when it would mingle independent blocks (columns, tables or diagrams).
+function pageText(items: TextItem[]) {
+  items.sort((a, b) => b.y - a.y || a.x - b.x);
+  if (hasRepeatedColumnGap(items)) return null;
+  const lines = groupRows(items, false);
   let text = "";
   for (const [index, line] of lines.entries()) {
     const previous = lines[index - 1];
     const next = line.items
-      .sort((a, b) => a.x - b.x)
       .map((item) => item.text)
       .join(" ")
       .replace(/[^\S\n]+/g, " ")
@@ -95,9 +137,8 @@ async function extract(path: string): Promise<ExtractedTutorPdf> {
     if (doc.numPages < 1 || doc.numPages > MAX_PAGES)
       throw new Error(`A Tutor PDF must contain 1–${MAX_PAGES} pages`);
     const pages: string[] = [];
+    const pageQualities: PdfPageQuality[] = [];
     let characters = 0;
-    let readable = 0;
-    let garbled = 0;
     for (let number = 1; number <= doc.numPages; number++) {
       const page = await doc.getPage(number);
       try {
@@ -111,16 +152,15 @@ async function extract(path: string): Promise<ExtractedTutorPdf> {
                     x: Number(item.transform[4]),
                     y: Number(item.transform[5]),
                     height: item.height,
+                    width: item.width,
                   },
                 ]
               : [],
           ),
         );
-        pages.push(text);
-        characters += text.length;
-        const quality = tutorPdfPageQuality(text);
-        if (quality === "readable") readable++;
-        if (quality === "garbled") garbled++;
+        pages.push(text ?? "");
+        pageQualities.push(text === null ? "layout" : tutorPdfPageQuality(text));
+        characters += text?.length ?? 0;
         if (characters > MAX_EXTRACTED_CHARACTERS)
           throw new Error("This PDF has more extracted text than Tutor can index");
       } finally {
@@ -136,16 +176,21 @@ async function extract(path: string): Promise<ExtractedTutorPdf> {
       Option.getOrUndefined(
         Schema.decodeUnknownOption(DocumentTitle)(metadata),
       )?.info.Title.trim() || null;
+    const warnings: string[] = [];
+    if (pageQualities.includes("layout"))
+      warnings.push(
+        "Tutor skips pages with unreliable text reading order. Check those pages in the PDF.",
+      );
+    if (pageQualities.includes("garbled"))
+      warnings.push("Tutor skips pages with garbled text. Check those pages in the PDF.");
     return {
       title,
       pages,
+      pageQualities,
       bookmarks,
       pageOneOffset: pageOneFromLabels(labels),
-      warning: !readable
-        ? TUTOR_PDF_SCAN_WARNING
-        : garbled
-          ? "Some pages have garbled text and are excluded from Tutor’s text search. Check the PDF directly."
-          : null,
+      warning:
+        warnings.join(" ") || (pageQualities.includes("readable") ? null : TUTOR_PDF_SCAN_WARNING),
     };
   } finally {
     await task.destroy();
@@ -161,14 +206,8 @@ async function processRequest() {
       const { renderPdfPageImage } = await import("./pdf-page-image.ts");
       return renderPdfPageImage(request.path, request.physicalPage);
     }
-    case "Plan": {
-      const pageQualities = request.pages.map(tutorPdfPageQuality);
-      const source = request.pages.map((page, i) => (pageQualities[i] === "garbled" ? "" : page));
-      return {
-        pageQualities,
-        plans: request.chapters.map((chapter) => planTutorSections(source, chapter)),
-      };
-    }
+    case "Plan":
+      return request.chapters.map((chapter) => planTutorSections(request.pages, chapter));
   }
 }
 

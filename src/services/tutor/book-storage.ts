@@ -6,6 +6,7 @@ import {
   TutorItemId,
   TutorPageOneSource,
   TutorPdfPageLimit,
+  type TutorPdfPageQuality,
   TutorSection,
 } from "../../contracts/tutor/tutor-state";
 import {
@@ -15,7 +16,11 @@ import {
 } from "../../contracts/tutor/tutor-page-display";
 import { PdfSourceQuality, type PlannedTutorOutline } from "./book-pipeline";
 import { tutorPdfSearch, TUTOR_PDF_SEARCH_HITS } from "./pdf-document-search";
-import { tutorPdfPageQuality, TUTOR_PDF_SCAN_WARNING } from "./pdf-source-quality";
+import {
+  canUseTutorPdfText,
+  tutorPdfPageQuality,
+  TUTOR_PDF_SCAN_WARNING,
+} from "./pdf-source-quality";
 import { checkpointChapterSource } from "./checkpoint-source";
 
 const BookRow = Schema.Struct({
@@ -73,14 +78,14 @@ function upgradePdfSourceMetadata(db: DatabaseSync) {
 
 function sectionQuality(
   section: { startPage: number; endPage: number },
-  limits: ReadonlyMap<number, string>,
+  limits: ReadonlyMap<number, TutorPdfPageQuality>,
 ) {
   let constrained = false;
   let anyText = false;
   for (let page = section.startPage; page <= section.endPage; page++) {
     const quality = limits.get(page);
     if (quality) constrained = true;
-    if (quality !== "empty" && quality !== "garbled") anyText = true;
+    if (!quality || canUseTutorPdfText(quality)) anyText = true;
   }
   return !anyText ? "unreadable" : constrained ? "partial" : "readable";
 }
@@ -376,7 +381,7 @@ export function bookStorage(db: DatabaseSync) {
       let sparsePages = 0;
       for (const value of searchPages.iterate(bookId, startPage, endPage)) {
         const { physicalPage, text, quality } = decode(value);
-        if (quality === "empty" || quality === "garbled") {
+        if (!canUseTutorPdfText(quality)) {
           skippedPages++;
           continue;
         }
@@ -408,7 +413,7 @@ export function bookStorage(db: DatabaseSync) {
       if (snippet) {
         const extracted = db
           .prepare(
-            "SELECT plain_text FROM tutor_pdf_pages WHERE book_id = ? AND page_number = ? AND source_quality <> 'garbled'",
+            "SELECT plain_text FROM tutor_pdf_pages WHERE book_id = ? AND page_number = ? AND source_quality IN ('readable', 'sparse')",
           )
           .get(bookId, physicalPage)?.plain_text;
         if (

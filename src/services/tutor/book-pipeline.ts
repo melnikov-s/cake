@@ -3,34 +3,33 @@ import { Schema } from "effect";
 import { TutorPdfPageQuality, type TutorPageOneSource } from "../../contracts/tutor/tutor-state";
 import type { PlannedTutorSection } from "./book-sections";
 import type { ExtractedTutorPdf, PdfChapterStart } from "./pdf-extraction";
+import { canUseTutorPdfText } from "./pdf-source-quality";
 import { TutorPdfRenderedPage, type TutorPdfWorkerRequest } from "./pdf-worker-contract";
 
 export const MAX_TUTOR_PDF_BYTES = 100 * 1024 * 1024;
 
+export const PdfSourceQuality = Schema.Union([TutorPdfPageQuality, Schema.Literal("readable")]);
 const ExtractedPdf = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   pages: Schema.mutable(Schema.Array(Schema.String)),
+  pageQualities: Schema.mutable(Schema.Array(PdfSourceQuality)),
   bookmarks: Schema.mutable(
     Schema.Array(Schema.Struct({ title: Schema.String, startPage: Schema.Int })),
   ),
   pageOneOffset: Schema.NullOr(Schema.Int),
   warning: Schema.NullOr(Schema.String),
 });
-export const PdfSourceQuality = Schema.Union([TutorPdfPageQuality, Schema.Literal("readable")]);
-const PlannedSections = Schema.Struct({
-  pageQualities: Schema.Array(PdfSourceQuality),
-  plans: Schema.Array(
-    Schema.Array(
-      Schema.Struct({
-        title: Schema.String,
-        startPage: Schema.Int,
-        endPage: Schema.Int,
-        text: Schema.String,
-        tokenEstimate: Schema.Int,
-      }),
-    ),
+const PlannedSections = Schema.Array(
+  Schema.Array(
+    Schema.Struct({
+      title: Schema.String,
+      startPage: Schema.Int,
+      endPage: Schema.Int,
+      text: Schema.String,
+      tokenEstimate: Schema.Int,
+    }),
   ),
-});
+);
 
 function runPdfWorker<A>(
   request: TutorPdfWorkerRequest,
@@ -88,21 +87,28 @@ export type PlannedTutorOutline = Omit<OpenTutorOutline, "chapters"> & {
     sections: readonly PlannedTutorSection[];
   })[];
 };
+function groundedPages({ pages, pageQualities }: ExtractedTutorPdf) {
+  if (pageQualities.length !== pages.length)
+    throw new Error("PDF worker did not return the page quality index");
+  return pages.map((page, index) => {
+    const quality = pageQualities[index];
+    return quality && canUseTutorPdfText(quality) ? page : "";
+  });
+}
+
 export async function prepareTutorSections(
-  pages: readonly string[],
+  pdf: ExtractedTutorPdf,
   outline: OpenTutorOutline,
   signal: AbortSignal,
 ): Promise<PlannedTutorOutline> {
-  const { plans, pageQualities } = await runPdfWorker(
-    { _tag: "Plan", pages, chapters: outline.chapters },
+  const plans = await runPdfWorker(
+    { _tag: "Plan", pages: groundedPages(pdf), chapters: outline.chapters },
     PlannedSections,
     signal,
   );
-  if (pageQualities.length !== pages.length)
-    throw new Error("PDF worker did not return the page quality index");
   return {
     ...outline,
-    pageQualities,
+    pageQualities: pdf.pageQualities,
     chapters: outline.chapters.map((chapter, index) => {
       const sections = plans[index];
       if (!sections?.length) throw new Error("PDF worker did not return sections for this chapter");
@@ -194,9 +200,10 @@ export async function planTutorOutline(
   signal: AbortSignal,
   infer?: TutorOutlineModel,
 ) {
-  const count = pdf.pages.length;
+  const pages = groundedPages(pdf);
+  const count = pages.length;
   let title = safeTitle(pdf.title ?? "") || safeTitle(filename) || "Untitled PDF";
-  const printedPageOne = localPageOne(pdf.pages);
+  const printedPageOne = localPageOne(pages);
   const labelPageOne = pdf.pageOneOffset;
   const pageOneOffset = labelPageOne ?? printedPageOne ?? 1;
   const pageOneSource: typeof TutorPageOneSource.Type =
@@ -206,7 +213,7 @@ export async function planTutorOutline(
   let outlineSource: "bookmarks" | "estimated" | "local" =
     starts.length >= 2 ? "bookmarks" : "local";
   if (outlineSource === "local") {
-    const sample = outlineSample(pdf.pages);
+    const sample = outlineSample(pages);
     if (sample && infer) {
       try {
         const raw = await infer(
@@ -230,7 +237,7 @@ export async function planTutorOutline(
     }
     if (outlineSource === "local") {
       const openerStarts = normalizeStarts(
-        pdf.pages.flatMap((page, index) => {
+        pages.flatMap((page, index) => {
           const firstLines = page.split("\n", 4).slice(0, 3);
           if (firstLines.some((line) => /^(?:table of )?contents$/i.test(line))) return [];
           const heading = firstLines.find((line) =>
