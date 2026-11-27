@@ -261,7 +261,7 @@ it("loads the targeted extract for only the current checkpoint request and exclu
   };
   await send(encodeTutorCheckpointTurn({ _tag: "Start", kind: "quiz", target }));
   const messages = fixture.requests[1]?.messages ?? [];
-  const section = getCurrentSystemMessage(messages)?.sections.tutor_context;
+  const section = getCurrentSystemMessage(messages)?.sections?.tutor_context;
   expect(section).toContain(activeText);
   expect(section).not.toContain(targetText);
   expect(section).toContain('"focusedConcept":{"id":"closure"');

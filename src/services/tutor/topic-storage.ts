@@ -5,9 +5,10 @@ import {
   TutorItemId,
   TutorState,
   TutorTopic,
+  type TutorBook,
   type TutorSelection,
 } from "../../contracts/tutor/tutor-state";
-import { type TutorMindMapInput } from "../../contracts/tutor/tutor-mind-map";
+import type { TutorMindMapInput, TutorMindMapScope } from "../../contracts/tutor/tutor-mind-map";
 import { bookStorage } from "./book-storage";
 import { checkpointSectionSource } from "./checkpoint-source";
 import { openCheckpointStorage, type CheckpointStorageOptions } from "./checkpoint-storage";
@@ -103,7 +104,9 @@ export function openTopicStorage(path: string, now = Date.now) {
     if (!chapter) throw new Error("No current Tutor chapter");
     return { ...book, ...chapter };
   };
-  const mapContext = (active = getContext()) => {
+  const mapContext = (
+    active = getContext(),
+  ): (TutorMindMapScope & { skills: TutorTopic["skills"]; book?: TutorBook }) | null => {
     if (!active) return null;
     const scope = { itemId: active.id, skills: active.skills };
     return active.kind === "book"
