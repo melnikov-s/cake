@@ -262,7 +262,7 @@ it.effect(
             },
           }),
           Layer.mock(ReviewStorage, {
-            changes: () => Stream.succeed(1),
+            subscribeChanges: () => Effect.succeed(Stream.empty),
             agentSessionDirectory: () => {
               throw new Error("Metadata must not create Pi sessions");
             },
@@ -277,7 +277,7 @@ it.effect(
             currentStatus: () =>
               Effect.succeed({ streaming: true, pending: false, persisted: true }),
           }),
-          Layer.mock(SessionCatalogChanges, { initialThenChanges: (initial) => initial }),
+          Layer.mock(SessionCatalogChanges, { subscribe: () => Effect.succeed(Stream.empty) }),
         ),
       ),
     );
@@ -327,7 +327,7 @@ it.effect("does not republish unchanged worker metadata for unrelated coordinato
   ),
 );
 
-it.effect("does not republish empty discussion metadata for unrelated storage changes", () =>
+it.effect("does not republish unchanged discussion metadata on resync", () =>
   Effect.gen(function* () {
     const stream = yield* discussions.observeMetadata({
       workingDirectory: "/project",
@@ -339,7 +339,8 @@ it.effect("does not republish empty discussion metadata for unrelated storage ch
       Layer.mergeAll(
         Layer.mock(DiscussionSessionEnvironment, { list: () => Effect.succeed([]) }),
         Layer.mock(ReviewStorage, {
-          changes: () => Stream.make(1, 2, 3, 4),
+          subscribeChanges: () =>
+            Effect.succeed(Stream.make({ _tag: "Resync" }, { _tag: "Resync" })),
           agentSessionDirectory: () => {
             throw new Error("Metadata must not request session paths");
           },
@@ -351,7 +352,7 @@ it.effect("does not republish empty discussion metadata for unrelated storage ch
           },
         }),
         fakeCakeSessionRuntimes(),
-        Layer.mock(SessionCatalogChanges, { initialThenChanges: () => Stream.empty }),
+        Layer.mock(SessionCatalogChanges, { subscribe: () => Effect.succeed(Stream.empty) }),
       ),
     ),
   ),

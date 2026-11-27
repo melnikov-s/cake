@@ -1,4 +1,5 @@
-import { Context, Schema, type Effect, type Stream } from "effect";
+import { Context, Schema, type Effect, type Scope, type Stream } from "effect";
+import type { ChangeFeedResync } from "../change-feeds/ChangeFeed";
 import type {
   ReviewAnchor,
   ReviewThread,
@@ -10,8 +11,18 @@ export class ReviewStorageError extends Schema.TaggedError<ReviewStorageError>()
   { operation: Schema.String, message: Schema.String },
 ) {}
 
+export interface ReviewStorageChange {
+  readonly _tag: "Changed";
+  readonly workspacePath: string;
+  readonly sessionId: string;
+}
+
 export interface ReviewStorageService {
-  readonly changes: () => Stream.Stream<number>;
+  /** Subscribe before reading the parent's records. Resync means notices were missed. */
+  readonly subscribeChanges: (
+    workspacePath: string,
+    sessionId: string,
+  ) => Effect.Effect<Stream.Stream<ReviewStorageChange | ChangeFeedResync>, never, Scope.Scope>;
   readonly agentSessionDirectory: (
     workingDirectory: string,
     sessionId: string,

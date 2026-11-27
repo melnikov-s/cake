@@ -381,7 +381,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
     Layer.mock(ArtifactProjection, {}),
     Layer.mock(ArtifactGarbageCollector, {}),
     Layer.mock(ReviewStorage, {
-      changes: () => Stream.concat(Stream.succeed(0), Stream.never),
+      subscribeChanges: () => Effect.succeed(Stream.never),
       agentSessionDirectory: () => {
         throw new Error("Unused reviews");
       },

@@ -1,4 +1,4 @@
-import { Cache, Context, Effect, Equal, Hash, Layer, Ref, Stream } from "effect";
+import { Cache, Context, Effect, Equal, Hash, Layer, Ref, Stream, type Scope } from "effect";
 import {
   isChangeFeedResync,
   makeChangeFeed,
@@ -55,6 +55,13 @@ export type SessionCatalogChange =
       readonly sessionDirectory: string;
     }
   | {
+      readonly _tag: "ProjectSessionTurnSettled";
+      readonly sessionId: string;
+      readonly projectPath: string;
+      readonly workingDirectory: string;
+      readonly sessionDirectory: string;
+    }
+  | {
       readonly _tag: "DiscussionSessionActivityChanged";
       readonly sessionId: string;
       readonly parentSessionId: string;
@@ -103,6 +110,12 @@ export class SessionCatalogChanges extends Context.Service<
   {
     /** Never waits for subscribers, so it is safe while holding turn admission. */
     readonly publish: (change: SessionCatalogChange) => Effect.Effect<void>;
+    /** Subscribe in the caller's Scope before reading a snapshot or composing other feeds. */
+    readonly subscribe: () => Effect.Effect<
+      Stream.Stream<SessionCatalogChange | SessionCatalogResync>,
+      never,
+      Scope.Scope
+    >;
     /**
      * Subscribes before consuming the finite initial scan, so mutations cannot fall in a gap.
      * A subscriber that fell behind gets one `Resync` in place of the changes it missed.
@@ -136,6 +149,12 @@ export class SessionCatalogChanges extends Context.Service<
           ProjectSessionError
         >;
       }>({ name: "session-catalog", capacity: 1_024 });
+      const subscribe = Effect.fn("SessionCatalogChanges.subscribe")(function* () {
+        const subscription = yield* changes.subscribe();
+        return subscription.pipe(
+          Stream.map((item) => (isChangeFeedResync(item) ? item : item.change)),
+        );
+      });
       return SessionCatalogChanges.of({
         publish: Effect.fn("SessionCatalogChanges.publish")(function* (change) {
           // An envelope lives only as long as its subscribers' pending change.
@@ -147,21 +166,10 @@ export class SessionCatalogChanges extends Context.Service<
           const nextRevision = yield* Ref.updateAndGet(revision, (value) => value + 1);
           yield* changes.publish({ revision: nextRevision, change, projections });
         }),
+        subscribe,
         initialThenChanges: (initial) =>
           Stream.unwrap(
-            changes
-              .subscribe()
-              .pipe(
-                Effect.map((subscription) =>
-                  initial.pipe(
-                    Stream.concat(
-                      subscription.pipe(
-                        Stream.map((item) => (isChangeFeedResync(item) ? item : item.change)),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            subscribe().pipe(Effect.map((subscription) => Stream.concat(initial, subscription))),
           ),
         initialThenProjectChanges: (initial, key, project) =>
           Stream.unwrap(

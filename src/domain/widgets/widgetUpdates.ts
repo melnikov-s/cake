@@ -50,6 +50,7 @@ const eventSource = Effect.fn("WidgetUpdates.eventSource")(function* (
           ![
             "ProjectSessionChanged",
             "ProjectSessionActivityChanged",
+            "ProjectSessionTurnSettled",
             "CakeChatSessionChanged",
           ].includes(change._tag)
         )

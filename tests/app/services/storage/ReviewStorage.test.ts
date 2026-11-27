@@ -3,7 +3,11 @@ import { it } from "@effect/vitest";
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { describe, expect } from "vitest";
-import { Deferred, Effect, Fiber, FileSystem, Layer, Path, Schema, Stream } from "effect";
+import { Deferred, Effect, Fiber, FileSystem, Layer, Path, Queue, Schema, Stream } from "effect";
+import type { DiscussionCatalogUpdate } from "../../../../src/contracts/application/catalog-data";
+import { observeCatalog } from "../../../../src/domain/discussion-sessions/discussionSessions";
+import { makeDiscussionSessionEnvironmentLive } from "../../../../src/layers/DiscussionSessionEnvironmentLive";
+import { fakeCakeSessionRuntimes } from "../../../helpers/fakes/cakeSessionRuntimes";
 import {
   reviewThreadRecordSchema,
   type ReviewSessionProjection,
@@ -50,18 +54,96 @@ const withStorage = <A, E, R>(
   }).pipe(Effect.scoped, Effect.provide(TestPlatformLive));
 
 describe("ReviewStorage Discussion metadata", () => {
-  it.effect("publishes a current-first revision stream for review mutations", () =>
-    withStorage("cake-review-revisions-", (storage) =>
-      Effect.gen(function* () {
-        const observer = yield* storage
-          .changes()
-          .pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
-        yield* Effect.yieldNow;
-        yield* storage.createDiscussion("/project", "session", codeAnchor);
-        const revisions = yield* Fiber.join(observer);
-        expect([...revisions]).toEqual([0, 1]);
+  it.effect(
+    "renaming an unrelated Discussion loads zero of the observed parent's 12 transcripts",
+    () =>
+      withStorage("cake-review-notices-", (storage, _fileSystem, path, root) => {
+        const inspected: string[] = [];
+        return Effect.gen(function* () {
+          const parentB = yield* storage.createDiscussion("/project", "B", codeAnchor);
+          const otherWorkspace = yield* storage.createDiscussion("/other-project", "A", codeAnchor);
+          const parentA = yield* Effect.forEach(
+            Array.from({ length: 12 }, (_, index) => `sidecar-${index}`),
+            (sessionId) =>
+              Effect.gen(function* () {
+                const thread = yield* storage.createDiscussion("/project", "A", codeAnchor);
+                return yield* storage.linkDiscussionSidecar("/project", "A", thread.id, {
+                  sessionId,
+                  sessionFile: path.join(root, `${sessionId}.jsonl`),
+                });
+              }),
+          );
+          const watchParent = (parentSessionId: string) =>
+            Effect.gen(function* () {
+              const queue = yield* Queue.unbounded<DiscussionCatalogUpdate>();
+              yield* (yield* observeCatalog({
+                workingDirectory: "/project",
+                parentSessionId,
+              })).pipe(
+                Stream.runForEach((update) => Queue.offer(queue, update)),
+                Effect.forkScoped,
+              );
+              const initial = yield* Queue.take(queue);
+              expect(initial._tag).toBe("Snapshot");
+              return queue;
+            });
+          const firstA = yield* watchParent("A");
+          const secondA = yield* watchParent("A");
+          const watchB = yield* watchParent("B");
+          expect(inspected).toHaveLength(24);
+          inspected.length = 0;
+          yield* storage.setDiscussionTitle("/project", "B", parentB.id, "Renamed B");
+          yield* storage.setDiscussionTitle(
+            "/other-project",
+            "A",
+            otherWorkspace.id,
+            "Other checkout",
+          );
+          const b = yield* Queue.take(watchB);
+          expect(b._tag === "Event" && b.event.threads[0]?.title).toBe("Renamed B");
+          // Following the unrelated write with A's own write is a barrier on the
+          // ordered feed, not a sleep or a race against the two A observers.
+          const firstThread = parentA[0]!;
+          yield* storage.setDiscussionTitle("/project", "A", firstThread.id, "Renamed A");
+          for (const queue of [firstA, secondA]) {
+            const update = yield* Queue.take(queue);
+            expect(
+              update._tag === "Event" &&
+                update.event.threads.find(({ id }) => id === firstThread.id)?.title,
+            ).toBe("Renamed A");
+            expect(update.revision).toBe(2);
+          }
+          expect(inspected).toHaveLength(24);
+          yield* storage.deleteSession("/project", "A");
+          for (const queue of [firstA, secondA]) {
+            const update = yield* Queue.take(queue);
+            expect(update._tag === "Event" && update.event.threads).toEqual([]);
+          }
+          expect(inspected).toHaveLength(24);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ReviewStorage, storage),
+              makeDiscussionSessionEnvironmentLive({
+                agentDirectory: root,
+                parentSessionDirectory: root,
+              }).pipe(Layer.provide(Layer.succeed(ReviewStorage, storage))),
+              fakeCakeSessionRuntimes({
+                inspect: (target) =>
+                  Effect.sync(() => {
+                    inspected.push(target.sessionId);
+                    return {
+                      workspacePath: target.workingDirectory,
+                      sessionId: target.sessionId,
+                      sessionFile: path.join(root, `${target.sessionId}.jsonl`),
+                      parts: [],
+                    };
+                  }),
+              }),
+            ),
+          ),
+        );
       }),
-    ),
   );
 
   it.effect("retains side-chat resolution, identity and title across storage reload", () =>

@@ -383,7 +383,7 @@ export const observeMetadata = Effect.fn("DiscussionSessions.observeMetadata")(f
   const environment = yield* DiscussionSessionEnvironment;
   const sessions = yield* CakeSessionRuntimes;
   const catalog = yield* SessionCatalogChanges;
-  const changes = (yield* ReviewStorage).changes();
+  const storage = yield* ReviewStorage;
   const project = Effect.fn("DiscussionSessions.projectMetadata")(function* (
     record: DiscussionSessionRecord,
   ): Effect.fn.Return<DiscussionThreadMetadata, DiscussionSessionError> {
@@ -409,26 +409,32 @@ export const observeMetadata = Effect.fn("DiscussionSessions.observeMetadata")(f
       updatedAt: record.updatedAt,
     };
   });
-  return changes.pipe(
-    Stream.merge(
-      catalog
-        .initialThenChanges(Stream.empty)
-        .pipe(
-          Stream.filter(
-            (change) =>
-              change._tag === "Resync" ||
-              (change._tag === "DiscussionSessionActivityChanged" &&
-                change.parentSessionId === input.parentSessionId),
-          ),
+  return Stream.unwrap(
+    Effect.gen(function* () {
+      const changes = yield* storage.subscribeChanges(
+        input.workingDirectory,
+        input.parentSessionId,
+      );
+      const activity = (yield* catalog.subscribe()).pipe(
+        Stream.filter(
+          (change) =>
+            change._tag === "Resync" ||
+            (change._tag === "DiscussionSessionActivityChanged" &&
+              change.parentSessionId === input.parentSessionId &&
+              change.workingDirectory === input.workingDirectory),
         ),
-    ),
-    Stream.mapEffect(() =>
-      environment.list(input.workingDirectory, input.parentSessionId).pipe(
+      );
+      const snapshot = Effect.suspend(() =>
+        environment.list(input.workingDirectory, input.parentSessionId),
+      ).pipe(
         asError("observeMetadata"),
         Effect.flatMap((records) => Effect.forEach(records, project, { concurrency: 8 })),
-      ),
-    ),
-    Stream.changesWith(sameMetadata),
+      );
+      return Stream.fromEffect(snapshot).pipe(
+        Stream.concat(Stream.merge(changes, activity).pipe(Stream.mapEffect(() => snapshot))),
+        Stream.changesWith(sameMetadata),
+      );
+    }),
   );
 });
 
@@ -437,16 +443,20 @@ export const observeCatalog = Effect.fn("DiscussionSessions.observeCatalog")(fun
   readonly workingDirectory: string;
   readonly parentSessionId: string;
 }) {
-  const changes = (yield* ReviewStorage).changes();
-  return changes.pipe(
+  const storage = yield* ReviewStorage;
+  return Stream.unwrap(
+    storage
+      .subscribeChanges(input.workingDirectory, input.parentSessionId)
+      .pipe(Effect.map((changes) => changes.pipe(Stream.prepend([{ _tag: "Resync" }] as const)))),
+  ).pipe(
     Stream.mapAccumEffect(
       () => 0,
-      (observationRevision) =>
+      (observationRevision, change) =>
         list(input).pipe(
           Effect.map((threads) => {
             const revision = observationRevision + 1;
             const update: DiscussionCatalogUpdate =
-              observationRevision === 0
+              change._tag === "Resync"
                 ? {
                     _tag: "Snapshot",
                     revision,

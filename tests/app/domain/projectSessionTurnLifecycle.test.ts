@@ -122,22 +122,14 @@ it.effect.each([
       });
       const state = yield* (yield* ApplicationState).current();
       expect(state.unreadSessionIds).toEqual(scenario.unread ? ["session"] : []);
-      expect(test.publish).toHaveBeenCalledTimes(scenario.unread ? 2 : 1);
+      expect(test.publish).toHaveBeenCalledOnce();
       expect(test.publish).toHaveBeenCalledWith({
-        _tag: "ProjectSessionChanged",
+        _tag: "ProjectSessionTurnSettled",
         sessionId: "session",
         projectPath: "/project",
         workingDirectory: "/project",
-        resolved: false,
+        sessionDirectory: "/sessions",
       });
-      if (scenario.unread)
-        expect(test.publish).toHaveBeenCalledWith({
-          _tag: "ProjectSessionActivityChanged",
-          sessionId: "session",
-          projectPath: "/project",
-          workingDirectory: "/project",
-          sessionDirectory: "/sessions",
-        });
       if (scenario.unread)
         expect(test.publish.mock.invocationCallOrder[0]).toBeLessThan(
           test.settle.mock.invocationCallOrder[0] ?? 0,
@@ -179,11 +171,11 @@ it.effect.each(["archive", "persistence"] as const)(
         expect(test.settle).toHaveBeenCalledOnce();
         expect(test.publish).toHaveBeenCalledOnce();
         expect(test.publish).toHaveBeenCalledWith({
-          _tag: "ProjectSessionChanged",
+          _tag: "ProjectSessionTurnSettled",
           sessionId: "session",
           projectPath: "/project",
           workingDirectory: "/project",
-          resolved: false,
+          sessionDirectory: "/sessions",
         });
         expect((yield* (yield* ApplicationState).current()).unreadSessionIds).toEqual([]);
       }).pipe(Effect.provide(test.dependencies));

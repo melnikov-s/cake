@@ -27,6 +27,17 @@ export const ProjectSessionSignalsUpdate = Schema.TaggedUnion({
     /** Explicit relationship metadata includes archives without loading list pages/transcripts. */
     purposes: Schema.optionalKey(Schema.Record(Schema.String, SessionPurpose)),
   },
+  /** Reconcile only the identities affected by membership, purpose or resolution changes. */
+  Reconciled: {
+    entries: Schema.Array(
+      Schema.Struct({
+        sessionId: Schema.String,
+        session: Schema.optionalKey(ProjectSessionSignal),
+        purpose: Schema.optionalKey(SessionPurpose),
+        resolved: Schema.Boolean,
+      }),
+    ),
+  },
   Upserted: { session: ProjectSessionSignal },
   Removed: { sessionId: Schema.String },
   Resolved: { sessionId: Schema.String },

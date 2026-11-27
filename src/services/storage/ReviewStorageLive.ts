@@ -10,7 +10,7 @@ import {
   Schema,
   Scope,
   Semaphore,
-  SubscriptionRef,
+  Stream,
 } from "effect";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -20,7 +20,8 @@ import {
   type ReviewSessionProjection,
   type ReviewThreadRecord,
 } from "../../contracts/reviews/review-contract";
-import { ReviewStorage, ReviewStorageError } from "./ReviewStorage";
+import { makeChangeFeed } from "../change-feeds/ChangeFeed";
+import { ReviewStorage, ReviewStorageError, type ReviewStorageChange } from "./ReviewStorage";
 import { atomicWriteFile } from "./internal/atomicFile";
 
 type ReviewSessionLoader = (
@@ -46,7 +47,10 @@ export const makeReviewStorageLive = (
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const revision = yield* SubscriptionRef.make(0);
+      const changes = yield* makeChangeFeed<ReviewStorageChange>({
+        name: "reviews",
+        capacity: 1_024,
+      });
       const updateLocks = yield* RcMap.make({ lookup: () => Semaphore.make(1) });
       const creationLocks = yield* RcMap.make({ lookup: () => Semaphore.make(1) });
       const contextLocks = yield* RcMap.make({ lookup: () => Semaphore.make(1) });
@@ -258,19 +262,38 @@ export const makeReviewStorageLive = (
         );
       });
 
-      const changed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        effect.pipe(Effect.tap(() => SubscriptionRef.update(revision, (value) => value + 1)));
+      const changed = <A, E, R>(
+        workspacePath: string,
+        sessionId: string,
+        effect: Effect.Effect<A, E, R>,
+      ) =>
+        effect.pipe(
+          Effect.tap(() => changes.publish({ _tag: "Changed", workspacePath, sessionId })),
+        );
       const boundary = <A, E, R>(operation: string, effect: Effect.Effect<A, E, R>) =>
         effect.pipe(Effect.mapError((cause) => storageError(operation, cause)));
 
       return ReviewStorage.of({
-        changes: () => SubscriptionRef.changes(revision),
+        subscribeChanges: Effect.fn("ReviewStorage.subscribeChanges")(
+          function* (workspacePath, sessionId) {
+            const subscription = yield* changes.subscribe();
+            return subscription.pipe(
+              Stream.filter(
+                (change) =>
+                  change._tag === "Resync" ||
+                  (change.workspacePath === workspacePath && change.sessionId === sessionId),
+              ),
+            );
+          },
+        ),
         setDiscussionTitle: Effect.fn("ReviewStorage.setDiscussionTitle")(
           (workspacePath, sessionId, threadId, title) =>
             withSessionLock(
               workspacePath,
               sessionId,
               changed(
+                workspacePath,
+                sessionId,
                 boundary(
                   "setDiscussionTitle",
                   update(workspacePath, sessionId, threadId, (record) => ({ ...record, title })),
@@ -286,6 +309,8 @@ export const makeReviewStorageLive = (
             workspacePath,
             sessionId,
             changed(
+              workspacePath,
+              sessionId,
               boundary(
                 "deleteSession",
                 Effect.all([
@@ -330,6 +355,8 @@ export const makeReviewStorageLive = (
               workspacePath,
               sessionId,
               changed(
+                workspacePath,
+                sessionId,
                 boundary(
                   "createDiscussion",
                   createDiscussionInternal(workspacePath, sessionId, anchor),
@@ -343,6 +370,8 @@ export const makeReviewStorageLive = (
               workspacePath,
               sessionId,
               changed(
+                workspacePath,
+                sessionId,
                 boundary(
                   "ensureDiscussion",
                   withKeyLock(
@@ -370,6 +399,8 @@ export const makeReviewStorageLive = (
               workspacePath,
               sessionId,
               changed(
+                workspacePath,
+                sessionId,
                 boundary(
                   "linkDiscussionSidecar",
                   Effect.gen(function* () {
@@ -393,6 +424,8 @@ export const makeReviewStorageLive = (
               workspacePath,
               sessionId,
               changed(
+                workspacePath,
+                sessionId,
                 boundary(
                   "resolve",
                   Effect.gen(function* () {
@@ -416,6 +449,8 @@ export const makeReviewStorageLive = (
               workspacePath,
               sessionId,
               changed(
+                workspacePath,
+                sessionId,
                 boundary(
                   "refreshDiscussionContext",
                   refreshReviewContext(workspacePath, sessionId),

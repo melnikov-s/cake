@@ -1898,7 +1898,7 @@ it.effect(
           Layer.mergeAll(
             f.layer,
             Layer.mock(ReviewStorage, {
-              changes: () => Stream.succeed(1).pipe(Stream.concat(Stream.never)),
+              subscribeChanges: () => Effect.succeed(Stream.never),
               agentSessionDirectory: () => "/cake/reviews/thread-1",
               reviewContextPath: () => "/cake/reviews/context.md",
               discussionParentContextPath: () => "/cake/reviews/context/parent.md",

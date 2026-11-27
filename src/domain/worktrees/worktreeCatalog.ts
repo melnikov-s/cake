@@ -75,6 +75,7 @@ export const observe = (): Stream.Stream<
           (change) =>
             change._tag === "Resync" ||
             change._tag === "ProjectSessionActivityChanged" ||
+            change._tag === "ProjectSessionTurnSettled" ||
             change._tag === "ProjectSessionChanged",
         ),
         Stream.mapEffect((change) =>

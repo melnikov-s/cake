@@ -40,6 +40,7 @@ import {
 import * as TestClock from "effect/testing/TestClock";
 import { describe, vi } from "vitest";
 import { observeSignals } from "../../../src/domain/project-sessions/projectSessionSignals";
+import { makeTurnLifecycle } from "../../../src/domain/project-sessions/projectSessionTurnLifecycle";
 import type { ProjectSessionSignalsUpdate } from "../../../src/contracts/project-sessions/project-session-signals";
 import * as projectSessionMetadata from "../../../src/domain/project-sessions/projectSessionMetadata";
 import * as projectSessionOperations from "../../../src/domain/project-sessions/projectSessionOperations";
@@ -66,6 +67,7 @@ import {
 import * as projectSessionLocations from "../../../src/domain/project-sessions/projectSessionLocations";
 import { SessionCatalog } from "../../../src/renderer/models/SessionCatalog";
 import { applySessionCatalogGroupUpdate } from "../../../src/renderer/reducers/CatalogReducer";
+import { applySessionSignalsUpdate } from "../../../src/renderer/reducers/SessionSignalsReducer";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import * as completionInbox from "../../../src/domain/conversations/completionInbox";
 import type { SessionCatalogUpdate } from "../../../src/contracts/application/catalog-data";
@@ -479,6 +481,7 @@ const makeLayer = (
         SessionCatalogChanges,
         SessionCatalogChanges.of({
           publish: (change) => Effect.sync(() => hooks.onCatalogChange?.(change)),
+          subscribe: () => Effect.succeed(Stream.empty),
           initialThenChanges: (initial) => initial,
           initialThenProjectChanges: (initial) => initial,
         }),
@@ -3923,6 +3926,268 @@ describe("Project Sessions domain", () => {
     },
   );
 
+  it.effect(
+    "projects one settled session to two background windows without rescanning 250 sessions",
+    () => {
+      const ids = Array.from({ length: 250 }, (_, index) => `session-${index}`);
+      const target = {
+        sessionId: "session-1",
+        workingDirectory: "/project",
+        sessionDirectory: "/sessions",
+      };
+      const statusReads: string[] = [];
+      let familyReads = 0;
+      let membershipReads = 0;
+      return Effect.gen(function* () {
+        const runtimes = yield* CakeSessionRuntimes;
+        const families = yield* SessionFamilyStorage;
+        const recovery = yield* RuntimeRecoveryStorage;
+        const hooks = yield* makeTurnLifecycle({
+          sessionId: target.sessionId,
+          location: {
+            ...target,
+            projectPath: "/project",
+            projectName: "Project",
+            resolvedSessionDirectory: "/resolved-sessions",
+          },
+        });
+        const observeWindow = Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<ProjectSessionSignalsUpdate>();
+          yield* (yield* observeSignals()).pipe(
+            Stream.runForEach((update) => Queue.offer(queue, update)),
+            Effect.forkScoped,
+          );
+          const snapshot = yield* Queue.take(queue);
+          assert.equal(snapshot._tag === "Snapshot" && snapshot.sessions.length, 250);
+          return queue;
+        }).pipe(
+          Effect.provideService(SessionFamilyStorage, {
+            ...families,
+            state: () => Effect.sync(() => familyReads++).pipe(Effect.andThen(families.state())),
+          }),
+          Effect.provideService(CakeSessionRuntimes, {
+            ...runtimes,
+            currentStatus: (target) =>
+              Effect.sync(() => statusReads.push(target.sessionId)).pipe(
+                Effect.andThen(runtimes.currentStatus(target)),
+              ),
+          }),
+        );
+        const first = yield* observeWindow;
+        const second = yield* observeWindow;
+        assert.equal(familyReads, 2);
+        assert.equal(membershipReads, 2);
+        assert.equal(statusReads.length, 500);
+        familyReads = 0;
+        membershipReads = 0;
+        statusReads.length = 0;
+        yield* recovery.update({
+          ...target,
+          inputs: [],
+          profile: "ProjectSession",
+          transcriptPersisted: true,
+          state: "complete",
+        });
+        yield* hooks.onTurnSettled({
+          sessionId: target.sessionId,
+          turnId: "settled-turn",
+          outcome: "complete",
+        });
+        for (const queue of [first, second]) {
+          const update = yield* Queue.take(queue);
+          assert.equal(update._tag, "Upserted");
+          if (update._tag !== "Upserted") continue;
+          assert.equal(update.session.sessionId, target.sessionId);
+          assert.equal(update.session.latestTurnOutcome, "complete");
+          assert.equal(update.session.unread, true);
+          assert.equal(update.session.running, false);
+        }
+        assert.equal(familyReads, 2);
+        assert.equal(membershipReads, 0);
+        assert.deepEqual(statusReads, [target.sessionId, target.sessionId]);
+      }).pipe(
+        Effect.provide(
+          makeLayer(undefined, {
+            sessionIds: () => Stream.fromIterable(ids),
+            onSessionIds: () => {
+              membershipReads++;
+            },
+            onCatalog: () => assert.fail("Signals must not read catalog summaries"),
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "reconciles family resolution, relocated members, and explicit archived purposes without a scan",
+    () => {
+      let membershipReads = 0;
+      let resolved = false;
+      const family = {
+        familyId: "family",
+        projectPath: "/project",
+        workingDirectory: "/project",
+        parentSessionId: "root",
+        createdAt: "2026-01-01",
+        children: [
+          {
+            sessionId: "child",
+            requestId: "child",
+            createdAt: "2026-01-01",
+            workingDirectory: "/child",
+          },
+        ],
+      };
+      return Effect.gen(function* () {
+        const changes = yield* SessionCatalogChanges;
+        const families = yield* SessionFamilyStorage;
+        const queue = yield* Queue.unbounded<ProjectSessionSignalsUpdate>();
+        yield* (yield* observeSignals()).pipe(
+          Stream.runForEach((update) => Queue.offer(queue, update)),
+          Effect.forkScoped,
+        );
+        const initial = yield* Queue.take(queue);
+        assert.equal(initial._tag === "Snapshot" && initial.sessions.length, 3);
+        const model = SessionCatalog.create();
+        applySessionSignalsUpdate(model, initial);
+        const unrelated = model.signals.find("unrelated");
+        const initialReads = membershipReads;
+        yield* families.registerPurpose({
+          sessionId: "child",
+          projectPath: "/project",
+          purpose: "delegated",
+          createdPurpose: "delegated",
+        });
+        resolved = true;
+        const transition = {
+          _tag: "ProjectSessionsTransitioned",
+          projectPath: "/project",
+          sessions: [{ sessionId: "root", workingDirectory: "/project" }],
+          resolved: true,
+        } as const;
+        yield* changes.publish(transition);
+        const archived = yield* Queue.take(queue);
+        assert.deepEqual(archived, {
+          _tag: "Reconciled",
+          entries: [
+            { sessionId: "root", resolved: true },
+            { sessionId: "child", resolved: true, purpose: "delegated" },
+          ],
+        });
+        applySessionSignalsUpdate(model, archived);
+        assert.equal(model.signals.find("child"), undefined);
+        assert.equal(model.signals.isResolved("child"), true);
+        assert.equal(model.signals.purposes["child"], "delegated");
+        resolved = false;
+        yield* changes.publish({ ...transition, resolved: false });
+        const after = yield* Queue.take(queue);
+        assert.equal(after._tag, "Reconciled");
+        if (after._tag !== "Reconciled") return;
+        assert.deepEqual(
+          after.entries.map((entry) => [
+            entry.sessionId,
+            entry.session?.workingDirectory,
+            entry.session?.familyParentSessionId,
+            entry.purpose,
+            entry.resolved,
+          ]),
+          [
+            ["root", "/project", "root", undefined, false],
+            ["child", "/child", "root", "delegated", false],
+          ],
+        );
+        // A generic metadata change uses durable member routing instead of a stale producer location.
+        yield* changes.publish({
+          _tag: "ProjectSessionChanged",
+          projectPath: "/project",
+          sessionId: "child",
+          workingDirectory: "/old-child",
+          resolved: false,
+        });
+        assert.deepEqual(yield* Queue.take(queue), after);
+        assert.equal(membershipReads, initialReads);
+        applySessionSignalsUpdate(model, after);
+        assert.equal(model.signals.find("child")?.workingDirectory, "/child");
+        assert.equal(model.signals.isResolved("child"), false);
+        assert.equal(model.signals.find("unrelated"), unrelated);
+
+        yield* (yield* ApplicationState).transact((state) =>
+          Effect.succeed({ ...state, projects: [] }),
+        );
+        const unregistered = yield* Queue.take(queue);
+        assert.equal(unregistered._tag, "Snapshot");
+        applySessionSignalsUpdate(model, unregistered);
+        assert.equal(model.signals.find("child"), undefined);
+        assert.equal(model.signals.purposes["child"], undefined);
+      }).pipe(
+        Effect.provide(
+          makeLayer(undefined, {
+            family,
+            sessionIds: (directory) =>
+              directory === "/project" ? Stream.make("root", "unrelated") : Stream.make("child"),
+            onSessionIds: () => {
+              membershipReads++;
+            },
+            locate: (id) => Effect.succeed(id === "root" && resolved ? "resolved" : "active"),
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect("subscribes before the signal scan and replaces it after an explicit feed resync", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let ids = ["before"];
+      let scans = 0;
+      yield* Effect.gen(function* () {
+        const queue = yield* Queue.unbounded<ProjectSessionSignalsUpdate>();
+        yield* (yield* observeSignals()).pipe(
+          Stream.runForEach((update) => Queue.offer(queue, update)),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(started);
+        const changes = yield* SessionCatalogChanges;
+        ids = ["after"];
+        for (let i = 0; i < 1_025; i++)
+          yield* changes.publish({
+            _tag: "ProjectSessionChanged",
+            sessionId: "after",
+            projectPath: "/project",
+            workingDirectory: "/project",
+            resolved: false,
+          });
+        yield* Deferred.succeed(release, undefined);
+        for (const id of ["before", "after"]) {
+          const update = yield* Queue.take(queue);
+          assert.deepEqual(
+            update._tag === "Snapshot" && update.sessions.map((item) => item.sessionId),
+            [id],
+          );
+        }
+        assert.equal(scans, 2);
+      }).pipe(
+        Effect.provide(
+          makeLayer(undefined, {
+            sessionIds: () => {
+              const items = ids;
+              scans++;
+              return scans === 1
+                ? Stream.fromEffect(
+                    Deferred.succeed(started, undefined).pipe(
+                      Effect.andThen(Deferred.await(release)),
+                    ),
+                  ).pipe(Stream.flatMap(() => Stream.fromIterable(items)))
+                : Stream.fromIterable(items);
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
   it.live.each([1, 2, 8])("bounds send/settle fan-out across %i windows", (windows) => {
     const started = Promise.withResolvers<void>();
     const finished = Promise.withResolvers<void>();
@@ -3941,6 +4206,7 @@ describe("Project Sessions domain", () => {
         pages: 0,
         titles: 0,
         publications: 0,
+        settlements: 0,
       };
       const count = <A, E, R>(key: keyof typeof counts, effect: Effect.Effect<A, E, R>) =>
         Effect.sync(() => counts[key]++).pipe(Effect.andThen(effect));
@@ -4010,7 +4276,8 @@ describe("Project Sessions domain", () => {
             eventLoopActiveMs: +eventLoop.active.toFixed(3),
           }),
         );
-        assert.equal(counts.publications, 2);
+        assert.equal(counts.publications, 1);
+        assert.equal(counts.settlements, 1);
         assert.ok(counts.discovery <= 2);
         // Includes fixed command/admission/settlement reads, not just projection reads.
         assert.ok(counts.archiveEntry <= 7);
@@ -4047,7 +4314,9 @@ describe("Project Sessions domain", () => {
           publish: (change) =>
             change._tag === "ProjectSessionChanged"
               ? count("publications", changes.publish(change))
-              : changes.publish(change),
+              : change._tag === "ProjectSessionTurnSettled"
+                ? count("settlements", changes.publish(change))
+                : changes.publish(change),
         }),
       );
     }).pipe(
@@ -4580,15 +4849,20 @@ describe("Project Sessions domain", () => {
         prompt: "Continue",
       });
       const announced = () =>
-        changes.filter(
-          (change) => change._tag === "ProjectSessionChanged" && change.sessionId === "session-1",
-        ).length;
+        changes
+          .filter(
+            (change) =>
+              (change._tag === "ProjectSessionChanged" ||
+                change._tag === "ProjectSessionTurnSettled") &&
+              change.sessionId === "session-1",
+          )
+          .map(({ _tag }) => _tag);
       // The delivered prompt is announced after admission, off the send path; wait for it,
       // then make sure nothing announces it again.
-      for (let turn = 0; turn < 200 && announced() < 2; turn++) yield* Effect.yieldNow;
+      for (let turn = 0; turn < 200 && announced().length < 2; turn++) yield* Effect.yieldNow;
       for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow;
 
-      assert.equal(announced(), 2);
+      assert.deepEqual(announced().sort(), ["ProjectSessionChanged", "ProjectSessionTurnSettled"]);
     }).pipe(
       Effect.provide(
         makeLayer(defaultApplicationState(), {

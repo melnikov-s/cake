@@ -10,13 +10,14 @@ import type {
 import {
   familyMember,
   familyMemberIds,
+  type SessionFamily,
+  type SessionFamilyDocument,
 } from "../../contracts/session-families/session-family-document";
 import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import {
   SessionCatalogChanges,
   type SessionCatalogChange,
-  type SessionCatalogResync,
 } from "../../services/session-catalogs/SessionCatalogChanges";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
@@ -26,11 +27,13 @@ import * as projectSessionLocations from "./projectSessionLocations";
 const signalFor = Effect.fn("ProjectSessions.signalFor")(function* (
   sessionId: string,
   location: Pick<ProjectSessionLocation, "projectPath" | "workingDirectory" | "sessionDirectory">,
+  families: SessionFamilyDocument,
+  family: SessionFamily | undefined = families.families.find((family) =>
+    familyMember(family, sessionId),
+  ),
 ) {
   const sessions = yield* CakeSessionRuntimes;
   const application = yield* ApplicationState;
-  const families = yield* (yield* SessionFamilyStorage).state();
-  const family = families.families.find((family) => familyMember(family, sessionId));
   const spawn = families.spawnedSessions.find((spawn) => spawn.sessionId === sessionId);
   const status = yield* sessions.currentStatus({ ...location, sessionId });
   return {
@@ -115,90 +118,174 @@ const snapshot = Effect.fn("ProjectSessions.signalsSnapshot")(function* () {
     const ids = yield* runtimes.sessionIds(location).pipe(Stream.runCollect);
     for (const id of ids) {
       if (!resolved.has(id) && !resolvedFamilies.has(id) && !isCakeChatSessionId(id))
-        signals.set(id, yield* signalFor(id, location));
+        signals.set(id, yield* signalFor(id, location, families));
     }
   }
   return {
-    _tag: "Snapshot",
-    purposes: Object.fromEntries(
-      (families.sessionPurposes ?? [])
-        .filter((item) => registered.has(item.projectPath))
-        .map((item) => [item.sessionId, item.purpose]),
-    ),
-    sessions: [...signals.values()],
-    resolvedSessionIds: [...resolvedSessionIds],
-  } satisfies ProjectSessionSignalsUpdate;
+    registeredPaths: JSON.stringify([...registered]),
+    update: {
+      _tag: "Snapshot",
+      purposes: Object.fromEntries(
+        (families.sessionPurposes ?? [])
+          .filter((item) => registered.has(item.projectPath))
+          .map((item) => [item.sessionId, item.purpose]),
+      ),
+      sessions: [...signals.values()],
+      resolvedSessionIds: [...resolvedSessionIds],
+    } satisfies ProjectSessionSignalsUpdate,
+  };
+});
+
+type StructuralChange = Extract<
+  SessionCatalogChange,
+  { _tag: "ProjectSessionChanged" | "ProjectSessionsTransitioned" }
+>;
+
+type Reconciled = Extract<ProjectSessionSignalsUpdate, { _tag: "Reconciled" }>;
+
+const reconcile = Effect.fn("ProjectSessions.reconcileSignals")(function* (
+  change: StructuralChange,
+) {
+  const application = yield* ApplicationState;
+  const archive = yield* SessionArchiveStorage;
+  const configuration = yield* ProjectSessionConfiguration;
+  const families = yield* (yield* SessionFamilyStorage).state();
+  const registered = application
+    .snapshot()
+    .projects.some(({ path }) => path === change.projectPath);
+  const entries: Reconciled["entries"][number][] = [];
+  const seen = new Set<string>();
+  for (const target of change._tag === "ProjectSessionChanged" ? [change] : change.sessions) {
+    if (seen.has(target.sessionId) || isCakeChatSessionId(target.sessionId)) continue;
+    const family = families.families.find((family) => familyMember(family, target.sessionId));
+    const locate = (sessionId: string, workingDirectory: string) =>
+      archive.locate(sessionId, {
+        cwd: workingDirectory,
+        activeRoot: configuration.sessionDirectory,
+        resolvedRoot: configuration.resolvedSessionDirectory,
+      });
+    const authorityId = family?.parentSessionId ?? target.sessionId;
+    const authority = yield* locate(
+      authorityId,
+      family?.workingDirectory ?? target.workingDirectory,
+    );
+    for (const sessionId of family ? familyMemberIds(family) : [target.sessionId]) {
+      seen.add(sessionId);
+      const workingDirectory =
+        (family && familyMember(family, sessionId)?.workingDirectory) ?? target.workingDirectory;
+      const purpose = registered
+        ? families.sessionPurposes?.find((record) => record.sessionId === sessionId)?.purpose
+        : undefined;
+      const resolved = authority === "resolved";
+      const active =
+        registered &&
+        !resolved &&
+        (sessionId === authorityId ? authority : yield* locate(sessionId, workingDirectory)) ===
+          "active";
+      entries.push({
+        sessionId,
+        resolved,
+        ...(purpose ? { purpose } : null),
+        ...(active
+          ? {
+              session: yield* signalFor(
+                sessionId,
+                {
+                  projectPath: change.projectPath,
+                  workingDirectory,
+                  sessionDirectory: configuration.sessionDirectory,
+                },
+                families,
+                family,
+              ),
+            }
+          : null),
+      });
+    }
+  }
+  return { _tag: "Reconciled", entries } satisfies Reconciled;
+});
+
+const projectChange = Effect.fn("ProjectSessions.projectSignalChange")(function* (
+  change: SessionCatalogChange,
+) {
+  if (change._tag === "ProjectSessionChanged" || change._tag === "ProjectSessionsTransitioned")
+    return yield* reconcile(change);
+  if (change._tag === "ProjectSessionRemoved")
+    return { _tag: "Removed", sessionId: change.sessionId } as const;
+  if (change._tag === "ProjectSessionTitleChanged")
+    return { _tag: "TitleChanged", sessionId: change.sessionId, title: change.title } as const;
+  if (change._tag === "ProjectSessionStatusChanged" && change.resolved)
+    return { _tag: "Resolved", sessionId: change.sessionId } as const;
+  if (
+    change._tag === "ProjectSessionActivityChanged" ||
+    change._tag === "ProjectSessionTurnSettled" ||
+    change._tag === "ProjectSessionStatusChanged"
+  ) {
+    const application = yield* ApplicationState;
+    if (!application.snapshot().projects.some(({ path }) => path === change.projectPath)) return;
+    const configuration = yield* ProjectSessionConfiguration;
+    const archive = yield* SessionArchiveStorage;
+    const families = yield* (yield* SessionFamilyStorage).state();
+    const family = families.families.find((family) => familyMember(family, change.sessionId));
+    const workingDirectory =
+      (family && familyMember(family, change.sessionId)?.workingDirectory) ??
+      change.workingDirectory;
+    const sessionDirectory =
+      "sessionDirectory" in change ? change.sessionDirectory : configuration.sessionDirectory;
+    // Runtime activity does not change membership. Read resolution metadata without
+    // enumerating transcripts, including the family root authority for a late notice.
+    const resolved = yield* archive.resolvedIds({
+      cwd: family?.workingDirectory ?? workingDirectory,
+      activeRoot: sessionDirectory,
+      resolvedRoot: configuration.resolvedSessionDirectory,
+    });
+    if (resolved.has(family?.parentSessionId ?? change.sessionId))
+      return { _tag: "Resolved", sessionId: change.sessionId } as const;
+    return {
+      _tag: "Upserted",
+      session: yield* signalFor(
+        change.sessionId,
+        { ...change, workingDirectory, sessionDirectory },
+        families,
+        family,
+      ),
+    } as const;
+  }
 });
 
 /** Always-on summary signals are independent of the disposable Sessions list observation. */
 export const observeSignals = Effect.fn("ProjectSessions.observeSignals")(function* () {
-  const changes = yield* SessionCatalogChanges;
+  const catalogs = yield* SessionCatalogChanges;
   const application = yield* ApplicationState;
-  const configuration = yield* ProjectSessionConfiguration;
-  const projects = application.changes().pipe(
-    Stream.map((projection) =>
-      JSON.stringify(projection.state.projects.map((project) => project.path)),
-    ),
-    Stream.changes,
-    Stream.map(() => ({ _tag: "RefreshSignals" as const })),
-  );
-  // Subscribe before the current-first registration stream starts the filename scan.
-  return changes.initialThenChanges(Stream.succeed({ _tag: "ObserveProjects" as const })).pipe(
-    Stream.flatMap(
-      (
-        change,
-      ): Stream.Stream<
-        SessionCatalogChange | SessionCatalogResync | { readonly _tag: "RefreshSignals" }
-      > => (change._tag === "ObserveProjects" ? projects : Stream.succeed(change)),
-      { concurrency: 2 },
-    ),
-    Stream.mapEffect((change) =>
-      Effect.gen(function* () {
-        if (
-          change._tag === "RefreshSignals" ||
-          change._tag === "Resync" ||
-          change._tag === "ProjectSessionChanged" ||
-          change._tag === "ProjectSessionsTransitioned"
-        )
-          return yield* snapshot();
-        if (change._tag === "ProjectSessionRemoved")
-          return { _tag: "Removed", sessionId: change.sessionId } as const;
-        if (change._tag === "ProjectSessionTitleChanged")
-          return {
-            _tag: "TitleChanged",
-            sessionId: change.sessionId,
-            title: change.title,
-          } as const;
-        if (change._tag === "ProjectSessionStatusChanged" && change.resolved)
-          return { _tag: "Resolved", sessionId: change.sessionId } as const;
-        if (
-          change._tag === "ProjectSessionActivityChanged" ||
-          change._tag === "ProjectSessionStatusChanged"
-        ) {
-          const archive = yield* SessionArchiveStorage;
-          if (
-            (yield* archive.locate(change.sessionId, {
-              cwd: change.workingDirectory,
-              activeRoot: configuration.sessionDirectory,
-              resolvedRoot: configuration.resolvedSessionDirectory,
-            })) === "resolved"
-          )
-            return { _tag: "Resolved", sessionId: change.sessionId } as const;
-          return {
-            _tag: "Upserted" as const,
-            session: yield* signalFor(change.sessionId, {
-              ...change,
-              sessionDirectory:
-                change._tag === "ProjectSessionActivityChanged"
-                  ? change.sessionDirectory
-                  : configuration.sessionDirectory,
-            }),
-          };
-        }
-        return undefined;
-      }),
-    ),
-    Stream.filter((update) => update !== undefined),
+  return Stream.unwrap(
+    Effect.gen(function* () {
+      const changes = yield* catalogs.subscribe();
+      const initial = yield* snapshot();
+      const projects = application.changes().pipe(
+        Stream.map(({ state }) => JSON.stringify(state.projects.map(({ path }) => path))),
+        // Current-first catches registrations that changed during the initial scan.
+        Stream.prepend([initial.registeredPaths]),
+        Stream.changes,
+        Stream.drop(1),
+        Stream.map(() => ({ _tag: "RefreshSignals" as const })),
+      );
+      return Stream.succeed(initial.update).pipe(
+        Stream.concat(
+          Stream.merge(changes, projects).pipe(
+            Stream.mapEffect((change) =>
+              Effect.gen(function* () {
+                if (change._tag === "RefreshSignals" || change._tag === "Resync")
+                  return (yield* snapshot()).update;
+                return yield* projectChange(change);
+              }),
+            ),
+            Stream.filter((update) => update !== undefined),
+          ),
+        ),
+      );
+    }),
+  ).pipe(
     Stream.mapError(
       (error) =>
         new ProjectSessionError({

@@ -892,6 +892,36 @@ const catalogEventForChange = Effect.fn("ProjectSessions.catalogEventForChange")
       ...(modifiedAt ? { modifiedAt } : null),
     } as const;
   }
+  if (change._tag === "ProjectSessionTurnSettled") {
+    // The transcript's summary (including message count) changed, not the rest of its family.
+    // Resolution transitions own the archive page and publish their own reconciliation.
+    if (query.resolved) return undefined;
+    const metadata = yield* catalogMetadata();
+    const state = yield* getState();
+    const configuration = yield* ProjectSessionConfiguration;
+    const project = state.projects.find((project) => project.path === change.projectPath);
+    if (!project) return undefined;
+    const family = metadata.families.find((family) => familyMember(family, change.sessionId));
+    const workingDirectory =
+      (family && familyMember(family, change.sessionId)?.workingDirectory) ??
+      change.workingDirectory;
+    const location = (yield* metadata.locations).find(
+      (candidate) =>
+        candidate.projectPath === change.projectPath &&
+        candidate.workingDirectory === workingDirectory,
+    ) ?? {
+      ...change,
+      workingDirectory,
+      projectName: project.name,
+      resolvedSessionDirectory: configuration.resolvedSessionDirectory,
+    };
+    const session = yield* discoverSessionAt(location, change.sessionId, {
+      metadata,
+      state,
+      entry: undefined,
+    });
+    return session && !session.resolved ? ({ _tag: "Upserted", session } as const) : undefined;
+  }
   if (change._tag === "ProjectSessionRemoved")
     return { _tag: "Removed", sessionId: change.sessionId } as const;
   if (change._tag === "ProjectSessionTitleChanged")

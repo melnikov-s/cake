@@ -43,15 +43,13 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
   const history = yield* Effect.serviceOption(ActivityHistory);
   const automationEvents = yield* Effect.serviceOption(AutomationEvents);
   const todoReports = yield* Effect.serviceOption(ProjectTodoReports);
-  const publishActivity = catalogs.publish({
-    _tag: "ProjectSessionActivityChanged",
+  const identity = {
     sessionId,
     projectPath: location.projectPath,
     workingDirectory: location.workingDirectory,
     sessionDirectory: location.sessionDirectory,
-  });
-  // A finished turn is durably unread until a window shows it, so sessions no window
-  // observes still surface completion. The cheap activity event carries the flag.
+  };
+  // A finished turn is durably unread until a window shows it, even with no observer.
   const markFinishedTurnUnread = Effect.gen(function* () {
     const namespace = yield* resolutionNamespace(sessionId, {
       cwd: location.workingDirectory,
@@ -60,7 +58,6 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
     });
     if (namespace === "resolved") return;
     yield* setSessionUnread(sessionId, true);
-    yield* publishActivity;
   }).pipe(
     Effect.provideService(ApplicationState, application),
     Effect.provideService(SessionFamilyStorage, families),
@@ -69,7 +66,7 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
     Effect.catch((error) => Effect.logWarning("Could not mark finished turn unread", error)),
   );
   const hooks: TurnLifecycle = {
-    onTurnActivityChanged: publishActivity,
+    onTurnActivityChanged: catalogs.publish({ _tag: "ProjectSessionActivityChanged", ...identity }),
     onSessionCreated: Effect.sync(() => {
       if (Option.isSome(history))
         history.value.record({
@@ -198,11 +195,8 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
         // The runtime owns settlement, not each observing window. Publish once,
         // including headless/failed/aborted turns, after the recovery journal and unread flag.
         yield* catalogs.publish({
-          _tag: "ProjectSessionChanged",
-          sessionId,
-          projectPath: location.projectPath,
-          workingDirectory: location.workingDirectory,
-          resolved: false,
+          _tag: "ProjectSessionTurnSettled",
+          ...identity,
         });
         const familyTurn = (yield* families.state()).turns.find(
           (turn) => turn.turnId === event.turnId,
