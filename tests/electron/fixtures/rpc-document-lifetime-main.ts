@@ -1,12 +1,13 @@
 import { join } from "node:path";
 import { app, BrowserWindow } from "electron";
-import { Deferred, Effect, Layer, ManagedRuntime, Schema, Stream } from "effect";
+import { Deferred, Effect, Layer, ManagedRuntime, Option, Schema, Stream } from "effect";
 import { Rpc, RpcGroup, RpcServer } from "effect/rpc";
 import { ApplicationEventsRpc } from "../../../src/ipc/protocol/FoundationRpc";
 import {
   RendererConnection,
   RendererConnectionMiddleware,
   RendererConnectionMiddlewareLive,
+  RendererDocumentLifetime,
 } from "../../../src/ipc/protocol/RendererConnectionMiddleware";
 import { makeElectronRpcServerProtocolLive } from "../../../src/ipc/transport/ElectronRpcServerProtocol";
 import { ClientConnectionsLive } from "../../../src/services/clients/ClientConnections";
@@ -16,6 +17,8 @@ import { ClientEventsLive } from "../../../src/services/clients/ClientEventsLive
 const rpc = RpcGroup.make(
   Rpc.make("fixture.identity", { success: Schema.Int }),
   Rpc.make("fixture.turn", { success: Schema.String }),
+  Rpc.make("cakeChats.tutorImportPdf", { success: Schema.Boolean }),
+  Rpc.make("cakeChats.tutorPdfChunk", { success: Schema.Boolean }),
 )
   .merge(ApplicationEventsRpc)
   .middleware(RendererConnectionMiddleware);
@@ -23,6 +26,7 @@ const rpc = RpcGroup.make(
 const streams = new Map<number, number>();
 const finishTurn = Deferred.makeUnsafe<void>();
 let turn: "idle" | "running" | "completed" = "idle";
+let tutorImportDocument: AbortSignal | undefined;
 const handlers = rpc.toLayer({
   "application.observeEvents": () =>
     Stream.unwrap(
@@ -37,6 +41,16 @@ const handlers = rpc.toLayer({
       }),
     ),
   "fixture.identity": () => Effect.map(RendererConnection, ({ connectionId }) => connectionId),
+  "cakeChats.tutorImportPdf": () =>
+    Effect.map(Effect.serviceOption(RendererDocumentLifetime), (document) => {
+      tutorImportDocument = Option.getOrUndefined(document);
+      return tutorImportDocument?.aborted === false;
+    }),
+  "cakeChats.tutorPdfChunk": () =>
+    Effect.map(
+      Effect.serviceOption(RendererDocumentLifetime),
+      (document) => Option.getOrUndefined(document)?.aborted === false,
+    ),
   "fixture.turn": () =>
     Effect.gen(function* () {
       turn = "running";
@@ -79,6 +93,7 @@ const fixture = {
         return accepted;
       }),
     ),
+  tutorImportRevoked: () => tutorImportDocument?.aborted ?? null,
   finishTurn: () => {
     Deferred.doneUnsafe(finishTurn, Effect.void);
   },
