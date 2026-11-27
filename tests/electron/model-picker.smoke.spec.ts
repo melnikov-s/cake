@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { windowState } from "../fixtures/window-state";
 import { chooseNextNativeMenuItem, chosenNativeMenuLabels } from "./fixtures/native-menu";
@@ -231,6 +231,42 @@ test("shared model and session reference pickers preserve composer input and foc
       )
       .toEqual([11, 20]);
 
+    // Without Tab, the search field gets native focus on press, before click.
+    const reference = page.getByRole("dialog", { name: "Model reference" });
+    const pressPreviewControl = async (control: Locator) => {
+      const box = await control.boundingBox();
+      expect(box).not.toBeNull();
+      await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+      await page.mouse.down();
+    };
+    await typeDraft("Search here");
+    await page.keyboard.press("Shift+Digit3");
+    await expect(preview).toBeVisible();
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue("Search here#");
+    await pressPreviewControl(preview.getByLabel("Search presets and models"));
+    await expect(shortcutSearch).toBeFocused();
+    await page.mouse.up();
+    await page.keyboard.type("Fixture preset");
+    await expect(shortcutSearch).toHaveValue("Fixture preset");
+    await expect(reference.getByRole("button", { name: /Fixture preset/ })).toBeVisible();
+    await expect(reference.getByRole("button", { name: /^Fixture model/ })).toHaveCount(0);
+    await expect(composer).toHaveValue("Search here");
+    await page.screenshot({
+      path: test.info().outputPath("model-shortcut-pointer-search.png"),
+      animations: "disabled",
+    });
+    await page.keyboard.press("Escape");
+    await expect(reference).toBeHidden();
+    await expect(composer).toBeFocused();
+
+    // An outside press still dismisses the passive preview without consuming a literal #.
+    await page.keyboard.press("Shift+Digit3");
+    await expect(preview).toBeVisible();
+    await page.getByText("Model picker fixture ready", { exact: true }).click();
+    await expect(preview).toBeHidden();
+    await expect(composer).toHaveValue("Search here#");
+
     await typeDraft("");
     // Verify a real draft survives every keyboard/mouse model-picker interaction.
     await composer.pressSequentially("Pending first prompt");
@@ -437,7 +473,6 @@ test("shared model and session reference pickers preserve composer input and foc
     // Capture the intended selection before the picker moves DOM focus away.
     await selectInDraft("Pending first prompt retained", 8, 13);
     await chooseFromComposerMenu("Insert model reference");
-    const reference = page.getByRole("dialog", { name: "Model reference" });
     await expect(reference).toBeVisible();
     const insertionPoint = 8;
     const selectionEnd = 13;
@@ -518,6 +553,26 @@ test("shared model and session reference pickers preserve composer input and foc
     await page.reload();
     await openSession("Picker source");
     await expect(sentChips).toHaveCount(2);
+
+    // Pressing a visible preset neither dismisses the picker nor selects early.
+    // The native click on release uses the same inline-insertion path as Tab.
+    await typeDraft("Use old now");
+    await selectInDraft("Use old now", 4, 7);
+    await page.keyboard.press("Shift+Digit3");
+    await expect(preview).toBeVisible();
+    await expect(composer).toHaveValue("Use # now");
+    await pressPreviewControl(preview.getByText("Fixture preset", { exact: true }));
+    await expect(reference.getByRole("button", { name: /Fixture preset/ })).toBeFocused();
+    await expect(composer).toHaveValue("Use old now");
+    await page.mouse.up();
+    await expect(reference).toBeHidden();
+    await expect(chip).toContainText("Fixture preset");
+    await expect(composer).toBeFocused();
+    await page.keyboard.type(" and review ");
+    const pickedDraft = await composerValue();
+    expect(pickedDraft).toMatch(/^Use <cake-model>.*<\/cake-model> and review old now$/);
+    expect(pickedDraft).toContain('"preset":{"id":"00000000-0000-4000-8000-000000000001"}');
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
 
     // Move the whole composer (not just its selection) through native RPC and
     // the shared destination popover. This must navigate without submitting.

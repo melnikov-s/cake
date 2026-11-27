@@ -55,6 +55,7 @@ export interface ModelPickerProps {
   anchorRef?: RefObject<HTMLElement | null>;
   open?: boolean;
   preview?: boolean;
+  focusOnOpen?: boolean;
   restoreFocus?(): void;
   onOpenChange?(open: boolean): void;
   /** Reactive catalog source, read only while the picker is open. */
@@ -154,6 +155,7 @@ export const ModelPicker = observer(function ModelPicker({
   anchorRef,
   open: controlledOpen,
   preview = false,
+  focusOnOpen = true,
   restoreFocus,
   onOpenChange,
   currentModelName,
@@ -305,8 +307,13 @@ export const ModelPicker = observer(function ModelPicker({
       ? reasoningLabel(displayThinking)
       : undefined;
 
+  const previousView = useRef(view);
   useEffect(() => {
-    if (!open || preview) return;
+    const viewChanged = previousView.current !== view;
+    previousView.current = view;
+    // On pointer activation, the pressed control takes native focus. Later
+    // view changes still focus the appropriate control.
+    if (!open || preview || (!focusOnOpen && !viewChanged)) return;
     // The portal is initially hidden while PopoverContent positions it. Focus
     // after that layout commits, including keyboard opens directly into search.
     const frame = requestAnimationFrame(() => {
@@ -319,7 +326,7 @@ export const ModelPicker = observer(function ModelPicker({
       if (target && document.activeElement !== target) target.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [open, preview, view]);
+  }, [focusOnOpen, open, preview, view]);
 
   const reset = () => {
     setView(hasValue ? "current" : "models");
@@ -401,6 +408,7 @@ export const ModelPicker = observer(function ModelPicker({
       <PopoverContent
         anchorRef={anchorRef}
         preview={preview}
+        focusOnOpen={focusOnOpen}
         restoreFocus={restoreFocus}
         side="top"
         align="start"
@@ -554,7 +562,7 @@ export const ModelPicker = observer(function ModelPicker({
                 </span>
                 <Input
                   ref={searchRef}
-                  autoFocus
+                  autoFocus={!preview && focusOnOpen}
                   className="h-8 pl-8 pr-3 text-xs bg-muted/40 border-border focus:border-accent/60"
                   aria-label="Search presets and models"
                   placeholder="Search presets and models…"

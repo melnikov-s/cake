@@ -26,11 +26,11 @@ const popupIsOpen = () =>
   );
 
 export interface ChatPickerPreview {
-  activate(selection: InputSelection): void;
+  activate(selection: InputSelection, via: "keyboard" | "pointer"): void;
   dismiss(): void;
 }
 
-/** A symbol previews a picker, but only the next unmodified Tab commits to it. */
+/** A symbol stays literal unless Tab or a press inside the model preview activates it. */
 export function useChatPickerShortcuts(
   inputRef: RefObject<ComposerInputElement | null>,
   enabled: boolean,
@@ -57,6 +57,35 @@ export function useChatPickerShortcuts(
       pending = undefined;
       preview?.dismiss();
     };
+    const activate = (preview: NonNullable<typeof pending>, via: "keyboard" | "pointer") => {
+      pending = undefined;
+      const { input, before, symbol } = preview;
+      const current = inputSelection(input);
+      // Reverse only the browser's exact literal edit, including any replaced selection.
+      const inserted =
+        before &&
+        current.value ===
+          before.value.slice(0, before.start) + symbol + before.value.slice(before.end) &&
+        current.start === before.start + 1 &&
+        current.end === current.start;
+      flushSync(() => {
+        if (inserted) applyInputEdit(input, before);
+        preview.activate(inserted ? before : current, via);
+      });
+    };
+    const pointerdown = (event: PointerEvent) => {
+      if (
+        pending?.symbol === "#" &&
+        event.button === 0 &&
+        event.target instanceof Element &&
+        event.target.closest('[data-chat-picker-preview][data-slot="model-picker"]') &&
+        inputRef.current === pending.input &&
+        document.activeElement === pending.origin
+      ) {
+        // Commit before the browser moves focus, but leave the press and click native.
+        activate(pending, "pointer");
+      } else dismiss();
+    };
     const keydown = (event: KeyboardEvent) => {
       if (modifiers.has(event.key)) return;
       const input = inputRef.current;
@@ -65,7 +94,6 @@ export function useChatPickerShortcuts(
       const modified = event.metaKey || event.ctrlKey || event.altKey;
       if (pending) {
         const preview = pending;
-        pending = undefined;
         const canClaim =
           !event.defaultPrevented &&
           !composing &&
@@ -76,28 +104,13 @@ export function useChatPickerShortcuts(
         if (canClaim && event.key === "Tab" && !event.shiftKey && !event.repeat) {
           event.preventDefault();
           event.stopImmediatePropagation();
-          const current = inputSelection(input);
-          const before = preview.before;
-          // The browser performed the literal edit. Reverse only that exact edit,
-          // including any replaced selection. Never guess at a trigger's position.
-          const inserted =
-            before &&
-            current.value ===
-              before.value.slice(0, before.start) +
-                preview.symbol +
-                before.value.slice(before.end) &&
-            current.start === before.start + 1 &&
-            current.end === current.start;
-          flushSync(() => {
-            if (inserted) applyInputEdit(input, before);
-            preview.activate(inserted ? before : current);
-          });
+          activate(preview, "keyboard");
         } else {
           if (canClaim && event.key === "Escape") {
             event.preventDefault();
             event.stopImmediatePropagation();
           }
-          preview.dismiss();
+          dismiss();
         }
         return;
       }
@@ -138,13 +151,13 @@ export function useChatPickerShortcuts(
       if (preview) pending = { ...preview, input, origin: target, symbol: event.key, before };
     };
     window.addEventListener("keydown", keydown, true);
-    window.addEventListener("pointerdown", dismiss, true);
+    window.addEventListener("pointerdown", pointerdown, true);
     window.addEventListener("focusin", dismiss, true);
     window.addEventListener("compositionstart", dismiss, true);
     window.addEventListener("blur", dismiss);
     return () => {
       window.removeEventListener("keydown", keydown, true);
-      window.removeEventListener("pointerdown", dismiss, true);
+      window.removeEventListener("pointerdown", pointerdown, true);
       window.removeEventListener("focusin", dismiss, true);
       window.removeEventListener("compositionstart", dismiss, true);
       window.removeEventListener("blur", dismiss);

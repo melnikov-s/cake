@@ -54,6 +54,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
       model?: ModelReferenceSelection;
       editing?: boolean;
       preview?: boolean;
+      pointerActivated?: boolean;
       restoreFocus?(): void;
     }
   >();
@@ -98,7 +99,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
       setReference({ draft: store.draft, start: 0, end: 0, text: "", preview: true });
       void configuration.catalog.ensureLoaded();
       return {
-        activate: (selection) => {
+        activate: (selection, via) => {
           restoreWritingFocus.current =
             !dictation?.enabled || dictation.muted || dictation.capturing;
           setReferenceInteraction(true);
@@ -107,6 +108,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
             start: selection.start,
             end: selection.start,
             text: "",
+            pointerActivated: via === "pointer",
             restoreFocus: () => {
               if (!input.isConnected) return;
               const target = origin === document.body ? input : origin;
@@ -204,6 +206,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
           anchorRef={referenceAnchor}
           open
           preview={reference.preview}
+          focusOnOpen={!reference.pointerActivated}
           restoreFocus={reference.restoreFocus}
           onOpenChange={(open) => {
             if (!open) {

@@ -159,7 +159,7 @@ export interface PopoverContentProps extends HTMLAttributes<HTMLDivElement> {
   motion?: "none" | "bouncy";
   /** Hover previews must not move keyboard focus when they appear. */
   focusOnOpen?: boolean;
-  /** Visible but non-interactive until explicitly activated. */
+  /** Visible and pointer-targetable, but not a keyboard popup until activated. */
   preview?: boolean;
   /** Override Escape's default return to the anchor. */
   restoreFocus?(): void;
@@ -433,13 +433,13 @@ export function PopoverContent({
           effectiveAnchorRef.current?.focus({ preventScroll: true });
       }}
       role={props.role ?? "dialog"}
-      inert={!open || preview}
+      inert={!open}
       aria-hidden={!open || preview || undefined}
       data-chat-picker-preview={preview ? "" : undefined}
       data-state={open ? "open" : "closed"}
       className={cn(
         "fixed z-50 max-h-[calc(100vh-16px)] max-w-[calc(100vw-16px)] overflow-auto rounded-lg border border-border/85 bg-popover/95 p-2.5 text-popover-foreground shadow-xl ring-1 ring-black/5 dark:ring-white/10 backdrop-blur-xl",
-        (!open || preview) && "pointer-events-none",
+        !open && "pointer-events-none",
         className,
       )}
       style={{
