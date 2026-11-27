@@ -21,6 +21,20 @@ const targetTitles = [
 ];
 export const targetSection = "2.1 Equal Values";
 export const diagramPhysicalPage = 8;
+export const layoutPhysicalPage = 9;
+const unreliableText = "Split-column decimal exercise";
+export const layoutSearchPrompt = `Search the PDF for ${unreliableText}.`;
+export const layoutSearchReply = "The text index has no reliable matches for that phrase.";
+const compactionFill =
+  "For our fraction practice, compare representations and explain the size of the whole. ";
+export const compactionPrompts = [
+  `Compare fraction models. ${compactionFill.repeat(55)}`,
+  `Review common factors. ${compactionFill.repeat(68)}`,
+];
+export const compactionPracticeReply = "Let's check one more representation.";
+export const afterCompactPrompt = "Which equivalence mistake should I practice after compacting?";
+export const afterCompactReply = "Explain how changing only the numerator changes the fraction.";
+const compactedMemory = "practice: safe fractions model and common-factor review";
 export const searchPhrase = "railway timetable example";
 export const searchPhysicalPage = 36;
 export const bookPages = 3 + targetTitles.length * 5;
@@ -52,6 +66,12 @@ export function tutorFixturePdf() {
     pageOne: 2,
     fontSize: 10,
     diagramPages: [diagramPhysicalPage],
+    positionedText: {
+      [layoutPhysicalPage]: [712, 702, 692, 682].flatMap((y, index) => [
+        { x: 54, y, text: `${unreliableText} ${index}.` },
+        { x: 370, y: y + 1.8, text: `Right-column worked answer ${index}.` },
+      ]),
+    },
     bookmarks: [
       { title: activeChapter, page: 2 },
       { title: targetChapter, page: 4 },
@@ -66,7 +86,9 @@ export function tutorFixturePdf() {
       ],
       ...targetTitles.flatMap((_, section) =>
         Array.from({ length: 5 }, (_, page) =>
-          section === 0 && page === 4 ? [] : workbookPage(section, page),
+          (section === 0 && page === 4) || (section === 1 && page === 0)
+            ? []
+            : workbookPage(section, page),
         ),
       ),
     ],
@@ -184,6 +206,18 @@ const isToolImage = (message: Message) =>
 
 function pdfScript(bookId: string, prompt: string, replies: Message[], images: string[]) {
   switch (prompt) {
+    case layoutSearchPrompt: {
+      if (!replies.length)
+        return tool("tutor_search_document", {
+          bookId,
+          query: unreliableText,
+          range: { startPage: layoutPhysicalPage, endPage: layoutPhysicalPage },
+        });
+      const result = JSON.parse(text(replies[0])) as { hits: unknown[]; skippedPages: number };
+      assert.deepEqual(result.hits, []);
+      assert.equal(result.skippedPages, 1);
+      return layoutSearchReply;
+    }
     case searchPrompt:
     case broadSearchPrompt: {
       const query = prompt === searchPrompt ? searchPhrase : repeatedPhrase;
@@ -253,14 +287,19 @@ function pdfScript(bookId: string, prompt: string, replies: Message[], images: s
   }
 }
 
-function script(messages: Message[]) {
+function script(messages: Message[], onMemoryRequest: () => void) {
   const userIndex = messages.findLastIndex(
     (message) => message.role === "user" && !isToolImage(message),
   );
   const userText = text(messages[userIndex]);
   // The runtime's compactor uses this same fixture model but is not a Tutor learner turn.
-  if (/^Compaction: (?:compress message|merge lines)/m.test(userText))
-    return "practice: completed a fractions checkpoint";
+  if (/^Compaction: (?:compress message|merge lines)/m.test(userText)) {
+    const request = JSON.stringify(messages);
+    assert(!request.includes(quizKey), "compaction provider received a private quiz key");
+    assert(!request.includes(quizRubric), "compaction provider received a private quiz rubric");
+    onMemoryRequest();
+    return compactedMemory;
+  }
   const replies = messages.slice(userIndex + 1).filter(({ role }) => role === "tool");
   const images = messages.flatMap(({ content }) =>
     Array.isArray(content)
@@ -342,6 +381,7 @@ function script(messages: Message[]) {
               physicalPage >= 4 &&
               physicalPage <= bookPages &&
               physicalPage !== diagramPhysicalPage &&
+              physicalPage !== layoutPhysicalPage &&
               printedPage === physicalPage - 1 &&
               text.length > 0 &&
               text.length <= 1_600,
@@ -457,6 +497,14 @@ function script(messages: Message[]) {
     recentCheckpointResults: { title: string; scorePct: number; weakAreas: unknown }[];
     skills: { id: string; title: string; level: number }[];
   };
+  if (compactionPrompts.some((prompt) => prompt.trim() === userText.trim()))
+    return compactionPracticeReply;
+  if (userText === afterCompactPrompt) {
+    assert.match(requestText, /practice: safe fractions model and common-factor review/);
+    assert(!requestText.includes(quizKey) && !requestText.includes(quizRubric));
+    assert.equal(active.recentCheckpointResults[0]?.scorePct, 67);
+    return afterCompactReply;
+  }
   if (userText === gradeRecall) {
     assert.equal(active.chapter.title, targetChapter);
     assert.deepEqual(
@@ -573,6 +621,7 @@ function script(messages: Message[]) {
 export async function startTutorProvider() {
   const failures: string[] = [];
   let requestId = 0;
+  let memoryRequests = 0;
   let finishQuizStream: (() => void) | undefined;
   const server = createServer(async (incoming, response) => {
     try {
@@ -580,7 +629,9 @@ export async function startTutorProvider() {
       for await (const part of incoming) body += part;
       // SAFETY: only the isolated Cake provider client calls this loopback fixture; bad shapes fail the test.
       const { messages, tools } = JSON.parse(body) as Request;
-      const result = script(messages);
+      const result = script(messages, () => {
+        memoryRequests++;
+      });
       if (typeof result !== "string" && "name" in result)
         assert(
           tools?.some(({ function: spec }) => spec.name === result.name),
@@ -627,6 +678,9 @@ export async function startTutorProvider() {
   return {
     origin: `http://127.0.0.1:${address.port}`,
     failures,
+    get memoryRequests() {
+      return memoryRequests;
+    },
     get quizStreaming() {
       return finishQuizStream !== undefined;
     },

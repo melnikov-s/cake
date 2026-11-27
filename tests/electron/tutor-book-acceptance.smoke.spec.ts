@@ -8,12 +8,16 @@ import { fixtureDefaultPreset, writeFixtureModels } from "./fixtures/fixture-mod
 import {
   activeChapter,
   activeSection,
+  afterCompactPrompt,
+  afterCompactReply,
   ambiguousDiagramPrompt,
   ambiguousDiagramReply,
   bookPages,
   bookTitle,
   broadSearchPrompt,
   broadSearchReply,
+  compactionPracticeReply,
+  compactionPrompts,
   continuation,
   continuationReply,
   defenses,
@@ -28,6 +32,9 @@ import {
   gradeRecall,
   gradeRecallReply,
   jumpPageText,
+  layoutPhysicalPage,
+  layoutSearchPrompt,
+  layoutSearchReply,
   mapConcept,
   quizAnswer,
   quizKey,
@@ -106,6 +113,7 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
   };
   const view = () => workspace().getByRole("region", { name: `PDF: ${bookTitle}` });
   const map = () => workspace().getByRole("region", { name: "Mind Map", exact: true });
+  let originalHintPhysicalPage = 0;
   const assertFocus = async () => {
     await expect(button(`${activeChapter} · ${activeSection}`)).toBeVisible();
   };
@@ -232,8 +240,11 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       await expect(reviewHint()).toBeVisible();
       await expect(hint).toHaveCount(0);
       const hintPage = Number((await reviewHint().innerText()).match(/\d+/)?.[0]);
+      originalHintPhysicalPage = hintPage + 1;
       await expect(
-        view().getByLabel(`Displayed page ${hintPage}, PDF page ${hintPage + 1} of ${bookPages}`),
+        view().getByLabel(
+          `Displayed page ${hintPage}, PDF page ${originalHintPhysicalPage} of ${bookPages}`,
+        ),
       ).toBeVisible();
       await panel().getByRole("button", { name: "Oral Exam", exact: true }).click();
       await panel().getByRole("button", { name: "Written Quiz", exact: true }).click();
@@ -333,6 +344,18 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       ).toBeVisible();
       await assertFocus();
       await capture("tutor-textless-diagram");
+      await view().getByRole("button", { name: "Next PDF page", exact: true }).click();
+      await expect(
+        view().getByLabel(
+          `Displayed page ${layoutPhysicalPage - 1}, PDF page ${layoutPhysicalPage} of ${bookPages}`,
+        ),
+      ).toBeVisible();
+      await expect(view().getByText(/reading order is unreliable/)).toBeVisible();
+      await expect(view().locator(".textLayer")).toContainText("Split-column decimal exercise");
+      await send(layoutSearchPrompt);
+      await expect(page.getByText(layoutSearchReply, { exact: true })).toBeVisible();
+      await assertFocus();
+      await capture("tutor-unreliable-pdf-layout");
       await send(ambiguousDiagramPrompt);
       await expect(page.getByText(ambiguousDiagramReply, { exact: true })).toBeVisible();
     });
@@ -377,9 +400,44 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       await expect(page.getByText(drillQuestion, { exact: true })).toBeVisible();
       await send(continuation);
       await expect(page.getByText(continuationReply, { exact: true })).toBeVisible();
+      await tab("Mind Map").click();
+      await map()
+        .getByRole("button", { name: `${mapConcept}, mastery 0 out of 5` })
+        .click();
+      await map().getByRole("button", { name: "Jump to p. 2", exact: true }).click();
+      await expect(view().getByLabel(`Displayed page 2, PDF page 3 of ${bookPages}`)).toBeVisible();
+      await view().getByRole("button", { name: "Set page as 1", exact: true }).click();
+      await expect(view().getByLabel(`Displayed page 1, PDF page 3 of ${bookPages}`)).toBeVisible();
+      await app!.close();
+      app = undefined;
+      await launch();
+      await assertFocus();
+      await tab("Mind Map").click();
+      await map()
+        .getByRole("button", { name: `${mapConcept}, mastery 0 out of 5` })
+        .click();
+      await expect(map().getByRole("button", { name: "Jump to p. 2", exact: true })).toHaveCount(0);
+      await map().getByRole("button", { name: "Jump to p. 1", exact: true }).click();
+      await expect(view().getByLabel(`Displayed page 1, PDF page 3 of ${bookPages}`)).toBeVisible();
+      await expect(view().getByText(jumpPageText, { exact: true })).toBeVisible();
       await openCheckpoint();
       await panel().getByRole("button", { name: "Written Quiz", exact: true }).click();
       await assertQuizGrade();
+      const correctedHintPage = originalHintPhysicalPage - 2;
+      const correctedHint = panel().getByRole("button", {
+        name: `Review p. ${correctedHintPage}`,
+        exact: true,
+      });
+      await expect(correctedHint).toBeVisible();
+      await expect(
+        panel().getByRole("button", { name: `Review p. ${correctedHintPage + 1}`, exact: true }),
+      ).toHaveCount(0);
+      await correctedHint.click();
+      await expect(
+        view().getByLabel(
+          `Displayed page ${correctedHintPage}, PDF page ${originalHintPhysicalPage} of ${bookPages}`,
+        ),
+      ).toBeVisible();
       await panel().getByRole("button", { name: "Oral Exam", exact: true }).click();
       await assertOralGrade();
       await button("Back to Tutor Chat").click();
@@ -389,6 +447,21 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       await expect(button(`${targetChapter} · ${targetSection}`)).toBeVisible();
       await send(gradeRecall);
       await expect(page.getByText(gradeRecallReply, { exact: true })).toBeVisible();
+    });
+    await test.step("Run the public Tutor /compact command with filtered memory", async () => {
+      for (const [index, practice] of compactionPrompts.entries()) {
+        await send(practice);
+        await expect(
+          page.getByText(compactionPracticeReply, { exact: true }).nth(index),
+        ).toBeVisible();
+      }
+      await send("/compact");
+      await expect.poll(() => provider.memoryRequests).toBeGreaterThan(0);
+      await expect(page.getByRole("combobox", { name: "Message Tutor" })).toHaveValue("");
+      await send(afterCompactPrompt);
+      await expect(page.getByText(afterCompactReply, { exact: true })).toBeVisible();
+      await expect(page.getByText(quizKey, { exact: false })).toHaveCount(0);
+      await expect(page.getByText(quizRubric, { exact: false })).toHaveCount(0);
     });
     await test.step("Import an unbookmarked PDF and render text through the packaged Japanese CMap", async () => {
       const secondPdf = join(root, "bilingual.pdf");
