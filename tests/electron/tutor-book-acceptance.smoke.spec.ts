@@ -1,6 +1,9 @@
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
@@ -36,6 +39,12 @@ import {
   layoutSearchPrompt,
   layoutSearchReply,
   mapConcept,
+  missingObservedPageReply,
+  observedDiagramReply,
+  observedPagePrompt,
+  observedPageSource,
+  observedTextPhysicalPage,
+  observedTextReply,
   quizAnswer,
   quizKey,
   quizRubric,
@@ -56,7 +65,7 @@ import {
 
 // Playwright requires a destructured fixture argument, even when Electron is launched in the test.
 // oxlint-disable-next-line no-empty-pattern
-test("Tutor grades another chapter, drills the active chapter's map, and restores the lesson and both grades", async ({}, info) => {
+test("Tutor answers from displayed PDF pages, grades another chapter, and restores the lesson and grades", async ({}, info) => {
   test.setTimeout(180_000);
   const root = await mkdtemp(join(tmpdir(), "cake-tutor-book-smoke-"));
   const cakeHome = join(root, "cake");
@@ -112,6 +121,9 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
     await editor.press("Enter");
   };
   const view = () => workspace().getByRole("region", { name: `PDF: ${bookTitle}` });
+  const viewedPageBadge = () => page.locator('[data-slot="tutor-viewed-page"]');
+  const assertViewedPage = (physicalPage: number) =>
+    expect(viewedPageBadge()).toHaveText(`Viewing PDF ${physicalPage}`);
   const map = () => workspace().getByRole("region", { name: "Mind Map", exact: true });
   let originalHintPhysicalPage = 0;
   const assertFocus = async () => {
@@ -314,7 +326,7 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       await capture("tutor-library");
     });
 
-    await test.step("Search beyond the lesson and inspect exactly one explicitly named textless PDF page", async () => {
+    await test.step("Ground normal Tutor chat in the displayed or named PDF page without moving the lesson", async () => {
       await send(searchPrompt);
       await expect(page.getByText(searchReply, { exact: true })).toBeVisible();
       await button(`Open PDF citation p. ${searchPhysicalPage - 1}`).click();
@@ -330,6 +342,12 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       await expect(page.getByText(broadSearchReply, { exact: true })).toBeVisible();
       await send(diagramPrompt);
       await expect(page.getByText(diagramReply, { exact: true })).toBeVisible();
+      await expect(
+        view().getByLabel(
+          `Displayed page ${searchPhysicalPage - 1}, PDF page ${searchPhysicalPage} of ${bookPages}`,
+        ),
+      ).toBeVisible();
+      await assertFocus();
       await button(`Open PDF citation p. ${diagramPhysicalPage - 1}`).click();
       await expect(
         view().getByLabel(
@@ -341,6 +359,14 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       ).toBeVisible();
       await expect(
         view().locator(`[data-tutor-pdf-page="${diagramPhysicalPage}"] canvas`),
+      ).toBeVisible();
+      await assertViewedPage(diagramPhysicalPage);
+      await send(observedPagePrompt);
+      await expect(page.getByText(observedDiagramReply, { exact: true })).toBeVisible();
+      await expect(
+        view().getByLabel(
+          `Displayed page ${diagramPhysicalPage - 1}, PDF page ${diagramPhysicalPage} of ${bookPages}`,
+        ),
       ).toBeVisible();
       await assertFocus();
       await capture("tutor-textless-diagram");
@@ -356,6 +382,37 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       await expect(page.getByText(layoutSearchReply, { exact: true })).toBeVisible();
       await assertFocus();
       await capture("tutor-unreliable-pdf-layout");
+      await view().getByRole("button", { name: "Next PDF page", exact: true }).click();
+      const displayedTextPage = view().getByLabel(
+        `Displayed page ${observedTextPhysicalPage - 1}, PDF page ${observedTextPhysicalPage} of ${bookPages}`,
+      );
+      await expect(displayedTextPage).toBeVisible();
+      await expect(view().locator(".textLayer")).toContainText(observedPageSource);
+      await assertViewedPage(observedTextPhysicalPage);
+      provider.holdNextObservedContext();
+      await send(observedPagePrompt);
+      await expect.poll(() => provider.observedContextWaiting).toBe(true);
+      const displayedLayoutPage = view().getByLabel(
+        `Displayed page ${layoutPhysicalPage - 1}, PDF page ${layoutPhysicalPage} of ${bookPages}`,
+      );
+      try {
+        // Change the real viewer after Send but before the provider emits the context call.
+        await view().getByRole("button", { name: "Previous PDF page", exact: true }).click();
+        await expect(displayedLayoutPage).toBeVisible();
+        await assertViewedPage(layoutPhysicalPage);
+      } finally {
+        provider.releaseObservedContext();
+      }
+      await expect(page.getByText(observedTextReply, { exact: true })).toBeVisible();
+      await expect(displayedLayoutPage).toBeVisible();
+      await assertFocus();
+      await capture("tutor-pdf-page-pinned-at-send");
+      await tab("Library").click();
+      await expect(view()).toBeHidden();
+      await expect(viewedPageBadge()).toHaveCount(0);
+      await send(observedPagePrompt);
+      await expect(page.getByText(missingObservedPageReply, { exact: true })).toBeVisible();
+      await assertFocus();
       await send(ambiguousDiagramPrompt);
       await expect(page.getByText(ambiguousDiagramReply, { exact: true })).toBeVisible();
     });
@@ -392,9 +449,30 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       await capture("tutor-drill-citation");
     });
 
-    await test.step("Restart with the same Tutor chat, lesson and both stored results", async () => {
+    await test.step("Keep transient PDF evidence out of Pi history and restore Tutor chat, lesson and grades", async () => {
       await app!.close();
       app = undefined;
+      const storage = await openNodeSqliteStorage(
+        join(cakeHome, "pi", "tutor", "coordinator.sqlite"),
+      );
+      try {
+        // Inspect the committed Pi entries, not the rendered transcript or filtered next request.
+        const { items, next } = await storage.scanEntries(
+          { conversationId: ROOT_CONVERSATION_ID },
+          512,
+          undefined,
+          BACKGROUND_CONTEXT,
+        );
+        expect(next).toBeUndefined();
+        const history = JSON.stringify(items);
+        expect(history).toContain(observedDiagramReply);
+        expect(history).toContain(observedTextReply);
+        expect(history).not.toContain(observedPageSource);
+        expect(history).not.toContain(`Try the ${searchPhrase} below.`);
+        expect(history).not.toMatch(/iVBORw0KGgo|%PDF-|JVBERi0|data:application\/pdf/);
+      } finally {
+        await storage.close(BACKGROUND_CONTEXT);
+      }
       await launch();
       await assertFocus();
       await expect(page.getByText(drillQuestion, { exact: true })).toBeVisible();

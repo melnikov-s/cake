@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import type { JsonObject } from "../../../src/contracts/serialization/json-contract";
 import { decodeTutorCheckpointTurn } from "../../../src/contracts/tutor/tutor-checkpoint";
 import { tutorPdfFixture } from "../../fixtures/tutor-pdf";
@@ -22,6 +23,8 @@ const targetTitles = [
 export const targetSection = "2.1 Equal Values";
 export const diagramPhysicalPage = 8;
 export const layoutPhysicalPage = 9;
+export const observedTextPhysicalPage = 10;
+export const observedPageSource = "The green strip is divided into six equal pieces.";
 const unreliableText = "Split-column decimal exercise";
 export const layoutSearchPrompt = `Search the PDF for ${unreliableText}.`;
 export const layoutSearchReply = "The text index has no reliable matches for that phrase.";
@@ -46,6 +49,7 @@ function workbookPage(section: number, page: number) {
     page === 0 ? `2.${section + 1} ${title}` : `${title}: continued practice`,
     evidence(section),
   ];
+  if (section === 1 && page === 1) lines.push(observedPageSource);
   if (section === 6 && page === 2) lines.push(`Try the ${searchPhrase} below.`);
   for (let exercise = 1; exercise <= 8; exercise++) {
     const unit = 2 + ((section + page + exercise) % 6);
@@ -183,8 +187,14 @@ export const searchReply = "The railway timetable example is in Checking Equival
 const repeatedPhrase = "smaller pieces are shaded";
 export const broadSearchPrompt = `Find the phrase ${repeatedPhrase} in this book.`;
 export const broadSearchReply = "These are the strongest four text matches.";
-export const diagramPrompt = `Inspect the fraction diagram on page ${diagramPhysicalPage - 1}.`;
+export const diagramPrompt = `Why do two shaded parts represent one half on page ${diagramPhysicalPage - 1}?`;
 export const diagramReply = "The bar is split into four equal parts. Two are shaded.";
+export const observedPagePrompt = "what is happening on this page?";
+export const observedDiagramReply =
+  "On the displayed diagram, two of the four equal parts are shaded blue.";
+export const observedTextReply =
+  "On printed page 9, the exercise compares ways to partition the same strip, including sixths.";
+export const missingObservedPageReply = "Open the PDF or tell me which page you mean.";
 export const ambiguousDiagramPrompt = "Inspect diagrams on PDF page 8 and 9.";
 export const ambiguousDiagramReply = "Which single PDF page should I inspect?";
 
@@ -194,7 +204,30 @@ interface Message {
 }
 interface Request {
   messages: Message[];
-  tools?: Array<{ function: { name: string } }>;
+  tools?: Array<{
+    function: {
+      name: string;
+      parameters?: { properties?: JsonObject; required?: string[] };
+    };
+  }>;
+}
+function assertPdfTools(tools: Request["tools"], system: string) {
+  for (const [name, args] of [
+    ["tutor_get_pdf_context", []],
+    ["tutor_search_document", ["bookId", "query"]],
+    ["tutor_read_pdf_page", ["bookId", "physicalPage"]],
+    ["tutor_get_pdf_page_image", ["bookId", "physicalPage"]],
+  ] as const) {
+    const schema = tools?.find(({ function: spec }) => spec.name === name)?.function.parameters;
+    assert(schema, `${name} is missing from the initial provider tool schemas`);
+    for (const arg of args) {
+      assert(schema.properties?.[arg], `${name} lacks the ${arg} schema on the initial call`);
+      assert(schema.required?.includes(arg), `${name} does not require ${arg}`);
+    }
+    assert(system.includes(name), `${name} is advertised without prompt instructions`);
+  }
+  assert.match(system, /this page.{0,50}PDF viewer at submit, not the active lesson/i);
+  assert.match(system, /bare numbered page means printed numbering/i);
 }
 const text = (message: Message | undefined): string => {
   const content = message?.content;
@@ -204,7 +237,40 @@ const tool = (name: string, args: JsonObject = {}) => ({ name, args });
 const isToolImage = (message: Message) =>
   text(message).startsWith("Attached image(s) from tool result:");
 
-function pdfScript(bookId: string, prompt: string, replies: Message[], images: string[]) {
+async function assertDiagramResult(reply: Message | undefined, images: string[]) {
+  const toolResult = text(reply);
+  assert(toolResult.startsWith("{"), `PDF image tool failed: ${toolResult.slice(0, 850)}`);
+  // SAFETY: all projected image metadata below is checked against the fixture or decoded PNG.
+  const result = JSON.parse(toolResult) as {
+    physicalPage: number;
+    printedPage: string;
+    quality: string;
+    width: number;
+    height: number;
+  };
+  assert.equal(result.physicalPage, diagramPhysicalPage);
+  assert.equal(result.printedPage, String(diagramPhysicalPage - 1));
+  assert.equal(result.quality, "empty");
+  assert.equal(images.length, 1);
+  const data = images[0]?.match(/^data:image\/png;base64,(.+)$/)?.[1];
+  assert(data, "diagram tool did not send a PNG to the model");
+  const png = Buffer.from(data, "base64");
+  assert(png.length > 1_000 && png.length <= 512 * 1024);
+  const bitmap = await loadImage(png);
+  assert.equal(bitmap.width, result.width);
+  assert.equal(bitmap.height, result.height);
+  assert(result.width > 1 && result.width < result.height && result.height <= 1440);
+  // The fixture draws the left two quarters blue and leaves the right two white.
+  const pixels = createCanvas(bitmap.width, bitmap.height).getContext("2d");
+  pixels.drawImage(bitmap, 0, 0);
+  const at = (x: number) =>
+    pixels.getImageData(Math.round(bitmap.width * x), Math.round(bitmap.height * 0.38), 1, 1).data;
+  const [red, , blue] = at(0.2);
+  assert(red !== undefined && red < 80 && blue !== undefined && blue > 170);
+  assert.deepEqual([...at(0.7)], [255, 255, 255, 255]);
+}
+
+async function pdfScript(bookId: string, prompt: string, replies: Message[], images: string[]) {
   switch (prompt) {
     case layoutSearchPrompt: {
       if (!replies.length)
@@ -213,6 +279,7 @@ function pdfScript(bookId: string, prompt: string, replies: Message[], images: s
           query: unreliableText,
           range: { startPage: layoutPhysicalPage, endPage: layoutPhysicalPage },
         });
+      // SAFETY: validate the search result against the known unreadable page below.
       const result = JSON.parse(text(replies[0])) as { hits: unknown[]; skippedPages: number };
       assert.deepEqual(result.hits, []);
       assert.equal(result.skippedPages, 1);
@@ -250,28 +317,7 @@ function pdfScript(bookId: string, prompt: string, replies: Message[], images: s
     case diagramPrompt: {
       if (!replies.length)
         return tool("tutor_get_pdf_page_image", { bookId, physicalPage: diagramPhysicalPage });
-      // SAFETY: check real PNG bytes, not just the PDF tool's metadata.
-      const toolResult = text(replies[0]);
-      assert(toolResult.startsWith("{"), `PDF image tool failed: ${toolResult.slice(0, 850)}`);
-      const result = JSON.parse(toolResult) as {
-        physicalPage: number;
-        printedPage: string;
-        quality: string;
-        width: number;
-        height: number;
-      };
-      assert.equal(result.physicalPage, diagramPhysicalPage);
-      assert.equal(result.printedPage, String(diagramPhysicalPage - 1));
-      assert.equal(result.quality, "empty");
-      assert.equal(images.length, 1);
-      const data = images[0]?.match(/^data:image\/png;base64,(.+)$/)?.[1];
-      assert(data, "diagram tool did not send a PNG to the model");
-      const png = Buffer.from(data, "base64");
-      assert(png.length > 1_000 && png.length <= 512 * 1024);
-      assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
-      assert.equal(png.readUInt32BE(16), result.width);
-      assert.equal(png.readUInt32BE(20), result.height);
-      assert(result.width > 1 && result.width < result.height && result.height <= 1440);
+      await assertDiagramResult(replies[0], images);
       return replies.length > 1
         ? diagramReply
         : tool("tutor_cite_page", {
@@ -279,15 +325,79 @@ function pdfScript(bookId: string, prompt: string, replies: Message[], images: s
             page: { physicalPage: diagramPhysicalPage },
           });
     }
+    case observedPagePrompt: {
+      if (!replies.length) return tool("tutor_get_pdf_context");
+      const contextBody = text(replies[0]);
+      // SAFETY: check the actual context response against the known book and viewer positions.
+      const { activeBook, viewer, supportsPageImages } = JSON.parse(contextBody) as {
+        activeBook: { bookId: string; title: string; pageCount: number; pageOneOffset: number };
+        viewer:
+          | { status: "visible"; bookId: string; physicalPage: number; printedPage: string }
+          | { status: "not_visible" | "different_book" };
+        supportsPageImages: boolean;
+      };
+      assert.deepEqual(activeBook, {
+        bookId,
+        title: bookTitle,
+        pageCount: bookPages,
+        pageOneOffset: 2,
+      });
+      assert.equal(supportsPageImages, true);
+      assert(contextBody.length < 512, "viewer snapshot carried source rather than just metadata");
+      assert(!contextBody.includes(observedPageSource) && !contextBody.includes(activePageText));
+      if (viewer.status !== "visible") {
+        assert.deepEqual(viewer, { status: "not_visible" });
+        assert.equal(replies.length, 1);
+        assert.equal(images.length, 0);
+        return missingObservedPageReply;
+      }
+      const { physicalPage, printedPage } = viewer;
+      assert.equal(viewer.bookId, bookId);
+      assert.equal(printedPage, String(physicalPage - 1));
+      if (physicalPage === diagramPhysicalPage) {
+        if (replies.length === 1) {
+          assert.equal(images.length, 0);
+          return tool("tutor_get_pdf_page_image", { bookId, physicalPage });
+        }
+        assert.equal(replies.length, 2);
+        await assertDiagramResult(replies[1], images);
+        return observedDiagramReply;
+      }
+      assert.equal(physicalPage, observedTextPhysicalPage, "snapshot used the wrong PDF page");
+      assert.equal(images.length, 0);
+      if (replies.length === 1) return tool("tutor_read_pdf_page", { bookId, physicalPage });
+      assert.equal(replies.length, 2);
+      // SAFETY: check the projected passage against the page identity, source marker and bounds.
+      const result = JSON.parse(text(replies[1])) as {
+        bookId: string;
+        physicalPage: number;
+        printedPage: string;
+        quality: string;
+        text: string;
+      };
+      assert.equal(result.bookId, bookId);
+      assert.equal(result.physicalPage, physicalPage);
+      assert.equal(result.printedPage, printedPage);
+      assert.equal(result.quality, "readable");
+      const pageMarker = `[PDF page ${physicalPage}]`;
+      assert(result.text.startsWith(`${pageMarker}\n`));
+      assert(result.text.length <= 6_000 + pageMarker.length + 1);
+      assert(result.text.includes(observedPageSource));
+      assert(!result.text.includes(activePageText) && !result.text.includes(jumpPageText));
+      assert(!result.text.includes(searchPhrase) && !result.text.includes(unreliableText));
+      return observedTextReply;
+    }
     case ambiguousDiagramPrompt:
-      if (!replies.length)
-        return tool("tutor_get_pdf_page_image", { bookId, physicalPage: diagramPhysicalPage });
-      assert.match(text(replies[0]), /single PDF page/i);
+      assert.equal(
+        replies.length,
+        0,
+        "Tutor should clarify this fixture's ambiguous page rather than guess",
+      );
       return ambiguousDiagramReply;
   }
 }
 
-function script(messages: Message[], onMemoryRequest: () => void) {
+async function script({ messages, tools }: Request, onMemoryRequest: () => void) {
   const userIndex = messages.findLastIndex(
     (message) => message.role === "user" && !isToolImage(message),
   );
@@ -297,6 +407,8 @@ function script(messages: Message[], onMemoryRequest: () => void) {
     const request = JSON.stringify(messages);
     assert(!request.includes(quizKey), "compaction provider received a private quiz key");
     assert(!request.includes(quizRubric), "compaction provider received a private quiz rubric");
+    assert(!request.includes(observedPageSource), "compaction retained a retrieved page excerpt");
+    assert(!request.includes("iVBORw0KGgo"), "compaction retained a retrieved page image");
     onMemoryRequest();
     return compactedMemory;
   }
@@ -311,7 +423,7 @@ function script(messages: Message[], onMemoryRequest: () => void) {
     !/%PDF-|JVBERi0|data:application\/pdf|source\.pdf/.test(requestText),
     "provider received the full local PDF or its path",
   );
-  if (userText !== diagramPrompt)
+  if (userText !== diagramPrompt && userText !== observedPagePrompt)
     assert.equal(images.length, 0, "a prior PDF image reached a later request");
   if (userText !== searchPrompt)
     assert(
@@ -337,6 +449,8 @@ function script(messages: Message[], onMemoryRequest: () => void) {
     userText.match(/^\[Tutor checkpoint\] \{.*\}$/m)?.[0] ?? "",
   );
   const priorText = JSON.stringify(messages.slice(0, userIndex));
+  assert(!priorText.includes(observedPageSource), "a retrieved page excerpt reached a later turn");
+  assert(!priorText.includes("iVBORw0KGgo"), "a retrieved page image reached a later turn");
   assert(!priorText.includes(quizKey), "the private assessment key reached a later provider turn");
   assert(!priorText.includes(quizRubric), "the private rubric reached a later provider turn");
   if (action) {
@@ -524,7 +638,13 @@ function script(messages: Message[], onMemoryRequest: () => void) {
     [],
     "another chapter's results leaked into teaching context",
   );
-  const retrieval = pdfScript(active.id, userText, replies, images);
+  if (!replies.length) assertPdfTools(tools, system);
+  if (userText !== observedPagePrompt || replies.length < 2)
+    assert(
+      !requestText.includes(observedPageSource),
+      "displayed-page text arrived without retrieval",
+    );
+  const retrieval = await pdfScript(active.id, userText, replies, images);
   if (retrieval !== undefined) return retrieval;
   if (userText === "Start the chapter diagnostic") return "How did you partition the strip?";
   const diagnosticIndex = diagnosticAnswers.indexOf(userText);
@@ -623,13 +743,14 @@ export async function startTutorProvider() {
   let requestId = 0;
   let memoryRequests = 0;
   let finishQuizStream: (() => void) | undefined;
+  let observedContextGate: { reached: boolean; wait: PromiseWithResolvers<void> } | undefined;
   const server = createServer(async (incoming, response) => {
     try {
       let body = "";
       for await (const part of incoming) body += part;
       // SAFETY: only the isolated Cake provider client calls this loopback fixture; bad shapes fail the test.
       const { messages, tools } = JSON.parse(body) as Request;
-      const result = script(messages, () => {
+      const result = await script({ messages, tools }, () => {
         memoryRequests++;
       });
       if (typeof result !== "string" && "name" in result)
@@ -637,6 +758,15 @@ export async function startTutorProvider() {
           tools?.some(({ function: spec }) => spec.name === result.name),
           `Tutor tool not registered: ${result.name}`,
         );
+      if (
+        observedContextGate &&
+        typeof result !== "string" &&
+        "name" in result &&
+        result.name === "tutor_get_pdf_context"
+      ) {
+        observedContextGate.reached = true;
+        await observedContextGate.wait.promise;
+      }
       const id = ++requestId;
       const chunk = (delta: JsonObject, finish_reason: "stop" | "tool_calls" | null = null) =>
         `data: ${JSON.stringify({ id: `tutor-fixture-${id}`, object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
@@ -689,7 +819,20 @@ export async function startTutorProvider() {
       finishQuizStream();
       finishQuizStream = undefined;
     },
+    holdNextObservedContext() {
+      assert(!observedContextGate, "the provider is already holding a context call");
+      observedContextGate = { reached: false, wait: Promise.withResolvers<void>() };
+    },
+    get observedContextWaiting() {
+      return observedContextGate?.reached === true;
+    },
+    releaseObservedContext() {
+      assert(observedContextGate?.reached, "no context call has reached the provider");
+      observedContextGate.wait.resolve();
+      observedContextGate = undefined;
+    },
     close: () => {
+      observedContextGate?.wait.resolve();
       server.closeAllConnections();
       return new Promise<void>((done) => server.close(() => done()));
     },
