@@ -176,14 +176,15 @@ test("Tutor uses the regular Workspace geometry and toggle, with study tabs only
       "Mind Map",
     ]);
 
-    await setWidth(640);
+    // The native window has a 760px minimum. Exercise the existing overlay breakpoint in Chromium.
+    await page.setViewportSize({ width: 640, height: 900 });
     await expect(handle).not.toBeVisible();
     expect((await workspace.boundingBox())?.y).toBe(CAKE_TITLE_BAR_HEIGHT + 1);
     await close.click();
     await expect(workspace).toHaveCount(0);
     await open.click();
     await expect(button("PDF")).toHaveAttribute("aria-pressed", "true");
-    await setWidth(1440);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await projectChat.click();
     await expect(workspace.getByRole("searchbox", { name: "Search sessions" })).toBeVisible();
   } finally {
