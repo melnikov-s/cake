@@ -127,7 +127,6 @@ export class TutorStore extends Store<{
 
   showChat() {
     this.centerView = undefined;
-    this.props.session()?.conversationSessionStore.composerStore.draftStore.requestFocus();
   }
 
   selectNode(id: string) {

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { tutorPageLabel } from "../../../contracts/tutor/tutor-page-display";
 import { tutorCommands } from "../../../contracts/tutor/tutor-state";
@@ -18,6 +19,14 @@ export const TutorSurface = observer(function TutorSurface() {
   const session = tutor.props.session();
   const { state, error } = tutor.props.learning;
   const chat = tutor.chat;
+  const center = tutor.center;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const hadCenter = useRef(false);
+  const centerOpen = Boolean(center);
+  useLayoutEffect(() => {
+    if (hadCenter.current && !centerOpen) heading.current?.focus({ preventScroll: true });
+    hadCenter.current = centerOpen;
+  }, [centerOpen]);
   if (error || session?.model.observationError)
     return (
       <div className="p-5">
@@ -52,150 +61,153 @@ export const TutorSurface = observer(function TutorSurface() {
         </Button>
       </div>
     );
-  const center = tutor.center;
+  if (center?.kind === "mind-map") return <TutorMindMapView tutor={tutor} expanded />;
+  if (center?.kind === "checkpoint")
+    return (
+      <TutorCheckpointPanel
+        key={JSON.stringify(center.target)}
+        target={center.target}
+        targetTitle={tutor.checkpointTitle(center.target) ?? active.title}
+        kind={center.assessment}
+        snapshot={state.checkpoints}
+        busy={tutor.busy}
+        canSend={tutor.canSendCommand}
+        onKindChange={(kind) => tutor.openCheckpoint(center.target, kind)}
+        onBack={(id) => tutor.backFromCheckpoint(id)}
+        onTurn={(turn) => tutor.sendCheckpointTurn(turn)}
+        onCitePage={
+          center.target.chapterId
+            ? (target, page) => tutor.viewPrintedPage(target.itemId, page)
+            : undefined
+        }
+        speech={root.inlineWidgetStore.speech}
+        autoPlaySpeech={root.speechSettingsStore.enabled}
+      />
+    );
+
   const scope = tutor.activeScope;
   const { diagnosticComplete } = active;
   const drillLabel = tutor.focusedNode?.label;
   return (
-    <>
-      {center?.kind === "mind-map" && <TutorMindMapView tutor={tutor} expanded />}
-      {center?.kind === "checkpoint" && (
-        <TutorCheckpointPanel
-          key={JSON.stringify(center.target)}
-          target={center.target}
-          targetTitle={tutor.checkpointTitle(center.target) ?? active.title}
-          kind={center.assessment}
-          snapshot={state.checkpoints}
-          busy={tutor.busy}
-          canSend={tutor.canSendCommand}
-          onKindChange={(kind) => tutor.openCheckpoint(center.target, kind)}
-          onBack={(id) => tutor.backFromCheckpoint(id)}
-          onTurn={(turn) => tutor.sendCheckpointTurn(turn)}
-          onCitePage={
-            center.target.chapterId
-              ? (target, page) => tutor.viewPrintedPage(target.itemId, page)
-              : undefined
-          }
-          speech={root.inlineWidgetStore.speech}
-          autoPlaySpeech={root.speechSettingsStore.enabled}
-        />
-      )}
-      <div className={center ? "hidden" : "flex h-full min-h-0 flex-col"} data-slot="tutor-surface">
-        <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-hairline-subtle px-4">
-          <GraduationCapIcon />
-          <h1 title={active.title} className="min-w-0 truncate text-sm font-semibold">
-            {active.title}
-          </h1>
-          <Badge size="sm" variant={diagnosticComplete ? "success" : "default"}>
-            {diagnosticComplete ? "Practice" : "Diagnostic"}
-          </Badge>
-          {drillLabel && (
-            <span className="min-w-0 truncate text-xs text-muted-foreground" title={drillLabel}>
-              Drill: {drillLabel}
-            </span>
-          )}
-          <Button variant="ghost" size="sm" className="ml-auto" onClick={() => tutor.showLibrary()}>
-            Library
-          </Button>
-        </header>
-        {active.kind === "book" && tutor.section && (
-          <div
-            className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-hairline-subtle px-4 py-1.5 text-xs"
-            data-slot="tutor-section-context"
-          >
-            <button
-              type="button"
-              className="text-left font-medium hover:underline"
-              onClick={() => tutor.show("chapters")}
-            >
-              {tutor.chapter?.title} · {tutor.section.title}
-            </button>
-            <span className="text-muted-foreground">
-              PDF {tutor.section.startPage}–{tutor.section.endPage} ·{" "}
-              {tutor.section.tokenEstimate.toLocaleString()} est. tokens
-            </span>
-            <button
-              type="button"
-              className="ml-auto text-accent hover:underline"
-              onClick={() => {
-                if (!tutor.section) return;
-                const page = tutor.section.startPage;
-                tutor.viewCitation({
-                  bookId: active.id,
-                  physicalPage: page,
-                  printedPage: tutorPageLabel(page, active.pageOneOffset),
-                });
-              }}
-            >
-              Open section in PDF
-            </button>
-            {active.warning && (
-              <span className="basis-full text-muted-foreground">{active.warning}</span>
-            )}
-          </div>
+    <div className="flex h-full min-h-0 flex-col" data-slot="tutor-surface">
+      <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-hairline-subtle px-4">
+        <GraduationCapIcon />
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          title={active.title}
+          className="min-w-0 truncate text-sm font-semibold"
+        >
+          {active.title}
+        </h1>
+        <Badge size="sm" variant={diagnosticComplete ? "success" : "default"}>
+          {diagnosticComplete ? "Practice" : "Diagnostic"}
+        </Badge>
+        {drillLabel && (
+          <span className="min-w-0 truncate text-xs text-muted-foreground" title={drillLabel}>
+            Drill: {drillLabel}
+          </span>
         )}
-        <div className="min-h-0 flex-1">
-          <Chat
-            store={chat}
-            showContextUsage={false}
-            composerFocusEnabled={!center}
-            empty={
-              <div className="grid min-h-44 place-content-center text-center text-sm text-muted-foreground">
-                {active.kind === "book"
-                  ? "Ask about the selected section."
-                  : "Start with a short diagnostic."}
-              </div>
-            }
-            composerHeader={
-              <div className="flex flex-wrap gap-1.5 pb-1">
-                {!diagnosticComplete && (
+        <Button variant="ghost" size="sm" className="ml-auto" onClick={() => tutor.showLibrary()}>
+          Library
+        </Button>
+      </header>
+      {active.kind === "book" && tutor.section && (
+        <div
+          className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-hairline-subtle px-4 py-1.5 text-xs"
+          data-slot="tutor-section-context"
+        >
+          <button
+            type="button"
+            className="text-left font-medium hover:underline"
+            onClick={() => tutor.show("chapters")}
+          >
+            {tutor.chapter?.title} · {tutor.section.title}
+          </button>
+          <span className="text-muted-foreground">
+            PDF {tutor.section.startPage}–{tutor.section.endPage} ·{" "}
+            {tutor.section.tokenEstimate.toLocaleString()} est. tokens
+          </span>
+          <button
+            type="button"
+            className="ml-auto text-accent hover:underline"
+            onClick={() => {
+              if (!tutor.section) return;
+              const page = tutor.section.startPage;
+              tutor.viewCitation({
+                bookId: active.id,
+                physicalPage: page,
+                printedPage: tutorPageLabel(page, active.pageOneOffset),
+              });
+            }}
+          >
+            Open section in PDF
+          </button>
+          {active.warning && (
+            <span className="basis-full text-muted-foreground">{active.warning}</span>
+          )}
+        </div>
+      )}
+      <div className="min-h-0 flex-1">
+        <Chat
+          store={chat}
+          showContextUsage={false}
+          empty={
+            <div className="grid min-h-44 place-content-center text-center text-sm text-muted-foreground">
+              {active.kind === "book"
+                ? "Ask about the selected section."
+                : "Start with a short diagnostic."}
+            </div>
+          }
+          composerHeader={
+            <div className="flex flex-wrap gap-1.5 pb-1">
+              {!diagnosticComplete && (
+                <Chip
+                  disabled={!tutor.canSendCommand}
+                  onClick={() =>
+                    void tutor.send(
+                      active.kind === "topic"
+                        ? "Start the diagnostic"
+                        : "Start the chapter diagnostic",
+                    )
+                  }
+                >
+                  {active.kind === "topic" ? "Start diagnostic" : "Start chapter diagnostic"}
+                </Chip>
+              )}
+              {active.kind === "topic" ? (
+                tutorCommands.map((command) => (
+                  <Chip
+                    key={command}
+                    disabled={!tutor.canSendCommand}
+                    onClick={() => void tutor.send(command)}
+                  >
+                    {command}
+                  </Chip>
+                ))
+              ) : (
+                <>
+                  {diagnosticComplete && (
+                    <Chip onClick={() => tutor.show("chapters")}>Show progress</Chip>
+                  )}
                   <Chip
                     disabled={!tutor.canSendCommand}
-                    onClick={() =>
-                      void tutor.send(
-                        active.kind === "topic"
-                          ? "Start the diagnostic"
-                          : "Start the chapter diagnostic",
-                      )
-                    }
+                    onClick={() => void tutor.send("Just tell me")}
                   >
-                    {active.kind === "topic" ? "Start diagnostic" : "Start chapter diagnostic"}
+                    Just tell me
                   </Chip>
-                )}
-                {active.kind === "topic" ? (
-                  tutorCommands.map((command) => (
-                    <Chip
-                      key={command}
-                      disabled={!tutor.canSendCommand}
-                      onClick={() => void tutor.send(command)}
-                    >
-                      {command}
-                    </Chip>
-                  ))
-                ) : (
-                  <>
-                    {diagnosticComplete && (
-                      <Chip onClick={() => tutor.show("chapters")}>Show progress</Chip>
-                    )}
-                    <Chip
-                      disabled={!tutor.canSendCommand}
-                      onClick={() => void tutor.send("Just tell me")}
-                    >
-                      Just tell me
-                    </Chip>
-                  </>
-                )}
-                {scope && (
-                  <>
-                    <Chip onClick={() => tutor.openCheckpoint(scope, "quiz")}>Written Quiz</Chip>
-                    <Chip onClick={() => tutor.openCheckpoint(scope, "oral")}>Oral Exam</Chip>
-                  </>
-                )}
-              </div>
-            }
-          />
-        </div>
+                </>
+              )}
+              {scope && (
+                <>
+                  <Chip onClick={() => tutor.openCheckpoint(scope, "quiz")}>Written Quiz</Chip>
+                  <Chip onClick={() => tutor.openCheckpoint(scope, "oral")}>Oral Exam</Chip>
+                </>
+              )}
+            </div>
+          }
+        />
       </div>
-    </>
+    </div>
   );
 });
