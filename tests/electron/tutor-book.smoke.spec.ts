@@ -291,6 +291,32 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
     await library().click();
     await expect(workspace().getByRole("button", { name: new RegExp(title) })).toHaveCount(1);
     expect(await readdir(join(userData, "tutor", "books"))).toHaveLength(1);
+
+    await workspace().getByRole("button", { name: "New Socratic Topic" }).click();
+    await workspace().getByRole("textbox", { name: "Topic name" }).fill("Proportions");
+    await workspace().getByRole("button", { name: "Create topic", exact: true }).click();
+    const topic = page.getByRole("heading", { name: "Proportions", exact: true });
+    await expect(topic).toBeVisible();
+    const tabs = workspace().getByRole("group", { name: "Tutor content" });
+    const pdfTab = tabs.getByRole("button", { name: "PDF", exact: true });
+    await expect(pdfTab).toHaveCount(0);
+    await page.getByRole("button", { name: "Open PDF citation p. 1" }).first().click();
+    await expect(pdfTab).toHaveAttribute("aria-pressed", "true");
+    await expect(workspace().locator("[data-pdf-location]")).toHaveAttribute(
+      "data-pdf-location",
+      "3",
+    );
+    await expect(textLayer()).toContainText(firstPassage);
+    await expect(topic).toBeVisible();
+    await expect(context()).toHaveCount(0);
+    const beforeTopicTurn = requests.length;
+    await send("Teach me the difference between ratios and proportions.");
+    await expect.poll(() => requests.length).toBeGreaterThan(beforeTopicTurn);
+    expect(requests.at(-1)?.tools?.map(({ function: spec }) => spec.name)).not.toContain(
+      "tutor_get_pdf_context",
+    );
+    await library().click();
+    await expect(pdfTab).toHaveCount(0);
   } finally {
     await app?.close();
     server.closeAllConnections();

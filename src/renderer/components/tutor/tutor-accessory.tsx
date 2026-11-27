@@ -44,12 +44,12 @@ const tutorTabs = {
 
 export function tutorAccessory(tutor: TutorStore) {
   const active = tutor.props.learning.state?.active;
-  const available: readonly TutorTab[] =
-    active?.kind === "book"
-      ? ["library", "chapters", "pdf", "mind-map"]
-      : active?.kind === "topic"
-        ? ["library", "skills", "mind-map"]
-        : ["library"];
+  const available: TutorTab[] = ["library"];
+  if (active?.kind === "book") available.push("chapters");
+  if (active?.kind === "topic") available.push("skills");
+  // Historical citations can reopen a PDF without selecting it as the active study item.
+  if (active?.kind === "book" || (tutor.tab === "pdf" && tutor.pdfBook)) available.push("pdf");
+  if (active) available.push("mind-map");
   const selected = available.includes(tutor.tab) ? tutor.tab : "library";
   const tabs: WorkspaceTab[] = available.map((id) => ({
     id,
