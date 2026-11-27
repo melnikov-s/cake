@@ -12,8 +12,9 @@ import type { VisualCaptureScenario } from "./scenarios.ts";
 /** Real native-picker boundary and dialogs; no model requests or user data. */
 export const projectSetupScenario: VisualCaptureScenario = {
   name: "project-setup",
-  description: "Folder-first project setup, matching settings, and the icon model menu",
-  states: ["default", "model-menu", "settings", "external-settings"],
+  description:
+    "Folder-first project setup, matching settings, the icon model menu, and changing a project's folder",
+  states: ["default", "model-menu", "settings", "external-settings", "change-folder"],
   async seed(paths, theme) {
     await Promise.all([
       mkdir(paths.userData, { recursive: true }),
@@ -48,6 +49,48 @@ export const projectSetupScenario: VisualCaptureScenario = {
     if (!application) throw new Error("Project setup requires isolated Electron");
     const rail = page.getByRole("navigation", { name: "Projects and global utilities" });
     await expect(rail).toBeVisible({ timeout: 20_000 });
+    if (state === "change-folder") {
+      const cakeHome = await application.evaluate(() => process.env.CAKE_HOME);
+      if (!cakeHome) throw new Error("Missing isolated Cake home");
+      const checkout = join(cakeHome, "..", "trees", "root", "Atlas");
+      await mkdir(checkout, { recursive: true });
+      // Only the native popup and folder picker are replaced; the product menu template,
+      // dialog and folder grant stay real. The menu must offer the entry point.
+      await application.evaluate(({ Menu, dialog }, path) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+        const build = Menu.buildFromTemplate.bind(Menu);
+        Menu.buildFromTemplate = (template) => {
+          const menu = build(template);
+          const item = menu.items.find((entry) => entry.label === "Change Project Folder…");
+          if (item) {
+            Menu.buildFromTemplate = build;
+            menu.popup = (options) => {
+              item.click(item, options!.window!, { triggeredByAccelerator: false });
+              options?.callback?.();
+            };
+          }
+          return menu;
+        };
+      }, checkout);
+      await rail
+        .getByRole("button", { name: "Open Project Chat for Atlas", exact: true })
+        .click({ button: "right" });
+      const dialog = page.getByRole("dialog", { name: "Change folder for Atlas?", exact: true });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("button", { name: "Choose Folder…", exact: true }).click();
+      await expect(dialog.getByText(/trees\/root\/Atlas$/)).toBeVisible();
+      await expect(
+        dialog.getByRole("button", { name: "Change and Restart", exact: true }),
+      ).toBeEnabled();
+      await page.waitForFunction(() => document.fonts.status === "loaded");
+      await dialog.evaluate(async (element) => {
+        await Promise.all(
+          element.getAnimations({ subtree: true }).map((animation) => animation.finished),
+        );
+      });
+      await page.mouse.move(1, 1);
+      return;
+    }
     if (state === "settings" || state === "external-settings") {
       await openProjectSettings(application, page, /^Open Project Chat for Atlas$/);
       await expect(page.getByRole("textbox", { name: "Project name", exact: true })).toHaveValue(
@@ -110,5 +153,8 @@ export const projectSetupScenario: VisualCaptureScenario = {
       });
     await page.mouse.move(1, 1);
   },
-  region: (page) => page.getByRole("dialog", { name: /^(Add project|Atlas settings)$/ }),
+  region: (page) =>
+    page.getByRole("dialog", {
+      name: /^(Add project|Atlas settings|Change folder for Atlas\?)$/,
+    }),
 };

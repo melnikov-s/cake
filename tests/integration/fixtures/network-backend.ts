@@ -74,6 +74,7 @@ import { ArtifactGarbageCollector } from "../../../src/services/artifacts/Artifa
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
 import { Git } from "../../../src/services/git/Git";
+import { ProjectRepoints } from "../../../src/services/projects/ProjectRepoints";
 import { makeSubagentStorageLive } from "../../../src/services/storage/SubagentStorage";
 import { SubagentCoordinatorLive } from "../../../src/services/subagents/SubagentCoordinator";
 import { SubagentEnvironment } from "../../../src/services/subagents/SubagentEnvironment";
@@ -352,6 +353,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
     ).pipe(Layer.provide(clients)),
     worktrees,
     Layer.mock(Git, {}),
+    Layer.mock(ProjectRepoints, {}),
     Layer.succeed(ProjectConfiguration, { agentDirectory: "/agent" }),
     Layer.succeed(ProjectSessionConfiguration, {
       agentDirectory: "/agent",

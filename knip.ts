@@ -17,6 +17,7 @@ export default {
     "scripts/performance/backend-amplification.mjs",
     "tests/integration/fixtures/headless-backend.ts",
     "tests/integration/fixtures/restart-backend.ts",
+    "tests/integration/fixtures/repoint-backend.ts",
     // Bundled dynamically by the isolated tooltip lifecycle Electron test.
     "tests/electron/tooltip-lifecycle-fixture.tsx",
     // Bundled dynamically by the isolated user-message overflow Electron test.

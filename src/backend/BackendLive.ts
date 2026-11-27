@@ -5,6 +5,10 @@ import * as projectTodoUpdates from "../domain/projects/projectTodoUpdates";
 import { ProjectTodoReports } from "../services/projects/ProjectTodoReports";
 import * as projectTodoSnoozes from "../domain/projects/projectTodoSnoozes";
 import { join } from "node:path";
+import {
+  applyPendingProjectRepointAtStartup,
+  makeProjectRepointsLive,
+} from "../services/projects/ProjectRepoints";
 import { makeVsCodeServerLive } from "../services/vscode/VsCodeServerLive";
 import { companionAssets } from "../services/vscode/companion-assets";
 import { Config, Effect, Layer, Schedule, Schema } from "effect";
@@ -237,6 +241,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
       ArtifactViewsLive.pipe(Layer.provide(ClientStateLive)),
       PreviewLeasesLive.pipe(Layer.provide(ClientStateLive)),
       GitLive,
+      makeProjectRepointsLive(paths).pipe(Layer.provide(GitLive)),
       ManagedWorktreesCapabilityLive,
       makeProjectAccessLive({
         projectSessionDirectory: paths.piSessions,
@@ -456,10 +461,22 @@ export const makeBackendLive = <HostServices, HostError>(
     ),
   ).pipe(Layer.provide(Layer.mergeAll(SessionWorkflowsLive, InitializedLive, RecoveryLive)));
 
+  // A pending Project folder change must land before any service loads Project state.
   return startupDiagnostics.layer(
     "backend-graph",
-    Layer.suspend(() =>
-      Layer.mergeAll(SessionWorkflowsLive, InitializedLive, RecoveryLive, BackgroundWorkersLive),
+    Layer.unwrap(
+      applyPendingProjectRepointAtStartup(paths).pipe(
+        Effect.as(
+          Layer.suspend(() =>
+            Layer.mergeAll(
+              SessionWorkflowsLive,
+              InitializedLive,
+              RecoveryLive,
+              BackgroundWorkersLive,
+            ),
+          ),
+        ),
+      ),
     ),
   );
 };

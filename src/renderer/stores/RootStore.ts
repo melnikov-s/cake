@@ -87,6 +87,7 @@ import { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorS
 import { ApplicationControlStore } from "./ApplicationControlStore";
 import { ProjectCatalogStore } from "./ProjectCatalogStore";
 import { ProjectSettingsStore } from "./ProjectSettingsStore";
+import { ProjectRepointStore } from "./ProjectRepointStore";
 import { NotificationStore } from "./NotificationStore";
 import { ToastStore } from "./ToastStore";
 import { TerminalStore, type TerminalTarget } from "./TerminalStore";
@@ -935,6 +936,11 @@ export class RootStore extends Store<{
   @child
   get projectSettingsStore(): ProjectSettingsStore {
     return createStore(ProjectSettingsStore);
+  }
+
+  @child
+  get projectRepointStore(): ProjectRepointStore {
+    return createStore(ProjectRepointStore);
   }
 
   @child

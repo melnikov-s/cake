@@ -10,10 +10,14 @@ const samePaths = Schema.toEquivalence(Schema.Array(Schema.String));
 /** Project dots follow live work, without discovering every saved session's descendants. */
 export const observeProjectActivity = Effect.fn("Projects.observeActivity")(function* () {
   const application = yield* ApplicationState;
-  const sessions = yield* CakeSessionRuntimes;
   const changes = yield* SessionCatalogChanges;
   const workers = yield* SubagentCoordinator;
-  const worktrees = yield* ManagedWorktrees;
+  const services = {
+    application,
+    sessions: yield* CakeSessionRuntimes,
+    workers,
+    worktrees: yield* ManagedWorktrees,
+  };
   return Stream.mergeAll(
     [
       changes.initialThenChanges(Stream.empty).pipe(
@@ -46,26 +50,47 @@ export const observeProjectActivity = Effect.fn("Projects.observeActivity")(func
     ],
     { concurrency: "unbounded" },
   ).pipe(
-    Stream.mapEffect(() =>
-      Effect.gen(function* () {
-        const projectPaths = new Set(
-          application.snapshot().projects.map((project) => project.path),
-        );
-        const managed = new Map(
-          (yield* worktrees.records()).map((record) => [record.worktreePath, record.projectPath]),
-        );
-        const active = new Set<string>();
-        const add = (directory: string) => {
-          const project = managed.get(directory) ?? directory;
-          if (projectPaths.has(project)) active.add(project);
-        };
-        for (const directory of yield* sessions.activeWorkingDirectories()) add(directory);
-        for (const handle of (yield* SubscriptionRef.get(workers.state)).handles.values())
-          if (handle.status === "queued" || handle.status === "running")
-            add(handle.projectPath ?? handle.workingDirectory);
-        return [...active].sort();
-      }),
-    ),
+    Stream.mapEffect(() => collectActiveProjectPaths(services)),
     Stream.changesWith(samePaths),
   );
+});
+
+interface ActivityServices {
+  readonly application: ApplicationState["Service"];
+  readonly sessions: CakeSessionRuntimes["Service"];
+  readonly workers: SubagentCoordinator["Service"];
+  readonly worktrees: ManagedWorktrees["Service"];
+}
+
+const collectActiveProjectPaths = Effect.fnUntraced(function* ({
+  application,
+  sessions,
+  workers,
+  worktrees,
+}: ActivityServices) {
+  const projectPaths = new Set(application.snapshot().projects.map((project) => project.path));
+  const managed = new Map(
+    (yield* worktrees.records()).map((record) => [record.worktreePath, record.projectPath]),
+  );
+  const active = new Set<string>();
+  const add = (directory: string) => {
+    const project = managed.get(directory) ?? directory;
+    if (projectPaths.has(project)) active.add(project);
+  };
+  for (const directory of yield* sessions.activeWorkingDirectories()) add(directory);
+  for (const handle of (yield* SubscriptionRef.get(workers.state)).handles.values())
+    if (handle.status === "queued" || handle.status === "running")
+      add(handle.projectPath ?? handle.workingDirectory);
+  return [...active].sort();
+});
+
+/** Registered Projects with live work: a streaming turn in any of their sessions (Project
+ * Chat, root or managed-worktree Project Sessions) or a queued/running private worker. */
+export const activeProjectPaths = Effect.fn("Projects.activeProjectPaths")(function* () {
+  return yield* collectActiveProjectPaths({
+    application: yield* ApplicationState,
+    sessions: yield* CakeSessionRuntimes,
+    workers: yield* SubagentCoordinator,
+    worktrees: yield* ManagedWorktrees,
+  });
 });

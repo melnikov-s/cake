@@ -622,6 +622,11 @@ describe("Backend-owned Cake operation composition", () => {
       add: vi.fn(async () => ({ project, alreadyRegistered: false })),
       rename: vi.fn(async () => ({ project: { ...project, name: "Agents" } })),
       remove: vi.fn(async () => ({ ok: true, path: project.path, deleteSessions: false })),
+      repoint: vi.fn(async () => ({
+        path: project.path,
+        newPath: "/Users/me/world/trees/root/agents",
+        restart: "pending",
+      })),
       getSettings: vi.fn(async () => ({ ok: true, projectPath: project.path, settings: {} })),
       updateSettings: vi.fn(async () => ({ ok: true, projectPath: project.path, settings: {} })),
     };
@@ -631,6 +636,7 @@ describe("Backend-owned Cake operation composition", () => {
       "projects.add",
       "projects.rename",
       "projects.remove",
+      "projects.repoint",
       "projects.settings.get",
       "projects.settings.update",
     ];
@@ -688,6 +694,20 @@ describe("Backend-owned Cake operation composition", () => {
       ),
     ).rejects.toThrow();
     expect(control.rename).not.toHaveBeenCalled();
+
+    const newPath = "/Users/me/world/trees/root/agents";
+    await registry.invoke(
+      { command: "projects.repoint", input: { path: project.path, newPath } },
+      context,
+    );
+    expect(control.repoint).toHaveBeenCalledWith(
+      { path: project.path, newPath },
+      expect.any(AbortSignal),
+    );
+    await expect(
+      registry.invoke({ command: "projects.repoint", input: { path: project.path } }, context),
+    ).rejects.toThrow();
+    expect(control.repoint).toHaveBeenCalledTimes(1);
 
     await registry.invoke(
       { command: "projects.settings.get", input: { projectPath: project.path } },

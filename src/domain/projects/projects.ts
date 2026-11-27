@@ -1,4 +1,5 @@
 import { observeProjectActivity } from "./projectActivity";
+import { repoint as repointProject } from "./projectRepoint";
 import { stat } from "node:fs/promises";
 import { basename, isAbsolute, resolve } from "node:path";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
@@ -381,6 +382,19 @@ export const rename = Effect.fn("Projects.rename")(function* (
   return {
     state: yield* mapProjectError("renameProject", renameProject(request.path, request.name)),
   };
+});
+
+/** The sidebar's folder change: both folders must be user-selected, then the shared domain
+ * validation schedules the move and relaunches Cake. */
+export const repoint = Effect.fn("Projects.repoint")(function* (
+  _connectionId: number,
+  request: Payload<"repoint-project">,
+) {
+  yield* requireAllowed(request.path);
+  yield* requireAllowed(request.newPath);
+  // The dialog's button already confirmed the restart.
+  const result = yield* repointProject(request, { confirmRestart: false });
+  return { path: result.path, newPath: result.newPath, restart: result.restart };
 });
 
 export const setProjectSettings = Effect.fn("Projects.setProjectSettings")(function* (

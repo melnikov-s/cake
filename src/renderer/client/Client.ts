@@ -224,6 +224,7 @@ interface ElectronCommands {
     | "sort-by-date"
     | "sort-by-label"
     | "remove-project"
+    | "repoint-project"
     | "delete-resolved-worktrees"
     | undefined
   >;
@@ -365,6 +366,11 @@ interface WorkspaceCommands {
     deleteSessions: boolean,
     options?: ClientCommandOptions,
   ): Promise<ApplicationState>;
+  repointProject(
+    path: string,
+    newPath: string,
+    options?: ClientCommandOptions,
+  ): Promise<{ readonly newPath: string; readonly restart: "relaunching" | "pending" }>;
   deleteSession(sessionId: string, options?: ClientCommandOptions): Promise<ApplicationState>;
   setSessionUnread(
     sessionId: string,
