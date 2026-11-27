@@ -4,6 +4,7 @@ import { SessionMetadataContext } from "./context/SessionMetadataContext";
 
 export type AppSurface =
   | "workbench"
+  | "tutor"
   | "cake-chat"
   | "artifact-library"
   | "settings"
@@ -11,6 +12,7 @@ export type AppSurface =
   | "automation-session";
 export type ConversationWorkspace =
   | "home"
+  | "tutor"
   | "project-sessions"
   | "cake-chat"
   | "automation-sessions";
@@ -27,6 +29,7 @@ export type AppSelection =
   | { kind: "project-session"; sessionId: string }
   | { kind: "cake-chat"; sessionId?: string }
   | { kind: "artifact-library" }
+  | { kind: "tutor" }
   | { kind: "settings" };
 
 /** One visited conversation in the window's back/forward session history. */
@@ -75,6 +78,7 @@ export class AppShellStore extends Store<AppShellStoreProps> {
   get activeConversation(): WindowConversationSelection | undefined {
     if (
       this.workspace === "home" ||
+      this.workspace === "tutor" ||
       this.workspace === "settings" ||
       this.workspace === "artifact-library" ||
       this.workspace === "automations"
@@ -96,7 +100,12 @@ export class AppShellStore extends Store<AppShellStoreProps> {
 
   /** Settings retain their originating scope without making a hidden conversation active. */
   get settingsConversation(): WindowConversationSelection | undefined {
-    if (this.workspace !== "settings" || this.returnWorkspace === "home") return undefined;
+    if (
+      this.workspace !== "settings" ||
+      this.returnWorkspace === "home" ||
+      this.returnWorkspace === "tutor"
+    )
+      return undefined;
     const sessionId = this.props.focusedSessionId(this.returnWorkspace);
     if (!sessionId) return undefined;
     return {
@@ -112,6 +121,7 @@ export class AppShellStore extends Store<AppShellStoreProps> {
 
   get selection(): AppSelection {
     if (this.applicationSurface) return { kind: this.applicationSurface };
+    if (this.workspace === "tutor") return { kind: "tutor" };
     return (
       this.activeConversation ?? {
         kind: this.workspace === "cake-chat" ? "cake-chat" : "workbench",
@@ -185,6 +195,7 @@ export class AppShellStore extends Store<AppShellStoreProps> {
     if (this.selection.kind === "automations") return "automations";
     if (this.selection.kind === "automation-session") return "automation-session";
     if (this.selection.kind === "settings") return "settings";
+    if (this.selection.kind === "tutor") return "tutor";
     if (this.selection.kind === "artifact-library") return "artifact-library";
     if (this.selection.kind === "cake-chat") return "cake-chat";
     return "workbench";

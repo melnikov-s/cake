@@ -1,3 +1,9 @@
+import {
+  TUTOR_CONTEXT_ENTRY,
+  TUTOR_RECORD_DIAGNOSTIC,
+  TUTOR_UPDATE_SKILL_MAP,
+} from "../../contracts/tutor/tutor-state";
+import { decodeTutorInlineMap } from "./durable-tutor";
 import { ASSISTANT_CONTEXT_ENTRY } from "./durable-assistant-context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -106,14 +112,14 @@ export async function readDurableOriginalPage(
                 display: true,
               },
             ]
-          : entry.kind === DURABLE_SIDE_CHAT_IMPORT
+          : entry.kind === DURABLE_SIDE_CHAT_IMPORT || entry.kind === TUTOR_CONTEXT_ENTRY
             ? [
                 {
                   type: "custom" as const,
                   id: String(entry.id),
                   parentId: null,
                   timestamp: new Date().toISOString(),
-                  customType: DURABLE_SIDE_CHAT_IMPORT,
+                  customType: entry.kind,
                   data: entry.data,
                 },
               ]
@@ -306,10 +312,41 @@ export async function readDurableOriginalPage(
         flush();
         const original = page.items.find((item) => String(item.id) === entry.id);
         if (original) projected.push(...mark(projectImportedHistory(original)));
+      } else if (entry.type === "custom" && entry.customType === TUTOR_CONTEXT_ENTRY) {
+        flush();
+        const { text } = Schema.decodeUnknownSync(Schema.Struct({ text: Schema.String }))(
+          entry.data,
+        );
+        projected.push(
+          ...mark([
+            {
+              id: `tutor-topic-${entry.id}`,
+              kind: "context",
+              title: text,
+              text: "",
+              tutorTopic: true,
+            },
+          ]),
+        );
       } else chunk.push(entry);
     }
     flush();
-    const parts = projected.map((part) => {
+    const parts = projected.map((part): UiPart => {
+      if (
+        part.kind === "tool" &&
+        part.state === "success" &&
+        (part.name === TUTOR_RECORD_DIAGNOSTIC || part.name === TUTOR_UPDATE_SKILL_MAP)
+      ) {
+        const map = decodeTutorInlineMap(part.output);
+        if (map)
+          return {
+            id: `tutor-map-${part.id}`,
+            kind: "context",
+            title: map.title,
+            text: "",
+            tutorSkillMap: map,
+          };
+      }
       // Settled originals remain authoritative. Do not mark all history live:
       // abandoned unmatched calls must still read as interrupted during a new run.
       if (part.kind === "tool")

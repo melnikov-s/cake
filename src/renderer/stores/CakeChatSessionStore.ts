@@ -3,6 +3,7 @@ import type { Project } from "../models/Project";
 import type { CakeChatTodoList } from "../models/CakeChatTodoList";
 import {
   CAKE_CHAT_SESSION_ID,
+  TUTOR_SESSION_ID,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { CAKE_CHAT_TODO_SCOPE, type ProjectTodo } from "../../contracts/projects/project-todos";
@@ -390,20 +391,24 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       startSession: (input) => this.startSession(input),
       ensureSessionActive: () => true,
       composer: {
-        createSideChat: (prompt) => this.createSideChat(prompt),
-        scheduleMessage: async (sessionId, args) => {
-          const scheduled = parseScheduledMessage(args);
-          await this.client.scheduledMessages.schedule(
-            {
-              targetSessionId: sessionId,
-              text: scheduled.text,
-              sendAt: scheduled.sendAt,
-              createdBySessionId: sessionId,
-            },
-            { signal: this.signal },
-          );
-          return !this.signal.aborted;
-        },
+        createSideChat:
+          this.sessionId === TUTOR_SESSION_ID ? undefined : (prompt) => this.createSideChat(prompt),
+        scheduleMessage:
+          this.sessionId === TUTOR_SESSION_ID
+            ? undefined
+            : async (sessionId, args) => {
+                const scheduled = parseScheduledMessage(args);
+                await this.client.scheduledMessages.schedule(
+                  {
+                    targetSessionId: sessionId,
+                    text: scheduled.text,
+                    sendAt: scheduled.sendAt,
+                    createdBySessionId: sessionId,
+                  },
+                  { signal: this.signal },
+                );
+                return !this.signal.aborted;
+              },
         presentationMode: () => this.presentationMode,
         draftSessionPrompt: (sessionId) =>
           this.props.pendingSessions.conversation(sessionId)?.draftPrompt,
@@ -435,11 +440,16 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       chat: {
         antigravityAvailable: () =>
           this.sessionId === CAKE_CHAT_SESSION_ID || isProjectChatSessionId(this.sessionId),
-        sendQueuedToSideChat: (sessionId, partId) => this.sendQueuedToSideChat(sessionId, partId),
+        sendQueuedToSideChat:
+          this.sessionId === TUTOR_SESSION_ID
+            ? undefined
+            : (sessionId, partId) => this.sendQueuedToSideChat(sessionId, partId),
+        textOnly: this.sessionId === TUTOR_SESSION_ID,
         contextUsage: true,
         history: this.history,
         commands: () => this.model.commands,
         placeholder: () => {
+          if (this.sessionId === TUTOR_SESSION_ID) return "Message Tutor…";
           const focused = this.todos.focusedItems;
           if (focused.length === 1) return "Reply about this to-do…";
           if (focused.length > 1) return "Talk about focused to-dos…";
@@ -448,7 +458,11 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
             : "Ask Cake to find or control a task…";
         },
         inputLabel: () =>
-          this.sessionId.startsWith("project-chat:") ? "Message Project Chat" : "Message Cake Chat",
+          this.sessionId === TUTOR_SESSION_ID
+            ? "Message Tutor"
+            : this.sessionId.startsWith("project-chat:")
+              ? "Message Project Chat"
+              : "Message Cake Chat",
         conversationMode: this.conversationMode,
         scheduledMessages: {
           messages: () => this.props.scheduledMessageCatalog.messages,

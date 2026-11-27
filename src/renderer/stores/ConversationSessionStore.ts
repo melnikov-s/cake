@@ -73,6 +73,7 @@ interface ConversationChatCapabilities {
   conversationMode?: ChatStoreProps["conversationMode"];
   /** Hidden for a conversation whose model is fixed by its kind, such as the session assistant. */
   modelPickerVisible?(): boolean;
+  textOnly?: boolean;
   antigravityAvailable?(): boolean;
   rewordWorkingDirectory?(): string | undefined;
   fallbackError?(): { message?: string; details?: string };
@@ -312,8 +313,12 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       editingMessage: () => this.composerStore.editingMessage,
       abort: () => this.abort(),
       attachments: () => this.composerStore.draftStore.visibleAttachments,
-      addPastedImages: (files) => this.composerStore.draftStore.addPastedImages(files),
-      addPastedText: (text) => this.composerStore.draftStore.addPastedText(text),
+      addPastedImages: capabilities.textOnly
+        ? undefined
+        : (files) => this.composerStore.draftStore.addPastedImages(files),
+      addPastedText: capabilities.textOnly
+        ? undefined
+        : (text) => this.composerStore.draftStore.addPastedText(text),
       removeAttachment: (index) => this.composerStore.draftStore.removeAttachment(index),
       annotations: () => this.composerStore.draftStore.annotationDraft.annotations,
       addReplyContext: (name, text) => this.composerStore.draftStore.addReplyContext(name, text),

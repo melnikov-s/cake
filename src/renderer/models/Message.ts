@@ -5,6 +5,7 @@ import {
   type ToolOutputContent,
   type UiPart,
 } from "../../contracts/conversations/session-contract";
+import type { TutorTopic } from "../../contracts/tutor/tutor-state";
 import type { SourceLocation } from "../../contracts/editor/source-location";
 
 type TextRole = Extract<UiPart, { kind: "text" }>["role"];
@@ -67,6 +68,8 @@ export class Message extends Model {
   state: PartState | undefined;
   origin: WorkLogOrigin | undefined;
   title: string | undefined;
+  tutorTopic: true | undefined;
+  tutorSkillMap: TutorTopic | undefined;
   url: string | undefined;
   mediaType: string | undefined;
   attachmentKind: AttachmentKind | undefined;
@@ -101,6 +104,8 @@ export class Message extends Model {
       case "context":
         this.title = part.title;
         this.text = part.text;
+        this.tutorTopic = part.tutorTopic;
+        this.tutorSkillMap = part.tutorSkillMap;
         return true;
       case "text":
         this.role = part.role;
@@ -222,6 +227,8 @@ export class Message extends Model {
           kind: this.kind,
           title: this.title!,
           text: this.text!,
+          ...(this.tutorTopic ? { tutorTopic: this.tutorTopic } : null),
+          ...(this.tutorSkillMap ? { tutorSkillMap: this.tutorSkillMap } : null),
         };
       case "text":
         // SAFETY: snapshots and update() keep status aligned with the part discriminant.

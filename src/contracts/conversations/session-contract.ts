@@ -20,6 +20,7 @@ import { sourceLocationSchema } from "../editor/source-location";
 import { TaskInputReference } from "./task-input";
 import { SubagentReportOrigin } from "../subagents/subagent-data";
 import { WidgetItemAttachment } from "../widgets/widget-composer-item";
+import { TutorTopic } from "../tutor/tutor-state";
 
 export const SESSION_TITLE_MAX_LENGTH = 144;
 
@@ -332,6 +333,8 @@ export const uiPartSchema = Schema.Union([
     kind: Schema.Literal("context"),
     title: ipcProjectionString(512),
     text: boundedText,
+    tutorTopic: Schema.optionalKey(Schema.Literal(true)),
+    tutorSkillMap: Schema.optionalKey(TutorTopic),
   }),
   Schema.Struct({
     ...partBase,

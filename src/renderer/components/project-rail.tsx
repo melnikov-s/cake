@@ -9,6 +9,7 @@ import { IconButton } from "./ui/icon-button";
 import {
   ArtifactIcon,
   CakeIcon,
+  GraduationCapIcon,
   ClockIcon,
   LightningIcon,
   PlusIcon,
@@ -168,6 +169,27 @@ export const ProjectRail = observer(function ProjectRail({
         header={
           <>
             <CakeChatRailButton onMenuOpenChange={setNativeMenuOpen} />
+            <IconButton
+              tooltip="Tutor"
+              label="Tutor"
+              ariaLabel="Open Tutor"
+              className={cn(
+                railRow.content,
+                root.appShellStore.surface === "tutor" &&
+                  "relative bg-sidebar-active text-foreground before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-accent",
+              )}
+              aria-current={root.appShellStore.surface === "tutor" ? "page" : undefined}
+              onClick={() => root.tutorStore.open()}
+            >
+              <span className="relative grid size-8 place-items-center">
+                <GraduationCapIcon size={19} />
+                {root.tutorStore.props.session()?.streaming && (
+                  <span className="absolute right-0 bottom-0">
+                    <SessionActivityIndicator activity="running" />
+                  </span>
+                )}
+              </span>
+            </IconButton>
             <IconButton
               tooltip="New session"
               label="New session"

@@ -1,6 +1,7 @@
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { ArtifactLibrarySurface } from "./artifact-library-surface";
+import { TutorSurface } from "./tutor/tutor-surface";
 import { CakeChatSurface } from "./cake-chat-surface";
 import { ProjectConversationSurface } from "./project-conversation-surface";
 import { SettingsPage } from "./settings-page";
@@ -11,6 +12,8 @@ import { AutomationSessionSurface } from "./automations/automation-session-surfa
 export const AppSurface = observer(function AppSurface({ browserMode }: { browserMode: boolean }) {
   const root = useStore(RootStore);
   switch (root.appShellStore.surface) {
+    case "tutor":
+      return <TutorSurface />;
     case "automations":
       return <AutomationManagementSurface />;
     case "automation-session":

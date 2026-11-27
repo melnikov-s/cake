@@ -18,6 +18,7 @@ import { InlineArtifactPreview } from "./inline-artifact-preview";
 import { CompactionMessage } from "@/components/compaction-message";
 import { TranscriptImageAttachment } from "./transcript-image-attachment";
 import { isAttachmentImageMimeType } from "../../contracts/conversations/attachment-reference-control";
+import { TutorSkillMap } from "./tutor/tutor-skill-map";
 import { toolImagesAreConversationResults } from "../../utils/cake-tool";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import {
@@ -386,6 +387,17 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
     );
   }
   if (part.kind === "context") {
+    if (part.tutorSkillMap) return <TutorSkillMap topic={part.tutorSkillMap} inline />;
+    if (part.tutorTopic)
+      return (
+        <div
+          role="separator"
+          aria-label={`Topic: ${part.title}`}
+          className="flex w-full items-center gap-3 text-xs font-medium text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border"
+        >
+          <span className="max-w-[70%] truncate">{part.title}</span>
+        </div>
+      );
     const updates = behavior.store.sessionUpdates.filter((entry) => entry.props.partId === part.id);
     if (updates.length)
       return (

@@ -1,7 +1,10 @@
 import { Effect } from "effect";
 import * as sessionChats from "../../domain/conversations/sessionChats";
 import * as cakeChatTargets from "../../domain/cake-chats/cakeChatTargets";
-import { isProjectChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
+import {
+  isProjectChatSessionId,
+  TUTOR_SESSION_ID,
+} from "../../contracts/cake-chats/cake-chat-identity";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
 import { interactiveModelSubmit } from "./InteractiveModelSubmit";
 import { SessionChatRpc } from "../protocol/SessionChatRpc";
@@ -27,6 +30,8 @@ const deliverFromRenderer = (
     ).pipe(
       Effect.flatMap((handle) =>
         Effect.gen(function* () {
+          if (input.sessionId === TUTOR_SESSION_ID)
+            return yield* sessionChats.deliver(input, delivery);
           const submit = yield* interactiveModelSubmit(connectionId);
           const externalTurn = yield* submit(handle, input, delivery);
           if (externalTurn) return externalTurn;

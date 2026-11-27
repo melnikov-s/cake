@@ -1,6 +1,9 @@
 import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
 import { Effect, Stream } from "effect";
-import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import {
+  CAKE_CHAT_SESSION_ID,
+  TUTOR_SESSION_ID,
+} from "../../contracts/cake-chats/cake-chat-identity";
 import * as locations from "../../domain/cake-chats/cakeChatLocations";
 import * as cakeChatMetadata from "../../domain/cake-chats/cakeChatMetadata";
 import * as cakeChatOperations from "../../domain/cake-chats/cakeChatOperations";
@@ -27,8 +30,36 @@ const bindRenderer = (connectionId: number, sessionId: string) =>
     ),
   );
 
-export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration) =>
-  CakeChatRpc.of({
+export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration) => {
+  const acquireTutor = cakeChatOperations.acquireTarget(
+    { sessionId: TUTOR_SESSION_ID, tools: [] },
+    false,
+    configuration,
+  );
+  return CakeChatRpc.of({
+    "cakeChats.tutorSelect": (input) =>
+      acquireTutor.pipe(
+        Effect.andThen(Effect.flatMap(CakeChatDurable, (durable) => durable.selectTutor(input))),
+        Effect.scoped,
+        cakeChatMetadata.asError("selectTutor"),
+      ),
+    "cakeChats.observeTutor": () =>
+      Stream.unwrap(
+        acquireTutor.pipe(
+          Effect.andThen(
+            Effect.map(CakeChatDurable, (durable) =>
+              durable
+                .observeTutor()
+                .pipe(
+                  Stream.mapError(
+                    (error) =>
+                      new CakeChatError({ operation: error.operation, message: error.message }),
+                  ),
+                ),
+            ),
+          ),
+        ),
+      ),
     "cakeChats.assistantContext": ({ context }) =>
       withConnection((connectionId) =>
         Effect.flatMap(CakeChatDurable, (durable) =>
@@ -92,7 +123,15 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
       withConnection((connectionId) =>
         Effect.flatMap(
           locations.resolve(configuration.location, input.parentSessionId ?? CAKE_CHAT_SESSION_ID),
-          (location) => cakeChatSideChats.start(input, location, connectionId),
+          (location) =>
+            input.parentSessionId === TUTOR_SESSION_ID
+              ? Effect.fail(
+                  new CakeChatError({
+                    operation: "startSideChat",
+                    message: "Tutor uses a single conversation",
+                  }),
+                )
+              : cakeChatSideChats.start(input, location, connectionId),
         ),
       ),
     "cakeChats.setUnread": ({ unread, sessionId = CAKE_CHAT_SESSION_ID }) =>
@@ -113,3 +152,4 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
         cakeChatOperations.respondControl(connectionId, controlRequestId, result),
       ),
   });
+};
