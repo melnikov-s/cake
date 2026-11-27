@@ -28,8 +28,8 @@ import {
   tutorCheckpointTools,
 } from "./durable-tutor-checkpoints";
 import { tutorMindMapInstructions, tutorMindMapTool } from "./durable-tutor-mind-map";
-
 import { TUTOR_PDF_INSTRUCTIONS } from "./durable-tutor-pdf";
+
 const TutorContextDoc = defineDoc<{ itemId?: string; sectionId?: string }>({
   kind: "cake.tutor-active-topic",
   version: 1,
@@ -205,11 +205,13 @@ export async function markTutorContext(root: Conversation, item: TutorTopic | Tu
   }, BACKGROUND_CONTEXT);
 }
 
-const controlPrompts = new Set(
-  [...tutorCommands, ...Object.values(tutorDiagnosticPrompts)].map((command) =>
-    command.toLowerCase(),
-  ),
+const diagnosticStarts = new Set(
+  Object.values(tutorDiagnosticPrompts).map((command) => command.toLowerCase()),
 );
+const controlPrompts = new Set([
+  ...tutorCommands.map((command) => command.toLowerCase()),
+  ...diagnosticStarts,
+]);
 
 /** Only original learner turns in the current lesson segment qualify as chat mastery evidence. */
 async function learnerEntries(root: Conversation, diagnostic = false) {
@@ -233,6 +235,7 @@ async function learnerEntries(root: Conversation, diagnostic = false) {
                 .join("\n");
         const text = durableInputPresentation(raw).text.trim();
         const command = text.toLowerCase();
+        if (diagnostic && diagnosticStarts.has(command)) return result;
         const checkpoint = isTutorCheckpointTurn(text);
         if (latest && checkpoint)
           throw new Error("Use checkpoint tools to assess this learner turn");
