@@ -178,7 +178,11 @@ describe("permanent Cake Chat", () => {
             configuration: inputs,
             target: { sessionId, tools: [] },
             newSession: false,
-          }).pipe(Effect.map(({ runtime }) => configureCakeSessionRuntime(runtime)));
+          }).pipe(
+            Effect.map(({ runtime }) =>
+              configureCakeSessionRuntime({ ...runtime, onEvent: () => undefined }),
+            ),
+          );
         const tutor = yield* compose(TUTOR_SESSION_ID, desktop);
         expect(tutor.tutorBooksDirectory).toBe("/desktop/user-data/tutor/books");
         const coordinator = yield* compose(CAKE_CHAT_SESSION_ID, desktop);
