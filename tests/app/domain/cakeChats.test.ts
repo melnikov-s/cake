@@ -30,6 +30,7 @@ import { SESSION_ASSISTANT_ID } from "../../../src/contracts/cake-chats/cake-cha
 import { defaultAssistantPreferences } from "../../../src/contracts/cake-chats/cake-chat-preferences";
 import {
   CAKE_CHAT_SESSION_ID,
+  TUTOR_SESSION_ID,
   cakeChatSideChatSessionId,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import {
@@ -162,6 +163,37 @@ function fixture(runtimeOverrides: Partial<CakeSessionRuntimes["Service"]> = {})
 }
 
 describe("permanent Cake Chat", () => {
+  it.effect(
+    "threads the desktop managed PDF directory through Tutor runtime composition only",
+    () => {
+      const f = fixture();
+      const desktop = chatLocations.configuration({
+        homeDirectory: location.workingDirectory,
+        paths: { cakeChat: location.sessionDirectory, piAgent: configuration.agentDirectory },
+        tutorBooksDirectory: "/desktop/user-data/tutor/books",
+      });
+      return Effect.gen(function* () {
+        const compose = (sessionId: string, inputs: typeof desktop) =>
+          acquireOptions({
+            configuration: inputs,
+            target: { sessionId, tools: [] },
+            newSession: false,
+          }).pipe(Effect.map(({ runtime }) => configureCakeSessionRuntime(runtime)));
+        const tutor = yield* compose(TUTOR_SESSION_ID, desktop);
+        expect(tutor.tutorBooksDirectory).toBe("/desktop/user-data/tutor/books");
+        const coordinator = yield* compose(CAKE_CHAT_SESSION_ID, desktop);
+        expect(coordinator.tutorBooksDirectory).toBeUndefined();
+        const headless = yield* compose(TUTOR_SESSION_ID, configuration);
+        expect(headless.tutorBooksDirectory).toBeUndefined();
+      }).pipe(
+        // Old desktop wiring supplied the root to the window's domain call but not
+        // to the ambient backend service. Do not substitute the latter at acquisition.
+        Effect.provideService(CakeChatConfiguration, configuration),
+        Effect.provide(f.layer),
+      );
+    },
+  );
+
   it.effect.each(["cold", "warming", "assembled"] as const)(
     "submits the first Project Chat input through renderer binding while %s",
     (phase) => {

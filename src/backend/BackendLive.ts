@@ -114,6 +114,7 @@ export interface BackendLiveOptions {
   readonly paths: CakePaths;
   /** The user's home directory: global Cake Chat and global automations run here. */
   readonly homeDirectory: string;
+  readonly tutorBooksDirectory?: string;
   readonly remoteCapture?: boolean;
 }
 

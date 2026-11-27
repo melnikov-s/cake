@@ -726,8 +726,8 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       agentDir: configuration.agentDirectory,
       sessionDir: configuration.location.sessionDirectory,
       ...(tutor &&
-        Option.isSome(chatConfiguration) && {
-          tutorBooksDirectory: chatConfiguration.value.tutorBooksDirectory,
+        configuration.tutorBooksDirectory !== undefined && {
+          tutorBooksDirectory: configuration.tutorBooksDirectory,
         }),
       newSession,
       initialConfiguration,

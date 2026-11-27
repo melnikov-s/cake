@@ -67,8 +67,12 @@ export const make = (options: CakeChatLocationOptions): CakeChatLocation => ({
 export const configuration = (options: {
   readonly homeDirectory: string;
   readonly paths: Pick<CakePaths, "cakeChat" | "piAgent">;
+  readonly tutorBooksDirectory?: string;
 }): CakeChatRuntimeConfiguration => ({
   agentDirectory: options.paths.piAgent,
+  ...(options.tutorBooksDirectory !== undefined && {
+    tutorBooksDirectory: options.tutorBooksDirectory,
+  }),
   location: make({
     homeDirectory: options.homeDirectory,
     sessionDirectory: options.paths.cakeChat,
