@@ -55,7 +55,7 @@ function upgradePdfSourceMetadata(db: DatabaseSync) {
   )
     return;
   db.function("tutor_pdf_page_quality", { deterministic: true }, (text) =>
-    typeof text === "string" ? tutorPdfPageQuality(text) : "empty",
+    Schema.is(Schema.String)(text) ? tutorPdfPageQuality(text) : "empty",
   );
   db.exec("BEGIN IMMEDIATE");
   try {

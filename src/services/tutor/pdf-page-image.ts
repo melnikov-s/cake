@@ -57,11 +57,11 @@ export async function renderPdfPageImage(path: string, physicalPage: number) {
         Math.max(1, Math.ceil(viewport.height)),
       );
       const canvas = createCanvas(width, height);
-      await page.render({
-        // PDF.js declares a browser context; @napi-rs/canvas implements its 2D drawing API.
-        canvasContext: canvas.getContext("2d") as unknown as CanvasRenderingContext2D,
-        viewport,
-      }).promise;
+      // SAFETY: PDF.js uses the standard 2D drawing subset implemented by this
+      // native context. The worker render test verifies actual pixels across this boundary.
+      const canvasContext = canvas.getContext("2d") as CanvasAndContext["context"] &
+        CanvasRenderingContext2D;
+      await page.render({ canvasContext, viewport }).promise;
       let bytes = canvas.toBuffer("image/png");
       let mimeType: "image/png" | "image/jpeg" = "image/png";
       if (bytes.length > MAX_TUTOR_PAGE_IMAGE_BYTES) {

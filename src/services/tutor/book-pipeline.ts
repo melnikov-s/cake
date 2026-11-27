@@ -1,6 +1,6 @@
 import { Worker } from "node:worker_threads";
 import { Schema } from "effect";
-import { TutorPageOneSource, TutorPdfPageQuality } from "../../contracts/tutor/tutor-state";
+import { TutorPdfPageQuality, type TutorPageOneSource } from "../../contracts/tutor/tutor-state";
 import type { PlannedTutorSection } from "./book-sections";
 import type { ExtractedTutorPdf, PdfChapterStart } from "./pdf-extraction";
 import { TutorPdfRenderedPage, type TutorPdfWorkerRequest } from "./pdf-worker-contract";
