@@ -85,7 +85,11 @@ import { isAutomaticInput } from "../pi/runtime/internal-input-projection";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { taskAttributionOperations } from "./durable-task-attribution-operations";
 import { createDurableSideChats, type DurableSideChats } from "./durable-side-chats";
-import { readDurableActiveTools, readDurableOriginalPage } from "./durable-chat-history";
+import {
+  readDurableActiveTools,
+  readDurableOriginalPage,
+  type DurableLiveProjection,
+} from "./durable-chat-history";
 import { projectDurableResponseOrigins } from "./durable-response-origin";
 import {
   listDurableMessageReferences,
@@ -559,18 +563,34 @@ export async function createDurableCakeChatRuntime(
   );
   let publishing: Promise<void> | undefined;
   let publishAgain = false;
-  const publish = () => {
+  let publicationReady = false;
+  let snapshotInvalidation = 0;
+  let projectionRevision = 0;
+  let publishedLive:
+    | (DurableLiveProjection & {
+        invalidation: number;
+        turnIds: readonly string[];
+      })
+    | undefined;
+  const publish = (change?: "generation") => {
     if (disposed) return;
+    if (change !== "generation") snapshotInvalidation += 1;
     publishAgain = true;
-    if (publishing) return;
-    publishing = (async () => {
-      while (publishAgain && !disposed) {
-        publishAgain = false;
-        const snapshot = await runtime.snapshot();
-        if (!disposed) options.onEvent({ type: "snapshot", snapshot });
-      }
-    })()
+    if (!publicationReady || publishing) return;
+    // Commit listeners invalidate synchronously, but never reenter the SDK.
+    publishing = Promise.resolve()
+      .then(async () => {
+        while (publishAgain && !disposed) {
+          publishAgain = false;
+          if (await publishGeneration()) continue;
+          const { snapshot, live } = await captureSnapshot();
+          if (disposed) return;
+          publishedLive = live;
+          options.onEvent({ type: "snapshot", snapshot });
+        }
+      })
       .catch((error: unknown) => {
+        publishedLive = undefined;
         diagnostics.splice(
           0,
           diagnostics.length,
@@ -579,6 +599,7 @@ export async function createDurableCakeChatRuntime(
       })
       .finally(() => {
         publishing = undefined;
+        if (publishAgain && !disposed) publish();
       });
   };
   const sdkSettings: HarnessSettings = {
@@ -641,9 +662,7 @@ export async function createDurableCakeChatRuntime(
             : undefined,
         }),
     },
-    onChanged: () => {
-      publish();
-    },
+    onChanged: publish,
     onReport: (error) => {
       diagnostics.splice(
         0,
@@ -654,7 +673,15 @@ export async function createDurableCakeChatRuntime(
   });
   const turnStop = createDurableTurnStop({
     stop: () => abortDurableActiveTurn(engine.harness, engine.root),
-    onEvent: options.onEvent,
+    onEvent: (event) => {
+      snapshotInvalidation += 1;
+      if (event.type === "snapshot")
+        options.onEvent({
+          ...event,
+          snapshot: { ...event.snapshot, projectionRevision: ++projectionRevision },
+        });
+      else options.onEvent(event);
+    },
     publish,
     isDisposed: () => disposed,
   });
@@ -936,6 +963,180 @@ export async function createDurableCakeChatRuntime(
             sessionId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat",
           ),
       });
+  async function publishGeneration() {
+    const base = publishedLive;
+    if (!base || base.invalidation !== snapshotInvalidation || turnStop.stopped()) return false;
+    const update = await engine.root.commit(async (tx) => {
+      const live = await tx.doc(LiveDoc, engine.root.id);
+      if (!live.run || !live.generation?.message) return;
+      const parts = base.project({
+        id: `live-${live.run.taskId}`,
+        message: live.generation.message,
+      });
+      // New/removed/reordered parts need a full replacement (including their
+      // placement before queued inputs). In-place updates keep existing order.
+      if (
+        parts.length !== base.partIds.length ||
+        parts.some((part, i) => part.id !== base.partIds[i])
+      )
+        return;
+      return {
+        parts: projectDurableResponseOrigins(parts, base.turnIds, []),
+        revision: ++projectionRevision,
+      };
+    }, BACKGROUND_CONTEXT);
+    if (!update || disposed || base.invalidation !== snapshotInvalidation || turnStop.stopped())
+      return false;
+    turnStop.updateLiveParts(update.parts, update.revision);
+    for (const part of update.parts)
+      options.onEvent({
+        type: "part-updated",
+        sessionId,
+        part,
+        projectionRevision: update.revision,
+      });
+    return true;
+  }
+
+  async function captureSnapshot() {
+    const measureInitial = initialProjection;
+    initialProjection = false;
+    // Advisory context accounting acquires the Session line separately. Do it before
+    // capturing live state so a delayed read cannot publish a running snapshot after
+    // a later snapshot has already seen the reply settle.
+    const accountingStartedAt = performance.now();
+    const selected = selectedModel(selection);
+    const cakeChatContext = selected && (await engine.contextStatus(selected));
+    const startedAt = performance.now();
+    // One Session-line read prevents a completed original and its stale live
+    // preview from appearing together, or model/inbox facts from different commits.
+    const { snapshot, live, invalidation, revision, turnIds } = await engine.root.commit(
+      async (tx) => {
+        const invalidation = snapshotInvalidation;
+        const live = await tx.doc(LiveDoc, engine.root.id);
+        const page = await readDurableOriginalPage(
+          {
+            entries: (query, limit, cursor) =>
+              tx.scanEntries({ ...query, conversationId: engine.root.id }, limit, cursor),
+            tutor,
+          },
+          undefined,
+          await readDurableActiveTools(tx, engine.root.id),
+          (await tx.doc(UserMessagePresentationDoc, engine.root.id)).overrides,
+          undefined,
+          (await tx.doc(TaskAttributionDoc, engine.root.id)).inputs,
+          undefined,
+          live?.generation?.message
+            ? { id: `live-${live.run?.taskId}`, message: live.generation.message }
+            : undefined,
+        );
+        const agent = await tx.doc(AgentDoc, engine.root.id);
+        const usage = await tx.doc(UsageDoc, engine.root.id);
+        const { paused: queuePaused, items } = await queuedState(tx);
+        streaming = live?.run !== undefined;
+        activeTurnIds = await Promise.all(
+          (live?.run?.inputs ?? []).map(
+            async (id) =>
+              (await storage.submission(id, BACKGROUND_CONTEXT))?.requestId ?? String(id),
+          ),
+        );
+        const selected = selectedModel(agent.model);
+        const parts: UiPart[] = [...page.parts, ...(agy?.parts() ?? [])];
+        for (const item of items)
+          if (item.mode !== "write") {
+            const id = await requestId(item);
+            parts.push(...durableQueuedParts(item, id));
+          }
+        const sums = Object.values(usage?.models ?? {}).concat(Object.values(usage?.tools ?? {}));
+        const tokens = sums.reduce(
+          (sum, use) => ({
+            input: sum.input + use.input,
+            output: sum.output + use.output,
+            cacheRead: sum.cacheRead + use.cacheRead,
+            cacheWrite: sum.cacheWrite + use.cacheWrite,
+            total: sum.total + use.totalTokens,
+          }),
+          { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        );
+        const snapshot = {
+          workspacePath: options.cwd,
+          sessionId,
+          sessionFile,
+          sessionListed: true,
+          // Streaming causality is already in LiveDoc. Only idle snapshots read
+          // settled SDK receipts, so live text updates never rescan submissions.
+          parts: projectDurableResponseOrigins(
+            parts,
+            activeTurnIds,
+            streaming
+              ? []
+              : (
+                  await storage.scanSubmissions(
+                    { conversationId: engine.root.id, status: "done", order: "descending" },
+                    200,
+                    undefined,
+                    BACKGROUND_CONTEXT,
+                  )
+                ).items,
+          ),
+          historyCursor: page.cursor,
+          model: agent.model && {
+            provider: agent.model.provider,
+            id: agent.model.modelId,
+            name: isAntigravityModel(agent.model)
+              ? antigravityModelName(agent.model.modelId)
+              : (selected?.name ?? agent.model.modelId),
+          },
+          models: modelOptions,
+          thinkingLevel: agent.thinkingLevel ?? thinkingLevel,
+          availableThinkingLevels: selected ? getSupportedThinkingLevels(selected) : ["off"],
+          streaming,
+          queuePaused,
+          fastMode: isAntigravityModel(selection) ? false : fastMode,
+          preset: activePreset,
+          fastModeAvailable: supportsFastMode(selected),
+          piSettings: projectPiSettings(settings),
+          diagnostics: [...diagnostics, ...mcpErrors],
+          commands: commands?.catalog() ?? [],
+          usage: {
+            tokens,
+            cost: sums.reduce((sum, use) => sum + use.cost.total, 0),
+          },
+          compatibility: commands?.compatibility() ?? { resources: [], diagnostics: [] },
+          extensionUi: { statuses: [] },
+          tree: [],
+        } satisfies ConversationSnapshot;
+        return {
+          snapshot,
+          live: page.live,
+          invalidation,
+          revision: ++projectionRevision,
+          turnIds: activeTurnIds,
+        };
+      },
+      BACKGROUND_CONTEXT,
+    );
+    if (measureInitial)
+      Effect.runSync(
+        startupDiagnostics.mark("durable-chat-initial-projection", {
+          snapshotMs: performance.now() - startedAt,
+          advisoryAccountingMs: startedAt - accountingStartedAt,
+        }),
+      );
+    const projected = turnStop.project({
+      ...snapshot,
+      usage: { ...snapshot.usage, cakeChatContext },
+      projectionRevision: revision,
+    });
+    return {
+      snapshot: agy?.activeId() ? { ...projected, streaming: true } : projected,
+      live:
+        !turnStop.stopped() && !agy?.activeId() && live
+          ? { ...live, invalidation, turnIds }
+          : undefined,
+    };
+  }
+
   const runtime: DurableCakeChatRuntime = {
     catalog: createDurableChatCatalog(options.sessionDir, engine.harness, storage, sessionId),
     sessionId,
@@ -1025,124 +1226,7 @@ export async function createDurableCakeChatRuntime(
       );
     },
     async snapshot() {
-      const measureInitial = initialProjection;
-      initialProjection = false;
-      // Advisory context accounting acquires the Session line separately. Do it before
-      // capturing live state so a delayed read cannot publish a running snapshot after
-      // a later snapshot has already seen the reply settle.
-      const accountingStartedAt = performance.now();
-      const selected = selectedModel(selection);
-      const cakeChatContext = selected && (await engine.contextStatus(selected));
-      const startedAt = performance.now();
-      // One Session-line read prevents a completed original and its stale live
-      // preview from appearing together, or model/inbox facts from different commits.
-      const snapshot = await engine.root.commit(async (tx) => {
-        const live = await tx.doc(LiveDoc, engine.root.id);
-        const page = await readDurableOriginalPage(
-          {
-            entries: (query, limit, cursor) =>
-              tx.scanEntries({ ...query, conversationId: engine.root.id }, limit, cursor),
-            tutor,
-          },
-          undefined,
-          await readDurableActiveTools(tx, engine.root.id),
-          (await tx.doc(UserMessagePresentationDoc, engine.root.id)).overrides,
-          undefined,
-          (await tx.doc(TaskAttributionDoc, engine.root.id)).inputs,
-          undefined,
-          live?.generation?.message
-            ? { id: `live-${live.run?.taskId}`, message: live.generation.message }
-            : undefined,
-        );
-        const agent = await tx.doc(AgentDoc, engine.root.id);
-        const usage = await tx.doc(UsageDoc, engine.root.id);
-        const { paused: queuePaused, items } = await queuedState(tx);
-        streaming = live?.run !== undefined;
-        activeTurnIds = await Promise.all(
-          (live?.run?.inputs ?? []).map(
-            async (id) =>
-              (await storage.submission(id, BACKGROUND_CONTEXT))?.requestId ?? String(id),
-          ),
-        );
-        const selected = selectedModel(agent.model);
-        const parts: UiPart[] = [...page.parts, ...(agy?.parts() ?? [])];
-        for (const item of items)
-          if (item.mode !== "write") {
-            const id = await requestId(item);
-            parts.push(...durableQueuedParts(item, id));
-          }
-        const sums = Object.values(usage?.models ?? {}).concat(Object.values(usage?.tools ?? {}));
-        const tokens = sums.reduce(
-          (sum, use) => ({
-            input: sum.input + use.input,
-            output: sum.output + use.output,
-            cacheRead: sum.cacheRead + use.cacheRead,
-            cacheWrite: sum.cacheWrite + use.cacheWrite,
-            total: sum.total + use.totalTokens,
-          }),
-          { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-        );
-        return {
-          workspacePath: options.cwd,
-          sessionId,
-          sessionFile,
-          sessionListed: true,
-          // Streaming causality is already in LiveDoc. Only idle snapshots read
-          // settled SDK receipts, so live text updates never rescan submissions.
-          parts: projectDurableResponseOrigins(
-            parts,
-            activeTurnIds,
-            streaming
-              ? []
-              : (
-                  await storage.scanSubmissions(
-                    { conversationId: engine.root.id, status: "done", order: "descending" },
-                    200,
-                    undefined,
-                    BACKGROUND_CONTEXT,
-                  )
-                ).items,
-          ),
-          historyCursor: page.cursor,
-          model: agent.model && {
-            provider: agent.model.provider,
-            id: agent.model.modelId,
-            name: isAntigravityModel(agent.model)
-              ? antigravityModelName(agent.model.modelId)
-              : (selected?.name ?? agent.model.modelId),
-          },
-          models: modelOptions,
-          thinkingLevel: agent.thinkingLevel ?? thinkingLevel,
-          availableThinkingLevels: selected ? getSupportedThinkingLevels(selected) : ["off"],
-          streaming,
-          queuePaused,
-          fastMode: isAntigravityModel(selection) ? false : fastMode,
-          preset: activePreset,
-          fastModeAvailable: supportsFastMode(selected),
-          piSettings: projectPiSettings(settings),
-          diagnostics: [...diagnostics, ...mcpErrors],
-          commands: commands?.catalog() ?? [],
-          usage: {
-            tokens,
-            cost: sums.reduce((sum, use) => sum + use.cost.total, 0),
-          },
-          compatibility: commands?.compatibility() ?? { resources: [], diagnostics: [] },
-          extensionUi: { statuses: [] },
-          tree: [],
-        } satisfies ConversationSnapshot;
-      }, BACKGROUND_CONTEXT);
-      if (measureInitial)
-        Effect.runSync(
-          startupDiagnostics.mark("durable-chat-initial-projection", {
-            snapshotMs: performance.now() - startedAt,
-            advisoryAccountingMs: startedAt - accountingStartedAt,
-          }),
-        );
-      const projected = turnStop.project({
-        ...snapshot,
-        usage: { ...snapshot.usage, cakeChatContext },
-      });
-      return agy?.activeId() ? { ...projected, streaming: true } : projected;
+      return (await captureSnapshot()).snapshot;
     },
     async prompt(
       text,
@@ -1413,6 +1497,8 @@ export async function createDurableCakeChatRuntime(
   if (companion) await transitionAssistantContext(engine.root, null);
   const stopObservingQueue = observeQueue();
   engine.harness.resume();
+  publicationReady = true;
+  if (publishAgain) publish();
   Effect.runSync(
     startupDiagnostics.mark("durable-chat-runtime-created", {
       durationMs: performance.now() - acquisitionStartedAt,

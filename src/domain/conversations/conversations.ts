@@ -1,4 +1,4 @@
-import { Deferred, Effect, Option, Stream } from "effect";
+import { Effect, Option, Sink, Stream } from "effect";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { pendingIncomingParts } from "./pendingIncoming";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
@@ -18,6 +18,7 @@ import type {
   Attachment,
   ChatConfiguration,
   PiSettingUpdate,
+  UiPart,
   ConversationSnapshot as RuntimeConversationSnapshot,
   ThinkingLevel,
 } from "../../contracts/conversations/session-contract";
@@ -386,8 +387,18 @@ export const observe = (handle: CakeSessionHandle) =>
       if (Option.isNone(storage) || handle.profile === "SubagentSession")
         return projectUpdates(handle.updates);
       const inbox = storage.value;
-      const ready = yield* Deferred.make<void>();
-      const { sessionId } = yield* handle.snapshot();
+      // The runtime subscribes before taking this snapshot. Keep that subscription
+      // and use its first projection for inbox hydration too.
+      const [first, runtime] = yield* Stream.peel(handle.updates, Sink.head());
+      if (Option.isNone(first)) return Stream.empty;
+      const initial = first.value;
+      if (initial._tag !== "Snapshot")
+        return yield* new PiSessionError({
+          operation: "observeConversation",
+          message: "The runtime observation did not start with a snapshot",
+        });
+      const { sessionId } = initial.snapshot;
+      let initialParts: readonly UiPart[] | undefined = initial.snapshot.parts;
       const pending = () =>
         inbox.state().pipe(
           Effect.map((document) => pendingIncomingParts(document, sessionId)),
@@ -405,8 +416,10 @@ export const observe = (handle: CakeSessionHandle) =>
           (known, previews) =>
             Effect.gen(function* () {
               const ids = new Set([...known, ...previews.map((part) => part.id)]);
-              const snapshot = yield* handle.snapshot();
-              const admitted = snapshot.parts.filter((part) => ids.has(part.id));
+              const firstParts = initialParts;
+              initialParts = undefined;
+              const partsToCheck = ids.size ? (firstParts ?? (yield* handle.snapshot()).parts) : [];
+              const admitted = partsToCheck.filter((part) => ids.has(part.id));
               const actual = new Set(admitted.map((part) => part.id));
               const parts = [...admitted, ...previews.filter((part) => !actual.has(part.id))];
               const next = new Set(parts.map((part) => part.id));
@@ -419,11 +432,8 @@ export const observe = (handle: CakeSessionHandle) =>
             }),
         ),
       );
-      const runtime = projectUpdates(handle.updates).pipe(
-        Stream.tap(() => Deferred.succeed(ready, undefined)),
-      );
-      const previews = Stream.unwrap(Deferred.await(ready).pipe(Effect.as(incoming)));
-      return Stream.merge(runtime, previews).pipe(
+      return projectUpdates(Stream.succeed(initial)).pipe(
+        Stream.concat(Stream.merge(projectUpdates(runtime), incoming)),
         Stream.mapAccum(
           () => 0,
           (revision, update) => [revision + 1, [{ ...update, revision: revision + 1 }]] as const,

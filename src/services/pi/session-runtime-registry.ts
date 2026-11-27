@@ -246,7 +246,11 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
                   }
                   const projected: PiSessionEvent =
                     event.type === "snapshot"
-                      ? { type: "snapshot-updated", snapshot: event.snapshot }
+                      ? {
+                          type: "snapshot-updated",
+                          snapshot: event.snapshot,
+                          projectionRevision: event.snapshot.projectionRevision,
+                        }
                       : event;
                   PubSub.publishUnsafe(events, projected);
                 },

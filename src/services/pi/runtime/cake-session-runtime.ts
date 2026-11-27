@@ -141,9 +141,12 @@ import type { RuntimeUiRequest } from "./runtime-ui-request";
 import { createAntigravityTranscript, type CakeAntigravityInput } from "./antigravity-transcript";
 import type { ReviewParentContext } from "./sidecar-runtime";
 
+/** Internal capture watermark used by Durable observations, not an RPC revision. */
+export type RuntimeConversationSnapshot = ConversationSnapshot & { projectionRevision?: number };
+
 export type CakeSessionRuntimeEvent =
-  | { type: "snapshot"; requestId?: string; snapshot: ConversationSnapshot }
-  | { type: "part-updated"; sessionId: string; part: UiPart }
+  | { type: "snapshot"; requestId?: string; snapshot: RuntimeConversationSnapshot }
+  | { type: "part-updated"; sessionId: string; part: UiPart; projectionRevision?: number }
   | { type: "part-removed"; sessionId: string; partId: string }
   | { type: "streaming"; sessionId: string; streaming: boolean }
   | { type: "usage-updated"; sessionId: string; usage: SessionUsage }
@@ -280,7 +283,7 @@ export interface CakeSessionRuntime {
   }>;
   getReviewParentContext?(): ReviewParentContext;
   recordReviewRun(run: ReviewRunEntry): void;
-  snapshot(): Promise<ConversationSnapshot>;
+  snapshot(): Promise<RuntimeConversationSnapshot>;
   history?(cursor: string): Promise<{ parts: UiPart[]; cursor?: string }>;
   /** Runtimes with their own durable inbox; others admit worker reports as ordinary input. */
   notifySubagentCompletion?(result: JsonValue, completionId?: string): Promise<void>;

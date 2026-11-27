@@ -13,9 +13,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { cakePortableInstructions } from "../../src/services/pi/runtime/cake-instructions";
 import antigravityFixture from "../fixtures/antigravity-acp.mjs?raw";
 import { Effect, Layer, ManagedRuntime, Stream } from "effect";
+import { observe } from "../../src/domain/conversations/conversations";
+import { familyStorageHarness } from "../app/helpers/familyStorageHarness";
+import * as runtimeSnapshot from "../../src/services/pi/runtime/cake-session-runtime-snapshot";
 import {
   CakeSessionRuntimes,
   makeCakeSessionRuntimesLayer,
+  PiSessionError,
 } from "../../src/services/pi/CakeSessionRuntimes";
 import {
   makeRuntimeRecoveryStorageTestLayer,
@@ -41,6 +45,7 @@ import {
   type CakeSessionRuntimeOptions,
 } from "../../src/services/pi/runtime/cake-session-runtime";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
+import { durableAnswer } from "../fixtures/durable-chat";
 
 const temporaryDirectories: string[] = [];
 const servers: Server[] = [];
@@ -221,6 +226,139 @@ afterEach(async () => {
 });
 
 describe("CakeSessionRuntime characterization", () => {
+  it("projects a 1,000-entry idle Project Session once before its empty inbox and reconnects to the new branch", async () => {
+    const directory = await createTemporaryDirectory();
+    const agentDir = join(directory, "agent");
+    const sessionDir = join(directory, "sessions");
+    vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+    await registerFixtureProvider(directory, (_index, response) =>
+      finishTextResponse(response, "Unused"),
+    );
+    const manager = SessionManager.create(
+      directory,
+      cakeWorkspaceSessionDirectory(directory, sessionDir),
+    );
+    const sessionFile = manager.getSessionFile();
+    if (!sessionFile) throw new Error("Fixture needs a transcript path");
+    const entries = Array.from({ length: 1000 }, (_, i) => ({
+      type: "message",
+      id: `row-${i}`,
+      parentId: i === 0 ? null : `row-${i - 1}`,
+      timestamp: new Date(1_000 + i).toISOString(),
+      message:
+        i % 2 === 0
+          ? { role: "user", content: `Entry ${i}`, timestamp: 1_000 + i }
+          : {
+              ...durableAnswer(`Entry ${i}`),
+              provider: "fixture-provider",
+              model: "fixture-model",
+              timestamp: 1_000 + i,
+            },
+    }));
+    await mkdir(dirname(sessionFile), { recursive: true });
+    await writeFile(
+      sessionFile,
+      [manager.getHeader(), ...entries].map((entry) => JSON.stringify(entry)).join("\n") + "\n",
+    );
+    const full = runtimeSnapshot.projectCakeSessionRuntimeSnapshot;
+    const work: Array<{ parts: number; tree: number }> = [];
+    const spy = vi
+      .spyOn(runtimeSnapshot, "projectCakeSessionRuntimeSnapshot")
+      .mockImplementation((input) => {
+        const snapshot = full(input);
+        work.push({
+          parts: snapshot.parts.filter((part) => part.id.includes("row-")).length,
+          tree: snapshot.tree.filter((entry) => entry.id.startsWith("row-")).length,
+        });
+        return snapshot;
+      });
+    const backend = ManagedRuntime.make(
+      Layer.merge(
+        familyStorageHarness().layer,
+        makeCakeSessionRuntimesLayer({
+          sessionIds: () => Stream.empty,
+          catalog: () => Stream.empty,
+          catalogEntry: () => Effect.succeed(undefined),
+          inspect: () => Effect.succeed(undefined),
+          changelog: () => Effect.succeed(""),
+          createRuntime: (opts) =>
+            Effect.tryPromise({
+              try: () => createCakeSessionRuntime(opts),
+              catch: (cause) =>
+                new PiSessionError({ operation: "createRuntime", message: String(cause) }),
+            }),
+        }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer())),
+      ),
+    );
+    try {
+      await backend.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const handle = yield* (yield* CakeSessionRuntimes).acquire(
+              runtimeOptions({
+                cwd: directory,
+                agentDir,
+                sessionDir,
+                sessionFile,
+                sessionId: manager.getSessionId(),
+              }),
+            );
+            const [initial, emptyInbox, branch] = yield* observe(handle).pipe(
+              Stream.tap((update) =>
+                update.revision === 2
+                  ? Effect.sync(() => expect(work).toEqual([{ parts: 1000, tree: 1000 }])).pipe(
+                      // Selecting a user entry returns its text for editing and leaves its parent active.
+                      Effect.andThen(handle.navigate("row-98", { summarize: false })),
+                    )
+                  : Effect.void,
+              ),
+              Stream.take(3),
+              Stream.runCollect,
+            );
+            expect(initial).toMatchObject({
+              _tag: "Snapshot",
+              revision: 1,
+              snapshot: { streaming: false },
+            });
+            expect(emptyInbox).toMatchObject({
+              _tag: "Event",
+              revision: 2,
+              event: { _tag: "IncomingUpdated", parts: [] },
+            });
+            const [reconnect] = yield* observe(handle).pipe(Stream.take(1), Stream.runCollect);
+            if (reconnect?._tag !== "Snapshot") throw new Error("Missing reconnect snapshot");
+            expect(branch).toMatchObject({
+              _tag: "Event",
+              revision: 3,
+              event: {
+                _tag: "SnapshotUpdated",
+                snapshot: { parts: reconnect.snapshot.parts },
+              },
+            });
+            expect(
+              reconnect.snapshot.parts.filter(
+                (part) => typeof part === "object" && part !== null && "entryId" in part,
+              ),
+            ).toHaveLength(98);
+            expect(
+              reconnect.snapshot.tree.filter(
+                (entry) =>
+                  typeof entry === "object" &&
+                  entry !== null &&
+                  "id" in entry &&
+                  typeof entry.id === "string" &&
+                  entry.id.startsWith("row-"),
+              ),
+            ).toHaveLength(1000);
+          }),
+        ),
+      );
+    } finally {
+      await backend.dispose();
+      spy.mockRestore();
+    }
+  });
+
   it("routes Pi → Antigravity → Pi on one transcript and retains only Antigravity's checkpoint across reopen", async () => {
     const directory = await createTemporaryDirectory();
     const bin = join(directory, "bin");

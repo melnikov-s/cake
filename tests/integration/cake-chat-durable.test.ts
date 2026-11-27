@@ -78,6 +78,8 @@ import { passiveNoticeContext } from "../../src/contracts/conversations/passive-
 import type { InternalInput } from "../../src/contracts/conversations/internal-input";
 import { fakeCakeSessionRuntimes } from "../helpers/fakes/cakeSessionRuntimes";
 import * as durableChatEngine from "../../src/services/pi-durable/durable-chat-engine";
+import * as durableChatHistory from "../../src/services/pi-durable/durable-chat-history";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 
 it("keeps a zero-preset Cake Chat usable for setup without sending to the available catalog model", async () => {
   const h = await fixture();
@@ -773,6 +775,12 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
   let cached = false;
   const finishes: Array<() => void> = [];
   let answer: (index: number) => ReturnType<typeof durableAnswer> = () => durableAnswer("Done");
+  let respond:
+    | ((
+        stream: ReturnType<typeof createAssistantMessageEventStream>,
+        message: AssistantMessage,
+      ) => void)
+    | undefined;
   const streamSimple: Provider["streamSimple"] = (selected, request, options) => {
     requests.push(structuredClone(request));
     selectedModels.push(selected.id);
@@ -801,7 +809,8 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
     finishes.push(finish);
     stream.push({ type: "start", partial: message });
     Effect.runSync(Deferred.succeed(started, undefined));
-    if (hold)
+    if (respond) respond(stream, message);
+    else if (hold)
       options?.signal?.addEventListener(
         "abort",
         () =>
@@ -988,8 +997,123 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
     answer: (value: typeof answer) => {
       answer = value;
     },
+    respond: (value: typeof respond) => {
+      respond = value;
+    },
   };
 }
+
+it("constructs and publishes no historical rows for 14 generation deltas with 32 prior messages", async () => {
+  const openEngine = durableChatEngine.openDurableChatEngine;
+  vi.spyOn(durableChatEngine, "openDurableChatEngine").mockImplementation((options) =>
+    openEngine({
+      ...options,
+      settings: { ...options.settings, progress: { partialIntervalMs: 1, persistWithinMs: 5 } },
+    }),
+  );
+  const f = await fixture();
+  const events: CakeSessionRuntimeEvent[] = [];
+  let onPublication: ((event: CakeSessionRuntimeEvent) => void) | undefined;
+  const { runtime } = await f.open(undefined, undefined, undefined, (event) => {
+    events.push(event);
+    onPublication?.(event);
+  });
+  for (let i = 0; i < 16; i += 1) await runtime.prompt(`History ${i}`, "prompt", []);
+  const historyIds = new Set((await runtime.snapshot()).parts.map((part) => part.id));
+  expect(historyIds.size).toBe(32);
+  let constructed = 0;
+  const project = durableChatHistory.readDurableOriginalPage;
+  vi.spyOn(durableChatHistory, "readDurableOriginalPage").mockImplementation(async (...args) => {
+    const page = await project(...args);
+    constructed += page.parts.filter((part) => historyIds.has(part.id)).length;
+    return page;
+  });
+  f.answer(() => ({ ...durableAnswer(""), content: [] }));
+  const provider = Promise.withResolvers<{
+    stream: ReturnType<typeof createAssistantMessageEventStream>;
+    message: AssistantMessage;
+  }>();
+  f.respond((stream, message) => provider.resolve({ stream, message }));
+  const generation = runtime.prompt("New question", "prompt", []);
+  const { stream, message } = await provider.promise;
+  const live = (text: string) => ({
+    ...message,
+    content: [
+      { type: "thinking" as const, thinking: "Consider the question" },
+      { type: "text" as const, text },
+    ],
+  });
+  const publishChunk = (text: string, delta: string) => {
+    const published = Promise.withResolvers<CakeSessionRuntimeEvent>();
+    onPublication = (event) => {
+      const rows =
+        event.type === "snapshot"
+          ? event.snapshot.parts
+          : event.type === "part-updated"
+            ? [event.part]
+            : [];
+      if (
+        rows.some(
+          (part) => part.kind === "text" && part.status === "streaming" && part.text === text,
+        )
+      )
+        published.resolve(event);
+    };
+    stream.push({ type: "text_delta", contentIndex: 1, delta, partial: live(text) });
+    return published.promise;
+  };
+  stream.push({ type: "thinking_start", contentIndex: 0, partial: live("") });
+  stream.push({
+    type: "thinking_end",
+    contentIndex: 0,
+    content: "Consider the question",
+    partial: live(""),
+  });
+  stream.push({ type: "text_start", contentIndex: 1, partial: live("") });
+  const first = await publishChunk("Live ", "Live ");
+  expect(first).toMatchObject({
+    type: "snapshot",
+    snapshot: {
+      parts: expect.arrayContaining([
+        expect.objectContaining({ kind: "reasoning", text: "Consider the question" }),
+      ]),
+    },
+  });
+  const setupRows = constructed;
+  events.length = 0;
+  let reply = "Live ";
+  for (const character of "abcdefghijklmn") {
+    reply += character;
+    expect(await publishChunk(reply, character)).toMatchObject({ type: "part-updated" });
+  }
+  const duringGeneration = events.slice();
+  expect(constructed - setupRows).toBe(0);
+  expect(duringGeneration.filter((event) => event.type === "snapshot")).toHaveLength(0);
+  expect(
+    duringGeneration.filter((event) => event.type === "part-updated" && event.part.kind === "text"),
+  ).toHaveLength(14);
+  expect(
+    duringGeneration.filter(
+      (event) => event.type === "part-updated" && historyIds.has(event.part.id),
+    ),
+  ).toHaveLength(0);
+  const reconnected = await runtime.snapshot();
+  expect(reconnected.parts).toContainEqual(
+    expect.objectContaining({ text: reply, status: "streaming" }),
+  );
+  expect(reconnected.parts.filter((part) => historyIds.has(part.id))).toHaveLength(32);
+
+  const finalText = `${reply} final`;
+  stream.push({ type: "done", reason: "stop", message: live(finalText) });
+  await generation;
+  const settled = await f.waitSnapshot(runtime, (snapshot) => !snapshot.streaming);
+  expect(settled.parts).toContainEqual(
+    expect.objectContaining({ text: finalText, status: "complete" }),
+  );
+  expect(settled.parts.some((part) => part.kind === "text" && part.status === "streaming")).toBe(
+    false,
+  );
+});
 
 it("does not return a pre-settlement Project Chat snapshot after slow advisory accounting", async () => {
   const delayedRead = new AsyncLocalStorage<boolean>();

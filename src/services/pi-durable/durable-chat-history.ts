@@ -75,6 +75,50 @@ export async function readDurableActiveInterviews(
   return interviews;
 }
 
+interface DurableLiveResponse {
+  readonly id: string;
+  readonly message: AssistantMessage;
+}
+
+export interface DurableLiveProjection {
+  readonly partIds: readonly string[];
+  readonly project: (response: DurableLiveResponse) => UiPart[];
+}
+
+function liveResponseProjector(
+  tutor: boolean,
+  identity?: {
+    assessment?: string;
+    attribution?: { taskAttributionPending: true } | { taskTodoId: string | null };
+  },
+) {
+  return ({ id, message }: DurableLiveResponse): UiPart[] =>
+    projectSessionEntries(
+      [
+        {
+          type: "message",
+          id,
+          parentId: null,
+          timestamp: new Date(message.timestamp).toISOString(),
+          message: identity?.assessment ? publicTutorCheckpointReply(message) : message,
+        },
+      ],
+      undefined,
+      { live: true },
+    ).map((part) => {
+      if (part.kind === "tool" && tutor) return projectTutorCheckpointTool(part) ?? part;
+      return part.kind === "text"
+        ? {
+            ...part,
+            ...identity?.attribution,
+            // A live projection key is not an original entry or receipt evidence.
+            entryId: undefined,
+            status: "streaming" as const,
+          }
+        : part;
+    });
+}
+
 /** Original-only GUI projection. Keep each disk scan bounded, including pages containing
  * only derived nodes. No lifetime SessionManager or original-message cache is constructed. */
 export async function readDurableOriginalPage(
@@ -85,8 +129,8 @@ export async function readDurableOriginalPage(
   activeInterviews: ReadonlyMap<string, InterviewEntry> = new Map(),
   attributions: Readonly<Record<string, { pending: boolean; todoId: string | null }>> = {},
   originalHistoryThrough?: number,
-  liveResponse?: { id: string; message: AssistantMessage },
-): Promise<{ parts: UiPart[]; cursor?: string }> {
+  liveResponse?: DurableLiveResponse,
+): Promise<{ parts: UiPart[]; cursor?: string; live?: DurableLiveProjection }> {
   let next = cursor;
   const visited = new Set<string>();
   do {
@@ -414,42 +458,16 @@ export async function readDurableOriginalPage(
               : undefined,
       };
     });
-    if (liveResponse)
-      parts.push(
-        ...projectSessionEntries(
-          [
-            {
-              type: "message",
-              id: liveResponse.id,
-              parentId: null,
-              timestamp: new Date(liveResponse.message.timestamp).toISOString(),
-              message: responseIdentity?.assessment
-                ? publicTutorCheckpointReply(liveResponse.message)
-                : liveResponse.message,
-            },
-          ],
-          undefined,
-          { live: true },
-        ).map((part) => {
-          if (part.kind === "tool" && root.tutor) return projectTutorCheckpointTool(part) ?? part;
-          return part.kind === "text"
-            ? {
-                ...part,
-                ...responseIdentity?.attribution,
-                // A LiveDoc projection key is not an original entry. In particular,
-                // freezing a stopped stream's display must not turn it into receipt evidence.
-                entryId: undefined,
-                status: "streaming" as const,
-              }
-            : part;
-        }),
-      );
-    // optionalKey(String) requires absence at exhaustion, not an own undefined key.
-    // Returning cursor: undefined fails RPC encoding instead of delivering the last page.
-    if (parts.length || next === undefined) {
-      if (next === undefined) return { parts };
-      return { parts, cursor: next };
+    let live: DurableLiveProjection | undefined;
+    if (liveResponse) {
+      const project = liveResponseProjector(Boolean(root.tutor), responseIdentity);
+      const responseParts = project(liveResponse);
+      parts.push(...responseParts);
+      live = { project, partIds: responseParts.map((part) => part.id) };
     }
+    // optionalKey(String) requires absence at exhaustion, not an own undefined key.
+    if (parts.length || next === undefined)
+      return { parts, ...(next === undefined ? null : { cursor: next }), ...(live && { live }) };
   } while (next !== undefined);
   return { parts: [] };
 }

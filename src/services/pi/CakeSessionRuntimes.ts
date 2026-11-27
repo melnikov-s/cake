@@ -101,7 +101,11 @@ export class PiSessionError extends Schema.TaggedError<PiSessionError>()("PiSess
 
 export type PiSessionEvent =
   | Exclude<CakeSessionRuntimeEvent, { readonly type: "snapshot" }>
-  | { readonly type: "snapshot-updated"; readonly snapshot: ConversationSnapshot }
+  | {
+      readonly type: "snapshot-updated";
+      readonly snapshot: ConversationSnapshot;
+      readonly projectionRevision?: number;
+    }
   | {
       readonly type: "turn-accepted";
       readonly sessionId: string;

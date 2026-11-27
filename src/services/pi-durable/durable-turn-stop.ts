@@ -1,5 +1,8 @@
-import type { ConversationSnapshot, UiPart } from "../../contracts/conversations/session-contract";
-import type { CakeSessionRuntimeOptions } from "../pi/runtime/cake-session-runtime";
+import type { UiPart } from "../../contracts/conversations/session-contract";
+import type {
+  CakeSessionRuntimeOptions,
+  RuntimeConversationSnapshot,
+} from "../pi/runtime/cake-session-runtime";
 import { TurnCanceledError } from "../pi/runtime/RuntimeTurnCompletion";
 
 /** UI cancellation is an acknowledgment, not the SDK's provider/tool join. The
@@ -11,15 +14,21 @@ export function createDurableTurnStop(options: {
   readonly publish: () => void;
   readonly isDisposed: () => boolean;
 }) {
-  let latest: ConversationSnapshot | undefined;
+  let latest: RuntimeConversationSnapshot | undefined;
+  let latestRevision = 0;
+  let latestLiveParts: readonly UiPart[] = [];
   let frozen: readonly UiPart[] | undefined;
   let stopped = false;
   let generation = 0;
   let cleanup: Promise<void> | undefined;
   let failed = false;
 
-  const project = (snapshot: ConversationSnapshot): ConversationSnapshot => {
-    latest = snapshot;
+  const project = (snapshot: RuntimeConversationSnapshot): RuntimeConversationSnapshot => {
+    if ((snapshot.projectionRevision ?? 0) >= latestRevision) {
+      latest = snapshot;
+      latestRevision = snapshot.projectionRevision ?? 0;
+      latestLiveParts = [];
+    }
     if (!stopped) return snapshot;
     return {
       ...snapshot,
@@ -46,6 +55,12 @@ export function createDurableTurnStop(options: {
 
   return {
     project,
+    updateLiveParts(parts: readonly UiPart[], revision: number) {
+      if (!stopped && revision > latestRevision) {
+        latestLiveParts = parts;
+        latestRevision = revision;
+      }
+    },
     stopped: () => stopped,
     waitForStop: async () => {
       await cleanup;
@@ -67,8 +82,10 @@ export function createDurableTurnStop(options: {
       if (cleanup) return;
       stopped = true;
       failed = false;
+      const replacements = new Map(latestLiveParts.map((part) => [part.id, part]));
       frozen = latest?.parts
         .filter((part) => !(part.kind === "text" && part.deliveryState))
+        .map((part) => replacements.get(part.id) ?? part)
         .map((part) =>
           part.kind === "text" && part.status === "streaming"
             ? { ...part, status: "complete" as const }

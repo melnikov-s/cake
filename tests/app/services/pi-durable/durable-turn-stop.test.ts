@@ -47,12 +47,15 @@ function fixture() {
 describe("Durable immediate Stop", () => {
   it("acknowledges without joining a hung task, freezes output and retains an editable queue", async () => {
     const f = fixture();
+    const live = running.parts[0]!;
+    if (live.kind !== "text") throw new Error("Missing live reply");
+    f.controller.updateLiveParts([{ ...live, text: "Keep the latest delta" }], 1);
     await f.controller.abort();
     expect(f.stop).toHaveBeenCalledOnce();
     const stopped = f.onEvent.mock.calls[0]![0].snapshot as ConversationSnapshot;
     expect(stopped.streaming).toBe(false);
     expect(stopped.parts).toContainEqual(
-      expect.objectContaining({ id: "reply", text: "Keep this", status: "complete" }),
+      expect.objectContaining({ id: "reply", text: "Keep the latest delta", status: "complete" }),
     );
     expect(stopped.parts).toContainEqual(
       expect.objectContaining({ id: "abort-cleanup", title: "Cancellation requested" }),

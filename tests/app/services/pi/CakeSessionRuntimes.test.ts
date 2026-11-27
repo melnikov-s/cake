@@ -44,6 +44,7 @@ import {
   makeRuntimeRecoveryStorageTestLayer,
   options,
   fakeRuntime,
+  snapshot,
 } from "../../helpers/piRuntimeFixture";
 import { fakeSessionArchiveStorage } from "../../../helpers/fakes/sessionArchiveStorage";
 
@@ -1724,6 +1725,60 @@ describe("CakeSessionRuntimes", () => {
       yield* Scope.close(conflictScope, Exit.void);
       assert.equal(yield* Ref.get(finalizations), 1);
     }),
+  );
+
+  it.effect(
+    "reconnects without replaying Durable publications already covered by the snapshot",
+    () =>
+      Effect.gen(function* () {
+        const acquisitions = yield* Ref.make(0);
+        const finalizations = yield* Ref.make(0);
+        const layer = makeCakeSessionRuntimesLayer({
+          ...adapter(acquisitions, finalizations),
+          createRuntime: (runtimeOptions) =>
+            Effect.succeed({
+              ...fakeRuntime(runtimeOptions, () => undefined),
+              snapshot: async () => {
+                const part = {
+                  id: "reply",
+                  kind: "text",
+                  role: "assistant",
+                  status: "streaming",
+                  text: "current",
+                } as const;
+                runtimeOptions.onEvent({
+                  type: "snapshot",
+                  snapshot: {
+                    ...snapshot,
+                    parts: [{ ...part, text: "old snapshot" }],
+                    projectionRevision: 2,
+                  },
+                });
+                runtimeOptions.onEvent({
+                  type: "part-updated",
+                  sessionId: snapshot.sessionId,
+                  part: { ...part, text: "old delta" },
+                  projectionRevision: 3,
+                });
+                runtimeOptions.onEvent({
+                  type: "part-updated",
+                  sessionId: snapshot.sessionId,
+                  part: { ...part, text: "next delta" },
+                  projectionRevision: 5,
+                });
+                return { ...snapshot, parts: [part], projectionRevision: 4 };
+              },
+            }),
+        }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
+        const context = yield* Layer.build(layer);
+        const handle = yield* Context.get(context, CakeSessionRuntimes).acquire(options());
+        const [first, next] = yield* handle.updates.pipe(Stream.take(2), Stream.runCollect);
+        assert.equal(first?._tag, "Snapshot");
+        assert.equal(next?._tag, "Event");
+        if (next?._tag !== "Event" || next.event.type !== "part-updated")
+          throw new Error("Expected the next live delta");
+        assert.equal(next.event.projectionRevision, 5);
+      }),
   );
 
   it.effect("emits one authoritative snapshot before buffered live events", () =>

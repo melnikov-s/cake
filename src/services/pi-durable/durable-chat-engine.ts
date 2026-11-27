@@ -133,7 +133,7 @@ export async function openDurableChatEngine(options: {
   now?: () => number;
   settings?: HarnessSettings;
   env?: HarnessOptions["env"];
-  onChanged(): void;
+  onChanged(change?: "generation"): void;
   onReport(error: unknown): void;
   onInputConsumed?(text: string, signal: AbortSignal): Promise<void>;
   todos?(): readonly ProjectTodo[];
@@ -746,10 +746,21 @@ export async function openDurableChatEngine(options: {
       let originals = 0;
       let contextChanged = false;
       let liveChanged = false;
+      let generationOnly = true;
       for (const change of publication.changes) {
         // Side-chat forks commit through this Harness too; only Cake Chat's own
         // changes count toward its metadata, memory index and snapshots.
         if (changeConversation(change) !== root.id) continue;
+        // Only commits confined to the existing generation message can skip
+        // history, model, tool slots, inbox and usage projection.
+        generationOnly &&=
+          change.type === "document" &&
+          change.kind === "change" &&
+          change.record.kind === "pi.live" &&
+          change.ops.length > 0 &&
+          change.ops.every(
+            (op) => op[0] !== "r" && op[1][0] === "generation" && op[1][1] === "message",
+          );
         if (
           change.type === "entry" &&
           (change.value.model !== undefined ||
@@ -792,6 +803,7 @@ export async function openDurableChatEngine(options: {
             "pi.agent",
             "pi.usage",
             "cake.task-attribution",
+            "cake.user-message-presentation",
             "cake.held-queue",
           ].includes(change.record.kind)
         )
@@ -819,7 +831,9 @@ export async function openDurableChatEngine(options: {
               }, BACKGROUND_CONTEXT);
             })().catch(options.onReport);
         });
-      if (visible) queueMicrotask(options.onChanged);
+      // Invalidate the publication base at adoption, before an in-flight
+      // projection can observe a newer commit. The runtime schedules the read.
+      if (visible) options.onChanged(generationOnly ? "generation" : undefined);
       if (originals > 0 || liveChanged) queueMicrotask(maintain);
     };
     const commits = harness.observeCommits({ advance, end() {} });
