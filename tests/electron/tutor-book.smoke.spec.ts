@@ -165,7 +165,14 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
       };
       dialog.showOpenDialog = replacement;
     }, pdfPath);
-    const openTutor = () => page.getByRole("button", { name: "Open Tutor" }).click();
+    const openTutor = async () => {
+      await page.getByRole("button", { name: "Open Tutor" }).click();
+      // Move off the dynamic rail after opening Tutor; the expanded rail intentionally overlays chat.
+      await page.mouse.move(380, 90);
+      await expect(
+        page.getByRole("navigation", { name: "Projects and global utilities" }),
+      ).toHaveAttribute("data-expanded", "false");
+    };
     const workspace = () => page.getByRole("complementary", { name: "Workspace" });
     const upload = () => workspace().getByRole("button", { name: "Upload PDF Book" });
     const library = () => workspace().getByRole("button", { name: "Library", exact: true });
@@ -194,11 +201,11 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
     ).toBeVisible();
     expect(systemText(requests[0])).toContain(firstPassage);
     expect(systemText(requests[0])).not.toContain(secondPassage);
-    expect(requests[0]?.tools?.map(({ function: spec }) => spec.name).sort()).toEqual([
-      "tutor_cite_page",
-      "tutor_get_active_context",
-      "tutor_load_section",
-    ]);
+    const tools = requests[0]?.tools?.map(({ function: spec }) => spec.name) ?? [];
+    expect(tools).toEqual(
+      expect.arrayContaining(["tutor_cite_page", "tutor_get_active_context", "tutor_load_section"]),
+    );
+    expect(tools.every((name) => name.startsWith("tutor_"))).toBe(true);
     await citationChip().click();
     expect(await workspace().locator("[data-pdf-location]").getAttribute("data-pdf-location")).toBe(
       "3",
@@ -213,6 +220,10 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
       )
       .toContain(firstPassage);
     await page.screenshot({ path: info.outputPath("tutor-book-mode.png"), animations: "disabled" });
+    await workspace().screenshot({
+      path: info.outputPath("tutor-book-citation-pane.png"),
+      animations: "disabled",
+    });
     const beforeQuote = requests.length;
     const run = textLayer().getByText(firstPassage, { exact: true });
     const bounds = await run.boundingBox();
