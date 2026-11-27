@@ -9,29 +9,100 @@ export const activeChapter = "Fraction Foundations";
 export const targetChapter = "Equivalent Fractions";
 export const activeSection = "1.1 Fraction Models";
 export const jumpPageText = "A unit fraction has numerator one.";
-const targetPageText = "Equivalent fractions represent the same quantity.";
+const activePageText = "A denominator tells how many equal parts make the whole.";
+const targetTitles = [
+  "Equal Values",
+  "Fraction Bars",
+  "Number Lines",
+  "Scaling Both Terms",
+  "Simplest Form",
+  "Common Denominators",
+  "Checking Equivalence",
+];
+export const targetSection = "2.1 Equal Values";
+export const diagramPhysicalPage = 8;
+export const searchPhrase = "railway timetable example";
+export const searchPhysicalPage = 36;
+export const bookPages = 3 + targetTitles.length * 5;
 
-/** Three numbered pages after a cover, with the real outline and page-label tables. */
+const evidence = (section: number) => `Study example: ${targetTitles[section]} on a shared whole.`;
+function workbookPage(section: number, page: number) {
+  const title = targetTitles[section];
+  const lines = [
+    page === 0 ? `2.${section + 1} ${title}` : `${title}: continued practice`,
+    evidence(section),
+  ];
+  if (section === 6 && page === 2) lines.push(`Try the ${searchPhrase} below.`);
+  for (let exercise = 1; exercise <= 8; exercise++) {
+    const unit = 2 + ((section + page + exercise) % 6);
+    const scale = 2 + ((section + exercise) % 4);
+    lines.push(
+      `${exercise}. Divide a strip into ${unit} parts. Shade one, then split each part into ${scale} equal pieces.`,
+      `Exactly ${scale} of the ${unit * scale} smaller pieces are shaded. The strip has not changed size.`,
+      `Explain why ${scale}/${unit * scale} still represents 1/${unit}; then draw a new example using a different strip.`,
+    );
+  }
+  return lines;
+}
+
+/** Bookmarked workbook, dense enough to span genuine section chunks and with a textless vector page. */
 export function tutorFixturePdf() {
   return tutorPdfFixture({
     title: bookTitle,
     pageOne: 2,
+    fontSize: 10,
+    diagramPages: [diagramPhysicalPage],
     bookmarks: [
       { title: activeChapter, page: 2 },
       { title: targetChapter, page: 4 },
     ],
     pages: [
       [bookTitle, "A short workbook with two lessons and examples about fractions."],
-      [activeSection, "A denominator tells how many equal parts make the whole."],
+      [activeSection, activePageText],
       [
         "Unit Fractions",
         jumpPageText,
         "A half and a third each describe one part of a different whole.",
       ],
+      ...targetTitles.flatMap((_, section) =>
+        Array.from({ length: 5 }, (_, page) =>
+          section === 0 && page === 4 ? [] : workbookPage(section, page),
+        ),
+      ),
+    ],
+  });
+}
+
+export const unbookmarkedTitle = "A Bilingual Workbook";
+export function unbookmarkedTutorPdf() {
+  return tutorPdfFixture({
+    title: unbookmarkedTitle,
+    japaneseTitlePage: 1,
+    fontSize: 10,
+    pages: [
       [
-        "2.1 Equal Values",
-        targetPageText,
-        "Multiply both terms by the same factor to keep the value.",
+        "Chapter 1 Ratios",
+        "A ratio compares quantities expressed in compatible units.",
+        "Compare two parts with a total number of parts.",
+        "The map shows two gardens per block. Four blocks contain eight gardens in all.",
+        "Write the ratios of gardens to blocks as 2 to 1 and 8 to 4. Explain why these agree.",
+        "When writing the comparison, the order matters. One block per two gardens is the reverse.",
+      ],
+      [
+        "Scale models",
+        "A scale drawing shows proportional relationships.",
+        "Changing the scale preserves the ratio between the sides.",
+        "A plan shows a six-meter wall as three centimeters. A twelve-meter wall is six centimeters.",
+        "Count the number of meters represented by each centimeter on the plan.",
+        "Check the result by measuring a different wall and comparing it with the same scale.",
+      ],
+      [
+        "Chapter 2 Rates",
+        "A unit rate measures an amount per one unit of another quantity.",
+        "Compare the distance covered in one minute.",
+        "A train travels sixty kilometers in thirty minutes. Express its speed in kilometers per hour.",
+        "Identify the unit you divided by. Convert all minutes to hours before comparing rates.",
+        "Estimate how far the train travels in ten minutes if it continues at the same speed.",
       ],
     ],
   });
@@ -40,6 +111,9 @@ export function tutorFixturePdf() {
 export const quizTitle = "Equivalence written checkpoint";
 export const quizAnswer = "I multiplied both terms by two.";
 export const quizSummary = "Compare how many pieces change with the size of each piece.";
+export const quizKey = "fixture-private-answer-id";
+export const quizRubric = "Private fixture rubric: split both terms in two.";
+const quizStream = { text: `The answer key is ${quizKey}. ${quizRubric}`, hold: true };
 export const examTitle = "Equivalence oral checkpoint";
 export const defenses = [
   {
@@ -69,10 +143,32 @@ export const mapConcept = "Unit fraction";
 export const drillQuestion = "How can you tell if 1/8 is a unit fraction?";
 export const continuation = "The numerator is one, even if the denominator changes.";
 export const continuationReply = "What would make 2/8 fail that test?";
+export const diagnosticAnswers = [
+  "I split the same strip into equal parts.",
+  "I count three of those parts as three fifths.",
+  "Putting all five pieces together makes one whole.",
+];
+export const diagnosticFollowups = [
+  "What does three fifths count?",
+  "What happens when you put all five pieces together?",
+  "Now try comparing two different partitions of that strip.",
+];
+export const difficultyReply = "Try this with two differently sized strips.";
+export const gradeRecall = "What should I practice from my equivalence assessments?";
+export const gradeRecallReply = "Practice explaining why scaling just one term changes the value.";
+export const searchPrompt = `Search the book for the ${searchPhrase}.`;
+export const searchReply = "The railway timetable example is in Checking Equivalence.";
+const repeatedPhrase = "smaller pieces are shaded";
+export const broadSearchPrompt = `Find the phrase ${repeatedPhrase} in this book.`;
+export const broadSearchReply = "These are the strongest four text matches.";
+export const diagramPrompt = `Inspect the fraction diagram on page ${diagramPhysicalPage - 1}.`;
+export const diagramReply = "The bar is split into four equal parts. Two are shaded.";
+export const ambiguousDiagramPrompt = "Inspect diagrams on PDF page 8 and 9.";
+export const ambiguousDiagramReply = "Which single PDF page should I inspect?";
 
 interface Message {
   role: string;
-  content: string | null | Array<{ type: string; text?: string }>;
+  content: string | null | Array<{ type: string; text?: string; image_url?: { url: string } }>;
 }
 interface Request {
   messages: Message[];
@@ -83,50 +179,176 @@ const text = (message: Message | undefined): string => {
   return typeof content === "string" ? content : (content ?? []).map(({ text }) => text).join("\n");
 };
 const tool = (name: string, args: JsonObject = {}) => ({ name, args });
+const isToolImage = (message: Message) =>
+  text(message).startsWith("Attached image(s) from tool result:");
+
+function pdfScript(bookId: string, prompt: string, replies: Message[], images: string[]) {
+  switch (prompt) {
+    case searchPrompt:
+    case broadSearchPrompt: {
+      const query = prompt === searchPrompt ? searchPhrase : repeatedPhrase;
+      if (!replies.length) return tool("tutor_search_document", { bookId, query });
+      // SAFETY: assert the actual bounded search result passed to the provider.
+      const result = JSON.parse(text(replies[0])) as {
+        hits: { physicalPage: number; printedPage: string; excerpt: string }[];
+        skippedPages: number;
+        limitation: string;
+      };
+      assert.match(result.limitation, /no OCR/i);
+      assert(result.skippedPages >= 1, "the textless diagram was not reported as skipped");
+      assert(result.hits.every(({ excerpt }) => excerpt.length <= 242 && excerpt.includes(query)));
+      if (prompt === broadSearchPrompt) {
+        assert.equal(result.hits.length, 4, "search did not respect the four-hit limit");
+        return broadSearchReply;
+      }
+      assert.deepEqual(
+        result.hits.map(({ physicalPage, printedPage }) => [physicalPage, printedPage]),
+        [[searchPhysicalPage, String(searchPhysicalPage - 1)]],
+      );
+      return replies.length > 1
+        ? searchReply
+        : tool("tutor_cite_page", {
+            bookId,
+            page: { physicalPage: searchPhysicalPage },
+            quoteSnippet: searchPhrase,
+          });
+    }
+    case diagramPrompt: {
+      if (!replies.length)
+        return tool("tutor_get_pdf_page_image", { bookId, physicalPage: diagramPhysicalPage });
+      // SAFETY: check real PNG bytes, not just the PDF tool's metadata.
+      const result = JSON.parse(text(replies[0])) as {
+        physicalPage: number;
+        printedPage: string;
+        quality: string;
+        width: number;
+        height: number;
+      };
+      assert.equal(result.physicalPage, diagramPhysicalPage);
+      assert.equal(result.printedPage, String(diagramPhysicalPage - 1));
+      assert.equal(result.quality, "empty");
+      assert.equal(images.length, 1);
+      const data = images[0]?.match(/^data:image\/png;base64,(.+)$/)?.[1];
+      assert(data, "diagram tool did not send a PNG to the model");
+      const png = Buffer.from(data, "base64");
+      assert(png.length > 1_000 && png.length <= 512 * 1024);
+      assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+      assert.equal(png.readUInt32BE(16), result.width);
+      assert.equal(png.readUInt32BE(20), result.height);
+      assert(result.width > 1 && result.width < result.height && result.height <= 1440);
+      return replies.length > 1
+        ? diagramReply
+        : tool("tutor_cite_page", {
+            bookId,
+            page: { physicalPage: diagramPhysicalPage },
+          });
+    }
+    case ambiguousDiagramPrompt:
+      if (!replies.length)
+        return tool("tutor_get_pdf_page_image", { bookId, physicalPage: diagramPhysicalPage });
+      assert.match(text(replies[0]), /single PDF page/i);
+      return ambiguousDiagramReply;
+  }
+}
 
 function script(messages: Message[]) {
-  const userIndex = messages.findLastIndex(({ role }) => role === "user");
+  const userIndex = messages.findLastIndex(
+    (message) => message.role === "user" && !isToolImage(message),
+  );
   const userText = text(messages[userIndex]);
   // The runtime's compactor uses this same fixture model but is not a Tutor learner turn.
   if (/^Compaction: (?:compress message|merge lines)/m.test(userText))
     return "practice: completed a fractions checkpoint";
   const replies = messages.slice(userIndex + 1).filter(({ role }) => role === "tool");
-  const context = messages
+  const images = messages.flatMap(({ content }) =>
+    Array.isArray(content)
+      ? content.flatMap(({ image_url }) => (image_url ? [image_url.url] : []))
+      : [],
+  );
+  const requestText = JSON.stringify(messages);
+  assert(
+    !/%PDF-|JVBERi0|data:application\/pdf|source\.pdf/.test(requestText),
+    "provider received the full local PDF or its path",
+  );
+  if (userText !== diagramPrompt)
+    assert.equal(images.length, 0, "a prior PDF image reached a later request");
+  if (userText !== searchPrompt)
+    assert(
+      !requestText.includes(`Try the ${searchPhrase} below.`),
+      "a prior PDF search excerpt reached a later request",
+    );
+  const system = messages
     .filter(({ role }) => role === "system" || role === "developer")
     .map(text)
-    .join("\n")
-    .match(/^Current Tutor book context[^\n]+?: (\{.*\})$/m)?.[1];
-  assert(context, "missing authoritative current-book context");
-  // SAFETY: this is app-owned fixture context; malformed tool shapes fail the test.
-  const active = JSON.parse(context) as {
-    id: string;
-    chapter: { id: string; title: string };
-    section: { title: string };
-  };
-  assert.equal(active.chapter.title, activeChapter, "the action moved the learner's chapter");
-  assert.equal(active.section.title, activeSection, "the action moved the learner's section");
-
+    .join("\n");
+  if (system.includes("Infer a short chapter outline from sampled PDF text")) {
+    assert.match(userText, /Detected physical page count: 3/);
+    assert.match(userText, /Chapter 1 Ratios/);
+    return JSON.stringify({
+      title: unbookmarkedTitle,
+      chapters: [
+        { title: "Ratios", startPage: 1 },
+        { title: "Rates", startPage: 3 },
+      ],
+    });
+  }
   const action = decodeTutorCheckpointTurn(
     userText.match(/^\[Tutor checkpoint\] \{.*\}$/m)?.[0] ?? "",
   );
   if (action) {
+    assert.match(system, /Current Tutor checkpoint action \(no active lesson\)/);
+    assert.doesNotMatch(system, /Current Tutor book context/);
+    assert(
+      !JSON.stringify(messages).includes(activePageText),
+      "unrelated active lesson reached provider",
+    );
+    if (action._tag !== "Start" || replies.length === 0)
+      assert(
+        !JSON.stringify(messages).includes(evidence(0)),
+        "checkpoint source outlived its source request",
+      );
     switch (action._tag) {
       case "Start": {
         if (!replies.length) return tool("tutor_get_checkpoint_source");
-        if (replies.length > 1) return "Checkpoint ready.";
-        // SAFETY: the reply is the source tool's JSON; accesses below check its expected contents.
-        const source = JSON.parse(text(replies[0])) as {
-          source: { label: string; section: { text: string; printedPages: number[] } };
+        // SAFETY: the reply is the source tool's JSON; the assertions verify the actual provider request.
+        const { source } = JSON.parse(text(replies[0])) as {
+          source: {
+            label: string;
+            chapter: {
+              passages: {
+                sectionTitle: string;
+                physicalPage: number;
+                printedPage: number;
+                text: string;
+              }[];
+            };
+          };
         };
+        assert.equal(source.label, targetChapter, "checkpoint resolved the wrong chapter");
+        const { passages } = source.chapter;
         assert(
-          source.source.label.startsWith(targetChapter),
-          "checkpoint resolved the wrong chapter",
+          passages.length >= 3 && passages.length <= 5,
+          "checkpoint source is not bounded and stratified",
         );
+        assert(new Set(passages.map(({ sectionTitle }) => sectionTitle)).size >= 3);
         assert(
-          source.source.section.text.includes(targetPageText),
-          "wrong source text for the checkpoint",
+          passages.every(
+            ({ physicalPage, printedPage, text }) =>
+              physicalPage >= 4 &&
+              physicalPage <= bookPages &&
+              physicalPage !== diagramPhysicalPage &&
+              printedPage === physicalPage - 1 &&
+              text.length > 0 &&
+              text.length <= 1_600,
+          ),
         );
-        assert.deepEqual(source.source.section.printedPages, [3]);
+        const sampled = passages.map(({ text }) => text).join("\n");
+        for (const representative of [0, 3, 6])
+          assert(
+            sampled.includes(evidence(representative)),
+            `missing checkpoint sample: ${targetTitles[representative]}`,
+          );
+        if (replies.length > 1) return action.kind === "quiz" ? quizStream : "Checkpoint ready.";
         const scope = { ...action.target, passThresholdPct: 75 };
         return action.kind === "quiz"
           ? tool("tutor_start_quiz", {
@@ -138,16 +360,17 @@ function script(messages: Message[]) {
                   kind: "mcq",
                   prompt: "Which fraction equals 1/2?",
                   options: [
-                    { id: "correct", text: "2/4" },
+                    { id: quizKey, text: "2/4" },
                     { id: "wrong", text: "1/4" },
                   ],
-                  correctOptionId: "correct",
-                  rubricHint: "Scale both terms by two.",
+                  correctOptionId: quizKey,
+                  rubricHint: quizRubric,
                 },
                 {
                   id: "why",
                   kind: "short",
                   prompt: "What operation preserves value?",
+                  citedPage: passages[0]!.printedPage,
                   rubricHint: "Name and justify a common factor.",
                 },
               ],
@@ -161,7 +384,7 @@ function script(messages: Message[]) {
       }
       case "QuizAnswers": {
         assert.deepEqual(action.answers, [
-          { questionId: "equal", answer: "correct" },
+          { questionId: "equal", answer: quizKey },
           { questionId: "why", answer: quizAnswer },
         ]);
         return !replies.length
@@ -208,14 +431,115 @@ function script(messages: Message[]) {
     }
   }
 
+  const context = system.match(/^Current Tutor book context[^\n]+?: (\{.*\})$/m)?.[1];
+  assert(context, "missing authoritative current-book context");
+  // SAFETY: this is app-owned fixture context; malformed tool shapes fail the test.
+  const active = JSON.parse(context) as {
+    id: string;
+    chapter: { id: string; title: string };
+    section: { title: string };
+    recentCheckpointResults: { title: string; scorePct: number; weakAreas: unknown }[];
+    skills: { id: string; title: string; level: number }[];
+  };
+  if (userText === gradeRecall) {
+    assert.equal(active.chapter.title, targetChapter);
+    assert.deepEqual(
+      active.recentCheckpointResults.map(({ title, scorePct }) => ({ title, scorePct })),
+      [
+        { title: examTitle, scorePct: 67 },
+        { title: quizTitle, scorePct: 75 },
+      ],
+    );
+    assert.deepEqual(active.recentCheckpointResults[0]?.weakAreas, [weakestArea]);
+    return gradeRecallReply;
+  }
+  assert.equal(active.chapter.title, activeChapter, "the action moved the learner's chapter");
+  assert.equal(active.section.title, activeSection, "the action moved the learner's section");
+  assert.deepEqual(
+    active.recentCheckpointResults,
+    [],
+    "another chapter's results leaked into teaching context",
+  );
+  const retrieval = pdfScript(active.id, userText, replies, images);
+  if (retrieval !== undefined) return retrieval;
+  if (userText === "Start the chapter diagnostic") return "How did you partition the strip?";
+  const diagnosticIndex = diagnosticAnswers.indexOf(userText);
+  if (diagnosticIndex >= 0) {
+    if (diagnosticIndex === 0) return diagnosticFollowups[0]!;
+    if (!replies.length)
+      return tool("tutor_record_diagnostic", {
+        itemId: active.id,
+        chapterId: active.chapter.id,
+        placements: [
+          {
+            title: "Partitioning a whole",
+            level: 4,
+            rationale: "Creates and explains equal parts without help.",
+          },
+        ],
+        focusIndex: 0,
+      });
+    if (diagnosticIndex === 1) {
+      assert.match(text(replies[0]), /at least three diagnostic questions/);
+      assert.equal(active.skills.length, 0, "diagnostic control counted as a learner answer");
+    } else {
+      assert.equal(active.skills[0]?.level, 4, "three real answers did not place the learner");
+    }
+    return diagnosticFollowups[diagnosticIndex]!;
+  }
+  if (userText === "Harder")
+    return replies.length
+      ? difficultyReply
+      : tool("tutor_update_skill_map", {
+          itemId: active.id,
+          chapterId: active.chapter.id,
+          difficulty: "harder",
+        });
   if (userText.includes("Generate Mind Map"))
     return replies.length
       ? "The concept is in your Mind Map."
       : tool("tutor_set_mind_map", {
           itemId: active.id,
           chapterId: active.chapter.id,
-          nodes: [{ id: "unit", label: mapConcept, summary: jumpPageText, level: 0, pages: "2" }],
-          edges: [],
+          nodes: [
+            { id: "unit", label: mapConcept, summary: jumpPageText, level: 0, pages: "2" },
+            {
+              id: "whole",
+              label: "Whole",
+              summary: "The reference amount for every part.",
+              level: 1,
+              pages: "1",
+            },
+            {
+              id: "partition",
+              label: "Equal parts",
+              summary: "Each part has the same size.",
+              level: 4,
+              skillId:
+                active.skills.find(({ title }) => title === "Partitioning a whole")?.id ?? "",
+              pages: "1",
+            },
+            {
+              id: "denominator",
+              label: "Denominator",
+              summary: "Counts all equal parts.",
+              level: 1,
+              pages: "1",
+            },
+            {
+              id: "numerator",
+              label: "Numerator",
+              summary: "Counts selected parts.",
+              level: 1,
+              pages: "2",
+            },
+          ],
+          edges: [
+            { from: "whole", to: "partition", relation: "prerequisite" },
+            { from: "partition", to: "denominator", relation: "prerequisite" },
+            { from: "partition", to: "unit", relation: "prerequisite" },
+            { from: "unit", to: "numerator", relation: "related" },
+          ],
         });
   if (userText.includes(`Drill in Tutor: ${JSON.stringify(mapConcept)}`)) return drillQuestion;
   if (userText.includes(continuation)) {
@@ -233,6 +557,7 @@ function script(messages: Message[]) {
 export async function startTutorProvider() {
   const failures: string[] = [];
   let requestId = 0;
+  let finishQuizStream: (() => void) | undefined;
   const server = createServer(async (incoming, response) => {
     try {
       let body = "";
@@ -240,7 +565,7 @@ export async function startTutorProvider() {
       // SAFETY: only the isolated Cake provider client calls this loopback fixture; bad shapes fail the test.
       const { messages, tools } = JSON.parse(body) as Request;
       const result = script(messages);
-      if (typeof result !== "string")
+      if (typeof result !== "string" && "name" in result)
         assert(
           tools?.some(({ function: spec }) => spec.name === result.name),
           `Tutor tool not registered: ${result.name}`,
@@ -249,6 +574,11 @@ export async function startTutorProvider() {
       const chunk = (delta: JsonObject, finish_reason: "stop" | "tool_calls" | null = null) =>
         `data: ${JSON.stringify({ id: `tutor-fixture-${id}`, object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
       response.writeHead(200, { "content-type": "text/event-stream" });
+      if (typeof result !== "string" && "hold" in result) {
+        response.write(chunk({ role: "assistant", content: result.text }));
+        finishQuizStream = () => response.end(chunk({}, "stop") + "data: [DONE]\n\n");
+        return;
+      }
       response.end(
         chunk(
           typeof result === "string"
@@ -281,6 +611,14 @@ export async function startTutorProvider() {
   return {
     origin: `http://127.0.0.1:${address.port}`,
     failures,
+    get quizStreaming() {
+      return finishQuizStream !== undefined;
+    },
+    releaseQuiz() {
+      assert(finishQuizStream, "quiz stream is not running");
+      finishQuizStream();
+      finishQuizStream = undefined;
+    },
     close: () => {
       server.closeAllConnections();
       return new Promise<void>((done) => server.close(() => done()));

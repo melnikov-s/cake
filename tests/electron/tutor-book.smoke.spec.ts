@@ -196,8 +196,14 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
     await send("Show me the unit fraction definition");
     const citationChip = () => page.getByRole("button", { name: "Open PDF citation p. 2" }).first();
     await expect(citationChip()).toBeVisible();
+    const citedAnswer = page.locator('[data-slot="transcript-item"]').filter({
+      has: page.getByText("What is the numerator in a unit fraction?", { exact: true }),
+    });
+    await expect(citedAnswer).toBeVisible();
     await expect(
-      page.getByText("What is the numerator in a unit fraction?", { exact: true }),
+      citedAnswer
+        .locator('[data-slot="tutor-answer-citations"]')
+        .getByRole("button", { name: "Open PDF citation p. 2" }),
     ).toBeVisible();
     expect(systemText(requests[0])).toContain(firstPassage);
     expect(systemText(requests[0])).not.toContain(secondPassage);
@@ -250,8 +256,13 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
     expect(quotedTurn).toContain("unit fraction has numerator one");
     expect(JSON.stringify(requests)).not.toMatch(/%PDF-|JVBERi0|data:application\/pdf|source\.pdf/);
     await workspace().getByRole("button", { name: "Chapters", exact: true }).click();
+    const otherChapter = workspace().getByRole("button", { name: /^Equivalent fractions/ });
+    await expect(otherChapter).toHaveAttribute("aria-expanded", "false");
+    await otherChapter.click();
+    await expect(otherChapter).toHaveAttribute("aria-expanded", "true");
+    await expect(context()).toContainText("Section 1.1 Unit Fractions");
     await workspace()
-      .getByRole("button", { name: /^Equivalent fractions/ })
+      .getByRole("button", { name: /^Section 2\.1 Equal Values/ })
       .click();
     await expect(context()).toContainText("Section 2.1 Equal Values");
     await citationChip().click();

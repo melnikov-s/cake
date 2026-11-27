@@ -4,25 +4,51 @@ export function tutorPdfFixture({
   pages,
   bookmarks,
   pageOne = 1,
+  fontSize = 18,
+  diagramPages = [],
+  japaneseTitlePage,
 }: {
   readonly title?: string;
   readonly pages: readonly (readonly string[])[];
   readonly bookmarks?: readonly { readonly title: string; readonly page: number }[];
   readonly pageOne?: number;
+  readonly fontSize?: number;
+  readonly diagramPages?: readonly number[];
+  readonly japaneseTitlePage?: number;
 }) {
   const objects: string[] = ["", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
   const push = (value: string) => objects.push(value);
   const ref = (id: number) => `${id} 0 R`;
   const literal = (value: string) => `(${value.replace(/[()\\]/g, "\\$&")})`;
+  const japaneseFont = (() => {
+    if (japaneseTitlePage === undefined) return null;
+    const descriptor = push(
+      "<< /Type /FontDescriptor /FontName /HeiseiMin-W3 /Flags 6 /FontBBox [-123 -257 1001 910] /ItalicAngle 0 /Ascent 723 /Descent -241 /CapHeight 709 /StemV 69 >>",
+    );
+    const cid = push(
+      `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiMin-W3 /FontDescriptor ${ref(descriptor)} /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 6 >> /DW 1000 >>`,
+    );
+    return push(
+      `<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UTF16-H /DescendantFonts [${ref(cid)}] >>`,
+    );
+  })();
   const kids: number[] = [];
-  for (const lines of pages) {
-    const contents = `BT /F1 18 Tf 50 730 Td 27 TL\n${lines.map((line, i) => `${i ? "T* " : ""}${literal(line)} Tj`).join("\n")}\nET\n`;
+  for (const [index, lines] of pages.entries()) {
+    // A fraction bar drawn as vector paths, with no text layer on the diagram-only page.
+    const diagram = diagramPages.includes(index + 1)
+      ? "0.15 0.33 0.79 rg 84 440 222 88 re f 0.12 0.16 0.23 RG 3 w 84 440 444 88 re S 195 440 m 195 528 l 306 440 m 306 528 l 417 440 m 417 528 l S\n"
+      : "";
+    const japanese =
+      japaneseTitlePage === index + 1
+        ? "BT /F2 24 Tf 50 440 Td <65E5672C8A9E> Tj ET\n" // 日本語 via a predefined PDF CMap.
+        : "";
+    const contents = `${diagram}${japanese}BT /F1 ${fontSize} Tf 50 730 Td 27 TL\n${lines.map((line, i) => `${i ? "T* " : ""}${literal(line)} Tj`).join("\n")}\nET\n`;
     const stream = push(
       `<< /Length ${Buffer.byteLength(contents)} >>\nstream\n${contents}endstream`,
     );
     kids.push(
       push(
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${ref(stream)} >>`,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R${japaneseFont ? ` /F2 ${ref(japaneseFont)}` : ""} >> >> /Contents ${ref(stream)} >>`,
       ),
     );
   }

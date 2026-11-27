@@ -13,6 +13,7 @@ export interface FixtureModelOptions {
   readonly provider?: string;
   readonly modelId?: string;
   readonly name?: string;
+  readonly input?: readonly ("text" | "image")[];
 }
 
 const fixtureModelPresetId = "00000000-0000-4000-8000-0000000000f1";
@@ -35,7 +36,7 @@ export async function writeFixtureModels(cakeHome: string, options: FixtureModel
               id: modelId,
               name: options.name ?? "Fixture model",
               reasoning: false,
-              input: ["text"],
+              input: options.input ?? ["text"],
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
               contextWindow: 128_000,
               maxTokens: 1_024,
