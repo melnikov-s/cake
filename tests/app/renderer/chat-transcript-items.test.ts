@@ -3,7 +3,9 @@ import type { UiPart } from "../../../src/contracts/conversations/session-contra
 import {
   groupTranscriptParts,
   groupUserMessageContent,
+  sameTranscriptItem,
   transcriptItemKeys,
+  transcriptItemParts,
 } from "../../../src/renderer/components/chat-transcript-items";
 
 function tool(id: string, origin?: "compacted"): UiPart {
@@ -11,6 +13,48 @@ function tool(id: string, origin?: "compacted"): UiPart {
 }
 
 describe("groupTranscriptParts", () => {
+  it("keeps a verified Tutor citation next to adjacent prose, without crossing lesson or activity boundaries", () => {
+    const reference: UiPart = {
+      kind: "context",
+      id: "reference",
+      title: "p. 2",
+      text: "",
+      tutorCitation: { bookId: "fixture", physicalPage: 4, printedPage: "2" },
+    };
+    const prose: UiPart = {
+      kind: "text",
+      id: "prose",
+      role: "assistant",
+      text: "The denominator counts the parts.",
+      status: "complete",
+    };
+    const input = [reference, prose];
+    const [row] = groupTranscriptParts(input);
+    expect(row).toEqual({ ...prose, tutorCitations: [reference] });
+    expect(transcriptItemParts(row!)).toEqual([row, reference]);
+    expect(sameTranscriptItem(row!, groupTranscriptParts(input)[0]!)).toBe(true);
+    expect(input).toEqual([reference, prose]);
+    const newLesson: UiPart = {
+      kind: "context",
+      id: "lesson",
+      title: "Next lesson",
+      text: "",
+      tutorBookContext: true,
+    };
+    for (const boundary of [
+      newLesson,
+      tool("work"),
+      { ...prose, id: "new-turn", role: "user" as const },
+    ]) {
+      const separated = groupTranscriptParts([reference, boundary, prose]);
+      expect(separated[0]).toMatchObject({
+        kind: "context-group",
+        parts: expect.arrayContaining([reference]),
+      });
+      expect(separated.at(-1)).toBe(prose);
+    }
+  });
+
   it("suppresses only blank ordinary assistant text, not unknown markup or source cards", () => {
     const text = (id: string, value: string): Extract<UiPart, { kind: "text" }> => ({
       id,

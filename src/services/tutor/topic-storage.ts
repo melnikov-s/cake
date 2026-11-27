@@ -12,6 +12,7 @@ import type { TutorMindMapInput, TutorMindMapScope } from "../../contracts/tutor
 import { bookStorage } from "./book-storage";
 import { openCheckpointStorage, type CheckpointStorageOptions } from "./checkpoint-storage";
 import { openTutorMasteryStorage } from "./mastery-storage";
+import { openTutorBookStudyStorage } from "./book-study-storage";
 import { makeTutorMindMapStorage } from "./mind-map-storage";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -61,6 +62,7 @@ export function openTopicStorage(path: string, now = Date.now) {
   `);
   const books = bookStorage(db);
   const mastery = openTutorMasteryStorage(db, now);
+  const bookStudy = openTutorBookStudyStorage(db, now);
   const maps = makeTutorMindMapStorage(db, now);
   const listeners = new Set<(value: TutorState) => void>();
   const activeItem = db.prepare("SELECT item_id FROM tutor_active_state WHERE singleton = 1");
@@ -101,7 +103,7 @@ export function openTopicStorage(path: string, now = Date.now) {
     if (!book) return getActive();
     const chapter = mastery.readChapter(book.id, book.activeChapterId);
     if (!chapter) throw new Error("No current Tutor chapter");
-    return { ...book, ...chapter };
+    return { ...book, ...chapter, difficulty: bookStudy.readDifficulty(book.id) };
   };
   const mapContext = (
     active = getContext(),
@@ -154,6 +156,7 @@ export function openTopicStorage(path: string, now = Date.now) {
     const active = getContext();
     return Schema.decodeUnknownSync(TutorState)({
       items: [...list.all().map(diagnosticBoolean), ...books.list()],
+      bookProgress: bookStudy.readProgress(),
       active,
       ...getMap(active),
       checkpoints: checkpoints.read(),
@@ -321,10 +324,18 @@ export function openTopicStorage(path: string, now = Date.now) {
     updateChapterSkills(
       bookId: string,
       chapterId: string,
-      input: { updates?: readonly SkillUpdate[]; focusSkillId?: string },
+      input: {
+        updates?: readonly SkillUpdate[];
+        focusSkillId?: string;
+        difficulty?: "harder" | "easier";
+      },
       learnerEntry?: string,
     ) {
-      return mutate(() => mastery.updateChapterSkills(bookId, chapterId, input, learnerEntry));
+      return mutate(() => {
+        const chapter = mastery.updateChapterSkills(bookId, chapterId, input, learnerEntry);
+        if (input.difficulty) bookStudy.changeDifficulty(bookId, input.difficulty);
+        return { ...chapter, difficulty: bookStudy.readDifficulty(bookId) };
+      });
     },
     updateSkills(
       id: string,

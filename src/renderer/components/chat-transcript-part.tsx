@@ -1,5 +1,5 @@
 import { observer } from "r-state-tree/react";
-import type { UserContentPart } from "./chat-transcript-items";
+import type { TutorCitationPart, UserContentPart } from "./chat-transcript-items";
 import { InlineArtifactContext } from "./inline-artifact-context";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { Reasoning } from "@/components/ai-elements/reasoning";
@@ -502,6 +502,7 @@ export function UserMessageContent({
 export const TranscriptPart = observer(function TranscriptPart(props: {
   part: UiPart;
   userContent?: readonly UserContentPart[];
+  tutorCitations?: readonly TutorCitationPart[];
   behavior: CanonicalTranscriptBehavior;
   workLogItem?: boolean;
   subagentStartPart?: Extract<UiPart, { kind: "tool" }>;
@@ -529,6 +530,20 @@ export const TranscriptPart = observer(function TranscriptPart(props: {
         aria-label={props.part.pendingIncoming ? "Pending incoming update" : undefined}
       >
         <TranscriptPartContent {...props} />
+        {props.tutorCitations?.length ? (
+          <div
+            className="mt-1 flex flex-wrap gap-1.5"
+            role="group"
+            aria-label="PDF sources"
+            data-slot="tutor-answer-citations"
+          >
+            {props.tutorCitations.map((source) => (
+              <span key={source.id} data-part-id={source.id}>
+                <TutorCitationChip citation={source.tutorCitation} />
+              </span>
+            ))}
+          </div>
+        ) : null}
         {attachedSources.length > 0 && (
           <div className="grid min-w-0 gap-2">
             {attachedSources.map((source) => (

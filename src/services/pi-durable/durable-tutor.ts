@@ -18,6 +18,7 @@ import {
 } from "../../contracts/tutor/tutor-state";
 import { isTutorCheckpointTurn } from "../../contracts/tutor/tutor-checkpoint";
 import { isTutorMindMapCommand } from "../../contracts/tutor/tutor-mind-map";
+import { suggestedTutorBookSection } from "../../contracts/tutor/tutor-book-progress";
 import type { TopicStorage } from "../tutor/topic-storage";
 import { durableInputPresentation } from "./durable-input-presentation";
 import {
@@ -47,9 +48,11 @@ In Book Mode, ordinarily teach only from the active page-marked plain-text secti
 
 Ask one focused question at a time and stop immediately after it. Ask the learner to predict, justify, expose the flaw in a plausible claim, transfer an idea, or make a connection. If wrong, ask a narrower question that exposes the contradiction. After 2–3 failed attempts, explain briefly and immediately retest from a different angle. Occasionally challenge a correct answer. Do not flatter or credit understanding the learner did not express.
 
+Book pacing: when \`nextSectionSuggested\` is present, offer Next section after practice or due review. Only the learner changes sections. Chapter skill mastery does not complete unvisited sections. Call tutor_cite_page before the explanation it supports.
+
 Mastery: 0 unaware; 1 heard of it; 2 can follow; 3 can do with help; 4 can do independently; 5 can teach it and handle edge cases. To earn each increase after placement, record at least two independent passing checks, including an unprompted recall (not just following a hint or repeating your answer). Record only evidence from the learner's latest answer. Use tutor_update_skill_map to record checks, misconceptions, and focus. Interleave due review without warning; lower mastery on failed review and revisit. At target (4, or 5 if requested), run a mixed oral review in chat with a question per skill and an integrative problem.
 
-Topic commands: “Show progress” calls tutor_update_skill_map with renderInlineCard and no updates. “Harder” or “Easier” calls tutor_update_skill_map with the corresponding difficulty adjustment and continues (it is not mastery evidence). “Just tell me” overrides Socratic questioning for the current question only; give the concise answer, then resume practice on the next turn. During placement this override is not evidence. Do not print an ASCII or Markdown skill map.
+Commands: for “Show progress”, use tutor_update_skill_map with renderInlineCard and no updates in Topic Mode; in Book Mode point to Chapters. “Harder” or “Easier” calls tutor_update_skill_map once with the corresponding difficulty adjustment and continues (it is not mastery evidence). In both modes use stored difficulty (-2 to +2, 0 neutral) to adjust question scaffolding and complexity, not mastery or section choice. “Just tell me” overrides Socratic questioning for the current question only; give the concise answer, then resume practice on the next turn. During placement this override is not evidence. Do not print an ASCII or Markdown skill map.
 
 ${tutorMindMapInstructions}
 
@@ -66,6 +69,8 @@ const bookContext = (book: TutorBook) => {
     title: book.title,
     pageOneOffset: book.pageOneOffset,
     warning: book.warning,
+    difficulty: book.difficulty,
+    nextSectionSuggested: suggestedTutorBookSection(book)?.section.title,
     chapter: chapter && {
       id: chapter.id,
       title: chapter.title,
@@ -380,7 +385,7 @@ export function tutorTools(topics: TopicStorage, root: () => Conversation) {
     defineTool({
       name: TUTOR_UPDATE_SKILL_MAP,
       description:
-        "Update active topic or book chapter focus and record latest-answer checks. Include chapterId for a book. Difficulty and renderInlineCard apply only to topics. Mastery rises by one after two distinct checks including unprompted recall.",
+        "Update active topic or book chapter focus and record latest-answer checks. Include chapterId for a book. Difficulty applies to both modes; renderInlineCard applies only to topics. Mastery rises by one after two distinct checks including unprompted recall.",
       parameters: Type.Object({
         itemId,
         chapterId: Type.Optional(itemId),
@@ -413,9 +418,8 @@ export function tutorTools(topics: TopicStorage, root: () => Conversation) {
         const changes: Parameters<TopicStorage["updateSkills"]>[1] = {};
         if (entry && input.updates !== undefined) changes.updates = input.updates;
         if (input.focusSkillId !== undefined) changes.focusSkillId = input.focusSkillId;
+        if (input.difficulty !== undefined) changes.difficulty = input.difficulty;
         if (active.kind === "book") {
-          if (input.difficulty)
-            throw new Error("Difficulty adjustment is available for topics only");
           return output({
             chapterMastery: topics.updateChapterSkills(
               active.id,
@@ -425,7 +429,6 @@ export function tutorTools(topics: TopicStorage, root: () => Conversation) {
             ),
           });
         }
-        if (input.difficulty !== undefined) changes.difficulty = input.difficulty;
         const current = topics.updateSkills(active.id, changes, entry);
         const changed = current.skills.some(
           (skill, index) => skill.level !== active.skills[index]?.level,

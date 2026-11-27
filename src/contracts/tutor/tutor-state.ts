@@ -78,8 +78,25 @@ export const TutorBook = Schema.Struct({
   diagnosticComplete: TutorTopic.fields.diagnosticComplete,
   focusSkillId: TutorTopic.fields.focusSkillId,
   skills: TutorTopic.fields.skills,
+  difficulty: TutorTopic.fields.difficulty,
 });
 export interface TutorBook extends Schema.Schema.Type<typeof TutorBook> {}
+
+const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+export const TutorBookProgress = Schema.Struct({
+  bookId: TutorItemId,
+  chapterTitle: TutorTitle,
+  sectionTitle: TutorTitle,
+  chapters: Schema.Array(
+    Schema.Struct({
+      chapterId: TutorItemId,
+      skills: count,
+      independentSkills: count,
+      dueSkills: count,
+    }),
+  ),
+});
+export interface TutorBookProgress extends Schema.Schema.Type<typeof TutorBookProgress> {}
 
 export const TutorCitation = Schema.Struct({
   bookId: TutorItemId,
@@ -95,6 +112,7 @@ export interface TutorPdfChunk extends Schema.Schema.Type<typeof TutorPdfChunk> 
 
 export const TutorState = Schema.Struct({
   items: Schema.Array(Schema.Union([Schema.Struct(tutorItemFields), TutorBookItem])),
+  bookProgress: Schema.Array(TutorBookProgress),
   active: Schema.NullOr(Schema.Union([TutorTopic, TutorBook])),
   mindMap: Schema.NullOr(TutorMindMap),
   focusedMindMapNodeId: Schema.NullOr(TutorMindMapNodeId),

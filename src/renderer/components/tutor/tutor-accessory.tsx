@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { tutorPageLabel } from "../../../contracts/tutor/tutor-page-display";
 import { RootStore } from "../../stores/RootStore";
@@ -8,10 +8,27 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { NavItem } from "../ui/nav-item";
 import { IconButton } from "../ui/icon-button";
-import { BranchIcon, FileIcon, GraduationCapIcon, LogIcon, PlusIcon, SkillIcon } from "../ui/icons";
+import { Badge } from "../ui/badge";
+import { Chip } from "../ui/chip";
+import {
+  BranchIcon,
+  ChevronDownIcon,
+  FileIcon,
+  GraduationCapIcon,
+  LogIcon,
+  PlusIcon,
+  SkillIcon,
+} from "../ui/icons";
 import { LoadingState } from "../ui/loading-state";
 import { TutorSkillMap } from "./tutor-skill-map";
 import { TutorMindMapView } from "./tutor-mind-map-view";
+import {
+  bookProgressLabel,
+  chapterProgressLabel,
+  checkpointWorkLabel,
+  reviewLabel,
+  sourceQualityLabel,
+} from "./tutor-study-summary";
 
 const TutorPdfViewer = lazy(() => import("./tutor-pdf-viewer"));
 
@@ -171,29 +188,63 @@ const TutorLibrary = observer(function TutorLibrary({ tutor }: { tutor: TutorSto
               </h2>
               {items.length ? (
                 <ul className="space-y-0.5">
-                  {items.map((item) => (
-                    <li key={item.id}>
-                      <NavItem
-                        label={item.title}
-                        description={
-                          item.kind === "book"
-                            ? `${item.pageCount} PDF pages${item.warning ? " · Text warning" : ""}`
-                            : item.diagnosticComplete
-                              ? "Diagnostic complete"
-                              : "Diagnostic pending"
-                        }
-                        icon={item.kind === "book" ? <FileIcon /> : <GraduationCapIcon />}
-                        active={state.active?.id === item.id}
-                        disabled={tutor.busy}
-                        wholeRowAction
-                        onClick={() => {
-                          if (state.active?.id !== item.id)
-                            void tutor.select({ _tag: "SelectItem", itemId: item.id });
-                          else if (item.kind === "book") tutor.show("chapters");
-                        }}
-                      />
-                    </li>
-                  ))}
+                  {items.map((item) => {
+                    const current = state.active?.id === item.id;
+                    const progress = state.bookProgress.find(({ bookId }) => bookId === item.id);
+                    const work = checkpointWorkLabel(state.checkpoints, { itemId: item.id });
+                    const summary =
+                      item.kind === "book"
+                        ? [
+                            progress ? bookProgressLabel(progress) : `${item.pageCount} PDF pages`,
+                            progress &&
+                              reviewLabel(
+                                progress.chapters.reduce(
+                                  (sum, chapter) => sum + chapter.dueSkills,
+                                  0,
+                                ),
+                              ),
+                            ...work,
+                            item.warning && "Text warning",
+                          ]
+                        : [
+                            item.diagnosticComplete ? "Diagnostic complete" : "Diagnostic pending",
+                            ...work,
+                          ];
+                    return (
+                      <li key={item.id}>
+                        <NavItem
+                          label={item.title}
+                          badge={
+                            current ? (
+                              <Badge size="xs" variant="accent">
+                                Studying
+                              </Badge>
+                            ) : undefined
+                          }
+                          description={
+                            <>
+                              {progress && (
+                                <div className="break-words text-foreground/80">
+                                  {current ? "Current" : "Resume"}: {progress.chapterTitle} ·{" "}
+                                  {progress.sectionTitle}
+                                </div>
+                              )}
+                              <div>{summary.filter(Boolean).join(" · ")}</div>
+                            </>
+                          }
+                          icon={item.kind === "book" ? <FileIcon /> : <GraduationCapIcon />}
+                          active={current}
+                          disabled={!current && tutor.busy}
+                          wholeRowAction
+                          onClick={() => {
+                            if (!current)
+                              void tutor.select({ _tag: "SelectItem", itemId: item.id });
+                            else tutor.show(item.kind === "book" ? "chapters" : "skills");
+                          }}
+                        />
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="text-xs text-muted-foreground">
@@ -210,7 +261,15 @@ const TutorLibrary = observer(function TutorLibrary({ tutor }: { tutor: TutorSto
 
 const TutorChapters = observer(function TutorChapters({ tutor }: { tutor: TutorStore }) {
   const book = tutor.book;
-  if (!book) return null;
+  const state = tutor.props.learning.state;
+  const [disclosures, setDisclosures] = useState<Record<string, boolean>>({});
+  if (!book || !state) return null;
+  const progress = state.bookProgress.find(({ bookId }) => bookId === book.id);
+  const progressByChapter = new Map(
+    progress?.chapters.map((chapter) => [chapter.chapterId, chapter]),
+  );
+  const due = progress?.chapters.reduce((sum, chapter) => sum + chapter.dueSkills, 0) ?? 0;
+  const outstanding = checkpointWorkLabel(state.checkpoints, { itemId: book.id });
   const range = (start: number, end: number) => {
     const first = tutorPageLabel(start, book.pageOneOffset);
     const last = tutorPageLabel(end, book.pageOneOffset);
@@ -227,6 +286,19 @@ const TutorChapters = observer(function TutorChapters({ tutor }: { tutor: TutorS
             : "Local outline"}{" "}
         · {book.pageCount} PDF pages
       </p>
+      <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Book progress">
+        {progress && <Badge size="sm">{bookProgressLabel(progress)}</Badge>}
+        {due > 0 && (
+          <Badge size="sm" variant="warning">
+            {reviewLabel(due)}
+          </Badge>
+        )}
+        {outstanding.map((label) => (
+          <Badge key={label} size="sm">
+            {label}
+          </Badge>
+        ))}
+      </div>
       {book.warning && (
         <p role="status" className="mb-3 text-xs text-foreground">
           {book.warning}
@@ -235,16 +307,39 @@ const TutorChapters = observer(function TutorChapters({ tutor }: { tutor: TutorS
       <ol className="space-y-1">
         {book.chapters.map((chapter) => {
           const selected = chapter.id === book.activeChapterId;
+          const expanded = disclosures[chapter.id] ?? selected;
+          const mastery = progressByChapter.get(chapter.id);
+          const target = { itemId: book.id, chapterId: chapter.id };
+          const work = checkpointWorkLabel(state.checkpoints, target);
+          const attempts = state.checkpoints.filter(
+            ({ target: scope }) => scope.itemId === book.id && scope.chapterId === chapter.id,
+          );
+          const description = [
+            range(chapter.startPage, chapter.endPage),
+            mastery && chapterProgressLabel(mastery),
+            mastery && reviewLabel(mastery.dueSkills),
+            ...work,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          const detailsId = `tutor-chapter-${chapter.id}`;
           return (
             <li key={chapter.id}>
               <NavItem
                 label={chapter.title}
-                description={
-                  `${range(chapter.startPage, chapter.endPage)}` +
-                  (selected
-                    ? ` · Diagnostic ${book.diagnosticComplete ? "complete" : "pending"}`
-                    : "")
+                badge={
+                  selected ? (
+                    <Badge size="xs" variant="accent">
+                      Current
+                    </Badge>
+                  ) : undefined
                 }
+                icon={
+                  <span className={expanded ? "block" : "block -rotate-90"}>
+                    <ChevronDownIcon size={14} />
+                  </span>
+                }
+                description={description}
                 trailing={
                   <IconButton
                     tooltip={`Chapter checkpoint: ${chapter.title}`}
@@ -255,30 +350,30 @@ const TutorChapters = observer(function TutorChapters({ tutor }: { tutor: TutorS
                     <LogIcon />
                   </IconButton>
                 }
-                active={selected}
-                disabled={tutor.busy}
                 wholeRowAction
-                onClick={() => {
-                  const section = chapter.sections[0];
-                  if (section && !selected)
-                    void tutor.select({
-                      _tag: "SelectBookSection",
-                      bookId: book.id,
-                      chapterId: chapter.id,
-                      sectionId: section.id,
-                    });
+                actionProps={{
+                  "aria-expanded": expanded,
+                  "aria-controls": expanded ? detailsId : undefined,
                 }}
+                onClick={() =>
+                  setDisclosures((previous) => ({ ...previous, [chapter.id]: !expanded }))
+                }
               />
-              {selected && (
-                <div className="ml-2.5 mt-1 border-l border-hairline-subtle pl-2">
+              {expanded && (
+                <div id={detailsId} className="ml-2.5 mt-1 border-l border-hairline-subtle pl-2">
                   <ol className="space-y-0.5">
                     {chapter.sections.map((section) => (
                       <li key={section.id}>
                         <NavItem
                           label={section.title}
-                          description={`${range(section.startPage, section.endPage)} · ${section.tokenEstimate.toLocaleString()} est. tokens`}
+                          description={[
+                            range(section.startPage, section.endPage),
+                            sourceQualityLabel(section.sourceQuality),
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                           active={section.id === book.activeSectionId}
-                          disabled={tutor.busy}
+                          disabled={tutor.busy && section.id !== book.activeSectionId}
                           wholeRowAction
                           onClick={() => {
                             if (section.id !== book.activeSectionId)
@@ -293,15 +388,32 @@ const TutorChapters = observer(function TutorChapters({ tutor }: { tutor: TutorS
                       </li>
                     ))}
                   </ol>
-                  <div className="border-t border-hairline-subtle px-1.5 py-2">
-                    <TutorSkillMap
-                      learning={{
-                        title: "Chapter mastery",
-                        skills: book.skills,
-                        focusSkillId: book.focusSkillId,
-                      }}
-                    />
-                  </div>
+                  {attempts.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 px-1.5 py-2">
+                      {attempts.map((attempt) => (
+                        <Chip
+                          key={attempt.id}
+                          onClick={() => tutor.openCheckpoint(target, attempt.kind)}
+                        >
+                          {attempt.kind === "quiz" ? "Written Quiz" : "Oral Exam"} ·{" "}
+                          {attempt.result
+                            ? `${attempt.result.scorePct}%${attempt.result.passed ? "" : " · retry"}`
+                            : "Resume"}
+                        </Chip>
+                      ))}
+                    </div>
+                  )}
+                  {selected && (
+                    <div className="border-t border-hairline-subtle px-1.5 py-2">
+                      <TutorSkillMap
+                        learning={{
+                          title: "Chapter mastery",
+                          skills: book.skills,
+                          focusSkillId: book.focusSkillId,
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </li>

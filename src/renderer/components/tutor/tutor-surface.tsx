@@ -1,7 +1,11 @@
 import { useLayoutEffect, useRef } from "react";
 import { observer, useStore } from "r-state-tree/react";
+import {
+  nextTutorBookSection,
+  suggestedTutorBookSection,
+} from "../../../contracts/tutor/tutor-book-progress";
 import { tutorPageLabel } from "../../../contracts/tutor/tutor-page-display";
-import { tutorCommands } from "../../../contracts/tutor/tutor-state";
+import { tutorCommands, tutorDiagnosticPrompts } from "../../../contracts/tutor/tutor-state";
 import { RootStore } from "../../stores/RootStore";
 import { Chat } from "../chat";
 import { ErrorNotice } from "../error-notice";
@@ -12,6 +16,7 @@ import { GraduationCapIcon } from "../ui/icons";
 import { LoadingState } from "../ui/loading-state";
 import { TutorCheckpointPanel } from "./tutor-checkpoint-panel";
 import { TutorMindMapView } from "./tutor-mind-map-view";
+import { sourceQualityLabel } from "./tutor-study-summary";
 
 export const TutorSurface = observer(function TutorSurface() {
   const root = useStore(RootStore);
@@ -91,6 +96,8 @@ export const TutorSurface = observer(function TutorSurface() {
   const scope = tutor.activeScope;
   const { diagnosticComplete } = active;
   const drillLabel = tutor.focusedNode?.label;
+  const nextLesson = active.kind === "book" ? nextTutorBookSection(active) : undefined;
+  const suggestNext = active.kind === "book" && suggestedTutorBookSection(active);
   return (
     <div className="flex h-full min-h-0 flex-col" data-slot="tutor-surface">
       <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-hairline-subtle px-4">
@@ -128,9 +135,19 @@ export const TutorSurface = observer(function TutorSurface() {
             {tutor.chapter?.title} · {tutor.section.title}
           </button>
           <span className="text-muted-foreground">
-            PDF {tutor.section.startPage}–{tutor.section.endPage} ·{" "}
-            {tutor.section.tokenEstimate.toLocaleString()} est. tokens
+            PDF {tutor.section.startPage}
+            {tutor.section.endPage !== tutor.section.startPage && `–${tutor.section.endPage}`}
           </span>
+          {sourceQualityLabel(tutor.section.sourceQuality) && (
+            <Badge size="sm" variant="warning">
+              {sourceQualityLabel(tutor.section.sourceQuality)}
+            </Badge>
+          )}
+          {active.difficulty !== 0 && (
+            <Badge size="sm" variant="outline">
+              {active.difficulty > 0 ? "Harder" : "Easier"} · {Math.abs(active.difficulty)}/2
+            </Badge>
+          )}
           <button
             type="button"
             className="ml-auto text-accent hover:underline"
@@ -164,22 +181,40 @@ export const TutorSurface = observer(function TutorSurface() {
           }
           composerHeader={
             <div className="flex flex-wrap gap-1.5 pb-1">
+              {nextLesson && active.kind === "book" && (
+                <Chip
+                  title={
+                    suggestNext
+                      ? `Placed skills are independent. Continue to ${nextLesson.section.title}`
+                      : nextLesson.section.title
+                  }
+                  disabled={!tutor.canSendCommand}
+                  onClick={() =>
+                    void tutor.select({
+                      _tag: "SelectBookSection",
+                      bookId: active.id,
+                      chapterId: nextLesson.chapterId,
+                      sectionId: nextLesson.section.id,
+                    })
+                  }
+                >
+                  {suggestNext ? "Next section suggested" : "Next section"}
+                </Chip>
+              )}
               {!diagnosticComplete && (
                 <Chip
                   disabled={!tutor.canSendCommand}
-                  onClick={() =>
-                    void tutor.send(
-                      active.kind === "topic"
-                        ? "Start the diagnostic"
-                        : "Start the chapter diagnostic",
-                    )
-                  }
+                  onClick={() => void tutor.send(tutorDiagnosticPrompts[active.kind])}
                 >
                   {active.kind === "topic" ? "Start diagnostic" : "Start chapter diagnostic"}
                 </Chip>
               )}
-              {active.kind === "topic" ? (
-                tutorCommands.map((command) => (
+              {tutorCommands.map((command) =>
+                active.kind === "book" && command === "Show progress" ? (
+                  <Chip key={command} onClick={() => tutor.show("chapters")}>
+                    {command}
+                  </Chip>
+                ) : (
                   <Chip
                     key={command}
                     disabled={!tutor.canSendCommand}
@@ -187,19 +222,7 @@ export const TutorSurface = observer(function TutorSurface() {
                   >
                     {command}
                   </Chip>
-                ))
-              ) : (
-                <>
-                  {diagnosticComplete && (
-                    <Chip onClick={() => tutor.show("chapters")}>Show progress</Chip>
-                  )}
-                  <Chip
-                    disabled={!tutor.canSendCommand}
-                    onClick={() => void tutor.send("Just tell me")}
-                  >
-                    Just tell me
-                  </Chip>
-                </>
+                ),
               )}
               {scope && (
                 <>
