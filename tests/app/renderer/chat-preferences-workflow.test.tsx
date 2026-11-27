@@ -13,7 +13,7 @@ import {
   applyDiscussionSessionUpdate,
 } from "../../../src/renderer/reducers/ConversationReducer";
 import { applyDiscussionCatalogUpdate } from "../../../src/renderer/reducers/DiscussionReducer";
-import { applySubagentUpdate } from "../../../src/renderer/reducers/SubagentReducer";
+import { applySubagentUpdate } from "./fixtures/subagent-projection-fixture";
 import { configurationSnapshot } from "./chat-configuration-workflow-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";

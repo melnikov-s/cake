@@ -24,7 +24,7 @@ import {
 } from "../../../src/renderer/reducers/ConversationReducer";
 import { applyDiscussionCatalogUpdate } from "../../../src/renderer/reducers/DiscussionReducer";
 import type { DiscussionThread } from "../../../src/contracts/discussion-sessions/discussion-session-data";
-import { applySubagentUpdate } from "../../../src/renderer/reducers/SubagentReducer";
+import { applySubagentUpdate } from "./fixtures/subagent-projection-fixture";
 import {
   CAKE_CHAT_SESSION_ID,
   SESSION_ASSISTANT_ID,

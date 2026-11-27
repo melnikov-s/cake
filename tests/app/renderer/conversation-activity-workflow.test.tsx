@@ -11,7 +11,7 @@ import type { ConversationSnapshot } from "../../../src/contracts/conversations/
 import { CakeChatSurface } from "../../../src/renderer/components/cake-chat-surface";
 import { ProjectConversationSurface } from "../../../src/renderer/components/project-conversation-surface";
 import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
-import { applySubagentUpdate } from "../../../src/renderer/reducers/SubagentReducer";
+import { applySubagentUpdate } from "./fixtures/subagent-projection-fixture";
 import {
   projectRecord,
   sessionSummary,

@@ -90,6 +90,7 @@ const fixture = Effect.fn("SubagentHistoryTest.fixture")(function* () {
   session.appendMessage(
     assistant([{ type: "text", text: "Final result, not the only retained message" }]),
   );
+  const inspected: { sessionId: string; textBytes: number }[] = [];
   const layer = () => {
     const storage = makeSubagentStorageLive(`${root}/state`).pipe(Layer.provide(platform));
     return Layer.mergeAll(
@@ -101,15 +102,28 @@ const fixture = Effect.fn("SubagentHistoryTest.fixture")(function* () {
       }).pipe(Layer.provide(platform)),
       Layer.mock(SubagentEnvironment, {}),
       fakeCakeSessionRuntimes({
-        inspect: (target) =>
+        inspect: (target, options) =>
           Effect.tryPromise({
             try: async () => {
               const preview = await loadWorkspacePiSessionPreview(
                 target.workingDirectory,
                 target.sessionId,
                 target.sessionDirectory,
+                false,
+                options,
               );
               if (!preview) throw new Error("Missing fixture Pi transcript");
+              inspected.push({
+                sessionId: target.sessionId,
+                textBytes: preview.parts.reduce(
+                  (bytes, part) =>
+                    bytes +
+                    (part.kind === "text" && part.role === "assistant"
+                      ? Buffer.byteLength(part.text)
+                      : 0),
+                  0,
+                ),
+              });
               return preview;
             },
             catch: (error) => new PiSessionError({ operation: "inspect", message: String(error) }),
@@ -118,8 +132,67 @@ const fixture = Effect.fn("SubagentHistoryTest.fixture")(function* () {
       }),
     );
   };
-  return { fs, record, session, layer };
+  return { fs, record, session, layer, inspected };
 });
+
+it.effect("lists 24 released workers without opening Pi and projects only the demanded file", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    const size = 512 * 1024;
+    const records = Array.from({ length: 24 }, (_, index) => {
+      const record = subagentHistoryFixture({
+        ...f.record,
+        handleId: subagentData.SubagentHandleId.make(crypto.randomUUID()),
+        privateSessionId: crypto.randomUUID(),
+        task: `Worker ${index}`,
+      });
+      const session = SessionManager.create(
+        record.workingDirectory,
+        cakeWorkspaceSessionDirectory(record.workingDirectory, record.sessionDirectory),
+        { id: record.privateSessionId },
+      );
+      session.appendMessage({ role: "user", content: record.task, timestamp: 0 });
+      session.appendMessage(
+        assistant([{ type: "text", text: String.fromCharCode(65 + index).repeat(size) }]),
+      );
+      return record;
+    });
+    yield* Effect.gen(function* () {
+      const storage = yield* SubagentStorage;
+      yield* Effect.forEach(records, storage.history.update, { discard: true });
+      const summary = yield* Stream.runHead(
+        yield* subagentObservation.observeMetadata(f.record.parentSessionId),
+      );
+      expect(summary._tag === "Some" && summary.value).toHaveLength(24);
+      expect(f.inspected).toEqual([]);
+
+      const record = records[11]!;
+      const denied = yield* Stream.runHead(
+        yield* subagentObservation.observeWorker({
+          parentSessionId: "another-owner",
+          handleId: record.handleId,
+        }),
+      );
+      expect(denied).toMatchObject({ _tag: "Some", value: null });
+      expect(f.inspected).toEqual([]);
+
+      for (const selected of [record, records[4]!, record]) {
+        const snapshot = yield* Stream.runHead(yield* subagentObservation.observeWorker(selected));
+        expect(snapshot._tag === "Some" && snapshot.value).toMatchObject({
+          handleId: selected.handleId,
+          released: true,
+          resolved: true,
+        });
+      }
+      expect(f.inspected).toEqual(
+        [record, records[4]!, record].map(({ privateSessionId }) => ({
+          sessionId: privateSessionId,
+          textBytes: size,
+        })),
+      );
+    }).pipe(Effect.provide(f.layer()));
+  }).pipe(Effect.provide(platform)),
+);
 
 it.effect(
   "new backend acquisitions read the full original Pi branch without constructing a runtime or copying a transcript",
@@ -131,12 +204,11 @@ it.effect(
       );
       for (let reload = 0; reload < 2; reload++) {
         yield* Effect.gen(function* () {
-          const stream = yield* subagentObservation.observe(f.record.parentSessionId);
-          const snapshot = yield* stream.pipe(Stream.runHead);
-          expect(snapshot._tag).toBe("Some");
-          if (snapshot._tag !== "Some" || snapshot.value._tag !== "Snapshot")
+          const stream = yield* subagentObservation.observeWorker(f.record);
+          const snapshot = yield* Stream.runHead(stream);
+          if (snapshot._tag !== "Some" || !snapshot.value)
             throw new Error("Missing history snapshot");
-          const activity = snapshot.value.activities[0];
+          const activity = snapshot.value;
           expect(activity?.released).toBe(true);
           expect(activity?.error).toBeUndefined();
           expect(JSON.stringify(activity?.parts)).toContain("Original investigation request");
@@ -163,14 +235,12 @@ it.effect(
       );
       yield* f.fs.remove(f.session.getSessionFile()!);
       yield* Effect.gen(function* () {
-        const stream = yield* subagentObservation.observe(f.record.parentSessionId);
-        const snapshot = yield* stream.pipe(Stream.runHead);
-        if (snapshot._tag !== "Some" || snapshot.value._tag !== "Snapshot")
+        const stream = yield* subagentObservation.observeWorker(f.record);
+        const snapshot = yield* Stream.runHead(stream);
+        if (snapshot._tag !== "Some" || !snapshot.value)
           throw new Error("Missing history snapshot");
-        expect(snapshot.value.activities[0]?.released).toBe(true);
-        expect(snapshot.value.activities[0]?.error).toMatch(
-          /could not be loaded.*Missing fixture Pi transcript/,
-        );
+        expect(snapshot.value.released).toBe(true);
+        expect(snapshot.value.error).toMatch(/could not be loaded.*Missing fixture Pi transcript/);
         expect(yield* (yield* SubagentStorage).history.get(f.record.handleId)).toEqual(f.record);
       }).pipe(Effect.provide(f.layer()));
     }).pipe(Effect.provide(platform)),

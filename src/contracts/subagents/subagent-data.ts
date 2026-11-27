@@ -23,23 +23,6 @@ export const SubagentStatus = Schema.Literals([
 ]);
 export type SubagentStatus = Schema.Schema.Type<typeof SubagentStatus>;
 
-/** Navigation facts only. Never contains a worker's private Pi identity or transcript. */
-export const SubagentMetadata = Schema.Struct({
-  parentSessionId: Schema.String,
-  handleId: SubagentHandleId,
-  anchorPartId: Schema.String,
-  task: Schema.String,
-  /** Short utility-model summary of `task`; absent until generated or when naming is unavailable. */
-  title: Schema.optionalKey(Schema.String),
-  projectPath: Schema.optionalKey(Schema.String),
-  status: SubagentStatus,
-  streaming: Schema.Boolean,
-  released: Schema.Boolean,
-  /** Release is terminal resolution, independent of the last turn's outcome. */
-  resolved: Schema.Boolean,
-});
-export interface SubagentMetadata extends Schema.Schema.Type<typeof SubagentMetadata> {}
-
 export const AgentModelPreference = Schema.Union([
   Schema.Struct({ prefer: Schema.Literal("utility") }),
   Schema.Struct({ prefer: Schema.Literal("default") }),
@@ -109,14 +92,11 @@ export const SubagentParent = Schema.Struct({
 });
 export interface SubagentParent extends Schema.Schema.Type<typeof SubagentParent> {}
 
-export const SubagentActivity = Schema.Struct({
-  /** History remains readable after runtime/capability disposal. */
-  released: Schema.optionalKey(Schema.Boolean),
+const subagentPresentationFields = {
   resolved: Schema.Boolean,
   parentSessionId: SubagentParent.fields.parentSessionId,
   anchorPartId: nonEmptyBoundedString(256),
   handleId: SubagentHandleId,
-  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   task: SubagentTask.fields.task,
   title: Schema.optionalKey(boundedString(256)),
   projectPath: SubagentTask.fields.projectPath,
@@ -124,10 +104,17 @@ export const SubagentActivity = Schema.Struct({
   resolvedModel: ResolvedAgentModel,
   fastMode: Schema.Boolean,
   streaming: Schema.Boolean,
-  parts: Schema.Array(Schema.Json),
-  usage: Schema.optionalKey(Schema.Json),
   error: Schema.optionalKey(boundedString(16_384)),
   failurePhase: Schema.optionalKey(Schema.Literal("start")),
+};
+
+export const SubagentActivity = Schema.Struct({
+  ...subagentPresentationFields,
+  /** History remains readable after runtime/capability disposal. */
+  released: Schema.optionalKey(Schema.Boolean),
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  parts: Schema.Array(Schema.Json),
+  usage: Schema.optionalKey(Schema.Json),
 });
 export interface SubagentActivity extends Schema.Schema.Type<typeof SubagentActivity> {}
 
@@ -172,30 +159,18 @@ export const SubagentStartReceipt = Schema.Struct({
 });
 export interface SubagentStartReceipt extends Schema.Schema.Type<typeof SubagentStartReceipt> {}
 
-export const SubagentUpdate = Schema.TaggedUnion({
-  Snapshot: {
-    revision: Schema.Int,
-    parentSessionId: SubagentParent.fields.parentSessionId,
-    activities: Schema.Array(SubagentActivity),
-    backgroundActive: Schema.Boolean,
-  },
-  Activity: {
-    revision: Schema.Int,
-    parentSessionId: SubagentParent.fields.parentSessionId,
-    activity: SubagentActivity,
-  },
-  Removed: {
-    revision: Schema.Int,
-    parentSessionId: SubagentParent.fields.parentSessionId,
-    handleId: SubagentHandleId,
-  },
-  Background: {
-    revision: Schema.Int,
-    parentSessionId: SubagentParent.fields.parentSessionId,
-    active: Schema.Boolean,
-  },
+/** Presentation facts only. No worker Pi identity, transcript, or usage. */
+export const SubagentMetadata = Schema.Struct({
+  ...subagentPresentationFields,
+  released: Schema.Boolean,
 });
-export type SubagentUpdate = Schema.Schema.Type<typeof SubagentUpdate>;
+export interface SubagentMetadata extends Schema.Schema.Type<typeof SubagentMetadata> {}
+
+export const SubagentWorkerTarget = Schema.Struct({
+  ...SubagentParent.fields,
+  handleId: SubagentHandleId,
+});
+export interface SubagentWorkerTarget extends Schema.Schema.Type<typeof SubagentWorkerTarget> {}
 
 export class SubagentError extends Schema.TaggedError<SubagentError>()("SubagentError", {
   operation: Schema.String,

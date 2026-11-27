@@ -48,7 +48,7 @@ function unmappedRun(run: SubagentRun, model: SubagentCatalog): SubagentRun {
     get error() {
       return (
         model.observationError ??
-        (model.loaded
+        (model.metadataLoaded
           ? "The full subagent conversation is unavailable: Cake has no retained handle-to-Pi mapping for this worker. A parent report cannot safely recover its identity."
           : "The saved subagent conversation is still loading.")
       );
@@ -79,9 +79,7 @@ export class SubagentActivityStore extends Store<{
   ): { parentSessionId: string; handleId: SubagentHandleId; workspacePath?: string } | undefined {
     const run = this.run(key);
     if (!run?.handleId) return undefined;
-    const activity = this.props.model.activities.find(
-      (activity) => activity.handleId === run.handleId,
-    );
+    const activity = this.props.model.metadata.find((worker) => worker.handleId === run.handleId);
     if (!activity) return undefined;
     return {
       parentSessionId: this.parentSessionId,
@@ -99,19 +97,12 @@ export class SubagentActivityStore extends Store<{
   @computed
   get runs(): SubagentRun[] {
     const { model } = this.props;
-    const released = new Set(model.releasedHandleIds);
     const runs = new Map<string, SubagentRun>();
-    for (const historical of this.historicalRuns) {
-      let run =
-        historical.handleId && released.has(historical.handleId)
-          ? { ...historical, released: true }
-          : historical;
+    for (const run of this.historicalRuns) {
       // Parent reports establish navigation/labels, never a substitute transcript.
-      if (run.handleId && !run.failurePhase) run = unmappedRun(run, model);
-      runs.set(run.key, run);
+      runs.set(run.key, run.handleId && !run.failurePhase ? unmappedRun(run, model) : run);
     }
-    for (const activity of model.activities) {
-      const isReleased = released.has(activity.handleId);
+    for (const activity of model.metadata) {
       runs.set(activity.handleId, {
         key: activity.handleId,
         anchorPartId: activity.anchorPartId,
@@ -127,13 +118,21 @@ export class SubagentActivityStore extends Store<{
         streaming: activity.streaming,
         // Side-panel callbacks can outlive observation. Keep a lookup, not the old payload.
         get parts() {
-          return activity.parts;
+          return model.transcripts.get(activity.handleId)?.parts ?? [];
         },
-        usage: activity.usage,
-        error: activity.error,
+        get usage() {
+          return model.transcripts.get(activity.handleId)?.usage;
+        },
+        get error() {
+          return (
+            model.transcriptErrors.get(activity.handleId) ??
+            model.transcripts.get(activity.handleId)?.error ??
+            activity.error
+          );
+        },
         failurePhase: activity.failurePhase,
-        released: isReleased,
-        available: !isReleased,
+        released: activity.released,
+        available: !activity.released,
       });
     }
     return [...runs.values()];
@@ -151,11 +150,29 @@ export class SubagentActivityStore extends Store<{
     );
   }
 
-  /** Deep links can arrive before this parent's independent worker projection. */
+  get hasActiveWorkers() {
+    return this.props.model.hasActiveWorkers;
+  }
+
+  /** Navigation only waits for the parent catalog, never an undemanded transcript. */
   ready(): Promise<void> {
-    if (this.props.model.observationError)
-      return Promise.reject(new Error(this.props.model.observationError));
-    if (this.props.model.loaded) return Promise.resolve();
+    return this.waitForProjection(() => ({
+      loaded: this.props.model.metadataLoaded,
+      error: this.props.model.observationError,
+    }));
+  }
+
+  transcriptReady(handleId: string): Promise<void> {
+    return this.waitForProjection(() => ({
+      loaded: this.props.model.transcripts.has(handleId),
+      error: this.props.model.transcriptErrors.get(handleId),
+    }));
+  }
+
+  private waitForProjection(read: () => { loaded: boolean; error?: string }): Promise<void> {
+    const state = read();
+    if (state.error) return Promise.reject(new Error(state.error));
+    if (state.loaded) return Promise.resolve();
     if (this.signal.aborted) return Promise.reject(new Error("Subagent navigation was canceled"));
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -170,8 +187,8 @@ export class SubagentActivityStore extends Store<{
       const abort = () => finish("Subagent navigation was canceled");
       this.signal.addEventListener("abort", abort, { once: true });
       const dispose = reactiveEffect(() => {
-        const { loaded, observationError } = this.props.model;
-        if (observationError || loaded) queueMicrotask(() => finish(observationError));
+        const { loaded, error } = read();
+        if (error || loaded) queueMicrotask(() => finish(error));
       });
     });
   }

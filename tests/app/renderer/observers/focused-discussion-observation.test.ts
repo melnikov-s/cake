@@ -5,7 +5,7 @@ import type {
   DiscussionSessionUpdate,
 } from "../../../../src/contracts/discussion-sessions/discussion-session-data";
 import type { DiscussionCatalogUpdate } from "../../../../src/contracts/application/catalog-data";
-import type { SubagentUpdate } from "../../../../src/contracts/subagents/subagent-data";
+import { workerSummary } from "../fixtures/subagent-projection-fixture";
 import { ReviewThread } from "../../../../src/renderer/models/ReviewThread";
 import { createModelObserver } from "../../../../src/renderer/observers/models";
 import { createRendererStoreFixture } from "../renderer-store-fixture";
@@ -85,34 +85,17 @@ it("observes explicit Discussion focus demand through real sidecar and public wo
       },
     } satisfies DiscussionSessionUpdate).pipe(Stream.concat(Stream.never)),
   );
+  const worker = workerActivity({ parentSessionId: "sidecar-owner" });
   const observeWorkers = vi.fn(() =>
-    Stream.succeed({
-      _tag: "Snapshot",
-      revision: 1,
-      parentSessionId: "sidecar-owner",
-      activities: [
-        workerActivity({
-          parentSessionId: "sidecar-owner",
-          parts: [
-            {
-              id: "worker-original",
-              kind: "text",
-              role: "assistant",
-              text: "Original public worker parts",
-              status: "complete",
-            },
-          ],
-        }),
-      ],
-      backgroundActive: true,
-    } satisfies SubagentUpdate).pipe(Stream.concat(Stream.never)),
+    Stream.succeed([workerSummary(worker)]).pipe(Stream.concat(Stream.never)),
   );
+  const observeWorker = vi.fn(() => Stream.never);
   const observer = createModelObserver(
     observerRuntime(
       observerClient({
         projects: { observeCatalog: () => Stream.never },
         conversations: { observe: primary },
-        subagents: { observe: observeWorkers },
+        subagents: { observeMetadata: observeWorkers, observeWorker },
         discussionSessions: {
           observe: observeDiscussion,
           observeCatalog: () =>
@@ -150,16 +133,18 @@ it("observes explicit Discussion focus demand through real sidecar and public wo
       ),
     );
     await vi.waitFor(() =>
-      expect(subagents.activities[0]?.parts).toContainEqual(
-        expect.objectContaining({ text: "Original public worker parts" }),
-      ),
+      expect(subagents.metadata[0]).toMatchObject({
+        handleId: worker.handleId,
+        status: worker.status,
+      }),
     );
     expect(observeDiscussion).toHaveBeenCalledWith({
       parentSessionId: "sidecar-owner",
       threadId: "nested-thread",
       workingDirectory: "/cake",
     });
-    expect(observeWorkers).toHaveBeenCalledWith("sidecar-owner");
+    expect(observeWorkers).toHaveBeenCalledWith({ parentSessionId: "sidecar-owner" });
+    expect(observeWorker).not.toHaveBeenCalled();
     expect(primary).not.toHaveBeenCalled();
     expect(fixture.root.sessionRegistry.targets).toHaveLength(0);
     expect(fixture.models.projectConversations).toHaveLength(0);

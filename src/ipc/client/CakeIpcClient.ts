@@ -94,12 +94,6 @@ export const cakeIpcAdapters = {
       result: Payload<"projectSessions.respondControl">["result"],
     ) => rpc.respondControl({ sessionId, controlRequestId, result }),
   },
-  subagents: {
-    observe: (
-      rpc: Generated["subagents"],
-      parentSessionId: Payload<"subagents.observe">["parentSessionId"],
-    ) => rpc.observe({ parentSessionId }),
-  },
   vscode: {
     release: (rpc: Generated["vscode"], leaseId: Payload<"vscode.release">["leaseId"]) =>
       rpc.release({ leaseId }),
@@ -174,7 +168,6 @@ function makeCakeIpcClient(client: RpcClient.RpcClient.Flat<Rpcs, RpcClientError
       ...rpc.projectSessions,
       ...bindRpcAdapters(rpc.projectSessions, cakeIpcAdapters.projectSessions),
     },
-    subagents: { ...rpc.subagents, ...bindRpcAdapters(rpc.subagents, cakeIpcAdapters.subagents) },
     vscode: { ...rpc.vscode, ...bindRpcAdapters(rpc.vscode, cakeIpcAdapters.vscode) },
     artifacts: { ...rpc.artifacts, ...bindRpcAdapters(rpc.artifacts, cakeIpcAdapters.artifacts) },
     events: {

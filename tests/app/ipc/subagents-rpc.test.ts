@@ -5,7 +5,7 @@ import {
   SubagentActivity,
   SubagentMetadata,
   SubagentHandleId,
-  SubagentUpdate,
+  SubagentWorkerTarget,
 } from "../../../src/contracts/subagents/subagent-data";
 
 const handleId = "00000000-0000-4000-8000-000000000001";
@@ -32,7 +32,7 @@ const activity = {
 };
 
 describe("Subagent Effect RPC contract", () => {
-  it("decodes stable handles and current-first activity updates", () => {
+  it("separates metadata from explicitly addressed worker history", () => {
     expect(Schema.decodeUnknownSync(SubagentHandleId)(handleId)).toBe(handleId);
     expect(Schema.decodeUnknownSync(ResolvedAgentModel)(resolvedModel)).toEqual(resolvedModel);
     expect(Schema.decodeUnknownSync(SubagentActivity)(activity)).toEqual(activity);
@@ -47,14 +47,11 @@ describe("Subagent Effect RPC contract", () => {
     expect(metadata).not.toHaveProperty("parts");
     expect(metadata).not.toHaveProperty("privateSessionId");
     expect(
-      Schema.decodeUnknownSync(SubagentUpdate)({
-        _tag: "Snapshot",
-        revision: 3,
+      Schema.decodeUnknownSync(SubagentWorkerTarget)({
         parentSessionId: "parent",
-        activities: [activity],
-        backgroundActive: true,
+        handleId,
       }),
-    ).toMatchObject({ _tag: "Snapshot", backgroundActive: true });
+    ).toEqual({ parentSessionId: "parent", handleId });
   });
 
   it("rejects malformed handles and statuses", () => {
@@ -63,9 +60,7 @@ describe("Subagent Effect RPC contract", () => {
       Schema.decodeUnknownSync(SubagentActivity)({ ...activity, status: "released" }),
     ).toThrow();
     expect(() =>
-      Schema.decodeUnknownSync(SubagentUpdate)({
-        _tag: "Removed",
-        revision: 4,
+      Schema.decodeUnknownSync(SubagentWorkerTarget)({
         parentSessionId: "parent",
         handleId: "private-session-id",
       }),

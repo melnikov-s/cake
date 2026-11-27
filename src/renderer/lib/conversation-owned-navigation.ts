@@ -61,14 +61,9 @@ export function conversationOwnedNavigation(
     });
   }
   nodes.sort((left, right) => right.modifiedAt.localeCompare(left.modifiedAt));
-  for (const worker of subagents?.metadataLoaded
-    ? subagents.metadata
-    : (subagents?.activities ?? [])) {
+  for (const worker of subagents?.metadata ?? []) {
     if (worker.parentSessionId !== sessionId) continue;
-    const released =
-      "released" in worker
-        ? worker.released
-        : subagents!.releasedHandleIds.includes(worker.handleId);
+    const { released } = worker;
     const running =
       !released && (worker.streaming || worker.status === "queued" || worker.status === "running");
     nodes.push({

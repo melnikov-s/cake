@@ -14,10 +14,7 @@ import {
   type ConversationUpdate,
 } from "../../../../src/contracts/conversations/conversation-data";
 import type { CakeChatControlUpdate } from "../../../../src/contracts/cake-chats/cake-chat-data";
-import {
-  SubagentHandleId,
-  type SubagentUpdate,
-} from "../../../../src/contracts/subagents/subagent-data";
+import { SubagentHandleId } from "../../../../src/contracts/subagents/subagent-data";
 import type { ProjectSessionCatalogQuery } from "../../../../src/contracts/project-sessions/project-session-data";
 import type { CakeIpcClientService } from "../../../../src/ipc/client/CakeIpcClient";
 import { RootProjection } from "../../../../src/renderer/models/RootProjection";
@@ -27,6 +24,7 @@ import type { Runtime } from "../../../../src/renderer/runtime";
 import { createRendererStoreFixture } from "../renderer-store-fixture";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
 import { projectRecord, sessionSummary } from "../fixtures/catalog-fixtures";
+import { workerActivity } from "../subagent-activity-workflow-fixture";
 import {
   observerClient,
   observerRuntime as runtimeFor,
@@ -131,7 +129,7 @@ function baseClient(overrides: ObserverClientOverrides = {}) {
       ...overrides.discussionSessions,
     },
     subagents: {
-      observe: () => Stream.never,
+      observeWorker: () => Stream.never,
       observeMetadata: () => Stream.never,
       ...overrides.subagents,
     },
@@ -256,7 +254,7 @@ describe("Project Session composition observer", () => {
         observeCatalog: () => Stream.never,
         observeMetadata: () => Stream.never,
       },
-      subagents: { observe: () => Stream.never, observeMetadata: () => Stream.never },
+      subagents: { observeMetadata: () => Stream.never },
     });
     const stop = observeModels(runtimeFor(client), fixture.models, fixture.root);
     try {
@@ -414,7 +412,7 @@ describe("Project Session composition observer", () => {
         observeCatalog: () => Stream.never,
         observeSideChatMetadata: () => Stream.never,
       },
-      subagents: { observe: () => Stream.never, observeMetadata: () => Stream.never },
+      subagents: { observeMetadata: () => Stream.never },
     });
     fixture.root.workspaceNavigatorStore.show("sessions");
     const stop = observeModels(runtimeFor(client), fixture.models, fixture.root);
@@ -452,6 +450,7 @@ describe("Project Session composition observer", () => {
     const metadata = vi.fn<
       (input: { sessionId?: string; parentSessionId?: string }) => Stream.Stream<readonly never[]>
     >(() => Stream.succeed([]).pipe(Stream.concat(Stream.never)));
+    const workerTranscript = vi.fn(() => Stream.never);
     const client = baseClient({
       projects: {
         observeCatalog: () =>
@@ -468,7 +467,7 @@ describe("Project Session composition observer", () => {
       projectSessions: { observeCatalog: () => Stream.never },
       cakeChats: { observeCatalog: () => Stream.never, observeSideChatMetadata: metadata },
       discussionSessions: { observeMetadata: metadata },
-      subagents: { observe: () => Stream.never, observeMetadata: metadata },
+      subagents: { observeMetadata: metadata, observeWorker: workerTranscript },
     });
     const stop = observeModels(runtimeFor(client), fixture.models, fixture.root);
     try {
@@ -478,7 +477,9 @@ describe("Project Session composition observer", () => {
       // Only the observed parent's lightweight indicators are demanded, never dormant Sessions.
       expect(metadata.mock.calls.map(([input]) => input)).toEqual([
         { sessionId: CAKE_CHAT_SESSION_ID },
+        { parentSessionId: CAKE_CHAT_SESSION_ID },
       ]);
+      expect(workerTranscript).not.toHaveBeenCalled();
       expect(fixture.models.discussionCatalogs.map((catalog) => catalog.sessionId)).toEqual([
         CAKE_CHAT_SESSION_ID,
       ]);
@@ -672,43 +673,24 @@ describe("Project Session composition observer", () => {
 
   it("cancels in-flight worker hydration so a late payload cannot overwrite a reopened catalog", async () => {
     const parentSessionId = "project-1";
-    const snapshot = (output: string): SubagentUpdate => ({
-      _tag: "Snapshot",
-      revision: 1,
-      parentSessionId,
-      backgroundActive: false,
-      activities: [
-        {
-          parentSessionId,
-          handleId: SubagentHandleId.make("10000000-0000-4000-8000-000000000001"),
-          anchorPartId: "spawn",
-          task: "Inspect README",
-          revision: 1,
-          status: "complete",
-          resolvedModel: {
-            requested: "current",
-            source: "current",
-            provider: "test",
-            modelId: "model",
-            thinkingLevel: "off",
-            fallbacks: [],
-          },
-          fastMode: false,
-          streaming: false,
-          resolved: true,
-          released: true,
-          parts: conversationSnapshot(parentSessionId, output).snapshot.parts,
-        },
-      ],
-    });
-    const late = Promise.withResolvers<SubagentUpdate>();
+    const handleId = SubagentHandleId.make("10000000-0000-4000-8000-000000000001");
+    const target = { parentSessionId, handleId };
+    const snapshot = (output: string) =>
+      workerActivity({
+        ...target,
+        status: "complete",
+        resolved: true,
+        released: true,
+        parts: conversationSnapshot(parentSessionId, output).snapshot.parts,
+      });
+    const late = Promise.withResolvers<ReturnType<typeof snapshot>>();
     const hydrationStarted = Promise.withResolvers<void>();
     const canceled = Promise.withResolvers<void>();
     let attempts = 0;
     const runtime = runtimeFor(
       baseClient({
         subagents: {
-          observe: () =>
+          observeWorker: () =>
             ++attempts === 1
               ? Stream.fromEffect(
                   Effect.promise(() => {
@@ -721,24 +703,26 @@ describe("Project Session composition observer", () => {
       }),
     );
     const projection = RootProjection.create();
-    const input = baseInput(projection, parentSessionId);
     const catalog = projection.subagentCatalog(parentSessionId);
+    const input = {
+      ...baseInput(projection, parentSessionId),
+      workerTranscripts: [{ target, catalog }],
+    };
     const observer = createModelObserver(runtime);
     try {
       observer.sync(input);
       await hydrationStarted.promise;
-      observer.sync({ ...input, projectSessions: [] });
+      observer.sync({ ...input, workerTranscripts: [] });
       await canceled.promise;
-      expect(catalog.loaded).toBe(false);
-      expect(catalog.activities).toHaveLength(0);
+      expect(catalog.transcripts.has(handleId)).toBe(false);
 
       observer.sync(input);
-      await vi.waitFor(() => expect(catalog.loaded).toBe(true));
+      await vi.waitFor(() => expect(catalog.transcripts.has(handleId)).toBe(true));
       late.resolve(snapshot("stale parts"));
       await late.promise;
-      expect(catalog.activities[0]?.parts).toMatchObject([{ output: "fresh parts" }]);
-      observer.sync({ ...input, projectSessions: [] });
-      expect(catalog.activities[0]?.parts).toEqual([]);
+      expect(catalog.transcripts.get(handleId)?.parts).toMatchObject([{ output: "fresh parts" }]);
+      observer.sync({ ...input, workerTranscripts: [] });
+      expect(catalog.transcripts.has(handleId)).toBe(false);
     } finally {
       observer.stop();
       await runtime.dispose();
@@ -749,14 +733,7 @@ describe("Project Session composition observer", () => {
   it("clears every evicted parent's subagent state in one notification", async () => {
     const client = baseClient({
       subagents: {
-        observe: (parentSessionId: string) =>
-          Stream.make({
-            _tag: "Snapshot" as const,
-            revision: 1,
-            parentSessionId,
-            activities: [],
-            backgroundActive: false,
-          }).pipe(Stream.concat(Stream.never)),
+        observeMetadata: () => Stream.succeed([]).pipe(Stream.concat(Stream.never)),
       },
     });
     const projection = RootProjection.create();
@@ -770,10 +747,12 @@ describe("Project Session composition observer", () => {
           (sessionId) => baseInput(projection, sessionId).projectSessions,
         ),
       });
-      await vi.waitFor(() => expect(catalogs.every((catalog) => catalog.loaded)).toBe(true));
+      await vi.waitFor(() =>
+        expect(catalogs.every((catalog) => catalog.metadataLoaded)).toBe(true),
+      );
       const notifications: boolean[][] = [];
       const stopReading = reactiveEffect(() => {
-        notifications.push(catalogs.map((catalog) => catalog.loaded));
+        notifications.push(catalogs.map((catalog) => catalog.metadataLoaded));
       });
       // One demand change evicts all five parents (the retention trim's eviction).
       observer.sync({ ...baseInput(projection), projectSessions: [] });

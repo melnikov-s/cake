@@ -6,7 +6,7 @@ import { settleListLayout } from "./settle-list-layout";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { renderAppShellNavigation } from "./app-shell-navigation-fixture";
 import { automationRun } from "./fixtures/automation-fixtures";
-import { applySubagentUpdate } from "../../../src/renderer/reducers/SubagentReducer";
+import { applySubagentUpdate } from "./fixtures/subagent-projection-fixture";
 import { handleId, workerActivity, workerTranscript } from "./subagent-activity-workflow-fixture";
 import { isMacPlatform } from "../../../src/renderer/lib/platform";
 import {

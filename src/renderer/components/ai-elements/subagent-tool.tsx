@@ -170,7 +170,7 @@ export const SubagentTool = observer(function SubagentTool({
                       ? run.status === "running"
                         ? "Waiting for the start result"
                         : "No worker was created"
-                      : !run.available && run.parts.length === 0
+                      : !run.available && !released && run.parts.length === 0
                         ? "Conversation unavailable — see error"
                         : undefined,
                   ]

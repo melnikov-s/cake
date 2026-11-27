@@ -7,8 +7,7 @@ import { SubagentRpc } from "../protocol/SubagentRpc";
 export const subagentHandlers = SubagentRpc.of({
   "subagents.observeMetadata": ({ parentSessionId }) =>
     Stream.unwrap(subagentObservation.observeMetadata(parentSessionId)),
-  "subagents.observe": ({ parentSessionId }) =>
-    Stream.unwrap(subagentObservation.observe(parentSessionId)),
+  "subagents.observeWorker": (target) => Stream.unwrap(subagentObservation.observeWorker(target)),
   "subagents.readAttachment": (input) => subagentInputs.readAttachment(input),
   "subagents.submit": (input) => subagentInputs.submitUserInput(input),
   "subagents.editQueued": (input) => subagentInputs.editQueuedUserInput(input),

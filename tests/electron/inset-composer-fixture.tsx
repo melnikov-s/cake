@@ -5,7 +5,7 @@ import { emptyProjectTodos, type ProjectTodo } from "../../src/contracts/project
 import { Chat } from "../../src/renderer/components/chat";
 import { CakeChatComposerHeader } from "../../src/renderer/components/cake-chat-composer-header";
 import { applyConversationSnapshot } from "../../src/renderer/reducers/ConversationReducer";
-import { applySubagentUpdate } from "../../src/renderer/reducers/SubagentReducer";
+import { applySubagentUpdate } from "../app/renderer/fixtures/subagent-projection-fixture";
 import { createRendererStoreFixture } from "../app/renderer/renderer-store-fixture";
 import { projectRecord, sessionSummary } from "../app/renderer/fixtures/catalog-fixtures";
 import {

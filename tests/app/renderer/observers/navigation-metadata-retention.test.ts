@@ -2,7 +2,7 @@ import { Stream } from "effect";
 import { expect, it, vi } from "vitest";
 import { SubagentHandleId } from "../../../../src/contracts/subagents/subagent-data";
 import { RootProjection } from "../../../../src/renderer/models/RootProjection";
-import { SubagentActivity } from "../../../../src/renderer/models/SubagentActivity";
+import { workerMetadataFixture } from "../fixtures/subagent-projection-fixture";
 import { ReviewThread } from "../../../../src/renderer/models/ReviewThread";
 import { createModelObserver } from "../../../../src/renderer/observers/models";
 import { observerClient, observerRuntime } from "./observer-test-runtime";
@@ -19,15 +19,7 @@ it("metadata snapshots never replace already loaded worker or side-chat history"
     text: "Real retained transcript",
     status: "complete" as const,
   };
-  subagents.activities.push(
-    SubagentActivity.create({
-      handleId,
-      parentSessionId: "parent",
-      status: "complete",
-      task: "Retained worker",
-      parts: [original],
-    }),
-  );
+  subagents.transcripts.set(handleId, { parts: [original] });
   discussions.threads.push(
     ReviewThread.create({
       id: "thread",
@@ -46,16 +38,11 @@ it("metadata snapshots never replace already loaded worker or side-chat history"
         subagents: {
           observeMetadata: () =>
             Stream.succeed([
-              {
+              workerMetadataFixture({
                 parentSessionId: "parent",
                 handleId,
-                anchorPartId: "anchor",
                 task: "Retained worker",
-                status: "complete",
-                streaming: false,
-                released: false,
-                resolved: false,
-              },
+              }),
             ]),
         },
         discussionSessions: {
@@ -95,11 +82,11 @@ it("metadata snapshots never replace already loaded worker or side-chat history"
     await vi.waitFor(() =>
       expect(subagents.metadataLoaded && discussions.metadataLoaded).toBe(true),
     );
-    expect(subagents.activities[0]?.parts).toEqual([original]);
+    expect(subagents.transcripts.get(handleId)?.parts).toEqual([original]);
     expect(discussions.threads[0]?.sidecarSessionId).toBe("sidecar");
     expect(sidecar.earlierParts).toEqual([original]);
     observer.stop();
-    expect(subagents.activities[0]?.parts).toEqual([original]);
+    expect(subagents.transcripts.get(handleId)?.parts).toEqual([original]);
     expect(sidecar.earlierParts).toEqual([original]);
   } finally {
     observer.stop();

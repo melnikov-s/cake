@@ -9,7 +9,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
 import { ConversationActivity } from "../../../src/renderer/components/conversation-activity";
 import { WorkspaceNavigatorContent } from "../../../src/renderer/components/workspace-navigator-content";
-import { applySubagentUpdate } from "../../../src/renderer/reducers/SubagentReducer";
+import { applySubagentUpdate } from "./fixtures/subagent-projection-fixture";
 import { applyWorktreeOperationCatalogUpdate } from "../../../src/renderer/reducers/WorktreeOperationReducer";
 import { fixtureTimestamp, projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";

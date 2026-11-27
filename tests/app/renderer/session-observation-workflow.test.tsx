@@ -32,7 +32,7 @@ afterEach(() => {
 // Actual Stream acquisition/cancellation remains the Model observer integration's concern.
 describe("Session observation navigation integration", () => {
   it("keeps a growing archive out of active candidates and releases an explicitly viewed archive on leaving", async () => {
-    const activity = vi.spyOn(SubagentActivityStore.prototype, "activeRuns", "get");
+    const activity = vi.spyOn(SubagentActivityStore.prototype, "hasActiveWorkers", "get");
     using fixture = renderSessionObservation({ restored: true, archivedCount: 1000 });
     expect(fixture.activeCandidates().map((session) => session.sessionId)).toEqual(["selected"]);
     expect([...fixture.workingIds()]).toEqual([]);

@@ -6,10 +6,10 @@ import {
   type SubagentActivity,
 } from "../../../../src/contracts/subagents/subagent-data";
 import { SubagentCatalog } from "../../../../src/renderer/models/SubagentCatalog";
-import { applySubagentUpdate } from "../../../../src/renderer/reducers/SubagentReducer";
+import { applySubagentUpdate } from "../fixtures/subagent-projection-fixture";
 import { SubagentActivityStore } from "../../../../src/renderer/stores/SubagentActivityStore";
 
-// Renderer performance contract: an observation `clear` (subagents.loaded = false) ran
+// Renderer performance contract: an observation `clear` (subagents.metadataLoaded = false) ran
 // on the main thread for every evicted parent, and each mounted worker chat re-parsed the
 // whole parent transcript. UI text cannot expose this; count real Store work instead.
 const parentSessionId = "parent";
@@ -166,7 +166,7 @@ describe("SubagentActivityStore bounded work", () => {
     evaluations.clear();
 
     // models.ts `clear` for an evicted parent's subagents observation.
-    catalog.loaded = false;
+    catalog.metadataLoaded = false;
     catalog.observationError = undefined;
     expect({ partsReads: counts.partsReads, canMessage: canMessage.mock.calls.length }).toEqual({
       partsReads: 0,
@@ -177,12 +177,12 @@ describe("SubagentActivityStore bounded work", () => {
 
     // Repeated ticks with no change do nothing at all.
     for (let tick = 0; tick < 5; tick += 1) {
-      catalog.loaded = false;
+      catalog.metadataLoaded = false;
       catalog.observationError = undefined;
     }
     catalog.observationError = "Disconnected";
     catalog.observationError = undefined;
-    catalog.loaded = true;
+    catalog.metadataLoaded = true;
     expect(counts.partsReads).toBe(0);
     expect(canMessage).not.toHaveBeenCalled();
     expect(evaluations.size).toBe(0);
@@ -191,7 +191,7 @@ describe("SubagentActivityStore bounded work", () => {
   it("parses the parent transcript at most once for every worker chat lookup", () => {
     const { catalog, counts, store } = setup();
     void store.chatStores;
-    catalog.loaded = false;
+    catalog.metadataLoaded = false;
     counts.partsReads = 0;
     for (let index = 0; index < WORKERS; index += 1) {
       const key = handleIdAt(index);
@@ -303,7 +303,7 @@ describe("SubagentActivityStore bounded work", () => {
     const key = handleIdAt(5);
     const errors: Array<string | undefined> = [];
     disposers.push(effect(() => void errors.push(store.chatStore(key)?.error?.message)));
-    catalog.loaded = false;
+    catalog.metadataLoaded = false;
     catalog.observationError = "Disconnected";
     expect(store.run(key)?.error).toBe("Disconnected");
     expect(errors).toEqual([

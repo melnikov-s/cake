@@ -148,6 +148,8 @@ it.effect(
             anchorPartId: history.anchorPartId,
             task: history.task,
             status: "complete",
+            resolvedModel: history.resolvedModel,
+            fastMode: false,
             streaming: false,
             released: false,
             resolved: false,
@@ -156,14 +158,7 @@ it.effect(
         expect(JSON.stringify(metadata.value)).not.toContain(history.privateSessionId);
         expect(JSON.stringify(metadata.value)).not.toContain("parts");
       }
-      const full = yield* (yield* subagentObservation.observe(history.parentSessionId)).pipe(
-        Stream.filter((update) =>
-          update._tag === "Snapshot"
-            ? update.activities.some((activity) => activity.parts.length > 0)
-            : update._tag === "Activity" && update.activity.parts.length > 0,
-        ),
-        Stream.runHead,
-      );
+      const full = yield* Stream.runHead(yield* subagentObservation.observeWorker(history));
       expect(hydrations).toBe(1);
       expect(JSON.stringify(full)).toContain("Actual retained worker transcript");
     }).pipe(

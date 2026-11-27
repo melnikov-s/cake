@@ -8,14 +8,13 @@ import userEvent from "@testing-library/user-event";
 import {
   SubagentHandleId,
   type SubagentActivity,
-  type SubagentUpdate,
 } from "../../../src/contracts/subagents/subagent-data";
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { Chat } from "../../../src/renderer/components/chat";
 import { SideChatLayout } from "../../../src/renderer/components/side-chat-layout";
 import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
-import { applySubagentUpdate } from "../../../src/renderer/reducers/SubagentReducer";
+import { applySubagentUpdate, type SubagentUpdate } from "./fixtures/subagent-projection-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import type { TestClientOverrides } from "./test-client";
@@ -156,7 +155,7 @@ export function renderSubagentActivity(options: {
     activities: options.activity ? [options.activity] : [],
     backgroundActive: false,
   });
-  if (options.catalogReady === false) catalog.loaded = false;
+  if (options.catalogReady === false) catalog.metadataLoaded = false;
   // Content proof only: jsdom cannot settle native bottom alignment.
   for (const chat of [
     session.conversationSessionStore.chatStore,

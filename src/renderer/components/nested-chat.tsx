@@ -22,16 +22,14 @@ export const NestedChat = observer(function NestedChat({
   compact?: boolean;
 }) {
   const root = useStore(RootStore);
-  const { workerParentSessionId, ...behavior } = nestedTranscriptBehaviorFor(
-    root,
-    store,
-    parentBehavior,
-  );
+  const { workerTarget, ...behavior } = nestedTranscriptBehaviorFor(root, store, parentBehavior);
+  const { parentSessionId, handleId } = workerTarget ?? {};
   useEffect(() => {
     // A mounted reader (including a fullscreen artifact's drawer) can outlive
     // the owner's selection. A remembered, unmounted side-panel target cannot.
-    if (workerParentSessionId) return root.subagentTranscriptDemand.retain(workerParentSessionId);
-  }, [root, workerParentSessionId]);
+    if (parentSessionId && handleId)
+      return root.subagentTranscriptDemand.retain({ parentSessionId, handleId });
+  }, [root, parentSessionId, handleId]);
   return (
     <Chat
       store={store}

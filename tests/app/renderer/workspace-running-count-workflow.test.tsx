@@ -4,10 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
-import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
 import { WorkspaceNavigator } from "../../../src/renderer/components/workspace-navigator";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
-import { applySubagentUpdate } from "../../../src/renderer/reducers/SubagentReducer";
+import { applySubagentUpdate } from "./fixtures/subagent-projection-fixture";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import {
@@ -152,7 +151,7 @@ describe("Workspace Sessions running count", () => {
         _tag: "Removed",
         revision: 3,
         parentSessionId: "layout",
-        handleId: SubagentHandleId.make(catalog.activities[0]!.handleId),
+        handleId: catalog.metadata[0]!.handleId,
       });
     });
     expectCount(1);

@@ -146,14 +146,7 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
 
   activityFor(sessionId: string): SessionActivity | undefined {
     const subagents = this.props.subagentCatalog(sessionId);
-    if (
-      subagents.activities.some(
-        (activity) =>
-          !subagents.releasedHandleIds.includes(activity.handleId) &&
-          (activity.status === "queued" || activity.status === "running"),
-      )
-    )
-      return "running";
+    if (subagents.hasActiveWorkers) return "running";
     return this.ownActivityFor(sessionId);
   }
 

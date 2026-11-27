@@ -183,6 +183,7 @@ export class RootStore extends Store<{
       metadata: () => this.sessionMetadataStore,
       sidebar: () => this.sidebarStore,
       discussionNavigation: () => this.discussionNavigationStore,
+      workerTranscripts: () => this.subagentTranscriptDemand,
       activeSecondaryTarget: () =>
         this.workspaceSession?.conversationSessionStore.sideChatStore.target?.navigationTarget,
       cakeChat: () => this.cakeChatCollectionStore,

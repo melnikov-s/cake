@@ -19,7 +19,8 @@ import { createCommandClientFinishFixture } from "./command-client-finish-fixtur
 import { fakeSavedDrafts } from "./fakes/saved-drafts";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { ReviewThread } from "../../../src/renderer/models/ReviewThread";
-import { SubagentActivity } from "../../../src/renderer/models/SubagentActivity";
+import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
+import { workerMetadataFixture } from "./fixtures/subagent-projection-fixture";
 
 describe("AppControlRegistry", () => {
   it("records accepted agent notifications independently of muted toast delivery", async () => {
@@ -621,15 +622,14 @@ describe("Application controls over the real Root host", () => {
         },
       },
     });
-    const handleId = "10000000-0000-4000-8000-000000000001";
+    const handleId = SubagentHandleId.make("10000000-0000-4000-8000-000000000001");
     const workers = fixture.models.subagentCatalog("calling");
-    workers.loaded = true;
-    workers.activities.push(
-      SubagentActivity.create({
+    workers.metadataLoaded = true;
+    workers.metadata.push(
+      workerMetadataFixture({
         parentSessionId: "calling",
         handleId,
         anchorPartId: "spawn-worker",
-        revision: 1,
         task: "Inspect target orientation",
         projectPath: "/project",
         status: "running",

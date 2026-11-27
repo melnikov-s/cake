@@ -11,7 +11,7 @@ import type { RootStore } from "../../../src/renderer/stores/RootStore";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { SideChatLayout } from "../../../src/renderer/components/side-chat-layout";
 import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
-import { applySubagentUpdate } from "../../../src/renderer/reducers/SubagentReducer";
+import { applySubagentUpdate } from "./fixtures/subagent-projection-fixture";
 import { workerActivity, workerTranscript, handleId } from "./subagent-activity-workflow-fixture";
 import type { Client } from "../../../src/renderer/client/Client";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";

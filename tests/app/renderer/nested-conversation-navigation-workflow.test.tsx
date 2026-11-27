@@ -6,7 +6,7 @@ import { nestedTranscriptBehaviorFor } from "../../../src/renderer/lib/nested-tr
 import { isMacPlatform } from "../../../src/renderer/lib/platform";
 import { ReviewThread } from "../../../src/renderer/models/ReviewThread";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
-import { applySubagentUpdate } from "../../../src/renderer/reducers/SubagentReducer";
+import { applySubagentUpdate, workerMetadataFixture } from "./fixtures/subagent-projection-fixture";
 import { renderAppShellNavigation } from "./app-shell-navigation-fixture";
 import { workerActivity } from "./subagent-activity-workflow-fixture";
 
@@ -217,16 +217,18 @@ it("opens actual nested discussion/retained-worker parts, preserving the public 
   act(() => {
     const catalog = fixture.models.subagentCatalog("outer-sidecar");
     catalog.metadataLoaded = true;
-    catalog.metadata.push({
-      parentSessionId: "outer-sidecar",
-      handleId,
-      anchorPartId: "spawn",
-      task: "Retained nested worker",
-      status: "complete",
-      streaming: false,
-      released: true,
-      resolved: true,
-    });
+    catalog.metadata.push(
+      workerMetadataFixture({
+        parentSessionId: "outer-sidecar",
+        handleId,
+        anchorPartId: "spawn",
+        task: "Retained nested worker",
+        status: "complete",
+        streaming: false,
+        released: true,
+        resolved: true,
+      }),
+    );
   });
   await act(async () => {
     opening = fixture.root.navigationStore.openConversationTarget({

@@ -3,10 +3,8 @@ import { effect, observable } from "r-state-tree";
 import { expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
 import type { DiscussionThreadMetadata } from "../../../../src/contracts/discussion-sessions/discussion-session-data";
-import {
-  SubagentHandleId,
-  type SubagentMetadata,
-} from "../../../../src/contracts/subagents/subagent-data";
+import { SubagentHandleId } from "../../../../src/contracts/subagents/subagent-data";
+import { workerMetadataFixture } from "../fixtures/subagent-projection-fixture";
 import { createModelObserver } from "../../../../src/renderer/observers/models";
 import { createRendererStoreFixture } from "../renderer-store-fixture";
 import { projectRecord, sessionSummary } from "../fixtures/catalog-fixtures";
@@ -60,16 +58,13 @@ it("discovers all projects' cold owners and nested metadata without opening conv
       `worker:${parentSessionId}`,
       parentSessionId === "nested-sidecar"
         ? [
-            {
+            workerMetadataFixture({
               parentSessionId,
               handleId,
-              anchorPartId: "spawn",
               task: "Nested real worker",
               status: "running",
               streaming: true,
-              released: false,
-              resolved: false,
-            } satisfies SubagentMetadata,
+            }),
           ]
         : [],
     ),
@@ -92,7 +87,7 @@ it("discovers all projects' cold owners and nested metadata without opening conv
           observeSideChatMetadata: globalDiscussions,
         },
         conversations: { observe: fullConversation },
-        subagents: { observeMetadata: workers, observe: fullWorkers },
+        subagents: { observeMetadata: workers, observeWorker: fullWorkers },
         discussionSessions: {
           observeMetadata: discussions,
           observeCatalog: fullDiscussions,
@@ -150,6 +145,56 @@ it("discovers all projects' cold owners and nested metadata without opening conv
     observer.stop();
   }
 });
+
+it.each([100, 500, 1000])(
+  "counts metadata subscriptions separately from transcript demand across %i cold sessions",
+  async (count) => {
+    using fixture = createRendererStoreFixture({
+      projects: [projectRecord({ path: "/cake" })],
+      sessions: Array.from({ length: count }, (_, index) =>
+        sessionSummary({ sessionId: `cold-${index}`, projectPath: "/cake" }),
+      ),
+    });
+    const visible = observable({ value: true });
+    const stopped = vi.fn();
+    const metadata = vi.fn(() => Stream.never.pipe(Stream.ensuring(Effect.sync(stopped))));
+    const full = vi.fn(() => Stream.never);
+    const runtime = observerRuntime(
+      observerClient({
+        projects: { observeCatalog: () => Stream.never },
+        managedWorktrees: {
+          observeCatalog: () => Stream.never,
+          observeOperations: () => Stream.never,
+        },
+        automations: { observe: () => Stream.never },
+        cakeChats: { observeCatalog: () => Stream.never, observeSideChatMetadata: metadata },
+        conversations: { observe: full },
+        subagents: { observeMetadata: metadata, observeWorker: full },
+        discussionSessions: { observeMetadata: metadata, observeCatalog: full, observe: full },
+      }),
+    );
+    const observer = createModelObserver(runtime);
+    observer.observe({
+      projection: fixture.models,
+      navigationTargets: () =>
+        visible.value ? fixture.root.conversationNavigatorStore.metadataTargets() : [],
+      projectSessionCatalogQueries: () => [],
+      projectSessionTargets: () => [],
+      cakeChatTargets: () => [],
+    });
+    try {
+      // One worker and one Discussion metadata stream per eligible owner, plus global Cake Chat.
+      const subscriptions = 2 * (count + 1);
+      await vi.waitFor(() => expect(metadata).toHaveBeenCalledTimes(subscriptions));
+      expect(full).not.toHaveBeenCalled();
+      visible.value = false;
+      await vi.waitFor(() => expect(stopped).toHaveBeenCalledTimes(subscriptions));
+    } finally {
+      observer.stop();
+      await runtime.dispose();
+    }
+  },
+);
 
 it("keeps metadata demand stable across activity snapshots and updates it when nested ownership changes", () => {
   using fixture = createRendererStoreFixture({

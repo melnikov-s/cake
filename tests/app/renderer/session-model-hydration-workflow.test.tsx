@@ -66,7 +66,7 @@ function renderHydration() {
       },
       conversations: { observe: ({ sessionId }) => Stream.fromQueue(queues.get(sessionId)!) },
       discussionSessions: { observeCatalog: () => Stream.never },
-      subagents: { observe: () => Stream.never },
+      subagents: { observeMetadata: () => Stream.never },
       scheduledMessages: { observe: () => Stream.never },
     }),
   );

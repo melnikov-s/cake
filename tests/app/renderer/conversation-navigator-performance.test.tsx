@@ -182,7 +182,8 @@ it("reuses scoped trees and updates their activity without invalidating ownershi
   const tree = navigator.tree(navigatorProjectPath);
   expect(navigator.tree(navigatorProjectPath)).toBe(tree);
   unrelated.updatedAt = "later";
-  fixture.models.subagentCatalog("elsewhere").activities[0]!.status = "complete";
+  const elsewhere = fixture.models.subagentCatalog("elsewhere");
+  elsewhere.metadata.splice(0, 1, { ...elsewhere.metadata[0]!, status: "complete" });
   expect(navigator.tree(navigatorProjectPath)).toBe(tree);
 
   let labelUpdates = 0;
@@ -191,11 +192,8 @@ it("reuses scoped trees and updates their activity without invalidating ownershi
     labelUpdates++;
   });
   try {
-    const worker = fixture.models.subagentCatalog("focus-chat").activities[0]!;
-    batch(() => {
-      worker.streaming = false;
-      worker.status = "complete";
-    });
+    const workers = fixture.models.subagentCatalog("focus-chat").metadata;
+    workers.splice(0, 1, { ...workers[0]!, streaming: false, status: "complete" });
     const updated = navigator.tree(navigatorProjectPath);
     expect(updated).toBe(tree);
     expect(navigator.ownedConversations("focus-chat")[1]?.running).toBe(false);
@@ -253,9 +251,8 @@ it("preserves home, family, nested discussion and worker ancestry as catalogs ch
     });
     catalog.metadataLoaded = true;
     catalog.threads.splice(0, catalog.threads.length);
-    fixture.models
-      .subagentCatalog("layout")
-      .releasedHandleIds.push(fixture.models.subagentCatalog("layout").activities[0]!.handleId);
+    const workers = fixture.models.subagentCatalog("layout").metadata;
+    workers.splice(0, 1, { ...workers[0]!, released: true, resolved: true });
   });
   assertAncestry();
   const prior = navigator.lineageFor("widths-chat");

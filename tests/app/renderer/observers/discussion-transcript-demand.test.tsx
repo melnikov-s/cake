@@ -164,7 +164,7 @@ async function setup() {
         observeCatalog: () => Stream.never,
         observeMetadata: () => Stream.never,
       },
-      subagents: { observe: () => Stream.never, observeMetadata: () => Stream.never },
+      subagents: { observeMetadata: () => Stream.never },
       scheduledMessages: { observe: () => Stream.never },
     }),
   );

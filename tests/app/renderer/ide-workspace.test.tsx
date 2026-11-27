@@ -3,8 +3,10 @@ import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiscussionThread } from "../../../src/contracts/discussion-sessions/discussion-session-data";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
+import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
 import type { Client } from "../../../src/renderer/client/Client";
-import { SubagentActivity } from "../../../src/renderer/models/SubagentActivity";
+import { workerActivity } from "./subagent-activity-workflow-fixture";
+import { applySubagentUpdate } from "./fixtures/subagent-projection-fixture";
 import { applyPartUpdate } from "../../../src/renderer/reducers/SessionPartReducer";
 import {
   editorLease,
@@ -86,7 +88,7 @@ describe("IDE conversation workflows", () => {
     using fixture = renderEmbeddedEditor({ vscode: { open: async () => editorLease("a") } });
     act(() => {
       const catalog = fixture.models.subagentCatalog(editorSessionId);
-      catalog.loaded = true;
+      catalog.metadataLoaded = true;
       applyPartUpdate(
         fixture.models.projectConversation(editorSessionId, editorWorkingDirectory).parts,
         {
@@ -103,10 +105,13 @@ describe("IDE conversation workflows", () => {
         },
         editorSessionId,
       );
-      catalog.activities.push(
-        SubagentActivity.create({
+      applySubagentUpdate(catalog, editorSessionId, {
+        _tag: "Activity",
+        revision: 1,
+        parentSessionId: editorSessionId,
+        activity: workerActivity({
           parentSessionId: editorSessionId,
-          handleId: "10000000-0000-4000-8000-000000000099",
+          handleId: SubagentHandleId.make("10000000-0000-4000-8000-000000000099"),
           anchorPartId: "worker-start",
           task: "Review editor ownership",
           status: "complete",
@@ -120,7 +125,7 @@ describe("IDE conversation workflows", () => {
             },
           ],
         }),
-      );
+      });
     });
     await fixture.user.click(screen.getByRole("button", { name: "VS Code" }));
     await waitFor(() => expect(screen.getByTitle("VS Code workspace")).toBeDefined());

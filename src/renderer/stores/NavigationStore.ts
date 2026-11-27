@@ -35,6 +35,8 @@ import { ProjectOpenContext } from "./context/ProjectOpenContext";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
 import type { SessionLayoutStore } from "./SessionLayoutStore";
 import type { DiscussionNavigationStore } from "./DiscussionNavigationStore";
+import type { SubagentActivityStore } from "./SubagentActivityStore";
+import type { SubagentTranscriptDemandStore } from "./SubagentTranscriptDemandStore";
 import type { SessionMetadataStore } from "./SessionMetadataStore";
 import type { SessionRegistryStore } from "./SessionRegistryStore";
 import type { SettingsStore } from "./SettingsStore";
@@ -57,6 +59,7 @@ export class NavigationStore extends Store<{
   shell: AppShellStore;
   layout: SessionLayoutStore;
   discussionNavigation(): DiscussionNavigationStore;
+  workerTranscripts(): SubagentTranscriptDemandStore;
   activeSecondaryTarget(): ConversationNavigationTarget | undefined;
   registry: SessionRegistryStore;
   catalog: SessionCatalogStore;
@@ -455,25 +458,27 @@ export class NavigationStore extends Store<{
       this.messageReferencePreview.close();
       this.attachmentReferencePreview.close();
       await discussions.open({ kind: "subagent", sessionId: parentSessionId, handleId });
-      if (messageId) {
-        const chat = discussions.subagents
-          .find((workers) => workers.parentSessionId === parentSessionId)
-          ?.chatStore(handleId);
-        const target = chat && linkedMessageTarget(chat.parts, messageId);
-        if (!target)
-          throw new Error(
-            "The linked message is unavailable in the retained subagent conversation",
-          );
-        chat?.transcriptInteraction.navigateToMessage(target.id);
-      }
+      if (messageId)
+        await this.revealWorkerMessage(
+          discussions.subagents.find((workers) => workers.parentSessionId === parentSessionId),
+          handleId,
+          messageId,
+        );
       return;
     }
-    // Header inspection in the already focused owner must retain Browser/VS Code mode.
-    if (this.props.shell.activeConversation?.sessionId !== parentSessionId)
+    const findParent = () =>
+      isCakeChatSessionId(parentSessionId)
+        ? this.props.cakeChat().registry.find(parentSessionId)
+        : this.props.registry.findSession(parentSessionId);
+    // A remembered panel would briefly mount before openSessionLink closes it.
+    // Close it before selecting the parent so only the requested handle is read.
+    // An already focused owner keeps its current Browser/VS Code presentation.
+    if (this.props.shell.activeConversation?.sessionId !== parentSessionId) {
+      const previousPanel = findParent()?.conversationSessionStore.sideChatStore;
+      if (previousPanel?.target) previousPanel.close();
       await this.openSessionLink(parentSessionId);
-    const parent = isCakeChatSessionId(parentSessionId)
-      ? this.props.cakeChat().registry.find(parentSessionId)
-      : this.props.registry.findSession(parentSessionId);
+    }
+    const parent = findParent();
     const subagents = parent?.subagentActivityStore;
     if (!parent || !subagents) throw new Error("Cake could not open the subagent's parent");
     await subagents.ready();
@@ -483,13 +488,9 @@ export class NavigationStore extends Store<{
       throw new Error(
         "The linked subagent conversation is unavailable: no retained handle-to-Pi mapping was found. Cake cannot safely infer a private session from a parent report.",
       );
-    if (messageId) {
-      const target = chatStore && linkedMessageTarget(chatStore.parts, messageId);
-      if (!target)
-        throw new Error("The linked message is unavailable in the retained subagent conversation");
-      chatStore.transcriptInteraction.navigateToMessage(target.id);
-    }
     if (!chatStore) {
+      if (messageId)
+        throw new Error("The linked message is unavailable in the retained subagent conversation");
       parent.conversationSessionStore.chatStore.transcriptInteraction.navigateToMessage(
         run.anchorPartId,
       );
@@ -504,6 +505,28 @@ export class NavigationStore extends Store<{
       model: () => subagents.model(handleId),
       chatStore,
     });
+    if (messageId) await this.revealWorkerMessage(subagents, handleId, messageId);
+  }
+
+  private async revealWorkerMessage(
+    owner: SubagentActivityStore | undefined,
+    handleId: string,
+    messageId: string,
+  ) {
+    const chat = owner?.chatStore(handleId);
+    const target = owner?.resourceContext(handleId);
+    const unavailable = "The linked message is unavailable in the retained subagent conversation";
+    if (!owner || !chat || !target) throw new Error(unavailable);
+    // A reveal can begin before React mounts the panel and shares its eventual observation.
+    const release = this.props.workerTranscripts().retain(target);
+    try {
+      await owner.transcriptReady(handleId);
+      const part = linkedMessageTarget(chat.parts, messageId);
+      if (!part) throw new Error(unavailable);
+      chat.transcriptInteraction.navigateToMessage(part.id);
+    } finally {
+      release();
+    }
   }
 
   /** Explicit global home intent; generic workspace/history switches retain inspection. */

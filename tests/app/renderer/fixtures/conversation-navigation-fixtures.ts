@@ -2,7 +2,8 @@ import { applySnapshot } from "r-state-tree";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
 import { ReviewThread } from "../../../../src/renderer/models/ReviewThread";
 import type { RootProjection } from "../../../../src/renderer/models/RootProjection";
-import { SubagentActivity } from "../../../../src/renderer/models/SubagentActivity";
+import { SubagentHandleId } from "../../../../src/contracts/subagents/subagent-data";
+import { workerMetadataFixture } from "./subagent-projection-fixture";
 import { sessionSummary, fixtureTimestamp } from "./catalog-fixtures";
 
 export const navigatorProjectPath = "/cake";
@@ -100,14 +101,15 @@ export function populateConversationNavigationFixture(model: RootProjection) {
     task: string,
     status: "running" | "complete" = "running",
   ) => {
-    const handleId = `10000000-0000-4000-8000-${String(++handle).padStart(12, "0")}`;
-    model.subagentCatalog(parentSessionId).loaded = true;
-    model.subagentCatalog(parentSessionId).activities.push(
-      SubagentActivity.create({
+    const handleId = SubagentHandleId.make(
+      `10000000-0000-4000-8000-${String(++handle).padStart(12, "0")}`,
+    );
+    model.subagentCatalog(parentSessionId).metadataLoaded = true;
+    model.subagentCatalog(parentSessionId).metadata.push(
+      workerMetadataFixture({
         parentSessionId,
         handleId,
         anchorPartId: `spawn-${handle}`,
-        revision: 1,
         task,
         projectPath: navigatorProjectPath,
         status,

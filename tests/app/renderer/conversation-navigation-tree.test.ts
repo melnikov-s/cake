@@ -1,3 +1,4 @@
+import { workerMetadataFixture } from "./fixtures/subagent-projection-fixture";
 import { applySnapshot } from "r-state-tree";
 import { describe, expect, it } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
@@ -233,16 +234,20 @@ describe("conversation navigation projection", () => {
     using fixture = treeFixture(navigatorProjectPath);
     const catalog = fixture.models.subagentCatalog("layout");
     catalog.metadataLoaded = true;
-    catalog.metadata.push({
-      parentSessionId: "layout",
-      handleId: SubagentHandleId.make("10000000-0000-4000-8000-000000000099"),
-      anchorPartId: "saved-start",
-      task: "Retained released worker",
-      status: "running",
-      streaming: false,
-      released: true,
-      resolved: true,
-    });
+    catalog.metadata.splice(
+      0,
+      catalog.metadata.length,
+      workerMetadataFixture({
+        parentSessionId: "layout",
+        handleId: SubagentHandleId.make("10000000-0000-4000-8000-000000000099"),
+        anchorPartId: "saved-start",
+        task: "Retained released worker",
+        status: "running",
+        streaming: false,
+        released: true,
+        resolved: true,
+      }),
+    );
     expect(fixture.owned("layout")[1]).toMatchObject({
       title: "Retained released worker",
       readOnly: true,

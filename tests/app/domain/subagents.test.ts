@@ -1961,26 +1961,18 @@ describe("Cake Chat project investigators", () => {
           Stream.runHead,
         );
         assert.equal(yield* handleOf(receipt.handleId), undefined);
-        const history = yield* subagentObservation.observe("parent-cake-chat");
+        const history = yield* subagentObservation.observeWorker({
+          parentSessionId: "parent-cake-chat",
+          handleId: receipt.handleId,
+        });
+        // The idle claim removes live ownership before the release checkpoint publishes.
         const released = yield* history.pipe(
-          Stream.filter((update) =>
-            update._tag === "Snapshot"
-              ? update.activities.some((activity) => activity.released)
-              : update._tag === "Activity" && update.activity.released === true,
-          ),
+          Stream.filter((activity) => activity?.released === true),
           Stream.runHead,
         );
         assert.match(JSON.stringify(released), /PRIVATE_TOOL_OUTPUT/);
-        assert.equal(released._tag, "Some");
-        if (released._tag === "Some") {
-          const activities =
-            released.value._tag === "Snapshot"
-              ? released.value.activities
-              : released.value._tag === "Activity"
-                ? [released.value.activity]
-                : [];
-          assert.equal(activities[0]?.resolved, true);
-        }
+        assert.ok(released._tag === "Some" && released.value?.released);
+        assert.equal(released.value.resolved, true);
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
@@ -2634,11 +2626,12 @@ describe("Subagents", () => {
               assert.equal(results.length, 2);
               assert.equal(yield* Ref.get(fixture.constructions), 1);
             } else if (access === "observe") {
-              const updates = yield* subagentObservation.observe("parent");
-              yield* updates.pipe(
-                Stream.filter((update) => update._tag === "Activity"),
-                Stream.runHead,
-              );
+              const updates = yield* subagentObservation.observeWorker({
+                parentSessionId: "parent",
+                handleId: record.handleId,
+              });
+              const snapshot = yield* Stream.runHead(updates);
+              assert.ok(snapshot._tag === "Some" && snapshot.value?.handleId === record.handleId);
               assert.equal(yield* Ref.get(fixture.constructions), 1);
             }
             yield* subagentLifetime.close("parent", record.handleId);
@@ -2956,10 +2949,14 @@ describe("Subagents", () => {
           text: "Second follow-up",
           renderUserMessageAsMarkdown: false,
         });
-        const update = yield* Stream.runHead(yield* subagentObservation.observe("parent"));
-        assert.equal(update._tag, "Some");
-        assert.ok(update._tag === "Some" && update.value._tag === "Snapshot");
-        const activity = update.value.activities.find((item) => item.handleId === worker.handleId)!;
+        const update = yield* Stream.runHead(
+          yield* subagentObservation.observeWorker({
+            parentSessionId: "parent",
+            handleId: worker.handleId,
+          }),
+        );
+        assert.ok(update._tag === "Some" && update.value?.handleId === worker.handleId);
+        const activity = update.value;
         const parts = activity.parts.map((part) => Schema.decodeUnknownSync(uiPartSchema)(part));
         assert.deepEqual(
           parts.map((part) => (part.kind === "text" ? part.text : "")),
@@ -3635,7 +3632,7 @@ describe("Subagents", () => {
     }),
   );
 
-  it.effect("reconnect observation starts with the parent's current live handles", () =>
+  it.effect("reconnect observation starts with the selected live handle", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture();
       const program = Effect.gen(function* () {
@@ -3644,16 +3641,14 @@ describe("Subagents", () => {
           parent(fixture),
         );
         yield* Queue.take(fixture.childStarted);
-        const updates = yield* subagentObservation.observe("parent");
-        const first = yield* Stream.runHead(updates);
-        assert.equal(first._tag, "Some");
-        if (first._tag === "Some") {
-          assert.equal(first.value._tag, "Snapshot");
-          if (first.value._tag === "Snapshot")
-            assert.deepEqual(
-              first.value.activities.map((activity) => activity.handleId),
-              [receipt.handleId],
-            );
+        for (let reconnect = 0; reconnect < 2; reconnect++) {
+          const updates = yield* subagentObservation.observeWorker({
+            parentSessionId: "parent",
+            handleId: receipt.handleId,
+          });
+          const first = yield* Stream.runHead(updates);
+          assert.ok(first._tag === "Some" && first.value?.handleId === receipt.handleId);
+          assert.equal(first.value.status, "running");
         }
         yield* subagentLifetime.close("parent", receipt.handleId);
       });
@@ -3682,15 +3677,15 @@ describe("Subagents", () => {
           assert.equal(records[0]?.privateSessionId, sessionId);
           assert.equal("pendingInputs" in records[0]!, false);
           const constructions = yield* Ref.get(fixture.constructions);
-          const stream = yield* subagentObservation.observe("parent-cake-chat");
-          const first = yield* stream.pipe(Stream.runHead);
-          assert.equal(first._tag, "Some");
-          if (first._tag === "Some" && first.value._tag === "Snapshot") {
-            assert.equal(first.value.activities[0]?.released, true);
-            assert.equal(first.value.activities[0]?.resolved, true);
-            assert.match(JSON.stringify(first.value.activities[0]?.parts), /PRIVATE_TOOL_OUTPUT/);
-            assert.match(JSON.stringify(first.value.activities[0]?.parts), /config.ts:12/);
-          } else assert.fail("Missing released history snapshot");
+          const stream = yield* subagentObservation.observeWorker({
+            parentSessionId: "parent-cake-chat",
+            handleId: receipt.handleId,
+          });
+          const first = yield* Stream.runHead(stream);
+          assert.ok(first._tag === "Some" && first.value?.released);
+          assert.equal(first.value.resolved, true);
+          assert.match(JSON.stringify(first.value.parts), /PRIVATE_TOOL_OUTPUT/);
+          assert.match(JSON.stringify(first.value.parts), /config.ts:12/);
           assert.equal(yield* Ref.get(fixture.constructions), constructions);
           const denied = yield* subagentInputs
             .prompt("parent-cake-chat", receipt.handleId, "Cannot resume", "prompt")
@@ -3702,13 +3697,13 @@ describe("Subagents", () => {
         yield* Effect.gen(function* () {
           const coordinator = yield* SubagentCoordinator;
           assert.equal((yield* SubscriptionRef.get(coordinator.state)).handles.size, 0);
-          const stream = yield* subagentObservation.observe("parent-cake-chat");
-          const first = yield* stream.pipe(Stream.runHead);
-          assert.equal(first._tag, "Some");
-          if (first._tag === "Some" && first.value._tag === "Snapshot") {
-            assert.match(JSON.stringify(first.value.activities[0]?.parts), /PRIVATE_TOOL_OUTPUT/);
-            assert.equal(first.value.activities[0]?.resolved, true);
-          } else assert.fail("Missing restarted history snapshot");
+          for (const record of saved) {
+            const stream = yield* subagentObservation.observeWorker(record);
+            const first = yield* Stream.runHead(stream);
+            assert.ok(first._tag === "Some" && first.value?.released);
+            assert.match(JSON.stringify(first.value.parts), /PRIVATE_TOOL_OUTPUT/);
+            assert.equal(first.value.resolved, true);
+          }
           assert.equal(yield* Ref.get(restarted.constructions), 0);
         }).pipe(Effect.provide(restarted.layer));
       }),

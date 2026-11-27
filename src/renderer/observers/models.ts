@@ -34,7 +34,11 @@ import type {
   ProjectSessionCatalogQuery,
   ProjectSessionTarget,
 } from "../../contracts/project-sessions/project-session-data";
-import type { SubagentUpdate } from "../../contracts/subagents/subagent-data";
+import {
+  SubagentHandleId,
+  type SubagentWorkerTarget,
+} from "../../contracts/subagents/subagent-data";
+import { subagentTranscriptKey } from "../stores/SubagentTranscriptDemandStore";
 import type { ScheduledMessageUpdate } from "../../contracts/scheduled-messages/scheduled-message-data";
 import type { ManagedWorktreeCatalogUpdate } from "../../contracts/worktrees/managed-worktree-data";
 import type { WorktreeOperationCatalogUpdate } from "../../contracts/worktrees/worktree-operation-data";
@@ -65,7 +69,7 @@ import {
 } from "../reducers/ConversationReducer";
 import { applyDiscussionCatalogUpdate } from "../reducers/DiscussionReducer";
 import { applyCakeChatControlUpdate } from "../reducers/CakeChatControlReducer";
-import { applySubagentUpdate, unloadSubagentProjection } from "../reducers/SubagentReducer";
+import { applySubagentMetadata, applyWorkerTranscript } from "../reducers/SubagentReducer";
 import { applyScheduledMessageUpdate } from "../reducers/ScheduledMessageReducer";
 import { applyManagedWorktreeCatalogUpdate } from "../reducers/WorktreeCatalogReducer";
 import { applyWorktreeOperationCatalogUpdate } from "../reducers/WorktreeOperationReducer";
@@ -86,7 +90,7 @@ interface ModelSource {
   readonly focusedDiscussionTargets?: () => readonly ReviewThread[];
   readonly discussionSessionTargets?: () => readonly ReviewThread[];
   readonly selectedConversationId?: () => string | undefined;
-  readonly subagentTranscriptParentIds?: () => readonly string[];
+  readonly subagentTranscriptTargets?: () => readonly SubagentWorkerTarget[];
   readonly projection: RootProjection;
   readonly observeSessionSignals?: boolean;
   readonly projectSessionCatalogQueries: () => ReadonlyArray<ProjectSessionCatalogQuery>;
@@ -119,7 +123,10 @@ type ModelObservationOptions = Omit<ModelObservation, "model" | "stop">;
 type ModelInput = {
   readonly tutor?: TutorLearning;
   readonly selectedConversationId?: string;
-  readonly subagentTranscriptCatalogs?: readonly SubagentCatalog[];
+  readonly workerTranscripts?: readonly {
+    target: SubagentWorkerTarget;
+    catalog: SubagentCatalog;
+  }[];
   readonly focusedDiscussionCatalogs?: readonly {
     target: ConversationNavigationMetadataTarget;
     discussions: DiscussionCatalog;
@@ -177,6 +184,9 @@ export const createModelObserver = (
   onStopped?: (key: string, error: unknown, retry: () => void) => void,
 ) => {
   const observations = new Map<string, ModelObservation>();
+  // Materialized parents preserve worker Store identities/drafts across eviction.
+  // Cold Sessions-only catalogs can drop their summaries when the navigator closes.
+  const retainWorkerSummaries = new WeakSet<SubagentCatalog>();
   let stopObservingSource: (() => void) | undefined;
   let disposed = false;
 
@@ -289,20 +299,29 @@ export const createModelObserver = (
         },
       );
 
-    const observeSubagents = (sessionId: string, model: SubagentCatalog) =>
+    const observeSubagentMetadata = (model: SubagentCatalog, retain = true) => {
+      if (retain) retainWorkerSummaries.add(model);
       observe(
-        `subagents:${sessionId}`,
+        `subagent-metadata:${model.sessionId}`,
         model,
-        (client) => client.subagents.observe(sessionId),
-        (update: SubagentUpdate) => applySubagentUpdate(model, sessionId, update),
+        (client) => client.subagents.observeMetadata({ parentSessionId: model.sessionId }),
+        (metadata) => applySubagentMetadata(model, metadata),
         {
-          // Eviction is a consequence of demand, not a dependency of the demand effect.
-          clear: () => untracked(() => unloadSubagentProjection(model)),
+          clear: () =>
+            untracked(() =>
+              batch(() => {
+                if (!retainWorkerSummaries.has(model))
+                  model.metadata.splice(0, model.metadata.length);
+                model.metadataLoaded = false;
+                model.observationError = undefined;
+              }),
+            ),
           failed: (error) => {
             model.observationError = error instanceof Error ? error.message : String(error);
           },
         },
       );
+    };
 
     // Start the selected projection before any ancillary catalog acquisition.
     // These remain independent scoped Streams: a slow catalog cannot hold chat startup.
@@ -492,11 +511,31 @@ export const createModelObserver = (
         (update: ScheduledMessageUpdate) => applyScheduledMessageUpdate(schedules, update),
       );
       observeDiscussionCatalog(target, discussions);
-      observeSubagents(target.sessionId, subagents);
+      observeSubagentMetadata(subagents);
     }
 
-    for (const catalog of input.subagentTranscriptCatalogs ?? [])
-      observeSubagents(catalog.sessionId, catalog);
+    for (const { target, catalog } of input.workerTranscripts ?? []) {
+      observeSubagentMetadata(catalog);
+      observe(
+        `subagent-transcript:${subagentTranscriptKey(target)}`,
+        catalog,
+        (client) => client.subagents.observeWorker(target),
+        (activity) => applyWorkerTranscript(catalog, target, activity),
+        {
+          clear: () =>
+            batch(() => {
+              catalog.transcripts.delete(target.handleId);
+              catalog.transcriptErrors.delete(target.handleId);
+            }),
+          failed: (error) => {
+            catalog.transcriptErrors.set(
+              target.handleId,
+              error instanceof Error ? error.message : String(error),
+            );
+          },
+        },
+      );
+    }
 
     for (const { target, discussions, subagents } of input.navigationCatalogs ?? []) {
       observe(
@@ -522,38 +561,12 @@ export const createModelObserver = (
             }),
         },
       );
-      // Full worker channels already provide the parent's worker indicators.
-      if (
-        active.has(`subagents:${target.sessionId}`) ||
-        [
-          ...input.projectSessions,
-          ...input.cakeChats,
-          ...(input.focusedDiscussionCatalogs ?? []),
-        ].some((entry) => entry.target.sessionId === target.sessionId)
-      )
-        continue;
-      observe(
-        `navigation-subagents:${target.sessionId}`,
-        subagents,
-        (client) => client.subagents.observeMetadata({ parentSessionId: target.sessionId }),
-        (metadata) =>
-          batch(() => {
-            subagents.metadata.splice(0, subagents.metadata.length, ...metadata);
-            subagents.metadataLoaded = true;
-          }),
-        {
-          clear: () =>
-            batch(() => {
-              subagents.metadata.splice(0, subagents.metadata.length);
-              subagents.metadataLoaded = false;
-            }),
-        },
-      );
+      observeSubagentMetadata(subagents, false);
     }
 
     for (const { target, discussions, subagents } of input.focusedDiscussionCatalogs ?? []) {
       observeDiscussionCatalog(target, discussions);
-      observeSubagents(target.sessionId, subagents);
+      observeSubagentMetadata(subagents);
     }
 
     for (const { target, model } of input.discussionCatalogs ?? [])
@@ -598,7 +611,7 @@ export const createModelObserver = (
         (update: DiscussionCatalogUpdate) =>
           applyDiscussionCatalogUpdate(sideChats, target.sessionId, update),
       );
-      observeSubagents(target.sessionId, subagents);
+      observeSubagentMetadata(subagents);
       observe(
         `scheduled-messages:${target.sessionId}`,
         schedules,
@@ -647,6 +660,9 @@ export const createModelObserver = (
       loadedAutomationIds: source.automationSessionTargets?.().map(({ sessionId }) => sessionId),
       navigationIds: new Set([
         ...(source.navigationTargets?.() ?? []).map(({ sessionId }) => sessionId),
+        ...(source.subagentTranscriptTargets?.() ?? []).map(
+          ({ parentSessionId }) => parentSessionId,
+        ),
         ...(source.focusedDiscussionOwners?.() ?? []).map(({ sessionId }) => sessionId),
         ...(source.focusedDiscussionTargets?.() ?? []).flatMap((thread) =>
           thread.sidecarSessionId ? [thread.sidecarSessionId] : [],
@@ -750,9 +766,10 @@ export const createModelObserver = (
       sync({
         tutor: source.tutorVisible?.() ? source.projection.tutorLearning : undefined,
         selectedConversationId: source.selectedConversationId?.(),
-        subagentTranscriptCatalogs: source
-          .subagentTranscriptParentIds?.()
-          .map((sessionId) => source.projection.subagentCatalog(sessionId)),
+        workerTranscripts: source.subagentTranscriptTargets?.().map((target) => ({
+          target,
+          catalog: source.projection.subagentCatalog(target.parentSessionId),
+        })),
         focusedDiscussionCatalogs: (source.focusedDiscussionOwners?.() ?? []).map((target) => ({
           target,
           discussions: source.projection.discussionCatalog(target.sessionId),
@@ -878,7 +895,28 @@ export const observeModels = (runtime: Runtime, projection: RootProjection, root
     focusedDiscussionOwners: () => root.discussionNavigationStore.ownerTargets,
     focusedDiscussionTargets: () => root.discussionNavigationStore.discussionTargets,
     selectedConversationId: () => root.appShellStore.activeConversation?.sessionId,
-    subagentTranscriptParentIds: () => root.subagentTranscriptDemand.parentSessionIds,
+    subagentTranscriptTargets: () => {
+      const readers = root.subagentTranscriptDemand.targets;
+      const selected =
+        root.workspaceSession?.conversationSessionStore.sideChatStore.target?.navigationTarget;
+      if (
+        selected?.kind !== "subagent" ||
+        readers.some(
+          (reader) =>
+            reader.parentSessionId === selected.sessionId && reader.handleId === selected.handleId,
+        )
+      )
+        return readers;
+      // A focused panel is demand before React mounts it. Independent drawers
+      // can still retain their readers after this focused selection changes.
+      return [
+        ...readers,
+        {
+          parentSessionId: selected.sessionId,
+          handleId: SubagentHandleId.make(selected.handleId),
+        },
+      ];
+    },
     discussionSessionTargets: () => {
       const projectSessions = root.sessionRegistry.discussionSessionDemand;
       const cakeChats = root.cakeChatCollectionStore.registry.sessions;

@@ -1,10 +1,8 @@
 import { Option, Schema } from "effect";
-import { jsonValueSchema } from "../contracts/serialization/json-contract";
 import { ResolvedAgentModel as resolvedAgentModelSchema } from "../contracts/subagents/subagent-data";
 import { toolOperationName } from "./cake-tool";
 import {
   sessionUsageSchema,
-  uiPartSchema,
   type SessionUsage,
   type UiPart,
 } from "../contracts/conversations/session-contract";
@@ -17,7 +15,6 @@ const runPayloadFields = {
   resolvedModel: Schema.optionalKey(resolvedAgentModelSchema),
   fastMode: Schema.optionalKey(Schema.Boolean),
   streaming: Schema.optionalKey(Schema.Boolean),
-  parts: Schema.optionalKey(Schema.Array(Schema.Unknown)),
   usage: Schema.optionalKey(sessionUsageSchema),
   error: Schema.optionalKey(Schema.String),
   message: Schema.optionalKey(Schema.String),
@@ -60,7 +57,7 @@ export interface SubagentRun {
 function payload(value?: string): Payload | undefined {
   if (!value) return undefined;
   try {
-    const parsed = Schema.decodeUnknownSync(jsonValueSchema)(JSON.parse(value));
+    const parsed: unknown = JSON.parse(value);
     const gateway = Schema.decodeUnknownOption(gatewayInputSchema)(parsed);
     return Option.getOrUndefined(
       Schema.decodeUnknownOption(payloadSchema)(
@@ -70,13 +67,6 @@ function payload(value?: string): Payload | undefined {
   } catch {
     return undefined;
   }
-}
-
-function projectedParts(value: ReadonlyArray<unknown> | undefined) {
-  return (value ?? []).flatMap((part) => {
-    const parsed = Schema.decodeUnknownOption(uiPartSchema)(part);
-    return Option.isSome(parsed) ? [parsed.value] : [];
-  });
 }
 
 function settledStatus(payloadStatus: RunPayload["status"], partState: ToolPart["state"]) {
@@ -105,7 +95,7 @@ function runFromPayload(
     resolvedModel: value.resolvedModel ?? fallback?.resolvedModel,
     fastMode: value.fastMode ?? fallback?.fastMode,
     streaming: false,
-    parts: projectedParts(value.parts ?? fallback?.parts),
+    parts: [],
     usage: value.usage ?? fallback?.usage,
     error: value.error ?? fallback?.error,
     released: false,
@@ -114,7 +104,7 @@ function runFromPayload(
   };
 }
 
-/** Reconstructs read-only subagent chats from the parent Pi transcript. */
+/** Reconstructs worker labels and outcomes, never the worker's transcript. */
 export function historicalSubagentRuns(parts: readonly UiPart[]) {
   const runs = new Map<string, SubagentRun>();
   const startByHandle = new Map<string, { part: ToolPart; request?: Payload; output?: Payload }>();
@@ -125,18 +115,6 @@ export function historicalSubagentRuns(parts: readonly UiPart[]) {
       if (run) {
         run.status = part.subagentReport.status;
         run.failurePhase = part.subagentReport.failurePhase;
-        run.parts =
-          run.failurePhase === "start"
-            ? []
-            : [
-                {
-                  id: part.id,
-                  kind: "text",
-                  role: "assistant",
-                  status: part.status,
-                  text: part.text,
-                },
-              ];
         if (run.status === "error") run.error = part.text;
       }
     }
@@ -170,7 +148,6 @@ export function historicalSubagentRuns(parts: readonly UiPart[]) {
             : part.state === "running"
               ? "running"
               : "aborted";
-        run.parts = [];
         run.error =
           output?.error ?? output?.message ?? (part.state === "error" ? part.output : undefined);
       }

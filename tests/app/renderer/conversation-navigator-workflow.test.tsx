@@ -129,10 +129,15 @@ function rowFor(name: string) {
 function settleFixtureWorkers(fixture: ReturnType<typeof renderNavigator>) {
   act(() => {
     for (const catalog of fixture.models.subagentCatalogs)
-      for (const worker of catalog.activities) {
-        worker.status = "complete";
-        worker.streaming = false;
-      }
+      catalog.metadata.splice(
+        0,
+        catalog.metadata.length,
+        ...catalog.metadata.map((worker) => ({
+          ...worker,
+          status: "complete" as const,
+          streaming: false,
+        })),
+      );
   });
 }
 

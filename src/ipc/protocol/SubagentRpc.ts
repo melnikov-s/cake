@@ -5,7 +5,8 @@ import {
   SubagentHandleId,
   SubagentParent,
   SubagentMetadata,
-  SubagentUpdate,
+  SubagentActivity,
+  SubagentWorkerTarget,
 } from "../../contracts/subagents/subagent-data";
 
 import {
@@ -20,9 +21,9 @@ export const SubagentRpc = RpcGroup.make(
     error: SubagentError,
     stream: true,
   }),
-  Rpc.make("subagents.observe", {
-    payload: SubagentParent,
-    success: SubagentUpdate,
+  Rpc.make("subagents.observeWorker", {
+    payload: SubagentWorkerTarget,
+    success: Schema.NullOr(SubagentActivity),
     error: SubagentError,
     stream: true,
   }),

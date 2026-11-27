@@ -980,6 +980,13 @@ invalidate another session's references. Projection defects stop the
 observation and offer an explicit retry; recoverable stream failures retry automatically.
 Feature Stores and Models never access it.
 
+Subagent parent and Sessions catalogs observe ownership and status only. They do
+not hydrate worker runtimes or inspect released Pi transcripts. A focused worker
+panel, an independently mounted worker reader, or an exact message reveal observes
+one public `{ parentSessionId, handleId }` pair. The backend checks ownership before
+reading that worker; the renderer drops its parts when the last demand ends. Worker
+summaries and keyed composer state do not require retaining those parts.
+
 The normal data and command paths are:
 
 ```text

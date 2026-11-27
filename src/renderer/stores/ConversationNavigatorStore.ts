@@ -388,9 +388,7 @@ export class ConversationNavigatorStore extends Store<{
   ): readonly ConversationNavigationEntry[] {
     if (target.kind === "subagent") {
       const catalog = this.subagentsByOwner.get(target.sessionId);
-      const worker = (catalog?.metadataLoaded ? catalog.metadata : catalog?.activities)?.find(
-        (worker) => worker.handleId === target.handleId,
-      );
+      const worker = catalog?.metadata.find((worker) => worker.handleId === target.handleId);
       if (!worker) return [];
       const parent = this.sessionLineage(target.sessionId);
       return parent.length

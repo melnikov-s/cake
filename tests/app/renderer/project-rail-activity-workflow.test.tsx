@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { workerMetadataFixture } from "./fixtures/subagent-projection-fixture";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -494,7 +495,7 @@ it("keeps the project rail idle when worker snapshots change without changing pr
   });
   const workers = fixture.models.subagentCatalog("owner");
   workers.metadataLoaded = true;
-  const worker = {
+  const worker = workerMetadataFixture({
     parentSessionId: "owner",
     handleId: SubagentHandleId.make("10000000-0000-4000-8000-000000000001"),
     anchorPartId: "spawn",
@@ -503,7 +504,7 @@ it("keeps the project rail idle when worker snapshots change without changing pr
     streaming: true,
     released: false,
     resolved: false,
-  };
+  });
   workers.metadata.push(worker);
   fixture.models.projects.runningProjectPaths.push("/cake");
   const committed = vi.fn();

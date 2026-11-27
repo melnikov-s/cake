@@ -13,7 +13,7 @@ import {
   SubagentHandleId,
   SubagentError,
   type SubagentActivity,
-  type SubagentUpdate,
+  type SubagentWorkerTarget,
 } from "../../../../src/contracts/subagents/subagent-data";
 import { subagentLink } from "../../../../src/contracts/subagents/subagent-reference";
 import { App } from "../../../../src/renderer/components/app";
@@ -24,6 +24,7 @@ import { observeModels } from "../../../../src/renderer/observers/models";
 import { projectRecord } from "../fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "../renderer-store-fixture";
 import { handleId, workerActivity } from "../subagent-activity-workflow-fixture";
+import { workerSummary } from "../fixtures/subagent-projection-fixture";
 import { observerClient, observerRuntime } from "./observer-test-runtime";
 
 const sessionId = `project-chat:${"a".repeat(64)}`;
@@ -53,20 +54,14 @@ async function renderWorkerStatus(
   parentParts: Extract<ConversationUpdate, { _tag: "Snapshot" }>["snapshot"]["parts"] = [],
 ) {
   const workers = await Effect.runPromise(
-    SubscriptionRef.make<SubagentUpdate>({
-      _tag: "Snapshot",
-      revision: 1,
-      parentSessionId: sessionId,
-      activities: [
-        workerActivity({
-          parentSessionId: sessionId,
-          status,
-          streaming: status === "running",
-          parts: [],
-        }),
-      ],
-      backgroundActive: true,
-    }),
+    SubscriptionRef.make<SubagentActivity[]>([
+      workerActivity({
+        parentSessionId: sessionId,
+        status,
+        streaming: status === "running",
+        parts: [],
+      }),
+    ]),
   );
   const initialConversation = {
     _tag: "Snapshot",
@@ -91,8 +86,11 @@ async function renderWorkerStatus(
   );
   const disconnected = await Effect.runPromise(Deferred.make<never, SubagentError>());
   const reconnected = await Effect.runPromise(Deferred.make<void>());
-  let workerSubscriptions = 0;
-  const unsubscribed = vi.fn();
+  let disconnectMetadata = false;
+  const metadataStopped = vi.fn();
+  const workerOpened = vi.fn();
+  const workerStopped = vi.fn();
+  let nextWorkerRead: Deferred.Deferred<void> | undefined;
   const runtime = observerRuntime(
     observerClient({
       projects: { observeCatalog: () => Stream.never },
@@ -132,36 +130,36 @@ async function renderWorkerStatus(
       subagents: {
         observeMetadata: ({ parentSessionId }) =>
           parentSessionId === sessionId
-            ? SubscriptionRef.changes(workers).pipe(
-                Stream.filter((update) => update._tag === "Snapshot"),
-                Stream.map((update) =>
-                  update.activities.map((activity) => ({
-                    parentSessionId: activity.parentSessionId,
-                    handleId: activity.handleId,
-                    anchorPartId: activity.anchorPartId,
-                    task: activity.task,
-                    status: activity.status,
-                    streaming: activity.streaming,
-                    released: activity.released ?? false,
-                    resolved: activity.released ?? false,
-                  })),
-                ),
-              )
-            : Stream.succeed([]).pipe(Stream.concat(Stream.never)),
-        observe: (id) =>
-          id === sessionId
             ? Stream.suspend(() => {
-                workerSubscriptions += 1;
-                return workerSubscriptions === 1
-                  ? Stream.merge(
-                      SubscriptionRef.changes(workers),
-                      Stream.fromEffect(Deferred.await(disconnected)),
+                const reconnecting = disconnectMetadata;
+                const summaries = SubscriptionRef.changes(workers).pipe(
+                  Stream.map((activities) => activities.map(workerSummary)),
+                );
+                return reconnecting
+                  ? Stream.fromEffect(Deferred.await(reconnected)).pipe(
+                      Stream.flatMap(() => summaries),
                     )
-                  : Stream.fromEffect(Deferred.await(reconnected)).pipe(
-                      Stream.flatMap(() => SubscriptionRef.changes(workers)),
-                    );
-              }).pipe(Stream.ensuring(Effect.sync(() => unsubscribed())))
-            : Stream.never,
+                  : Stream.merge(summaries, Stream.fromEffect(Deferred.await(disconnected)));
+              }).pipe(Stream.ensuring(Effect.sync(() => metadataStopped())))
+            : Stream.succeed([]).pipe(Stream.concat(Stream.never)),
+        observeWorker: (target: SubagentWorkerTarget) =>
+          Stream.suspend(() => {
+            workerOpened(target);
+            const activity = SubscriptionRef.changes(workers).pipe(
+              Stream.map(
+                (activities) =>
+                  activities.find(
+                    (worker) =>
+                      worker.parentSessionId === target.parentSessionId &&
+                      worker.handleId === target.handleId,
+                  ) ?? null,
+              ),
+            );
+            const gate = nextWorkerRead;
+            return gate
+              ? Stream.fromEffect(Deferred.await(gate)).pipe(Stream.flatMap(() => activity))
+              : activity;
+          }).pipe(Stream.ensuring(Effect.sync(() => workerStopped(target)))),
       },
       scheduledMessages: { observe: () => Stream.never },
     }),
@@ -192,7 +190,9 @@ async function renderWorkerStatus(
   try {
     await user.click(await screen.findByRole("button", { name: "Open Project Chat for project" }));
     await waitFor(() => expect(fixture.root.appShellStore.selection).toMatchObject({ sessionId }));
-    await waitFor(() => expect(fixture.models.subagentCatalog(sessionId).loaded).toBe(true));
+    await waitFor(() =>
+      expect(fixture.models.subagentCatalog(sessionId).metadataLoaded).toBe(true),
+    );
   } catch (error) {
     view.unmount();
     stop();
@@ -200,7 +200,6 @@ async function renderWorkerStatus(
     fixture[Symbol.dispose]();
     throw error;
   }
-  let revision = 1;
   const leaveProject = async () => {
     if (!fixture.root.workspaceNavigatorStore.visible)
       act(() => fixture.root.workspaceNavigatorStore.show("sessions"));
@@ -216,6 +215,7 @@ async function renderWorkerStatus(
     backgroundRunning: () =>
       fixture.root.cakeChatCollectionStore.activityFor(sessionId) === "running",
     async returnToProjectAndExpectIdle() {
+      act(() => fixture.root.workspaceNavigatorStore.show("sessions"));
       await user.click(screen.getByRole("button", { name: "Open Project Chat for project" }));
       await waitFor(() => {
         const row = document.querySelector<HTMLElement>(
@@ -226,8 +226,19 @@ async function renderWorkerStatus(
         expect(within(row!).queryByLabelText(/running descendants/)).toBeNull();
       });
     },
-    unsubscribed,
+    metadataStopped,
+    workerOpened,
+    workerStopped,
+    async pauseNextWorkerRead() {
+      const gate = await Effect.runPromise(Deferred.make<void>());
+      nextWorkerRead = gate;
+      return () => {
+        nextWorkerRead = undefined;
+        return Effect.runPromise(Deferred.succeed(gate, undefined));
+      };
+    },
     async disconnectWorkers() {
+      disconnectMetadata = true;
       await act(async () => {
         await Effect.runPromise(
           Deferred.fail(
@@ -236,15 +247,16 @@ async function renderWorkerStatus(
           ),
         );
       });
-      await waitFor(() => expect(unsubscribed).toHaveBeenCalledOnce());
+      await waitFor(() => expect(metadataStopped).toHaveBeenCalledOnce());
     },
     async reconnectWorkers() {
       await act(async () => {
         await Effect.runPromise(Deferred.succeed(reconnected, undefined));
       });
     },
-    async leaveAndSettleForeground() {
+    async leaveAndSettleForeground(keepNavigator = false) {
       await leaveProject();
+      if (!keepNavigator) act(() => fixture.root.workspaceNavigatorStore.close());
       await act(async () => {
         await Effect.runPromise(
           SubscriptionRef.set(foreground, {
@@ -269,19 +281,7 @@ async function renderWorkerStatus(
     },
     async publishWorkers(activities: SubagentActivity[]) {
       await act(async () => {
-        await Effect.runPromise(
-          SubscriptionRef.set(workers, {
-            _tag: "Snapshot",
-            revision: ++revision,
-            parentSessionId: sessionId,
-            activities,
-            backgroundActive: activities.some(
-              (activity) =>
-                !activity.released &&
-                (activity.status === "queued" || activity.status === "running"),
-            ),
-          }),
-        );
+        await Effect.runPromise(SubscriptionRef.set(workers, activities));
       });
     },
     async [Symbol.asyncDispose]() {
@@ -306,7 +306,8 @@ it.each(
     await using f = await renderWorkerStatus(initial);
     await f.leaveAndSettleForeground();
     expect(f.backgroundRunning()).toBe(true);
-    expect(f.unsubscribed).not.toHaveBeenCalled();
+    expect(f.metadataStopped).not.toHaveBeenCalled();
+    expect(f.workerOpened).not.toHaveBeenCalled();
     await f.publishWorkers([
       workerActivity({
         parentSessionId: sessionId,
@@ -318,8 +319,9 @@ it.each(
       }),
     ]);
     await waitFor(() => expect(f.backgroundRunning()).toBe(false));
-    await waitFor(() => expect(f.unsubscribed).toHaveBeenCalledOnce());
+    await waitFor(() => expect(f.metadataStopped).toHaveBeenCalledOnce());
     await f.returnToProjectAndExpectIdle();
+    expect(f.workerOpened).not.toHaveBeenCalled();
   },
 );
 
@@ -370,9 +372,14 @@ it("evicts a cold Project Chat's worker parts and reopens exact worker links acr
   const catalog = models.subagentCatalog(sessionId);
   const workerStore = root.cakeChatCollectionStore.registry.find(sessionId)!.subagentActivityStore;
   const partCount = () =>
-    catalog.activities.reduce((count, activity) => count + activity.parts.length, 0);
+    [...catalog.transcripts.values()].reduce(
+      (count, transcript) => count + (transcript?.parts.length ?? 0),
+      0,
+    );
 
   await f.publishWorkers([savedWorker("Answer before unload")]);
+  expect(f.workerOpened).not.toHaveBeenCalled();
+  expect(partCount()).toBe(0);
   // At this viewport the navigator overlays the transcript rather than sharing its row.
   act(() => root.workspaceNavigatorStore.close());
   const source = await screen.findByRole("link", { name: "Open source" });
@@ -381,7 +388,7 @@ it("evicts a cold Project Chat's worker parts and reopens exact worker links acr
   await f.user.keyboard("{Enter}");
   expect(await screen.findByText("Answer before unload")).toBeDefined();
   expect(partCount()).toBe(2);
-  expect(f.unsubscribed).not.toHaveBeenCalled();
+  expect(f.workerStopped).not.toHaveBeenCalled();
   // Long-lived panel actions can hold a run descriptor even after the panel stops rendering.
   const retainedRun = workerStore.run(handleId)!;
   expect(retainedRun.parts).toHaveLength(2);
@@ -397,14 +404,14 @@ it("evicts a cold Project Chat's worker parts and reopens exact worker links acr
     </StoreProvider>,
   );
   try {
-    await f.leaveAndSettleForeground();
+    await f.leaveAndSettleForeground(true);
     await waitFor(() =>
       expect(root.cakeChatCollectionStore.registry.observationTargets).not.toContainEqual(
         expect.objectContaining({ sessionId }),
       ),
     );
     expect(partCount()).toBe(2);
-    expect(f.unsubscribed).not.toHaveBeenCalled();
+    expect(f.workerStopped).not.toHaveBeenCalled();
     await f.publishWorkers([savedWorker("Answer while the independent reader is open")]);
     expect(
       await within(reader.container).findByText("Answer while the independent reader is open"),
@@ -414,12 +421,12 @@ it("evicts a cold Project Chat's worker parts and reopens exact worker links acr
   }
 
   for (let cycle = 1; cycle <= 3; cycle += 1) {
-    await waitFor(() => expect(f.unsubscribed).toHaveBeenCalledTimes(cycle));
-    expect(catalog.loaded).toBe(false);
+    await waitFor(() => expect(f.workerStopped).toHaveBeenCalledTimes(cycle));
+    expect(catalog.transcripts.has(handleId)).toBe(false);
     expect(partCount()).toBe(0);
     expect(retainedRun.parts).toHaveLength(0);
     expect(root.cakeChatCollectionStore.registry.targets).toContain(sessionId);
-    expect(catalog.releasedHandleIds).toContain(handleId);
+    expect(catalog.metadata.find((worker) => worker.handleId === handleId)?.released).toBe(true);
     await waitFor(() =>
       expect(root.conversationNavigatorStore.ownedConversations(sessionId)).toContainEqual(
         expect.objectContaining({
@@ -437,14 +444,17 @@ it("evicts a cold Project Chat's worker parts and reopens exact worker links acr
     const open = () => root.navigationStore.openSubagentLink(sessionId, handleId, "answer-entry");
     if (cycle === 1) {
       // The public handle is known, but opening a message must wait for fresh parts.
+      const resume = await f.pauseNextWorkerRead();
       let opening: Promise<void> | undefined;
       await act(async () => {
         opening = open();
       });
-      expect(catalog.loaded).toBe(false);
+      expect(catalog.transcripts.has(handleId)).toBe(false);
       expect(partCount()).toBe(0);
-      await f.reconnectWorkers();
-      await act(async () => opening);
+      await act(async () => {
+        await resume();
+        await opening;
+      });
     } else {
       await act(open);
     }
@@ -457,6 +467,71 @@ it("evicts a cold Project Chat's worker parts and reopens exact worker links acr
     expect(partCount()).toBe(2);
     if (cycle < 3) await f.leaveProject();
   }
+  expect(f.workerOpened.mock.calls).toEqual(
+    Array.from({ length: 4 }, () => [{ parentSessionId: sessionId, handleId }]),
+  );
+});
+
+it("switches between two workers without retaining the previous transcript or loading sibling history", async () => {
+  await using f = await renderWorkerStatus();
+  const { root, models } = f.fixture;
+  const catalog = models.subagentCatalog(sessionId);
+  const first = workerActivity({ parentSessionId: sessionId, parts: [] });
+  const second = workerActivity({
+    parentSessionId: sessionId,
+    handleId: secondHandleId,
+    parts: [],
+    status: "queued",
+  });
+  const otherWorkers = Array.from({ length: 22 }, () =>
+    workerActivity({
+      parentSessionId: sessionId,
+      handleId: SubagentHandleId.make(crypto.randomUUID()),
+      status: "complete",
+      released: true,
+    }),
+  );
+  await f.publishWorkers([first, second, ...otherWorkers]);
+  await waitFor(() => expect(catalog.metadata).toHaveLength(24));
+  expect(f.workerOpened).not.toHaveBeenCalled();
+
+  act(() => root.workspaceNavigatorStore.close());
+  await act(() => root.navigationStore.openSubagentLink(sessionId, first.handleId));
+  await waitFor(() => expect([...catalog.transcripts.keys()]).toEqual([first.handleId]));
+  await f.publishWorkers([
+    {
+      ...first,
+      parts: [
+        {
+          id: "live-tail",
+          kind: "text",
+          role: "assistant",
+          text: "New live worker output",
+          status: "complete",
+        },
+      ],
+    },
+    second,
+    ...otherWorkers,
+  ]);
+  expect(await screen.findByText("New live worker output")).toBeDefined();
+  await act(() => root.navigationStore.openSubagentLink(sessionId, second.handleId));
+  await waitFor(() => expect([...catalog.transcripts.keys()]).toEqual([second.handleId]));
+  expect(f.workerStopped).toHaveBeenCalledWith({
+    parentSessionId: sessionId,
+    handleId: first.handleId,
+  });
+  await f.leaveProject();
+  await waitFor(() => expect(catalog.transcripts.size).toBe(0));
+  await act(() => root.navigationStore.openSubagentLink(sessionId, first.handleId));
+  await waitFor(() => expect([...catalog.transcripts.keys()]).toEqual([first.handleId]));
+  // Reselecting the parent for an exact worker does not briefly reopen its remembered sibling.
+  expect(f.workerOpened.mock.calls).toEqual([
+    [{ parentSessionId: sessionId, handleId: first.handleId }],
+    [{ parentSessionId: sessionId, handleId: second.handleId }],
+    [{ parentSessionId: sessionId, handleId: first.handleId }],
+  ]);
+  expect(catalog.metadata).toHaveLength(24);
 });
 
 it("keeps a hidden Project Chat running until every owned worker settles", async () => {
@@ -483,7 +558,8 @@ it("keeps a hidden Project Chat running until every owned worker settles", async
     }),
   ]);
   expect(f.backgroundRunning()).toBe(true);
-  expect(f.unsubscribed).not.toHaveBeenCalled();
+  expect(f.metadataStopped).not.toHaveBeenCalled();
+  expect(f.workerOpened).not.toHaveBeenCalled();
   await f.publishWorkers([
     workerActivity({ parentSessionId: sessionId, status: "complete", streaming: false, parts: [] }),
     workerActivity({

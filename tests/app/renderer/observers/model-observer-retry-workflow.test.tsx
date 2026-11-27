@@ -76,7 +76,7 @@ it.each(["retry", "expire"])("can %s a stopped observation toast", async (mode) 
             ],
           }).pipe(Stream.concat(Stream.never)),
       },
-      subagents: { observe: () => Stream.never, observeMetadata: () => Stream.never },
+      subagents: { observeMetadata: () => Stream.never },
       scheduledMessages: { observe: () => Stream.never },
     }),
   );

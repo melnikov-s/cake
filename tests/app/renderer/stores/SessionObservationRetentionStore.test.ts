@@ -35,7 +35,7 @@ describe("Session observation-demand integration", () => {
 
     // Monitor real lookups/activity; do not replace the returned Stores or Models.
     const findSession = vi.spyOn(registry, "findSession");
-    const activity = vi.spyOn(SubagentActivityStore.prototype, "activeRuns", "get");
+    const activity = vi.spyOn(SubagentActivityStore.prototype, "hasActiveWorkers", "get");
     try {
       // Installing a method spy invalidates reactive method reads. Warm that
       // instrumentation change before measuring the actual navigation work.

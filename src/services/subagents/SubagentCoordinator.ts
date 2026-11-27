@@ -48,7 +48,7 @@ export interface SubagentHandleState {
   readonly completion: Deferred.Deferred<SubagentResult, SubagentError>;
   readonly runtimeOptions: CakeSessionRuntimeAcquireOptions;
   readonly parentPiHandle?: CakeSessionHandle;
-  /** Terminal workers acquire Pi resources only when their parent is observed or the handle is used. */
+  /** Terminal workers acquire Pi resources only when their own transcript or handle is used. */
   readonly hydrate?: Effect.Effect<void, SubagentError>;
   readonly piHandle?: CakeSessionHandle;
   readonly privateSessionId?: string;

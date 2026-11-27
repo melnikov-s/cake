@@ -6,16 +6,13 @@ import { StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
-import {
-  SubagentHandleId,
-  type SubagentUpdate,
-} from "../../../src/contracts/subagents/subagent-data";
+import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
 import type { Client } from "../../../src/renderer/client/Client";
 import { ProjectRail } from "../../../src/renderer/components/project-rail";
 import { Button } from "../../../src/renderer/components/ui/button";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import type { RootStore } from "../../../src/renderer/stores/RootStore";
-import { applySubagentUpdate } from "../../../src/renderer/reducers/SubagentReducer";
+import { applySubagentUpdate, type SubagentUpdate } from "./fixtures/subagent-projection-fixture";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { workerActivity } from "./subagent-activity-workflow-fixture";
 

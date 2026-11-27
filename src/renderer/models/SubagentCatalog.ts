@@ -1,16 +1,25 @@
-import { Model, child, id, observable } from "r-state-tree";
-import { SubagentActivity } from "./SubagentActivity";
+import { Model, id, observable, transient } from "r-state-tree";
+import type { SessionUsage, UiPart } from "../../contracts/conversations/session-contract";
 import type { SubagentMetadata } from "../../contracts/subagents/subagent-data";
 
-/** Focused Subagent activity projection for one parent Project Session. */
+export interface WorkerTranscript {
+  readonly parts: UiPart[];
+  readonly usage?: SessionUsage;
+  readonly error?: string;
+}
+
+/** Parent summaries and independently demanded Pi transcripts have separate lifetimes. */
 export class SubagentCatalog extends Model {
   @id sessionId = "";
-  loaded = false;
-  observationError: string | undefined;
-  @child(SubagentActivity) activities: SubagentActivity[] = observable([]);
-  releasedHandleIds: string[] = observable([]);
-  backgroundActive = false;
-  /** Cold navigation is independent from the full worker transcript projection. */
   metadataLoaded = false;
+  observationError: string | undefined;
   metadata: SubagentMetadata[] = observable([]);
+  @transient readonly transcripts = observable(new Map<string, WorkerTranscript | null>());
+  @transient readonly transcriptErrors = observable(new Map<string, string>());
+
+  get hasActiveWorkers() {
+    return this.metadata.some(
+      (worker) => !worker.released && (worker.status === "queued" || worker.status === "running"),
+    );
+  }
 }

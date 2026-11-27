@@ -81,11 +81,7 @@ export class CakeChatRegistryStore extends Store<CakeChatRegistryStoreProps> {
             session.sessionId === TUTOR_SESSION_ID ||
             this.props.isVisible(session.sessionId) ||
             isRunning(session.model) ||
-            subagents.activities.some(
-              (activity) =>
-                !subagents.releasedHandleIds.includes(activity.handleId) &&
-                (activity.status === "queued" || activity.status === "running"),
-            ))
+            subagents.hasActiveWorkers)
         );
       })
       .map((session) => this.target(session.sessionId));
