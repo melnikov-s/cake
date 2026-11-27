@@ -343,7 +343,8 @@ export class TutorStore extends Store<{
 
   async send(command: string) {
     const chat = this.chat;
-    if (!this.canSendCommand || !chat?.canSubmitValue(command)) return false;
+    if (!this.canSendCommand || !chat) return false;
+    // Chat's admission checks the actual composer draft after staging this command.
     return chat.submit(command);
   }
 }
