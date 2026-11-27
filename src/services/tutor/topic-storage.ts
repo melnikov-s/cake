@@ -209,8 +209,6 @@ export function openTopicStorage(path: string, now = Date.now) {
       });
     },
     activeBookSection: books.activeSection,
-    readBookChapter: books.readChapter,
-    readBookSection: books.readSection,
     citePage: books.cite,
     hasBook: books.known,
     findBookHash: books.findHash,

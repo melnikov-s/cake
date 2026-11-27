@@ -64,12 +64,15 @@ it("extracts a real PDF in a worker, deduplicates its hash, validates citations 
     const [, first, second] = book.chapters;
     if (!first || !second || !second.sections[0]) throw new Error("No chapters to test");
     expect(book.activeChapterId).toBe(first.id);
-    expect(storage.readBookSection(book.id, book.chapters[0]!.id)).toBeNull();
-    expect(storage.readBookSection(book.id, second.id, first.sections[0]!.id)).toBeNull();
-    expect(storage.readBookSection(book.id, second.id)).toMatchObject({
-      printedPages: [3, 4],
-      text: expect.stringContaining("PRIVATE_OTHER_SECTION"),
-    });
+    const checkpoint = storage.checkpoints.resolveSource({ itemId: book.id, chapterId: second.id });
+    expect(checkpoint.chapter?.passages).toMatchObject([
+      { physicalPage: 4, printedPage: 3, text: expect.stringContaining("PRIVATE_OTHER_SECTION") },
+      { physicalPage: 5, printedPage: 4, text: expect.stringContaining("Last source page") },
+    ]);
+    expect(JSON.stringify(checkpoint)).not.toContain("Exact citation phrase");
+    expect(() =>
+      storage.checkpoints.resolveSource({ itemId: second.id, chapterId: second.id }),
+    ).toThrow("does not belong");
     expect(storage.getContext()).toMatchObject({ activeChapterId: first.id });
     expect(storage.citePage(book.id, { printedPage: 2 }, "Exact citation phrase")).toEqual({
       bookId: book.id,
