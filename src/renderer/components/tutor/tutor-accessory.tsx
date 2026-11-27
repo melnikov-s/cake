@@ -1,9 +1,9 @@
-import { lazy, Suspense, useState } from "react";
-import { observer, useStore } from "r-state-tree/react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
+import { observer } from "r-state-tree/react";
 import { tutorPageLabel } from "../../../contracts/tutor/tutor-page-display";
-import { RootStore } from "../../stores/RootStore";
 import type { TutorStore } from "../../stores/TutorStore";
-import { WorkspaceTabStrip } from "../workspace-tab-strip";
+import { WorkspaceSourceList } from "../workspace-source-list";
+import type { WorkspaceTab } from "../workspace-tab-strip";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { NavItem } from "../ui/nav-item";
@@ -32,88 +32,74 @@ import {
 
 const TutorPdfViewer = lazy(() => import("./tutor-pdf-viewer"));
 
-export const TutorAccessory = observer(function TutorAccessory() {
-  const tutor = useStore(RootStore).tutorStore;
+type TutorTab = TutorStore["tab"];
+
+const tutorTabs: Record<TutorTab, { label: string; icon: ReactNode }> = {
+  library: { label: "Library", icon: <GraduationCapIcon /> },
+  chapters: { label: "Chapters", icon: <SkillIcon /> },
+  pdf: { label: "PDF", icon: <FileIcon /> },
+  skills: { label: "Skill Map", icon: <SkillIcon /> },
+  "mind-map": { label: "Mind Map", icon: <BranchIcon /> },
+};
+
+export function tutorAccessory(tutor: TutorStore) {
+  const active = tutor.props.learning.state?.active;
+  const available: readonly TutorTab[] =
+    active?.kind === "book"
+      ? ["library", "chapters", "pdf", "mind-map"]
+      : active?.kind === "topic"
+        ? ["library", "skills", "mind-map"]
+        : ["library"];
+  const selected = available.includes(tutor.tab) ? tutor.tab : "library";
+  const tabs: WorkspaceTab[] = available.map((id) => ({
+    id,
+    ...tutorTabs[id],
+    active: selected === id,
+    onSelect: () => tutor.show(id),
+  }));
+  return { tabs, content: <TutorAccessoryContent tutor={tutor} tab={selected} /> };
+}
+
+const TutorAccessoryContent = observer(function TutorAccessoryContent({
+  tutor,
+  tab,
+}: {
+  tutor: TutorStore;
+  tab: TutorStore["tab"];
+}) {
   const { state, error } = tutor.props.learning;
-  const hasScopedTab =
-    state?.active?.kind === "book" ? tutor.tab === "chapters" : tutor.tab === "skills";
-  const showPdf = tutor.tab === "pdf" && tutor.pdfBook;
-  const showMindMap = Boolean(state?.active && tutor.tab === "mind-map");
-  const library = !showPdf && !hasScopedTab && !showMindMap;
-  const scope = state?.active?.kind === "book" ? "chapters" : "skills";
+  const pdf = tab === "pdf" ? tutor.pdfBook : undefined;
   return (
     <>
-      <header className="@container flex h-11 shrink-0 items-center border-b border-hairline-subtle px-3.5">
-        <WorkspaceTabStrip
-          label="Tutor content"
-          showWidgets={false}
-          tabs={[
-            {
-              id: "library",
-              label: "Library",
-              icon: <GraduationCapIcon />,
-              active: library,
-              onSelect: () => tutor.show("library"),
-            },
-            {
-              id: scope,
-              label: scope === "chapters" ? "Chapters" : "Skill Map",
-              icon: <SkillIcon />,
-              active: hasScopedTab,
-              onSelect: () => tutor.show(scope),
-            },
-            ...(state?.active
-              ? [
-                  {
-                    id: "mind-map",
-                    label: "Mind Map",
-                    icon: <BranchIcon />,
-                    active: showMindMap,
-                    onSelect: () => tutor.show("mind-map"),
-                  },
-                ]
-              : []),
-            ...(tutor.pdfBook
-              ? [
-                  {
-                    id: "pdf",
-                    label: "PDF",
-                    icon: <FileIcon />,
-                    active: Boolean(showPdf),
-                    onSelect: () => tutor.show("pdf" as const),
-                  },
-                ]
-              : []),
-          ]}
-        />
-      </header>
       {(error || tutor.error) && (
         <p role="alert" className="px-3.5 pt-2 text-xs text-destructive">
           {error ?? tutor.error}
         </p>
       )}
-      {showPdf ? (
+      {pdf ? (
         <Suspense fallback={<LoadingState label="Opening PDF" />}>
-          <TutorPdfViewer key={showPdf.id} tutor={tutor} book={showPdf} />
+          <TutorPdfViewer key={pdf.id} tutor={tutor} book={pdf} />
         </Suspense>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
-          {library ? (
+        <WorkspaceSourceList label="Tutor study material" className="pt-3">
+          {tab === "library" ? (
             <TutorLibrary tutor={tutor} />
-          ) : showMindMap ? (
-            tutor.center?.kind === "mind-map" ? (
-              <p className="text-xs text-muted-foreground">Mind Map is open in the center.</p>
-            ) : (
-              <TutorMindMapView tutor={tutor} />
-            )
-          ) : state?.active?.kind === "topic" ? (
-            <TutorSkillMap learning={state.active} />
-          ) : tutor.book ? (
+          ) : tab === "chapters" ? (
             <TutorChapters tutor={tutor} />
           ) : (
-            <p className="text-xs text-muted-foreground">Select a topic in Library.</p>
+            <div className="px-1.5">
+              {tab === "mind-map" ? (
+                tutor.center?.kind === "mind-map" ? (
+                  <p className="text-xs text-muted-foreground">Mind Map is open in the center.</p>
+                ) : (
+                  <TutorMindMapView tutor={tutor} />
+                )
+              ) : state?.active?.kind === "topic" ? (
+                <TutorSkillMap learning={state.active} />
+              ) : null}
+            </div>
           )}
-        </div>
+        </WorkspaceSourceList>
       )}
     </>
   );
@@ -126,19 +112,19 @@ const TutorLibrary = observer(function TutorLibrary({ tutor }: { tutor: TutorSto
       <Button
         size="sm"
         variant="outline"
-        className="gap-1.5"
+        className="mx-1.5 gap-1.5"
         disabled={!state || tutor.busy}
         onClick={() => void tutor.importPdf()}
       >
         <PlusIcon /> {tutor.importing ? "Importing PDF…" : "Upload PDF Book"}
       </Button>
-      <p className="mt-1.5 mb-3 text-xs text-muted-foreground">
+      <p className="mx-1.5 mt-1.5 mb-3 text-xs text-muted-foreground">
         Without bookmarks, Tutor can send short excerpts to your configured model to estimate
         chapters.
       </p>
       {tutor.creating ? (
         <form
-          className="space-y-2"
+          className="mx-1.5 space-y-2"
           onSubmit={(event) => {
             event.preventDefault();
             void tutor.createTopic();
@@ -167,7 +153,7 @@ const TutorLibrary = observer(function TutorLibrary({ tutor }: { tutor: TutorSto
         <Button
           size="sm"
           variant="outline"
-          className="gap-1.5"
+          className="mx-1.5 gap-1.5"
           disabled={!state || tutor.busy}
           onClick={() => tutor.beginTopic()}
         >
@@ -175,7 +161,7 @@ const TutorLibrary = observer(function TutorLibrary({ tutor }: { tutor: TutorSto
         </Button>
       )}
       {!state ? (
-        <p role="status" className="mt-3 text-xs text-muted-foreground">
+        <p role="status" className="mx-1.5 mt-3 text-xs text-muted-foreground">
           Opening Library…
         </p>
       ) : (
@@ -183,7 +169,7 @@ const TutorLibrary = observer(function TutorLibrary({ tutor }: { tutor: TutorSto
           const items = state.items.filter((item) => item.kind === kind);
           return (
             <section key={kind}>
-              <h2 className="mt-4 mb-1.5 text-xs font-medium text-muted-foreground">
+              <h2 className="mx-1.5 mt-4 mb-1.5 text-xs font-medium text-muted-foreground">
                 {kind === "book" ? "Books (PDF)" : "Topics"}
               </h2>
               {items.length ? (
@@ -247,7 +233,7 @@ const TutorLibrary = observer(function TutorLibrary({ tutor }: { tutor: TutorSto
                   })}
                 </ul>
               ) : (
-                <p className="text-xs text-muted-foreground">
+                <p className="mx-1.5 text-xs text-muted-foreground">
                   {kind === "book" ? "No books yet." : "No topics yet."}
                 </p>
               )}
@@ -277,8 +263,8 @@ const TutorChapters = observer(function TutorChapters({ tutor }: { tutor: TutorS
   };
   return (
     <section aria-label="Book chapters">
-      <h2 className="mb-1 text-sm font-semibold">{book.title}</h2>
-      <p className="mb-3 text-xs text-muted-foreground">
+      <h2 className="mx-1.5 mb-1 text-sm font-semibold">{book.title}</h2>
+      <p className="mx-1.5 mb-3 text-xs text-muted-foreground">
         {book.outlineSource === "bookmarks"
           ? "PDF bookmarks"
           : book.outlineSource === "estimated"
@@ -286,7 +272,7 @@ const TutorChapters = observer(function TutorChapters({ tutor }: { tutor: TutorS
             : "Local outline"}{" "}
         · {book.pageCount} PDF pages
       </p>
-      <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Book progress">
+      <div className="mx-1.5 mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Book progress">
         {progress && <Badge size="sm">{bookProgressLabel(progress)}</Badge>}
         {due > 0 && (
           <Badge size="sm" variant="warning">
@@ -300,7 +286,7 @@ const TutorChapters = observer(function TutorChapters({ tutor }: { tutor: TutorS
         ))}
       </div>
       {book.warning && (
-        <p role="status" className="mb-3 text-xs text-foreground">
+        <p role="status" className="mx-1.5 mb-3 text-xs text-foreground">
           {book.warning}
         </p>
       )}

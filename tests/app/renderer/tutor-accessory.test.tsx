@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
 import { expect, it, vi } from "vitest";
 import type { TutorBook, TutorState } from "../../../src/contracts/tutor/tutor-state";
-import { TutorAccessory } from "../../../src/renderer/components/tutor/tutor-accessory";
+import { WorkspaceNavigator } from "../../../src/renderer/components/workspace-navigator";
 import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-fixture";
 
 const book: TutorBook = {
@@ -112,15 +112,23 @@ it("opens an inactive chapter's checkpoint without selecting it or hiding active
   };
   const tutorSelect = vi.fn(async () => initialState);
   using fixture = createRendererStoreFixture({ client: { cakeChats: { tutorSelect } } });
+  fixture.root.appShellStore.selectWorkspace("tutor");
   fixture.models.tutorLearning.state = initialState;
   using _view = unmountOnDispose(
     render(
       <StoreProvider store={fixture.root}>
-        <TutorAccessory />
+        <WorkspaceNavigator />
       </StoreProvider>,
     ),
   );
-  const libraryBook = screen.getByRole("button", { name: /^Fractions/ });
+  const workspace = screen.getByRole("complementary", { name: "Workspace" });
+  const tabs = within(workspace).getByRole("group", { name: "Tutor content" });
+  expect(
+    within(tabs)
+      .getAllByRole("button")
+      .map(({ textContent }) => textContent),
+  ).toEqual(["Library", "Chapters", "PDF", "Mind Map"]);
+  const libraryBook = within(workspace).getByRole("button", { name: /^Fractions/ });
   expect(libraryBook.textContent).toContain("Current: Unit fractions · Fraction parts");
   expect(libraryBook.textContent).toContain("1/2 chapters at independent mastery");
   expect(libraryBook.textContent).toContain(

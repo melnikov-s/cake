@@ -63,11 +63,9 @@ export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
                 ? "Settings"
                 : surface === "artifact-library"
                   ? "All artifacts"
-                  : surface === "tutor"
-                    ? "Tutor"
-                    : surface === "cake-chat"
-                      ? "Cake Chat"
-                      : (extensionUi.title ?? (session ? store.sessionTitle : "Cake"))}
+                  : surface === "cake-chat"
+                    ? "Cake Chat"
+                    : (extensionUi.title ?? (session ? store.sessionTitle : "Cake"))}
         </strong>
       </div>
       <div className="flex min-w-0 shrink-0 items-center gap-1.5 [app-region:no-drag]">
