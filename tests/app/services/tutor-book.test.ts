@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { tutorContextSection } from "../../../src/services/pi-durable/durable-tutor";
+import { tutorRequestMessages } from "../../../src/services/pi-durable/durable-tutor";
 import { importTutorBook, readTutorPdfChunk } from "../../../src/services/tutor/book-files";
 import {
   extractTutorPdf,
@@ -189,7 +189,7 @@ it("splits a single dense page under budget without losing text or provenance", 
   expect(chunks.map((chunk) => chunk.text.replace("[PDF page 1]\n", "")).join(" ")).toBe(dense);
 });
 
-// A model-facing section is rendered from the currently committed SQLite selection, not an input history copy.
+// Provider grounding uses the committed SQLite selection, never an input history copy.
 it("switches dynamic grounding without carrying foreign sections into a topic", async () => {
   const root = await mkdtemp(join(tmpdir(), "cake-tutor-context-"));
   const file = join(root, "source.pdf");
@@ -200,24 +200,20 @@ it("switches dynamic grounding without carrying foreign sections into a topic", 
     if (active?.kind !== "book") throw new Error("No book");
     const [, , chapter] = active.chapters;
     if (!chapter?.sections[0]) throw new Error("No second lesson");
-    // Simulate separate prompt renders around the current section changing.
-    const render = tutorContextSection(storage).render;
-    expect(String(await Reflect.apply(render, undefined, []))).toContain("Exact citation phrase");
-    expect(String(await Reflect.apply(render, undefined, []))).not.toContain(
-      "PRIVATE_OTHER_SECTION",
-    );
+    const project = tutorRequestMessages(storage);
+    const prompt = () => JSON.stringify(project([]));
+    expect(prompt()).toContain("Exact citation phrase");
+    expect(prompt()).not.toContain("PRIVATE_OTHER_SECTION");
     storage.select({
       _tag: "SelectBookSection",
       bookId: active.id,
       chapterId: chapter.id,
       sectionId: chapter.sections[0].id,
     });
-    expect(String(await Reflect.apply(render, undefined, []))).toContain("PRIVATE_OTHER_SECTION");
-    expect(String(await Reflect.apply(render, undefined, []))).not.toContain(
-      "Exact citation phrase",
-    );
+    expect(prompt()).toContain("PRIVATE_OTHER_SECTION");
+    expect(prompt()).not.toContain("Exact citation phrase");
     storage.select({ _tag: "CreateTopic", title: "A new topic" });
-    const topic = String(await Reflect.apply(render, undefined, []));
+    const topic = prompt();
     expect(topic).toContain("A new topic");
     expect(topic).not.toContain("PDF page");
   } finally {

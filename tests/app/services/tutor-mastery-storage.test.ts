@@ -9,7 +9,6 @@ import type {
   TutorCheckpointTarget,
 } from "../../../src/contracts/tutor/tutor-checkpoint";
 import { bookStorage } from "../../../src/services/tutor/book-storage";
-import { checkpointSectionSource } from "../../../src/services/tutor/checkpoint-source";
 import { openCheckpointStorage } from "../../../src/services/tutor/checkpoint-storage";
 import { openTutorMasteryStorage } from "../../../src/services/tutor/mastery-storage";
 import { openTopicStorage } from "../../../src/services/tutor/topic-storage";
@@ -96,16 +95,9 @@ function fixture() {
       if (chapterId === undefined && itemId === topic.id)
         return { label: topic.title, skills: mastery.readTopicSkills(itemId) };
       if (chapterId === undefined) throw new Error("Expected a chapter target");
-      const source = books.readChapter(itemId, chapterId);
-      const section = books.readSection(itemId, chapterId);
       const placed = mastery.readChapter(itemId, chapterId);
-      if (!source || !section || !placed) throw new Error("Missing chapter source");
-      return checkpointSectionSource({
-        chapterTitle: source.chapter.title,
-        currentSectionId: source.currentSectionId,
-        sections: [section],
-        skills: placed.skills,
-      });
+      if (!placed) throw new Error("Missing chapter source");
+      return { ...books.readCheckpointChapter(itemId, chapterId), skills: placed.skills };
     },
   });
   return {

@@ -9,7 +9,6 @@ import {
   oralRubricGrade,
   type QuizQuestionKey,
 } from "../../../src/contracts/tutor/tutor-checkpoint";
-import { checkpointSectionSource } from "../../../src/services/tutor/checkpoint-source";
 import { openCheckpointStorage } from "../../../src/services/tutor/checkpoint-storage";
 
 const chapter = { itemId: "book", chapterId: "other-chapter" };
@@ -100,20 +99,20 @@ function fixture(path = ":memory:") {
         return { label: "Linear algebra", skills: [] };
       if (target.itemId !== chapter.itemId || target.chapterId !== chapter.chapterId)
         throw new Error("Unknown checkpoint target");
-      return checkpointSectionSource({
-        chapterTitle: "Other chapter",
-        currentSectionId: "active-section",
+      return {
+        label: "Other chapter",
         skills: [{ id: "skill", title: "Invariant" }],
-        sections: [
-          { id: "blank", title: "No text", text: " ", printedPages: [17] },
-          {
-            id: "different-section",
-            title: "Selected excerpt",
-            text: "Quoted content",
-            printedPages: [18],
-          },
-        ],
-      });
+        chapter: {
+          passages: [
+            {
+              sectionTitle: "Selected excerpt",
+              physicalPage: 19,
+              printedPage: 18,
+              text: "Quoted content",
+            },
+          ],
+        },
+      };
     },
   });
   return { storage, db, close, onChange, applyCredits };
@@ -135,7 +134,7 @@ describe("Tutor checkpoint learning data", () => {
     const path = join(dir, "learning.sqlite");
     const { storage, db, close, onChange } = fixture(path);
     const quiz = quizOf(storage.startQuiz(quizInput, "start-turn"));
-    expect(quiz.sourceLabel).toBe("Other chapter · Selected excerpt");
+    expect(quiz.sourceLabel).toBe("Other chapter");
     expect(quiz.questions[0]).not.toHaveProperty("correctOptionId");
     expect(quiz.questions[1]).not.toHaveProperty("rubricHint");
     expect(storage.startQuiz(quizInput, "start-turn").id).toBe(quiz.id);

@@ -325,9 +325,10 @@ export async function openDurableChatEngine(options: {
         const policy = await Schema.decodeUnknownPromise(ContextPolicy)(
           (await harness.snapshot(ContextPolicyDoc, root.id, context)) ?? { requestHead: null },
         );
+        const projected = projectRequest(active.messages);
         const previousRequest =
           policy?.requestHead === (active.head?.id ?? null) &&
-          policy.requestSystem === durableSystemFingerprint(active.messages) &&
+          policy.requestSystem === durableSystemFingerprint(projected) &&
           policy?.request?.provider === model.provider &&
           policy.request.modelId === model.id
             ? policy.request
@@ -337,7 +338,7 @@ export async function openDurableChatEngine(options: {
           options.contextLimitTokens?.() ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS,
           streamOptions?.maxTokens,
         );
-        const before = durableContextBreakdown(projectRequest(active.messages));
+        const before = durableContextBreakdown(projected);
         const reason = cakeChatSummaryReason(
           { ...before, limitTokens: limit, cache: previousRequest },
           now(),
@@ -506,13 +507,12 @@ export async function openDurableChatEngine(options: {
           const requestedAt = now();
           await acknowledgeScheduledInputs(root, options.storage, requestedAt);
           const evidence = durableCacheEvidence(model.api);
+          const outgoing = projectRequest(active.messages);
           preparing = false;
           const source = options.models.streamSimple(
             model,
             {
-              messages: projectRequest(active.messages).map((message) =>
-                withoutDurableInputPresentation(message),
-              ),
+              messages: outgoing.map((message) => withoutDurableInputPresentation(message)),
             },
             {
               ...streamOptions,
@@ -576,7 +576,7 @@ export async function openDurableChatEngine(options: {
                 if (streamOptions?.cacheRetention)
                   policy.request.retention = streamOptions.cacheRetention;
                 policy.requestHead = active.head?.id ?? null;
-                policy.requestSystem = durableSystemFingerprint(active.messages);
+                policy.requestSystem = durableSystemFingerprint(outgoing);
               }, context);
             }
             stream.push(project ? await project(event) : event);
@@ -802,14 +802,14 @@ export async function openDurableChatEngine(options: {
             throw new Error("Wait for this chat to finish before compacting.");
           const revision = contextRevision;
           const active = await root.context(context);
-          const before = durableContextBreakdown(active.messages);
+          const before = durableContextBreakdown(projectRequest(active.messages));
           const system = getCurrentSystemMessage(active.messages);
           const base = system ? [system] : [];
           const { limit } = durableAdmission(
             model,
             options.contextLimitTokens?.() ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS,
           );
-          const remaining = limit - durableContextBreakdown(base).totalTokens;
+          const remaining = limit - durableContextBreakdown(projectRequest(base)).totalTokens;
           if (remaining < 128)
             throw new Error("Instructions cannot fit the Cake Chat context limit.");
           activity = "summarizing";
@@ -829,7 +829,7 @@ export async function openDurableChatEngine(options: {
               timestamp: now(),
             },
           ];
-          const after = durableContextBreakdown(messages).totalTokens;
+          const after = durableContextBreakdown(projectRequest(messages)).totalTokens;
           if (after >= limit)
             throw new Error("Summarized context cannot fit the Cake Chat context limit.");
           await root.commit(async (tx) => {
@@ -869,15 +869,16 @@ export async function openDurableChatEngine(options: {
             : undefined;
         const configuredLimitTokens =
           options.contextLimitTokens?.() ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS;
+        const projected = projectRequest(active.messages);
         const cache =
           policy?.requestHead === (active.head?.id ?? null) &&
-          policy.requestSystem === durableSystemFingerprint(active.messages) &&
+          policy.requestSystem === durableSystemFingerprint(projected) &&
           policy?.request?.provider === model.provider &&
           policy.request.modelId === model.id
             ? policy.request
             : undefined;
         const status: CakeChatContextStatus = {
-          ...durableContextBreakdown(active.messages, handoff),
+          ...durableContextBreakdown(projected, handoff),
           limitTokens: durableAdmission(model, configuredLimitTokens).limit,
           configuredLimitTokens,
           modelLimitTokens: model.contextWindow,

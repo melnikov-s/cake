@@ -8,6 +8,7 @@ import {
   tutorPhysicalPage,
 } from "../../contracts/tutor/tutor-page-display";
 import { planTutorSections, type planTutorOutline } from "./book-pipeline";
+import { checkpointChapterSource } from "./checkpoint-source";
 
 const BookRow = Schema.Struct({
   id: TutorItemId,
@@ -109,50 +110,33 @@ export function bookStorage(db: DatabaseSync) {
   };
   const sectionFields = `s.id, s.title, s.start_page AS startPage, s.end_page AS endPage,
     s.token_estimate AS tokenEstimate, s.plain_text AS text`;
-  const sectionWithLabels = (
-    row: ReturnType<ReturnType<DatabaseSync["prepare"]>["get"]>,
-    offset: number,
-  ) => {
-    if (!row) return null;
-    const section = Schema.decodeUnknownSync(SectionText)(row);
-    const start = Math.max(section.startPage, offset);
-    return {
-      ...section,
-      printedPages: Array.from(
-        { length: Math.max(0, section.endPage - start + 1) },
-        (_, i) => start + i - offset + 1,
-      ),
-    };
-  };
+  const checkpointChapter = db.prepare(`SELECT c.title, b.page_one AS pageOneOffset
+    FROM tutor_chapters c JOIN tutor_books b ON b.id = c.book_id WHERE b.id = ? AND c.id = ?`);
+  const checkpointSections = db.prepare(`SELECT id FROM tutor_sections
+    WHERE chapter_id = ? AND has_text = 1 ORDER BY position`);
+  const checkpointSection = db.prepare(`SELECT ${sectionFields} FROM tutor_sections s
+    WHERE s.chapter_id = ? AND s.id = ?`);
+  const decodeCheckpointChapter = Schema.decodeUnknownSync(
+    Schema.Struct({
+      title: Schema.String,
+      pageOneOffset: TutorBookOutline.fields.pageOneOffset,
+    }),
+  );
   return {
     get,
-    readChapter(bookId: string, chapterId: string) {
-      const book = get(bookId);
-      const chapter = book?.chapters.find((candidate) => candidate.id === chapterId);
-      if (!book || !chapter) return null;
-      return {
-        title: book.title,
-        pageOneOffset: book.pageOneOffset,
-        currentSectionId: book.activeSectionId,
-        chapter,
-      };
-    },
-    readSection(bookId: string, chapterId: string, sectionId?: string) {
-      const book = rowFor(bookId);
-      if (!book) return null;
-      const base = `SELECT ${sectionFields} FROM tutor_sections s JOIN tutor_chapters c ON c.id = s.chapter_id WHERE c.book_id = ? AND c.id = ?`;
-      if (sectionId)
-        return sectionWithLabels(
-          db.prepare(`${base} AND s.id = ?`).get(bookId, chapterId, sectionId),
-          book.pageOneOffset,
-        );
-      // Select one readable chunk in SQL: prefer the retained lesson, without reading the entire chapter.
-      return sectionWithLabels(
-        db
-          .prepare(`${base} AND s.has_text = 1 ORDER BY (s.id = ?) DESC, s.position LIMIT 1`)
-          .get(bookId, chapterId, book.activeSectionId),
-        book.pageOneOffset,
-      );
+    readCheckpointChapter(bookId: string, chapterId: string) {
+      const row = checkpointChapter.get(bookId, chapterId);
+      if (!row) throw new Error("That chapter does not belong to this book");
+      const { title, pageOneOffset } = decodeCheckpointChapter(row);
+      return checkpointChapterSource({
+        chapterTitle: title,
+        pageOneOffset,
+        sections: checkpointSections.all(chapterId),
+        readSection: ({ id }) =>
+          Schema.decodeUnknownSync(SectionText)(
+            checkpointSection.get(chapterId, Schema.decodeUnknownSync(TutorItemId)(id)),
+          ),
+      });
     },
     known: (id: string) => Boolean(rowFor(id)),
     activate,

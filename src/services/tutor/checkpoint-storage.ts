@@ -29,6 +29,38 @@ const StoredCheckpoint = Schema.Union([
 ]);
 type StoredCheckpoint = typeof StoredCheckpoint.Type;
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(StoredCheckpoint));
+const MAX_RECENT_RESULTS = 4;
+const brief = (text: string) =>
+  text.length > 320 ? `${text.slice(0, 319).replace(/[\uD800-\uDBFF]$/, "")}…` : text;
+
+function recentResult(checkpoint: StoredCheckpoint) {
+  const { result } = checkpoint;
+  if (!result) return [];
+  const grade = {
+    kind: checkpoint.kind,
+    title: brief(checkpoint.title),
+    scorePct: result.scorePct,
+    letterGrade: result.letterGrade,
+    passed: result.passed,
+  };
+  if (checkpoint.kind === "oral" && checkpoint.result) {
+    return [{ ...grade, weakAreas: checkpoint.result.weakestAreas.slice(0, 3).map(brief) }];
+  }
+  if (checkpoint.kind !== "quiz" || !checkpoint.result) return [];
+  return [
+    {
+      ...grade,
+      summary: brief(checkpoint.result.summaryNotes),
+      weakAreas: checkpoint.result.feedback
+        .filter(({ points }) => points < 2)
+        .slice(0, 3)
+        .map(({ questionId, feedback }) => ({
+          question: brief(checkpoint.questions.find(({ id }) => id === questionId)?.prompt ?? ""),
+          feedback: brief(feedback),
+        })),
+    },
+  ];
+}
 
 interface CheckpointCredit {
   readonly skillId: string;
@@ -104,6 +136,9 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
     WHERE c.rowid = (SELECT max(p.rowid) FROM tutor_checkpoints AS p
       WHERE p.item_id = c.item_id AND p.chapter_id = c.chapter_id AND p.kind = c.kind)
     ORDER BY c.rowid DESC`);
+  const recentCompleted = db.prepare(`SELECT data FROM tutor_checkpoints
+    WHERE item_id = ? AND chapter_id = ? AND json_type(data, '$.result') = 'object'
+    ORDER BY rowid DESC LIMIT ?`);
   const insert = db.prepare("INSERT INTO tutor_checkpoints VALUES (?, ?, ?, ?, ?, ?)");
   const update = db.prepare("UPDATE tutor_checkpoints SET data = ? WHERE id = ?");
   const get = (id: string) => {
@@ -201,6 +236,10 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
 
   return {
     read: () => current.all().map((row) => publicCheckpoint(decode(row.data))),
+    readRecentResults: ({ itemId, chapterId }: TutorCheckpointTarget) =>
+      recentCompleted
+        .all(itemId, chapterId ?? "", MAX_RECENT_RESULTS)
+        .flatMap((row) => recentResult(decode(row.data))),
     resolveSource: options.resolveSource,
     startQuiz(input: StartInput & { questions: readonly QuizQuestionKey[] }, entryId: string) {
       return start(input, "quiz", entryId, (source, base) => {
@@ -219,9 +258,9 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
           checkSkill(source, question.skillId);
           if (
             question.citedPage !== undefined &&
-            !source.section?.printedPages.includes(question.citedPage)
+            !source.chapter?.passages.some(({ printedPage }) => printedPage === question.citedPage)
           )
-            throw new Error("Quiz citation is outside the checkpoint source section");
+            throw new Error("Quiz citation is outside the sampled checkpoint source");
           if (question.kind === "mcq") {
             const choices = uniqueIndex(question.options ?? [], (option) => option.id);
             if (

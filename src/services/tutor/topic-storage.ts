@@ -10,7 +10,6 @@ import {
 } from "../../contracts/tutor/tutor-state";
 import type { TutorMindMapInput, TutorMindMapScope } from "../../contracts/tutor/tutor-mind-map";
 import { bookStorage } from "./book-storage";
-import { checkpointSectionSource } from "./checkpoint-source";
 import { openCheckpointStorage, type CheckpointStorageOptions } from "./checkpoint-storage";
 import { openTutorMasteryStorage } from "./mastery-storage";
 import { makeTutorMindMapStorage } from "./mind-map-storage";
@@ -139,16 +138,12 @@ export function openTopicStorage(path: string, now = Date.now) {
         skills: mastery.readTopicSkills(itemId).map(({ id, title }) => ({ id, title })),
       };
     }
-    const chapter = books.readChapter(itemId, chapterId);
     const placed = mastery.readChapter(itemId, chapterId);
-    if (!chapter || !placed) throw new Error("That chapter does not belong to this book");
-    const section = books.readSection(itemId, chapterId);
-    return checkpointSectionSource({
-      chapterTitle: chapter.chapter.title,
-      currentSectionId: chapter.currentSectionId,
-      sections: section ? [section] : [],
+    if (!placed) throw new Error("That chapter does not belong to this book");
+    return {
+      ...books.readCheckpointChapter(itemId, chapterId),
       skills: placed.skills.map(({ id, title }) => ({ id, title })),
-    });
+    };
   };
   const checkpoints = openCheckpointStorage(db, {
     resolveSource,

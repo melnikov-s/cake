@@ -39,11 +39,10 @@ import { openTopicStorage } from "../tutor/topic-storage";
 import { importTutorBook, readTutorPdfChunk } from "../tutor/book-files";
 import {
   markTutorContext,
-  tutorContextSection,
+  tutorRequestMessages,
   tutorTools,
   TUTOR_INSTRUCTIONS,
 } from "./durable-tutor";
-import { tutorCheckpointRequestMessages } from "./durable-tutor-checkpoints";
 import { dirname, join } from "node:path";
 import type {
   Attachment,
@@ -541,9 +540,7 @@ export async function createDurableCakeChatRuntime(
             () => tool.execute(args, api, context),
           ),
       })),
-      sections: topics
-        ? [tutorContextSection(topics)]
-        : [presetContextSection(options.modelPresets)],
+      ...(!topics && { sections: [presetContextSection(options.modelPresets)] }),
     }),
   );
   let publishing: Promise<void> | undefined;
@@ -592,7 +589,7 @@ export async function createDurableCakeChatRuntime(
   };
   const newCoordinator = !(await storage.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT));
   const engine = await openDurableChatEngine({
-    ...(topics && { projectRequestMessages: tutorCheckpointRequestMessages(topics.checkpoints) }),
+    ...(topics && { projectRequestMessages: tutorRequestMessages(topics) }),
     storage,
     shutdownResource: shutdownResource(sessionId),
     models,

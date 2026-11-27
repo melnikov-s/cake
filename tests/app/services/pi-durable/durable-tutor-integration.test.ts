@@ -6,7 +6,10 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage, createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import { getCurrentSystemMessage } from "@earendil-works/pi-durable-ai/utils/transcript";
 import { afterEach, expect, it, vi } from "vitest";
-import { encodeTutorCheckpointTurn } from "../../../../src/contracts/tutor/tutor-checkpoint";
+import {
+  encodeTutorCheckpointTurn,
+  type TutorCheckpointTarget,
+} from "../../../../src/contracts/tutor/tutor-checkpoint";
 import {
   TUTOR_GENERATE_MIND_MAP,
   tutorMindMapDrillPrompt,
@@ -15,12 +18,11 @@ import { openDurableChatEngine } from "../../../../src/services/pi-durable/durab
 import { durableInputText } from "../../../../src/services/pi-durable/durable-input-presentation";
 import {
   markTutorContext,
-  tutorContextSection,
+  tutorRequestMessages,
   tutorTools,
 } from "../../../../src/services/pi-durable/durable-tutor";
-import { tutorCheckpointRequestMessages } from "../../../../src/services/pi-durable/durable-tutor-checkpoints";
 import { openTopicStorage, type TopicStorage } from "../../../../src/services/tutor/topic-storage";
-import { durableAnswer, durableModels } from "../../../fixtures/durable-chat";
+import { durableAnswer, durableModel, durableModels } from "../../../fixtures/durable-chat";
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -29,16 +31,16 @@ afterEach(async () => {
 
 const activeText = "Learner section: addition is closed over integers.";
 const targetText = "Assessment section: a prime has exactly two positive divisors.";
-function seedBook(learning: TopicStorage) {
+function seedBook(learning: TopicStorage, targetPages = [targetText]) {
   const bookId = randomUUID();
-  learning.insertBook(bookId, "fixture", ["", activeText, targetText], null, {
+  learning.insertBook(bookId, "fixture", ["", activeText, ...targetPages], null, {
     title: "Arithmetic",
     outlineSource: "bookmarks",
     pageOneOffset: 2,
     chapters: [
       { title: "Cover", startPage: 1, endPage: 1 },
       { title: "Integer addition", startPage: 2, endPage: 2 },
-      { title: "Divisibility", startPage: 3, endPage: 3 },
+      { title: "Divisibility", startPage: 3, endPage: targetPages.length + 2 },
     ],
   });
   const book = learning.getContext();
@@ -104,6 +106,11 @@ it("commits non-active checkpoint credit by chapter and restores graph, focus, a
   ).toThrow("not active");
   expect(() => learning.checkpoints.resolveSource({ itemId: book.id })).toThrow(
     "explicit book chapter",
+  );
+  const cover = book.chapters[0];
+  if (!cover) throw new Error("Missing cover");
+  expect(() => learning.checkpoints.resolveSource(chapterScope(cover.id))).toThrow(
+    "No extracted text is available",
   );
   const before = learning.getContext();
   const observed = vi.fn();
@@ -181,7 +188,10 @@ it("commits non-active checkpoint credit by chapter and restores graph, focus, a
 it("loads the targeted extract for only the current checkpoint request and excludes navigation/checkpoint turns from chat mastery", async () => {
   const learning = openTopicStorage(":memory:");
   cleanups.push(() => learning.close());
-  const { book, chapterA, chapterB } = seedBook(learning);
+  const markers = Array.from({ length: 7 }, (_, index) => `TARGET_EXCERPT_${index + 1}`);
+  const targetPages = markers.map((marker) => `${marker}${" passage".repeat(900)} UNCOVERED_TAIL`);
+  const { book, chapterA, chapterB } = seedBook(learning, targetPages);
+  expect(chapterB.sections).toHaveLength(7);
   const target = { itemId: book.id, chapterId: chapterB.id };
   const placement = learning.recordChapterDiagnostic(
     book.id,
@@ -234,12 +244,13 @@ it("loads the targeted extract for only the current checkpoint request and exclu
   const registry = createRegistry();
   const tutor = defineExtension({
     name: "tutor",
-    sections: [tutorContextSection(learning)],
     tools: tutorTools(learning, () => engine.root),
+    // Simulate a previous version's persisted section delta containing active source.
+    sections: [{ key: "tutor_context", render: () => activeText }],
   });
   registry.install(tutor);
   const engine = await openDurableChatEngine({
-    projectRequestMessages: tutorCheckpointRequestMessages(learning.checkpoints),
+    projectRequestMessages: tutorRequestMessages(learning),
     storage: new MemoryStorage(),
     models: fixture.models,
     registry,
@@ -262,20 +273,199 @@ it("loads the targeted extract for only the current checkpoint request and exclu
   await send(encodeTutorCheckpointTurn({ _tag: "Start", kind: "quiz", target }));
   const messages = fixture.requests[1]?.messages ?? [];
   const section = getCurrentSystemMessage(messages)?.sections?.tutor_context;
-  expect(section).toContain(activeText);
-  expect(section).not.toContain(targetText);
-  expect(section).toContain('"focusedConcept":{"id":"closure"');
+  expect(section).toContain('"action":"Start"');
+  expect(section).toContain(chapterB.id);
+  expect(section).not.toContain(chapterA.id);
+  expect(JSON.stringify(fixture.requests.slice(0, 2))).not.toContain(activeText);
   const source = messages.find((message) => message.role === "toolResult");
-  expect(source).toMatchObject({ content: [{ text: expect.stringContaining(targetText) }] });
-  expect(JSON.stringify(source)).toContain('\\"printedPages\\":[2]');
+  const sourceText = source?.content
+    .flatMap((block) => (block.type === "text" ? [block.text] : []))
+    .join("");
+  expect(sourceText).toContain('"printedPage":8');
+  const sampled = markers.filter((marker) => sourceText?.includes(marker));
+  expect(sampled).toHaveLength(5);
+  expect(sampled).toEqual(expect.arrayContaining([markers[0], markers[3], markers[6]]));
+  expect(sourceText).not.toContain("UNCOVERED_TAIL");
+  expect(learning.getContext()).toMatchObject({
+    activeChapterId: chapterA.id,
+    activeSectionId: book.activeSectionId,
+  });
   const history = await engine.root.entries({}, 100, undefined, context);
-  expect(JSON.stringify(history.items)).not.toContain(targetText);
+  for (const marker of markers) expect(JSON.stringify(history.items)).not.toContain(marker);
+  await send(
+    encodeTutorCheckpointTurn({
+      _tag: "QuizAnswers",
+      checkpointId: "example-quiz",
+      answers: [{ questionId: "q", answer: "My answer" }],
+    }),
+  );
+  await send(
+    encodeTutorCheckpointTurn({
+      _tag: "OralDefense",
+      checkpointId: "example-oral",
+      revision: 1,
+      answer: "My defense",
+    }),
+  );
   await send(encodeTutorCheckpointTurn({ _tag: "ReturnToChat", target }));
+  for (const request of fixture.requests.slice(2)) {
+    expect(JSON.stringify(request)).not.toContain(activeText);
+    for (const marker of markers) expect(JSON.stringify(request)).not.toContain(marker);
+  }
+  const normalStart = fixture.requests.length;
   await send(TUTOR_GENERATE_MIND_MAP);
   await send(tutorMindMapDrillPrompt(node));
   await send("Adding two integers produces another integer.");
-  expect(JSON.stringify(fixture.requests[2])).not.toContain(targetText);
+  const normalRequest = fixture.requests[normalStart]?.messages ?? [];
+  const normalContext = getCurrentSystemMessage(normalRequest)?.sections?.tutor_context;
+  expect(normalContext).toContain(activeText);
+  expect(normalContext).toContain('"focusedConcept":{"id":"closure"');
+  expect(normalContext).toContain('"reviewDue":');
+  for (const marker of markers) expect(JSON.stringify(normalRequest)).not.toContain(marker);
   expect(learning.getContext()?.skills[0]?.level).toBe(2);
   await send("Since positive and negative terms are integers, their sum is also an integer.");
   expect(learning.getContext()?.skills[0]?.level).toBe(3);
+});
+
+it("restores scoped SQLite grades and weak areas in the first lesson request after real compaction", async () => {
+  const temp = mkdtempSync(join(tmpdir(), "cake-tutor-recall-"));
+  const path = join(temp, "learning.sqlite");
+  cleanups.push(() => rmSync(temp, { recursive: true, force: true }));
+  const stored = openTopicStorage(path);
+  const { book, chapterA, chapterB } = seedBook(stored);
+  const target = { itemId: book.id, chapterId: chapterA.id };
+  const foreignChapter = { itemId: book.id, chapterId: chapterB.id };
+  const gradeQuiz = (scope: TutorCheckpointTarget, key: string) => {
+    const quiz = stored.checkpoints.startQuiz(
+      {
+        target: scope,
+        title: `QUIZ_GRADE_${key}`,
+        passThresholdPct: 75,
+        questions: [
+          {
+            id: "choice",
+            kind: "mcq",
+            prompt: "Which property applies?",
+            rubricHint: "PRIVATE_RUBRIC_KEY",
+            options: [
+              { id: "a", text: "First" },
+              { id: "b", text: "Second" },
+            ],
+            correctOptionId: "a",
+          },
+          {
+            id: "short",
+            kind: "short",
+            prompt: "Explain the property",
+            rubricHint: "PRIVATE_RUBRIC_KEY",
+          },
+        ],
+      },
+      `quiz-${key}`,
+    );
+    stored.checkpoints.recordQuizResult(
+      quiz.id,
+      [
+        { questionId: "choice", answer: "a" },
+        { questionId: "short", answer: "PRIVATE_LEARNER_ANSWER" },
+      ],
+      [
+        { questionId: "choice", points: 2, feedback: "Fully correct" },
+        { questionId: "short", points: 0, feedback: `QUIZ_WEAK_${key}` },
+      ],
+      `QUIZ_SUMMARY_${key}`,
+    );
+  };
+  try {
+    for (let index = 0; index < 5; index++) gradeQuiz(target, `ACTIVE_${index}`);
+    gradeQuiz(foreignChapter, "FOREIGN_CHAPTER");
+    const foreignTopic = stored.select({ _tag: "CreateTopic", title: "Foreign topic" });
+    if (!foreignTopic) throw new Error("Missing topic");
+    gradeQuiz({ itemId: foreignTopic.id }, "FOREIGN_TOPIC");
+    stored.select({ _tag: "SelectItem", itemId: book.id });
+    const exam = stored.checkpoints.startOralExam(
+      {
+        target,
+        title: "ACTIVE_ORAL_GRADE",
+        passThresholdPct: 75,
+        rubric: ["Prove", "Transfer", "Counterexample"].map((criterion) => ({
+          id: criterion,
+          criterion,
+        })),
+        openingPrompt: "Start proof",
+      },
+      "oral-start",
+    );
+    for (const [index, criterionId] of ["Prove", "Transfer", "Counterexample"].entries()) {
+      stored.checkpoints.updateOralRubric(
+        exam.id,
+        { revision: index + 1, entryId: `defense-${index}` },
+        {
+          criterionId,
+          status: index === 0 ? "passed" : "needs_work",
+          evidenceNote: "Assessment evidence",
+          ...(index < 2 && { nextPrompt: "Continue" }),
+        },
+      );
+    }
+    stored.checkpoints.finalizeOralExam(exam.id, ["ACTIVE_ORAL_WEAKNESS"]);
+    stored.checkpoints.startOralExam(
+      {
+        target,
+        title: "PENDING_ORAL_NOT_A_GRADE",
+        passThresholdPct: 75,
+        rubric: ["Prove", "Transfer", "Counterexample"].map((criterion) => ({
+          id: criterion,
+          criterion,
+        })),
+        openingPrompt: "Start proof",
+      },
+      "pending-oral",
+    );
+  } finally {
+    stored.close();
+  }
+  const learning = openTopicStorage(path);
+  cleanups.push(() => learning.close());
+  const fixture = durableModels(() => durableAnswer("Lesson response"));
+  const engine = await openDurableChatEngine({
+    projectRequestMessages: tutorRequestMessages(learning),
+    storage: new MemoryStorage(),
+    models: fixture.models,
+    registry: createRegistry(),
+    agent: { model: { provider: "fixture", modelId: "fixture" } },
+    memory: {
+      budget: () => 4_000,
+      summarize: async () => "Compacted teaching summary (no grading information)",
+    },
+    settings: { contextRetentionMs: 0 },
+    onChanged: vi.fn(),
+    onReport: vi.fn(),
+  });
+  cleanups.push(() => engine.close());
+  await markTutorContext(engine.root, book);
+  const send = async (content: string) => {
+    const submission = await engine.root.submit({ type: "input", content }, BACKGROUND_CONTEXT);
+    await submission.wait(BACKGROUND_CONTEXT);
+  };
+  await send("EARLIER_DISCUSSION_NOT_IN_ACTIVE_CONTEXT " + "previous conversation ".repeat(250));
+  await engine.compact(durableModel);
+  await send("Continue teaching");
+  const messages = fixture.requests.at(-1)?.messages ?? [];
+  const tutorContext = getCurrentSystemMessage(messages)?.sections?.tutor_context ?? "";
+  expect(JSON.stringify(messages)).not.toContain("EARLIER_DISCUSSION_NOT_IN_ACTIVE_CONTEXT");
+  expect(tutorContext).toContain(activeText);
+  expect(tutorContext).toContain('"scorePct":50,"letterGrade":"F","passed":false');
+  expect(tutorContext).toContain("QUIZ_SUMMARY_ACTIVE_4");
+  expect(tutorContext).toContain("QUIZ_WEAK_ACTIVE_4");
+  expect(tutorContext).toContain("ACTIVE_ORAL_WEAKNESS");
+  expect(tutorContext).toContain("ACTIVE_ORAL_GRADE");
+  expect(tutorContext).not.toMatch(
+    /FOREIGN_CHAPTER|FOREIGN_TOPIC|PENDING_ORAL_NOT_A_GRADE|PRIVATE_|QUIZ_GRADE_ACTIVE_[01]/,
+  );
+  expect(tutorContext.match(/QUIZ_GRADE_ACTIVE_/g)).toHaveLength(3);
+  await send(encodeTutorCheckpointTurn({ _tag: "ReturnToChat", target }));
+  expect(JSON.stringify(fixture.requests.at(-1))).not.toMatch(
+    /ACTIVE_ORAL_WEAKNESS|QUIZ_WEAK_ACTIVE/,
+  );
 });
