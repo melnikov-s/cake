@@ -211,13 +211,18 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       await panel()
         .getByRole("textbox", { name: "Answer question 2", exact: true })
         .fill(quizAnswer);
-      const hint = panel().getByRole("button", { name: /^Hint: p\. \d+$/ });
+      const hint = panel().getByRole("button", { name: "Show page hint", exact: true });
+      const reviewHint = () => panel().getByRole("button", { name: /^Review p\. \d+$/ });
       await expect(hint).toBeVisible();
-      const hintPage = (await hint.innerText()).replace("Hint: ", "");
-      const reviewHint = () =>
-        panel().getByRole("button", { name: `Review ${hintPage}`, exact: true });
+      await expect(reviewHint()).toHaveCount(0);
+      await expect(panel()).not.toContainText(/\bp\. \d+/);
       await hint.click();
       await expect(reviewHint()).toBeVisible();
+      await expect(hint).toHaveCount(0);
+      const hintPage = Number((await reviewHint().innerText()).match(/\d+/)?.[0]);
+      await expect(
+        view().getByLabel(`Displayed page ${hintPage}, PDF page ${hintPage + 1} of ${bookPages}`),
+      ).toBeVisible();
       await panel().getByRole("button", { name: "Oral Exam", exact: true }).click();
       await panel().getByRole("button", { name: "Written Quiz", exact: true }).click();
       await expect(panel().getByRole("textbox", { name: "Answer question 2" })).toHaveValue(

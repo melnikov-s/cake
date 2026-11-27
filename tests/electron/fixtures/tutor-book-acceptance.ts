@@ -295,6 +295,9 @@ function script(messages: Message[]) {
   const action = decodeTutorCheckpointTurn(
     userText.match(/^\[Tutor checkpoint\] \{.*\}$/m)?.[0] ?? "",
   );
+  const priorText = JSON.stringify(messages.slice(0, userIndex));
+  assert(!priorText.includes(quizKey), "the private assessment key reached a later provider turn");
+  assert(!priorText.includes(quizRubric), "the private rubric reached a later provider turn");
   if (action) {
     assert.match(system, /Current Tutor checkpoint action \(no active lesson\)/);
     assert.doesNotMatch(system, /Current Tutor book context/);
