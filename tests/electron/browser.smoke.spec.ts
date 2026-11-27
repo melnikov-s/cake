@@ -20,7 +20,14 @@ const otherSessionId = "browser-smoke-other-session";
 
 test("Browser Mode embeds persistent Chromium, navigates, and attaches inspected elements", async () => {
   test.setTimeout(60_000);
+  const { promise: firstOpenRequested, resolve: markFirstOpen } = Promise.withResolvers<void>();
+  let holdFirstOpen = true;
   const server = createServer((request, response) => {
+    if (request.url === "/" && holdFirstOpen) {
+      holdFirstOpen = false;
+      markFirstOpen();
+      return;
+    }
     response.setHeader("content-type", "text/html");
     response.end(
       `<!doctype html><html><head><title>${request.url === "/second" ? "Second page" : "Local app"}</title></head><body><main><button id="target">Save changes</button></main><script>document.cookie = "cakeBrowser=ready; path=/"</script></body></html>`,
@@ -186,6 +193,20 @@ test("Browser Mode embeds persistent Chromium, navigates, and attaches inspected
     await expect(defaultUrl).toHaveValue(origin);
     await page.getByRole("button", { name: "Save settings" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    const allContents = () =>
+      application.evaluate(({ webContents }) =>
+        webContents
+          .getAllWebContents()
+          .map((contents) => contents.id)
+          .sort(),
+      );
+    const initialContents = await allContents();
+    await page.getByRole("button", { name: "Browser", exact: true }).click();
+    await firstOpenRequested;
+    expect(await allContents()).toHaveLength(initialContents.length + 1);
+    await page.getByRole("button", { name: "Main", exact: true }).click();
+    await expect.poll(allContents).toEqual(initialContents);
+
     await page.getByRole("button", { name: "Browser", exact: true }).click();
     const addressInput = page.getByLabel("Browser address");
     await expect(addressInput).toBeVisible();
@@ -450,7 +471,22 @@ test("Browser Mode embeds persistent Chromium, navigates, and attaches inspected
     await openSession(restoredPage, "Prepare the local app");
     const restoredAddress = restoredPage.getByLabel("Browser address");
     await expect(restoredAddress).toHaveValue(`${origin}/changed-default`, { timeout: 20_000 });
-    await restoredPage.getByRole("button", { name: "Main", exact: true }).click();
+    await restoredPage.getByRole("button", { name: "Close browser page", exact: true }).click();
+    const closeConfirmation = restoredPage.getByRole("group", {
+      name: "Close browser page confirmation",
+    });
+    await expect(closeConfirmation).toContainText("unsaved changes");
+    await closeConfirmation.getByRole("button", { name: "Keep page" }).click();
+    await expect(restoredAddress).toHaveValue(`${origin}/changed-default`);
+    await restoredPage.getByRole("button", { name: "Close browser page", exact: true }).click();
+    const screenshot = test.info().outputPath("browser-close-confirmation.png");
+    await closeConfirmation.screenshot({ path: screenshot });
+    await test
+      .info()
+      .attach("Close browser page confirmation", { path: screenshot, contentType: "image/png" });
+    await closeConfirmation.getByRole("button", { name: "Close page", exact: true }).click();
+    await expect(restoredAddress).toBeHidden();
+    await expect.poll(browserState(`${origin}/changed-default`)).toBeUndefined();
     await openProjectSettings(application, restoredPage, /^Open Project Chat for project$/);
     await expect(restoredPage.getByRole("textbox", { name: "Browser default URL" })).toHaveValue(
       `${origin}/changed-default`,

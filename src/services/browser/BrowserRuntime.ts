@@ -23,6 +23,9 @@ const inspectedElementSchema = Schema.Struct({
   text: Schema.String,
 });
 
+const BLANK_PAGE = "about:blank";
+const WARM_INACTIVE_BLANKS_PER_WINDOW = 2;
+
 interface BrowserEntry {
   readonly sessionId: string;
   ownerId: number;
@@ -30,6 +33,8 @@ interface BrowserEntry {
   readonly view: WebContentsView;
   readonly cdpEvents: Array<{ readonly method: string; readonly params: JsonValue }>;
   ready: boolean;
+  recreatableBlank: boolean;
+  pendingCdp: number;
   inspecting: boolean;
   inspectionRevision: number;
 }
@@ -54,7 +59,9 @@ export interface BrowserRuntimeOptions {
 
 /** Imperative Electron adapter kept behind the scoped Browser Service. */
 export class BrowserRuntime {
+  // Activation moves an entry to the end (most recently selected).
   private readonly entries = new Map<string, BrowserEntry>();
+  private readonly retiredBlanks = new Map<string, number>();
   private readonly activeByOwner = new Map<number, string>();
   private readonly boundsByOwner = new Map<number, BrowserBounds>();
   private readonly fullscreenOwners = new Set<number>();
@@ -68,6 +75,7 @@ export class BrowserRuntime {
     url?: string,
     signal?: AbortSignal,
     startupUrl?: string,
+    source: "user" | "automation" = "user",
   ): Promise<BrowserState> {
     signal?.throwIfAborted();
     let entry = this.entries.get(sessionId);
@@ -77,6 +85,16 @@ export class BrowserRuntime {
     }
     if (entry && !entry.ready) throw new Error("Browser mode is opening");
     if (!entry) {
+      const retiredOwner = this.retiredBlanks.get(sessionId);
+      if (
+        retiredOwner !== undefined &&
+        retiredOwner !== ownerId &&
+        this.options.allowOwnerTransfer === false
+      )
+        throw new Error("Browser view belongs to another window");
+      const target = normalizeUrl(
+        url ?? (retiredOwner === undefined ? browserStartupUrl(startupUrl) : BLANK_PAGE),
+      );
       const view = new WebContentsView({
         webPreferences: {
           partition: "persist:cake-browser",
@@ -92,11 +110,14 @@ export class BrowserRuntime {
         view,
         cdpEvents: [],
         ready: false,
+        recreatableBlank: target === BLANK_PAGE && source === "user",
+        pendingCdp: 0,
         inspecting: false,
         inspectionRevision: 0,
       };
       this.entries.set(sessionId, entry);
       let previous: string | undefined;
+      let state: BrowserState;
       try {
         this.installListeners(entry);
         const created = entry;
@@ -106,7 +127,7 @@ export class BrowserRuntime {
           return { action: "deny" };
         });
         view.setVisible(false);
-        await this.load(entry, url ?? browserStartupUrl(startupUrl), signal);
+        await this.load(entry, target, signal);
         signal?.throwIfAborted();
         if (
           this.entries.get(sessionId) !== entry ||
@@ -115,10 +136,9 @@ export class BrowserRuntime {
         )
           throw new Error("Browser window or view is unavailable");
         previous = this.activeByOwner.get(ownerId);
-        const state = this.activate(entry);
+        state = this.activate(entry);
         entry.ready = true;
         this.options.emit(ownerId, { type: "browser-state-changed", ...state });
-        return state;
       } catch (error) {
         this.release(entry);
         const prior = previous && this.entries.get(previous);
@@ -128,6 +148,9 @@ export class BrowserRuntime {
         }
         throw error;
       }
+      this.retiredBlanks.delete(sessionId);
+      this.trimWarmBlanks(ownerId);
+      return state;
     } else if (entry.ownerId !== ownerId) {
       if (this.options.allowOwnerTransfer === false)
         throw new Error("Browser view belongs to another window");
@@ -146,8 +169,10 @@ export class BrowserRuntime {
       signal?.throwIfAborted();
     }
 
+    if (source === "automation") entry.recreatableBlank = false;
     const state = this.activate(entry);
     this.options.emit(ownerId, { type: "browser-state-changed", ...state });
+    this.trimWarmBlanks(ownerId);
     return state;
   }
 
@@ -160,14 +185,15 @@ export class BrowserRuntime {
   }
 
   updateBounds(ownerId: number, bounds: BrowserBounds): BrowserState {
+    const entry = this.requireOwner(ownerId, bounds.sessionId);
+    // Geometry is not a selection. A late hide for the previous surface must not
+    // reselect it or overwrite the new surface's visibility and bounds.
+    if (this.activeByOwner.get(ownerId) !== bounds.sessionId) return this.snapshot(entry);
     const previous = this.boundsByOwner.get(ownerId);
     this.boundsByOwner.set(
       ownerId,
       hasGeometry(bounds) || !previous ? bounds : { ...previous, visible: bounds.visible },
     );
-    const entry = this.require(bounds.sessionId);
-    if (entry.ownerId !== ownerId) throw new Error("Browser view belongs to another window");
-    this.activeByOwner.set(ownerId, bounds.sessionId);
     this.applyBounds(entry);
     return this.snapshot(entry);
   }
@@ -195,6 +221,7 @@ export class BrowserRuntime {
   action(ownerId: number, sessionId: string, action: BrowserAction): BrowserState {
     const entry = this.requireOwner(ownerId, sessionId);
     const contents = entry.view.webContents;
+    if (action !== "stop") entry.recreatableBlank = false;
     if (action === "back" && contents.canGoBack()) contents.goBack();
     else if (action === "forward" && contents.canGoForward()) contents.goForward();
     else if (action === "reload") contents.reload();
@@ -204,6 +231,7 @@ export class BrowserRuntime {
 
   async inspect(ownerId: number, sessionId: string): Promise<BrowserState> {
     const entry = this.requireOwner(ownerId, sessionId);
+    entry.recreatableBlank = false;
     const revision = ++entry.inspectionRevision;
     entry.inspecting = true;
     this.emitState(entry);
@@ -223,25 +251,32 @@ export class BrowserRuntime {
     timeoutMs = BROWSER_CDP_TIMEOUT_MS,
   ): Promise<JsonValue> {
     const entry = this.require(sessionId);
+    signal?.throwIfAborted();
     const contents = entry.view.webContents;
-    const value = await browserNativeOperation({
-      contents,
-      operation: `CDP ${method}`,
-      timeoutMs,
-      signal,
-      cdp: true,
-      start: () => {
-        this.attachDebugger(entry);
-        return contents.debugger.sendCommand(method, params);
-      },
-      // Electron has no per-command cancel. Detaching releases the transport's pending
-      // commands (including concurrent commands) and resets enabled CDP domains.
-      // Already-executed page effects cannot be rolled back.
-      cancel: () => {
-        if (contents.debugger.isAttached()) contents.debugger.detach();
-      },
-    });
-    return Schema.decodeUnknownSync(jsonValueSchema)(value ?? null);
+    entry.recreatableBlank = false;
+    entry.pendingCdp++;
+    try {
+      const value = await browserNativeOperation({
+        contents,
+        operation: `CDP ${method}`,
+        timeoutMs,
+        signal,
+        cdp: true,
+        start: () => {
+          this.attachDebugger(entry);
+          return contents.debugger.sendCommand(method, params);
+        },
+        // Electron has no per-command cancel. Detaching releases the transport's pending
+        // commands (including concurrent commands) and resets enabled CDP domains.
+        // Already-executed page effects cannot be rolled back.
+        cancel: () => {
+          if (contents.debugger.isAttached()) contents.debugger.detach();
+        },
+      });
+      return Schema.decodeUnknownSync(jsonValueSchema)(value ?? null);
+    } finally {
+      entry.pendingCdp--;
+    }
   }
 
   private load(entry: BrowserEntry, url: string, signal?: AbortSignal) {
@@ -251,7 +286,10 @@ export class BrowserRuntime {
       operation: "Browser navigation",
       timeoutMs: BROWSER_NAVIGATION_TIMEOUT_MS,
       signal,
-      start: () => contents.loadURL(normalizeUrl(url)),
+      start: () => {
+        if (entry.ready) entry.recreatableBlank = false;
+        return contents.loadURL(normalizeUrl(url));
+      },
       cancel: () => contents.stop(),
     });
   }
@@ -271,6 +309,22 @@ export class BrowserRuntime {
     return selected;
   }
 
+  /** Explicit user close, after confirmation that page state will be lost. */
+  closeSession(ownerId: number, sessionId: string) {
+    const entry = this.entries.get(sessionId);
+    const owner = entry?.ownerId ?? this.retiredBlanks.get(sessionId);
+    if (owner !== undefined && owner !== ownerId)
+      throw new Error("Browser view belongs to another window");
+    if (entry) {
+      if (!entry.ready || entry.pendingCdp > 0 || entry.inspecting)
+        throw new Error(
+          "Wait for opening, automation, or element selection to finish before closing this page",
+        );
+      this.release(entry);
+    }
+    this.retiredBlanks.delete(sessionId);
+  }
+
   closeForWindow(ownerId: number) {
     this.activeByOwner.delete(ownerId);
     this.boundsByOwner.delete(ownerId);
@@ -278,12 +332,44 @@ export class BrowserRuntime {
     for (const entry of this.entries.values()) {
       if (entry.ownerId === ownerId) this.release(entry);
     }
+    for (const [sessionId, owner] of this.retiredBlanks) {
+      if (owner === ownerId) this.retiredBlanks.delete(sessionId);
+    }
   }
 
   dispose() {
     for (const ownerId of new Set([...this.entries.values()].map((entry) => entry.ownerId)))
       this.closeForWindow(ownerId);
     this.fullscreenOwners.clear();
+    this.retiredBlanks.clear();
+  }
+
+  private trimWarmBlanks(ownerId: number) {
+    let warm = 0;
+    // Never infer safety from visibility or URL alone. Only a fresh, unused
+    // about:blank document is known not to hold page, history or automation state.
+    for (const entry of [...this.entries.values()].reverse()) {
+      if (
+        entry.ownerId !== ownerId ||
+        !entry.ready ||
+        !entry.recreatableBlank ||
+        this.activeByOwner.get(ownerId) === entry.sessionId
+      )
+        continue;
+      const contents = entry.view.webContents;
+      if (
+        contents.isDestroyed() ||
+        contents.isLoading() ||
+        contents.getURL() !== BLANK_PAGE ||
+        contents.canGoBack() ||
+        contents.canGoForward() ||
+        contents.debugger.isAttached()
+      )
+        continue;
+      if (++warm <= WARM_INACTIVE_BLANKS_PER_WINDOW) continue;
+      this.release(entry);
+      this.retiredBlanks.set(entry.sessionId, ownerId);
+    }
   }
 
   private release(entry: BrowserEntry) {
@@ -312,12 +398,19 @@ export class BrowserRuntime {
       throw error;
     }
     if (previous && previous !== sessionId) this.entries.get(previous)?.view.setVisible(false);
+    this.entries.delete(sessionId);
+    this.entries.set(sessionId, entry);
     return state;
   }
 
   private installListeners(entry: BrowserEntry) {
     const contents = entry.view.webContents;
     const emit = () => this.emitState(entry);
+    const pin = () => {
+      entry.recreatableBlank = false;
+    };
+    contents.on("will-navigate", pin);
+    contents.on("devtools-opened", pin);
     contents.on("did-start-loading", emit);
     contents.on("did-stop-loading", emit);
     contents.on("did-navigate", emit);

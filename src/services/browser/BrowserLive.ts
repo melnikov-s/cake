@@ -60,6 +60,12 @@ export const makeBrowserLive = (remote = false) =>
             ),
           );
         }),
+        closeSession: Effect.fn("Browser.closeSession")((connectionId, sessionId) =>
+          sync("closeSession", () => {
+            electron.requireRendererConnection(connectionId);
+            runtime.closeSession(connectionId, sessionId);
+          }),
+        ),
         state: Effect.fn("Browser.state")((connectionId, sessionId) =>
           sync("state", () => {
             electron.requireRendererConnection(connectionId);
@@ -99,7 +105,15 @@ export const makeBrowserLive = (remote = false) =>
             if (!window)
               return yield* browserError("nativeEnter", new Error("Browser window is unavailable"));
             yield* native("nativeEnter", (signal) =>
-              runtime.open(connectionId, window, sessionId, undefined, signal, startupUrl),
+              runtime.open(
+                connectionId,
+                window,
+                sessionId,
+                undefined,
+                signal,
+                startupUrl,
+                "automation",
+              ),
             );
             clientEvents.sendTo(connectionId, {
               type: "browser-entered",
@@ -162,7 +176,7 @@ export const makeBrowserLive = (remote = false) =>
               );
             const [ownerId, window] = selected;
             yield* native("enterProjectBrowser", (signal) =>
-              runtime.open(ownerId, window, sessionId, undefined, signal, startupUrl),
+              runtime.open(ownerId, window, sessionId, undefined, signal, startupUrl, "automation"),
             );
             clientEvents.sendTo(ownerId, {
               type: "browser-entered",

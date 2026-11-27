@@ -384,6 +384,55 @@ describe("BrowserRuntime fullscreen presentation", () => {
     expect(viewAt().webContents.close).not.toHaveBeenCalled();
   });
 
+  it("keeps only the two most recently selected dormant blanks warm per window", async () => {
+    const { runtime, open } = fixture();
+    for (const id of ["one", "two", "three", "one", "four"]) await open(7, id, "about:blank");
+    expect(() => runtime.state("two")).toThrow("Browser mode is not open");
+    expect(runtime.state("one").url).toBe("about:blank");
+    expect(runtime.state("three").url).toBe("about:blank");
+    expect(runtime.state("four").url).toBe("about:blank");
+    await open(8, "another-window", "about:blank");
+    expect(native.views.filter(({ destroyed }) => !destroyed)).toHaveLength(4);
+    expect(() => runtime.closeSession(8, "two")).toThrow("another window");
+    expect(() => runtime.closeSession(8, "four")).toThrow("another window");
+    await open(7, "two", "https://changed.example/");
+    expect(runtime.state("two").url).toBe("about:blank");
+    runtime.closeForWindow(7);
+    expect(native.views.filter(({ destroyed }) => !destroyed)).toHaveLength(1);
+    expect((await open(7, "three", "https://changed.example/")).url).toBe(
+      "https://changed.example/",
+    );
+  });
+
+  it("keeps agent-entered blanks pinned even before the first CDP request", async () => {
+    const { runtime, window, open } = fixture();
+    await runtime.open(
+      7,
+      window as never,
+      "agent",
+      undefined,
+      undefined,
+      "about:blank",
+      "automation",
+    );
+    for (const id of ["one", "two", "three", "four"]) await open(7, id, "about:blank");
+    expect(runtime.state("agent").url).toBe("about:blank");
+    expect(native.views.filter(({ destroyed }) => !destroyed)).toHaveLength(4);
+  });
+
+  it("ignores superseded bounds updates for a different session", async () => {
+    const { runtime, open } = fixture();
+    await open();
+    runtime.updateBounds(7, bounds());
+    await open(7, "two");
+    runtime.updateBounds(7, bounds("two"));
+    runtime.updateBounds(7, bounds("one", false));
+    runtime.updateBounds(7, bounds("one", true));
+    runtime.setFullscreenSurfaceOpen(7, false);
+    expect(viewAt(0).setVisible).toHaveBeenLastCalledWith(false);
+    expect(viewAt(1).setVisible).toHaveBeenLastCalledWith(true);
+  });
+
   it("keeps newly opened and switched sessions hidden and restores only the active one", async () => {
     const { runtime, open } = fixture();
     runtime.setFullscreenSurfaceOpen(7, true);

@@ -602,6 +602,7 @@ export const cakeRpcPayloadSchemas = {
     url: Schema.optionalKey(stringMax(16_384)),
     startupUrl: Schema.optionalKey(stringMax(16_384)),
   }),
+  "close-browser-page": Schema.Struct({ sessionId: bounded(1, 256) }),
   "get-browser-state": Schema.Struct({ sessionId: bounded(1, 256) }),
   "update-browser-bounds": Schema.Struct({
     ...requestBase,
@@ -1043,6 +1044,7 @@ export const cakeRpcSuccessSchemas = {
   }),
   "update-embedded-editor-annotations": cakeRpcResultSchemas.accepted,
   "open-browser": cakeRpcResultSchemas["browser-state-loaded"],
+  "close-browser-page": Schema.Struct({}),
   "get-browser-state": cakeRpcResultSchemas["browser-state-loaded"],
   "update-browser-bounds": cakeRpcResultSchemas["browser-state-loaded"],
   "navigate-browser": cakeRpcResultSchemas["browser-state-loaded"],

@@ -240,6 +240,7 @@ interface BrowserCommands {
     url?: string,
     options?: ClientCommandOptions & { startupUrl?: string },
   ): Promise<BrowserStateSnapshot>;
+  closePage(sessionId: string, options?: ClientCommandOptions): Promise<void>;
   state(sessionId: string, options?: ClientCommandOptions): Promise<BrowserStateSnapshot>;
   updateBounds(
     input: {

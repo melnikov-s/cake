@@ -47,6 +47,7 @@ export class BrowserStore extends Store<BrowserStoreProps> {
   errorDetails: string | undefined;
   measuredBounds: BrowserViewport | undefined;
   private openedSessionId: string | undefined;
+  private opening: { sessionId: string; controller: AbortController } | undefined;
   private stateSessionId: string | undefined;
 
   get browser() {
@@ -62,6 +63,10 @@ export class BrowserStore extends Store<BrowserStoreProps> {
     return this.openedSessionId === this.sessionId && this.stateSessionId === this.sessionId
       ? this.url
       : undefined;
+  }
+
+  get hasOpenPage() {
+    return this.openedSessionId !== undefined && this.openedSessionId === this.sessionId;
   }
 
   get chatSidebarVisible() {
@@ -100,6 +105,12 @@ export class BrowserStore extends Store<BrowserStoreProps> {
   constructor(props: BrowserStore["props"]) {
     super(props);
     this.reaction(
+      () => this.sessionId,
+      (sessionId) => {
+        if (this.opening && this.opening.sessionId !== sessionId) this.cancelOpen();
+      },
+    );
+    this.reaction(
       () => JSON.stringify(this.nativeViewBounds),
       () => void this.pushBounds(),
     );
@@ -111,7 +122,11 @@ export class BrowserStore extends Store<BrowserStoreProps> {
       return;
     }
     const sessionId = this.sessionId;
-    if (!sessionId) return;
+    if (!sessionId || this.opening?.sessionId === sessionId) return;
+    this.cancelOpen();
+    const controller = new AbortController();
+    this.opening = { sessionId, controller };
+    const signal = AbortSignal.any([this.signal, controller.signal]);
     this.props.setPresentationMode("browser");
     this.visible = true;
     this.error = undefined;
@@ -122,14 +137,30 @@ export class BrowserStore extends Store<BrowserStoreProps> {
         ? ProjectCatalogContext.consume(this)!.browserDefaultUrl(projectPath)
         : DEFAULT_BROWSER_URL;
       const state = await this.browser.open(sessionId, undefined, {
-        signal: this.signal,
+        signal,
         startupUrl,
       });
-      if (this.signal.aborted || this.sessionId !== sessionId) return;
+      if (signal.aborted || this.sessionId !== sessionId) return;
       this.openedSessionId = sessionId;
       this.applyState(state);
     } catch (error) {
-      if (!this.signal.aborted) this.setError(error);
+      if (!signal.aborted && this.sessionId === sessionId) this.setError(error);
+    } finally {
+      if (this.opening?.controller === controller) this.opening = undefined;
+    }
+  }
+
+  async closePage(sessionId: string) {
+    if (this.sessionId !== sessionId || !this.hasOpenPage) return;
+    try {
+      await this.browser.closePage(sessionId, { signal: this.signal });
+      if (this.signal.aborted || this.sessionId !== sessionId) return;
+      this.openedSessionId = undefined;
+      this.stateSessionId = undefined;
+      this.suspend();
+      this.props.setPresentationMode("normal");
+    } catch (error) {
+      if (!this.signal.aborted && this.sessionId === sessionId) this.setError(error);
     }
   }
 
@@ -249,7 +280,13 @@ export class BrowserStore extends Store<BrowserStoreProps> {
   }
 
   suspend() {
+    this.cancelOpen();
     this.visible = false;
+  }
+
+  private cancelOpen() {
+    this.opening?.controller.abort();
+    this.opening = undefined;
   }
 
   private unavailable() {

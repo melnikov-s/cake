@@ -16,6 +16,12 @@ export const browserHandlers = BrowserRpc.middleware(RendererConnectionMiddlewar
     withConnection((connectionId) =>
       Effect.flatMap(Browser, (browser) => browser.open(connectionId, request)),
     ),
+  "browser.close-browser-page": ({ sessionId }) =>
+    withConnection((connectionId) =>
+      Effect.flatMap(Browser, (browser) => browser.closeSession(connectionId, sessionId)).pipe(
+        Effect.as({}),
+      ),
+    ),
   "browser.get-browser-state": (request) =>
     withConnection((connectionId) =>
       Effect.flatMap(Browser, (browser) => browser.state(connectionId, request.sessionId)),

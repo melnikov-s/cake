@@ -61,6 +61,7 @@ export const RemoteBrowserLive = Layer.effect(
     });
     return Browser.of({
       open: () => Effect.fail(unavailable("open")),
+      closeSession: () => Effect.fail(unavailable("closeSession")),
       state: () => Effect.fail(unavailable("state")),
       updateBounds: () => Effect.fail(unavailable("updateBounds")),
       navigate: () => Effect.fail(unavailable("navigate")),

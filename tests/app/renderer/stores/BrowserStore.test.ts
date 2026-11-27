@@ -18,6 +18,7 @@ function harness(browserHost = false) {
   const browser = {
     open: vi.fn<Client["browser"]["open"]>(async () => ready),
     state: vi.fn<Client["browser"]["state"]>(async () => ready),
+    closePage: vi.fn<Client["browser"]["closePage"]>(async () => undefined),
     updateBounds: vi.fn<Client["browser"]["updateBounds"]>(async () => ready),
     navigate: vi.fn<Client["browser"]["navigate"]>(async () => ({
       ...ready,
@@ -81,6 +82,43 @@ describe("BrowserStore native presentation boundaries", () => {
     expect(browser.open).not.toHaveBeenCalled();
     expect(browser.state).not.toHaveBeenCalled();
     expect(browser.updateBounds).not.toHaveBeenCalled();
+  });
+
+  it.each(["suspend", "selection"])(
+    "aborts a pending open on %s without applying a late result",
+    async (trigger) => {
+      using fixture = harness();
+      const { browser, root, store } = fixture;
+      const response = Promise.withResolvers<BrowserStateSnapshot>();
+      browser.open.mockReturnValueOnce(response.promise);
+      const opening = store.show();
+      const signal = browser.open.mock.calls[0]?.[2]?.signal;
+      expect(signal?.aborted).toBe(false);
+      if (trigger === "suspend") store.suspend();
+      else root.navigationStore.selectProjectSession("session-2");
+      expect(signal?.aborted).toBe(true);
+      response.resolve(ready);
+      await opening;
+      expect(store.hasOpenPage).toBe(false);
+      expect(store.currentLocation).toBeUndefined();
+      expect(browser.closePage).not.toHaveBeenCalled();
+    },
+  );
+
+  it("explicitly closes only the selected page and returns to Main on success", async () => {
+    using fixture = harness();
+    const { browser, root, store } = fixture;
+    await store.show();
+    await store.closePage("session-2");
+    expect(browser.closePage).not.toHaveBeenCalled();
+    browser.closePage.mockRejectedValueOnce(new Error("automation is active"));
+    await store.closePage("session-1");
+    expect(store.error).toContain("automation is active");
+    expect(store.hasOpenPage).toBe(true);
+    await store.closePage("session-1");
+    expect(browser.closePage).toHaveBeenLastCalledWith("session-1", expect.any(Object));
+    expect(store.currentLocation).toBeUndefined();
+    expect(root.sessionRegistry.findSession("session-1")?.presentationMode).toBe("normal");
   });
 
   it("reports positive measured native bounds and hides them when suspended", async () => {

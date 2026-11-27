@@ -557,6 +557,12 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           options,
         );
       },
+      closePage: (sessionId, options) =>
+        execute(
+          "browser.close-browser-page",
+          (client) => client.browser["close-browser-page"]({ sessionId }),
+          options,
+        ).then(() => undefined),
       state: (sessionId, options) =>
         execute(
           "browser.get-browser-state",

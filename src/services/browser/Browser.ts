@@ -30,6 +30,10 @@ export interface BrowserService {
     connectionId: number,
     input: { readonly sessionId: string; readonly url?: string; readonly startupUrl?: string },
   ) => Effect.Effect<BrowserState, BrowserError>;
+  readonly closeSession: (
+    connectionId: number,
+    sessionId: string,
+  ) => Effect.Effect<void, BrowserError>;
   readonly state: (
     connectionId: number,
     sessionId: string,

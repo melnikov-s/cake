@@ -197,6 +197,14 @@ Project Chats offer VS Code and Terminal at the registered project root; Browser
 is available to both scopes. Shared presentation Stores and workspace components own
 these surfaces. Ordinary project execution still belongs in task sessions or workers.
 
+Browser Mode keeps arbitrary pages alive when hidden: Cake cannot know whether
+reloading would lose an unsaved draft, navigation history, or agent state. Each
+window keeps at most two inactive, pristine `about:blank` views warm; older
+blank views are recreated on demand. The selected page and pages used for
+inspection or automation are not part of this limit. **Close browser page** in
+the toolbar explicitly discards that session's page after confirmation, without
+closing the conversation or changing cookies or other shared browser storage.
+
 Permanent chats have no resolve/delete/rename/split lifecycle. They remain separate
 from Project Session catalogs. Side chats branched from their messages are Discussion
 Sessions, not additional Cake Chat Sessions.

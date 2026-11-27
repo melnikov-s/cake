@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import type { ChatTranscriptBehavior } from "./chat-message";
 import type { BrowserStore } from "../stores/BrowserStore";
@@ -11,10 +11,11 @@ import { NestedChat } from "./nested-chat";
 import { WorkspaceChatLayout } from "./workspace-chat-layout";
 import { WorkspaceHeader } from "./ui/workspace-header";
 import { ConversationHistoryControls } from "./conversation-history-controls";
+import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { Input } from "./ui/input";
 import { BrowserSharingMenu } from "./browser-sharing-menu";
-import { BackIcon, ForwardIcon, InspectIcon, ReloadIcon, StopIcon } from "./ui/icons";
+import { BackIcon, CloseIcon, ForwardIcon, InspectIcon, ReloadIcon, StopIcon } from "./ui/icons";
 
 /** Browser Mode workspace with native Chromium viewport and the authoritative project chat. */
 export const BrowserWorkspace = observer(function BrowserWorkspace({
@@ -49,6 +50,8 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
   transcriptBehavior: ChatTranscriptBehavior;
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const [confirmClose, setConfirmClose] = useState<string>();
+  const confirming = confirmClose !== undefined && confirmClose === browser.sessionId;
 
   useLayoutEffect(() => {
     const element = viewportRef.current;
@@ -145,8 +148,40 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
           >
             <InspectIcon />
           </IconButton>
+          <IconButton
+            tooltip="Close browser page"
+            disabled={!browser.hasOpenPage}
+            aria-expanded={confirming}
+            onClick={() => setConfirmClose(confirming ? undefined : browser.sessionId)}
+          >
+            <CloseIcon />
+          </IconButton>
         </div>
       </div>
+      {confirming && (
+        <div
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/65 px-3 py-2 text-xs"
+          role="group"
+          aria-label="Close browser page confirmation"
+        >
+          <p className="mr-auto">
+            Closing this page clears unsaved changes, history, and automation state.
+          </p>
+          <Button size="sm" variant="outline" onClick={() => setConfirmClose(undefined)}>
+            Keep page
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive"
+            onClick={() => {
+              setConfirmClose(undefined);
+              void browser.closePage(confirmClose);
+            }}
+          >
+            Close page
+          </Button>
+        </div>
+      )}
       {browser.error ? (
         <div className="border-b border-destructive/25 bg-destructive/8 px-3.5 py-2 font-mono text-xs text-destructive">
           {browser.error}

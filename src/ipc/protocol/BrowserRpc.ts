@@ -8,6 +8,7 @@ import {
 type BrowserOperation = keyof Pick<
   typeof cakeRpcPayloadSchemas,
   | "open-browser"
+  | "close-browser-page"
   | "get-browser-state"
   | "update-browser-bounds"
   | "navigate-browser"
@@ -40,6 +41,7 @@ export const BrowserResponseRpc = RpcGroup.make(
 
 export const BrowserRpc = RpcGroup.make(
   browserRpc("open-browser"),
+  browserRpc("close-browser-page"),
   browserRpc("get-browser-state"),
   browserRpc("update-browser-bounds"),
   browserRpc("navigate-browser"),
