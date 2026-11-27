@@ -4,10 +4,29 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 
-test("Tutor isolates its tools and restores one conversation and two topics after restart", async ({}, info) => {
+const fixtureRequest = Type.Object({
+  messages: Type.Array(Type.Object({ role: Type.String(), content: Type.Unknown() })),
+  tools: Type.Optional(Type.Array(Type.Object({ function: Type.Object({ name: Type.String() }) }))),
+});
+
+interface FixtureDelta {
+  role?: "assistant";
+  content?: string;
+  tool_calls?: Array<{
+    index: number;
+    id: string;
+    type: "function";
+    function: { name: string; arguments: string };
+  }>;
+}
+
+test("Tutor isolates its tools and restores one conversation and two topics after restart", async () => {
   test.setTimeout(120_000);
+  const info = test.info();
   const root = await mkdtemp(join(tmpdir(), "cake-tutor-smoke-"));
   const cakeHome = join(root, "cake");
   const userData = join(root, "user-data");
@@ -22,10 +41,7 @@ test("Tutor isolates its tools and restores one conversation and two topics afte
     "No, they span one line.",
     "Then together they span the plane.",
   ];
-  const requests: Array<{
-    messages: Array<{ role: string; content: unknown }>;
-    tools?: Array<{ function: { name: string } }>;
-  }> = [];
+  const requests: Array<typeof fixtureRequest.static> = [];
   let releaseFirstQuestion: () => void;
   const gate = new Promise<void>((resolveGate) => {
     releaseFirstQuestion = resolveGate;
@@ -33,10 +49,10 @@ test("Tutor isolates its tools and restores one conversation and two topics afte
   const server = createServer(async (incoming, response) => {
     let body = "";
     for await (const part of incoming) body += part;
-    const request = JSON.parse(body) as (typeof requests)[number];
+    const request = Value.Parse(fixtureRequest, JSON.parse(body));
     const isSummary = /Compaction: (?:compress message|merge lines)/.test(body);
     response.writeHead(200, { "content-type": "text/event-stream" });
-    const chunk = (delta: object, finish_reason: string | null = null) =>
+    const chunk = (delta: FixtureDelta, finish_reason: "stop" | "tool_calls" | null = null) =>
       `data: ${JSON.stringify({ id: "tutor-fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
     if (isSummary) {
       response.end(
