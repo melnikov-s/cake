@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { statSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import fs, { statSync } from "node:fs";
+import fsPromises, { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -181,6 +182,7 @@ async function artifactCases() {
 
 async function sessionCases() {
   const sessionRoot = join(agent, "sessions");
+  const legacyRoot = join(root, "resolved");
   const metadataRoot = join(root, "session-metadata");
   const familyFile = join(root, "families.json");
   const projects = [
@@ -264,6 +266,7 @@ async function sessionCases() {
       return SessionArchiveStorage.of({
         ...storage,
         locate: (...args) => measured("routeProbes", storage.locate(...args)),
+        locateAcross: (...args) => measured("unboundDiscoveries", storage.locateAcross(...args)),
       });
     }),
   ).pipe(Layer.provide(archive));
@@ -330,6 +333,30 @@ async function sessionCases() {
     title: "Fixture",
     projectPath: projects[0].path,
   };
+  // Count actual storage work, including the unrelated freshness checks needed
+  // to retain detection of external duplicates on warm unbound lookup.
+  const methods = ["readdir", "opendir", "stat"];
+  const originals = methods.map((method) => fsPromises[method]);
+  const originalStatSync = fs.statSync;
+  fs.statSync = (path, ...args) => {
+    if (typeof path === "string" && path.startsWith(`${root}/`) && path.endsWith("/settings.json"))
+      count("piSettingsStats");
+    return originalStatSync(path, ...args);
+  };
+  for (const [i, method] of methods.entries()) {
+    fsPromises[method] = (path, ...args) => {
+      if (
+        typeof path === "string" &&
+        (path === sessionRoot ||
+          path === legacyRoot ||
+          path.startsWith(`${sessionRoot}/`) ||
+          path.startsWith(`${legacyRoot}/`))
+      )
+        count(`sessionFs_${method}`);
+      return originals[i](path, ...args);
+    };
+  }
+  syncBuiltinESMExports();
   try {
     await measure(
       runtime,
@@ -341,7 +368,21 @@ async function sessionCases() {
       runtime,
       "sessions-info-standalone-699-locations",
       Effect.scoped(invoke("sessions.info", { sessionId: ids[0] }, caller)),
-      (result) => assert.equal(result.session.sessionId, ids[0]),
+      (result) => {
+        assert.equal(result.session.sessionId, ids[0]);
+        assert.equal(counts.transcriptOpens ?? 0, 0);
+      },
+    );
+    await measure(
+      runtime,
+      "open-validation-known-checkout-699-locations",
+      metadata.open({ sessionId: ids[0], workingDirectory: locations[0] }),
+      () => {
+        assert.equal(counts.unboundDiscoveries ?? 0, 0);
+        assert.equal(counts.routeProbes, 1);
+        assert.equal(counts.sessionFs_readdir, 1);
+        assert.equal(counts.transcriptOpens ?? 0, 0);
+      },
     );
     const sidebar = metadata
       .observeCatalog({ projectPath: projects[0].path, resolved: false })
@@ -367,6 +408,9 @@ async function sessionCases() {
       (result) => assert.equal(result[0].sessions.length, 0),
     );
   } finally {
+    fs.statSync = originalStatSync;
+    for (const [i, method] of methods.entries()) fsPromises[method] = originals[i];
+    syncBuiltinESMExports();
     await runtime.dispose();
   }
 }

@@ -1,10 +1,11 @@
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Stream } from "effect";
+import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   findSessionFilesByIds,
@@ -12,6 +13,8 @@ import {
   streamSessionFiles,
   workingDirectorySessionPath,
 } from "../../src/services/storage/session-files";
+import { SessionArchiveStorage } from "../../src/services/storage/SessionArchiveStorage";
+import { makeSessionArchiveStorageLive } from "../../src/services/storage/SessionArchiveStorageLive";
 
 const roots: string[] = [];
 const timestamp = "2026-01-01T00:00:00.000Z";
@@ -167,6 +170,32 @@ describe("shared-directory Pi discovery", () => {
       "own",
       "prefixed",
     ]);
+  });
+
+  it("revalidates Pi's checkout in a shared directory even when warm filenames are unchanged", async () => {
+    const f = await fixture();
+    const other = join(f.root, "other");
+    const sessionRoots = { activeRoot: f.input.root, resolvedRoot: join(f.root, "resolved") };
+    const runtime = ManagedRuntime.make(
+      makeSessionArchiveStorageLive(join(f.root, "metadata"), sessionRoots).pipe(
+        Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+      ),
+    );
+    await session(f.shared, "target", f.cwd);
+    const io = observeIO(f.shared);
+    const locate = Effect.flatMap(SessionArchiveStorage, (storage) =>
+      storage.locateAcross("target", [f.cwd, other], (cwd) => ({ ...sessionRoots, cwd })),
+    );
+    try {
+      expect(await runtime.runPromise(locate)).toEqual([f.cwd]);
+      // Only bytes in the file change. Filename evidence must not cache its header cwd.
+      await session(f.shared, "target", other);
+      expect(await runtime.runPromise(locate)).toEqual([other]);
+      expect(io.counts().headerOpens).toBeGreaterThan(0);
+      expect(io.counts().bodyStreams).toBe(0);
+    } finally {
+      await runtime.dispose();
+    }
   });
 
   it("keeps default, auxiliary and direct layouts cheap even with shared routing configured", async () => {

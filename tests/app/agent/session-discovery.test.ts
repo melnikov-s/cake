@@ -13,6 +13,7 @@ import {
 } from "../../../src/services/pi/runtime/session-discovery";
 import { projectConversationDisplay } from "../../../src/services/pi/runtime/conversation-display-projection";
 import { appendToolPrunedBranch } from "../../../src/services/pi/runtime/session-tool-prune";
+import { SessionHistoryHandoff } from "../../../src/services/pi/runtime/session-history";
 
 const usage: Usage = {
   input: 10,
@@ -115,6 +116,54 @@ describe("loadWorkspacePiSessionPreview", () => {
       }),
     ).toBeUndefined();
     expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("reopens revised Pi history and refuses a missing, empty or wrong-ID replacement at handoff", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cake-session-history-handoff-"));
+    temporaryDirectories.push(root);
+    const cwd = join(root, "project");
+    const sessionRoot = join(root, "sessions");
+    const manager = SessionManager.create(cwd, cakeWorkspaceSessionDirectory(cwd, sessionRoot));
+    manager.appendMessage({ role: "user", content: "Original", timestamp: 1 });
+    const sessionFile = manager.getSessionFile();
+    if (!sessionFile) throw new Error("Session file is missing");
+    const id = manager.getSessionId();
+    let handoff: SessionHistoryHandoff;
+    const open = vi.spyOn(SessionManager, "open");
+    const prepare = (handoff: SessionHistoryHandoff) =>
+      loadWorkspacePiSessionPreview(cwd, id, sessionRoot, false, { historyHandoff: handoff });
+
+    handoff = new SessionHistoryHandoff();
+    expect((await prepare(handoff))?.parts).toEqual([
+      expect.objectContaining({ text: "Original" }),
+    ]);
+    manager.appendMessage({ role: "user", content: "Externally appended", timestamp: 2 });
+    expect(projectConversationDisplay(handoff.take(sessionFile, cwd, id))).toEqual([
+      expect.objectContaining({ text: "Original" }),
+      expect.objectContaining({ text: "Externally appended" }),
+    ]);
+    expect(open).toHaveBeenCalledTimes(2);
+
+    handoff = new SessionHistoryHandoff();
+    await prepare(handoff);
+    await rm(sessionFile);
+    expect(() => handoff.take(sessionFile, cwd, id)).toThrow("ENOENT");
+    await writeFile(sessionFile, "");
+    await expect(prepare(new SessionHistoryHandoff())).rejects.toThrow("nonempty regular file");
+    expect(open).toHaveBeenCalledTimes(3);
+    await writeFile(
+      sessionFile,
+      JSON.stringify({
+        type: "session",
+        version: 3,
+        id: "different-id",
+        cwd,
+        timestamp: new Date(0).toISOString(),
+      }) + "\n",
+    );
+    await expect(prepare(new SessionHistoryHandoff())).rejects.toThrow(
+      "transcript ID does not match",
+    );
   });
 
   it("skips an unreadable transcript without hiding the directory's other sessions", async () => {

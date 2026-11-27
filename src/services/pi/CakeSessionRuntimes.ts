@@ -62,6 +62,7 @@ import {
   loadPiChangelog,
   loadWorkspacePiSessionSummary,
   loadWorkspacePiSessionPreview,
+  type WorkspacePiSessionPreviewOptions,
   streamWorkspaceSessionIds,
   streamWorkspaceSessions,
 } from "./runtime/session-discovery";
@@ -123,6 +124,8 @@ export type PiSessionEvent =
 export type PiSessionUpdate =
   | { readonly _tag: "Snapshot"; readonly snapshot: ConversationSnapshot }
   | { readonly _tag: "Event"; readonly event: PiSessionEvent };
+
+export { SessionHistoryHandoff } from "./runtime/session-history";
 
 /** Cake composition inputs. The constructor consumes controls before entering the Pi runtime. */
 export type CakeSessionRuntimeSetup = CakeSessionRuntimeOptions & CakeOperationOptions;
@@ -352,7 +355,7 @@ export interface CakeSessionRuntimesAdapter {
   ) => Effect.Effect<PiSessionSummary | undefined, unknown>;
   readonly inspect: (
     target: PiSessionTarget,
-    options?: { readonly includeParts?: boolean; readonly sessionFile?: string },
+    options?: WorkspacePiSessionPreviewOptions,
   ) => Effect.Effect<PiSessionPreview | undefined, unknown>;
   readonly createRuntime: (
     options: CakeSessionRuntimeSetup,
@@ -395,7 +398,7 @@ export class CakeSessionRuntimes extends Context.Service<
     ) => Effect.Effect<FirstTurnEvidence, PiSessionError>;
     readonly inspect: (
       target: PiSessionTarget,
-      options?: { readonly includeParts?: boolean; readonly sessionFile?: string },
+      options?: WorkspacePiSessionPreviewOptions,
     ) => Effect.Effect<PiSessionPreview, PiSessionError>;
     readonly acquire: (
       options: CakeSessionRuntimeAcquireOptions,
@@ -565,7 +568,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
 
       const inspect = Effect.fn("CakeSessionRuntimes.inspect")(function* (
         target: PiSessionTarget,
-        options?: { readonly includeParts?: boolean; readonly sessionFile?: string },
+        options?: WorkspacePiSessionPreviewOptions,
       ) {
         const decoded = yield* Schema.decodeUnknownEffect(PiSessionTarget)(target).pipe(
           sessionError("inspect"),

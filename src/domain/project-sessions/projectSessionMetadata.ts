@@ -1146,17 +1146,9 @@ export const findLocation = Effect.fn("ProjectSessions.findLocation")(function* 
   const [directCandidate, ...directCollisions] = candidates;
   if (target.workingDirectory && directCandidate && directCollisions.length === 0)
     return directCandidate;
-  const matches = yield* Effect.forEach(
-    candidates,
-    (location) =>
-      archive.locate(target.sessionId, archiveLocation(location)).pipe(
-        Effect.map((namespace) => (namespace ? location : undefined)),
-        Effect.catchTag("SessionArchiveStorageError", () => Effect.succeed(undefined)),
-      ),
-    { concurrency: 8 },
-  );
-  const found = matches.filter((item): item is ProjectSessionLocation => item !== undefined);
-  const [location, ...collisions] = found;
+  const [location, ...collisions] = yield* archive
+    .locateAcross(target.sessionId, candidates, archiveLocation)
+    .pipe(asError("resolve"));
   if (!location || collisions.length > 0)
     return yield* new ProjectSessionError({
       operation: "resolve",

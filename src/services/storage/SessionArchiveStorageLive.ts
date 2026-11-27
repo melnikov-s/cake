@@ -18,7 +18,10 @@ import {
   findSessionFilesByIds,
   findSessionFileById,
   findSessionFileMetadataById,
+  readSessionDirectoryIndex,
   sessionDirectoryPath,
+  sessionDirectoryVersion,
+  sessionRouting,
   streamSessionFiles,
 } from "./session-files";
 import {
@@ -30,6 +33,7 @@ import {
   type ProjectSessionArchiveMigrationSource,
   type SessionArchiveLocation,
 } from "./SessionArchiveStorage";
+import { piSessionMatchesWorkingDirectory } from "../pi/PiPaths";
 import { sessionTitleFromFile } from "../pi/runtime/session-title";
 import { atomicWriteFile } from "./internal/atomicFile";
 
@@ -516,6 +520,98 @@ export const makeSessionArchiveStorageLive = (
         (effect, sessionId) =>
           effect.pipe(Effect.mapError((cause) => archiveError("locate", sessionId, cause))),
       );
+
+      // Only filename indexes are retained, and only reused after checking the
+      // current directory version. A positive route is still located live below.
+      const filenameIndexes = yield* Cache.makeWith(
+        ({ directory }: { readonly directory: string; readonly version: string }) =>
+          Effect.tryPromise({
+            try: () => readSessionDirectoryIndex(directory),
+            catch: (cause) => archiveError("indexDirectory", "", cause),
+          }),
+        {
+          capacity: 2048,
+          timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+        },
+      );
+      const directoryVersion = (sessionId: string, directory: string) =>
+        Effect.tryPromise({
+          try: () => sessionDirectoryVersion(directory),
+          catch: (cause) => archiveError("locateAcross", sessionId, cause),
+        });
+      const indexedMatch = Effect.fn("SessionArchiveStorage.indexedMatch")(function* (
+        sessionId: string,
+        cwd: string,
+        { directory, shared }: ReturnType<typeof sessionRouting>,
+      ) {
+        const version = yield* directoryVersion(sessionId, directory);
+        if (version === undefined) return false;
+        const key = Object.freeze({ directory, version });
+        const index = yield* Cache.get(filenameIndexes, key).pipe(
+          Effect.onInterrupt(() => Cache.invalidate(filenameIndexes, key)),
+        );
+        return yield* Effect.try({
+          try: () =>
+            index.find(sessionId) !== undefined &&
+            (!shared || piSessionMatchesWorkingDirectory(cwd, sessionId, directory)),
+          catch: (cause) => archiveError("locateAcross", sessionId, cause),
+        });
+      });
+
+      const locateAcross = Effect.fn("SessionArchiveStorage.locateAcross")(function* <A>(
+        sessionId: string,
+        candidates: ReadonlyArray<A>,
+        locationOf: (candidate: A) => SessionArchiveLocation,
+      ) {
+        const routed = candidates.map((candidate) => {
+          const location = locationOf(candidate);
+          const active = sessionRouting(directoryInput(location, false));
+          const legacy = sessionRouting(directoryInput(location, true));
+          return { candidate, location, active, legacy };
+        });
+        // In the normal layout all legacy locations sit beneath one root;
+        // if it is absent, no child of that root can contain a duplicate.
+        const parents = new Set(
+          routed
+            .filter(({ active, legacy }) => active.directory !== legacy.directory)
+            .map(({ legacy }) => path.dirname(legacy.directory)),
+        );
+        const [legacyParent] = parents;
+        const noLegacyDirectory =
+          candidates.length > 1 &&
+          parents.size === 1 &&
+          legacyParent !== undefined &&
+          (yield* directoryVersion(sessionId, legacyParent)) === undefined;
+        // Discover before migrating: one source must not be moved before a
+        // second checkout with the same ID has been ruled out.
+        const checked = yield* Effect.forEach(
+          routed,
+          ({ candidate, location, active, legacy }) =>
+            Effect.gen(function* () {
+              const found = yield* indexedMatch(sessionId, location.cwd, active);
+              const foundLegacy =
+                !noLegacyDirectory &&
+                active.directory !== legacy.directory &&
+                (yield* indexedMatch(sessionId, location.cwd, legacy));
+              if (found && foundLegacy)
+                return yield* new SessionArchiveStorageError({
+                  operation: "locateAcross",
+                  sessionId,
+                  message: `Session ${sessionId} exists in both namespaces`,
+                });
+              return found || foundLegacy ? { candidate, location, foundLegacy } : undefined;
+            }),
+          { concurrency: 8 },
+        );
+        const matches = checked.filter((match) => match !== undefined);
+        const [match, ...collisions] = matches;
+        if (!match || collisions.length > 0) return matches.map(({ candidate }) => candidate);
+        // Recheck exact presence/resolution and retain the existing legacy
+        // migration path. A warm discovery can see a newly arrived legacy file.
+        if (match.foundLegacy)
+          yield* Cache.invalidate(migratedLocations, migrationKey(match.location));
+        return (yield* locate(sessionId, match.location)) ? [match.candidate] : [];
+      });
 
       const locateMany = Effect.fn("SessionArchiveStorage.locateMany")(
         function* (sessionIds: ReadonlyArray<string>, location: SessionArchiveLocation) {
@@ -1100,6 +1196,7 @@ export const makeSessionArchiveStorageLive = (
           ),
         ),
         locate,
+        locateAcross,
         locateMany,
         resolutionSnapshot: readIndex,
         resolvedIds,

@@ -20,6 +20,7 @@ import { projectArtifactPointers } from "./session-projection";
 import { sessionTitleFromFile } from "./session-title";
 import { projectSessionContextMetadata } from "./session-context-metadata";
 import { savedSessionModel } from "./saved-session-model";
+import type { SessionHistoryHandoff } from "./session-history";
 import {
   findSessionFileMetadataById,
   findSessionFileById,
@@ -192,17 +193,25 @@ export async function findSessionFile(
   });
 }
 
+export interface WorkspacePiSessionPreviewOptions {
+  readonly includeParts?: boolean;
+  readonly sessionFile?: string;
+  readonly historyHandoff?: SessionHistoryHandoff;
+}
+
 export async function loadWorkspacePiSessionPreview(
   cwd: string,
   sessionId: string,
   sessionDir: string,
   direct = false,
-  options: { readonly includeParts?: boolean; readonly sessionFile?: string } = {},
+  options: WorkspacePiSessionPreviewOptions = {},
 ): Promise<PiSessionPreview | undefined> {
   const target = options.sessionFile ?? (await findSessionFile(cwd, sessionId, sessionDir, direct));
   // Pi opens a missing explicit path as a new session; stale catalog evidence is not creation.
   if (!target || (options.sessionFile !== undefined && !existsSync(target))) return undefined;
-  const manager = SessionManager.open(target, dirname(target), cwd);
+  const manager = options.historyHandoff
+    ? options.historyHandoff.prepare(target, cwd, sessionId)
+    : SessionManager.open(target, dirname(target), cwd);
   const model = savedSessionModel(manager.getBranch());
   return {
     workspacePath: cwd,

@@ -87,6 +87,7 @@ import type { TurnStop } from "../../../contracts/conversations/turn-stop";
 import type { ArtifactPointer } from "../../../contracts/artifacts/artifact-contract";
 import type { ProjectSessionPresentationMode } from "../../../contracts/project-sessions/project-session-presentation";
 import { assertSessionPath } from "./session-path";
+import type { SessionHistoryHandoff } from "./session-history";
 import { cakeWorkspaceSessionDirectory, findSessionFile } from "./session-discovery";
 import {
   reviewRunEntrySchema,
@@ -185,6 +186,7 @@ export interface CakeSessionRuntimeOptions {
   newSession?: boolean;
   sessionId?: string;
   sessionFile?: string;
+  historyHandoff?: SessionHistoryHandoff;
   additionalSystemPrompt?: string;
   /** Current personal guidance, refreshed at turn admission in every runtime kind. */
   personalInstructions?(): Promise<string>;
@@ -442,7 +444,9 @@ export async function createCakeSessionRuntime(
         )
       : (directSession ??
         (requestedSessionFile
-          ? SessionManager.open(requestedSessionFile, sessionDir, options.cwd)
+          ? options.historyHandoff && options.sessionId
+            ? options.historyHandoff.take(requestedSessionFile, options.cwd, options.sessionId)
+            : SessionManager.open(requestedSessionFile, sessionDir, options.cwd)
           : SessionManager.continueRecent(options.cwd, sessionDir)));
   // Extension providers must exist before resolving the Cake-selected model.
   // Auxiliary sessions take the agent directory's providers directly because

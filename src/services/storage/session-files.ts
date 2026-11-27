@@ -22,7 +22,7 @@ export function workingDirectorySessionPath(workingDirectory: string, root: stri
   return piProjectSessionDirectory(workingDirectory, root).directory;
 }
 
-const sessionRouting = (input: {
+export const sessionRouting = (input: {
   readonly workingDirectory: string;
   readonly root: string;
   readonly direct?: boolean;
@@ -227,6 +227,40 @@ export async function snapshotSessionFiles(
 ): Promise<SessionFileSnapshot> {
   signal.throwIfAborted();
   const { directory, shared } = sessionRouting(input);
+  const index = await readSessionDirectoryIndex(directory);
+  // Keep collision evidence before cwd filtering, just like exact lookup.
+  const allowed =
+    shared && !index.empty
+      ? await piSessionIdsForWorkingDirectory(input.workingDirectory, directory, signal)
+      : undefined;
+  signal.throwIfAborted();
+  return Object.freeze({
+    directory,
+    shared,
+    workingDirectory: resolve(input.workingDirectory),
+    find: (sessionId: string) => {
+      signal.throwIfAborted();
+      const path = index.find(sessionId);
+      return allowed && !allowed.has(sessionId) ? undefined : path;
+    },
+  });
+}
+
+/** A filesystem version, not a watch/TTL: an external rename or duplicate changes
+ * the directory even when the ID being queried was not previously present. */
+export async function sessionDirectoryVersion(directory: string): Promise<string | undefined> {
+  try {
+    const info = await stat(directory, { bigint: true });
+    if (!info.isDirectory()) throw new Error(`Not a Pi session directory: ${directory}`);
+    return `${info.dev}:${info.ino}:${info.mtimeNs}:${info.ctimeNs}`;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/** Directory membership only. Shared-directory cwd authority is checked by Pi at lookup. */
+export async function readSessionDirectoryIndex(directory: string) {
   let entries: Dirent[];
   try {
     entries = await readdir(directory, { withFileTypes: true });
@@ -234,7 +268,6 @@ export async function snapshotSessionFiles(
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     entries = [];
   }
-  signal.throwIfAborted();
   const files = new Map<string, string | null>();
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
@@ -248,23 +281,14 @@ export async function snapshotSessionFiles(
       files.set(id, files.has(id) ? null : path);
     }
   }
-  // Keep collision evidence before cwd filtering, just like exact lookup.
-  const allowed =
-    shared && files.size > 0
-      ? await piSessionIdsForWorkingDirectory(input.workingDirectory, directory, signal)
-      : undefined;
-  signal.throwIfAborted();
-  return Object.freeze({
-    directory,
-    shared,
-    workingDirectory: resolve(input.workingDirectory),
+  return {
+    empty: files.size === 0,
     find: (sessionId: string) => {
-      signal.throwIfAborted();
       const path = files.get(sessionId);
       if (path === null) throw new Error(`Session ID collision detected: ${sessionId}`);
-      return allowed && !allowed.has(sessionId) ? undefined : path;
+      return path;
     },
-  });
+  };
 }
 
 /** Request-local filename discovery: one directory listing, no per-entry scans or stats. */

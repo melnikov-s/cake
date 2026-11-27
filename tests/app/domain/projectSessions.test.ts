@@ -751,6 +751,14 @@ const makeLayer = (
                     ? "resolved"
                     : "active",
               ),
+        locateAcross(sessionId, candidates, locationOf) {
+          return Effect.filter(candidates, (candidate) =>
+            Effect.map(
+              this.locate(sessionId, locationOf(candidate)),
+              (namespace) => namespace !== undefined,
+            ),
+          );
+        },
         resolutionSnapshot: () =>
           Effect.succeed({
             version: 1 as const,

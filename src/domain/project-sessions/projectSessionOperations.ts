@@ -26,7 +26,7 @@ import {
   projectPreviewSnapshot,
   use as useConversation,
 } from "../conversations/conversations";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes, SessionHistoryHandoff } from "../../services/pi/CakeSessionRuntimes";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { prepareTaskInputs } from "../conversations/taskInputs";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
@@ -58,6 +58,7 @@ export const acquireTarget = Effect.fn("ProjectSessions.acquireTarget")(function
   sessionId: string,
   newSession: boolean,
   initialConfiguration?: ChatConfiguration,
+  historyHandoff?: SessionHistoryHandoff,
 ) {
   const sessions = yield* CakeSessionRuntimes;
   // Older implicit restores could reactivate the transcript without recreating
@@ -71,7 +72,10 @@ export const acquireTarget = Effect.fn("ProjectSessions.acquireTarget")(function
     newSession,
     initialConfiguration,
   }).pipe(asError("acquire"));
-  return yield* acquireConversation(sessions, options).pipe(asError("acquire"));
+  return yield* acquireConversation(
+    sessions,
+    historyHandoff ? { ...options, runtime: { ...options.runtime, historyHandoff } } : options,
+  ).pipe(asError("acquire"));
 });
 
 /** Maintenance may load resolved history but must never restore a retired checkout
@@ -440,14 +444,20 @@ export const observeConversation = Effect.fn("ProjectSessions.observeConversatio
                     )
                     .pipe(asError("observe"))
                 : undefined;
-              const live = Stream.unwrap(
-                acquireTarget(
-                  location,
-                  target.sessionId,
-                  allowCreate && !persisted,
-                  allowCreate && !persisted ? configuration : undefined,
-                ).pipe(Effect.map(observeConversationUpdates)),
-              );
+              const live = (historyHandoff?: SessionHistoryHandoff) =>
+                Stream.unwrap(
+                  acquireTarget(
+                    location,
+                    target.sessionId,
+                    allowCreate && !persisted,
+                    allowCreate && !persisted ? configuration : undefined,
+                    historyHandoff,
+                  ).pipe(
+                    // An already-pending acquisition can win; it never needs this handoff.
+                    Effect.ensuring(Effect.sync(() => historyHandoff?.clear())),
+                    Effect.map(observeConversationUpdates),
+                  ),
+                );
               const sessions = yield* CakeSessionRuntimes;
               // New identities have no history. Already-live sessions must retain
               // their current streaming/queue state rather than replaying disk history.
@@ -459,19 +469,25 @@ export const observeConversation = Effect.fn("ProjectSessions.observeConversatio
                   sessionId: target.sessionId,
                 }))
               )
-                return live;
+                return live();
+              const historyHandoff = new SessionHistoryHandoff();
+              // The stream can be cancelled after Preview but before acquiring a runtime.
+              yield* Effect.addFinalizer(() => Effect.sync(() => historyHandoff.clear()));
               const preview = yield* sessions
-                .inspect({
-                  workingDirectory: location.workingDirectory,
-                  sessionDirectory: location.sessionDirectory,
-                  sessionId: target.sessionId,
-                })
+                .inspect(
+                  {
+                    workingDirectory: location.workingDirectory,
+                    sessionDirectory: location.sessionDirectory,
+                    sessionId: target.sessionId,
+                  },
+                  { historyHandoff },
+                )
                 .pipe(asError("observe"));
               return Stream.succeed({
                 _tag: "Preview" as const,
                 revision: 0,
                 snapshot: projectPreviewSnapshot(preview),
-              }).pipe(Stream.concat(live));
+              }).pipe(Stream.concat(live(historyHandoff)));
             }),
           ),
     ),

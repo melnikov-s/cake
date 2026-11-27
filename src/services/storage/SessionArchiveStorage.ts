@@ -87,6 +87,12 @@ export class SessionArchiveStorage extends Context.Service<
       sessionId: string,
       location: SessionArchiveLocation,
     ) => Effect.Effect<"active" | "resolved" | undefined, SessionArchiveStorageError>;
+    /** Collision-aware exact discovery when Cake has no authoritative checkout binding. */
+    readonly locateAcross: <A>(
+      sessionId: string,
+      candidates: ReadonlyArray<A>,
+      locationOf: (candidate: A) => SessionArchiveLocation,
+    ) => Effect.Effect<ReadonlyArray<A>, SessionArchiveStorageError>;
     /** Startup-local presence discovery after legacy migration; one listing per location. */
     readonly locateMany: (
       sessionIds: ReadonlyArray<string>,

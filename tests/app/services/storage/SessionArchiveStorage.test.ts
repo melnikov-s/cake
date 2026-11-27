@@ -100,6 +100,66 @@ const testIoError = (method: string) =>
 describe("SessionArchiveStorage", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it.effect("revalidates warm routes for external collisions, moves and missing files", () =>
+    withPlatform(
+      Effect.gen(function* () {
+        const metadataRoot = yield* makeMetadataRoot();
+        const first = yield* makeFixture();
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = `${first.cwd}/other-checkout`;
+        const directory = cakeWorkspaceSessionDirectory(cwd, first.activeRoot);
+        const sessionFile = `${directory}/2026-01-01T00-00-00-000Z_session-1.jsonl`;
+        const second = { ...first, cwd, sessionFile };
+        yield* fs.makeDirectory(directory, { recursive: true });
+        const listings = vi.spyOn(sessionFiles, "readSessionDirectoryIndex");
+        yield* runArchive(
+          metadataRoot,
+          (storage) =>
+            Effect.gen(function* () {
+              const locate = () =>
+                storage.locateAcross("session-1", [first, second], (item) => item);
+              expect(yield* locate()).toEqual([first]);
+              expect(listings).toHaveBeenCalledTimes(2);
+              expect(yield* locate()).toEqual([first]);
+              expect(listings).toHaveBeenCalledTimes(2);
+
+              yield* fs.copyFile(first.sessionFile, second.sessionFile);
+              expect(yield* locate()).toEqual([first, second]);
+              expect(listings).toHaveBeenCalledTimes(3);
+              yield* fs.remove(first.sessionFile);
+              expect(yield* locate()).toEqual([second]);
+
+              const duplicate = `${directory}/2026-01-02T00-00-00-000Z_session-1.jsonl`;
+              yield* fs.copyFile(second.sessionFile, duplicate);
+              const duplicateError = yield* locate().pipe(Effect.flip);
+              expect(duplicateError.message).toContain("Session ID collision detected");
+              yield* fs.remove(duplicate);
+
+              const legacy = cakeWorkspaceSessionDirectory(cwd, second.resolvedRoot);
+              const legacyFile = `${legacy}/2026-01-01T00-00-00-000Z_session-1.jsonl`;
+              yield* fs.makeDirectory(legacy, { recursive: true });
+              yield* fs.copyFile(second.sessionFile, legacyFile);
+              const namespaceError = yield* locate().pipe(Effect.flip);
+              expect(namespaceError.message).toContain("exists in both namespaces");
+              yield* fs.remove(second.sessionFile);
+              expect(yield* locate()).toEqual([second]);
+              expect(yield* storage.locate("session-1", second)).toBe("resolved");
+              expect(yield* fs.exists(legacyFile)).toBe(false);
+
+              yield* fs.remove(second.sessionFile);
+              expect(yield* locate()).toEqual([]);
+              // A former negative entry must not hide a newly created namespace.
+              yield* fs.remove(directory, { recursive: true });
+              yield* fs.writeFileString(directory, "not a directory");
+              const badDirectory = yield* locate().pipe(Effect.flip);
+              expect(badDirectory.message).toContain("Not a Pi session directory");
+            }),
+          first,
+        );
+      }),
+    ),
+  );
+
   it.effect("batches recovery presence after legacy migration and observes later deletions", () =>
     withPlatform(
       Effect.gen(function* () {

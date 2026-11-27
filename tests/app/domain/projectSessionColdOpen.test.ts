@@ -1,10 +1,11 @@
 import { AgentControlTestLive } from "../helpers/agentControlTestLayer";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { it } from "@effect/vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { Effect, FileSystem, Layer, Path, Stream } from "effect";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { resolveSessionReference } from "../../../src/contracts/project-sessions/session-reference";
 import { observeConversation } from "../../../src/domain/project-sessions/projectSessionOperations";
@@ -13,14 +14,13 @@ import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessi
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { type SessionFamily } from "../../../src/contracts/session-families/session-family-document";
 import { makeSessionArchiveStorageLive } from "../../../src/services/storage/SessionArchiveStorageLive";
+import * as sessionFiles from "../../../src/services/storage/session-files";
 import {
-  streamSessionFileIds,
-  workingDirectorySessionPath,
-} from "../../../src/services/storage/session-files";
-import {
+  findSessionFile,
   loadWorkspacePiSessionPreview,
   loadWorkspacePiSessionSummary,
 } from "../../../src/services/pi/runtime/session-discovery";
+import * as display from "../../../src/services/pi/runtime/conversation-display-projection";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import {
   fakeRuntime,
@@ -59,7 +59,7 @@ const fixture = Effect.fn("ChildColdOpen.fixture")(function* (archivedCount: num
   }));
   // Real Pi filenames and transcripts, including unrelated sessions in each directory.
   for (const cwd of [projectPath, ...records.map((record) => record.worktreePath)]) {
-    const directory = workingDirectorySessionPath(cwd, activeRoot);
+    const directory = sessionFiles.workingDirectorySessionPath(cwd, activeRoot);
     yield* fs.makeDirectory(directory, { recursive: true });
     const targetId =
       cwd === projectPath
@@ -102,7 +102,7 @@ const fixture = Effect.fn("ChildColdOpen.fixture")(function* (archivedCount: num
   for (const sessionId of archivedIds) {
     yield* fs.writeFileString(
       path.join(
-        workingDirectorySessionPath(projectPath, activeRoot),
+        sessionFiles.workingDirectorySessionPath(projectPath, activeRoot),
         `2026-01-01T00-00-00-000Z_${sessionId}.jsonl`,
       ),
       JSON.stringify({ type: "session", version: 3, id: sessionId, timestamp, cwd: projectPath }) +
@@ -134,7 +134,9 @@ const fixture = Effect.fn("ChildColdOpen.fixture")(function* (archivedCount: num
     path.join(metadataRoot, "resolution.json"),
     JSON.stringify({
       version: 1,
-      directories: { [workingDirectorySessionPath(projectPath, activeRoot)]: archivedIds },
+      directories: {
+        [sessionFiles.workingDirectorySessionPath(projectPath, activeRoot)]: archivedIds,
+      },
     }),
   );
   const family: SessionFamily = {
@@ -161,6 +163,16 @@ it.effect.each([0, 1000, 5000])(
   (archivedCount) =>
     Effect.gen(function* () {
       const f = yield* fixture(archivedCount);
+      const transcriptOpens = vi.spyOn(SessionManager, "open");
+      const exactLookups = vi.spyOn(sessionFiles, "findSessionFileById");
+      const projections = vi.spyOn(display, "projectConversationDisplay");
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          transcriptOpens.mockRestore();
+          exactLookups.mockRestore();
+          projections.mockRestore();
+        }),
+      );
       const state = {
         ...defaultApplicationState(),
         projects: [
@@ -221,31 +233,30 @@ it.effect.each([0, 1000, 5000])(
               const hydrationStart = performance.now();
               // Replace only engine startup. Hydrate the disposable transcript through
               // the real Pi adapter; providers, resource loading and Electron are excluded.
-              const preview = yield* Effect.promise(() =>
-                loadWorkspacePiSessionPreview(
-                  options.cwd,
-                  options.sessionId ?? "",
-                  options.sessionDir,
-                ),
+              const sessionId = options.sessionId ?? "";
+              const sessionFile = yield* Effect.promise(() =>
+                findSessionFile(options.cwd, sessionId, options.sessionDir),
               );
+              if (!sessionFile || !options.historyHandoff)
+                return yield* Effect.die("Expected a cold Project Session handoff");
+              const manager = options.historyHandoff.take(sessionFile, options.cwd, sessionId);
               hydrationMs = performance.now() - hydrationStart;
-              if (!preview) return yield* Effect.die("Missing fixture transcript");
               return {
                 ...fakeRuntime(options, () => undefined),
-                sessionId: preview.sessionId,
-                sessionFile: preview.sessionFile,
+                sessionId,
+                sessionFile,
                 snapshot: async () => ({
                   ...snapshot,
                   workspacePath: options.cwd,
-                  sessionId: preview.sessionId,
-                  sessionFile: preview.sessionFile,
-                  parts: preview.parts,
+                  sessionId,
+                  sessionFile,
+                  parts: display.projectConversationDisplay(manager),
                 }),
               };
             }),
           sessionIds: (query) => {
             scans.push(query.workingDirectory);
-            return streamSessionFileIds({
+            return sessionFiles.streamSessionFileIds({
               workingDirectory: query.workingDirectory,
               root: query.sessionDirectory,
             });
@@ -260,12 +271,14 @@ it.effect.each([0, 1000, 5000])(
                 { fileSnapshot },
               ),
             ),
-          inspect: (target) =>
+          inspect: (target, options) =>
             Effect.promise(() =>
               loadWorkspacePiSessionPreview(
                 target.workingDirectory,
                 target.sessionId,
                 target.sessionDirectory,
+                target.direct,
+                options,
               ),
             ),
           changelog: () => Effect.succeed(""),
@@ -275,6 +288,9 @@ it.effect.each([0, 1000, 5000])(
         for (const sessionId of [parent, child]) {
           reads.length = 0;
           scans.length = 0;
+          transcriptOpens.mockClear();
+          exactLookups.mockClear();
+          projections.mockClear();
           const start = performance.now();
           // Match the backend calls awaited by ProjectWorkbenchStore before presentation.
           const entry = yield* lookup({ sessionId });
@@ -285,11 +301,35 @@ it.effect.each([0, 1000, 5000])(
           const validatedMs = performance.now() - start;
           const stream = yield* observeConversation(target);
           let previewMs = 0;
+          const fixtureWork = () => ({
+            transcriptOpens: transcriptOpens.mock.calls.length,
+            exactFileLookups: exactLookups.mock.calls.length,
+            displayProjections: projections.mock.calls.length,
+          });
+          let coldWork: ReturnType<typeof fixtureWork> | undefined;
+          let warmWork: ReturnType<typeof fixtureWork> | undefined;
           const updates = yield* stream.pipe(
             Stream.tap((update) =>
               Effect.sync(() => {
                 if (update._tag === "Preview") previewMs = performance.now() - start;
               }),
+            ),
+            Stream.tap((update) =>
+              update._tag === "Snapshot"
+                ? Effect.gen(function* () {
+                    // The first observer still owns its lease while the second reconnects.
+                    coldWork = fixtureWork();
+                    const warm = yield* observeConversation(target);
+                    const [initial] = yield* warm.pipe(Stream.take(1), Stream.runCollect);
+                    expect(initial?._tag).toBe("Snapshot");
+                    const combined = fixtureWork();
+                    warmWork = {
+                      transcriptOpens: combined.transcriptOpens - coldWork.transcriptOpens,
+                      exactFileLookups: combined.exactFileLookups - coldWork.exactFileLookups,
+                      displayProjections: combined.displayProjections - coldWork.displayProjections,
+                    };
+                  })
+                : Effect.void,
             ),
             Stream.take(2),
             Stream.runCollect,
@@ -310,6 +350,8 @@ it.effect.each([0, 1000, 5000])(
               hydrationMs,
               metadataReads: reads.length,
               directoryScans: scans.length,
+              coldWork,
+              warmWork,
             }),
           );
           expect(updates.map((update) => update._tag)).toEqual(["Preview", "Snapshot"]);
@@ -322,6 +364,8 @@ it.effect.each([0, 1000, 5000])(
             );
           }
           // A work-count budget, not a flaky wall-clock threshold. Independent of archive/location count.
+          expect(coldWork?.transcriptOpens).toBe(1);
+          expect(warmWork?.transcriptOpens).toBe(0);
           expect(scans).toHaveLength(0);
           expect(reads.length).toBeLessThanOrEqual(8);
         }

@@ -12,6 +12,14 @@ const neutralSessionArchiveStorage = (): Service => ({
   deleteAuxiliary: () => Effect.void,
   delete: () => Effect.void,
   locate: () => Effect.succeed(undefined),
+  locateAcross(sessionId, candidates, locationOf) {
+    return Effect.filter(candidates, (candidate) =>
+      Effect.map(
+        this.locate(sessionId, locationOf(candidate)),
+        (namespace) => namespace !== undefined,
+      ),
+    );
+  },
   locateMany: () => Effect.succeed(new Set<string>()),
   resolutionSnapshot: () => Effect.succeed({ version: 1 as const, directories: {} }),
   recordedResolvedIds: () => Effect.succeed(new Set<string>()),
