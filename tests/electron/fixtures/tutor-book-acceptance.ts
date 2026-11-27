@@ -217,7 +217,9 @@ function pdfScript(bookId: string, prompt: string, replies: Message[], images: s
       if (!replies.length)
         return tool("tutor_get_pdf_page_image", { bookId, physicalPage: diagramPhysicalPage });
       // SAFETY: check real PNG bytes, not just the PDF tool's metadata.
-      const result = JSON.parse(text(replies[0])) as {
+      const toolResult = text(replies[0]);
+      assert(toolResult.startsWith("{"), `PDF image tool failed: ${toolResult.slice(0, 850)}`);
+      const result = JSON.parse(toolResult) as {
         physicalPage: number;
         printedPage: string;
         quality: string;
@@ -345,11 +347,22 @@ function script(messages: Message[]) {
               text.length <= 1_600,
           ),
         );
-        const sampled = passages.map(({ text }) => text).join("\n");
-        for (const representative of [0, 3, 6])
+        const samplePositions = passages.map(({ physicalPage }) => physicalPage);
+        assert.deepEqual(
+          samplePositions,
+          [...samplePositions].sort((a, b) => a - b),
+        );
+        for (const [start, end] of [
+          [4, 15],
+          [16, 27],
+          [28, bookPages],
+        ] as const)
           assert(
-            sampled.includes(evidence(representative)),
-            `missing checkpoint sample: ${targetTitles[representative]}`,
+            passages.some(
+              ({ physicalPage, text }) =>
+                physicalPage >= start && physicalPage <= end && text.includes("Study example:"),
+            ),
+            `no evidence from chapter pages ${start}–${end}; sampled: ${samplePositions}`,
           );
         if (replies.length > 1) return action.kind === "quiz" ? quizStream : "Checkpoint ready.";
         const scope = { ...action.target, passThresholdPct: 75 };

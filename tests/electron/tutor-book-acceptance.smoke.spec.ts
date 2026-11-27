@@ -112,7 +112,10 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
   const capture = async (screen: string) => {
     for (const colorScheme of ["dark", "light"] as const) {
       await page.emulateMedia({ colorScheme });
-      await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+      await expect(page.locator("html")).toHaveCSS(
+        "--background",
+        colorScheme === "dark" ? /^oklch\(0?\.205 0?\.006 255\)$/ : /^oklch\(0?\.98 0?\.003 250\)$/,
+      );
       await page.screenshot({
         path: info.outputPath(`${screen}-${colorScheme}.png`),
         animations: "disabled",
@@ -205,6 +208,15 @@ test("Tutor grades another chapter, drills the active chapter's map, and restore
       provider.releaseQuiz();
       await expect(button("Stop")).toBeHidden();
       await assertPrivateQuiz();
+      await tab("Chapters").click();
+      const browseTarget = workspace().getByRole("button", {
+        name: new RegExp(`^${targetChapter}`),
+      });
+      if ((await browseTarget.getAttribute("aria-expanded")) === "false")
+        await browseTarget.click();
+      await expect(tab("Written Quiz · Resume")).toBeVisible();
+      await expect(workspace().getByText("1 unfinished assessment", { exact: true })).toBeVisible();
+      await capture("tutor-unfinished-assessment");
       await openCheckpoint();
       await panel().getByRole("button", { name: "Written Quiz", exact: true }).click();
       await panel().getByRole("radio", { name: "2/4", exact: true }).check();
