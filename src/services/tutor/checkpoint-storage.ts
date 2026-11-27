@@ -188,7 +188,7 @@ export function openCheckpointStorage(db: DatabaseSync, options: CheckpointStora
         !question.options?.some((option) => option.id === response.answer)
       )
         throw new Error(`Select a valid option for quiz question ${question.id}`);
-      const choicePoints =
+      const choicePoints: 0 | 2 | undefined =
         question.kind === "mcq"
           ? question.correctOptionId === response.answer
             ? 2
