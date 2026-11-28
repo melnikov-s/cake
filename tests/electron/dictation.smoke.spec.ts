@@ -21,6 +21,40 @@ async function clickOutsideComposer(page: Page) {
     .click({ position: { x: 4, y: 4 } });
 }
 
+test("first focus joins the launch speaker warmup before opening the microphone", async ({}, testInfo) => {
+  const { root, model, configure, launch } = await dictationFixture({
+    dictationEnabled: true,
+    firstSpeaker: true,
+  });
+  try {
+    await configure({ ready: true, holdSpeaker: true, speech: false });
+    const application = await launch();
+    try {
+      const page = await application.firstWindow();
+      const speakerRequests = () => readFile(join(model, "speaker.jsonl"), "utf8").catch(() => "");
+      await expect.poll(speakerRequests, { timeout: 15_000 }).toBe("{}\n");
+      await openSession(page, "Explain this");
+      const indicator = page.locator('[data-slot="dictation-indicator"]');
+      await expect(indicator).toHaveCount(0);
+      const composer = page.getByRole("combobox", { name: "Message", exact: true });
+      await composer.click();
+      await expect(indicator).toHaveText("Preparing dictation… Wait to speak");
+      await configure({ ready: true, speech: false });
+      await expect(indicator).toHaveText("Listening");
+      await expect(composer).toBeFocused();
+      expect(await speakerRequests()).toBe("{}\n");
+      await testInfo.attach("listening", {
+        body: await indicator.screenshot(),
+        contentType: "image/png",
+      });
+    } finally {
+      await application.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("discard filters restore typed selection and preserve lowercase speech in the real composer", async () => {
   test.setTimeout(90_000);
   const { root, model, configure, launch } = await dictationFixture({ dictationEnabled: true });

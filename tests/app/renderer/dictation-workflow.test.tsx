@@ -2058,6 +2058,16 @@ describe("Dictation writing-field workflow", () => {
       state: {},
       children: { dictationStore: { state: { enabled: true }, children: {} } },
     };
+    const restoredWithFilter = {
+      ...restored,
+      children: {
+        ...restored.children,
+        speechInputSettingsStore: {
+          state: { preferences: { dictationFirstSpeaker: true } },
+          children: {},
+        },
+      },
+    };
     /** Mounts like a restarted window, then preloads as the desktop entry point does. */
     const launch = (modelReady: Promise<void>, snapshot: StoreSnapshot = restored) => {
       const f = renderDictation({
@@ -2095,6 +2105,79 @@ describe("Dictation writing-field workflow", () => {
         expect.objectContaining({ step: "model-load-finished", elapsedMs: expect.any(Number) }),
       ]);
       expect(lines[1]!.attempt).toBe(lines[0]!.attempt);
+      expect(f.prepareSpeaker).not.toHaveBeenCalled();
+    });
+
+    it.each(["model", "speaker"])(
+      "a first click during %s warmup joins launch preparation and opens the mic only when ready",
+      async (during) => {
+        const model = deferred<void>();
+        const speaker = deferred<{ reused: boolean }>();
+        using f = launch(model.promise, restoredWithFilter);
+        f.prepareSpeaker.mockReturnValueOnce(speaker.promise);
+        expect(f.prepareSpeaker).not.toHaveBeenCalled();
+        if (during === "model") await f.user.click(message());
+        await act(async () => model.resolve());
+        expect(f.prepareSpeaker).toHaveBeenCalledOnce();
+        expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+        if (during === "speaker") {
+          expect(f.root.dictationStore.phase).toBe("paused");
+          await f.user.click(message());
+        }
+        expect(control().getAttribute("aria-busy")).toBe("true");
+        expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+        await act(async () => speaker.resolve({ reused: false }));
+        listening();
+        expect(f.prepare).toHaveBeenCalledOnce();
+        expect(f.prepareSpeaker).toHaveBeenCalledOnce();
+        expect(f.audio.getUserMedia).toHaveBeenCalledOnce();
+        await f.audio.push(new Float32Array(12_800).fill(0.1));
+        expect(f.requests[0]?.audio.speakerRoundId).toBeTruthy();
+      },
+    );
+
+    it("muting during a joined speaker warmup prevents capture even when it completes", async () => {
+      const speaker = deferred<{ reused: boolean }>();
+      using f = launch(Promise.resolve(), restoredWithFilter);
+      f.prepareSpeaker.mockReturnValueOnce(speaker.promise);
+      await f.user.click(message());
+      await f.user.click(control());
+      await act(async () => speaker.resolve({ reused: false }));
+      expect(f.root.dictationStore.phase).toBe("paused");
+      expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+      await f.user.click(screen.getByRole("button", { name: "Unmute dictation" }));
+      listening();
+    });
+
+    it("turning off the filter cancels its launch warmup and permits unfiltered capture", async () => {
+      const speaker = deferred<{ reused: boolean }>();
+      using f = launch(Promise.resolve(), restoredWithFilter);
+      f.prepareSpeaker.mockReturnValueOnce(speaker.promise);
+      await f.user.click(message());
+      const signal = f.prepareSpeaker.mock.calls[0]?.[0]?.signal;
+      expect(signal?.aborted).toBe(false);
+      await act(async () => f.root.speechInputSettingsStore.setDictationFirstSpeaker(false));
+      expect(signal?.aborted).toBe(true);
+      listening();
+      await act(async () => speaker.resolve({ reused: false }));
+      expect(f.audio.getUserMedia).toHaveBeenCalledOnce();
+      await f.audio.push(new Float32Array(12_800).fill(0.1));
+      expect(f.requests[0]?.audio).not.toHaveProperty("speakerRoundId");
+    });
+
+    it("a failed speaker warmup stays silent and a later focus prepares the filter again", async () => {
+      const speaker = deferred<{ reused: boolean }>();
+      using f = launch(Promise.resolve(), restoredWithFilter);
+      f.prepareSpeaker.mockReturnValueOnce(speaker.promise);
+      await act(async () => {});
+      expect(f.prepareSpeaker).toHaveBeenCalledOnce();
+      await act(async () => speaker.reject(new Error("Speaker warmup failed")));
+      expect(f.root.dictationStore.phase).toBe("paused");
+      expect(f.root.dictationStore.error).toBeUndefined();
+      expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+      await f.user.click(message());
+      listening();
+      expect(f.prepareSpeaker).toHaveBeenCalledTimes(2);
     });
 
     it("does not preload when dictation is disabled", async () => {

@@ -170,6 +170,10 @@ export class DictationStore extends Store<{
   private installation: AbortController | undefined;
   /** The model load in flight for this mode; a capture starting meanwhile awaits it. */
   private modelLoad: { promise: Promise<void>; controller: AbortController } | undefined;
+  /** Launch-only warmup of the opt-in speaker models; independent of any capture. */
+  private speakerPreload:
+    | { promise: Promise<{ reused: boolean }>; controller: AbortController }
+    | undefined;
   /** A background preload failed with no capture waiting; the next field focus shows it. */
   private preloadFailure: unknown;
   private modeRevision = 0;
@@ -194,6 +198,7 @@ export class DictationStore extends Store<{
       const filtersEnabled = preferences.dictationDiscardFilters.length > 0;
       const phase = this.phase;
       untracked(() => {
+        if (!preferences.dictationFirstSpeaker) this.cancelSpeakerPreload();
         const run = this.utterance;
         if (!run || run.finishing || (phase !== "preparing" && phase !== "listening")) return;
         if (preferences.dictationFirstSpeaker !== run.speakerFilter) {
@@ -357,6 +362,7 @@ export class DictationStore extends Store<{
       ),
     );
     this.modelLoad = undefined;
+    this.cancelSpeakerPreload();
     if (!this.utterance) return;
     this.captureFailed(
       new Error("Dictation connection interrupted."),
@@ -482,6 +488,7 @@ export class DictationStore extends Store<{
       ),
     );
     this.modelLoad = undefined;
+    this.cancelSpeakerPreload();
     this.preloadFailure = undefined;
     this.phase = enabled ? "paused" : "off";
     if (enabled) {
@@ -519,7 +526,42 @@ export class DictationStore extends Store<{
       this.trace("failed", { attempt, stage: "preload", code: recoveryCode(error) });
       // A capture that joined this load reports the failure itself.
       if (!this.utterance && this.phase !== "error") this.preloadFailure = error;
+      return;
     }
+    if (
+      reason === "launch" &&
+      revision === this.modeRevision &&
+      !this.signal.aborted &&
+      this.props.preferences.values.dictationFirstSpeaker &&
+      !this.speakerPreload
+    )
+      void this.preloadSpeaker(attempt);
+  }
+  private async preloadSpeaker(attempt: string) {
+    const controller = new AbortController();
+    const startedAt = performance.now();
+    this.trace("speaker-prepare-requested", { attempt, reason: "launch" });
+    const promise = this.prepareSpeaker(controller.signal);
+    const preload = { promise, controller };
+    this.speakerPreload = preload;
+    try {
+      const { reused } = await promise;
+      this.trace("speaker-prepare-finished", {
+        attempt,
+        reused,
+        elapsedMs: Math.round(performance.now() - startedAt),
+      });
+    } catch (error) {
+      // A joined capture reports its own error; otherwise allow focus to retry normally.
+      if (!controller.signal.aborted && !this.signal.aborted)
+        this.trace("failed", { attempt, stage: "speaker-preload", code: recoveryCode(error) });
+    } finally {
+      if (this.speakerPreload === preload) this.speakerPreload = undefined;
+    }
+  }
+  private cancelSpeakerPreload() {
+    this.speakerPreload?.controller.abort();
+    this.speakerPreload = undefined;
   }
   /** At most one load in flight: a capture started during a preload joins it, never restarts it. */
   private loadModel(): Promise<void> {
@@ -702,9 +744,9 @@ export class DictationStore extends Store<{
       run.target.begin();
     } else if (this.state?.status === "ready") void this.start(this.target, "edit");
   }
-  private async prepareSpeaker(run: Utterance) {
+  private async prepareSpeaker(owner: AbortSignal) {
     const deadline = new AbortController();
-    const signal = AbortSignal.any([run.controller.signal, deadline.signal]);
+    const signal = AbortSignal.any([this.signal, owner, deadline.signal]);
     signal.throwIfAborted();
     // Main bounds native inference. Also bound queueing and a lost RPC completion.
     const timer = setTimeout(() => {
@@ -784,18 +826,24 @@ export class DictationStore extends Store<{
     try {
       await this.props.beforeCapture?.();
       if (this.utterance !== run) return;
-      // Voice mode can have released the shared recognizer. Preparation is warm/idempotent.
-      this.trace("model-load-requested", this.modelLoad ? { reason: "joined" } : {});
-      const loading = performance.now();
-      await this.loadModel();
-      // Logged even when superseded: a finished load with no later step pinpoints the stall.
-      this.trace("model-load-finished", { attempt: run.attempt, elapsedMs: since(loading) });
-      if (this.utterance !== run) return;
+      let speakerPreload = run.speakerFilter ? this.speakerPreload : undefined;
+      // A speaker preload already has a prepared recognizer. Don't queue a model check
+      // behind it. Otherwise prepare (idempotent when warm) in case voice mode released it.
+      if (!speakerPreload) {
+        this.trace("model-load-requested", this.modelLoad ? { reason: "joined" } : {});
+        const loading = performance.now();
+        await this.loadModel();
+        // Logged even when superseded: a finished load with no later step pinpoints the stall.
+        this.trace("model-load-finished", { attempt: run.attempt, elapsedMs: since(loading) });
+        if (this.utterance !== run) return;
+        if (run.speakerFilter) speakerPreload = this.speakerPreload;
+      }
       if (run.speakerFilter) {
-        this.trace("speaker-prepare-requested");
+        this.trace("speaker-prepare-requested", speakerPreload ? { reason: "joined" } : {});
         const preparing = performance.now();
         try {
-          const { reused } = await this.prepareSpeaker(run);
+          const { reused } = await (speakerPreload?.promise ??
+            this.prepareSpeaker(run.controller.signal));
           if (this.utterance !== run) return;
           this.trace("speaker-prepare-finished", {
             elapsedMs: since(preparing),
@@ -1172,6 +1220,7 @@ export class DictationStore extends Store<{
   private async pauseForModelChange() {
     ++this.modeRevision;
     this.pauseCapture("model-change");
+    this.cancelSpeakerPreload();
     this.modelLoad = undefined;
     this.preloadFailure = undefined;
     try {

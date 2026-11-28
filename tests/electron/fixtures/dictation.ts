@@ -11,6 +11,7 @@ const repositoryRoot = resolve(import.meta.dirname, "../../..");
 export async function dictationFixture(
   options: {
     dictationEnabled?: boolean;
+    firstSpeaker?: boolean;
     preventAutomaticRefocus?: boolean;
     modelReferences?: boolean;
     providerUrl?: string;
@@ -66,6 +67,7 @@ export async function dictationFixture(
     ready: boolean;
     hold?: boolean;
     holdDetection?: boolean;
+    holdSpeaker?: boolean;
     speech?: boolean;
     text?: string;
     finalText?: string;
@@ -92,6 +94,10 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
   for await (const line of readline.createInterface({ input: process.stdin })) {
     const request = JSON.parse(line);
     if (request.operation === 'prepareVocabulary') { reply({ prepared: true }); continue; }
+    if (request.operation === 'prepareSpeaker') {
+      fs.appendFileSync(path.join(directory, 'speaker.jsonl'), '{}\\n');
+      await wait(value => !value.holdSpeaker); reply({ speakerPrepared: true, reused: false }); continue;
+    }
     if (request.operation === 'endRound') { reply({ roundEnded: true }); continue; }
     if (request.operation === 'detectSpeech') {
       if (config().holdDetection) fs.writeFileSync(path.join(directory, 'detection.json'), JSON.stringify({ held: true }));
@@ -123,6 +129,9 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
               preventAutomaticRefocus: options.preventAutomaticRefocus ?? true,
             }),
           }
+        : {}),
+      ...(options.firstSpeaker
+        ? { speechInputSettingsStore: store({ preferences: { dictationFirstSpeaker: true } }) }
         : {}),
     }),
   );

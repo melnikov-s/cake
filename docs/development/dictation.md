@@ -33,11 +33,14 @@ even if that voice is not yours. The switch is off by default, including on upgr
 When off, dictation uses ordinary recognition without loading or running the speaker models.
 When on, capture waits until both speaker models have loaded and completed one inference
 on a private non-speech probe. The probe never reaches recognition and cannot select a speaker.
-The same helper reuses its warmed models without reusing the previous round's speaker. If
-preparation fails or times out, dictation stays stopped. Use Retry or turn the filter off
-and retry. There is no setup phrase or saved speaker profile. Cake buffers the opening
-while it checks who is speaking, then recognizes the accepted opening as well as later
-matching speech. Speech without enough evidence (including very short first words on
+If both dictation and the filter are enabled at launch, Cake warms the speaker models
+right after loading the recognizer, without opening the microphone. A field focused
+while that warmup is running waits for it. The same helper reuses its warmed models
+without reusing the previous round's speaker. If preparation fails or times out during
+capture startup, dictation stays stopped. Use Retry or turn the filter off and retry.
+There is no setup phrase or saved speaker profile. Cake buffers the opening while it
+checks who is speaking, then recognizes the accepted opening as well as later matching
+speech. Speech without enough evidence (including very short first words on
 their own), detected overlap and uncertain matches can be omitted. The filter is not
 speaker authentication or a guarantee against background speech.
 
