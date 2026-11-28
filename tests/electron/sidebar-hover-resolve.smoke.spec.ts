@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { windowState } from "../fixtures/window-state";
-import { openSession, showSessions } from "./fixtures/workspace-navigation";
+import { openSessionById } from "./fixtures/workspace-navigation";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -71,6 +71,7 @@ for (const theme of ["light", "dark"] as const) {
       env: {
         ...process.env,
         CAKE_ELECTRON_SMOKE: "1",
+        ELECTRON_RENDERER_URL: "",
         CAKE_ELECTRON_USER_DATA: userData,
         CAKE_HOME: cakeHome,
         PI_CODING_AGENT_DIR: join(cakeHome, "pi"),
@@ -80,8 +81,7 @@ for (const theme of ["light", "dark"] as const) {
     try {
       const page = await application.firstWindow();
       // Launch starts in global Cake Chat (40566199); open the seeded Session explicitly.
-      await openSession(page, "selected");
-      const sidebar = await showSessions(page);
+      const sidebar = await openSessionById(page, "selected");
       const selected = sidebar.locator('.session-item[data-session-id="selected"]');
       await expect(selected).toHaveAttribute("data-navigation-active", "true");
       for (const sessionId of ["completed-first", "completed-second"]) {
@@ -90,11 +90,17 @@ for (const theme of ["light", "dark"] as const) {
         const action = row.getByRole("button", { name: /^Resolve / });
         await page.mouse.move(0, 0);
         await expect(dot).toBeVisible();
-        await expect(action).toHaveCount(1);
         await expect(action).toHaveCSS("opacity", "0");
-        await row.locator(".session-title").hover();
+        const atRest = (await dot.boundingBox())!;
+        const title = row.locator(".session-title");
+        const titleAtRest = await title.boundingBox();
+        await title.hover();
         await expect(action).toHaveCSS("opacity", "1");
         await expect(dot.locator("..")).toHaveCSS("opacity", "0");
+        const reveal = (await action.boundingBox())!;
+        expect(reveal.x + reveal.width / 2).toBeCloseTo(atRest.x + atRest.width / 2, 0);
+        expect(reveal.y + reveal.height / 2).toBeCloseTo(atRest.y + atRest.height / 2, 0);
+        expect(await title.boundingBox()).toEqual(titleAtRest);
         await expect(row).toHaveAttribute("data-navigation-active", "false");
         await page.mouse.move(0, 0);
         await expect(action).toHaveCSS("opacity", "0");

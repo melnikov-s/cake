@@ -325,6 +325,50 @@ describe("Client transport and device integration", () => {
     ).toBe(true);
   });
 
+  it("does not dispatch offline browser sends or stops, and distinguishes a known rejection from lost delivery", async () => {
+    let connected = false;
+    const uncertain = vi.fn();
+    await using transport = commandClientFinishTransport(() => ({
+      _tag: "Failure",
+      cause: [
+        {
+          _tag: "Fail",
+          error: { _tag: "SessionChatError", operation: "prompt", message: "Model unavailable" },
+        },
+      ],
+    }));
+    using devices = browserDevices();
+    const client = makeClient(transport.runtime, {
+      kind: "browser",
+      connected: () => connected,
+      blocked: () => false,
+      uncertain,
+      openExternalUrl: async () => undefined,
+      ...devices,
+    });
+    const input = {
+      sessionId: "session",
+      text: "Keep this prompt for retry",
+      attachments: [],
+      renderUserMessageAsMarkdown: false,
+    };
+    for (const command of [
+      () => client.sessionChats.prompt(input),
+      () => client.sessionChats.abort({ sessionId: input.sessionId, stop: { by: "user" } }),
+    ])
+      await expect(command()).rejects.toMatchObject({
+        message: "Disconnected. No command was sent.",
+      });
+    expect(transport.requests()).toEqual([]);
+    connected = true;
+    await expect(client.sessionChats.prompt(input)).rejects.toMatchObject({
+      kind: "rejected",
+      message: "Model unavailable",
+    });
+    expect(uncertain).not.toHaveBeenCalled();
+    expect(transport.requests()).toMatchObject([{ tag: "sessionChats.prompt", payload: input }]);
+  });
+
   it("keeps native-only capabilities local to the browser and opens links on the viewing device", async () => {
     await using transport = commandClientFinishTransport(() => {
       throw new Error("Unexpected network command");

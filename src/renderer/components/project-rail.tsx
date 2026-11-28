@@ -11,6 +11,7 @@ import {
   CakeIcon,
   GraduationCapIcon,
   ClockIcon,
+  FolderPlusIcon,
   LightningIcon,
   PlusIcon,
   SearchIcon,
@@ -22,12 +23,6 @@ import { BrowserSharingMenu } from "./browser-sharing-menu";
 import { SortableItem } from "./ui/sortable-item";
 import { NavigationRail } from "./ui/navigation-rail";
 import { NavigationRailSection } from "./ui/navigation-rail-section";
-import {
-  AddProjectHeadingButton,
-  AddProjectRow,
-  defaultAddProjectPlacement,
-  type AddProjectPlacement,
-} from "./project-rail-add-project";
 import { StatusDot } from "./ui/status-dot";
 import { ProjectActionDialog, type ProjectAction } from "./project-action-dialog";
 import { SessionSearchDialog } from "./session-search-dialog";
@@ -98,13 +93,7 @@ const CakeChatRailButton = observer(function CakeChatRailButton({
 });
 
 /** Persistent project homes and global actions; never a second session list. */
-export const ProjectRail = observer(function ProjectRail({
-  autoHide,
-  addProjectPlacement = defaultAddProjectPlacement,
-}: {
-  autoHide?: boolean;
-  addProjectPlacement?: AddProjectPlacement;
-}) {
+export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHide?: boolean }) {
   const root = useStore(RootStore);
   const projects = root.projectCatalogStore;
   const preferences = root.settingsStore.appearance.leftToolbar.preferences;
@@ -210,11 +199,10 @@ export const ProjectRail = observer(function ProjectRail({
           </>
         }
         listHeading={
-          addProjectPlacement === "heading" ? (
-            <AddProjectHeadingButton onAdd={addProject} />
-          ) : (
-            <NavigationRailSection label="Projects" />
-          )
+          <NavigationRailSection
+            label="Projects"
+            action={{ label: "Add project", icon: <FolderPlusIcon />, onClick: addProject }}
+          />
         }
         footer={
           <>
@@ -348,9 +336,6 @@ export const ProjectRail = observer(function ProjectRail({
               )}
             </SortableItem>
           ))}
-          {addProjectPlacement === "row" && (
-            <AddProjectRow className={railRow.action} onAdd={addProject} />
-          )}
         </div>
       </NavigationRail>
       <ProjectSettingsDialog store={root.projectSettingsStore} />

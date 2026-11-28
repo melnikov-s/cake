@@ -8,7 +8,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { windowState } from "../fixtures/window-state";
-import { openResolvedSessionById, showSessions } from "./fixtures/workspace-navigation";
+import { openResolvedSessionById, openSessionById } from "./fixtures/workspace-navigation";
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -143,6 +143,7 @@ for (const retainedAutomaticIntent of [false, true]) {
       env: {
         ...process.env,
         CAKE_ELECTRON_SMOKE: "1",
+        ELECTRON_RENDERER_URL: "",
         CAKE_ELECTRON_USER_DATA: userData,
         CAKE_HOME: cakeHome,
         PI_CODING_AGENT_DIR: join(cakeHome, "pi"),
@@ -151,10 +152,11 @@ for (const retainedAutomaticIntent of [false, true]) {
     });
     try {
       const page = await application.firstWindow();
-      const panes = page.locator('[data-slot="session-pane"]');
-      await expect(panes).toHaveCount(1, { timeout: 20_000 });
-      await showSessions(page);
-      await page.locator(`.session-item[data-session-id="${parent}"] .session-row`).click();
+      if (!retainedAutomaticIntent) {
+        // Loaded descendants observe the same landing; none may emit a success toast.
+        for (const child of children.slice(0, 2)) await openSessionById(page, child.sessionId);
+      }
+      await openSessionById(page, parent);
       const parentPane = page.locator(`[data-slot="session-pane"][data-session-id="${parent}"]`);
       await expect(parentPane).toBeVisible();
       await parentPane.getByRole("combobox", { name: "Message", exact: true }).click();
@@ -180,14 +182,14 @@ for (const retainedAutomaticIntent of [false, true]) {
             resolvedFrom: "landed",
           }),
         ]);
-      const toasts = page.locator('[aria-live="polite"] > [role="status"]');
-      await expect(toasts).toHaveCount(0);
       expect((await git(["log", "-1", "--format=%s"])).stdout.trim()).toBe("family work");
       // A resolved Session returns to its owning Project Chat (bba9166d, 558a1c58); reopening
       // its retained history shows the resolved notice.
       await expect(
         page.getByRole("combobox", { name: "Message Project Chat", exact: true }),
       ).toBeVisible();
+      const toasts = page.locator('[aria-live="polite"] > [role="status"]');
+      await expect(toasts).toHaveCount(0);
       await openResolvedSessionById(page, parent);
       await expect(parentPane.getByText("Resolved session", { exact: true })).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("manual-merge-after.png") });

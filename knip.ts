@@ -29,7 +29,13 @@ export default {
   // Configs reached through the queue must be loaded before graph analysis so
   // these plugins discover browser HTML, test includes, setup and global setup.
   vite: { config: ["vite.config.ts", "vite.browser.config.ts"] },
-  vitest: { config: ["vitest.config.ts", "vitest.integration.config.ts"] },
+  vitest: {
+    config: [
+      "vitest.config.ts",
+      "vitest.integration.config.ts",
+      "tests/fixtures/widgets/vitest.config.ts",
+    ],
+  },
   ignore: [
     ".agents/skills/**/assets/**",
     // Widget runtime source read as text and evaluated as an AsyncFunction body, not a module.

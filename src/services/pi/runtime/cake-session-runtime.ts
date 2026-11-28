@@ -141,8 +141,6 @@ import type { RuntimeUiRequest } from "./runtime-ui-request";
 import { createAntigravityTranscript, type CakeAntigravityInput } from "./antigravity-transcript";
 import type { ReviewParentContext } from "./sidecar-runtime";
 
-export const piRuntimeVersion = "1.0.0" as const;
-
 export type CakeSessionRuntimeEvent =
   | { type: "snapshot"; requestId?: string; snapshot: ConversationSnapshot }
   | { type: "part-updated"; sessionId: string; part: UiPart }

@@ -39,7 +39,15 @@ test("open Changes discovers external staged, unstaged and untracked edits and r
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1440, height: 1000 });
     await sessionChangesScenario.prepare(page, "closed");
-    await page.getByRole("button", { name: "Review changes · 3 commits", exact: true }).click();
+    const toggle = page.getByRole("button", { name: "Review changes · 3 commits", exact: true });
+    const count = toggle.getByText("3", { exact: true });
+    await expect(count).toBeVisible();
+    const icon = (await toggle.locator("svg").boundingBox())!;
+    const digits = (await count.boundingBox())!;
+    const button = (await toggle.boundingBox())!;
+    expect(digits.x).toBeGreaterThanOrEqual(icon.x + icon.width);
+    expect(digits.x + digits.width).toBeLessThanOrEqual(button.x + button.width);
+    await toggle.click();
     const panel = page.getByRole("complementary", { name: "Changes", exact: true });
     await expect(panel.getByText("Working tree clean", { exact: true })).toBeVisible();
     const contribution = await panel

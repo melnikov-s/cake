@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
+import { rpcRequestChannel } from "../../src/ipc/transport/ElectronRpcChannels";
 import { WINDOW_STATE_DOCUMENT_VERSION } from "../../src/services/storage/WindowStateStorage";
 import { store } from "../fixtures/window-state";
 
@@ -112,6 +113,73 @@ async function fixture() {
     });
   return { directory, document, cakeHome, launch };
 }
+
+test("late Cake Chat catalog hydration preserves the mounted draft, focus and caret", async () => {
+  const f = await fixture();
+  const application = await f.launch();
+  try {
+    const page = await application.firstWindow();
+    const composer = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
+    await expect(composer).toBeVisible({ timeout: 20_000 });
+    // Delay only the real catalog request on the next document. The exact lookup and the
+    // transcript stream are free to initialize; don't substitute a catalog or a fake view.
+    const catalog = await application.evaluateHandle(({ ipcMain }, channel) => {
+      type Listener = (event: Electron.IpcMainEvent, message: { tag?: string }) => void;
+      const listeners = ipcMain.listeners(channel) as Listener[];
+      if (listeners.length !== 1) throw new Error("Expected the desktop RPC listener");
+      const listener = listeners[0]!;
+      const held: Array<Parameters<Listener>> = [];
+      const intercept: Listener = (event, message) => {
+        if (message.tag === "cakeChats.observeCatalog") held.push([event, message]);
+        else listener(event, message);
+      };
+      ipcMain.off(channel, listener);
+      ipcMain.on(channel, intercept);
+      return {
+        pending: () => held.length > 0,
+        release() {
+          ipcMain.off(channel, intercept);
+          ipcMain.on(channel, listener);
+          for (const args of held) listener(...args);
+        },
+      };
+    }, rpcRequestChannel);
+    await page.reload();
+    await expect.poll(() => catalog.evaluate((gate) => gate.pending())).toBe(true);
+    const catalogHydrated = () =>
+      page.evaluate(
+        () =>
+          performance.getEntriesByName("cake.startup.cake-chat-catalog-initial-received").length,
+      );
+    expect(await catalogHydrated()).toBe(0);
+    await composer.click();
+    await page.keyboard.type("Before after");
+    await expect(composer).toHaveValue("Before after");
+    await composer.evaluate((element) => (element as HTMLTextAreaElement).setSelectionRange(7, 7));
+    const original = await composer.elementHandle();
+
+    await catalog.evaluate((gate) => gate.release());
+    await expect.poll(catalogHydrated).toBe(1);
+    // Observe the commit as well as the synchronous projection update.
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    expect(await composer.evaluate((element, prior) => element === prior, original)).toBe(true);
+    await expect(composer).toHaveValue("Before after");
+    await expect(composer).toBeFocused();
+    expect(
+      await composer.evaluate((element) => {
+        const input = element as HTMLTextAreaElement;
+        return [input.selectionStart, input.selectionEnd];
+      }),
+    ).toEqual([7, 7]);
+    await page.keyboard.type("still ");
+    await expect(composer).toHaveValue("Before still after");
+  } finally {
+    await application.close();
+    await rm(f.directory, { recursive: true, force: true });
+  }
+});
 
 for (const failure of ["malformed JSON", "unsupported version", "invalid snapshot"] as const) {
   test(`preserves the original unsent input after ${failure}, UI edits, and shutdown flush`, async () => {

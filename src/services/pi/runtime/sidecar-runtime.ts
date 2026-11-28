@@ -25,7 +25,7 @@ import {
   widgetBuildReplacementEntryType,
 } from "./widget-build-context";
 
-export const inlineWidgetLayoutRequirements =
+const inlineWidgetLayoutRequirements =
   "Transparent outer shell; no card/banner. Responsive 320px–desktop, no overlap/horizontal page scroll. Use flex/grid, wrapping and min-width:0; absolute geometry only inside canvases. Viewport editors use height:100%, min-height:0 and flex:1 canvas; resize without remount/state loss. Text widgets use natural flow; avoid nested scrollbars.";
 
 const inlineWidgetThemeRequirements =

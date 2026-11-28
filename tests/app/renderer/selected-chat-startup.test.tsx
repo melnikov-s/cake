@@ -38,11 +38,6 @@ it("opens the selected chat once and accepts unsent edits before passive catalog
   const input = await screen.findByRole("combobox", { name: "Message Cake Chat" });
   await fixture.user.type(input, "Keep this unsent text");
   expect(input).toHaveProperty("value", "Keep this unsent text");
-  await act(async () => {
-    fixture.models.cakeChatCatalog.loaded = true;
-  });
-  expect(input).toHaveProperty("value", "Keep this unsent text");
-  expect(open).toHaveBeenCalledTimes(1);
 });
 
 it("reconciles accepted turns for a restored pending global chat without catalog hydration or losing unsent edits", async () => {

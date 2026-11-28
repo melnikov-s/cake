@@ -4,10 +4,7 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The Delta PRs widget view (real fixture source) against a stubbed cakeArtifact bridge.
-const html = readFileSync(
-  resolve(import.meta.dirname, "../../fixtures/widgets/delta-pr-tracker.html"),
-  "utf8",
-);
+const html = readFileSync(resolve(import.meta.dirname, "./delta-pr-tracker.html"), "utf8");
 const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
 
 const pulledAt = "2026-11-12T00:40:00.000Z";

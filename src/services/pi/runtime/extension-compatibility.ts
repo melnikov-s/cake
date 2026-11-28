@@ -170,7 +170,7 @@ const THEME_ANSI_GETTERS = new Set(["getFgAnsi", "getBgAnsi"]);
  * once: styling methods return their text unchanged, ANSI lookups return no
  * escape sequence, and `name` identifies the host.
  */
-export function createUnavailableTheme(onUse?: () => void): Theme {
+function createUnavailableTheme(onUse?: () => void): Theme {
   let reported = false;
   const used = () => {
     if (reported) return;

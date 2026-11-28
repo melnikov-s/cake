@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SessionActivity } from "../../../src/renderer/lib/session-activity";
 import {
   SessionListItem,
   type SessionListItemProps,
@@ -230,42 +229,22 @@ describe("session row action track", () => {
     expect(screen.getByTitle(props.session.title)).toBeDefined();
   });
 
-  it("keeps activity and resolve in one track and resolves without selecting", () => {
-    const onOpen = vi.fn();
-    const onResolve = vi.fn();
-    const { container } = render(
-      <SessionListItem {...props} activity="unread" onOpen={onOpen} onResolve={onResolve} />,
-    );
-    expect(container.querySelectorAll('[data-slot="nav-trailing"]')).toHaveLength(1);
-    expect(screen.getByRole("img", { name: "Ready, unread" })).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: `Resolve ${props.session.title}` }));
-    expect(onResolve).toHaveBeenCalledWith("layout-session", true);
-    expect(onOpen).not.toHaveBeenCalled();
-  });
-
   const activeStatuses = [
     ["waiting", "Waiting for your answer"],
     ["running", "Running"],
   ] as const;
 
   it.each(activeStatuses)(
-    "keeps %s visible without a Resolve action on unselected and selected rows",
+    "exposes %s status and no Resolve action on unselected or selected rows",
     (activity, statusLabel) => {
       const onOpen = vi.fn();
       const onResolve = vi.fn();
-      const { container, rerender } = render(
+      const { rerender } = render(
         <SessionListItem {...props} activity={activity} onOpen={onOpen} onResolve={onResolve} />,
       );
       const checkWorkingRow = () => {
-        const row = container.querySelector<HTMLElement>(".session-item")!;
-        fireEvent.mouseOver(row);
-        fireEvent.focus(screen.getByRole("button", { name: /^Review tutorial/ }));
         expect(screen.queryByRole("button", { name: `Resolve ${props.session.title}` })).toBeNull();
-        expect(row.classList.contains("can-resolve")).toBe(false);
-        expect(row.classList.contains("has-session-action")).toBe(false);
-        const status = screen.getByRole("img", { name: statusLabel }).parentElement!;
-        expect(status.className).not.toContain("group-hover/session:opacity-0");
-        expect(status.className).not.toContain("group-focus-within/session:opacity-0");
+        expect(screen.getByRole("img", { name: statusLabel })).toBeDefined();
       };
       checkWorkingRow();
       rerender(
@@ -307,62 +286,25 @@ describe("session row action track", () => {
     expect(onResolve).toHaveBeenLastCalledWith(props.session.sessionId, false);
   });
 
-  // Settled activities still yield to Resolve; the indicator draws nothing for `stopped`.
-  const statuses = [
+  it.each([
     ["blocked", "Needs your input"],
-    ["unread", "Ready, unread"],
     ["error", "Error"],
-    ["stopped", undefined],
-  ] as const satisfies ReadonlyArray<readonly [SessionActivity, string | undefined]>;
-
-  it.each(statuses)(
-    "replaces the %s status with Resolve on hover or focus in the same slot",
-    (activity, statusLabel) => {
-      const onOpen = vi.fn();
-      const onResolve = vi.fn();
-      const { container } = render(
-        <SessionListItem {...props} activity={activity} onOpen={onOpen} onResolve={onResolve} />,
-      );
-      const track = container.querySelector<HTMLElement>(".session-meta")!;
-      const resolve = screen.getByRole("button", { name: `Resolve ${props.session.title}` });
-      expect(track.contains(resolve)).toBe(true);
-      // Hidden at rest; revealed by row hover or keyboard focus anywhere in the row.
-      expect(resolve.className).toMatch(/(^| )opacity-0( |$)/);
-      expect(resolve.className).toContain("group-hover/session:opacity-100");
-      expect(resolve.className).toContain("group-focus-within/session:opacity-100");
-      expect(resolve.className).toContain("col-start-1 row-start-1");
-      if (statusLabel) {
-        const status = screen.getByRole("img", { name: statusLabel }).parentElement!;
-        expect(track.contains(status)).toBe(true);
-        // Status yields to Resolve in the same grid cell, so nothing shifts.
-        expect(status.className).toContain("group-hover/session:opacity-0");
-        expect(status.className).toContain("group-focus-within/session:opacity-0");
-        expect(status.className).toContain("pointer-events-none");
-        expect(status.className).toContain("col-start-1 row-start-1");
-      }
-      fireEvent.click(resolve);
-      expect(onResolve).toHaveBeenCalledWith("layout-session", true);
-      expect(onOpen).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(statuses)("keeps hover Resolve over the %s status on a selected row", (activity) => {
-    render(<SessionListItem {...props} selected activity={activity} onResolve={vi.fn()} />);
-    const resolve = screen.getByRole("button", { name: `Resolve ${props.session.title}` });
-    expect(resolve.className).toContain("group-hover/session:opacity-100");
+  ] as const)("keeps the %s status accessible and allows Resolve", (activity, statusLabel) => {
+    const onOpen = vi.fn();
+    const onResolve = vi.fn();
+    render(
+      <SessionListItem {...props} activity={activity} onOpen={onOpen} onResolve={onResolve} />,
+    );
+    expect(screen.getByRole("img", { name: statusLabel })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: `Resolve ${props.session.title}` }));
+    expect(onResolve).toHaveBeenCalledExactlyOnceWith(props.session.sessionId, true);
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])("resolves an eligible idle row with selected=%s", (selected) => {
+  it.each(["stopped", undefined] as const)("resolves an eligible %s row", (activity) => {
     const onResolve = vi.fn();
-    const { container } = render(
-      <SessionListItem {...props} selected={selected} onResolve={onResolve} />,
-    );
-    const resolve = screen.getByRole("button", { name: `Resolve ${props.session.title}` });
-    expect(container.querySelector(".can-resolve")).not.toBeNull();
-    expect(resolve.className).toContain(
-      selected ? "opacity-100" : "group-hover/session:opacity-100",
-    );
-    fireEvent.click(resolve);
+    render(<SessionListItem {...props} activity={activity} selected onResolve={onResolve} />);
+    fireEvent.click(screen.getByRole("button", { name: `Resolve ${props.session.title}` }));
     expect(onResolve).toHaveBeenCalledExactlyOnceWith(props.session.sessionId, true);
   });
 

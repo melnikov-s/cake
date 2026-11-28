@@ -6,7 +6,7 @@ const ARRIVAL_BURST_LIMIT = 4;
 const ARRIVAL_WINDOW_MS = 600;
 
 /** Keys in `next` that are absent from `previous`, or none when the change is a bulk load. */
-export function arrivedKeys(
+function arrivedKeys(
   previous: ReadonlySet<string>,
   next: Iterable<string>,
   limit = ARRIVAL_BURST_LIMIT,

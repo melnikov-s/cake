@@ -107,8 +107,13 @@ it("retains a lost-receipt draft but blocks resending until browser delivery is 
           });
           page.setDefaultTimeout(15_000);
           let dropReceipt = true;
+          let allowReconnect = true;
           let promptId: string | undefined;
           await page.routeWebSocket("**/rpc", (socket) => {
+            if (!allowReconnect) {
+              socket.close();
+              return;
+            }
             const server = socket.connectToServer();
             socket.onMessage((message) => {
               const decoded: unknown = JSON.parse(String(message));
@@ -134,6 +139,7 @@ it("retains a lost-receipt draft but blocks resending until browser delivery is 
                 decoded._tag === "Exit"
               ) {
                 dropReceipt = false;
+                allowReconnect = false;
                 server.close();
                 socket.close();
               } else socket.send(message);
@@ -152,6 +158,14 @@ it("retains a lost-receipt draft but blocks resending until browser delivery is 
           await browserExpect(page.getByText("Delivery uncertain", { exact: false })).toBeVisible();
           await browserExpect(input).toHaveValue("Lose this receipt");
           await browserExpect.poll(() => controlled.stats.turns).toBe(1);
+          await browserExpect(
+            page.getByText("Disconnected — reconnecting.", { exact: false }),
+          ).toBeVisible();
+          await browserExpect(
+            page.getByRole("button", { name: "I checked the server state" }),
+          ).toBeDisabled();
+          expect(controlled.stats.turns).toBe(1);
+          allowReconnect = true;
           // A live socket and retained draft must not silently become a second prompt.
           await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
           await page.reload();

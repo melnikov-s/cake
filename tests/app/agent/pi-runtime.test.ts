@@ -15,17 +15,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  piRuntimeVersion,
   type CakeSessionRuntime,
   type CakeSessionRuntimeEvent,
 } from "../../../src/services/pi/runtime/cake-session-runtime";
 import { subagentCompletionMessage } from "../../../src/contracts/subagents/subagent-report";
 import { projectSessionCreateInputSchema } from "../../../src/contracts/project-sessions/agent-session-create";
 import { projectConversationDisplay } from "../../../src/services/pi/runtime/conversation-display-projection";
-import {
-  createFoundationRuntime,
-  type FoundationRuntime,
-} from "../../../src/services/pi/runtime/foundation-runtime";
 import {
   cakeWorkspaceSessionDirectory,
   forkWorkspaceSession,
@@ -69,7 +64,7 @@ const createCakeSessionRuntime = (options: Parameters<typeof createProjectSessio
   });
 
 const temporaryDirectories: string[] = [];
-const runtimes: Array<FoundationRuntime | CakeSessionRuntime> = [];
+const runtimes: Array<CakeSessionRuntime> = [];
 const zeroUsage = {
   input: 0,
   output: 0,
@@ -2425,55 +2420,6 @@ describe("Pi 1.0.0 foundation contract", () => {
       { value: "@src/app.ts", label: "app.ts", description: "src/app.ts" },
       { value: "@tests/app.test.ts", label: "app.test.ts", description: "tests/app.test.ts" },
     ]);
-  });
-
-  it("creates an in-memory session, binds extension UI, and projects session events", async () => {
-    const directory = await createTemporaryDirectory();
-    const requestConfirm = vi.fn(async () => true);
-    const events: Array<{ type: string; text?: string; sessionId?: string }> = [];
-    const runtime = await createFoundationRuntime({
-      cwd: directory,
-      agentDir: join(directory, "agent"),
-      requestConfirm,
-      onEvent: (event) => events.push(event),
-    });
-    runtimes.push(runtime);
-
-    expect(piRuntimeVersion).toBe("1.0.0");
-    expect(runtime.sessionFile).toBeUndefined();
-    expect(runtime.sessionId).toBeTruthy();
-
-    await runtime.run();
-
-    expect(requestConfirm).toHaveBeenCalledWith(
-      "Pi extension confirmation",
-      expect.stringContaining("Pi extension"),
-      undefined,
-    );
-    expect(events.find((event) => event.type === "session-ready")?.sessionId).toBe(
-      runtime.sessionId,
-    );
-    expect(
-      events
-        .filter((event) => event.type === "text-delta")
-        .map((event) => event.text)
-        .join(""),
-    ).toBe("Pi session boundary is alive.");
-  });
-
-  it("disposes idempotently and rejects later runs", async () => {
-    const directory = await createTemporaryDirectory();
-    const runtime = await createFoundationRuntime({
-      cwd: directory,
-      agentDir: join(directory, "agent"),
-      requestConfirm: async () => false,
-      onEvent: () => undefined,
-    });
-
-    runtime.dispose();
-    runtime.dispose();
-
-    await expect(runtime.run()).rejects.toThrow("disposed");
   });
 });
 

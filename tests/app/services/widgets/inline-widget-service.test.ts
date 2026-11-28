@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import scrollbarStyles from "../../../../src/utils/scrollbars.css?raw";
-import { inlineWidgetLayoutRequirements } from "../../../../src/services/pi/runtime/sidecar-runtime";
 import { compileInlineWidget } from "../../../../src/services/widgets/inline-widget-service";
 
 describe("inline widget service", () => {
@@ -19,15 +18,6 @@ describe("inline widget service", () => {
     expect(compiled.document).toContain(
       'html[data-sizing="viewport"] #cake-widget-root{height:100%;min-height:0}',
     );
-  });
-
-  it("gives generation and repair agents one collision-free responsive layout contract", () => {
-    expect(inlineWidgetLayoutRequirements).toContain("Responsive 320px–desktop");
-    expect(inlineWidgetLayoutRequirements).toContain("no overlap/horizontal page scroll");
-    expect(inlineWidgetLayoutRequirements).toContain("Use flex/grid, wrapping and min-width:0");
-    expect(inlineWidgetLayoutRequirements).toContain("absolute geometry only inside canvases");
-    expect(inlineWidgetLayoutRequirements).toContain("height:100%, min-height:0 and flex:1 canvas");
-    expect(inlineWidgetLayoutRequirements).toContain("resize without remount/state loss");
   });
 
   it("compiles artifact SDK imports and rejects them for display widgets", async () => {

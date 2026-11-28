@@ -200,7 +200,6 @@ export const SessionListItem = observer(function SessionListItem({
   return (
     <div
       ref={rowRef}
-      data-animated-list-key={session.sessionId}
       data-session-id={session.sessionId}
       data-navigation-item=""
       data-navigation-active={selected}

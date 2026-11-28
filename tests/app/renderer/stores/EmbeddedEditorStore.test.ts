@@ -1,6 +1,5 @@
 import { batch } from "r-state-tree";
 import { describe, expect, it, vi } from "vitest";
-import { defaultApplicationState } from "../../../../src/contracts/application/application-data";
 import type { Client } from "../../../../src/renderer/client/Client";
 import { projectRecord, sessionSummary } from "../fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "../renderer-store-fixture";
@@ -8,7 +7,6 @@ import { createRendererStoreFixture } from "../renderer-store-fixture";
 function createHarness() {
   const client = {
     getState: vi.fn<Client["vscode"]["getState"]>(async () => ({ status: "missing" })),
-    setServerPath: vi.fn<Client["vscode"]["setServerPath"]>(async () => defaultApplicationState()),
     open: vi.fn<Client["vscode"]["open"]>(async () => undefined),
     release: vi.fn<Client["vscode"]["release"]>(async () => undefined),
     reveal: vi.fn<Client["vscode"]["reveal"]>(async () => ({
@@ -161,26 +159,6 @@ describe("Embedded editor native presentation boundaries", () => {
     );
     await store.open();
     expect(client.open).toHaveBeenCalledTimes(2);
-  });
-
-  // useExistingInstallation has no production caller, including Settings.
-  it("keeps the state stream authoritative while changing an unwired server path", async () => {
-    using fixture = createHarness();
-    const { client, store } = fixture;
-    let finish!: () => void;
-    client.setServerPath.mockImplementationOnce(
-      () => new Promise((resolve) => (finish = () => resolve(defaultApplicationState()))),
-    );
-    const request = store.useExistingInstallation("/usr/local/bin/code-server");
-    store.applyState({ status: "ready" });
-    finish();
-    await request;
-    expect(store.status).toBe("ready");
-    expect(client.setServerPath).toHaveBeenCalledWith(
-      "/usr/local/bin/code-server",
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-    expect(client.getState).not.toHaveBeenCalled();
   });
 
   // No visible caller invokes reveal while hidden; source routing enters IDE first.

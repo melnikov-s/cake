@@ -4,13 +4,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { StoreProvider } from "r-state-tree/react";
 import { ProjectRail } from "../../../src/renderer/components/project-rail";
-import type { AddProjectPlacement } from "../../../src/renderer/components/project-rail-add-project";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 
 afterEach(cleanup);
 
-function setup(addProjectPlacement?: AddProjectPlacement) {
+function setup() {
   const fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: "/cake", name: "Cake" }), projectRecord({ path: "/docs" })],
   });
@@ -19,7 +18,7 @@ function setup(addProjectPlacement?: AddProjectPlacement) {
     .mockResolvedValue(undefined);
   render(
     <StoreProvider store={fixture.root}>
-      <ProjectRail addProjectPlacement={addProjectPlacement} />
+      <ProjectRail />
     </StoreProvider>,
   );
   const rail = screen.getByRole("navigation", { name: "Projects and global utilities" });
@@ -83,7 +82,7 @@ it("separates primary actions, the labelled project list and quieter utilities",
     expect(order(name).classList.contains("h-7")).toBe(true);
 });
 
-it("puts Add project on the Projects heading by default", async () => {
+it("puts Add project on the Projects heading", async () => {
   using f = setup();
   const add = within(f.heading).getByRole("button", { name: "Add project" });
   expect(within(f.projects).queryByRole("button", { name: "Add project" })).toBeNull();
@@ -103,15 +102,4 @@ it("puts Add project on the Projects heading by default", async () => {
   expect(f.chooseProject).toHaveBeenCalledTimes(3);
   await user.keyboard(" ");
   expect(f.chooseProject).toHaveBeenCalledTimes(4);
-});
-
-it("can instead end the project list with a quiet Add project row", async () => {
-  using f = setup("row");
-  expect(within(f.heading).queryByRole("button")).toBeNull();
-  const buttons = within(f.projects).getAllByRole("button");
-  const add = buttons.at(-1)!;
-  expect(add.getAttribute("aria-label")).toBe("Add project");
-  expect(add.classList.contains("text-foreground")).toBe(false);
-  await userEvent.setup().click(add);
-  expect(f.chooseProject).toHaveBeenCalledTimes(1);
 });

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 // The Delta PRs widget's published backend runtime (async factory body with lexical cake/data).
 // These tests drive its real refresh path with canned, already-jq-slimmed Delta responses.
 const runtimeSource = readFileSync(
-  resolve(import.meta.dirname, "../../fixtures/widgets/delta-pr-tracker.runtime.js"),
+  resolve(import.meta.dirname, "./delta-pr-tracker.runtime.js"),
   "utf8",
 );
 

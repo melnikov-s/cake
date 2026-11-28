@@ -2,11 +2,12 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
+import { StoreProvider } from "r-state-tree/react";
 import type { DiscussionThread } from "../../../src/contracts/discussion-sessions/discussion-session-data";
 import type { PiSettings, UiPart } from "../../../src/contracts/conversations/session-contract";
 import { Chat } from "../../../src/renderer/components/chat";
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
-import { WorkLogControls } from "../../../src/renderer/components/work-log-controls";
+import { ProjectPaneHeader } from "../../../src/renderer/components/project-pane-header";
 import {
   applyConversationSnapshot,
   applyDiscussionSessionUpdate,
@@ -62,7 +63,7 @@ it("shares work-log choices and disclosure resets across parent, compact side ch
   const groups = () =>
     screen.getAllByText("Work log", { exact: true }).map((node) => node.closest("details")!);
   const choose = async (name: string) => {
-    await fixture.user.click(screen.getByRole("button", { name: "Work log display options" }));
+    await fixture.user.click(screen.getByRole("button", { name: /^Conversation options/ }));
     await fixture.user.click(screen.getByRole("button", { name }));
     await fixture.user.keyboard("{Escape}");
   };
@@ -97,7 +98,7 @@ it("shares work-log choices and disclosure resets across parent, compact side ch
     "true",
   );
   await choose("Log view mode");
-  await fixture.user.click(screen.getByRole("button", { name: "Work log display options" }));
+  await fixture.user.click(screen.getByRole("button", { name: /^Conversation options/ }));
   expect(screen.getByRole("button", { name: "Log view mode" }).getAttribute("aria-pressed")).toBe(
     "true",
   );
@@ -106,7 +107,7 @@ it("shares work-log choices and disclosure resets across parent, compact side ch
 it("applies Hide thinking to nested workers while respecting each Pi conversation's explicit setting", async () => {
   using fixture = await renderPreferences();
   // Expansion uses the real toolbar control, not a synthetic Store mutation.
-  await fixture.user.click(screen.getByRole("button", { name: "Work log display options" }));
+  await fixture.user.click(screen.getByRole("button", { name: /^Conversation options/ }));
   await fixture.user.click(screen.getByRole("button", { name: "Full work logs" }));
   await fixture.user.keyboard("{Escape}");
   expect(screen.getAllByText("Shared reasoning")).toHaveLength(3);
@@ -226,9 +227,9 @@ async function renderPreferences() {
   await fixture.root.settingsStore.providers.loadSettings();
   fixture.root.settingsStore.activePage = "agent";
   const view = render(
-    <>
+    <StoreProvider store={fixture.root}>
       <SettingsPage settings={fixture.root.settingsStore} />
-      <WorkLogControls store={chats[0]!} />
+      <ProjectPaneHeader session={session} browserMode={false} />
       <>
         {chats.map((chat, index) => (
           <section key={chat.id} aria-label={["Parent", "Side chat", "Worker"][index]}>
@@ -236,7 +237,7 @@ async function renderPreferences() {
           </section>
         ))}
       </>
-    </>,
+    </StoreProvider>,
   );
   return {
     user: userEvent.setup(),

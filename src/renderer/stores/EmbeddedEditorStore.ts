@@ -346,17 +346,6 @@ export class EmbeddedEditorStore extends Store<EmbeddedEditorStoreProps> {
     }
   }
 
-  async useExistingInstallation(path: string) {
-    try {
-      await this.vscode.setServerPath(path || undefined, { signal: this.signal });
-    } catch (error) {
-      if (this.signal.aborted) return;
-      const described = describeError(error, "Embedded editor");
-      this.error = described.message;
-      this.errorDetails = described.details;
-    }
-  }
-
   /** Records the editor surface's measured rect; undefined once the surface unmounts. */
   setMeasuredBounds(bounds: EmbeddedEditorViewport | undefined) {
     this.measuredBounds = bounds;
