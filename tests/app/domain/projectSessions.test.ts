@@ -4113,6 +4113,93 @@ describe("Project Sessions domain", () => {
   );
 
   it.effect(
+    "marks running family child details unavailable until the first transcript lands",
+    () => {
+      const child = {
+        sessionId: "new-child",
+        workingDirectory: "/project",
+        sessionDirectory: "/sessions",
+      };
+      let persisted = false;
+      return Effect.gen(function* () {
+        const catalogs = yield* SessionCatalogChanges;
+        const queue = yield* Queue.unbounded<ProjectSessionSignalsUpdate>();
+        yield* (yield* observeSignals()).pipe(
+          Stream.runForEach((update) => Queue.offer(queue, update)),
+          Effect.forkScoped,
+        );
+        const initial = yield* Queue.take(queue);
+        assert.ok(initial._tag === "Snapshot");
+        assert.equal(initial.sessions.length, 1);
+        const identity = { ...child, projectPath: "/project" };
+        yield* catalogs.publish({ ...identity, _tag: "ProjectSessionActivityChanged" });
+        const live = yield* Queue.take(queue);
+        if (live._tag !== "Upserted") return assert.fail("Expected a live child signal");
+        assert.equal(live.session.familyParentSessionId, "session-1");
+        assert.equal(live.session.running, true);
+        assert.equal(live.session.awaitingTranscript, true);
+        const missing = yield* Effect.flip(
+          projectSessionMetadata.lookup({ sessionId: child.sessionId }),
+        );
+        assert.equal(missing.operation, "lookup");
+        assert.equal(missing.message, "Cake could not find Project Session new-child");
+
+        persisted = true;
+        // The runtime publishes this catalog change after Pi persists its first message.
+        yield* catalogs.publish({ ...identity, _tag: "ProjectSessionChanged", resolved: false });
+        const durable = yield* Queue.take(queue);
+        if (durable._tag !== "Reconciled") return assert.fail("Expected durable membership");
+        const signal = durable.entries.find(
+          ({ sessionId }) => sessionId === child.sessionId,
+        )?.session;
+        assert.equal(signal?.running, true);
+        assert.equal(signal?.awaitingTranscript, undefined);
+        const summary = yield* projectSessionMetadata.lookup({ sessionId: child.sessionId });
+        assert.equal(summary.title, "New delegated work");
+        assert.equal(summary.familyParentSessionId, "session-1");
+      }).pipe(
+        Effect.provideServiceEffect(
+          CakeSessionRuntimes,
+          Effect.map(CakeSessionRuntimes, (runtimes) => ({
+            ...runtimes,
+            currentStatus: (target) =>
+              target.sessionId === child.sessionId
+                ? Effect.succeed({ streaming: true, pending: false, persisted })
+                : runtimes.currentStatus(target),
+          })),
+        ),
+        Effect.provide(
+          makeLayer(undefined, {
+            family: {
+              familyId: "family",
+              projectPath: "/project",
+              workingDirectory: child.workingDirectory,
+              parentSessionId: "session-1",
+              createdAt: "2026-01-01",
+              children: [{ ...child, requestId: "request", createdAt: "2026-01-01" }],
+            },
+            locate: (id) =>
+              Effect.succeed(id === child.sessionId && !persisted ? undefined : "active"),
+            catalogEntry: (_query, id) =>
+              Effect.succeed(
+                id === child.sessionId && persisted
+                  ? {
+                      id,
+                      title: "New delegated work",
+                      created: "2026-01-01T00:00:00Z",
+                      modified: "2026-01-01T00:00:00Z",
+                      messageCount: 1,
+                      resolved: false,
+                    }
+                  : undefined,
+              ),
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect(
     "reconciles family resolution, relocated members, and explicit archived purposes without a scan",
     () => {
       let membershipReads = 0;

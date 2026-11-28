@@ -26,6 +26,7 @@ export class ConversationActivityStore extends Store<{
       const owner = this.props.selectedSessionId?.();
       if (!owner) return;
       for (const session of this.props.catalog.backgroundSessions) {
+        if ("awaitingTranscript" in session && session.awaitingTranscript) continue;
         const launched =
           "cakeChatLaunch" in session && session.cakeChatLaunch?.requesterSessionId === owner;
         const child = session.familyParentSessionId === owner && session.sessionId !== owner;

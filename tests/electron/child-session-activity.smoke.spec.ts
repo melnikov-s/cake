@@ -195,6 +195,14 @@ test("background family children show running activity and only offer Mark as Un
       .getAttribute("data-session-id");
     await page.keyboard.press("Enter");
     await expect.poll(() => Boolean(childResponse)).toBe(true);
+    const activity = page
+      .locator('[data-slot="composer-dock"]')
+      .getByRole("button", { name: "Activity · 2 running" });
+    // Prove the child hydrated without relying on opening the Sessions catalog.
+    await expect(activity).toBeVisible();
+    await expect(page.getByText("Could not load delegated session", { exact: true })).toHaveCount(
+      0,
+    );
     await showSessions(page);
     const childRow = page
       .locator(`.session-item:not([data-session-id="${parentId}"])`)
@@ -207,10 +215,6 @@ test("background family children show running activity and only offer Mark as Un
       parentId!,
     );
 
-    const activity = page
-      .locator('[data-slot="composer-dock"]')
-      .getByRole("button", { name: "Activity · 2 running" });
-    await expect(activity).toBeVisible();
     for (const width of [1280, 900]) {
       await application.evaluate(({ BrowserWindow }, width) => {
         BrowserWindow.getAllWindows()[0]!.setContentSize(width, 800);
