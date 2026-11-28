@@ -314,12 +314,6 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.workspaces["remove-project"]({ path, deleteSessions }),
           options,
         ).then((response) => response.state),
-      repointProject: (path, newPath, options) =>
-        execute(
-          "workspaces.repoint-project",
-          (client) => client.workspaces["repoint-project"]({ path, newPath }),
-          options,
-        ),
       deleteSession: (sessionId, options) =>
         execute(
           "workspaces.delete-session",

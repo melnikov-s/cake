@@ -67,9 +67,6 @@ export const workspaceHandlers = WorkspaceRpc.of({
     withConnection((connectionId) => projects.setProjectSettings(connectionId, request)),
   "workspaces.remove-project": (request) =>
     withConnection((connectionId) => projects.remove(connectionId, request)),
-  // The folder picker granted access to newPath; the move itself is validated in the domain.
-  "workspaces.repoint-project": (request) =>
-    withConnection((connectionId) => projects.repoint(connectionId, request)),
   "workspaces.delete-session": (request) =>
     withConnection((connectionId) => projects.deleteSession(connectionId, request)),
   "workspaces.set-session-unread": (request) =>

@@ -17,7 +17,6 @@ import { BrowserLive } from "../services/browser/BrowserLive";
 import { makeDictationLive } from "../services/dictation/DictationLive";
 import { makeElectronLive } from "../services/electron/ElectronLive";
 import { makeDesktopHostLive } from "../services/electron/DesktopHostLive";
-import { makeApplicationRelaunchLive } from "../services/electron/ApplicationRelaunchLive";
 import { makeDesktopSharingLive } from "../layers/DesktopSharingLive";
 import { NativeAttachmentsLive } from "../services/filesystem/NativeAttachmentsLive";
 import { makeWindowStateStorageLive } from "../services/storage/WindowStateStorage";
@@ -62,7 +61,6 @@ export const makeMainLive = (options: MainLiveOptions) => {
     const ViewsLive = VsCodeViewsLive.pipe(Layer.provide(HostFoundationLive));
     return Layer.mergeAll(
       ElectronLive,
-      makeApplicationRelaunchLive(options.application),
       ViewsLive,
       DictationLive,
       makePocketTtsLive(

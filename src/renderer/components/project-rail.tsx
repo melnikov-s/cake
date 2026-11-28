@@ -18,7 +18,6 @@ import {
 } from "./ui/icons";
 import { AddProjectDialog } from "./add-project-dialog";
 import { ProjectSettingsDialog } from "./project-settings-dialog";
-import { ProjectRepointDialog } from "./project-repoint-dialog";
 import { BrowserSharingMenu } from "./browser-sharing-menu";
 import { SortableItem } from "./ui/sortable-item";
 import { NavigationRail } from "./ui/navigation-rail";
@@ -115,7 +114,6 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
       setNativeMenuOpen(false);
     }
     if (selected === "settings") root.projectSettingsStore.open(path);
-    else if (selected === "repoint-project") root.projectRepointStore.open(path);
     else if (selected === "remove-project" || selected === "delete-resolved-worktrees") {
       setActionError(undefined);
       setAction({ path, kind: selected });
@@ -319,10 +317,6 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
         </div>
       </NavigationRail>
       <ProjectSettingsDialog store={root.projectSettingsStore} />
-      <ProjectRepointDialog
-        store={root.projectRepointStore}
-        projectName={projects.nameForPath(root.projectRepointStore.projectPath ?? "")}
-      />
       <AddProjectDialog store={root.projectWorkbenchStore.projectOpenStore.setupStore} />
       <SessionSearchDialog
         sidebar={root.sidebarStore}

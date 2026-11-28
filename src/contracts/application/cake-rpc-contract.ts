@@ -765,10 +765,6 @@ export const cakeRpcPayloadSchemas = {
     path: stringMax(4_096),
     deleteSessions: Schema.Boolean,
   }),
-  "repoint-project": Schema.Struct({
-    path: stringMax(4_096),
-    newPath: bounded(1, 4_096),
-  }),
   "delete-session": Schema.Struct({
     sessionId: bounded(1, 256),
   }),
@@ -888,7 +884,6 @@ const cakeRpcResultSchemas = {
         "sort-by-date",
         "sort-by-label",
         "remove-project",
-        "repoint-project",
         "delete-resolved-worktrees",
       ]),
     ),
@@ -1020,11 +1015,6 @@ export const cakeRpcSuccessSchemas = {
   "rename-project": cakeRpcResultSchemas["application-state-updated"],
   "set-project-settings": cakeRpcResultSchemas["application-state-updated"],
   "remove-project": cakeRpcResultSchemas["application-state-updated"],
-  "repoint-project": Schema.Struct({
-    path: stringMax(4_096),
-    newPath: stringMax(4_096),
-    restart: Schema.Literals(["relaunching", "pending"]),
-  }),
   "delete-session": cakeRpcResultSchemas["application-state-updated"],
   "set-session-unread": cakeRpcResultSchemas["application-state-updated"],
   "restart-pi": cakeRpcResultSchemas.accepted,

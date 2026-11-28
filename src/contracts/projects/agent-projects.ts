@@ -31,14 +31,6 @@ export interface AgentProjectRemoveInput extends Schema.Schema.Type<
   typeof AgentProjectRemoveInput
 > {}
 
-export const AgentProjectRepointInput = Schema.Struct({
-  path: projectPath,
-  newPath: projectPath,
-});
-export interface AgentProjectRepointInput extends Schema.Schema.Type<
-  typeof AgentProjectRepointInput
-> {}
-
 /** A registered Project as reported to agents: the exact path routes later session operations. */
 export interface AgentProjectView {
   readonly path: string;
@@ -58,7 +50,6 @@ export interface CakeChatProjectControl {
   add(input: AgentProjectAddInput, signal: AbortSignal): Promise<JsonValue>;
   rename(input: AgentProjectRenameInput, signal: AbortSignal): Promise<JsonValue>;
   remove(input: AgentProjectRemoveInput, signal: AbortSignal): Promise<JsonValue>;
-  repoint(input: AgentProjectRepointInput, signal: AbortSignal): Promise<JsonValue>;
   getSettings(input: ProjectSettingsGetInput, signal: AbortSignal): Promise<JsonValue>;
   updateSettings(input: ProjectSettingsUpdateInput, signal: AbortSignal): Promise<JsonValue>;
 }

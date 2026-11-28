@@ -1378,7 +1378,6 @@ describe("permanent Cake Chat", () => {
           "projects.add",
           "projects.rename",
           "projects.remove",
-          "projects.repoint",
           "projects.settings.get",
           "projects.settings.update",
         ])

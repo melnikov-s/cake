@@ -35,7 +35,6 @@ export const WorkspaceRpc = RpcGroup.make(
   workspaceRpc("workspaces.rename-project", "rename-project"),
   workspaceRpc("workspaces.set-project-settings", "set-project-settings"),
   workspaceRpc("workspaces.remove-project", "remove-project"),
-  workspaceRpc("workspaces.repoint-project", "repoint-project"),
   workspaceRpc("workspaces.delete-session", "delete-session"),
   workspaceRpc("workspaces.set-session-unread", "set-session-unread"),
   workspaceRpc("workspaces.restart-pi", "restart-pi"),

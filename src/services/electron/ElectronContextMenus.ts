@@ -332,7 +332,6 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
                 },
                 { type: "separator" },
                 { label: "Copy Project Path", click: () => copyText(owner, request.path) },
-                { label: "Change Project Folder…", click: () => finish("repoint-project") },
                 { type: "separator" },
                 {
                   label: `Delete Resolved Worktrees${request.resolvedWorktreeCount > 0 ? ` (${request.resolvedWorktreeCount})` : ""}`,

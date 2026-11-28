@@ -35,9 +35,6 @@ import { projectChatSessionId } from "./cakeChatLocations";
 import { projectChatAutoMergePrompt } from "../worktrees/autoMergeHandoff";
 import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
 import * as projects from "../projects/projects";
-import * as projectRepoint from "../projects/projectRepoint";
-import { ProjectRepoints } from "../../services/projects/ProjectRepoints";
-import { ProjectError } from "../../contracts/projects/project-error";
 import * as projectTodoAssociations from "../projects/projectTodoAssociations";
 import { ProjectCanvasStorage } from "../../services/storage/ProjectCanvasStorage";
 import { makeProjectCanvasControl } from "../project-canvas/project-canvas-operations";
@@ -235,7 +232,6 @@ const CAKE_CHAT_OPERATIONS = [
   "projects.add",
   "projects.rename",
   "projects.remove",
-  "projects.repoint",
   "projects.settings.get",
   "projects.settings.update",
   "worktrees.merge",
@@ -272,7 +268,6 @@ export type CakeChatRuntimeServices =
   | Effect.Services<ReturnType<typeof sessionReferences.catalog>>
   | Effect.Services<ReturnType<typeof projects.addForAgent>>
   | Effect.Services<ReturnType<typeof projects.renameForAgent>>
-  | Exclude<Effect.Services<ReturnType<typeof projectRepoint.repoint>>, ProjectRepoints>
   | Effect.Services<ReturnType<typeof worktreeMerges.resolveSessionWorktree>>
   | Exclude<
       Effect.Services<ReturnType<typeof worktreeMerges.merge>>,
@@ -311,7 +306,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   const canvasStorage = yield* Effect.serviceOption(ProjectCanvasStorage);
   const drafts = yield* Effect.serviceOption(SavedDraftStorage);
   const chatConfiguration = yield* Effect.serviceOption(CakeChatConfiguration);
-  const repoints = yield* Effect.serviceOption(ProjectRepoints);
   const todoReports = yield* Effect.serviceOption(ProjectTodoReports);
   const reportContext = Option.isSome(todoReports)
     ? Context.add(context, ProjectTodoReports, todoReports.value)
@@ -826,23 +820,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           run(projects.addForAgent(input).pipe(Effect.map(toJsonValue)), { signal }),
         rename: (input, signal) =>
           run(projects.renameForAgent(input).pipe(Effect.map(toJsonValue)), { signal }),
-        repoint: (input, signal) =>
-          run(
-            Option.isSome(repoints)
-              ? projectRepoint
-                  .repoint(input, { confirmRestart: true })
-                  .pipe(
-                    Effect.provideService(ProjectRepoints, repoints.value),
-                    Effect.map(toJsonValue),
-                  )
-              : Effect.fail(
-                  new ProjectError({
-                    operation: "repointProject",
-                    message: "Changing Project folders is unavailable in this Cake host.",
-                  }),
-                ),
-            { signal },
-          ),
         // Removal retires window navigation and session history, so it runs through the
         // invoking window's sidebar removal workflow rather than only the main transaction.
         remove: (input, signal) =>

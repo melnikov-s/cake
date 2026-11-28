@@ -183,7 +183,6 @@ export function browserMenus(
           action: "sort-by-label",
         },
         copy("Copy Project Path", input.path),
-        { label: "Change Project Folder…", action: "repoint-project" },
         {
           label: `Delete Resolved Worktrees (${input.resolvedWorktreeCount})`,
           action: "delete-resolved-worktrees",
@@ -196,8 +195,7 @@ export function browserMenus(
         action === "sort-by-date" ||
         action === "sort-by-label" ||
         action === "delete-resolved-worktrees" ||
-        action === "remove-project" ||
-        action === "repoint-project"
+        action === "remove-project"
         ? action
         : undefined;
     },
