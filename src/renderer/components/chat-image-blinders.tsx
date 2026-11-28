@@ -4,7 +4,7 @@ import { sampleImageBrightness, type ImageBrightness } from "../lib/image-bright
 import { cn } from "../lib/utils";
 import { RootStore } from "../stores/RootStore";
 import { IconButton } from "./ui/icon-button";
-import { EyeIcon } from "./ui/icons";
+import { LiftVeilIcon } from "./ui/icons";
 
 /** Call from an observer keyed to one image source so inline and fullscreen share its blinders. */
 export function useImageBlinders() {
@@ -62,7 +62,7 @@ export function ImageBlindersButton({
         blinders.reveal();
       }}
     >
-      <EyeIcon />
+      <LiftVeilIcon />
     </IconButton>
   );
 }

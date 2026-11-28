@@ -102,10 +102,10 @@ export const PlusIcon = ({ size = 16 }: { size?: number }) => (
     <path d="M12 5v14M5 12h14" />
   </Icon>
 );
-export const EyeIcon = () => (
-  <Icon>
-    <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" />
-    <circle cx="12" cy="12" r="3" />
+export const LiftVeilIcon = () => (
+  <Icon strokeWidth={1.75}>
+    <path d="M2 4h20M5 4c0 6 3.5 9.5 11 11-1.5 2.5-4 4-7 5 4 2 5.5-1.5 8.5 0 1.5.8 3 .5 3.5 0V4" />
+    <path d="M11 4c0 4.5 2 8 5 11h5" />
   </Icon>
 );
 export const CropIcon = () => (
