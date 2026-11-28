@@ -47,7 +47,7 @@ export function ReadableData({
               title="Context image"
               draggable={false}
               className="h-full w-full rounded-md object-contain"
-              revealClassName="absolute bottom-1 left-1"
+              frameClassName="h-full w-full"
             />
           }
         />

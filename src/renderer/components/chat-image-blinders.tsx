@@ -5,13 +5,13 @@ import { cn } from "../lib/utils";
 import { RootStore } from "../stores/RootStore";
 import { Button } from "./ui/button";
 
-/** Call from an observer keyed to one image source. Reveal can be shared with its preview. */
+/** Call from an observer keyed to one image source so inline and fullscreen share its blinders. */
 export function useImageBlinders() {
   const appearance = useOptionalStore(RootStore)?.settingsStore.appearance;
   const enabled = appearance?.blindersEnabled ?? false;
   const classify = appearance?.shadeChatImages ?? false;
   const [brightness, setBrightness] = useState<ImageBrightness>();
-  const [revealed, setRevealed] = useState(false);
+  const [removed, setRemoved] = useState(false);
   const image = useRef<HTMLImageElement>(null);
 
   useLayoutEffect(() => {
@@ -23,7 +23,7 @@ export function useImageBlinders() {
   return {
     className:
       enabled &&
-      !revealed &&
+      !removed &&
       (!brightness ? "dark:opacity-0" : brightness !== "dark" ? "dark:brightness-[0.25]" : ""),
     imageRef: image,
     onLoad(node: HTMLImageElement) {
@@ -33,27 +33,26 @@ export function useImageBlinders() {
       setBrightness("dark");
     },
     showControl: enabled && (brightness === "bright" || brightness === "unknown"),
-    revealed,
-    toggle: () => setRevealed((value) => !value),
+    removed,
+    toggle: () => setRemoved((value) => !value),
   };
 }
 
-export function ImageRevealButton({
+export function ImageBlindersButton({
   blinders,
   alt,
-  className,
 }: {
   blinders: ReturnType<typeof useImageBlinders>;
   alt: string;
-  className?: string;
 }) {
   if (!blinders.showControl) return null;
-  const label = blinders.revealed ? "Shade image" : "Reveal image";
+  const label = blinders.removed ? "Restore blinders" : "Remove blinders";
   return (
     <Button
       size="sm"
       variant="outline"
-      className={cn("hidden dark:inline-flex", className)}
+      // With touch (including hybrid devices), keep the action tappable without hover.
+      className="absolute right-[min(0.5rem,10%)] bottom-[min(0.5rem,10%)] hidden dark:inline-flex [@media(hover:hover)_and_(not_(any-pointer:coarse))]:pointer-events-none [@media(hover:hover)_and_(not_(any-pointer:coarse))]:opacity-0 group-hover/blinders:pointer-events-auto group-hover/blinders:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
       aria-label={alt ? `${label}: ${alt}` : label}
       onClick={(event) => {
         event.preventDefault(); // Markdown may link the image.
@@ -67,7 +66,7 @@ export function ImageRevealButton({
 }
 
 /** For native chat images without their own preview trigger. */
-type ChatImageProps = ComponentPropsWithoutRef<"img"> & { revealClassName?: string };
+type ChatImageProps = ComponentPropsWithoutRef<"img"> & { frameClassName?: string };
 
 export function ChatImage(props: ChatImageProps) {
   return <ChatImageSource key={props.src} {...props} />;
@@ -75,14 +74,14 @@ export function ChatImage(props: ChatImageProps) {
 
 const ChatImageSource = observer(function ChatImageSource({
   className,
-  revealClassName,
+  frameClassName,
   onLoad,
   onError,
   ...props
 }: ChatImageProps) {
   const blinders = useImageBlinders();
   return (
-    <>
+    <span className={cn("group/blinders relative inline-block max-w-full", frameClassName)}>
       <img
         {...props}
         ref={blinders.imageRef}
@@ -96,7 +95,7 @@ const ChatImageSource = observer(function ChatImageSource({
           onError?.(event);
         }}
       />
-      <ImageRevealButton blinders={blinders} alt={props.alt ?? ""} className={revealClassName} />
-    </>
+      <ImageBlindersButton blinders={blinders} alt={props.alt ?? ""} />
+    </span>
   );
 });

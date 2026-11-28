@@ -1,6 +1,6 @@
 import { useState, type ComponentProps } from "react";
 import { observer } from "r-state-tree/react";
-import { ImageRevealButton, useImageBlinders } from "./chat-image-blinders";
+import { ImageBlindersButton, useImageBlinders } from "./chat-image-blinders";
 import { FullscreenSurface } from "@/components/fullscreen-surface";
 import { Button } from "@/components/ui/button";
 import { AttachmentTile } from "@/components/ui/attachment-tile";
@@ -52,7 +52,7 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
         as={presentation === "image" ? "span" : "div"}
         label="Image actions"
         items={items}
-        className={cn("relative inline-block max-w-full", className)}
+        className={cn("group/blinders relative inline-block max-w-full", className)}
       >
         {presentation === "attachment" ? (
           <AttachmentTile
@@ -65,13 +65,7 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
                 className={cn("h-full w-full rounded-md object-contain", blinders.className)}
               />
             }
-            imageActions={
-              <ImageRevealButton
-                blinders={blinders}
-                alt={alt}
-                className="absolute bottom-1 left-1"
-              />
-            }
+            imageActions={<ImageBlindersButton blinders={blinders} alt={alt} />}
             ariaLabel={`View ${alt} enlarged`}
             onClick={() => setOpen(true)}
             onRemove={onRemove}
@@ -81,7 +75,7 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
             <Button
               variant="ghost"
               className={cn(
-                "inline-block h-auto max-w-full cursor-zoom-in overflow-hidden rounded-lg p-0 leading-none hover:bg-transparent",
+                "block h-auto max-w-full cursor-zoom-in overflow-hidden rounded-lg p-0 leading-none hover:bg-transparent",
                 className,
               )}
               aria-label={`View ${alt} enlarged`}
@@ -90,7 +84,7 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
             >
               <img {...inlineImage} className={cn(imageClassName, blinders.className)} />
             </Button>
-            <ImageRevealButton blinders={blinders} alt={alt} className="absolute bottom-1 left-1" />
+            <ImageBlindersButton blinders={blinders} alt={alt} />
           </>
         )}
       </ContextMenu>
@@ -106,16 +100,15 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
           eyebrow="Image preview"
           mode="canvas"
           title={alt}
-          toolbar={
-            <>
-              <ImageRevealButton blinders={blinders} alt={alt} />
-              <CopyButton label="image" copy={copy} />
-            </>
-          }
+          toolbar={<CopyButton label="image" copy={copy} />}
           onClose={() => setOpen(false)}
         >
           <figure className="m-0 flex h-full w-full flex-col items-center justify-center gap-3 bg-muted/35 p-8">
-            <ContextMenu label="Image actions" items={items} className="contents">
+            <ContextMenu
+              label="Image actions"
+              items={items}
+              className="group/blinders relative max-w-full"
+            >
               <img
                 src={src}
                 alt={alt}
@@ -125,6 +118,7 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
                   blinders.className,
                 )}
               />
+              <ImageBlindersButton blinders={blinders} alt={alt} />
             </ContextMenu>
             {error && <Callout variant="error">{error}</Callout>}
             {caption ? (

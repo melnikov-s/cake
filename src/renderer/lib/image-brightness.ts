@@ -47,7 +47,7 @@ export function sampleImageBrightness(image: HTMLImageElement): ImageBrightness 
       ? "bright"
       : "dark";
   } catch {
-    // Tainted canvases (e.g. cross-origin Markdown images) still get a reveal.
+    // Tainted canvases (e.g. cross-origin Markdown images) can still have their blinders removed.
     return "unknown";
   }
 }

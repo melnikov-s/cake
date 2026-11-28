@@ -68,7 +68,7 @@ export function QueuedAttachmentIndicator({ attachments }: { attachments: readon
                     title={attachment.name}
                     draggable={false}
                     className="h-full w-full rounded-md object-contain"
-                    revealClassName="absolute bottom-1 left-1"
+                    frameClassName="h-full w-full"
                   />
                 ) : undefined
               }

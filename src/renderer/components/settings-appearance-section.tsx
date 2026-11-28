@@ -68,7 +68,7 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
             <SettingsToggle
               id="setting-blinders-mode"
               label="Blinders Mode"
-              description="Shade bright chat images in dark mode until you reveal them."
+              description="Shade bright chat images in dark mode. Remove blinders on individual images."
               checked={appearance.blindersEnabled}
               onChange={(enabled) => appearance.setBlindersEnabled(enabled)}
             />

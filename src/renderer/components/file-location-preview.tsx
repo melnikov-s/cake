@@ -23,9 +23,8 @@ export const FileLocationPreview = observer(function FileLocationPreview({
         title={preview.path}
         onClose={() => store.closeFilePreview()}
       >
-        <div className="relative flex h-full w-full items-center justify-center bg-muted/35 p-8">
+        <div className="flex h-full w-full items-center justify-center bg-muted/35 p-8">
           <ChatImage
-            revealClassName="absolute bottom-4 left-4"
             src={`data:${preview.mimeType};base64,${preview.data}`}
             alt={preview.path}
             draggable={false}

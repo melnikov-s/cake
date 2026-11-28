@@ -10,7 +10,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("hides pending pixels and makes an unreadable image revealable without changing its source", () => {
+it("hides pending pixels and can remove blinders from an unreadable image without changing its source", () => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => null);
   using fixture = createRendererStoreFixture();
   fixture.root.settingsStore.appearance.setTheme("dark");
@@ -23,7 +23,7 @@ it("hides pending pixels and makes an unreadable image revealable without changi
   const rendered = render(view("/sample.png"));
   const image = screen.getByRole("img", { name: "Photo" });
   expect(image.classList.contains("dark:opacity-0")).toBe(true);
-  expect(screen.queryByRole("button", { name: "Reveal image: Photo" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove blinders: Photo" })).toBeNull();
   Object.defineProperties(image, {
     naturalWidth: { value: 640 },
     naturalHeight: { value: 480 },
@@ -31,14 +31,14 @@ it("hides pending pixels and makes an unreadable image revealable without changi
   fireEvent.load(image);
   expect(image.classList.contains("dark:opacity-0")).toBe(false);
   expect(image.classList.contains("dark:brightness-[0.25]")).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Reveal image: Photo" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove blinders: Photo" }));
   expect(image.classList.contains("dark:brightness-[0.25]")).toBe(false);
   expect(image.getAttribute("src")).toBe("/sample.png");
-  expect(screen.getByRole("button", { name: "Shade image: Photo" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Restore blinders: Photo" })).toBeTruthy();
 
   rendered.rerender(view("/another.png"));
   expect(screen.getByRole("img", { name: "Photo" }).classList.contains("dark:opacity-0")).toBe(
     true,
   );
-  expect(screen.queryByRole("button", { name: "Shade image: Photo" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /blinders: Photo/ })).toBeNull();
 });

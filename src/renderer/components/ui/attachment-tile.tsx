@@ -21,7 +21,7 @@ export function AttachmentTile({
   name: string;
   displayName?: string;
   imageSrc?: string;
-  /** Custom thumbnail and separate actions, so a reveal never nests inside a preview button. */
+  /** Custom thumbnail and separate actions, so an image action never nests inside a preview button. */
   image?: ReactNode;
   imageActions?: ReactNode;
   /** One muted line under a text label, e.g. where the attachment came from. */

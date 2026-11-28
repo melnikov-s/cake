@@ -5045,6 +5045,19 @@ const subagentReportsScenario: VisualCaptureScenario = {
         }),
 };
 
+/** The Electron comparison writes a real Settings capture here before opening Project Chat. */
+export async function seedBlindersComparison(paths: ScenarioFixturePaths) {
+  await assistantMarkdownCode.seed(paths, "light");
+  const chat = join(paths.cakeHome, "pi", "project-chats", sha256(paths.project));
+  const scratch = join(chat, "scratch", "captures");
+  await mkdir(scratch, { recursive: true });
+  await seedDurableChat(chat, [
+    "Can you show me the light-theme settings?",
+    "Here’s the Appearance panel in light mode.\n\n![Appearance settings in light mode](captures/appearance-light.png)",
+  ]);
+  return join(scratch, "appearance-light.png");
+}
+
 // Agents save screenshots in their scratch directory and link them relatively.
 const relativeChatImagesScenario: VisualCaptureScenario = {
   name: "relative-chat-images",
