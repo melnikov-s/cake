@@ -1,6 +1,8 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StoreProvider } from "r-state-tree/react";
+import type { CakeChatMemoryBlocker } from "../../../src/contracts/cake-chats/memory-blocker";
 import type { Client } from "../../../src/renderer/client/Client";
 import { renderTranscriptContent as render } from "./render-transcript-content";
 import { afterEach, expect, it, vi } from "vitest";
@@ -60,14 +62,19 @@ function fixture(
     ],
   }));
   const compact = vi.fn<Client["sessionChats"]["compactMemory"]>().mockResolvedValue(undefined);
+  const retry = vi.fn<Client["sessionChats"]["retryMemory"]>().mockResolvedValue(undefined);
   const f = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project" })],
-    client: { sessionChats: { inspect, compactMemory: compact } },
+    client: { sessionChats: { inspect, compactMemory: compact, retryMemory: retry } },
   });
   const sessionId = scope === "global" ? CAKE_CHAT_SESSION_ID : projectChatSessionId("/project");
   const owner = f.root.cakeChatCollectionStore.registry.load(sessionId);
   f.root.cakeChatCollectionStore.pendingSessions.markMaterialized(sessionId);
-  function publish(context: CakeChatContextStatus, streaming = false) {
+  function publish(
+    context: CakeChatContextStatus,
+    streaming = false,
+    blocker?: CakeChatMemoryBlocker,
+  ) {
     act(() =>
       applyConversationSnapshot(owner.model, {
         sessionId,
@@ -86,6 +93,7 @@ function fixture(
           tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
           cost: 0,
           cakeChatContext: context,
+          ...(blocker ? { cakeChatMemoryBlocker: blocker } : {}),
         },
       }),
     );
@@ -95,16 +103,21 @@ function fixture(
     kind: "top",
   });
   const view = render(
-    <Chat
-      store={owner.conversationSessionStore.chatStore}
-      compact
-      embedded
-      composerFocusEnabled={false}
-    />,
+    <StoreProvider store={f.root}>
+      <Chat
+        store={owner.conversationSessionStore.chatStore}
+        compact
+        embedded
+        composerFocusEnabled={false}
+      />
+    </StoreProvider>,
   );
   return {
+    owner,
+    sessionId,
     inspect,
     compact,
+    retry,
     publish,
     [Symbol.dispose]() {
       view.unmount();
@@ -160,6 +173,36 @@ it.each(["global", "project-chat"] as const)(
     expect(screen.getByRole("button", { name: "Compact now" }).hasAttribute("disabled")).toBe(
       false,
     );
+  },
+);
+
+it.each(["global", "project-chat"] as const)(
+  "shows %s's blocker beside the draft with a model picker and explicit Retry",
+  async (scope) => {
+    using f = fixture(status, scope);
+    const blocker = { id: 0, n: 1, reason: "authentication", model: "fixture/offline" } as const;
+    f.publish(status, false, blocker);
+    const draft = f.owner.conversationSessionStore.composerStore.draftStore;
+    act(() => draft.setText("Keep this next question"));
+    expect(screen.getByText(/fixture\/offline · Sign in/)).toBeTruthy();
+    expect(f.owner.conversationSessionStore.canSubmit).toBe(false);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Model settings" }));
+    expect(screen.getByRole("combobox", { name: "Summarization model" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    const done = Promise.withResolvers<void>();
+    f.retry.mockReturnValueOnce(done.promise);
+    await user.click(screen.getByRole("button", { name: /^Retry$/ }));
+    expect(screen.getByRole("button", { name: "Retrying…" }).hasAttribute("disabled")).toBe(true);
+    expect(f.retry).toHaveBeenCalledExactlyOnceWith(
+      { sessionId: f.sessionId },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    await act(async () => done.resolve());
+    expect(screen.getByRole("button", { name: /^Retry$/ })).toBeTruthy();
+    f.publish(status);
+    expect(screen.queryByText("Chat paused: memory summarization failed")).toBeNull();
+    expect(draft.text).toBe("Keep this next question");
   },
 );
 

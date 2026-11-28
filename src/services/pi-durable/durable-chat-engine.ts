@@ -23,6 +23,7 @@ import {
   type ConversationId,
   type EntryId,
   type EntryRecord,
+  type SubmissionId,
   type Registry,
   type Storage,
   type AgentChange,
@@ -43,6 +44,11 @@ import { durableContextMetadata } from "./durable-context-metadata";
 import { createDurableChatMemory, type DurableMemoryOptions } from "./durable-chat-memory";
 import { withoutDurableInputPresentation } from "./durable-input-presentation";
 import { MemorySummaryError, memoryWork } from "../opt-memory/memory-work";
+import { MemoryIndexSummaryError } from "../opt-memory/memory-tree";
+import {
+  CakeChatMemoryBlocker,
+  cakeChatMemoryBlockedMessage,
+} from "../../contracts/cake-chats/memory-blocker";
 import { durableModelFacade } from "./durable-model-facade";
 import { acknowledgeScheduledInputs } from "./durable-scheduled-inputs";
 import { reportSlowCakeToolExecution } from "../pi/runtime/cake-tool-timing";
@@ -61,10 +67,45 @@ import {
 
 import { AntigravityReplyEntry, isAntigravityOriginal } from "./durable-antigravity-entries";
 
+class MemoryBlockedError extends Schema.TaggedError<MemoryBlockedError>()(
+  "MemoryBlockedError",
+  {},
+) {}
+
+const RequiredReset = Schema.Literals(["limit", "overflow"]);
+const ResumeTurn = Schema.Struct({
+  input: Schema.Int,
+  task: Schema.Int,
+  reset: Schema.optionalKey(RequiredReset),
+});
+const PersistedBlocker = Schema.Struct({
+  failure: CakeChatMemoryBlocker,
+  cutoff: Schema.optionalKey(Schema.Int),
+  budget: Schema.Int,
+  resume: Schema.optionalKey(ResumeTurn),
+});
+type PersistedBlocker = Schema.Schema.Type<typeof PersistedBlocker>;
+const memoryBlockerDocumentKind = "cake.chat-memory-blocker";
+const BlockerDoc = defineDoc<{ blocked?: PersistedBlocker }>({
+  kind: memoryBlockerDocumentKind,
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  checkpointWhen: ({ blocked }) => blocked === undefined,
+  initial: () => ({}),
+});
 const Boundary = Schema.Struct({
   input: Schema.Int,
   marker: Schema.Int,
   overflowInput: Schema.optionalKey(Schema.Int),
+  resumed: Schema.optionalKey(
+    Schema.Struct({
+      input: Schema.Int,
+      submission: Schema.Int,
+      reset: Schema.mutableKey(Schema.optionalKey(RequiredReset)),
+    }),
+  ),
 });
 type Boundary = Schema.Schema.Type<typeof Boundary>;
 const BoundaryDoc = defineDoc<Boundary>({
@@ -151,24 +192,69 @@ export async function openDurableChatEngine(options: {
     policy.lastSummary = summary;
     const reset = await tx.appendEntry(ResetEntry, root.id, { head: "self", model: messages });
     if (messages[0]?.role === "system") await markSystemCarried(tx, root.id);
-    if (input !== undefined) boundary.input = input;
+    if (input !== undefined) {
+      boundary.input = input;
+      if (boundary.resumed?.input === input) delete boundary.resumed.reset;
+    }
     boundary.marker = reset.id;
   };
   const now = () => options.now?.() ?? Date.now();
   // A single SDK-boundary worker serializes indexing with request preparation. It does not
   // cache nodes/originals or own model runs; the Harness owns those persisted tasks.
   let worker = Promise.resolve();
+  const readBlocker = async (signal: AbortSignal) => {
+    if (!options.memory.strictSummaryFailures) return undefined;
+    const doc = await harness.snapshot(
+      BlockerDoc,
+      root.id,
+      withAbortSignal(signal, BACKGROUND_CONTEXT),
+    );
+    return doc?.blocked && Schema.decodeUnknownPromise(PersistedBlocker)(doc.blocked);
+  };
+  const memoryBlocker = async (tx: Tx) => {
+    if (!options.memory.strictSummaryFailures) return undefined;
+    const failure = (await tx.doc(BlockerDoc, root.id)).blocked?.failure;
+    // SDK document values are transaction-scoped overlays.
+    return failure && { ...failure };
+  };
+  const assertMemoryReady = async (tx: Tx) => {
+    if (await memoryBlocker(tx)) throw new Error(cakeChatMemoryBlockedMessage);
+  };
   const index = (
     signal: AbortSignal,
     cutoff?: EntryId,
-    budget?: number,
-    batch: Parameters<typeof memory.synchronize>[3] = {},
+    budget = options.memory.budget(),
+    batch: Parameters<typeof memory.synchronize>[3] & {
+      retry?: PersistedBlocker;
+      resume?: PersistedBlocker["resume"];
+    } = {},
   ) => {
     const work = batch.work ?? memoryWork(signal);
     signal = work.signal;
-    const result = worker.then(() => {
+    const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
+    const result = worker.then(async () => {
       signal.throwIfAborted();
-      return memory.synchronize(signal, cutoff, budget, { ...batch, work });
+      if (!batch.retry && (await readBlocker(signal))) throw new MemoryBlockedError();
+      try {
+        return await memory.synchronize(signal, cutoff, budget, {
+          ...batch,
+          work,
+          retryRange: batch.retry?.failure,
+        });
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!(error instanceof MemoryIndexSummaryError)) throw error;
+        const { id, n, reason, model } = error;
+        const resume = batch.resume ?? batch.retry?.resume;
+        await root.commit(async (tx) => {
+          const failure = model === undefined ? { id, n, reason } : { id, n, reason, model };
+          const blocked = { failure, budget };
+          if (cutoff !== undefined) Object.assign(blocked, { cutoff });
+          if (resume !== undefined) Object.assign(blocked, { resume });
+          (await tx.doc(BlockerDoc, root.id)).blocked = blocked;
+        }, context);
+        throw error;
+      }
     });
     worker = result.then(
       () => undefined,
@@ -207,6 +293,7 @@ export async function openDurableChatEngine(options: {
     let work: ReturnType<typeof memoryWork> | undefined;
     maintenance = (async () => {
       if ((await harness.snapshot(LiveDoc, root.id, BACKGROUND_CONTEXT))?.run) return;
+      if (await readBlocker(closing.signal)) return;
       const cutoff = pendingCutoff;
       pendingCutoff = undefined;
       consumed = true;
@@ -216,7 +303,11 @@ export async function openDurableChatEngine(options: {
         await index(work.signal, cutoff, undefined, { work });
     })()
       .catch((error: unknown) => {
-        if (!closing.signal.aborted && !maintenanceAbort?.signal.aborted)
+        if (
+          !(error instanceof MemoryIndexSummaryError || error instanceof MemoryBlockedError) &&
+          !closing.signal.aborted &&
+          !maintenanceAbort?.signal.aborted
+        )
           options.onReport(
             new Error(
               `Cake Chat incremental memory maintenance paused: ${error instanceof MemorySummaryError ? error.reason : "preparation-failed"}; ${JSON.stringify(work?.metrics())}. Originals and committed progress are preserved.`,
@@ -293,7 +384,29 @@ export async function openDurableChatEngine(options: {
           return;
         }
         const live = await harness.snapshot(LiveDoc, root.id, context);
-        const input = live?.run?.inputs[0];
+        const boundary = await Schema.decodeUnknownPromise(Boundary)(
+          (await harness.snapshot(BoundaryDoc, root.id, context)) ?? { input: -1, marker: -1 },
+        );
+        const resumed =
+          boundary.resumed && live?.run?.inputs.some((id) => id === boundary.resumed?.submission)
+            ? boundary.resumed
+            : undefined;
+        // SAFETY: resumed.input comes from an SDK SubmissionId saved on recovery.
+        const input = resumed ? (resumed.input as SubmissionId) : live?.run?.inputs[0];
+        const blocked = await readBlocker(signal);
+        if (blocked) {
+          // Covers an already-admitted input racing the idle worker's final commit.
+          // Retain the existing failed DAG; its recovery now also owes this user an answer.
+          if (live?.run && input !== undefined && !blocked.resume) {
+            const task = live.run.taskId;
+            await root.commit(async (tx) => {
+              const state = await tx.doc(BlockerDoc, root.id);
+              if (state.blocked && !state.blocked.resume)
+                state.blocked = { ...state.blocked, resume: { input, task } };
+            }, context);
+          }
+          throw new MemoryBlockedError();
+        }
         // Placement in SDK originals, not queue admission, commits application context delivery.
         // Replaying this on recovery is intentional: the domain acknowledgement is idempotent.
         if (options.onInputConsumed)
@@ -315,9 +428,6 @@ export async function openDurableChatEngine(options: {
             }
           }
         let active = await root.context(context);
-        const boundary = await Schema.decodeUnknownPromise(Boundary)(
-          (await harness.snapshot(BoundaryDoc, root.id, context)) ?? { input: -1, marker: -1 },
-        );
         const policy = await Schema.decodeUnknownPromise(ContextPolicy)(
           (await harness.snapshot(ContextPolicyDoc, root.id, context)) ?? { requestHead: null },
         );
@@ -348,7 +458,11 @@ export async function openDurableChatEngine(options: {
           if (input === undefined)
             throw new Error("Cannot recover context without a committed current input.");
           const submission = await options.storage.submission(input, context);
-          if (submission?.type !== "input" || submission.status !== "placed")
+          if (
+            submission?.type !== "input" ||
+            submission.entry === undefined ||
+            (!resumed && submission.status !== "placed")
+          )
             throw new Error("Cake Chat input has no committed entry");
           const entries: EntryRecord[] = [];
           let cursor;
@@ -436,9 +550,14 @@ export async function openDurableChatEngine(options: {
                 options.memory.budget(),
                 Math.floor(((remaining - 64) * 3.5) / 2),
               );
+              const resume =
+                !readyOnly && live?.run
+                  ? { input, task: live.run.taskId, reset: reason }
+                  : undefined;
               const view = await index(signal, cutoff, budget, {
                 work: preparationWork,
                 readyOnly,
+                resume,
               });
               if (!view.complete) return defer();
               const messages: Message[] = system ? [system] : [];
@@ -476,7 +595,9 @@ export async function openDurableChatEngine(options: {
             }
           }
         };
-        if (input !== undefined && (reason === "limit" || (newInput && reason))) {
+        if (resumed?.reset) {
+          await reset(resumed.reset);
+        } else if (input !== undefined && (reason === "limit" || (newInput && reason))) {
           await reset(reason);
         } else if (newInput) {
           await root.commit(async (tx) => {
@@ -584,7 +705,9 @@ export async function openDurableChatEngine(options: {
           // immediately replay the same expensive work in the background.
           if (preparing) pendingCutoff = undefined;
           const failure = error instanceof MemorySummaryError ? error.reason : "preparation-failed";
-          if (preparing && !aborted)
+          const blocked =
+            error instanceof MemoryIndexSummaryError || error instanceof MemoryBlockedError;
+          if (preparing && !aborted && !blocked)
             options.onReport(
               new Error(
                 `Cake Chat context preparation paused: ${failure}; ${JSON.stringify(preparationWork?.metrics())}.`,
@@ -602,11 +725,13 @@ export async function openDurableChatEngine(options: {
             // forward preparation/provider diagnostics (e.g. timeout/429) into that
             // classifier: only a new explicit submission may resume preparation.
             errorMessage:
-              preparing && !aborted
-                ? `Cake Chat context preparation failed (${failure}). Originals and committed memory progress are preserved. Submit again to continue; if the input cannot fit, shorten it or raise the Cake Chat context limit.`
-                : error instanceof Error
-                  ? error.message
-                  : String(error),
+              blocked && !aborted
+                ? cakeChatMemoryBlockedMessage
+                : preparing && !aborted
+                  ? `Cake Chat context preparation failed (${failure}). Originals and committed memory progress are preserved. Submit again to continue; if the input cannot fit, shorten it or raise the Cake Chat context limit.`
+                  : error instanceof Error
+                    ? error.message
+                    : String(error),
             usage: {
               input: 0,
               output: 0,
@@ -747,6 +872,7 @@ export async function openDurableChatEngine(options: {
             "cake.task-attribution",
             "cake.user-message-presentation",
             "cake.held-queue",
+            memoryBlockerDocumentKind,
           ].includes(change.record.kind)
         )
           visible = true;
@@ -794,6 +920,65 @@ export async function openDurableChatEngine(options: {
       storage: options.storage,
       index,
       repairMemory,
+      memoryBlocker,
+      assertMemoryReady,
+      memoryBlockerDocumentKind,
+      /** Recovery uses the persisted work window and the live settings port. The
+       * SDK continuation reuses the committed input, never copy-submits text. */
+      async retryMemory() {
+        if (compacting) throw new Error("Memory preparation is already running for this chat.");
+        compacting = true;
+        foreground += 1;
+        maintenanceAbort?.abort();
+        const signal = closing.signal;
+        const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
+        try {
+          await maintenance;
+          if ((await harness.snapshot(LiveDoc, root.id, context))?.run)
+            throw new Error("Wait for this chat to finish before retrying memory.");
+          const blocked = await readBlocker(signal);
+          if (!blocked) return;
+          activity = "summarizing";
+          options.onChanged();
+          // SAFETY: cutoff is a persisted SDK EntryId, not a user-supplied coordinate.
+          const cutoff = blocked.cutoff as EntryId | undefined;
+          try {
+            await index(signal, cutoff, blocked.budget, { retry: blocked });
+          } catch (error) {
+            // The authoritative blocker now shows the latest attempt's safe outcome.
+            if (error instanceof MemoryIndexSummaryError) return;
+            throw error;
+          }
+          const resumed = await root.commit(async (tx) => {
+            const live = await tx.doc(LiveDoc, root.id);
+            const state = await tx.doc(BlockerDoc, root.id);
+            if (live.run) throw new Error("Chat changed while retrying memory.");
+            const pending = blocked.resume;
+            let continued = false;
+            // A subsequent Stop is not an instruction to restart that turn.
+            if (
+              pending &&
+              live.runFailure?.taskId === pending.task &&
+              ["model_error", "interrupted", "restart_limit"].includes(live.runFailure.reason)
+            ) {
+              const boundary = await tx.doc(BoundaryDoc, root.id);
+              const submission = await root.submit(tx, { type: "continue" });
+              boundary.resumed = { input: pending.input, submission };
+              if (pending.reset !== undefined) boundary.resumed.reset = pending.reset;
+              continued = true;
+            }
+            delete state.blocked;
+            return continued;
+          }, context);
+          if (resumed) harness.resume();
+        } finally {
+          compacting = false;
+          foreground -= 1;
+          activity = undefined;
+          options.onChanged();
+          maintain();
+        }
+      },
       /** Explicit OptMem handoff, independent of cache freshness and automatic thresholds.
        * Only an idle root can be replaced; SDK originals and the Zoom index stay intact. */
       async compact(model: { contextWindow: number; maxTokens?: number }) {
@@ -807,6 +992,7 @@ export async function openDurableChatEngine(options: {
           await maintenance;
           if ((await harness.snapshot(LiveDoc, root.id, context))?.run)
             throw new Error("Wait for this chat to finish before compacting.");
+          if (await readBlocker(signal)) throw new Error(cakeChatMemoryBlockedMessage);
           const revision = contextRevision;
           const active = await root.context(context);
           const before = durableContextBreakdown(active.messages);
@@ -849,6 +1035,10 @@ export async function openDurableChatEngine(options: {
               completedAt: now(),
             });
           }, context);
+        } catch (error) {
+          if (error instanceof MemoryIndexSummaryError || error instanceof MemoryBlockedError)
+            throw new Error(cakeChatMemoryBlockedMessage);
+          throw error;
         } finally {
           compacting = false;
           foreground -= 1;

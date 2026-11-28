@@ -87,6 +87,7 @@ import {
   addPresentationModeReminder,
   presentationModeFromReminder,
 } from "../../../../src/contracts/conversations/presentation-mode-reminders";
+import { PiModelCompletionError } from "../../../../src/contracts/pi/model-data";
 import type { ProjectSessionPresentationMode } from "../../../../src/contracts/project-sessions/project-session-presentation";
 import {
   addResponseModeReminder,
@@ -107,6 +108,7 @@ async function fixture(
   sdkCompaction = false,
   setup: {
     summarize?: DurableMemoryOptions["summarize"];
+    strictSummaryFailures?: boolean;
     retry?: HarnessSettings["retry"];
     toolExecution?: HarnessSettings["toolExecution"];
     onInputConsumed?: Parameters<typeof openDurableChatEngine>[0]["onInputConsumed"];
@@ -168,7 +170,7 @@ async function fixture(
       instructions: "<cake-chat-instructions>Always use worktrees</cake-chat-instructions>",
       tools: [zoom],
     },
-    memory: { budget: () => budget, summarize },
+    memory: { budget: () => budget, summarize, strictSummaryFailures: setup.strictSummaryFailures },
     contextLimitTokens: () => contextLimit,
     now: () => clock,
     settings: {
@@ -207,6 +209,7 @@ async function fixture(
       contextLimit = tokens;
     },
     view: () => engine.index(new AbortController().signal),
+    blocker: () => engine.root.commit(engine.memoryBlocker, BACKGROUND_CONTEXT),
     zoom: (id: number, n: number) => engine.memory.zoom(id, n, new AbortController().signal),
     budget: (value: number) => {
       budget = value;
@@ -1054,7 +1057,9 @@ it("keeps Cake Chat's canonical instructions across compaction and ordinary run 
 });
 
 it("stops memory preparation without withdrawing queued input", async () => {
-  const f = await fixture();
+  const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, false, false, {
+    strictSummaryFailures: true,
+  });
   await f.send("Hello", "first");
   const summary = Promise.withResolvers<string>();
   f.summarize.mockImplementation(() => summary.promise);
@@ -1092,6 +1097,7 @@ it("stops memory preparation without withdrawing queued input", async () => {
     ).toMatchObject([{ id: queued.id }]);
     expect(f.requests).toHaveLength(2);
     expect((await f.engine.contextStatus(durableModel)).activity).toBeUndefined();
+    expect(await f.blocker()).toBeUndefined();
   } finally {
     summary.resolve("user: original details remain available through zoom");
     await stop;
@@ -2144,6 +2150,53 @@ it("persists the overflow attempt bound across an interrupted reset and SQLite r
   );
 });
 
+it("blocks required overflow compaction after its bounded summary retry and resumes on the same input", async () => {
+  const f = await fixture(
+    (_request, index) => (index === 2 ? overflowAnswer() : durableAnswer("Answered")),
+    20_000,
+    new MemoryStorage(),
+    undefined,
+    true,
+    false,
+    { strictSummaryFailures: true, retry: { enabled: true, maxRetries: 5, baseDelayMs: 1 } },
+  );
+  const started = Promise.withResolvers<AbortSignal>();
+  f.summarize.mockImplementationOnce(({ signal }) => {
+    started.resolve(signal);
+    return new Promise<string>(() => undefined);
+  });
+  const old = "OVERFLOW_ORIGINAL_DETAIL ".repeat(100);
+  await f.send(old, "history");
+  const aborted = await started.promise;
+  const failing = vi.fn(async () => {
+    throw new PiModelCompletionError({
+      category: "transient",
+      message: "429; private provider body",
+    });
+  });
+  f.summarize.mockImplementation(failing);
+  const pending = "Keep this input during overflow";
+  expect(await f.send(pending, "pending")).toMatchObject({
+    status: "unanswered",
+    reason: "model_error",
+  });
+  expect(aborted.aborted).toBe(true);
+  expect(failing).toHaveBeenCalledTimes(2);
+  expect(f.requests).toHaveLength(2);
+  expect(await f.blocker()).toMatchObject({ id: 0, n: 1, reason: "transient" });
+  expect((await f.engine.contextStatus(durableModel)).lastSummary).toBeUndefined();
+  expect(JSON.stringify((await f.engine.root.context(BACKGROUND_CONTEXT)).messages)).toContain(old);
+  f.summarize.mockResolvedValue("Recovered overflow history");
+  await f.engine.retryMemory();
+  await vi.waitFor(() => expect(f.requests).toHaveLength(3));
+  expect(JSON.stringify(f.requests[2])).toContain("Recovered overflow history");
+  expect(JSON.stringify(f.requests[2])).toContain(pending);
+  const parts = (await readDurableOriginalPage(f.engine.root)).parts;
+  expect(
+    parts.filter((part) => part.kind === "text" && part.role === "user" && part.text === pending),
+  ).toHaveLength(1);
+});
+
 it("rejects an input below the model window when it would consume the output reserve", async () => {
   const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true);
   const model = { ...durableModel, contextWindow: 1000, maxTokens: 200 };
@@ -2222,7 +2275,9 @@ it("catches up cheap background work and coalesces multiple completion publicati
 });
 
 it("preempts a non-cooperative background completion for a warm foreground request without publishing its late result", async () => {
-  const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true);
+  const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true, false, {
+    strictSummaryFailures: true,
+  });
   const started = Promise.withResolvers<AbortSignal>();
   const pending = Promise.withResolvers<string>();
   f.summarize.mockImplementationOnce(({ signal }) => {
@@ -2240,6 +2295,7 @@ it("preempts a non-cooperative background completion for a warm foreground reque
   await f.view();
   pending.resolve("LATE_RESULT_MUST_NOT_PUBLISH");
   expect((await f.view()).text).not.toContain("LATE_RESULT_MUST_NOT_PUBLISH");
+  expect(await f.blocker()).toBeUndefined();
   expect(f.onReport).not.toHaveBeenCalled();
 });
 
@@ -2256,6 +2312,8 @@ it.each(["cache-cold", "cache-unknown"] as const)(
       new MemoryStorage(),
       undefined,
       true,
+      false,
+      { strictSummaryFailures: true },
     );
     const started = Promise.withResolvers<AbortSignal>();
     const pending = Promise.withResolvers<string>();
@@ -2282,7 +2340,44 @@ it.each(["cache-cold", "cache-unknown"] as const)(
       pending.resolve("user: preserved dialogue detail");
     }
     expect((await f.view()).sourceCount).toBe(4); // Idle ownership resumes the rebuild.
+    expect(await f.blocker()).toBeUndefined();
     expect((await f.zoom(0, 1)).text).toContain(original);
+  },
+);
+
+it.each(["warm", "cold"] as const)(
+  "does not call the coordinator on %s cache after idle memory fails",
+  async (cache) => {
+    const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true, false, {
+      strictSummaryFailures: true,
+    });
+    const original = "BLOCKED_ORIGINAL ".repeat(100);
+    f.summarize.mockResolvedValue("");
+    await f.send(original, "original");
+    await vi.waitFor(async () =>
+      expect(await f.blocker()).toMatchObject({ id: 0, n: 1, reason: "empty-summary" }),
+    );
+    // A ready sibling can commit independently, but the failed leaf never does.
+    await expect(f.zoom(0, 1)).rejects.toThrow("No memory line 0+1");
+    const before = await f.engine.root.context(BACKGROUND_CONTEXT);
+    if (cache === "cold") f.advance(6 * 60_000);
+    // Direct SDK admission bypasses the runtime preflight, as a send can race failure publication.
+    const input = `Accepted ${cache} input`;
+    expect(await f.send(input, "pending")).toMatchObject({
+      status: "unanswered",
+      reason: "model_error",
+    });
+    expect(f.requests).toHaveLength(1);
+    expect(f.summarize).toHaveBeenCalledTimes(1);
+    expect((await f.engine.root.context(BACKGROUND_CONTEXT)).head).toEqual(before.head);
+    f.summarize.mockResolvedValue("Recovered summary");
+    await f.engine.retryMemory();
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    const parts = (await readDurableOriginalPage(f.engine.root)).parts;
+    expect(
+      parts.filter((part) => part.kind === "text" && part.role === "user" && part.text === input),
+    ).toHaveLength(1);
+    expect(await f.blocker()).toBeUndefined();
   },
 );
 

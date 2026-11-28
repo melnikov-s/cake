@@ -431,6 +431,12 @@ export function createSessionRuntimeHandle(input: {
     // input saved but never running. The caller's receipt check relies on this.
     const accept = Effect.uninterruptible(
       Effect.gen(function* () {
+        if (retained.runtime.assertMemoryReady)
+          yield* Effect.tryPromise({
+            try: () => retained.runtime.assertMemoryReady?.() ?? Promise.resolve(),
+            catch: (cause) =>
+              new PiSessionError({ operation: delivery, message: messageOf(cause) }),
+          });
         // Reserve the external runtime while holding normal turn admission.
         // This path saves to the canonical transcript, never the auto-recovery inbox.
         if (antigravity) {
@@ -1136,6 +1142,12 @@ export function createSessionRuntimeHandle(input: {
         return runtime.compactMemory();
       });
     }),
+    retryMemory: () =>
+      call("retryMemory", (runtime) => {
+        if (!runtime.retryMemory)
+          throw new Error("Memory recovery is only available for permanent chats.");
+        return runtime.retryMemory();
+      }),
     compactIfIdle: Effect.fn("CakeSessionRuntimes.compactIfIdle")(function* (instructions) {
       // Accepted work can precede the runtime's asynchronous preparation.
       if ((yield* Ref.get(shared.activeTurns)).size > 0) return { status: "busy" as const };

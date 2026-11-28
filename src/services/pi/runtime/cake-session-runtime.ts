@@ -327,6 +327,8 @@ export interface CakeSessionRuntime {
   setUserMessageMarkdown(entryId: string, renderAsMarkdown: boolean): Promise<void>;
   compact(instructions?: string): Promise<void>;
   compactMemory?(): Promise<void>;
+  retryMemory?(): Promise<void>;
+  assertMemoryReady?(): Promise<void>;
   compactIfIdle?(instructions?: string): Promise<IdleCompactionResult>;
   toolPruneIfIdle?(): Promise<IdleCompactionResult>;
   queueCommand(command: string, onSettled?: () => void): Promise<QueuedSessionCommandReceipt>;

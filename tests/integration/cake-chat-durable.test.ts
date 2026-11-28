@@ -2459,12 +2459,27 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/catalog-project")])(
   },
 );
 
-it("executes bounded memory recovery through the production memory_repair tool", async () => {
+it("executes the production memory_repair tool for a degraded range written by an older runtime", async () => {
   const f = await fixture();
+  const openEngine = durableChatEngine.openDurableChatEngine;
+  const legacy = vi
+    .spyOn(durableChatEngine, "openDurableChatEngine")
+    .mockImplementationOnce((options) =>
+      openEngine({ ...options, memory: { ...options.memory, strictSummaryFailures: false } }),
+    );
   f.summarize.mockResolvedValue("");
+  const first = await f.open();
+  await first.runtime.prompt("RECOVER_ORIGINAL ".repeat(100), "prompt", [], true, ids.first);
+  await vi.waitFor(async () =>
+    expect(
+      (await first.runtime.snapshot()).diagnostics.some((diagnostic) =>
+        diagnostic.startsWith("Cake Chat memory degraded:"),
+      ),
+    ).toBe(true),
+  );
+  await first.close();
+  legacy.mockRestore();
   const chat = await f.open();
-  await chat.runtime.prompt("RECOVER_ORIGINAL ".repeat(100), "prompt", [], true, ids.first);
-  await vi.waitFor(() => expect(f.summarize).toHaveBeenCalledTimes(1));
   f.summarize.mockResolvedValue("Recovered original decision");
   f.answer((index) =>
     index === 2
@@ -2493,6 +2508,127 @@ it("executes bounded memory recovery through the production memory_repair tool",
     text: expect.stringContaining('"automaticRetry":false'),
   });
   expect(f.summarize).toHaveBeenCalledTimes(2);
+});
+
+it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/blocked-project")])(
+  "persists and retries idle memory failure without a model turn in %s",
+  async (sessionId) => {
+    const f = await fixture();
+    let model = "fixture/unavailable";
+    const summarize = vi.fn<NonNullable<CakeSessionRuntimeSetup["cakeChatMemory"]>["summarize"]>(
+      async ({ onModel }) => {
+        onModel?.(model);
+        if (model === "fixture/unavailable")
+          throw new Error("private credential and provider details");
+        return "Recovered the original decision";
+      },
+    );
+    const scope = {
+      sessionId,
+      cakeChatMemory: {
+        preferences: () => ({ memoryViewBytes: 4_000, instructions: "" }),
+        summarize,
+      },
+    };
+    const first = await f.open(undefined, undefined, scope);
+    const original = "BLOCKED_IDLE_ORIGINAL ".repeat(100);
+    await first.runtime.prompt(original, "prompt", [], false, ids.first);
+    const blocked = (
+      await f.waitSnapshot(first.runtime, (snapshot) =>
+        Boolean(snapshot.usage?.cakeChatMemoryBlocker),
+      )
+    ).usage?.cakeChatMemoryBlocker;
+    expect(blocked).toEqual({ id: 0, n: 1, reason: "completion-failed", model });
+    const before = await first.runtime.inspectSession({ kind: "context-outline" });
+    await first.close();
+    const reopened = await f.open(undefined, undefined, scope);
+    expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryBlocker).toEqual(blocked);
+    await expect(reopened.runtime.assertMemoryReady?.()).rejects.toThrow("Chat is paused");
+    expect(summarize).toHaveBeenCalledTimes(1); // No provider replay on boot/admission.
+    await reopened.runtime.retryMemory?.();
+    expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryBlocker).toEqual(blocked);
+    expect(summarize).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(await reopened.runtime.snapshot())).not.toContain("private credential");
+    model = "fixture/available";
+    await reopened.runtime.retryMemory?.();
+    expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryBlocker).toBeUndefined();
+    expect(f.requests).toHaveLength(1);
+    expect(await reopened.runtime.inspectSession({ kind: "context-outline" })).toEqual(before);
+    await reopened.runtime.assertMemoryReady?.();
+    await reopened.runtime.prompt("Next answer", "prompt", [], false, ids.second);
+    expect(f.requests).toHaveLength(2);
+  },
+);
+
+it("reopens a required foreground blocker and continues the same original input once recovered", async () => {
+  const f = await fixture();
+  const started = Promise.withResolvers<AbortSignal>();
+  let contextLimitTokens = 300_000;
+  let model = "fixture/offline";
+  const summaries: string[] = [];
+  const scope = {
+    cakeChatMemory: {
+      preferences: () => ({ memoryViewBytes: 4_000, contextLimitTokens, instructions: "" }),
+      summarize: async ({
+        signal,
+        onModel,
+        context,
+      }: Parameters<NonNullable<CakeSessionRuntimeSetup["cakeChatMemory"]>["summarize"]>[0]) => {
+        onModel?.(model);
+        summaries.push(context);
+        if (summaries.length === 1) {
+          started.resolve(signal);
+          return new Promise<string>(() => undefined);
+        }
+        if (model === "fixture/offline") return "";
+        return "Recovered important prior history";
+      },
+    },
+  };
+  const first = await f.open(undefined, undefined, scope);
+  const original = "FOREGROUND_ORIGINAL ".repeat(800);
+  await first.runtime.prompt(original, "prompt", [], false, ids.first);
+  const signal = await started.promise;
+  const before = (await first.runtime.snapshot()).usage?.cakeChatContext;
+  if (!before) throw new Error("Missing context accounting");
+  contextLimitTokens = before.systemTokens + 1_000;
+  expect(contextLimitTokens).toBeLessThan(before.totalTokens);
+  const pending = "Original pending question, including Ω";
+  await expect(first.runtime.prompt(pending, "prompt", [], false, ids.second)).rejects.toThrow(
+    "Chat is paused",
+  );
+  expect(signal.aborted).toBe(true);
+  expect(f.requests).toHaveLength(1);
+  const failed = await first.runtime.snapshot();
+  expect(failed.usage?.cakeChatMemoryBlocker).toMatchObject({ reason: "empty-summary", model });
+  expect(failed.usage?.cakeChatContext?.lastSummary).toEqual(before.lastSummary);
+  expect(failed.usage?.cakeChatContext?.messageTokens).toBeGreaterThanOrEqual(before.messageTokens);
+  await first.close();
+  const reopened = await f.open(undefined, undefined, scope);
+  await reopened.runtime.retryMemory?.();
+  expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryBlocker?.reason).toBe(
+    "empty-summary",
+  );
+  expect(f.requests).toHaveLength(1);
+  model = "fixture/new-summarizer";
+  await reopened.runtime.retryMemory?.();
+  const result = await f.waitSnapshot(
+    reopened.runtime,
+    (snapshot) =>
+      !snapshot.streaming &&
+      snapshot.parts.filter((part) => part.kind === "text" && part.role === "assistant").length ===
+        2,
+  );
+  expect(result.usage?.cakeChatMemoryBlocker).toBeUndefined();
+  expect(result.usage?.cakeChatContext?.lastSummary?.reason).toBe("limit");
+  expect(
+    result.parts.filter(
+      (part) => part.kind === "text" && part.role === "user" && part.text === pending,
+    ),
+  ).toHaveLength(1);
+  expect(f.requests).toHaveLength(2);
+  expect(JSON.stringify(f.requests[1]?.messages)).toContain("Recovered important prior history");
+  expect(JSON.stringify(f.requests[1]?.messages)).toContain(pending);
 });
 
 it("uses production SQLite, existing credentials and exact originals across reopen", async () => {

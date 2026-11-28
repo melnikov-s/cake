@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect";
 import { AgentUpdateSource } from "./agent-update";
 import { TurnNoticeSource } from "./turn-stop";
 import type { SessionContextMetadata } from "./session-context-metadata";
+import { CakeChatMemoryBlocker } from "../cake-chats/memory-blocker";
 import { CakeChatContextStatus } from "../cake-chats/context-policy";
 import { MessageReference } from "./message-reference";
 import { InterviewRecord, InterviewResult } from "../interviews/interview";
@@ -519,6 +520,7 @@ export const modelOptionSchema = Schema.Struct({
 
 export const sessionUsageSchema = Schema.Struct({
   cakeChatContext: Schema.optional(CakeChatContextStatus),
+  cakeChatMemoryBlocker: Schema.optional(CakeChatMemoryBlocker),
   tokens: Schema.Struct({
     input: nonNegativeInt,
     output: nonNegativeInt,

@@ -640,6 +640,14 @@ export const compactMemory = Effect.fn("SessionChats.compactMemory")(function* (
   yield* handle.publishSessionChanged().pipe(asError("compactMemory"));
 });
 
+export const retryMemory = Effect.fn("SessionChats.retryMemory")(function* (
+  target: SessionChatTarget,
+) {
+  const handle = yield* acquire(target.sessionId);
+  yield* handle.retryMemory().pipe(asError("retryMemory"));
+  yield* handle.publishSessionChanged().pipe(asError("retryMemory"));
+});
+
 export const compact = Effect.fn("SessionChats.compact")(function* (
   target: SessionChatTarget,
   instructions?: string,

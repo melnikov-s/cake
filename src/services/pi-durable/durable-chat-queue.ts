@@ -1,3 +1,4 @@
+import { cakeChatMemoryBlockedMessage } from "../../contracts/cake-chats/memory-blocker";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import {
   durableQueuedDisplayText,
@@ -69,6 +70,8 @@ export function createDurableConversationQueue(options: {
   readonly kind: "root" | "side-chat";
   readonly executingTurnIds: () => readonly string[];
   readonly beforeSendNow?: () => Promise<() => void>;
+  readonly blocked?: (tx: Tx) => Promise<boolean>;
+  readonly blockerDocumentKind?: string;
   readonly onReport?: (error: unknown) => void;
 }) {
   const { harness, conversation, storage } = options;
@@ -92,7 +95,7 @@ export function createDurableConversationQueue(options: {
   const placeNext = async (tx: Tx) => {
     const held = await tx.doc(HeldQueueDoc, conversationId);
     const item = held.items[0];
-    if (held.paused || !item) return false;
+    if (held.paused || !item || (await options.blocked?.(tx))) return false;
     const live = await tx.doc(LiveDoc, conversationId);
     if (live.run) return false;
     await startDurableInput(tx, conversationId, live, item);
@@ -119,8 +122,8 @@ export function createDurableConversationQueue(options: {
               change.type === "document" &&
               change.kind === "change" &&
               change.conversationId === conversationId &&
-              change.record.kind === "pi.live" &&
-              change.value.run === undefined,
+              ((change.record.kind === "pi.live" && change.value.run === undefined) ||
+                change.record.kind === options.blockerDocumentKind),
           )
         )
           queueMicrotask(kick);
@@ -143,7 +146,7 @@ export function createDurableConversationQueue(options: {
     const result = await conversation.commit(async (tx) => {
       const { held } = await queueState(tx);
       assertCurrent?.();
-      if (!held.paused && !held.items.length)
+      if (!held.paused && !held.items.length && !(await options.blocked?.(tx)))
         return { id: await conversation.submit(tx, draft), resumed: false };
       if (draft.requestId !== undefined) {
         const existing = await tx.submissionByRequest(conversationId, draft.requestId);
@@ -339,6 +342,7 @@ export function createDurableConversationQueue(options: {
       await abortDurableActiveTurn(harness, conversation);
       await conversation.commit(async (tx) => {
         assertCurrent?.();
+        if (await options.blocked?.(tx)) throw new Error(cakeChatMemoryBlockedMessage);
         const live = await tx.doc(LiveDoc, conversationId);
         if (live.run)
           throw new Error("Another run started before send-now; the queued message was retained");

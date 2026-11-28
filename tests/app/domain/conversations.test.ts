@@ -77,6 +77,7 @@ const makeHandle = (deliveries: string[], isStreaming: () => boolean): CakeSessi
   inspectSession: () => Effect.die("Unexpected inspectSession"),
   compact: () => Effect.void,
   compactMemory: () => Effect.die("Unexpected compactMemory"),
+  retryMemory: () => Effect.die("Unexpected retryMemory"),
   compactIfIdle: () => Effect.die("Unexpected compactIfIdle"),
   toolPruneIfIdle: () => Effect.die("Unexpected toolPruneIfIdle"),
   rename: () => Effect.void,

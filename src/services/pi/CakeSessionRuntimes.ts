@@ -298,6 +298,7 @@ export interface CakeSessionHandle {
   ) => Effect.Effect<void, PiSessionError>;
   readonly compact: (instructions?: string) => Effect.Effect<void, PiSessionError>;
   readonly compactMemory: () => Effect.Effect<void, PiSessionError>;
+  readonly retryMemory: () => Effect.Effect<void, PiSessionError>;
   readonly compactIfIdle: (
     instructions?: string,
   ) => Effect.Effect<IdleCompactionResult, PiSessionError>;

@@ -582,6 +582,7 @@ export async function createDurableCakeChatRuntime(
       ? { sessionId, attach: options.onCakeChatTodoResponse }
       : undefined,
     memory: {
+      strictSummaryFailures: !companion,
       budget: () => preferences.preferences().memoryViewBytes,
       summarize: (input) =>
         preferences.summarize({
@@ -664,9 +665,12 @@ export async function createDurableCakeChatRuntime(
     conversation: engine.root,
     storage,
     kind: "root",
+    blocked: async (tx) => (await engine.memoryBlocker(tx)) !== undefined,
+    blockerDocumentKind: engine.memoryBlockerDocumentKind,
     onReport: (error) => diagnostics.push(String(error)),
     executingTurnIds: () => activeTurnIds,
     beforeSendNow: async () => {
+      await engine.root.commit(engine.assertMemoryReady, BACKGROUND_CONTEXT);
       agy?.requireIdle();
       if (isAntigravityModel(selection)) throw new Error(antigravityDesktopOnly);
       const assertCurrent = await turnStop.beforeInput();
@@ -976,6 +980,7 @@ export async function createDurableCakeChatRuntime(
           diagnostics: [...diagnostics, ...mcpErrors],
           commands: commands.catalog(),
           usage: {
+            cakeChatMemoryBlocker: await engine.memoryBlocker(tx),
             tokens,
             cost: sums.reduce((sum, use) => sum + use.cost.total, 0),
           },
@@ -1166,6 +1171,13 @@ export async function createDurableCakeChatRuntime(
       requireSelection();
       const job = await engine.root.compact(instructions, BACKGROUND_CONTEXT);
       await engine.harness.waitForTask(job, BACKGROUND_CONTEXT);
+    },
+    assertMemoryReady: () => engine.root.commit(engine.assertMemoryReady, BACKGROUND_CONTEXT),
+    async retryMemory() {
+      agy?.requireIdle();
+      if (disposed) throw new Error("The Cake runtime has been disposed");
+      await engine.retryMemory();
+      publish();
     },
     async compactMemory() {
       agy?.requireIdle();

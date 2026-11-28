@@ -4,6 +4,7 @@ import {
   decodeContextInspection,
   type ContextInspectionNode,
 } from "../../contracts/conversations/context-inspection";
+import type { CakeChatMemoryBlocker } from "../../contracts/cake-chats/memory-blocker";
 import { ClientContext } from "./context/ClientContext";
 import { describeError } from "../lib/error-details";
 import { estimateContextTokens } from "../lib/context-token-estimate";
@@ -19,6 +20,8 @@ export class ContextInspectorStore extends Store<{
   isPending(): boolean;
   isBusy(): boolean;
   status?(): CakeChatContextStatus | undefined;
+  memoryBlocker?(): CakeChatMemoryBlocker | undefined;
+  isStreaming?(): boolean;
 }> {
   private now = Date.now();
 
@@ -38,6 +41,37 @@ export class ContextInspectorStore extends Store<{
   get status() {
     return this.props.status?.();
   }
+  get memoryBlocker() {
+    return this.props.memoryBlocker?.();
+  }
+
+  retryingMemory = false;
+  memoryRetryError: string | undefined;
+
+  get canRetryMemory() {
+    return Boolean(
+      this.memoryBlocker &&
+      !this.retryingMemory &&
+      !(this.props.isStreaming?.() ?? this.props.isBusy()),
+    );
+  }
+
+  async retryMemory() {
+    if (!this.canRetryMemory || this.signal.aborted) return;
+    this.retryingMemory = true;
+    this.memoryRetryError = undefined;
+    try {
+      await ClientContext.consume(this)!.sessionChats.retryMemory(
+        { sessionId: this.props.sessionId },
+        { signal: this.signal },
+      );
+    } catch (error) {
+      if (!this.signal.aborted) this.memoryRetryError = describeError(error).message;
+    } finally {
+      if (!this.signal.aborted) this.retryingMemory = false;
+    }
+  }
+
   get cache() {
     return cakeChatCacheFreshness(this.status?.cache, this.now);
   }
@@ -54,23 +88,26 @@ export class ContextInspectorStore extends Store<{
       uncertain: "Uncertain",
       unknown: "Unknown",
     }[this.cache.state];
-    const next = !this.status
-      ? "Unknown"
-      : this.status.activity === "summarizing"
-        ? "Summarizing"
-        : this.status.activity === "consolidating"
-          ? "Consolidating"
-          : this.summaryReason === "limit"
-            ? "Summarize (limit)"
-            : this.summaryReason
-              ? "Summarize"
-              : this.status.totalTokens === 0
-                ? "Start"
-                : "Continue";
+    const next = this.memoryBlocker
+      ? "Paused — retry memory"
+      : !this.status
+        ? "Unknown"
+        : this.status.activity === "summarizing"
+          ? "Summarizing"
+          : this.status.activity === "consolidating"
+            ? "Consolidating"
+            : this.summaryReason === "limit"
+              ? "Summarize (limit)"
+              : this.summaryReason
+                ? "Summarize"
+                : this.status.totalTokens === 0
+                  ? "Start"
+                  : "Continue";
     return `Cache: ${cache}\nExpires: ${this.cacheExpiry}\nNext: ${next}`;
   }
   get nextSend() {
     const status = this.status;
+    if (this.memoryBlocker) return "Chat paused — retry memory summarization";
     if (!status) return "Next message: context status unavailable";
     if (status.totalTokens === 0) return "Next message starts the conversation";
     if (status.activity) return "Preparing the next model context";
@@ -100,6 +137,7 @@ export class ContextInspectorStore extends Store<{
       !this.props.isPending() &&
       !this.props.isBusy() &&
       !this.status?.activity &&
+      !this.memoryBlocker &&
       !this.compacting
     );
   }

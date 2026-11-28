@@ -96,6 +96,7 @@ const entryId = (value: number) => value as EntryId;
 
 export interface DurableMemoryOptions {
   readonly budget: () => number;
+  readonly strictSummaryFailures?: boolean;
   readonly onConsolidating?: () => void;
   /** Safe category/model/range diagnostics; never provider bodies or causes. */
   readonly onExcerpt?: MemoryTreeOptions["onExcerpt"];
@@ -299,7 +300,12 @@ export function createDurableChatMemory(
     signal: AbortSignal,
     cutoff?: EntryId,
     budget = options.budget(),
-    batch: { maxOriginals?: number; readyOnly?: boolean; work?: MemoryWork } = {},
+    batch: {
+      maxOriginals?: number;
+      readyOnly?: boolean;
+      work?: MemoryWork;
+      retryRange?: Parameters<typeof build>[3];
+    } = {},
   ): Promise<DurableChatMemoryView & { complete: boolean }> => {
     const work = batch.work ?? memoryWork(signal);
     signal = work.signal;
@@ -347,7 +353,7 @@ export function createDurableChatMemory(
       const historical = current.pending.jobs.every(
         (job) => job.original === undefined || job.original <= toolHistoryAfter,
       );
-      await build(current, historical ? historicalWork : work, budget);
+      await build(current, historical ? historicalWork : work, budget, batch.retryRange);
     }
     const buildOriginals = async (originals: readonly EntryRecord[]) => {
       await plan(current, originals, signal);

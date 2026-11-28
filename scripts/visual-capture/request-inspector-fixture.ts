@@ -10,11 +10,13 @@ export async function openRequestInspectorFixture(
   {
     holdResponse = false,
     contextLimitTokens = 300_000,
+    utilityModelId,
     beforeResponse,
     script,
   }: {
     holdResponse?: boolean;
     contextLimitTokens?: number;
+    utilityModelId?: string;
     beforeResponse?: (body: string) => Promise<void>;
     /** Scenario-owned reply for a request: a complete delta list, "hold" to keep it streaming, or undefined for the default. */
     script?: (body: string) => readonly object[] | "hold" | undefined;
@@ -89,17 +91,15 @@ export async function openRequestInspectorFixture(
             baseUrl: `http://127.0.0.1:${address.port}/v1`,
             apiKey: "local-fixture",
             api: "openai-completions",
-            models: [
-              {
-                id: modelId,
-                name: "Inspection fixture",
-                reasoning: false,
-                input: ["text", "image"],
-                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-                contextWindow: 200000,
-                maxTokens: 4096,
-              },
-            ],
+            models: [modelId, ...(utilityModelId ? [utilityModelId] : [])].map((id) => ({
+              id,
+              name: id === modelId ? "Inspection fixture" : id,
+              reasoning: false,
+              input: ["text", "image"],
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+              contextWindow: 200000,
+              maxTokens: 4096,
+            })),
           },
         },
       }),
@@ -129,7 +129,7 @@ export async function openRequestInspectorFixture(
             },
           ],
           defaultModelPresetId: presetId,
-          utilityModel: { provider, modelId, thinkingLevel: "off" },
+          utilityModel: { provider, modelId: utilityModelId ?? modelId, thinkingLevel: "off" },
           cakeChatPreferences: {
             contextLimitTokens,
             memoryViewBytes: 4096,

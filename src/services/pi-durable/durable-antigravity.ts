@@ -104,6 +104,7 @@ export function createDurableAntigravity(options: {
       cakeDataAccessed = false;
       const assertCurrent = await options.beforeInput();
       await root.commit(async (tx) => {
+        await engine.assertMemoryReady(tx);
         const live = await tx.doc(LiveDoc, root.id);
         const inbox = await tx.doc(InboxDoc, root.id);
         if (live.run || live.compactions?.length || inbox.items.length || engine.isCompacting())

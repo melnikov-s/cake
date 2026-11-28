@@ -143,6 +143,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   get canSubmit() {
     return (
       (DeliveryAvailabilityContext.consume(this)?.() ?? true) &&
+      !this.model.usage?.cakeChatMemoryBlocker &&
       this.props.canSubmit() &&
       this.composerStore.draftStore.hasContent
     );
@@ -224,6 +225,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return createStore(ContextInspectorStore, {
       sessionId: this.sessionId,
       status: () => this.model.usage?.cakeChatContext,
+      memoryBlocker: () => this.model.usage?.cakeChatMemoryBlocker,
+      isStreaming: () => this.streaming,
       isPending: () => this.props.configuration.deferredNewSession?.() ?? false,
       isBusy: () => this.streaming || this.model.activeTurnIds.length > 0,
     });

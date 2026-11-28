@@ -1,5 +1,6 @@
 import { Schema, Struct } from "effect";
 import type { CompletionChat } from "../../contracts/pi/model-data";
+import { CakeChatMemoryBlocker } from "../../contracts/cake-chats/memory-blocker";
 import { MEMORY_INPUT_BYTES, MEMORY_NODE_BYTES, memoryBytes, utf8Slice } from "./memory-policy";
 import {
   abortableMemoryTask,
@@ -98,8 +99,14 @@ export class MemoryRangeError extends Schema.TaggedError<MemoryRangeError>()("Me
   message: Schema.String,
 }) {}
 
+export class MemoryIndexSummaryError extends Schema.TaggedError<MemoryIndexSummaryError>()(
+  "MemoryIndexSummaryError",
+  CakeChatMemoryBlocker.fields,
+) {}
+
 export interface MemoryTreeOptions {
   readonly compactionPolicy: string;
+  readonly strictSummaryFailures?: boolean;
   /** Local-only bounded excerpts for transport views that must not call a model. */
   readonly extractive?: boolean;
   readonly onConsolidating?: () => void;
@@ -202,6 +209,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     task: { id: number; n: number },
     work: MemoryWork,
     shared: { instructions: string; tools: CompletionChat["tools"] },
+    strictFailure = false,
   ) => {
     work.signal.throwIfAborted();
     const text = sources.join("\n");
@@ -265,6 +273,15 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     // Public chat-memory spec: five attempts, retain the shortest, measure real
     // view bytes. It explicitly tolerates slight oversize, not arbitrary truncation.
     if (shortest !== undefined) return { text: shortest };
+    if (
+      strictFailure &&
+      reason !== "completion-skipped" &&
+      reason !== "missing-original" &&
+      reason !== "degraded-source"
+    ) {
+      const failure = { id: task.id, n: task.n, reason };
+      throw new MemoryIndexSummaryError(model === undefined ? failure : { ...failure, model });
+    }
     return {
       text: excerpt(sources),
       degraded: model === undefined ? { reason, attempts } : { reason, attempts, model },
@@ -399,7 +416,12 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     await save(current, signal);
   };
 
-  const build = async (current: MemoryTreeState, work: MemoryWork, budget: number) => {
+  const build = async (
+    current: MemoryTreeState,
+    work: MemoryWork,
+    budget: number,
+    retryRange?: Pick<CakeChatMemoryBlocker, "id" | "n">,
+  ) => {
     const pending = current.pending!;
     const stopped = new AbortController();
     const signal = AbortSignal.any([work.signal, stopped.signal]);
@@ -540,6 +562,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
               work.complete((callSignal) => operation(AbortSignal.any([callSignal, signal]))),
           },
           shared,
+          options.strictSummaryFailures,
         );
       })();
       active.set(
@@ -553,11 +576,21 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     try {
       await updateViews();
       releaseLeaves();
+      // An explicit retry starts with the failed job, not already completed work
+      // or another independent range from the same bounded source window.
+      const retry =
+        retryRange &&
+        ready.findIndex(
+          (index) => jobs[index]?.id === retryRange.id && jobs[index]?.n === retryRange.n,
+        );
+      if (retry !== undefined && retry >= 0) launch(ready.splice(retry, 1)[0]!);
+      let retryingFailedRange = active.size > 0;
       while (ready.length || active.size) {
         signal.throwIfAborted();
-        while (ready.length && active.size < 8) launch(ready.shift()!);
+        if (!retryingFailedRange) while (ready.length && active.size < 8) launch(ready.shift()!);
         if (!active.size) break;
         const result = await Promise.race(active.values());
+        retryingFailedRange = false;
         active.delete(result.index);
         if ("error" in result) throw result.error;
         signal.throwIfAborted();
