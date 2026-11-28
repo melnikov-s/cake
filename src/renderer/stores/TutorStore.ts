@@ -15,6 +15,7 @@ import type { TutorPdfView } from "../../contracts/tutor/tutor-pdf-view";
 import type {
   TutorBook,
   TutorCitation,
+  TutorDiagnosticStatus,
   TutorSelection,
   TutorTopic,
 } from "../../contracts/tutor/tutor-state";
@@ -24,6 +25,11 @@ import { ClientContext } from "./context/ClientContext";
 
 const diagnosticKey = (active: TutorTopic | TutorBook) =>
   active.kind === "book" ? active.activeChapterId : active.id;
+
+const diagnosticLesson = (active: TutorTopic | TutorBook) => ({
+  itemId: active.id,
+  ...(active.kind === "book" && { sectionId: active.activeSectionId }),
+});
 
 type TutorCenter =
   | { kind: "mind-map"; scope: TutorCheckpointTarget }
@@ -50,15 +56,48 @@ export class TutorStore extends Store<{
   pending = false;
   private startingDiagnostic: string | undefined;
   private diagnosticErrors = new Map<string, string>();
+  private checkedDiagnostic:
+    | { key: string; status: TutorDiagnosticStatus | "unavailable" }
+    | undefined;
   error: string | undefined;
+
+  get diagnosticCheckKey() {
+    const active = this.active;
+    const revision = this.props.session()?.model.observedSnapshotRevision;
+    if (!active || active.diagnosticComplete || !revision || this.busy) return;
+    const lesson = diagnosticLesson(active);
+    return lesson.sectionId ?? lesson.itemId;
+  }
+
+  async checkDiagnostic(key: string, signal: AbortSignal) {
+    if (key !== this.diagnosticCheckKey || !this.active) return;
+    const lesson = diagnosticLesson(this.active);
+    this.checkedDiagnostic = undefined;
+    const status = await ClientContext.consume(this)!
+      .cakeChats.tutorDiagnosticStatus(lesson, {
+        signal: AbortSignal.any([signal, this.signal]),
+      })
+      .catch(() => "unavailable" as const);
+    if (!signal.aborted && !this.signal.aborted && key === this.diagnosticCheckKey)
+      this.checkedDiagnostic = { key, status };
+  }
 
   get diagnosticStart() {
     const active = this.active;
     if (!active || active.diagnosticComplete) return;
     const key = diagnosticKey(active);
     if (this.startingDiagnostic === key) return { kind: "starting" } as const;
+    const checked = this.checkedDiagnostic;
+    const status = checked?.key === this.diagnosticCheckKey ? checked?.status : undefined;
+    if (status === "started") return;
     const message = this.diagnosticErrors.get(key);
-    if (message) return { kind: "failed", message } as const;
+    if (message)
+      return { kind: "failed", message: `Could not start the diagnostic. ${message}` } as const;
+    if (status === "unanswered")
+      return { kind: "failed", message: "Tutor did not send the first question." } as const;
+    if (status === "unavailable")
+      return { kind: "failed", message: "Could not check diagnostic progress." } as const;
+    if (status === "new") return { kind: "available" } as const;
   }
 
   get active() {
@@ -319,23 +358,21 @@ export class TutorStore extends Store<{
     if (title) await this.select({ _tag: "CreateTopic", title });
   }
 
-  async retryDiagnostic() {
-    if (this.diagnosticStart?.kind !== "failed" || !this.canSendCommand || !this.active) return;
-    await this.startDiagnostic(this.active, true);
+  async recoverDiagnostic() {
+    const recovery = this.diagnosticStart;
+    if (!recovery || recovery.kind === "starting" || !this.canSendCommand || !this.active) return;
+    await this.startDiagnostic(this.active, recovery.kind === "failed");
   }
 
   private async startDiagnostic(active: TutorTopic | TutorBook, retry = false) {
     if (active.diagnosticComplete || this.startingDiagnostic) return;
     const key = diagnosticKey(active);
     this.startingDiagnostic = key;
+    this.checkedDiagnostic = undefined;
     try {
       if (this.hasDraft) throw new Error("Send or clear your draft before retrying.");
       const started = await ClientContext.consume(this)!.cakeChats.tutorStartDiagnostic(
-        {
-          itemId: active.id,
-          ...(active.kind === "book" && { sectionId: active.activeSectionId }),
-          retry,
-        },
+        { ...diagnosticLesson(active), retry },
         { signal: this.signal },
       );
       if (started) this.chat?.transcriptInteraction.returnToBottom();

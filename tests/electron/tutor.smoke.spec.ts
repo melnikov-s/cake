@@ -7,6 +7,7 @@ import { expect, test } from "@playwright/test";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
+import { openTopicStorage } from "../../src/services/tutor/topic-storage";
 
 const fixtureRequest = Type.Object({
   messages: Type.Array(Type.Object({ role: Type.String(), content: Type.Unknown() })),
@@ -24,7 +25,7 @@ interface FixtureDelta {
   }>;
 }
 
-test("Tutor starts diagnostics in the new topic, retries failures, and resumes after restart", async () => {
+test("Tutor auto-starts new topics, recovers unstarted and failed diagnostics, and resumes after restart", async () => {
   test.setTimeout(120_000);
   const info = test.info();
   const root = await mkdtemp(join(tmpdir(), "cake-tutor-smoke-"));
@@ -37,6 +38,8 @@ test("Tutor starts diagnostics in the new topic, retries failures, and resumes a
     "What changes if the vectors are not parallel?",
   ];
   const counterpointQuestion = "Can two voices move in opposite directions?";
+  const legacyTopic = "Euclidean Geometry";
+  const legacyQuestion = "What makes two triangles congruent?";
   const answers = [
     "The zero vector.",
     "No, they span one line.",
@@ -115,7 +118,9 @@ test("Tutor starts diagnostics in the new topic, retries failures, and resumes a
       if (requests.length === 1) await gate;
       message = counterpoint
         ? counterpointQuestion
-        : `I'll ask three short questions, one at a time. ${questions[0]}`;
+        : context.includes(`"title":"${legacyTopic}"`)
+          ? legacyQuestion
+          : `I'll ask three short questions, one at a time. ${questions[0]}`;
     } else message = "Let's work on the active topic.";
     response.end(
       chunk(
@@ -202,8 +207,25 @@ test("Tutor starts diagnostics in the new topic, retries failures, and resumes a
         },
       }),
     );
+    // Seed an original pre-upgrade topic through the existing learning database format.
+    // It has no session transcript, just like a topic created without clicking the old chip.
+    const tutorDirectory = join(cakeHome, "pi", "tutor");
+    await mkdir(tutorDirectory, { recursive: true });
+    const learning = openTopicStorage(join(tutorDirectory, "learning.sqlite"));
+    try {
+      learning.select({ _tag: "CreateTopic", title: legacyTopic });
+    } finally {
+      learning.close();
+    }
     app = await launch();
     let page = await app.firstWindow();
+    const restart = async () => {
+      await app?.close();
+      app = await launch();
+      page = await app.firstWindow();
+      await page.setViewportSize({ width: 1300, height: 900 });
+      await openTutor();
+    };
     await page.setViewportSize({ width: 1300, height: 900 });
     const openTutor = async () => {
       await page.getByRole("button", { name: "Open Tutor" }).click();
@@ -214,6 +236,11 @@ test("Tutor starts diagnostics in the new topic, retries failures, and resumes a
     };
     await openTutor();
     const accessory = () => page.getByRole("complementary", { name: "Workspace" });
+    const start = () => page.getByRole("button", { name: "Start diagnostic", exact: true });
+    const retry = () => page.getByRole("button", { name: "Retry diagnostic", exact: true });
+    await expect(page.getByRole("heading", { name: legacyTopic, exact: true })).toBeVisible();
+    await expect(start()).toBeEnabled();
+    expect(requests).toHaveLength(0);
     const add = async (title: string) => {
       await accessory().getByRole("button", { name: "New Socratic Topic" }).click();
       await accessory().getByRole("textbox", { name: "Topic name" }).fill(title);
@@ -285,11 +312,27 @@ test("Tutor starts diagnostics in the new topic, retries failures, and resumes a
     await add("Counterpoint");
     await expect(page.getByRole("separator", { name: "Topic: Counterpoint" })).toBeAttached();
     await expect(page.getByText(/Could not start the diagnostic/)).toBeVisible();
-    const retry = page.getByRole("button", { name: "Retry diagnostic" });
-    await expect(retry).toBeEnabled();
-    await retry.click();
+    await expect(retry()).toBeEnabled();
+    const failedRequestCount = requests.length;
+    await restart();
+    await expect(page.getByRole("heading", { name: "Counterpoint", exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Tutor did not send the first question.", { exact: true }),
+    ).toBeVisible();
+    await expect(retry()).toBeEnabled();
+    await expect(start()).toBeHidden();
+    expect(requests).toHaveLength(failedRequestCount);
+    await page.screenshot({
+      path: info.outputPath("tutor-retry-after-restart.png"),
+      animations: "disabled",
+    });
+    await input().fill("Keep this draft");
+    await expect(retry()).toBeDisabled();
+    await expect(input()).toHaveValue("Keep this draft");
+    await input().fill("");
+    await retry().click();
     await expect(page.getByText(counterpointQuestion, { exact: true })).toBeVisible();
-    await expect(retry).toBeHidden();
+    await expect(retry()).toBeHidden();
     await expect(accessory().getByRole("button", { name: "New Socratic Topic" })).toBeEnabled();
     const second = requests.at(-1);
     expect(
@@ -303,13 +346,12 @@ test("Tutor starts diagnostics in the new topic, retries failures, and resumes a
         JSON.stringify(request.messages.at(-1)?.content).includes("Start the diagnostic"),
       ).length;
     expect(diagnosticStarts()).toBe(3); // Two new topics, one intentional retry.
-    await app.close();
-    app = await launch();
-    page = await app.firstWindow();
-    await openTutor();
+    await restart();
     await expect(page.getByRole("heading", { name: "Counterpoint", exact: true })).toBeVisible();
     await expect(page.getByText(counterpointQuestion, { exact: true })).toBeVisible();
     await expect(startingStatus()).toBeHidden();
+    await expect(start()).toBeHidden();
+    await expect(retry()).toBeHidden();
     await accessory()
       .getByRole("button", { name: /Linear Algebra/ })
       .click();
@@ -325,6 +367,19 @@ test("Tutor starts diagnostics in the new topic, retries failures, and resumes a
     await expect(
       page.getByRole("heading", { name: "Linear Algebra", exact: true }).first(),
     ).toBeVisible();
+    await expect(start()).toBeHidden();
+    await expect(retry()).toBeHidden();
+    await accessory().getByRole("button", { name: "Library", exact: true }).click();
+    await accessory()
+      .getByRole("button", { name: new RegExp(legacyTopic) })
+      .click();
+    await expect(page.getByRole("heading", { name: legacyTopic, exact: true })).toBeVisible();
+    await expect(start()).toBeEnabled();
+    expect(diagnosticStarts()).toBe(3);
+    await start().click();
+    await expect(page.getByText(legacyQuestion, { exact: true })).toBeVisible();
+    await expect(start()).toBeHidden();
+    expect(diagnosticStarts()).toBe(4);
     expect(
       await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().every((window) => !window.isVisible()),

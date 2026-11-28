@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import {
   nextTutorBookSection,
@@ -28,6 +28,13 @@ export const TutorSurface = observer(function TutorSurface() {
   const heading = useRef<HTMLHeadingElement>(null);
   const hadCenter = useRef(false);
   const centerOpen = Boolean(center);
+  const diagnosticCheckKey = tutor.diagnosticCheckKey;
+  useEffect(() => {
+    if (!diagnosticCheckKey) return;
+    const request = new AbortController();
+    void tutor.checkDiagnostic(diagnosticCheckKey, request.signal);
+    return () => request.abort();
+  }, [tutor, diagnosticCheckKey]);
   useLayoutEffect(() => {
     if (hadCenter.current && !centerOpen) heading.current?.focus({ preventScroll: true });
     hadCenter.current = centerOpen;
@@ -188,18 +195,20 @@ export const TutorSurface = observer(function TutorSurface() {
                   />
                 </div>
               )}
-              {diagnosticStart?.kind === "failed" && (
+              {diagnosticStart && diagnosticStart.kind !== "starting" && (
                 <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 py-1 text-xs">
-                  <p role="alert" className="text-destructive">
-                    Could not start the diagnostic. {diagnosticStart.message}
-                  </p>
+                  {diagnosticStart.kind === "failed" && (
+                    <p role="alert" className="text-destructive">
+                      {diagnosticStart.message}
+                    </p>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
                     disabled={!tutor.canSendCommand}
-                    onClick={() => void tutor.retryDiagnostic()}
+                    onClick={() => void tutor.recoverDiagnostic()}
                   >
-                    Retry diagnostic
+                    {diagnosticStart.kind === "failed" ? "Retry diagnostic" : "Start diagnostic"}
                   </Button>
                 </div>
               )}

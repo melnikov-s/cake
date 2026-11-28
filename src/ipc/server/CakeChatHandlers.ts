@@ -73,6 +73,14 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
         Effect.scoped,
         cakeChatMetadata.asError("selectTutor"),
       ),
+    "cakeChats.tutorDiagnosticStatus": (lesson) =>
+      acquireTutor.pipe(
+        Effect.andThen(
+          Effect.flatMap(CakeChatDurable, (durable) => durable.tutorDiagnosticStatus(lesson)),
+        ),
+        Effect.scoped,
+        cakeChatMetadata.asError("tutorDiagnosticStatus"),
+      ),
     "cakeChats.tutorStartDiagnostic": (input) =>
       acquireTutor.pipe(
         Effect.andThen(

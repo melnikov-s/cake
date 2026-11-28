@@ -33,6 +33,8 @@ import {
   TUTOR_LOAD_SECTION,
   tutorDiagnosticPrompts,
   type TutorDiagnosticStart,
+  type TutorDiagnosticStatus,
+  type TutorLesson,
   type TutorPdfChunk,
   type TutorSelection,
   type TutorState,
@@ -170,6 +172,7 @@ export type DurableCakeChatRuntime = CakeSessionRuntime & {
   readonly sideChats?: DurableSideChats;
   readonly tutor?: {
     select: (input: TutorSelection) => Promise<TutorState>;
+    diagnosticStatus: (lesson: TutorLesson) => Promise<TutorDiagnosticStatus>;
     startDiagnostic: (input: TutorDiagnosticStart, signal: AbortSignal) => Promise<boolean>;
     importPdf: (directory: string, source: string, signal: AbortSignal) => Promise<TutorState>;
     readPdfChunk: (directory: string, bookId: string, offset: number) => Promise<TutorPdfChunk>;
@@ -948,6 +951,19 @@ export async function createDurableCakeChatRuntime(
       selectingTutorItem = false;
     }
   };
+  const requireTutorLesson = ({ itemId, sectionId }: TutorLesson) => {
+    const active = topics?.getContext();
+    if (
+      active?.id !== itemId ||
+      (active.kind === "book" ? active.activeSectionId : undefined) !== sectionId
+    )
+      throw new Error("The active Tutor lesson changed");
+    return active;
+  };
+  const diagnosticStatus = async (
+    active: ReturnType<typeof requireTutorLesson>,
+  ): Promise<TutorDiagnosticStatus> =>
+    active.diagnosticComplete ? "started" : tutorDiagnosticHistory(engine.root, active);
   const sideChats = tutor
     ? undefined
     : createDurableSideChats({
@@ -1153,17 +1169,12 @@ export async function createDurableCakeChatRuntime(
           topics.select(input);
           return topics.read();
         }),
-      async startDiagnostic({ itemId, sectionId, retry }, signal) {
+      diagnosticStatus: (lesson) => diagnosticStatus(requireTutorLesson(lesson)),
+      async startDiagnostic(input, signal) {
         const submission = await switchTutorItem(async () => {
-          const active = topics.getContext();
-          if (
-            active?.id !== itemId ||
-            (active.kind === "book" ? active.activeSectionId : undefined) !== sectionId
-          )
-            throw new Error("The active Tutor lesson changed before the diagnostic could start");
-          if (active.diagnosticComplete) return;
-          const history = await tutorDiagnosticHistory(engine.root, active);
-          if (history === "started" || (history === "unanswered" && !retry)) return;
+          const active = requireTutorLesson(input);
+          const status = await diagnosticStatus(active);
+          if (status === "started" || (status === "unanswered" && !input.retry)) return;
           signal.throwIfAborted();
           await markTutorContext(engine.root, active);
           signal.throwIfAborted();

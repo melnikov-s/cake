@@ -136,9 +136,17 @@ export const TutorSelection = Schema.Union([
 ]);
 export type TutorSelection = typeof TutorSelection.Type;
 
-export const TutorDiagnosticStart = Schema.Struct({
+export const TutorLesson = Schema.Struct({
   itemId: TutorItemId,
   sectionId: Schema.optionalKey(TutorItemId),
+});
+export interface TutorLesson extends Schema.Schema.Type<typeof TutorLesson> {}
+
+export const TutorDiagnosticStatus = Schema.Literals(["new", "unanswered", "started"]);
+export type TutorDiagnosticStatus = typeof TutorDiagnosticStatus.Type;
+
+export const TutorDiagnosticStart = Schema.Struct({
+  ...TutorLesson.fields,
   retry: Schema.Boolean,
 });
 export interface TutorDiagnosticStart extends Schema.Schema.Type<typeof TutorDiagnosticStart> {}
