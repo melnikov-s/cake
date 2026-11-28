@@ -618,26 +618,12 @@ async function script({ messages, tools }: Request, onMemoryRequest: () => void)
   // SAFETY: this is app-owned fixture context; malformed tool shapes fail the test.
   const active = JSON.parse(context) as {
     id: string;
-    title: string;
     pageOneOffset: number;
     chapter: { id: string; title: string };
     section: { title: string };
     recentCheckpointResults: { title: string; scorePct: number; weakAreas: unknown }[];
     skills: { id: string; title: string; level: number }[];
   };
-  if (userText === "Start the chapter diagnostic") {
-    if (active.title === unbookmarkedTitle) {
-      assert.equal(active.chapter.title, "Ratios");
-      return "What does a ratio compare?";
-    }
-    if (active.chapter.title === targetChapter) {
-      assert.equal(active.section.title, targetSection);
-      return "What makes two fractions equivalent?";
-    }
-    assert.equal(active.chapter.title, activeChapter);
-    assert.equal(active.section.title, activeSection);
-    return "How did you partition the strip?";
-  }
   if (compactionPrompts.some((prompt) => prompt.trim() === userText.trim()))
     return compactionPracticeReply;
   if (userText === afterCompactPrompt) {
@@ -675,6 +661,7 @@ async function script({ messages, tools }: Request, onMemoryRequest: () => void)
     );
   const retrieval = await pdfScript(active.id, userText, replies, images);
   if (retrieval !== undefined) return retrieval;
+  if (userText === "Start the chapter diagnostic") return "How did you partition the strip?";
   const diagnosticIndex = diagnosticAnswers.indexOf(userText);
   if (diagnosticIndex >= 0) {
     if (diagnosticIndex === 0) return diagnosticFollowups[0]!;

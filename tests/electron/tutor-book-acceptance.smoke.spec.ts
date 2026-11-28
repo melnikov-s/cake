@@ -204,9 +204,6 @@ test("Tutor answers from displayed PDF pages, grades another chapter, and restor
         workspace().getByText(`PDF bookmarks · ${bookPages} PDF pages`, { exact: true }),
       ).toBeVisible({ timeout: 15_000 });
       await assertFocus();
-      await expect(
-        page.getByText("How did you partition the strip?", { exact: true }),
-      ).toBeVisible();
       await button("Open section in PDF").click();
       await expect(view().getByLabel(`Displayed page 1, PDF page 2 of ${bookPages}`)).toBeVisible();
       await tab("Chapters").click();
@@ -297,10 +294,16 @@ test("Tutor answers from displayed PDF pages, grades another chapter, and restor
     });
 
     await test.step("Place only after three learner answers, set book difficulty, and show scoped progress", async () => {
+      await button("Start chapter diagnostic").click();
+      await expect(
+        page.getByText("How did you partition the strip?", { exact: true }),
+      ).toBeVisible();
       for (const [index, answer] of diagnosticAnswers.entries()) {
         await send(answer);
         await expect(page.getByText(diagnosticFollowups[index]!, { exact: true })).toBeVisible();
+        if (index < 2) await expect(button("Start chapter diagnostic")).toBeVisible();
       }
+      await expect(button("Start chapter diagnostic")).toBeHidden();
       await button("Harder").click();
       await expect(page.getByText(difficultyReply, { exact: true })).toBeVisible();
       await expect(page.locator('[data-slot="tutor-section-context"]')).toContainText(
@@ -522,9 +525,6 @@ test("Tutor answers from displayed PDF pages, grades another chapter, and restor
       await assertFocus();
       await button("Next section suggested").click();
       await expect(button(`${targetChapter} · ${targetSection}`)).toBeVisible();
-      await expect(
-        page.getByText("What makes two fractions equivalent?", { exact: true }),
-      ).toBeVisible();
       await send(gradeRecall);
       await expect(page.getByText(gradeRecallReply, { exact: true })).toBeVisible();
     });
@@ -554,7 +554,6 @@ test("Tutor answers from displayed PDF pages, grades another chapter, and restor
       await expect(
         workspace().getByText("Estimated outline · 3 PDF pages", { exact: true }),
       ).toBeVisible({ timeout: 20_000 });
-      await expect(page.getByText("What does a ratio compare?", { exact: true })).toBeVisible();
       await button("Open section in PDF").click();
       const unbookmarkedView = workspace().getByRole("region", {
         name: `PDF: ${unbookmarkedTitle}`,

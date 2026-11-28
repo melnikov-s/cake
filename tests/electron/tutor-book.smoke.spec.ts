@@ -12,7 +12,6 @@ const secondPassage = "Equivalent fractions represent the same quantity.";
 const title = "Fraction Book Fixture";
 const bookPdf = tutorPdfFixture({
   title,
-  fontSize: 12,
   pageOne: 2,
   pages: [
     [
@@ -26,15 +25,6 @@ const bookPdf = tutorPdfFixture({
       secondPassage,
       "Multiply both terms by the same factor to keep the value.",
     ],
-    // The section planner splits on a heading only after enough source text has accrued.
-    ...Array.from({ length: 3 }, (_, page) =>
-      Array.from(
-        { length: 20 },
-        (_, row) =>
-          `Worked example ${page * 20 + row + 1}: Divide the numerator and denominator by the same nonzero factor.`,
-      ),
-    ),
-    ["Section 2.2 Comparing Values", "Use equal denominators to compare the numerators."],
   ],
   bookmarks: [
     { title: "Fraction foundations", page: 2 },
@@ -66,28 +56,12 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
   const pdfPath = join(root, "fraction-book.pdf");
   const repo = resolve(import.meta.dirname, "../..");
   const requests: ModelRequest[] = [];
-  const firstQuestion = "Why does a unit fraction have numerator one?";
-  const secondQuestion = "What makes two fractions equivalent?";
-  const chapterStarts = () =>
-    requests.filter((request) =>
-      JSON.stringify(request.messages.at(-1)?.content).includes("Start the chapter diagnostic"),
-    );
   const server = createServer(async (incoming, response) => {
     let body = "";
     for await (const part of incoming) body += part;
     const request = JSON.parse(body) as ModelRequest;
-    const chunk = (delta: object, finish_reason: string | null = null) =>
-      `data: ${JSON.stringify({ id: "tutor-book-fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
-    if (/Compaction: (?:compress message|merge lines)/.test(body)) {
-      response.writeHead(200, { "content-type": "text/event-stream" });
-      response.end(
-        chunk({ content: "practice: fractions" }) + chunk({}, "stop") + "data: [DONE]\n\n",
-      );
-      return;
-    }
     requests.push(request);
     const latest = request.messages.at(-1);
-    const prompt = JSON.stringify(latest?.content);
     const shouldCite =
       latest?.role === "user" &&
       JSON.stringify(latest.content).includes("Show me the unit fraction definition");
@@ -107,16 +81,13 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
         }
       : {
           role: "assistant",
-          content: prompt.includes("Start the chapter diagnostic")
-            ? systemText(request).includes(secondPassage)
-              ? secondQuestion
-              : firstQuestion
-            : prompt.includes("Start the diagnostic")
-              ? "How are ratios and proportions related?"
-              : latest?.role === "tool"
-                ? "What is the numerator in a unit fraction?"
-                : "How would you explain the selected example?",
+          content:
+            latest?.role === "tool"
+              ? "What is the numerator in a unit fraction?"
+              : "How would you explain the selected example?",
         };
+    const chunk = (delta: object, finish_reason: string | null = null) =>
+      `data: ${JSON.stringify({ id: "tutor-book-fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.end(chunk(delta) + chunk({}, shouldCite ? "tool_calls" : "stop") + "data: [DONE]\n\n");
   });
@@ -221,10 +192,7 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
     await upload().click();
     await expect(context()).toContainText("Section 1.1 Unit Fractions", { timeout: 20_000 });
     await expect(workspace().getByText(/PDF bookmarks/)).toBeVisible();
-    await expect(page.getByText(firstQuestion, { exact: true })).toBeVisible();
-    expect(chapterStarts()).toHaveLength(1);
-    expect(systemText(chapterStarts()[0])).toContain(firstPassage);
-    expect(systemText(chapterStarts()[0])).not.toContain(secondPassage);
+    expect(requests).toHaveLength(0);
     await send("Show me the unit fraction definition");
     const citationChip = () => page.getByRole("button", { name: "Open PDF citation p. 2" }).first();
     await expect(citationChip()).toBeVisible();
@@ -237,7 +205,9 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
         .locator('[data-slot="tutor-answer-citations"]')
         .getByRole("button", { name: "Open PDF citation p. 2" }),
     ).toBeVisible();
-    const tools = chapterStarts()[0]?.tools?.map(({ function: spec }) => spec.name) ?? [];
+    expect(systemText(requests[0])).toContain(firstPassage);
+    expect(systemText(requests[0])).not.toContain(secondPassage);
+    const tools = requests[0]?.tools?.map(({ function: spec }) => spec.name) ?? [];
     expect(tools).toEqual(
       expect.arrayContaining(["tutor_cite_page", "tutor_get_active_context", "tutor_load_section"]),
     );
@@ -291,19 +261,6 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
     await otherChapter.click();
     await expect(otherChapter).toHaveAttribute("aria-expanded", "true");
     await expect(context()).toContainText("Section 1.1 Unit Fractions");
-    expect(chapterStarts()).toHaveLength(1); // Disclosing a chapter does not select its source.
-    await workspace()
-      .getByRole("button", { name: /^Section 2\.1 Equal Values/ })
-      .click();
-    await expect(context()).toContainText("Section 2.1 Equal Values");
-    await expect(page.getByText(secondQuestion, { exact: true })).toBeVisible();
-    expect(chapterStarts()).toHaveLength(2);
-    expect(systemText(chapterStarts()[1])).toContain(secondPassage);
-    expect(systemText(chapterStarts()[1])).not.toContain(firstPassage);
-    await workspace()
-      .getByRole("button", { name: /^Section 2\.2 Comparing Values/ })
-      .click();
-    await expect(context()).toContainText("Section 2.2 Comparing Values");
     await workspace()
       .getByRole("button", { name: /^Section 2\.1 Equal Values/ })
       .click();
@@ -315,7 +272,7 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
     );
     await expect(context()).toContainText("Section 2.1 Equal Values");
     await workspace().getByRole("button", { name: "Set page as 1" }).click();
-    await expect(workspace().locator("[data-pdf-location]")).toContainText("p. 1 / 8");
+    await expect(workspace().locator("[data-pdf-location]")).toContainText("p. 1 / 4");
     const beforeSwitch = requests.length;
     await send("Teach this current section.");
     await expect.poll(() => requests.length).toBeGreaterThan(beforeSwitch);
@@ -329,16 +286,6 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
     page = await app.firstWindow();
     await openTutor();
     await expect(context()).toContainText("Section 2.1 Equal Values");
-    await expect(page.getByText(secondQuestion, { exact: true })).toBeVisible();
-    const chapters = workspace().getByRole("button", { name: "Chapters", exact: true });
-    await chapters.click();
-    const firstSection = workspace().getByRole("button", { name: /^Section 1\.1 Unit Fractions/ });
-    if (!(await firstSection.isVisible()))
-      await workspace()
-        .getByRole("button", { name: /^Fraction foundations/ })
-        .click();
-    await firstSection.click();
-    await expect(context()).toContainText("Section 1.1 Unit Fractions");
     await page.getByRole("button", { name: "Open PDF citation p. 1" }).first().click();
     await expect(textLayer()).toContainText(firstPassage);
     await library().click();
@@ -350,17 +297,6 @@ test("Tutor Book Mode imports, grounds, cites and quotes one PDF section without
     await workspace().getByRole("button", { name: "Create topic", exact: true }).click();
     const topic = page.getByRole("heading", { name: "Proportions", exact: true });
     await expect(topic).toBeVisible();
-    await expect
-      .poll(() =>
-        requests.some((request) =>
-          JSON.stringify(request.messages.at(-1)?.content).includes("Start the diagnostic"),
-        ),
-      )
-      .toBe(true);
-    await expect(
-      page.getByText("How are ratios and proportions related?", { exact: true }),
-    ).toBeVisible();
-    expect(chapterStarts()).toHaveLength(2);
     const tabs = workspace().getByRole("group", { name: "Tutor content" });
     const pdfTab = tabs.getByRole("button", { name: "PDF", exact: true });
     await expect(pdfTab).toHaveCount(0);

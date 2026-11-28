@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import {
   nextTutorBookSection,
   suggestedTutorBookSection,
 } from "../../../contracts/tutor/tutor-book-progress";
 import { tutorPageLabel } from "../../../contracts/tutor/tutor-page-display";
-import { tutorCommands } from "../../../contracts/tutor/tutor-state";
+import { tutorCommands, tutorDiagnosticPrompts } from "../../../contracts/tutor/tutor-state";
 import { RootStore } from "../../stores/RootStore";
 import { Chat } from "../chat";
 import { ErrorNotice } from "../error-notice";
@@ -28,13 +28,6 @@ export const TutorSurface = observer(function TutorSurface() {
   const heading = useRef<HTMLHeadingElement>(null);
   const hadCenter = useRef(false);
   const centerOpen = Boolean(center);
-  const diagnosticCheckKey = tutor.diagnosticCheckKey;
-  useEffect(() => {
-    if (!diagnosticCheckKey) return;
-    const request = new AbortController();
-    void tutor.checkDiagnostic(diagnosticCheckKey, request.signal);
-    return () => request.abort();
-  }, [tutor, diagnosticCheckKey]);
   useLayoutEffect(() => {
     if (hadCenter.current && !centerOpen) heading.current?.focus({ preventScroll: true });
     hadCenter.current = centerOpen;
@@ -97,7 +90,6 @@ export const TutorSurface = observer(function TutorSurface() {
 
   const scope = tutor.activeScope;
   const { diagnosticComplete } = active;
-  const diagnosticStart = tutor.diagnosticStart;
   const drillLabel = tutor.focusedNode?.label;
   const nextLesson = active.kind === "book" ? nextTutorBookSection(active) : undefined;
   const suggestNext = active.kind === "book" && suggestedTutorBookSection(active);
@@ -181,37 +173,13 @@ export const TutorSurface = observer(function TutorSurface() {
           showContextUsage={false}
           empty={
             <div className="grid min-h-44 place-content-center text-center text-sm text-muted-foreground">
-              {active.kind === "book" ? "Ask about the selected section." : "Ask about this topic."}
+              {active.kind === "book"
+                ? "Ask about the selected section."
+                : "Start with a short diagnostic."}
             </div>
           }
           composerHeader={
             <div className="flex flex-wrap items-center gap-1.5 pb-1">
-              {diagnosticStart?.kind === "starting" && (
-                <div className="basis-full py-1">
-                  <LoadingState
-                    label={
-                      active.kind === "book" ? "Starting chapter diagnostic" : "Starting diagnostic"
-                    }
-                  />
-                </div>
-              )}
-              {diagnosticStart && diagnosticStart.kind !== "starting" && (
-                <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 py-1 text-xs">
-                  {diagnosticStart.kind === "failed" && (
-                    <p role="alert" className="text-destructive">
-                      {diagnosticStart.message}
-                    </p>
-                  )}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!tutor.canSendCommand}
-                    onClick={() => void tutor.recoverDiagnostic()}
-                  >
-                    {diagnosticStart.kind === "failed" ? "Retry diagnostic" : "Start diagnostic"}
-                  </Button>
-                </div>
-              )}
               {viewedPage && viewedPage.bookId === active.id && (
                 <Badge size="sm" variant="outline" data-slot="tutor-viewed-page">
                   Viewing PDF {viewedPage.physicalPage}
@@ -236,6 +204,14 @@ export const TutorSurface = observer(function TutorSurface() {
                   }
                 >
                   {suggestNext ? "Next section suggested" : "Next section"}
+                </Chip>
+              )}
+              {!diagnosticComplete && (
+                <Chip
+                  disabled={!tutor.canSendCommand}
+                  onClick={() => void tutor.send(tutorDiagnosticPrompts[active.kind])}
+                >
+                  {active.kind === "topic" ? "Start diagnostic" : "Start chapter diagnostic"}
                 </Chip>
               )}
               {tutorCommands.map((command) =>

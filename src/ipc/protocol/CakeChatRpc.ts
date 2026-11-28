@@ -1,9 +1,6 @@
 import { jsonObjectSchema, jsonValueSchema } from "../../contracts/serialization/json-contract";
 import {
-  TutorDiagnosticStart,
-  TutorDiagnosticStatus,
   TutorItemId,
-  TutorLesson,
   TutorPdfChunk,
   TutorSelection,
   TutorState,
@@ -47,16 +44,6 @@ export const CakeChatRpc = RpcGroup.make(
   Rpc.make("cakeChats.tutorSelect", {
     payload: TutorSelection,
     success: TutorState,
-    error: CakeChatError,
-  }),
-  Rpc.make("cakeChats.tutorDiagnosticStatus", {
-    payload: TutorLesson,
-    success: TutorDiagnosticStatus,
-    error: CakeChatError,
-  }),
-  Rpc.make("cakeChats.tutorStartDiagnostic", {
-    payload: TutorDiagnosticStart,
-    success: Schema.Boolean,
     error: CakeChatError,
   }),
   Rpc.make("cakeChats.observeTutor", {

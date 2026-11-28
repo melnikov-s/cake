@@ -7,7 +7,6 @@ import { expect, test } from "@playwright/test";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
-import { openTopicStorage } from "../../src/services/tutor/topic-storage";
 
 const fixtureRequest = Type.Object({
   messages: Type.Array(Type.Object({ role: Type.String(), content: Type.Unknown() })),
@@ -25,7 +24,7 @@ interface FixtureDelta {
   }>;
 }
 
-test("Tutor auto-starts new topics, recovers unstarted and failed diagnostics, and resumes after restart", async () => {
+test("Tutor isolates its tools and restores one conversation and two topics after restart", async () => {
   test.setTimeout(120_000);
   const info = test.info();
   const root = await mkdtemp(join(tmpdir(), "cake-tutor-smoke-"));
@@ -37,9 +36,6 @@ test("Tutor auto-starts new topics, recovers unstarted and failed diagnostics, a
     "Can two parallel vectors span a plane?",
     "What changes if the vectors are not parallel?",
   ];
-  const counterpointQuestion = "Can two voices move in opposite directions?";
-  const legacyTopic = "Euclidean Geometry";
-  const legacyQuestion = "What makes two triangles congruent?";
   const answers = [
     "The zero vector.",
     "No, they span one line.",
@@ -55,10 +51,10 @@ test("Tutor auto-starts new topics, recovers unstarted and failed diagnostics, a
     for await (const part of incoming) body += part;
     const request = Value.Parse(fixtureRequest, JSON.parse(body));
     const isSummary = /Compaction: (?:compress message|merge lines)/.test(body);
+    response.writeHead(200, { "content-type": "text/event-stream" });
     const chunk = (delta: FixtureDelta, finish_reason: "stop" | "tool_calls" | null = null) =>
       `data: ${JSON.stringify({ id: "tutor-fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
     if (isSummary) {
-      response.writeHead(200, { "content-type": "text/event-stream" });
       response.end(
         chunk({ content: "practice: worked through vector span" }) +
           chunk({}, "stop") +
@@ -75,22 +71,6 @@ test("Tutor auto-starts new topics, recovers unstarted and failed diagnostics, a
     const id = context.match(/"id":"([0-9a-f-]{36})","kind":"topic"/)?.[1];
     const latest = request.messages.at(-1);
     const latestText = JSON.stringify(latest?.content);
-    const starting = latestText.includes("Start the diagnostic");
-    const counterpoint = /Current Tutor topic.*"title":"Counterpoint"/.test(context);
-    if (
-      starting &&
-      counterpoint &&
-      requests.filter((entry) =>
-        JSON.stringify(entry.messages.at(-1)?.content).includes("Start the diagnostic"),
-      ).length === 2
-    ) {
-      response.writeHead(400, { "content-type": "application/json" });
-      response.end(
-        JSON.stringify({ error: { message: "Fixture refused the first Counterpoint attempt" } }),
-      );
-      return;
-    }
-    response.writeHead(200, { "content-type": "text/event-stream" });
     let message = "";
     let tool: { name: string; args: object } | undefined;
     if (latest?.role === "tool") message = "Which pair of vectors would you test first?";
@@ -114,13 +94,9 @@ test("Tutor auto-starts new topics, recovers unstarted and failed diagnostics, a
       tool = { name: "tutor_update_skill_map", args: { itemId: id, renderInlineCard: true } };
     } else if (latestText.includes(answers[1]!)) message = questions[2]!;
     else if (latestText.includes(answers[0]!)) message = questions[1]!;
-    else if (starting) {
+    else if (latestText.includes("Start the diagnostic")) {
       if (requests.length === 1) await gate;
-      message = counterpoint
-        ? counterpointQuestion
-        : context.includes(`"title":"${legacyTopic}"`)
-          ? legacyQuestion
-          : `I'll ask three short questions, one at a time. ${questions[0]}`;
+      message = `I'll ask three short questions, one at a time. ${questions[0]}`;
     } else message = "Let's work on the active topic.";
     response.end(
       chunk(
@@ -207,40 +183,12 @@ test("Tutor auto-starts new topics, recovers unstarted and failed diagnostics, a
         },
       }),
     );
-    // Seed an original pre-upgrade topic through the existing learning database format.
-    // It has no session transcript, just like a topic created without clicking the old chip.
-    const tutorDirectory = join(cakeHome, "pi", "tutor");
-    await mkdir(tutorDirectory, { recursive: true });
-    const learning = openTopicStorage(join(tutorDirectory, "learning.sqlite"));
-    try {
-      learning.select({ _tag: "CreateTopic", title: legacyTopic });
-    } finally {
-      learning.close();
-    }
     app = await launch();
     let page = await app.firstWindow();
-    const restart = async () => {
-      await app?.close();
-      app = await launch();
-      page = await app.firstWindow();
-      await page.setViewportSize({ width: 1300, height: 900 });
-      await openTutor();
-    };
     await page.setViewportSize({ width: 1300, height: 900 });
-    const openTutor = async () => {
-      await page.getByRole("button", { name: "Open Tutor" }).click();
-      await page.mouse.move(380, 90);
-      await expect(
-        page.getByRole("navigation", { name: "Projects and global utilities" }),
-      ).toHaveAttribute("data-expanded", "false");
-    };
+    const openTutor = () => page.getByRole("button", { name: "Open Tutor" }).click();
     await openTutor();
     const accessory = () => page.getByRole("complementary", { name: "Workspace" });
-    const start = () => page.getByRole("button", { name: "Start diagnostic", exact: true });
-    const retry = () => page.getByRole("button", { name: "Retry diagnostic", exact: true });
-    await expect(page.getByRole("heading", { name: legacyTopic, exact: true })).toBeVisible();
-    await expect(start()).toBeEnabled();
-    expect(requests).toHaveLength(0);
     const add = async (title: string) => {
       await accessory().getByRole("button", { name: "New Socratic Topic" }).click();
       await accessory().getByRole("textbox", { name: "Topic name" }).fill(title);
@@ -250,28 +198,11 @@ test("Tutor auto-starts new topics, recovers unstarted and failed diagnostics, a
     await add("Linear Algebra");
     const input = () => page.getByRole("combobox", { name: "Message Tutor" });
     await expect(accessory().getByRole("button", { name: /To-dos|Sessions/ })).toHaveCount(0);
+    await page.getByRole("button", { name: "Start diagnostic" }).click();
     await expect.poll(() => requests.length).toBe(1);
-    const startingStatus = () =>
-      page.getByRole("status", { name: "Starting diagnostic in progress" });
-    await expect(startingStatus()).toBeVisible();
     await expect(accessory().getByRole("button", { name: "New Socratic Topic" })).toBeDisabled();
-    await page.screenshot({
-      path: info.outputPath("tutor-starting-diagnostic.png"),
-      animations: "disabled",
-    });
-    await input().fill("Draft for the first question");
-    await page.getByRole("button", { name: "Open Cake Chat" }).click();
-    await openTutor();
-    await expect(startingStatus()).toBeVisible();
-    expect(requests).toHaveLength(1);
     releaseFirstQuestion!();
     await expect(page.getByText(questions[0]!, { exact: false })).toBeVisible();
-    await expect(startingStatus()).toBeHidden();
-    await expect(input()).toHaveValue("Draft for the first question");
-    await page.screenshot({
-      path: info.outputPath("tutor-first-question.png"),
-      animations: "disabled",
-    });
     for (let index = 0; index < answers.length; index++) {
       await input().fill(answers[index]!);
       await input().press("Enter");
@@ -295,12 +226,7 @@ test("Tutor auto-starts new topics, recovers unstarted and failed diagnostics, a
       "tutor_update_skill_map",
     ];
     expect(requests[0]?.tools?.map(({ function: spec }) => spec.name).sort()).toEqual(tools);
-    expect(
-      requests[0]?.messages
-        .filter(({ role }) => role === "system" || role === "developer")
-        .map(({ content }) => String(content))
-        .join("\n"),
-    ).toMatch(/Current Tutor topic.*"title":"Linear Algebra"/);
+    expect(JSON.stringify(requests[0]?.messages)).toContain("Current Tutor topic");
     await accessory().getByRole("button", { name: "Skill Map" }).click();
     const map = () => accessory().locator('[data-slot="tutor-accessory-skill-map"]');
     await expect(map()).toContainText("50% mastery");
@@ -310,29 +236,8 @@ test("Tutor auto-starts new topics, recovers unstarted and failed diagnostics, a
     });
     await accessory().getByRole("button", { name: "Library", exact: true }).click();
     await add("Counterpoint");
+    await page.getByRole("button", { name: "Start diagnostic" }).click();
     await expect(page.getByRole("separator", { name: "Topic: Counterpoint" })).toBeAttached();
-    await expect(page.getByText(/Could not start the diagnostic/)).toBeVisible();
-    await expect(retry()).toBeEnabled();
-    const failedRequestCount = requests.length;
-    await restart();
-    await expect(page.getByRole("heading", { name: "Counterpoint", exact: true })).toBeVisible();
-    await expect(
-      page.getByText("Tutor did not send the first question.", { exact: true }),
-    ).toBeVisible();
-    await expect(retry()).toBeEnabled();
-    await expect(start()).toBeHidden();
-    expect(requests).toHaveLength(failedRequestCount);
-    await page.screenshot({
-      path: info.outputPath("tutor-retry-after-restart.png"),
-      animations: "disabled",
-    });
-    await input().fill("Keep this draft");
-    await expect(retry()).toBeDisabled();
-    await expect(input()).toHaveValue("Keep this draft");
-    await input().fill("");
-    await retry().click();
-    await expect(page.getByText(counterpointQuestion, { exact: true })).toBeVisible();
-    await expect(retry()).toBeHidden();
     await expect(accessory().getByRole("button", { name: "New Socratic Topic" })).toBeEnabled();
     const second = requests.at(-1);
     expect(
@@ -341,17 +246,11 @@ test("Tutor auto-starts new topics, recovers unstarted and failed diagnostics, a
         .map((message) => JSON.stringify(message.content))
         .join("\n"),
     ).toMatch(/Current Tutor topic.*Counterpoint/);
-    const diagnosticStarts = () =>
-      requests.filter((request) =>
-        JSON.stringify(request.messages.at(-1)?.content).includes("Start the diagnostic"),
-      ).length;
-    expect(diagnosticStarts()).toBe(3); // Two new topics, one intentional retry.
-    await restart();
+    await app.close();
+    app = await launch();
+    page = await app.firstWindow();
+    await openTutor();
     await expect(page.getByRole("heading", { name: "Counterpoint", exact: true })).toBeVisible();
-    await expect(page.getByText(counterpointQuestion, { exact: true })).toBeVisible();
-    await expect(startingStatus()).toBeHidden();
-    await expect(start()).toBeHidden();
-    await expect(retry()).toBeHidden();
     await accessory()
       .getByRole("button", { name: /Linear Algebra/ })
       .click();
@@ -359,7 +258,6 @@ test("Tutor auto-starts new topics, recovers unstarted and failed diagnostics, a
     await expect(map()).toContainText("50% mastery");
     await page.getByRole("button", { name: "Show progress", exact: true }).click();
     await expect(inline()).toHaveCount(2);
-    expect(diagnosticStarts()).toBe(3);
     await expect(inline().last()).toContainText("Span and independence");
     expect(JSON.stringify(requests.at(-1)?.messages)).toContain(
       "Distinguishes parallel vectors from a basis.",
@@ -367,19 +265,6 @@ test("Tutor auto-starts new topics, recovers unstarted and failed diagnostics, a
     await expect(
       page.getByRole("heading", { name: "Linear Algebra", exact: true }).first(),
     ).toBeVisible();
-    await expect(start()).toBeHidden();
-    await expect(retry()).toBeHidden();
-    await accessory().getByRole("button", { name: "Library", exact: true }).click();
-    await accessory()
-      .getByRole("button", { name: new RegExp(legacyTopic) })
-      .click();
-    await expect(page.getByRole("heading", { name: legacyTopic, exact: true })).toBeVisible();
-    await expect(start()).toBeEnabled();
-    expect(diagnosticStarts()).toBe(3);
-    await start().click();
-    await expect(page.getByText(legacyQuestion, { exact: true })).toBeVisible();
-    await expect(start()).toBeHidden();
-    expect(diagnosticStarts()).toBe(4);
     expect(
       await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().every((window) => !window.isVisible()),

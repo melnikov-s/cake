@@ -48,13 +48,6 @@ async function identity(page: Page) {
   throw new Error(`No connection identity in ${JSON.stringify(response)}`);
 }
 
-async function expectLiveTutorDocument(page: Page, id: string, tag: string) {
-  await request(page, id, tag);
-  await expect
-    .poll(() => replies(page, id))
-    .toEqual([{ _tag: "Exit", requestId: id, exit: { _tag: "Success", value: true } }]);
-}
-
 async function observe(page: Page, id: number) {
   await request(page, id, "application.observeEvents");
   await expect
@@ -184,12 +177,6 @@ test("native RPC streams retire with their document without disconnecting the wi
           },
           { connectionId, count },
         );
-      const tutorImportRevoked = () =>
-        application.evaluate(() =>
-          (
-            Reflect.get(globalThis, "rpcDocumentLifetimeFixture") as RpcDocumentLifetimeFixture
-          ).tutorImportRevoked(),
-        );
       const reload = () =>
         targetWindow.evaluate(async ({ webContents }) => {
           const loaded = new Promise<void>((resolve) =>
@@ -205,15 +192,12 @@ test("native RPC streams retire with their document without disconnecting the wi
       await ack(target, 0);
       await ack(other, 0);
       await expect.poll(counts).toEqual({ target: 1, other: 1, turn: "idle" });
-      await expectLiveTutorDocument(target, "pdf-import", "cakeChats.tutorImportPdf");
-      await expectLiveTutorDocument(target, "pdf-chunk", "cakeChats.tutorPdfChunk");
 
       await test.step("same-document navigation preserves an acknowledged stream", async () => {
         await target.evaluate(() => {
           location.hash = "in-page";
         });
         await expect(target).toHaveURL(/#in-page$/);
-        expect(await tutorImportRevoked()).toBe(false);
         expect(await publish(targetId, 1)).toBe(1);
         // Getting a second Chunk proves the server consumed the first Chunk's Ack.
         await expect.poll(() => replies(target, 0)).toHaveLength(2);
@@ -227,7 +211,6 @@ test("native RPC streams retire with their document without disconnecting the wi
         await request(target, 7, "fixture.turn");
         await expect.poll(counts).toEqual({ target: 1, other: 1, turn: "running" });
         expect(await reload()).toBe(nativeId);
-        expect(await tutorImportRevoked()).toBe(true);
         await expect.poll(counts).toEqual({ target: 0, other: 1, turn: "running" });
         expect(await publish(targetId, 200)).toBe(0);
       });
@@ -235,7 +218,6 @@ test("native RPC streams retire with their document without disconnecting the wi
       await test.step("replacement can reuse a request id without receiving the old response", async () => {
         await connect(target);
         expect(await identity(target)).toBe(targetId);
-        await expectLiveTutorDocument(target, "pdf-chunk", "cakeChats.tutorPdfChunk");
         await observe(target, 7);
         await ack(target, 7);
         await application.evaluate(() => {

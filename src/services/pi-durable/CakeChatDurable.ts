@@ -5,14 +5,7 @@ import type { SessionInspectionQuery } from "../../contracts/conversations/sessi
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 
 import { Context, Deferred, Effect, Layer, Queue, Stream } from "effect";
-import type {
-  TutorDiagnosticStart,
-  TutorDiagnosticStatus,
-  TutorLesson,
-  TutorPdfChunk,
-  TutorSelection,
-  TutorState,
-} from "../../contracts/tutor/tutor-state";
+import type { TutorPdfChunk, TutorSelection, TutorState } from "../../contracts/tutor/tutor-state";
 import type { CakeSessionRuntimeSetup } from "../pi/CakeSessionRuntimes";
 import type {
   PiSessionPreview,
@@ -58,12 +51,6 @@ export class CakeChatDurable extends Context.Service<
       options: CakeSessionRuntimeSetup,
     ) => Effect.Effect<CakeSessionRuntime, DurableChatError>;
     readonly selectTutor: (input: TutorSelection) => Effect.Effect<TutorState, DurableChatError>;
-    readonly tutorDiagnosticStatus: (
-      lesson: TutorLesson,
-    ) => Effect.Effect<TutorDiagnosticStatus, DurableChatError>;
-    readonly startTutorDiagnostic: (
-      input: TutorDiagnosticStart,
-    ) => Effect.Effect<boolean, DurableChatError>;
     readonly importTutorPdf: (
       directory: string,
       source: string,
@@ -197,18 +184,6 @@ export const makeCakeChatDurableLive = (
           const tutor = live.get(TUTOR_SESSION_ID)?.tutor;
           if (!tutor) throw new Error("Open Tutor before selecting a topic");
           return tutor.select(input);
-        }),
-      tutorDiagnosticStatus: (lesson) =>
-        operation("tutorDiagnosticStatus", async () => {
-          const tutor = live.get(TUTOR_SESSION_ID)?.tutor;
-          if (!tutor) throw new Error("Open Tutor before checking a diagnostic");
-          return tutor.diagnosticStatus(lesson);
-        }),
-      startTutorDiagnostic: (input) =>
-        operation("startTutorDiagnostic", (signal) => {
-          const tutor = live.get(TUTOR_SESSION_ID)?.tutor;
-          if (!tutor) throw new Error("Open Tutor before starting a diagnostic");
-          return tutor.startDiagnostic(input, signal);
         }),
       importTutorPdf: (directory, source, ownerSignal) =>
         operation("importTutorPdf", (signal) => {

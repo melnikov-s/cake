@@ -12,24 +12,10 @@ import {
 } from "../../contracts/tutor/tutor-mind-map";
 import { tutorPageLabel, tutorPhysicalCitation } from "../../contracts/tutor/tutor-page-display";
 import type { TutorPdfView } from "../../contracts/tutor/tutor-pdf-view";
-import type {
-  TutorBook,
-  TutorCitation,
-  TutorDiagnosticStatus,
-  TutorSelection,
-  TutorTopic,
-} from "../../contracts/tutor/tutor-state";
+import type { TutorCitation, TutorSelection } from "../../contracts/tutor/tutor-state";
 import type { TutorLearning } from "../models/TutorLearning";
 import type { CakeChatSessionStore } from "./CakeChatSessionStore";
 import { ClientContext } from "./context/ClientContext";
-
-const diagnosticKey = (active: TutorTopic | TutorBook) =>
-  active.kind === "book" ? active.activeChapterId : active.id;
-
-const diagnosticLesson = (active: TutorTopic | TutorBook) => ({
-  itemId: active.id,
-  ...(active.kind === "book" && { sectionId: active.activeSectionId }),
-});
 
 type TutorCenter =
   | { kind: "mind-map"; scope: TutorCheckpointTarget }
@@ -54,51 +40,7 @@ export class TutorStore extends Store<{
   creating = false;
   title = "";
   pending = false;
-  private startingDiagnostic: string | undefined;
-  private diagnosticErrors = new Map<string, string>();
-  private checkedDiagnostic:
-    | { key: string; status: TutorDiagnosticStatus | "unavailable" }
-    | undefined;
   error: string | undefined;
-
-  get diagnosticCheckKey() {
-    const active = this.active;
-    const revision = this.props.session()?.model.observedSnapshotRevision;
-    if (!active || active.diagnosticComplete || !revision || this.busy) return;
-    const lesson = diagnosticLesson(active);
-    return lesson.sectionId ?? lesson.itemId;
-  }
-
-  async checkDiagnostic(key: string, signal: AbortSignal) {
-    if (key !== this.diagnosticCheckKey || !this.active) return;
-    const lesson = diagnosticLesson(this.active);
-    this.checkedDiagnostic = undefined;
-    const status = await ClientContext.consume(this)!
-      .cakeChats.tutorDiagnosticStatus(lesson, {
-        signal: AbortSignal.any([signal, this.signal]),
-      })
-      .catch(() => "unavailable" as const);
-    if (!signal.aborted && !this.signal.aborted && key === this.diagnosticCheckKey)
-      this.checkedDiagnostic = { key, status };
-  }
-
-  get diagnosticStart() {
-    const active = this.active;
-    if (!active || active.diagnosticComplete) return;
-    const key = diagnosticKey(active);
-    if (this.startingDiagnostic === key) return { kind: "starting" } as const;
-    const checked = this.checkedDiagnostic;
-    const status = checked?.key === this.diagnosticCheckKey ? checked?.status : undefined;
-    if (status === "started") return;
-    const message = this.diagnosticErrors.get(key);
-    if (message)
-      return { kind: "failed", message: `Could not start the diagnostic. ${message}` } as const;
-    if (status === "unanswered")
-      return { kind: "failed", message: "Tutor did not send the first question." } as const;
-    if (status === "unavailable")
-      return { kind: "failed", message: "Could not check diagnostic progress." } as const;
-    if (status === "new") return { kind: "available" } as const;
-  }
 
   get active() {
     return this.props.learning.state?.active;
@@ -317,7 +259,6 @@ export class TutorStore extends Store<{
     return (
       this.pending ||
       this.importing ||
-      this.startingDiagnostic !== undefined ||
       Boolean(this.chat?.loading || this.chat?.queuedPrompts.length)
     );
   }
@@ -355,40 +296,7 @@ export class TutorStore extends Store<{
 
   async createTopic() {
     const title = this.title.trim();
-    if (title) await this.select({ _tag: "CreateTopic", title });
-  }
-
-  async recoverDiagnostic() {
-    const recovery = this.diagnosticStart;
-    if (!recovery || recovery.kind === "starting" || !this.canSendCommand || !this.active) return;
-    await this.startDiagnostic(this.active, recovery.kind === "failed");
-  }
-
-  private async startDiagnostic(active: TutorTopic | TutorBook, retry = false) {
-    if (active.diagnosticComplete || this.startingDiagnostic) return;
-    const key = diagnosticKey(active);
-    this.startingDiagnostic = key;
-    this.checkedDiagnostic = undefined;
-    try {
-      if (this.hasDraft) throw new Error("Send or clear your draft before retrying.");
-      const started = await ClientContext.consume(this)!.cakeChats.tutorStartDiagnostic(
-        { ...diagnosticLesson(active), retry },
-        { signal: this.signal },
-      );
-      if (started) this.chat?.transcriptInteraction.returnToBottom();
-      if (this.diagnosticErrors.has(key)) {
-        const errors = new Map(this.diagnosticErrors);
-        errors.delete(key);
-        this.diagnosticErrors = errors;
-      }
-    } catch (error) {
-      if (!this.signal.aborted) {
-        const message = error instanceof Error ? error.message : String(error);
-        this.diagnosticErrors = new Map(this.diagnosticErrors).set(key, message);
-      }
-    } finally {
-      this.startingDiagnostic = undefined;
-    }
+    if (title && (await this.select({ _tag: "CreateTopic", title }))) this.cancelTopic();
   }
 
   private get hasDraft() {
@@ -443,7 +351,6 @@ export class TutorStore extends Store<{
 
   async importPdf() {
     if (!this.canChangeLesson()) return;
-    const knownItems = this.props.learning.state?.items;
     this.importing = true;
     this.error = undefined;
     try {
@@ -455,10 +362,6 @@ export class TutorStore extends Store<{
         this.centerView = undefined;
         this.resetPdfNavigation();
         this.show("chapters");
-        const active = state.active;
-        // Import selects the initial study section. Re-importing an existing PDF is resume.
-        if (active?.kind === "book" && !knownItems?.some(({ id }) => id === active.id))
-          await this.startDiagnostic(active);
       }
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
@@ -500,7 +403,6 @@ export class TutorStore extends Store<{
     const changesLesson =
       !preference && input._tag !== "FocusMindMapNode" && input._tag !== "UseQuizHint";
     if (changesLesson ? !this.canChangeLesson() : this.busy) return false;
-    const previousChapter = this.book?.activeChapterId;
     this.pending = true;
     this.error = undefined;
     try {
@@ -510,18 +412,7 @@ export class TutorStore extends Store<{
       if (changesLesson) {
         this.centerView = undefined;
         this.resetPdfNavigation();
-        const active = state.active;
-        if (input._tag === "SelectItem" && active?.kind === "book") this.show("chapters");
-        if (input._tag === "CreateTopic" && active?.kind === "topic") {
-          this.cancelTopic();
-          await this.startDiagnostic(active);
-        } else if (
-          input._tag === "SelectBookSection" &&
-          active?.kind === "book" &&
-          active.activeChapterId !== previousChapter
-        ) {
-          await this.startDiagnostic(active);
-        }
+        if (input._tag === "SelectItem" && state.active?.kind === "book") this.show("chapters");
       }
       return true;
     } catch (error) {
