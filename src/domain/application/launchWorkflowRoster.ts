@@ -195,7 +195,7 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
           : blocked || failed || stopped
             ? "blocked/stopped"
             : ready
-              ? "ready-for-review/merge"
+              ? "ready-for-review"
               : "working";
       const execution = wait
         ? "waiting"
@@ -245,7 +245,7 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
                   : landed
                     ? "review/resolve; already landed"
                     : ready
-                      ? "review result; verify merge"
+                      ? "review result; merge readiness unknown"
                       : "inspect; readiness unknown";
       return {
         sessionId: spawn.sessionId,
@@ -283,7 +283,7 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
               ? ["waiting-for-input", "blocked/stopped"].includes(row.group)
               : row.execution === input.status)) &&
         (!input.attentionOnly ||
-          ["waiting-for-input", "ready-for-review/merge", "blocked/stopped"].includes(row.group)),
+          ["waiting-for-input", "ready-for-review", "blocked/stopped"].includes(row.group)),
     )
     .sort(
       (a, b) =>

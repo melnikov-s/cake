@@ -1,1 +1,2 @@
-When authorized to land: Commit here, then worktrees.merge without sessionId. Resolve conflicts here as Cake requests, then retry. Never land manually in main (merge/cherry-pick/rebase/stash/commit). If managed landing is unavailable, report it; no fallback.
+For Auto-merge, declare validated readiness and let Cake land; do not call worktrees.merge. A ban on manual merge/push is not an Auto-merge hold. Honor explicit landing holds: withhold or revoke readiness.
+For separately authorized manual landing: Commit here, then worktrees.merge without sessionId. Resolve conflicts here as Cake requests, then retry. Never land manually in main (merge/cherry-pick/rebase/stash/commit). If managed landing is unavailable, report it; no fallback.

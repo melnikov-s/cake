@@ -32,6 +32,7 @@ import { reuseRecent } from "../../utils/reuse-recent";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import * as projectSessionMetadata from "../project-sessions/projectSessionMetadata";
 import { projectChatSessionId } from "./cakeChatLocations";
+import { projectChatAutoMergePrompt } from "../worktrees/autoMergeHandoff";
 import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
 import * as projects from "../projects/projects";
 import * as projectTodoAssociations from "../projects/projectTodoAssociations";
@@ -693,23 +694,26 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               "Utility model; separate companion.memoryViewBytes/contextLimitTokens/instructions settings. Shared Cake Chat instructions do not apply. Change lasting instructions only when requested; read/preserve first.",
             ].join("\n\n")
         : project
-          ? () =>
-              [
+          ? () => {
+              const current = application
+                .snapshot()
+                .projects.find((item) => item.path === project.path);
+              return [
                 "## Project Chat scope",
                 `You are the permanent Project Chat for ${JSON.stringify(project.name)} at ${JSON.stringify(project.path)}.`,
                 `Your messaging address is ${target.sessionId}. Your history and memory belong only to this project; global Cake Chat is a separate conversation at cake-chat.`,
                 "Stay in this project; ask before forwarding elsewhere. Discuss directly; delegate only when useful, using the registered root.",
                 "VS Code/Terminal use this root; Browser belongs to this chat. Keep discussion primary.",
                 "Chats have separate memories; share focused requests/refs, not whole histories or repeated relays.",
-                projectTodoBaseline(
-                  application.snapshot().projects.find((item) => item.path === project.path)
-                    ?.todos ?? emptyProjectTodos(),
-                ),
-                application.snapshot().projects.find((item) => item.path === project.path)?.settings
-                  ?.projectChatInstructions,
+                !sideChatSessionId &&
+                  target.sessionId === projectChatSessionId(project.path) &&
+                  projectChatAutoMergePrompt(current),
+                projectTodoBaseline(current?.todos ?? emptyProjectTodos()),
+                current?.settings?.projectChatInstructions,
               ]
                 .filter(Boolean)
-                .join("\n\n")
+                .join("\n\n");
+            }
           : () =>
               projectTodoBaseline(
                 application.snapshot().cakeChatTodos ?? emptyProjectTodos(),

@@ -7,6 +7,7 @@ import {
   defaultApplicationState,
   defaultProjectSettings,
 } from "../../../src/contracts/application/application-data";
+import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { acquireOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import type { ProjectSessionControlInvocation } from "../../../src/contracts/project-sessions/project-session-data";
 import type { ProjectSessionRuntimeIntegrations } from "../../../src/services/pi/ProjectSessionRuntimeHost";
@@ -96,6 +97,7 @@ describe("Project Session runtime worktree controls", () => {
           throw new Error("Unexpected widget generation");
         },
       };
+      let autoMergeEnabled = true;
       const environment = Layer.mergeAll(
         AgentControlTestLive,
         makeProjectSessionRuntimeMechanismTestLayer(integrations),
@@ -134,6 +136,7 @@ describe("Project Session runtime worktree controls", () => {
                 name: "Project",
                 addedAt: "2026-01-01T00:00:00.000Z",
                 lastOpenedAt: "2026-01-01T00:00:00.000Z",
+                autoMergeEnabled,
                 settings: {
                   ...defaultProjectSettings(),
                   worktreeLanding: landing,
@@ -228,6 +231,53 @@ describe("Project Session runtime worktree controls", () => {
         );
         assert.equal(rootOptions.runtime.cakeChatSystemPrompt, undefined);
         const storage = yield* SessionFamilyStorage;
+        const directId = "direct";
+        yield* storage.registerPurpose({
+          sessionId: directId,
+          projectPath: "/project",
+          purpose: "delegated",
+          createdPurpose: "delegated",
+        });
+        yield* storage.registerSpawn({
+          sessionId: directId,
+          projectPath: "/project",
+          workingDirectory: isolatedChildPath,
+          requester: {
+            kind: "cake-chat",
+            sessionId: projectChatSessionId("/project"),
+            title: "Project Chat",
+          },
+          title: "Direct delegation",
+          reportDelivered: false,
+          handoffSettled: false,
+        });
+        const direct = yield* acquireOptions({
+          location: {
+            ...projectLocation,
+            workingDirectory: isolatedChildPath,
+            managedWorktree: worktreeRecords[0],
+          },
+          sessionId: directId,
+          newSession: false,
+        });
+        const guidance = direct.runtime.sessionRelationshipPrompt!;
+        if (landing === "merge") {
+          assert.match(
+            yield* Effect.promise(guidance),
+            /call worktrees\.reportReadiness \{readyToMerge: true/,
+          );
+          autoMergeEnabled = false;
+          assert.match(yield* Effect.promise(guidance), /Auto-merge setting is off/);
+          autoMergeEnabled = true;
+          yield* storage.setPurpose({
+            sessionId: directId,
+            projectPath: "/project",
+            purpose: "user",
+          });
+          assert.doesNotMatch(yield* Effect.promise(guidance), /Auto-merge is on/);
+        } else {
+          assert.match(yield* Effect.promise(guidance), /this project merges outside Cake/);
+        }
 
         yield* addFamilyMember(storage, sharedChildId, rootId, "/project", "/project");
         yield* addFamilyMember(storage, isolatedChildId, rootId, "/project", isolatedChildPath);

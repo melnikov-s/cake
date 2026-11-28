@@ -4,6 +4,8 @@ import { projectSessionPurposePrompt } from "./projectSessionPurposePrompt";
 import type { MergeReadiness } from "../../contracts/worktrees/auto-merge";
 import type { DiscussionTitleRequests } from "../../services/discussion-sessions/DiscussionTitleRequests";
 import * as autoMergeReadiness from "../worktrees/autoMergeReadiness";
+import { projectAutoMergeBlock, workerAutoMergePrompt } from "../worktrees/autoMergeHandoff";
+import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
 import { makeTurnLifecycle } from "./projectSessionTurnLifecycle";
 import type { invokeGlobalArtifactCommand } from "../artifacts/globalArtifacts";
 import type { AutomationRecords } from "../../services/automations/AutomationRecords";
@@ -411,9 +413,33 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
       cwd: location.workingDirectory,
       agentDir: configuration.agentDirectory,
       sessionRelationshipPrompt: () =>
-        run(families.state()).then((state) =>
-          projectSessionPurposePrompt(sessionPurpose(state, sessionId)),
-        ),
+        run(families.state()).then((state) => {
+          const relationship = projectSessionPurposePrompt(sessionPurpose(state, sessionId));
+          if (
+            sideChatSessionId ||
+            location.managedWorktree?.projectPath !== location.projectPath ||
+            !isDirectProjectChatDelegation(
+              state,
+              {
+                sessionId,
+                projectPath: location.projectPath,
+                workspacePath: location.workingDirectory,
+              },
+              projectChatSessionId(location.projectPath),
+            )
+          )
+            return relationship;
+          const block = projectAutoMergeBlock(
+            application.snapshot().projects.find((item) => item.path === location.projectPath),
+          );
+          const status = block
+            ? `Auto-merge unavailable: ${block}.`
+            : Option.isNone(landingCoordinator) ||
+                projectSettings?.worktreeLanding === "pull-request"
+              ? "Auto-merge unavailable: this session runtime does not expose worktrees.reportReadiness."
+              : workerAutoMergePrompt;
+          return `${relationship}\n\n${status}`;
+        }),
       personalInstructions: () =>
         run(families.state()).then((state) =>
           personalInstructions(

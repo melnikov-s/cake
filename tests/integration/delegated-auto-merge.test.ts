@@ -1,0 +1,308 @@
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { Effect, Layer, Stream, SubscriptionRef } from "effect";
+import { expect, it } from "vitest";
+import { defaultApplicationState } from "../../src/contracts/application/application-data";
+import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
+import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
+import { makeTurnLifecycle } from "../../src/domain/project-sessions/projectSessionTurnLifecycle";
+import { runPass } from "../../src/domain/worktrees/autoMerge";
+import { initialize, report } from "../../src/domain/worktrees/autoMergeReadiness";
+import { WorktreeLandingCompletionLive } from "../../src/layers/WorktreeLandingCompletionLive";
+import { BootstrapLive } from "../../src/main/BootstrapLive";
+import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
+import { ProjectSessionConfiguration } from "../../src/services/project-sessions/ProjectSessionConfiguration";
+import { SessionCatalogChanges } from "../../src/services/session-catalogs/SessionCatalogChanges";
+import { SessionCoordination } from "../../src/services/session-catalogs/SessionCoordination";
+import { SessionArchiveStorage } from "../../src/services/storage/SessionArchiveStorage";
+import { makeSessionArchiveStorageLive } from "../../src/services/storage/SessionArchiveStorageLive";
+import { SessionFamilyStorage } from "../../src/services/storage/SessionFamilyStorage";
+import { makeSubagentStorageLive } from "../../src/services/storage/SubagentStorage";
+import { SubagentCoordinatorLive } from "../../src/services/subagents/SubagentCoordinator";
+import { Terminal } from "../../src/services/terminal/Terminal";
+import { ManagedWorktrees } from "../../src/services/worktrees/ManagedWorktrees";
+import { WorktreeLandingAgent } from "../../src/services/worktrees/WorktreeLandingAgent";
+import {
+  WorktreeLandingCoordinator,
+  WorktreeLandingCoordinatorLive,
+} from "../../src/services/worktrees/WorktreeLandingCoordinator";
+import { familyStorageHarness } from "../app/helpers/familyStorageHarness";
+import { fakeApplicationState } from "../helpers/fakes/applicationState";
+import { fakeCakeSessionRuntimes } from "../helpers/fakes/cakeSessionRuntimes";
+import { fakeClientEvents } from "../helpers/fakes/clientEvents";
+import { fakeRendererRequestCoordinator } from "../helpers/fakes/rendererRequestCoordinator";
+import { makeTestWorktreeService } from "../helpers/worktree-service";
+
+const exec = promisify(execFile);
+const sessionId = "00000000-0000-4000-8000-000000000001";
+
+it.each(["fresh turn after restart", "family root", "undelivered child outcome"] as const)(
+  "lands a validated direct delegation and resolves without a report receipt unless a child outcome is pending (%s)",
+  { timeout: 20_000 },
+  async (scenario) => {
+    const temp = await realpath(await mkdtemp(join(tmpdir(), "cake-auto-handoff-")));
+    const root = join(temp, "repo");
+    const sessionDirectory = join(temp, "sessions");
+    const resolvedSessionDirectory = join(temp, "resolved");
+    const archiveLocation = {
+      activeRoot: sessionDirectory,
+      resolvedRoot: resolvedSessionDirectory,
+    };
+    const engine = makeTestWorktreeService(join(temp, "worktrees.json"));
+    const git = (cwd: string, ...args: string[]) => exec("git", args, { cwd });
+    const restarted = scenario === "fresh turn after restart";
+    const turnId = restarted ? "00000000-0000-4000-8000-000000000002" : sessionId;
+    try {
+      await mkdir(root);
+      await git(root, "init", "-b", "main");
+      await git(root, "config", "user.email", "cake@example.test");
+      await git(root, "config", "user.name", "Cake Test");
+      await git(root, "commit", "--allow-empty", "-m", "base");
+      const base = (await git(root, "rev-parse", "HEAD")).stdout.trim();
+      const { worktreePath, createdAt } = await engine.create(root);
+      const target = { sessionId, workingDirectory: worktreePath, sessionDirectory };
+      const sender = {
+        sessionId: projectChatSessionId(root),
+        title: "Project Chat",
+        kind: "cake-chat" as const,
+      };
+      const location = {
+        ...target,
+        projectPath: root,
+        projectName: "Fixture",
+        resolvedSessionDirectory,
+      };
+      const directory = cakeWorkspaceSessionDirectory(worktreePath, sessionDirectory);
+      await mkdir(directory, { recursive: true });
+      await writeFile(
+        join(directory, `1970-01-01T00-00-00-000Z_${sessionId}.jsonl`),
+        `${JSON.stringify({ type: "session", version: 3, id: sessionId, timestamp: createdAt, cwd: worktreePath })}\n`,
+      );
+      let active = true;
+      let application: ReturnType<typeof defaultApplicationState> = {
+        ...defaultApplicationState(),
+        projects: [
+          {
+            path: root,
+            name: "Fixture",
+            addedAt: createdAt,
+            lastOpenedAt: createdAt,
+            autoMergeEnabled: true,
+          },
+        ],
+      };
+      const dependencies = Layer.mergeAll(
+        familyStorageHarness().layer,
+        WorktreeLandingCoordinatorLive,
+        fakeApplicationState({
+          snapshot: () => application,
+          transact: (change) =>
+            Effect.gen(function* () {
+              application = yield* change(application);
+              return application;
+            }),
+        }),
+        fakeCakeSessionRuntimes({
+          executingTurnIds: () => Effect.succeed([turnId]),
+          activeWorkingDirectories: () => Effect.sync(() => (active ? [worktreePath] : [])),
+          sessionIds: (query) =>
+            query.workingDirectory === worktreePath &&
+            !query.excludedSessionIds?.includes(sessionId)
+              ? Stream.make(sessionId)
+              : Stream.empty,
+        }),
+        fakeClientEvents(),
+        fakeRendererRequestCoordinator(),
+        Layer.succeed(ProjectSessionConfiguration, {
+          agentDirectory: temp,
+          sessionDirectory,
+          resolvedSessionDirectory,
+        }),
+        makeSessionArchiveStorageLive(join(temp, "archive"), archiveLocation).pipe(
+          Layer.provide(BootstrapLive),
+        ),
+        SubagentCoordinatorLive.pipe(
+          Layer.provide(makeSubagentStorageLive(temp)),
+          Layer.provide(BootstrapLive),
+        ),
+        Layer.mock(SessionCoordination, {
+          checkStorage: () => Effect.void,
+          bindTurn: () => Effect.void,
+          settleTurn: () => Effect.void,
+        }),
+        Layer.mock(SessionCatalogChanges, { publish: () => Effect.void }),
+        Layer.mock(Terminal, { closeWorkingDirectory: () => Effect.void }),
+        Layer.mock(WorktreeLandingAgent, {}),
+      );
+      await engine.run(
+        Effect.gen(function* () {
+          const worktrees = yield* ManagedWorktrees;
+          const completion = WorktreeLandingCompletionLive.pipe(
+            Layer.provide(Layer.succeed(ManagedWorktrees, worktrees)),
+            Layer.provideMerge(dependencies),
+          );
+          yield* Effect.gen(function* () {
+            const families = yield* SessionFamilyStorage;
+            const coordinator = yield* WorktreeLandingCoordinator;
+            const archive = yield* SessionArchiveStorage;
+            yield* families.registerPurpose({
+              sessionId,
+              projectPath: root,
+              purpose: "delegated",
+              createdPurpose: "delegated",
+            });
+            yield* families.registerSpawn({
+              sessionId,
+              projectPath: root,
+              workingDirectory: worktreePath,
+              title: "Direct delegation",
+              requester: sender,
+              reportDelivered: false,
+              resultDelivery: "reply",
+              handoffSettled: false,
+            });
+            // Bootstrap from the saved preference. On restart, old readiness cannot replay
+            // Git, but a fresh turn in the same directly delegated session can declare anew.
+            if (restarted)
+              yield* families.recordAutoMerge({
+                id: sessionId,
+                sessionId,
+                projectPath: root,
+                workspacePath: worktreePath,
+                commit: base,
+                runId: "old-run",
+                epoch: "old-epoch",
+                state: "ready",
+                readyToMerge: true,
+              });
+            yield* initialize();
+            if (restarted) {
+              yield* runPass();
+              expect((yield* families.state()).autoMergeRequests?.[0]).toMatchObject({
+                state: "canceled",
+                readyToMerge: false,
+              });
+            } else {
+              yield* families.addChild({
+                familyId: "family",
+                parentSessionId: sessionId,
+                parentWorkingDirectory: worktreePath,
+                childSessionId: "child",
+                childWorkingDirectory: worktreePath,
+                projectPath: root,
+                createdAt,
+                requestId: "child",
+                assignmentTopic: "child",
+              });
+            }
+            if (scenario === "undelivered child outcome")
+              yield* families.recordTurn({
+                sessionId: "child",
+                turnId: "child-turn",
+                senderSessionId: sessionId,
+                requestMessageId: "child-request",
+                threadId: "child-thread",
+                reported: false,
+                outcome: "complete",
+              });
+            const hooks = yield* makeTurnLifecycle({ sessionId, location });
+            yield* hooks.admitTurn(
+              {
+                turnId,
+                delivery: "prompt",
+                text: encodeCrossSessionMessage(
+                  "Implement the fixture. Do not manually merge or push; declare verified readiness.",
+                  {
+                    version: 1,
+                    messageId: turnId,
+                    threadId: sessionId,
+                    sequence: restarted ? 2 : 1,
+                    expectsResponse: true,
+                    resultDelivery: "reply",
+                    sender,
+                  },
+                ),
+              },
+              Effect.void,
+            );
+            const commit = yield* Effect.promise(async () => {
+              await writeFile(join(worktreePath, "feature.mjs"), "export const enabled = true;\n");
+              await writeFile(
+                join(worktreePath, "feature.test.mjs"),
+                "import { strict as assert } from 'node:assert'; import { enabled } from './feature.mjs'; assert.equal(enabled, true);\n",
+              );
+              await git(worktreePath, "add", "feature.mjs", "feature.test.mjs");
+              await git(worktreePath, "commit", "-m", "validated fixture");
+              await exec(process.execPath, ["--test", "feature.test.mjs"], { cwd: worktreePath });
+              return (await git(worktreePath, "rev-parse", "HEAD")).stdout.trim();
+            });
+            expect(
+              yield* report(target, {
+                readyToMerge: true,
+                taskCompleted: true,
+                validationPassed: true,
+              }),
+            ).toEqual({ eligible: true });
+            yield* runPass();
+            expect((yield* families.state()).autoMergeRequests?.at(-1)?.state).toBe("pending");
+            yield* hooks.onTurnSettled({
+              sessionId,
+              turnId,
+              outcome: "complete",
+              result: {
+                stopReason: "stop",
+                text: "Implemented the fixture and ran its acceptance check.",
+                respondsToSessionId: sender.sessionId,
+              },
+            });
+            yield* runPass();
+            expect((yield* families.state()).autoMergeRequests?.at(-1)).toMatchObject({
+              state: "ready",
+              message: "Waiting for session to become idle",
+            });
+            expect((yield* SubscriptionRef.get(coordinator.state)).operations.size).toBe(0);
+            active = false;
+            yield* runPass();
+            yield* SubscriptionRef.changes(coordinator.state).pipe(
+              Stream.filter((state) =>
+                ["landed", "failed"].includes(state.operations.get(worktreePath)?.phase ?? ""),
+              ),
+              Stream.runHead,
+            );
+            yield* runPass();
+            const result = yield* families.state();
+            const blocked = scenario === "undelivered child outcome";
+            expect(result.autoMergeRequests?.at(-1)).toMatchObject({
+              state: blocked ? "failed" : "landed",
+              outcome: { merged: true, resolutionSucceeded: !blocked, landedCommit: commit },
+            });
+            if (blocked)
+              expect(result.autoMergeRequests?.at(-1)?.outcome?.message).toContain(
+                "undelivered child outcome",
+              );
+            expect(result.turns.find((turn) => turn.turnId === turnId)).toMatchObject({
+              reported: false,
+              outcome: "complete",
+            });
+            expect(result.spawnedSessions[0]?.reportDelivered).toBe(false);
+            expect(result.handledReports ?? []).toEqual([]);
+            expect(
+              yield* archive.locate(sessionId, { cwd: worktreePath, ...archiveLocation }),
+            ).toBe(blocked ? "active" : "resolved");
+            expect(
+              (yield* Effect.promise(() => git(root, "rev-parse", "HEAD"))).stdout.trim(),
+            ).toBe(commit);
+          }).pipe(Effect.provide(completion));
+        }),
+      );
+    } finally {
+      for (const record of await engine.records().catch(() => []))
+        await engine.discard(record.worktreePath, false).catch(() => undefined);
+      await engine.dispose();
+      await rm(temp, { recursive: true, force: true });
+    }
+  },
+);

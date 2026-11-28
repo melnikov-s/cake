@@ -11,7 +11,7 @@ Details/bounded reads/errors/declared typed results keep their own contracts; li
 ## Workflow roster
 
 sessions.list projection:workflow joins the invoking chat's retained launches, linked to-dos, latest results, resolution and worktree facts without runtime wake or transcript access.
-Groups: working (including idle/unknown execution), waiting-for-input, ready-for-review/merge, blocked/stopped. Both listings exclude resolved history; neither includeResolved nor status:resolved is supported. Resolution-index failures fail the workflow request rather than listing potentially resolved launches.
+Groups: working (including idle/unknown execution), waiting-for-input, ready-for-review, blocked/stopped. Both listings exclude resolved history; neither includeResolved nor status:resolved is supported. Resolution-index failures fail the workflow request rather than listing potentially resolved launches.
 Project callers default to their current project; Global Cake Chat defaults to all projects. Explicit projectPath overrides either default. query/status/attentionOnly filters apply before paging (default 20, maximum 50), nextOffset becomes offset.
 Execution completion, resolution and result-decision state are separate. An explicit ready report permits review, not proof of merge readiness. Git dirty/head is unverified; landing checkpoints are recorded facts.
 Missing old task labels use a worktree label or explicitly unknown task name; do not infer a title from private history.

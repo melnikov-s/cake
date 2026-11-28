@@ -30,17 +30,19 @@ export const WorktreeLandingCompletionLive = Layer.effect(
     const context = yield* Effect.context<Dependencies>();
     return WorktreeLandingCompletion.of({
       resolveWorkingDirectory: Effect.fn("WorktreeLandingCompletion.resolveWorkingDirectory")(
-        (workingDirectory) =>
-          projectSessionLifecycle.resolveWorkingDirectory(workingDirectory).pipe(
-            Effect.mapError(
-              (error) =>
-                new WorktreeLandingError({
-                  operation: "resolveWorkingDirectory",
-                  message: error.message,
-                }),
+        (workingDirectory, automaticSessionId) =>
+          projectSessionLifecycle
+            .resolveWorkingDirectory(workingDirectory, automaticSessionId)
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new WorktreeLandingError({
+                    operation: "resolveWorkingDirectory",
+                    message: error.message,
+                  }),
+              ),
+              Effect.provide(context),
             ),
-            Effect.provide(context),
-          ),
       ),
     });
   }),

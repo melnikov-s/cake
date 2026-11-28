@@ -1,5 +1,6 @@
 import { Effect, Stream } from "effect";
 import { recordActivity } from "../../services/storage/ActivityHistory";
+import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { completeLinkedForProject, recordLifecycle } from "../projects/projectTodoResolution";
 import {
   ResolutionRejected,
@@ -196,6 +197,7 @@ const transitionFamily = Effect.fn("ProjectSessions.transitionFamily")(function*
   resolved: boolean,
   operation: string,
   preserveWork = false,
+  automaticSessionId?: string,
 ) {
   const storage = yield* SessionFamilyStorage;
   yield* storage
@@ -221,7 +223,22 @@ const transitionFamily = Effect.fn("ProjectSessions.transitionFamily")(function*
               preserveWork,
             );
           const memberIds = new Set(members.map(({ sessionId }) => sessionId));
-          if (state.turns.some((turn) => memberIds.has(turn.sessionId) && !turn.reported))
+          // This authorized automatic resolution does not depend on Project Chat
+          // receiving the root's own settled result. Child outcomes still block.
+          const projectChat = projectChatSessionId(current.projectPath);
+          if (
+            state.turns.some(
+              (turn) =>
+                memberIds.has(turn.sessionId) &&
+                !turn.reported &&
+                !(
+                  turn.sessionId === automaticSessionId &&
+                  turn.sessionId === current.parentSessionId &&
+                  turn.senderSessionId === projectChat &&
+                  turn.outcome !== undefined
+                ),
+            )
+          )
             return yield* rejected(
               operation,
               [...memberIds],
@@ -357,6 +374,7 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
   operation: string,
   publish = true,
   preserveWork = false,
+  automaticSessionId?: string,
 ) {
   const storage = yield* SessionFamilyStorage;
   const family = yield* storage.familyForMember(target.sessionId).pipe(asError(operation));
@@ -377,7 +395,7 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
     return yield* resolved
       ? rejected(operation, familyMembers(family), "Activate a Draft before resolving it")
       : error(operation, "Only a resolved Project Session can be restored");
-  yield* transitionFamily(family, resolved, operation, preserveWork);
+  yield* transitionFamily(family, resolved, operation, preserveWork, automaticSessionId);
 });
 
 /** To-do Done preserves work: reject active workers and retain checkouts, using the same
@@ -404,7 +422,7 @@ export const resolveDeferredStandalone: (
 
 /** Discovers and resolves every active Project Session in one Working Directory sequentially. */
 export const resolveWorkingDirectory = Effect.fn("ProjectSessions.resolveWorkingDirectory")(
-  function* (workingDirectory: string) {
+  function* (workingDirectory: string, automaticSessionId?: string) {
     const locations = (yield* projectSessionLocations
       .locations({ includeInactive: true })
       .pipe(asError("resolveWorkingDirectory"))).filter(
@@ -478,6 +496,8 @@ export const resolveWorkingDirectory = Effect.fn("ProjectSessions.resolveWorking
         true,
         "resolveWorkingDirectory",
         false,
+        false,
+        automaticSessionId,
       ).pipe(Effect.result);
       if (outcome._tag === "Failure" && outcome.failure._tag !== "ResolutionCleanupFailed") {
         failures.push({ sessionIds: target.sessionIds, message: outcome.failure.message });

@@ -4,7 +4,7 @@ import { SessionPurpose } from "./session-purpose";
 export const workflowRosterGroups = [
   "working",
   "waiting-for-input",
-  "ready-for-review/merge",
+  "ready-for-review",
   "blocked/stopped",
 ] as const;
 const group = Schema.Literals(workflowRosterGroups);

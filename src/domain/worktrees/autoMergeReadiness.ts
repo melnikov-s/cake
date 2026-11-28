@@ -314,7 +314,11 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
       const stored = (yield* storage.state()).autoMergeRequests?.find((item) => item.id === id);
       if (!stored) return { eligible: false as const, reason: "Readiness was not retained." };
       if (stored.runId !== state.autoMergeRunId)
-        return { eligible: false as const, reason: "Readiness belongs to a previous app run." };
+        return {
+          eligible: false as const,
+          reason:
+            "This turn’s declaration expired at restart. Validate the current HEAD and declare readiness in a new turn.",
+        };
       if (
         stored.sessionId !== target.sessionId ||
         stored.workspacePath !== target.workingDirectory ||

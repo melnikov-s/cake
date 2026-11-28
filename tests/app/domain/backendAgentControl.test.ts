@@ -4813,9 +4813,9 @@ it.effect(
         `working\tExecution only\tcake://session/${source}\topen\tcompleted`,
       );
       expect(current).toContain(
-        `ready-for-review/merge\tExplicit ready result\tcake://session/${third}\topen\tcompleted`,
+        `ready-for-review\tExplicit ready result\tcake://session/${third}\topen\tcompleted`,
       );
-      expect(current).toContain("\thandled\tnone\tunknown\treview result; verify merge");
+      expect(current).toContain("\thandled\tnone\tunknown\treview result; merge readiness unknown");
       expect(current).not.toContain("Resolved task");
       expect(current).toContain("2 launches");
       expect(current).not.toContain("resolved=");
@@ -4857,7 +4857,7 @@ it.effect(
       expect(result).toContain("Stopped by user");
       expect(result).toContain("Typecheck failed");
       expect(result).toContain("\tunknown\tinspect blocker/stop");
-      expect(result).toContain("ready-for-review/merge=0");
+      expect(result).toContain("ready-for-review=0");
     }),
 );
 

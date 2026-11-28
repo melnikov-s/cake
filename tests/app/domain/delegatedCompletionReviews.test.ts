@@ -26,7 +26,7 @@ import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveSto
 const path = "/project";
 const settledAt = "1970-01-01T00:00:00.000Z";
 const reviewReason =
-  "Review the completed delegated result and decide whether to resolve the task or continue it.";
+  "Task completed without automatic landing. Auto-merge unavailable: the project’s Auto-merge setting is off.";
 const sessionId = (index: number) =>
   `7c272ac9-b767-4c7e-a870-${index.toString(16).padStart(12, "0")}`;
 const relationship = (id: string): SessionRelationship => ({

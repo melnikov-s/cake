@@ -989,23 +989,32 @@ it.effect("flags a prolonged source-idle wait, not exhausted result delivery", (
   }).pipe(Effect.provide(test.layer));
 });
 
-it.effect(
-  "a successful non-mergeable assignment remains reviewable after its quiet report is consumed",
-  () => {
+it.effect.each(["missing", "revoked"] as const)(
+  "completion with %s readiness explains why it won't auto-merge, even after a report is handled",
+  (readinessState) => {
     const test = fixture();
     return Effect.gen(function* () {
       yield* trackOwner;
       yield* setEnabled("/project", true);
       const storage = yield* SessionFamilyStorage;
       yield* storage.recordTurn(launchTurn);
+      if (readinessState === "revoked") {
+        yield* report(target, readiness);
+        yield* report(target, { ...readiness, readyToMerge: false });
+      }
       yield* (yield* ownerTurnHooks()).onTurnSettled(taskAnswer);
+      yield* runPass();
       yield* retainNotification((yield* storage.state()).turns[0]!);
       yield* storage.updateCompletion(launchTurn.senderSessionId, launchTurn.turnId, "handled");
       yield* test.reconcile;
-      expect(yield* requests).toEqual([]);
+      expect((yield* requests).some((item) => item.readyToMerge)).toBe(false);
       expect(yield* tracked).toMatchObject({
         needsAttention: true,
-        attentionReason: expect.stringContaining("Review the completed delegated result"),
+        attentionReason: expect.stringContaining(
+          readinessState === "revoked"
+            ? "The session revoked merge readiness"
+            : "No validated merge readiness was declared",
+        ),
       });
       expect((yield* storage.state()).completionInbox?.[0]?.state).toBe("handled");
       expect(test.events).toEqual([]);
@@ -2358,7 +2367,7 @@ it.effect.each(["revoked", "previous-run", "different-commit"] as const)(
           change === "revoked"
             ? "New input invalidated merge readiness"
             : change === "previous-run"
-              ? "Readiness belongs to a previous app run."
+              ? "This turn’s declaration expired at restart. Validate the current HEAD and declare readiness in a new turn."
               : `This run already declared readiness for ${commit}, but HEAD is now ${"b".repeat(40)}. A run's declaration is not replaced; landing will reject the earlier commit as stale.`,
       });
       expect((yield* requests)[0]?.commit).toBe(commit);

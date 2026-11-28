@@ -16,6 +16,7 @@ import {
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import { planDelegatedReviews, reviewDelegatedResult } from "../projects/projectTodos";
+import { projectAutoMergeBlock } from "./autoMergeHandoff";
 
 // Give the source session and landing admission room to settle before flagging a delay.
 const LANDING_GRACE_MS = 60_000;
@@ -50,14 +51,31 @@ function decision(
   if (owner.purpose !== "delegated") return;
   const project = application.projects.find((item) => item.path === projectPath);
   if (!project) return;
-  if (taskCompletion)
+  if (taskCompletion) {
+    const declaration = requests.find((item) => item.id === taskCompletion.turnId);
+    const block =
+      projectAutoMergeBlock(project) ??
+      (taskCompletion.workspacePath === projectPath
+        ? "the task did not run in a managed worktree"
+        : !isDirectProjectChatDelegation(
+              document,
+              { sessionId, projectPath, workspacePath: taskCompletion.workspacePath },
+              projectChatSessionId(projectPath),
+            )
+          ? "this task was not directly delegated by the owning Project Chat"
+          : undefined);
+    const reason =
+      declaration?.message ??
+      (block
+        ? `Auto-merge unavailable: ${block}.`
+        : "No validated merge readiness was declared. If the task should land, complete fresh validation and declare readiness in a new turn.");
     return {
       id: `delegated-completion:${taskCompletion.turnId}`,
       workspacePath: taskCompletion.workspacePath,
       settledAt: taskCompletion.settledAt,
-      reason:
-        "Review the completed delegated result and decide whether to resolve the task or continue it.",
+      reason: `Task completed without automatic landing. ${reason}`,
     };
+  }
   const latest = requests.at(-1);
   if (!latest || latest.projectPath !== projectPath) return;
   // Repair is part of the same decision. If its turn stopped before declaring fresh readiness,

@@ -897,6 +897,19 @@ describe("permanent Cake Chat", () => {
         expect(prompt()).toContain("/zombies chat only.");
         expect(prompt()).not.toContain("/other chat only.");
         expect(prompt()).not.toContain("Coding only.");
+        expect(prompt()).toContain(
+          "Auto-merge unavailable: the project’s Auto-merge setting is off.",
+        );
+        f.setState({
+          ...defaultApplicationState(),
+          projects: [{ ...project("/zombies"), autoMergeEnabled: true }, project("/other")],
+        });
+        expect(prompt()).toContain("Auto-merge is on (Merge with Cake)");
+        expect(prompt()).toContain(
+          "Do not manually merge, resolve, or push; declare validated readiness for Cake",
+        );
+        expect(prompt()).toContain("Hold automatic landing; do not declare readiness");
+        expect(prompt()).toContain("Do not ask for approval or acknowledge a report to trigger it");
         expect(commands).toContain("html.present");
         expect(commands).toContain("widgets.present");
         expect(commands).toEqual(
