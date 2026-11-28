@@ -216,6 +216,10 @@ export class SettingsStore extends Store<SettingsStoreProps> {
         section,
         settings: {
           theme: this.appearance.theme,
+          dynamicThemeEnabled: this.appearance.dynamicThemeEnabled,
+          darkStart: this.appearance.darkStart,
+          darkEnd: this.appearance.darkEnd,
+          blindersEnabled: this.appearance.blindersEnabled,
           lightTheme: this.appearance.lightTheme,
           darkTheme: this.appearance.darkTheme,
           projectAvatarsEnabled: this.appearance.projectAvatarsEnabled,
@@ -245,6 +249,12 @@ export class SettingsStore extends Store<SettingsStoreProps> {
     if (input.section === "appearance") {
       const changes = input.changes;
       if (changes.theme !== undefined) this.appearance.setTheme(changes.theme);
+      if (changes.darkStart !== undefined) this.appearance.setDarkTime("start", changes.darkStart);
+      if (changes.darkEnd !== undefined) this.appearance.setDarkTime("end", changes.darkEnd);
+      if (changes.dynamicThemeEnabled !== undefined)
+        this.appearance.setDynamicThemeEnabled(changes.dynamicThemeEnabled);
+      if (changes.blindersEnabled !== undefined)
+        this.appearance.setBlindersEnabled(changes.blindersEnabled);
       if (changes.lightTheme !== undefined)
         this.appearance.setPreferredTheme("light", changes.lightTheme);
       if (changes.darkTheme !== undefined)

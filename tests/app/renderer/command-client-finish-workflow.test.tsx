@@ -115,6 +115,45 @@ describe("Application command to renderer workflows", () => {
     expect(screen.getByRole("button", { name: "Light" }).getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("updates both appearance controls and validates local clock times through the settings gateway", async () => {
+    using fixture = renderCommandClientFinish(
+      {},
+      vi.fn(async () => {}),
+    );
+    expect(await fixture.invoke("settings.window.get", { section: "appearance" })).toMatchObject({
+      ok: true,
+      settings: {
+        dynamicThemeEnabled: false,
+        blindersEnabled: false,
+        darkStart: "19:00",
+        darkEnd: "07:00",
+      },
+    });
+    const changes = {
+      dynamicThemeEnabled: true,
+      blindersEnabled: true,
+      darkStart: "18:45",
+      darkEnd: "06:30",
+    };
+    expect(
+      await fixture.invoke("settings.window.update", { section: "appearance", changes }),
+    ).toMatchObject({
+      ok: true,
+      settings: changes,
+    });
+    for (const name of ["Dynamic Theme", "Blinders Mode"])
+      expect(screen.getByRole("switch", { name }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByLabelText<HTMLInputElement>("Dark starts").value).toBe("18:45");
+    expect(screen.getByLabelText<HTMLInputElement>("Dark ends").value).toBe("06:30");
+    await expect(
+      fixture.invoke("settings.window.update", {
+        section: "appearance",
+        changes: { darkStart: "24:00" },
+      }),
+    ).rejects.toThrow();
+    expect(screen.getByLabelText<HTMLInputElement>("Dark starts").value).toBe("18:45");
+  });
+
   it("roundtrips the unbound mute action and side-specific binding through the settings gateway and UI", async () => {
     const flush = vi.fn(async () => {});
     using fixture = renderCommandClientFinish({}, flush);

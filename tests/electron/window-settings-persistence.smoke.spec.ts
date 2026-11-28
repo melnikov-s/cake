@@ -59,6 +59,9 @@ for (const action of ["close", "quit"] as const) {
       await page.getByRole("button", { name: /^Appearance/ }).click();
       // Native mode control, not direct Store mutation.
       await page.getByRole("button", { name: "Dark", exact: true }).click();
+      await page.getByRole("switch", { name: "Dynamic Theme" }).click();
+      await page.getByLabel("Dark starts").fill("07:00");
+      await page.getByRole("switch", { name: "Blinders Mode" }).click();
       const closed =
         action === "quit" ? application.waitForEvent("close") : page.waitForEvent("close");
       await application
@@ -76,7 +79,13 @@ for (const action of ["close", "quit"] as const) {
         });
       await closed;
       const document = JSON.parse(await readFile(join(userData, "window-state.json"), "utf8"));
-      expect(document.data.children.settingsStore.children.appearance.state.theme).toBe("dark");
+      expect(document.data.children.settingsStore.children.appearance.state).toMatchObject({
+        theme: "dark",
+        dynamicThemeEnabled: true,
+        darkStart: "07:00",
+        darkEnd: "07:00",
+        blindersEnabled: true,
+      });
       if (action === "close") await application.close();
       application = await launch();
       const restored = await application.firstWindow();
@@ -87,6 +96,14 @@ for (const action of ["close", "quit"] as const) {
         "aria-pressed",
         "true",
       );
+      await expect(restored.getByRole("switch", { name: "Blinders Mode" })).toBeChecked();
+      const dynamic = restored.getByRole("switch", { name: "Dynamic Theme" });
+      await expect(dynamic).toBeChecked();
+      await expect(restored.getByLabel("Dark starts")).toHaveValue("07:00");
+      await expect(restored.getByLabel("Dark ends")).toHaveValue("07:00");
+      await expect(restored.locator("html")).toHaveAttribute("data-theme", "light");
+      await dynamic.click();
+      await expect(restored.locator("html")).toHaveAttribute("data-theme", "dark");
     } finally {
       await application.close().catch(() => undefined);
       await rm(temporaryRoot, { recursive: true, force: true });

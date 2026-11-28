@@ -366,6 +366,16 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
         settings: [
           { label: "Theme", targetId: "setting-theme", keywords: "light dark system color" },
           {
+            label: "Dynamic Theme",
+            targetId: "setting-dynamic-theme",
+            keywords: "dark start end schedule time night",
+          },
+          {
+            label: "Blinders Mode",
+            targetId: "setting-blinders-mode",
+            keywords: "dim bright images chat dark",
+          },
+          {
             label: "Left toolbar",
             targetId: "setting-left-toolbar",
             keywords: "rail auto-hide full slim dynamic layout",

@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { Markdown } from "@/components/ai-elements/markdown";
+import { ChatImage } from "./chat-image-blinders";
 import { Button } from "@/components/ui/button";
 import type { CakeArtifactV1 } from "../../contracts/artifacts/artifact-contract";
 
@@ -33,7 +34,7 @@ export function FileArtifact({
     );
   if (mimeType.startsWith("image/"))
     return (
-      <img
+      <ChatImage
         className="max-h-full max-w-full rounded-lg border border-border/65 object-contain"
         src={url}
         alt={artifact.title ?? name}

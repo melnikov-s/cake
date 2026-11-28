@@ -31,6 +31,10 @@ export type CakeHotkeyActionId = (typeof cakeHotkeyActionIds)[number];
 
 interface CakeAppearanceSettings {
   readonly theme: AppearanceMode;
+  readonly dynamicThemeEnabled: boolean;
+  readonly darkStart: string;
+  readonly darkEnd: string;
+  readonly blindersEnabled: boolean;
   readonly lightTheme: ColorThemeChoice;
   readonly darkTheme: ColorThemeChoice;
   readonly projectAvatarsEnabled: boolean;

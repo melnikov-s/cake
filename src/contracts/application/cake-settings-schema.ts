@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { AppearanceMode, ColorThemeChoice } from "../themes/color-theme";
+import { localThemeTimePattern } from "../themes/local-theme-time";
 import { cakeHotkeyActionIds, cakeSettingsSectionIds } from "./cake-settings-data";
 
 const CakeSettingsSectionId = Schema.Literals(cakeSettingsSectionIds);
@@ -8,8 +9,13 @@ export const CakeSettingsGetInput = Schema.Struct({
   section: CakeSettingsSectionId,
 });
 
+const LocalThemeTime = Schema.String.check(Schema.isPattern(localThemeTimePattern));
 const AppearanceChanges = Schema.Struct({
   theme: Schema.optionalKey(AppearanceMode),
+  dynamicThemeEnabled: Schema.optionalKey(Schema.Boolean),
+  darkStart: Schema.optionalKey(LocalThemeTime),
+  darkEnd: Schema.optionalKey(LocalThemeTime),
+  blindersEnabled: Schema.optionalKey(Schema.Boolean),
   lightTheme: Schema.optionalKey(ColorThemeChoice),
   darkTheme: Schema.optionalKey(ColorThemeChoice),
   projectAvatarsEnabled: Schema.optionalKey(Schema.Boolean),
@@ -59,6 +65,7 @@ export const windowSettingsUpdateHelp = {
     "Patch one per-window settings section in the Cake window showing the calling chat and return its committed settings.",
   guidance: [
     "Call settings.window.get before updating a section. Unspecified fields remain unchanged.",
+    "Appearance: Dynamic Theme overrides the fallback theme while enabled. darkStart and darkEnd are local HH:mm (24-hour); equal times mean always light. Blinders only shade chat images in effective dark mode.",
     "For hotkeys, null restores the default binding and an empty string disables the shortcut.",
     "Standalone side-specific Option/Alt taps use AltRight or AltLeft (not generic Alt). The toggle-dictation-mute action is unbound by default.",
     "Backend and Pi settings use settings.list/get/update instead.",

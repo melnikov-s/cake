@@ -10,6 +10,8 @@ export function AttachmentTile({
   name,
   displayName = name,
   imageSrc,
+  image,
+  imageActions,
   caption,
   onRemove,
   onClick,
@@ -19,6 +21,9 @@ export function AttachmentTile({
   name: string;
   displayName?: string;
   imageSrc?: string;
+  /** Custom thumbnail and separate actions, so a reveal never nests inside a preview button. */
+  image?: ReactNode;
+  imageActions?: ReactNode;
   /** One muted line under a text label, e.g. where the attachment came from. */
   caption?: ReactNode;
   onRemove?(): void;
@@ -28,35 +33,37 @@ export function AttachmentTile({
 }) {
   const bodyClassName = cn(
     "flex h-full w-full items-center justify-center rounded-lg font-mono text-xs font-normal leading-4 text-foreground",
-    imageSrc ? "overflow-hidden p-1" : caption ? "flex-col gap-1 px-4 py-3" : "px-4 py-6",
+    image || imageSrc ? "overflow-hidden p-1" : caption ? "flex-col gap-1 px-4 py-3" : "px-4 py-6",
   );
-  const content = imageSrc ? (
-    <img
-      src={imageSrc}
-      alt={name}
-      title={name}
-      draggable={false}
-      className="h-full w-full rounded-md object-contain"
-    />
-  ) : (
-    <>
-      <span
-        className="min-w-0 line-clamp-2 whitespace-pre-line text-center [overflow-wrap:anywhere]"
-        data-slot="attachment-label"
+  const content =
+    image ??
+    (imageSrc ? (
+      <img
+        src={imageSrc}
+        alt={name}
         title={name}
-      >
-        {displayName}
-      </span>
-      {caption && (
+        draggable={false}
+        className="h-full w-full rounded-md object-contain"
+      />
+    ) : (
+      <>
         <span
-          className="flex max-w-full min-w-0 items-center gap-1 font-sans text-muted-foreground"
-          data-slot="attachment-caption"
+          className="min-w-0 line-clamp-2 whitespace-pre-line text-center [overflow-wrap:anywhere]"
+          data-slot="attachment-label"
+          title={name}
         >
-          {caption}
+          {displayName}
         </span>
-      )}
-    </>
-  );
+        {caption && (
+          <span
+            className="flex max-w-full min-w-0 items-center gap-1 font-sans text-muted-foreground"
+            data-slot="attachment-caption"
+          >
+            {caption}
+          </span>
+        )}
+      </>
+    ));
   return (
     <div
       className="relative h-20 w-48 shrink-0 rounded-lg border border-border bg-card/40"
@@ -73,6 +80,7 @@ export function AttachmentTile({
       ) : (
         <div className={bodyClassName}>{content}</div>
       )}
+      {imageActions}
       {onRemove && (
         <IconButton
           iconSize="inline"

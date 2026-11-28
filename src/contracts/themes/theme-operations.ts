@@ -18,6 +18,7 @@ const ThemeDetail = Schema.Struct({
 });
 export const ThemeState = Schema.Struct({
   appearance: AppearanceMode,
+  dynamicThemeEnabled: Schema.Boolean,
   systemColorScheme: ColorScheme,
   lightTheme: ColorThemeChoice,
   darkTheme: ColorThemeChoice,
@@ -44,7 +45,7 @@ export interface ThemeApplyInput extends Schema.Schema.Type<typeof ThemeApplyInp
 const commonGuidance = [
   "Uses the existing persisted appearance catalog in the Cake window showing the calling chat. Requires a connected eligible desktop window; never edit settings files.",
   "Use exact choice IDs from list/read/add, not display names. Custom names may repeat; add creates a new ID and never overwrites a theme. Only saved themes can be read or applied.",
-  "State reports saved Light/Dark slots, appearance (Light/Dark/System), OS scheme, and the effective live theme. Cake and embedded editors use the existing shared live theme projection; this is not an editor-render acknowledgement.",
+  "State reports saved Light/Dark slots, fallback appearance (Light/Dark/System), whether Dynamic Theme is on, OS scheme, and the effective live theme. Cake and embedded editors use the existing shared live theme projection; this is not an editor-render acknowledgement.",
   "A persistence failure is not success and can leave live in-memory changes. Read back before retrying; add always creates a new theme.",
 ];
 
@@ -123,9 +124,9 @@ export const themeOperationDefinitions = {
         "Select a saved theme for its Light/Dark slot, explicitly applying now or only when that mode is active.",
       guidance: [
         ...commonGuidance,
-        "application: now shows the theme, switching Light/Dark only if needed; when-active selects its slot only. Opposite slot stays unchanged.",
+        "application: now shows the theme, turning off Dynamic Theme and switching Light/Dark only if needed; when-active selects its slot only. Opposite slot stays unchanged.",
         "when-active saves the theme's own slot without changing Light/Dark/System appearance. It is visible now only if that mode is active. Check visible and state.effective; never claim an inactive-slot selection is visible.",
-        "Use settings.window.update section:appearance changes:{theme:system|light|dark} to change appearance independently of selected themes.",
+        "Use settings.window.update section:appearance changes:{theme:system|light|dark} to change the fallback independently of selected themes. To override a running schedule, also set dynamicThemeEnabled:false.",
       ],
       examples: [{ input: { choice: "bundled:nord", application: "now" } }],
     },

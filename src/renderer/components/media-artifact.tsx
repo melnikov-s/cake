@@ -1,5 +1,7 @@
 import type { CakeArtifactV1 } from "../../contracts/artifacts/artifact-contract";
 
+import { ChatImage } from "./chat-image-blinders";
+
 export function MediaArtifact({
   artifact,
 }: {
@@ -11,7 +13,7 @@ export function MediaArtifact({
     referrerPolicy: "no-referrer" as const,
   };
   if (artifact.payload.mediaType === "image")
-    return <img {...common} alt={artifact.payload.alt ?? ""} />;
+    return <ChatImage {...common} alt={artifact.payload.alt ?? ""} />;
   if (artifact.payload.mediaType === "audio") return <audio {...common} controls />;
   if (artifact.payload.mediaType === "video") return <video {...common} controls />;
   return (

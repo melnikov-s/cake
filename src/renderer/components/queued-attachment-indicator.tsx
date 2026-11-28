@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Attachment } from "../../contracts/conversations/session-contract";
+import { ChatImage } from "./chat-image-blinders";
 import { AttachmentTile } from "./ui/attachment-tile";
 import { PaperclipIcon } from "./ui/icons";
 import { Popover, PopoverContent, PopoverNumberedIconTrigger } from "./ui/popover";
@@ -59,10 +60,17 @@ export function QueuedAttachmentIndicator({ attachments }: { attachments: readon
                   ? `${attachment.annotations.length} annotation${attachment.annotations.length === 1 ? "" : "s"}`
                   : attachment.name
               }
-              imageSrc={
-                attachment.kind === "image"
-                  ? `data:${attachment.mimeType};base64,${attachment.data}`
-                  : undefined
+              image={
+                attachment.kind === "image" ? (
+                  <ChatImage
+                    src={`data:${attachment.mimeType};base64,${attachment.data}`}
+                    alt={attachment.name}
+                    title={attachment.name}
+                    draggable={false}
+                    className="h-full w-full rounded-md object-contain"
+                    revealClassName="absolute bottom-1 left-1"
+                  />
+                ) : undefined
               }
             />
           ))}

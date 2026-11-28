@@ -1,6 +1,7 @@
 import { observer } from "r-state-tree/react";
 import type { SessionPresentationStore } from "../stores/SessionPresentationStore";
 import { formatSourceLocation } from "../../utils/source-location";
+import { ChatImage } from "./chat-image-blinders";
 import { FullscreenMessage } from "./fullscreen-message";
 import { FullscreenSurface } from "./fullscreen-surface";
 
@@ -22,8 +23,9 @@ export const FileLocationPreview = observer(function FileLocationPreview({
         title={preview.path}
         onClose={() => store.closeFilePreview()}
       >
-        <div className="flex h-full w-full items-center justify-center bg-muted/35 p-8">
-          <img
+        <div className="relative flex h-full w-full items-center justify-center bg-muted/35 p-8">
+          <ChatImage
+            revealClassName="absolute bottom-4 left-4"
             src={`data:${preview.mimeType};base64,${preview.data}`}
             alt={preview.path}
             draggable={false}

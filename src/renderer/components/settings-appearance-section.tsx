@@ -1,4 +1,5 @@
 import { observer } from "r-state-tree/react";
+import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { FilePicker } from "./ui/file-picker";
 import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
@@ -29,6 +30,49 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
               </SegmentedControlButton>
             ))}
           </SegmentedControlGroup>
+          <div className="-mx-3.5 divide-y divide-border/60 border-y border-border/60">
+            <div>
+              <SettingsToggle
+                id="setting-dynamic-theme"
+                label="Dynamic Theme"
+                description="Use a local schedule instead of Light, Dark, or System."
+                checked={appearance.dynamicThemeEnabled}
+                onChange={(enabled) => appearance.setDynamicThemeEnabled(enabled)}
+              />
+              {appearance.dynamicThemeEnabled && (
+                <div className="grid gap-2 px-3.5 pb-3">
+                  <div className="flex flex-wrap gap-3 text-xs font-medium">
+                    <label className="grid min-w-32 gap-1.5">
+                      Dark starts
+                      <Input
+                        type="time"
+                        value={appearance.darkStart}
+                        onChange={(event) => appearance.setDarkTime("start", event.target.value)}
+                      />
+                    </label>
+                    <label className="grid min-w-32 gap-1.5">
+                      Dark ends
+                      <Input
+                        type="time"
+                        value={appearance.darkEnd}
+                        onChange={(event) => appearance.setDarkTime("end", event.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    If the times match, Cake stays light.
+                  </p>
+                </div>
+              )}
+            </div>
+            <SettingsToggle
+              id="setting-blinders-mode"
+              label="Blinders Mode"
+              description="Shade bright chat images in dark mode until you reveal them."
+              checked={appearance.blindersEnabled}
+              onChange={(enabled) => appearance.setBlindersEnabled(enabled)}
+            />
+          </div>
           <SettingsThemeGallery appearance={appearance} mode="light" />
           <SettingsThemeGallery appearance={appearance} mode="dark" />
           <div className="flex flex-wrap items-center gap-2">

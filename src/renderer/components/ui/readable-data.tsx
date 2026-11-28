@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Predicate } from "effect";
 import type { JsonValue } from "../../../contracts/serialization/json-contract";
+import { ChatImage } from "../chat-image-blinders";
 import { AttachmentTile } from "./attachment-tile";
 import { DisclosureTrigger } from "./disclosure-trigger";
 import {
@@ -36,7 +37,21 @@ export function ReadableData({
   const visibleFields = image ? imageMetadata(fields ?? []) : fields;
   const content = (
     <div className="space-y-3 text-sm leading-relaxed [overflow-wrap:anywhere]">
-      {image && <AttachmentTile name="Context image" imageSrc={image} />}
+      {image && (
+        <AttachmentTile
+          name="Context image"
+          image={
+            <ChatImage
+              src={image}
+              alt="Context image"
+              title="Context image"
+              draggable={false}
+              className="h-full w-full rounded-md object-contain"
+              revealClassName="absolute bottom-1 left-1"
+            />
+          }
+        />
+      )}
       {textBlock && Predicate.isString(text) ? (
         <p className="whitespace-pre-wrap">{text}</p>
       ) : Array.isArray(value) ? (

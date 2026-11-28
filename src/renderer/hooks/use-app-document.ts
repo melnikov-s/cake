@@ -10,7 +10,7 @@ export function useAppDocument(root: RootStore) {
   useLayoutEffect(() => {
     appearance.setSystemColorScheme(systemTheme);
   }, [appearance, systemTheme]);
-  const mode = appearance.theme;
+  const mode = appearance.documentMode;
   const customTheme = appearance.activeCustomTheme;
   useLayoutEffect(() => {
     applyDocumentTheme(mode, customTheme);

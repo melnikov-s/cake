@@ -17,15 +17,38 @@ import type {
   WorkLogsExpansion,
 } from "../../contracts/conversations/session-contract";
 
+import {
+  defaultDarkStart,
+  defaultDarkEnd,
+  localThemeTimePattern,
+} from "../../contracts/themes/local-theme-time";
+import { scheduledColorScheme, watchDynamicTheme } from "../lib/dynamic-theme";
 import { LeftToolbarSettingsStore } from "./LeftToolbarSettingsStore";
 
 /** Owns window appearance and shared work-log presentation preferences. */
 export class AppearanceSettingsStore extends Store<Record<string, never>> {
+  constructor(props: AppearanceSettingsStore["props"]) {
+    super(props);
+    this.effect(() => {
+      if (!this.dynamicThemeEnabled || !globalThis.window) return;
+      const start = this.darkStart;
+      const end = this.darkEnd;
+      return watchDynamicTheme((now) => {
+        this.scheduledMode = scheduledColorScheme(now, start, end);
+      });
+    });
+  }
+
   @child get leftToolbar(): LeftToolbarSettingsStore {
     return createStore(LeftToolbarSettingsStore);
   }
 
   @snapshot theme: AppearanceMode = "system";
+  @snapshot dynamicThemeEnabled = false;
+  @snapshot darkStart = defaultDarkStart;
+  @snapshot darkEnd = defaultDarkEnd;
+  @snapshot blindersEnabled = false;
+  private scheduledMode: ColorScheme | undefined = undefined;
   @snapshot lightTheme: ColorThemeChoice = "bundled:cake-light";
   @snapshot darkTheme: ColorThemeChoice = "bundled:cake-dark";
   @snapshot importedThemes: ImportedColorTheme[] = observable([]);
@@ -66,6 +89,7 @@ export class AppearanceSettingsStore extends Store<Record<string, never>> {
     const choice = option?.choice ?? `bundled:cake-${mode}`;
     return {
       appearance: this.theme,
+      dynamicThemeEnabled: this.dynamicThemeEnabled,
       systemColorScheme: this.systemColorScheme,
       lightTheme: this.lightTheme,
       darkTheme: this.darkTheme,
@@ -106,13 +130,24 @@ export class AppearanceSettingsStore extends Store<Record<string, never>> {
     const { theme } = this.readSavedTheme(input.choice);
     const previous = this.themeState;
     this.setPreferredTheme(theme.type, theme.choice);
-    if (input.application === "now" && this.resolvedMode !== theme.type) this.setTheme(theme.type);
+    if (input.application === "now" && this.resolvedMode !== theme.type) {
+      this.setDynamicThemeEnabled(false);
+      this.setTheme(theme.type);
+    }
     const state = this.themeState;
     return { theme, previous, state, visible: state.effective.choice === theme.choice };
   }
 
+  get documentMode(): AppearanceMode {
+    return (this.dynamicThemeEnabled ? this.scheduledMode : undefined) ?? this.theme;
+  }
+
   get resolvedMode(): ColorScheme {
-    return this.theme === "system" ? this.systemColorScheme : this.theme;
+    return this.documentMode === "system" ? this.systemColorScheme : this.documentMode;
+  }
+
+  get shadeChatImages(): boolean {
+    return this.blindersEnabled && this.resolvedMode === "dark";
   }
 
   preferredTheme(mode: ColorScheme) {
@@ -218,6 +253,20 @@ export class AppearanceSettingsStore extends Store<Record<string, never>> {
     if (mode === "light") this.lightTheme = choice;
     else this.darkTheme = choice;
     this.selectedMode = mode;
+  }
+
+  setBlindersEnabled(enabled: boolean) {
+    this.blindersEnabled = enabled;
+  }
+
+  setDynamicThemeEnabled(enabled: boolean) {
+    this.dynamicThemeEnabled = enabled;
+  }
+
+  setDarkTime(boundary: "start" | "end", time: string) {
+    if (!localThemeTimePattern.test(time)) return;
+    if (boundary === "start") this.darkStart = time;
+    else this.darkEnd = time;
   }
 
   setProjectAvatarsEnabled(enabled: boolean) {
