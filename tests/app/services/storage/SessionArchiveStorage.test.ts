@@ -135,7 +135,10 @@ describe("SessionArchiveStorage", () => {
               yield* fs.copyFile(second.sessionFile, duplicate);
               const duplicateError = yield* locate().pipe(Effect.flip);
               expect(duplicateError.message).toContain("Session ID collision detected");
+              const directDuplicate = yield* storage.locate("session-1", second).pipe(Effect.flip);
+              expect(directDuplicate.message).toContain("Session ID collision detected");
               yield* fs.remove(duplicate);
+              expect(yield* storage.locate("session-1", second)).toBe("active");
 
               const legacy = cakeWorkspaceSessionDirectory(cwd, second.resolvedRoot);
               const legacyFile = `${legacy}/2026-01-01T00-00-00-000Z_session-1.jsonl`;
@@ -150,6 +153,7 @@ describe("SessionArchiveStorage", () => {
 
               yield* fs.remove(second.sessionFile);
               expect(yield* locate()).toEqual([]);
+              expect(yield* storage.locate("session-1", second)).toBeUndefined();
               // A former negative entry must not hide a newly created namespace.
               yield* fs.remove(directory, { recursive: true });
               yield* fs.writeFileString(directory, "not a directory");

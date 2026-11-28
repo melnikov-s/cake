@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import {
   Cache,
   Duration,
@@ -546,10 +546,17 @@ export const makeSessionArchiveStorageLive = (
         return yield* Effect.tryPromise({
           try: async () => {
             const file = index.find(sessionId);
-            return (
-              file !== undefined &&
-              (!shared || (await piSessionFileMatchesWorkingDirectory(cwd, sessionId, file)))
-            );
+            if (file === undefined) return false;
+            if (shared) return piSessionFileMatchesWorkingDirectory(cwd, sessionId, file);
+            // A directory version validates the names, not the original after
+            // that check. Re-stat the exact hit, never open a default-layout body.
+            try {
+              return (await lstat(file)).isFile();
+            } catch (cause) {
+              if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+                return false;
+              throw cause;
+            }
           },
           catch: (cause) => archiveError("locateAcross", sessionId, cause),
         });
@@ -558,11 +565,14 @@ export const makeSessionArchiveStorageLive = (
       const locate = Effect.fn("SessionArchiveStorage.locate")(
         function* (sessionId: string, location: SessionArchiveLocation) {
           yield* migrateLocation(location);
-          const routing = sessionRouting(directoryInput(location, false));
-          const present = routing.shared
-            ? yield* indexedMatch(sessionId, location.cwd, routing)
-            : Boolean(yield* findAt(sessionId, location, false));
-          if (!present) return undefined;
+          if (
+            !(yield* indexedMatch(
+              sessionId,
+              location.cwd,
+              sessionRouting(directoryInput(location, false)),
+            ))
+          )
+            return undefined;
           return (yield* readResolvedIds(location)).has(sessionId)
             ? ("resolved" as const)
             : ("active" as const);

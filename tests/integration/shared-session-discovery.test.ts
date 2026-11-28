@@ -102,6 +102,19 @@ function observeIO(directory: string) {
     list,
     lookup,
     stats,
+    listingWork: async () => {
+      const listings = await Promise.all(
+        asyncScans.mock.results.flatMap((result, index) =>
+          result.type === "return" && String(asyncScans.mock.calls[index]?.[0]) === directory
+            ? [result.value]
+            : [],
+        ),
+      );
+      return {
+        listings: listings.length,
+        names: listings.reduce((total, entries) => total + entries.length, 0),
+      };
+    },
     headerPaths: () => [
       ...transcriptPaths(headers.mock.calls),
       ...transcriptPaths(asyncHeaders.mock.calls),
@@ -126,7 +139,11 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => fsp.rm(root, { recursive: true, force: true })));
 });
 
-const signalRuntime = (f: Awaited<ReturnType<typeof fixture>>, projects: string[]) => {
+const signalRuntime = (
+  f: Awaited<ReturnType<typeof fixture>>,
+  projects: string[],
+  childRunning?: () => boolean,
+) => {
   const roots = { activeRoot: f.input.root, resolvedRoot: join(f.root, "resolved") };
   return ManagedRuntime.make(
     Layer.mergeAll(
@@ -148,6 +165,12 @@ const signalRuntime = (f: Awaited<ReturnType<typeof fixture>>, projects: string[
         },
       ),
       fakeCakeSessionRuntimes({
+        currentStatus: ({ sessionId }) =>
+          Effect.sync(() =>
+            sessionId === "child" && childRunning
+              ? { streaming: childRunning(), pending: false, persisted: true }
+              : undefined,
+          ),
         sessionIds: (location) =>
           streamSessionFileIds({
             workingDirectory: location.workingDirectory,
@@ -341,6 +364,7 @@ describe("shared-directory Pi discovery", () => {
               resolvedRoot: location.resolvedSessionDirectory,
             });
             const warm = io.counts();
+            const warmListing = yield* Effect.promise(io.listingWork);
             const headerStart = io.headerPaths().length;
             for (const sessionId of ["absent", "zzz-present"]) {
               const hooks = yield* makeTurnLifecycle({ sessionId, location });
@@ -360,7 +384,114 @@ describe("shared-directory Pi discovery", () => {
                 bodyStreams: warm.bodyStreams,
                 syncScans: warm.syncScans,
               });
+              expect(yield* Effect.promise(io.listingWork)).toEqual(warmListing);
             }
+            // Changing an unrelated filename invalidates the index once. Only
+            // the matched header is opened after rebuilding the filename index.
+            yield* Effect.promise(() =>
+              fsp.rename(
+                join(f.shared, filename("other-0")),
+                join(f.shared, filename("new-other")),
+              ),
+            );
+            const hooks = yield* makeTurnLifecycle({ sessionId: "zzz-present", location });
+            yield* hooks.onTurnSettled({
+              sessionId: "zzz-present",
+              turnId: "after-rename",
+              outcome: "aborted",
+            });
+            for (const observer of [first, second]) yield* observer.next;
+            expect(yield* Effect.promise(io.listingWork)).toEqual({
+              listings: warmListing.listings + 1,
+              names: warmListing.names + 250,
+            });
+            expect(io.headerPaths().slice(headerStart)).toEqual([own, own, own, own]);
+          }),
+        ),
+      );
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("warm default-layout membership never relists filenames across repeated activity and settlement", async () => {
+    const f = await fixture();
+    vi.stubEnv("PI_CODING_AGENT_SESSION_DIR", "");
+    const directory = workingDirectorySessionPath(f.cwd, f.input.root);
+    await fsp.mkdir(directory, { recursive: true });
+    const ids = [
+      "parent",
+      "child",
+      "standalone",
+      ...Array.from({ length: 247 }, (_, i) => `other-${i}`),
+    ];
+    await Promise.all(ids.map((id) => session(directory, id, f.cwd)));
+    let running = true;
+    const runtime = signalRuntime(f, [f.cwd], () => running);
+    const io = observeIO(directory);
+    try {
+      await runtime.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const families = yield* SessionFamilyStorage;
+            yield* families.addChild({
+              familyId: "family",
+              parentSessionId: "parent",
+              childSessionId: "child",
+              requestId: "first",
+              createdAt: timestamp,
+              projectPath: f.cwd,
+              parentWorkingDirectory: f.cwd,
+              childWorkingDirectory: f.cwd,
+            });
+            const location = signalLocation(f);
+            const first = yield* startSignalObserver();
+            const second = yield* startSignalObserver();
+            expect(first.model.signals.sessions).toHaveLength(250);
+            expect(second.model.signals.sessions).toHaveLength(250);
+            const scope = [first, second];
+            const child = yield* makeTurnLifecycle({ sessionId: "child", location });
+            const standalone = yield* makeTurnLifecycle({ sessionId: "standalone", location });
+            const listingWork = Effect.promise(io.listingWork);
+            const warm = yield* listingWork;
+            expect(warm).toEqual({ listings: 1, names: 250 });
+            const settle = (hooks: typeof child, sessionId: string) =>
+              hooks.onTurnSettled({ sessionId, turnId: "aborted", outcome: "aborted" });
+            const checkSignal = (sessionId: string, expected: boolean | undefined) =>
+              Effect.forEach(scope, (observer) =>
+                Effect.gen(function* () {
+                  yield* observer.next;
+                  expect(observer.model.signals.find(sessionId)?.running).toBe(expected);
+                  expect(observer.model.signals.isResolved(sessionId)).toBe(false);
+                }),
+              );
+            for (let repeat = 0; repeat < 3; repeat++) {
+              running = true;
+              yield* child.onTurnActivityChanged;
+              yield* checkSignal("child", true);
+              expect(yield* listingWork).toEqual(warm);
+              running = false;
+              yield* settle(child, "child");
+              yield* checkSignal("child", false);
+              expect(yield* listingWork).toEqual(warm);
+              yield* settle(standalone, "standalone");
+              yield* checkSignal("standalone", false);
+              expect(yield* listingWork).toEqual(warm);
+            }
+            // Removal via external move is visible to both windows with one relist;
+            // the next unchanged notice still performs no enumeration.
+            yield* Effect.promise(() =>
+              fsp.rename(join(directory, filename("child")), join(f.root, filename("child"))),
+            );
+            yield* settle(child, "child");
+            yield* checkSignal("child", undefined);
+            const moved = { listings: warm.listings + 1, names: warm.names + 249 };
+            expect(yield* listingWork).toEqual(moved);
+            yield* child.onTurnActivityChanged;
+            yield* checkSignal("child", undefined);
+            expect(yield* listingWork).toEqual(moved);
+            expect(io.headerPaths()).toEqual([]);
+            expect(io.counts().bodyStreams).toBe(0);
           }),
         ),
       );
