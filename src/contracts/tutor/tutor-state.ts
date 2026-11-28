@@ -136,6 +136,13 @@ export const TutorSelection = Schema.Union([
 ]);
 export type TutorSelection = typeof TutorSelection.Type;
 
+export const TutorDiagnosticStart = Schema.Struct({
+  itemId: TutorItemId,
+  sectionId: Schema.optionalKey(TutorItemId),
+  retry: Schema.Boolean,
+});
+export interface TutorDiagnosticStart extends Schema.Schema.Type<typeof TutorDiagnosticStart> {}
+
 export const TutorInlineMap = Schema.Struct({ skillMap: TutorTopic });
 export const TUTOR_CONTEXT_ENTRY = "cake.tutor-context/v1";
 export const TUTOR_RECORD_DIAGNOSTIC = "tutor_record_diagnostic";

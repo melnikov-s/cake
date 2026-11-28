@@ -31,6 +31,8 @@ import { mkdir } from "node:fs/promises";
 import {
   TUTOR_CITE_PAGE,
   TUTOR_LOAD_SECTION,
+  tutorDiagnosticPrompts,
+  type TutorDiagnosticStart,
   type TutorPdfChunk,
   type TutorSelection,
   type TutorState,
@@ -40,6 +42,7 @@ import { importTutorBook, readTutorPdfChunk } from "../tutor/book-files";
 import { isTutorPdfTool, tutorPdfRetrieval } from "./durable-tutor-pdf";
 import {
   markTutorContext,
+  tutorDiagnosticHistory,
   tutorRequestMessages,
   tutorTools,
   TUTOR_INSTRUCTIONS,
@@ -167,6 +170,7 @@ export type DurableCakeChatRuntime = CakeSessionRuntime & {
   readonly sideChats?: DurableSideChats;
   readonly tutor?: {
     select: (input: TutorSelection) => Promise<TutorState>;
+    startDiagnostic: (input: TutorDiagnosticStart, signal: AbortSignal) => Promise<boolean>;
     importPdf: (directory: string, source: string, signal: AbortSignal) => Promise<TutorState>;
     readPdfChunk: (directory: string, bookId: string, offset: number) => Promise<TutorPdfChunk>;
     subscribe: (notify: (state: TutorState) => void) => () => void;
@@ -1149,6 +1153,56 @@ export async function createDurableCakeChatRuntime(
           topics.select(input);
           return topics.read();
         }),
+      async startDiagnostic({ itemId, sectionId, retry }, signal) {
+        const submission = await switchTutorItem(async () => {
+          const active = topics.getContext();
+          if (
+            active?.id !== itemId ||
+            (active.kind === "book" ? active.activeSectionId : undefined) !== sectionId
+          )
+            throw new Error("The active Tutor lesson changed before the diagnostic could start");
+          if (active.diagnosticComplete) return;
+          const history = await tutorDiagnosticHistory(engine.root, active);
+          if (history === "started" || (history === "unanswered" && !retry)) return;
+          signal.throwIfAborted();
+          await markTutorContext(engine.root, active);
+          signal.throwIfAborted();
+          // The same admission path as chat, but with only the control prompt and no draft.
+          return admitInput(
+            tutorDiagnosticPrompts[active.kind],
+            "prompt",
+            [],
+            undefined,
+            false,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            true,
+          );
+        });
+        if (!submission) return false;
+        const settled = await submission.wait(BACKGROUND_CONTEXT);
+        if (settled.status === "unanswered")
+          throw new Error(
+            settled.detail === undefined ? settled.reason : JSON.stringify(settled.detail),
+          );
+        if (settled.type === "input" && settled.status === "done") {
+          const answer = await engine.root.commit(
+            (tx) => tx.entry(settled.answer),
+            BACKGROUND_CONTEXT,
+          );
+          if (
+            !answer?.model?.some(
+              (message) =>
+                message.role === "assistant" &&
+                message.content.some((block) => block.type === "text" && block.text.trim()),
+            )
+          )
+            throw new Error("Tutor did not send a question.");
+        }
+        return true;
+      },
       importPdf: (directory, source, signal) =>
         switchTutorItem(() =>
           importTutorBook(topics, directory, source, signal, (instructions, context, signal) =>

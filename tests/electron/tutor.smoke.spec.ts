@@ -24,7 +24,7 @@ interface FixtureDelta {
   }>;
 }
 
-test("Tutor isolates its tools and restores one conversation and two topics after restart", async () => {
+test("Tutor starts diagnostics in the new topic, retries failures, and resumes after restart", async () => {
   test.setTimeout(120_000);
   const info = test.info();
   const root = await mkdtemp(join(tmpdir(), "cake-tutor-smoke-"));
@@ -36,6 +36,7 @@ test("Tutor isolates its tools and restores one conversation and two topics afte
     "Can two parallel vectors span a plane?",
     "What changes if the vectors are not parallel?",
   ];
+  const counterpointQuestion = "Can two voices move in opposite directions?";
   const answers = [
     "The zero vector.",
     "No, they span one line.",
@@ -51,10 +52,10 @@ test("Tutor isolates its tools and restores one conversation and two topics afte
     for await (const part of incoming) body += part;
     const request = Value.Parse(fixtureRequest, JSON.parse(body));
     const isSummary = /Compaction: (?:compress message|merge lines)/.test(body);
-    response.writeHead(200, { "content-type": "text/event-stream" });
     const chunk = (delta: FixtureDelta, finish_reason: "stop" | "tool_calls" | null = null) =>
       `data: ${JSON.stringify({ id: "tutor-fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
     if (isSummary) {
+      response.writeHead(200, { "content-type": "text/event-stream" });
       response.end(
         chunk({ content: "practice: worked through vector span" }) +
           chunk({}, "stop") +
@@ -71,6 +72,22 @@ test("Tutor isolates its tools and restores one conversation and two topics afte
     const id = context.match(/"id":"([0-9a-f-]{36})","kind":"topic"/)?.[1];
     const latest = request.messages.at(-1);
     const latestText = JSON.stringify(latest?.content);
+    const starting = latestText.includes("Start the diagnostic");
+    const counterpoint = /Current Tutor topic.*"title":"Counterpoint"/.test(context);
+    if (
+      starting &&
+      counterpoint &&
+      requests.filter((entry) =>
+        JSON.stringify(entry.messages.at(-1)?.content).includes("Start the diagnostic"),
+      ).length === 2
+    ) {
+      response.writeHead(400, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({ error: { message: "Fixture refused the first Counterpoint attempt" } }),
+      );
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/event-stream" });
     let message = "";
     let tool: { name: string; args: object } | undefined;
     if (latest?.role === "tool") message = "Which pair of vectors would you test first?";
@@ -94,9 +111,11 @@ test("Tutor isolates its tools and restores one conversation and two topics afte
       tool = { name: "tutor_update_skill_map", args: { itemId: id, renderInlineCard: true } };
     } else if (latestText.includes(answers[1]!)) message = questions[2]!;
     else if (latestText.includes(answers[0]!)) message = questions[1]!;
-    else if (latestText.includes("Start the diagnostic")) {
+    else if (starting) {
       if (requests.length === 1) await gate;
-      message = `I'll ask three short questions, one at a time. ${questions[0]}`;
+      message = counterpoint
+        ? counterpointQuestion
+        : `I'll ask three short questions, one at a time. ${questions[0]}`;
     } else message = "Let's work on the active topic.";
     response.end(
       chunk(
@@ -186,7 +205,13 @@ test("Tutor isolates its tools and restores one conversation and two topics afte
     app = await launch();
     let page = await app.firstWindow();
     await page.setViewportSize({ width: 1300, height: 900 });
-    const openTutor = () => page.getByRole("button", { name: "Open Tutor" }).click();
+    const openTutor = async () => {
+      await page.getByRole("button", { name: "Open Tutor" }).click();
+      await page.mouse.move(380, 90);
+      await expect(
+        page.getByRole("navigation", { name: "Projects and global utilities" }),
+      ).toHaveAttribute("data-expanded", "false");
+    };
     await openTutor();
     const accessory = () => page.getByRole("complementary", { name: "Workspace" });
     const add = async (title: string) => {
@@ -198,11 +223,28 @@ test("Tutor isolates its tools and restores one conversation and two topics afte
     await add("Linear Algebra");
     const input = () => page.getByRole("combobox", { name: "Message Tutor" });
     await expect(accessory().getByRole("button", { name: /To-dos|Sessions/ })).toHaveCount(0);
-    await page.getByRole("button", { name: "Start diagnostic" }).click();
     await expect.poll(() => requests.length).toBe(1);
+    const startingStatus = () =>
+      page.getByRole("status", { name: "Starting diagnostic in progress" });
+    await expect(startingStatus()).toBeVisible();
     await expect(accessory().getByRole("button", { name: "New Socratic Topic" })).toBeDisabled();
+    await page.screenshot({
+      path: info.outputPath("tutor-starting-diagnostic.png"),
+      animations: "disabled",
+    });
+    await input().fill("Draft for the first question");
+    await page.getByRole("button", { name: "Open Cake Chat" }).click();
+    await openTutor();
+    await expect(startingStatus()).toBeVisible();
+    expect(requests).toHaveLength(1);
     releaseFirstQuestion!();
     await expect(page.getByText(questions[0]!, { exact: false })).toBeVisible();
+    await expect(startingStatus()).toBeHidden();
+    await expect(input()).toHaveValue("Draft for the first question");
+    await page.screenshot({
+      path: info.outputPath("tutor-first-question.png"),
+      animations: "disabled",
+    });
     for (let index = 0; index < answers.length; index++) {
       await input().fill(answers[index]!);
       await input().press("Enter");
@@ -226,7 +268,12 @@ test("Tutor isolates its tools and restores one conversation and two topics afte
       "tutor_update_skill_map",
     ];
     expect(requests[0]?.tools?.map(({ function: spec }) => spec.name).sort()).toEqual(tools);
-    expect(JSON.stringify(requests[0]?.messages)).toContain("Current Tutor topic");
+    expect(
+      requests[0]?.messages
+        .filter(({ role }) => role === "system" || role === "developer")
+        .map(({ content }) => String(content))
+        .join("\n"),
+    ).toMatch(/Current Tutor topic.*"title":"Linear Algebra"/);
     await accessory().getByRole("button", { name: "Skill Map" }).click();
     const map = () => accessory().locator('[data-slot="tutor-accessory-skill-map"]');
     await expect(map()).toContainText("50% mastery");
@@ -236,8 +283,13 @@ test("Tutor isolates its tools and restores one conversation and two topics afte
     });
     await accessory().getByRole("button", { name: "Library", exact: true }).click();
     await add("Counterpoint");
-    await page.getByRole("button", { name: "Start diagnostic" }).click();
     await expect(page.getByRole("separator", { name: "Topic: Counterpoint" })).toBeAttached();
+    await expect(page.getByText(/Could not start the diagnostic/)).toBeVisible();
+    const retry = page.getByRole("button", { name: "Retry diagnostic" });
+    await expect(retry).toBeEnabled();
+    await retry.click();
+    await expect(page.getByText(counterpointQuestion, { exact: true })).toBeVisible();
+    await expect(retry).toBeHidden();
     await expect(accessory().getByRole("button", { name: "New Socratic Topic" })).toBeEnabled();
     const second = requests.at(-1);
     expect(
@@ -246,11 +298,18 @@ test("Tutor isolates its tools and restores one conversation and two topics afte
         .map((message) => JSON.stringify(message.content))
         .join("\n"),
     ).toMatch(/Current Tutor topic.*Counterpoint/);
+    const diagnosticStarts = () =>
+      requests.filter((request) =>
+        JSON.stringify(request.messages.at(-1)?.content).includes("Start the diagnostic"),
+      ).length;
+    expect(diagnosticStarts()).toBe(3); // Two new topics, one intentional retry.
     await app.close();
     app = await launch();
     page = await app.firstWindow();
     await openTutor();
     await expect(page.getByRole("heading", { name: "Counterpoint", exact: true })).toBeVisible();
+    await expect(page.getByText(counterpointQuestion, { exact: true })).toBeVisible();
+    await expect(startingStatus()).toBeHidden();
     await accessory()
       .getByRole("button", { name: /Linear Algebra/ })
       .click();
@@ -258,6 +317,7 @@ test("Tutor isolates its tools and restores one conversation and two topics afte
     await expect(map()).toContainText("50% mastery");
     await page.getByRole("button", { name: "Show progress", exact: true }).click();
     await expect(inline()).toHaveCount(2);
+    expect(diagnosticStarts()).toBe(3);
     await expect(inline().last()).toContainText("Span and independence");
     expect(JSON.stringify(requests.at(-1)?.messages)).toContain(
       "Distinguishes parallel vectors from a basis.",
