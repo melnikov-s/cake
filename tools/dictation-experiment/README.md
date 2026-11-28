@@ -1,0 +1,161 @@
+# Offline dictation over TV speech
+
+This experiment replays mono PCM at microphone speed into Cake’s **unchanged native Parakeet TDT v2/Core ML helper**. It doesn't launch Cake, edit settings, access the microphone, upload files, or persist a voiceprint. Setup fetches public assets; replay works offline. None of this code runs in the product.
+
+- `raw`: stock first-speaker filter off.
+- `filter`: stock first-speaker filter on, with a fresh listening round per case and speaker models prepared before playback.
+- `extractor`: the prior pinned `open-voicefilter-lite` INT8 mask and d-vector ONNX models, with default CPU-provider scheduling. A clean enrollment clip conditions the mask; the output goes to the filter-off helper.
+- `separator`: a 16 kHz Asteroid Conv-TasNet model splits each 1.6 s window into two tracks. The same d-vector encoder scores sufficiently strong tracks against separate clean enrollment. Only the center 800 ms of a confident match reaches the filter-off helper; ambiguous or unmatched blocks become silence. This adds **400 ms of lookahead after each block** plus compute. The native app is not involved.
+
+The previous extractor leaked TV-only speech outright. Scoring its outputs directly did not show a usable margin in a two-pair probe: on overlapping 800 ms windows, TV-only scored up to 0.48 cosine, while B at equal volume peaked at 0.45 on the input and 0.43 on the extracted signal. Forcing the upstream adaptive mask to full weight changed attenuation by about 1 dB in that probe, without creating a useful margin. Separating both voices first can expose enough of the target to score it, rather than asking a verifier to reject a still-mixed signal.
+
+`separator` uses fixed experimental cutoffs selected with pairs A/B: candidate track RMS must be at least 10% of the louder track's. A single eligible track requires cosine ≥0.56; with two eligible tracks, the best requires cosine ≥0.56 and a ≥0.05 margin, or cosine ≥0.52 and a ≥0.20 margin. The separator restores a common gain by projecting the sum of its two sources onto the input (scale is arbitrary under its training loss). It never boosts a quiet output to a target volume; the scoring copy is RMS-normalized. There is no raw fallback on rejection, and 5 ms edge ramps reduce block clicks. This is not speaker authentication.
+
+## Reproduce on Apple Silicon
+
+From the Cake checkout with its development dependencies already installed, use a private scratch folder **outside the repository**. These setup commands fetch public assets; replay and tests do not fetch anything. Use the existing compatible Parakeet model **directory only**, not its settings file. See [the dictation setup and model attribution](../../docs/development/dictation.md) if you need to acquire it.
+
+```sh
+scratch=$(mktemp -d)
+model='/absolute/path/to/parakeet-tdt-v2-coreml-directory'
+
+pnpm validation:run -- node scripts/build-dictation.mjs "$scratch/native"
+uv venv --python 3.12 "$scratch/venv"
+uv pip sync --python "$scratch/venv/bin/python" tools/dictation-experiment/requirements.txt
+uv pip install --no-deps --python "$scratch/venv/bin/python" \
+  -r tools/dictation-experiment/requirements-separator.txt
+
+git clone https://github.com/linsanzhu/open-voicefilter-lite.git "$scratch/ovfl"
+git -C "$scratch/ovfl" checkout bfb557cb27f4ccd5ed8860a107aba9a0345d27ae
+curl -fL 'https://huggingface.co/JorisCos/ConvTasNet_Libri2Mix_sepclean_16k/resolve/e1ef95ab7a037950f3a606b9a56760cf94701d3d/pytorch_model.bin' \
+  -o "$scratch/convtasnet.bin"
+curl -fL https://www.openslr.org/resources/12/test-clean.tar.gz -o "$scratch/test-clean.tar.gz"
+shasum -a 256 "$scratch/test-clean.tar.gz"
+# 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23
+tar -xzf "$scratch/test-clean.tar.gz" -C "$scratch" \
+  LibriSpeech/test-clean/6930 LibriSpeech/test-clean/1320 \
+  LibriSpeech/test-clean/5639 LibriSpeech/test-clean/7176 LibriSpeech/test-clean/1089 \
+  LibriSpeech/SPEAKERS.TXT LibriSpeech/LICENSE.TXT
+
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 HF_HUB_OFFLINE=1
+pnpm validation:run -- bash -euc '
+  for mode in separator raw filter extractor; do
+    "$1/venv/bin/python" -B tools/dictation-experiment/benchmark.py --mode "$mode" \
+      --helper "$1/native/cake-dictation" --model "$2" \
+      --corpus "$1/LibriSpeech/test-clean" --extractor-checkout "$1/ovfl" \
+      --separator-weights "$1/convtasnet.bin" --enroll-public-voices > "$1/$mode.jsonl"
+  done
+' _ "$scratch" "$model"
+```
+
+Allow roughly 12 minutes, plus model downloads and helper build. `--case substring` selects cases (for example `--case short`). The ONNX code revision and weights used by each arm are checked before model initialization. PyTorch loads the pinned checkpoint with `weights_only=True`. The JSON lines include final transcripts, word counts, interim leakage, timings and `input_pcm_sha256` (matching hashes identify matching input PCM across arms). Keep generated results, recordings, packages and weights out of Git. To run the focused tests:
+
+```sh
+pnpm validation:run -- "$scratch/venv/bin/python" -B -m unittest discover -s tools/dictation-experiment
+```
+
+## Try your room with local recording replay
+
+Use the same setup, helper and weights as above; **skip the LibriSpeech download**. No need to open or change Cake. Using a local recorder of your choice, record with the Mac and mic in their usual positions. Use non-sensitive test words and playback you have permission to record, with no other people being recorded without consent. Use a private local folder (not Git or a synced folder). The script never records or copies audio and doesn't send it anywhere. It reads the named files only. The enrolled modes need a separate 2–20 s clean clip of you, TV off, with words different from the test clips; raw/filter don't read it. The embedding only lives in the replay process.
+
+Start with 5–15 s each: TV only and you silent; TV off and you speaking quietly; TV on while you say a short single word; a full sentence with TV already playing, then another with louder TV. Leave a second of actual room sound before and after speaking. Change only the TV volume between overlap takes. Record a longer uninterrupted trial if testing latency drift. The benchmark doesn't know your target:TV ratio from a single mic recording; label the volume conditions, don't treat them as calibrated dB. For each take, export mono 16 kHz WAV (or FLAC). For WAV/M4A inputs supported by macOS, this is a local conversion:
+
+```sh
+afconvert -f WAVE -d LEI16@16000 -c 1 "$scratch/input.m4a" "$scratch/input.wav"
+```
+
+Create `$scratch/room.json` (paths relative to it). Set `target` to the words you actually spoke (empty for TV-only); `tv` is optional, only if you already know the competing line. `onset_s` can be omitted, or set to the time you first speak within the recording to get the onset-to-native-text proxy.
+
+```json
+{
+  "enrollment": "enroll.wav",
+  "cases": [
+    { "name": "tv-only", "file": "tv-only.wav" },
+    { "name": "quiet", "file": "quiet.wav", "target": "The notebook is beside the lamp" },
+    { "name": "short-over-tv", "file": "short.wav", "target": "Blue" },
+    {
+      "name": "tv-leads",
+      "file": "overlap.wav",
+      "target": "Move the green folder to the top shelf",
+      "onset_s": 1.2
+    }
+  ]
+}
+```
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 HF_HUB_OFFLINE=1
+for mode in raw filter extractor separator; do
+  "$scratch/venv/bin/python" -B tools/dictation-experiment/benchmark.py --mode "$mode" \
+    --helper "$scratch/native/cake-dictation" --model "$model" \
+    --room-manifest "$scratch/room.json" --extractor-checkout "$scratch/ovfl" \
+    --separator-weights "$scratch/convtasnet.bin" --omit-transcript || break
+done
+```
+
+Each arm sees identical waveform samples at recorded levels plus a 1.6 s zero tail. The runner does not normalize, align, trim, or resample the inputs. `target_retained` measures the annotated target words recovered. If you didn't label the TV line, use `peak_hypothesis_words` on the TV-only cases: a value above zero means native text escaped at some point, even if the final response was blank. On overlap, an exact TV-leak count of zero with no TV reference means **unscored**, not no leakage. `--omit-transcript` keeps recognized text out of stdout; leave it off only if you want to review the text locally. Remove the private recordings and any output when done; don't send or commit them. This is a time-paced replay, not live dictation or an app-visible latency test.
+
+## Fixtures and measurements
+
+[OpenSLR LibriSpeech `test-clean`](https://www.openslr.org/12/) (CC BY 4.0), derived from LibriVox. The tracks are **real human speech** but the mixtures are **digital simulations**, not recordings of a TV in a room. “TV” is simply a second reader, with no music, room reflections, speaker coloration or microphone AGC. Speaker IDs, source tracks and roles:
+
+| Pair | Target enrollment  | Target scored utterance | TV utterance       |
+| ---- | ------------------ | ----------------------- | ------------------ |
+| A    | `6930-75918-0002`  | `6930-75918-0000`       | `1320-122617-0022` |
+| B    | `5639-40744-0006`  | `5639-40744-0008`       | `7176-88083-0008`  |
+| C    | `1089-134686-0000` | `1089-134686-0001`      | `1320-122617-0024` |
+
+All three pairs are male/male per the corpus metadata. C has an unseen target and unseen utterances for this iteration, but reuses A’s competing speaker; this is not an independent validation corpus. Each pair also has a quiet target-only case at −20 dB relative to its normal solo level (0.004 vs 0.04 RMS). References come from the corpus chapter transcripts except a manually identified 300 ms `place` crop from A (borrowed from Cake’s native test). B’s seven-word question contains several short words. Each pair has target-only, TV-only, aligned-onset at target:TV +6/0/−6 dB, and TV leading by one second at 0 dB. A also has the isolated crop with and without 0 dB overlap, and a ~25 s continuous replay of its 0 dB pair repeated six times. The first 10 ms bin at or above 1% of each clip’s maximum bin RMS anchors onset (an estimate, not phoneme annotation). Ratios use the stems’ RMS over the common time interval; a shared peak limit preserves the ratio. All arms receive the same original fixture amplitudes and timing. All cases include 200 ms of leading silence and 1.6 s of tail silence. The extractor’s causal PCM reconstruction places output about 65 ms behind input (`(1200 − 160) / 16000` from the upstream window indexing). The runner doesn’t shift it earlier or normalize its output; it clips only if required by the helper’s PCM contract.
+
+**Retention and leakage.** Target retention counts in-order exact matches (longest common subsequence) against the target reference. TV leakage counts exact TV-reference tokens not in the target reference, capped by their TV counts. This is a conservative minimum: shared words, misspellings, inflections and novel substitutions are not attributed to the TV. Conversely, target reference matches can include shared words (e.g. an otherwise TV-only transcript containing `the`), so very small retention counts do not by themselves prove the target voice came through. `peak_tv_leaked` is the largest count in any single reply, including the final. No score conflates an empty transcript with successful target retention. In TV-only, the stock filter is expected to select the available speaker; it is not a user identity check.
+
+**Timing and queue.** A producer releases 10 ms hops by a monotonic clock, independent of decoding. In extractor mode it calls the upstream `step()` for each hop as it arrives. The helper receives approximately 800 ms batches at the stock raw capture threshold, with one native request in flight. `capture_lag` measures the production/processing lag past the latest hop deadline (including the processing spike when a block becomes available). `pcm_lag` instead measures delivery to the native queue against the original deadline of each corresponding output hop, so it reflects both lookahead and compute. `pcm_batch_end_lag_p95_ms` samples that lag at 800 ms source-time boundaries: the normal batching delay is not counted as front-end lag. For the prior extractor these measure dispatch only, not its separate ~65 ms waveform delay. `last_pcm_lag_ms` includes work done on padded final windows at EOF. `pending_pcm_high_water_ms` excludes the in-flight request and includes the normal 800 ms accumulation; the runner errors above the stock 8 s backlog limit. Native reply time measures round trips for nonfinal batches, not the frontend’s inherent window delays. The experiment uses speech defaults and raw recognition only, not vocabulary bias, utility cleanup or spoken commands.
+
+**Onset-to-text proxy.** The first correct first word must survive all later hypotheses and finalization; first words shared with the TV are excluded. `first_stable_target_word_partial_ms` is measured from scheduled target onset to that first nonfinal native reply; it is null if the word never stabilized or appeared only at finalization. `first_stable_target_word_ms` includes the final reply. Neither is compositor/visible-text latency. No Electron measurement was made: this runs at the native boundary without touching the app, settings files or window focus, and the existing Electron fixture provisions an isolated settings file. OS audio-device and renderer costs are excluded.
+
+**Resources.** CPU seconds (user + system) and peak RSS are process-wide, including startup/enrollment, separately for the Python driver and native helper. These aren’t power, thermal or Core ML accelerator utilization measurements. Per-hop extractor timing and the continuous case help distinguish steady-state workload from startup cost.
+
+## Results on Apple M4
+
+Apple M4 (4 performance + 6 efficiency cores), 16 GiB, macOS 26.3 (25D125), CPython 3.12.15 arm64, ONNX Runtime 1.24.4, and PyTorch 2.15.0 CPU. Used the same staged FluidAudio/Core ML 0.17.4 (protocol 5) helper as the prior experiment. The native dictation, renderer dictation, helper build and dictation service files did not change between the prior and current bases. All 21 Parakeet files matched the `ee09c569f73759e6d44c9bd16766f477b2b36d39` manifest.
+
+The earlier benchmark and its 15-case results are available in [the prior experiment](cake://session/32ededc6-6f9f-4b2e-aa3c-9a91fc839bfc?message=5426e12c) and commit `a4f6c648020727685740d745a4d7702c51be582d`. This iteration uses those fixtures plus three quiet solos and pair C. All four arms were run sequentially, 24 cases and 162.13 s of offered audio per arm. Each arm started its own helper. Case-by-case matching `input_pcm_sha256` values verify identical inputs. These are observations from one host and three pairs, not population estimates. Startup differences reflect uncontrolled cache/OS state and are not latency improvements.
+
+| Digital replay                     | Target words retained: raw / filter / extractor / separator | Final exact TV words leaked: raw / filter / extractor / separator |
+| ---------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------- |
+| Normal target only, A+B+C          | 22 / 21 / 23 / **17** of 23                                 | —                                                                 |
+| Quiet target only (−20 dB), A+B+C  | 23 / 21 / 23 / **20** of 23                                 | —                                                                 |
+| TV only, A+B+C                     | —                                                           | 44 / 43 / 44 / **0** of 44                                        |
+| Aligned onset, target +6 dB, A+B+C | 8 / 1 / 9 / **16** of 23                                    | 0 / 12 / 9 / **0** of 38                                          |
+| Aligned onset, 0 dB, A+B+C         | 7 / 1 / 10 / **20** of 23                                   | 5 / 16 / 1 / **0** of 38                                          |
+| Aligned onset, target −6 dB, A+B+C | 3 / 2 / 3 / **16** of 23                                    | 37 / 18 / 36 / **0** of 38                                        |
+| TV leads by 1 s, A+B+C             | 3 / 3 / 3 / **15** of 23                                    | 25 / 18 / 29 / **3** of 38                                        |
+| 300 ms `place`, target only        | 1 / 1 / 1 / **0** of 1                                      | —                                                                 |
+| 300 ms `place`, 0 dB overlap       | 0 / 0 / 0 / **0** of 1                                      | 11 / 11 / 0 / **0** of 12                                         |
+| 24.96 s continuous 0 dB overlap, A | 38 / 1 / 40 / **45** of 48                                  | 0 / 0 / 0 / **0** of 54                                           |
+
+All three separator TV-only cases had no interim or final words. None of its aligned-onset cases had any exact TV words in an interim reply either. In pair B with TV leading, it returned `Bear, he told me too soon.` The one matching target word there (`me`) doesn't establish target recovery. In the short-overlap test the older extractor's empty final hid 10 exact TV words in an interim reply; the separator sent no hypothesis. For the held-out target C with louder TV, the separator produced `Duff it into you, his belly counselled him.` (7/8, 0 exact TV words); raw, filter and extractor each matched only one shared word and leaked 21, 13 and 21 exact TV words respectively. Exact leakage counts cannot rule out substitutions or extra speech.
+
+**Sustained native-boundary timing.** The continuous fixture was 24.96 s of offered audio. P95 values are within that case, not across sessions. `—` means unavailable or not applicable.
+
+| Metric (ms)                                               |    Raw | Filter |                         Extractor |       Separator |
+| --------------------------------------------------------- | -----: | -----: | --------------------------------: | --------------: |
+| Capture deadline lag, p95                                 |   2.34 |   4.49 |                              4.54 |          448.08 |
+| Front-end compute, p95 / max (hop or block as applicable) |      — |      — |                       0.59 / 1.48 | 679.40 / 703.41 |
+| PCM dispatch lag at 800 ms boundaries, p95                |   2.41 |   4.68 | 3.98 (plus ~65 ms waveform delay) |         1082.25 |
+| Last PCM dispatch lag                                     |   2.14 |   0.77 |                              1.61 |            3.09 |
+| Native nonfinal round trip, p95                           | 119.91 | 179.35 |                            101.51 |          118.16 |
+| Native pending PCM high-water                             |    800 |    800 |                               800 |             800 |
+| Target onset to stable first word in a native partial     |      — |      — |                                 — |          2642.2 |
+
+Both enrolled arms kept up on this run. The new separator completed the 24.96 s case in 25.18 s (including the final reply); part of its tail was already silent. Its block cost stayed below the 800 ms block period, but lookahead and block compute delayed dispatch by about **1.08 s** at p95 even before decoding. A separator-only repeat (`--case continuous-overlap`) had the identical final transcript and 800 ms queue high-water, with 451 ms p95 block compute, 853 ms p95 dispatch lag at block ends, and 2.35 s to the stable first word in a native partial. It is not a latency improvement over the old extractor in the matched run. The old extractor had fallen behind in the earlier M4 experiment (1.57 s p95 capture lag on this fixture); that slowdown did not recur here, so the cross-run difference cannot be credited to the new candidate. The separator's 0 dB single-utterance first-word partials for A/B/C arrived after 2.32 / 2.42 / 3.94 s; the old extractor got A/B after 4.69 / 1.48 s and never got C. Missing first words are not timing wins.
+
+Over the full suite, driver CPU seconds / peak RSS were 4.01 s / 55.0 MiB (`raw`), 3.83 s / 55.2 MiB (`filter`), 382.39 s / 337.9 MiB (`extractor`), and 101.12 s / 562.5 MiB (`separator`). The new candidate used about 74% less driver CPU than the prior extractor but more peak memory, and far more driver CPU than stock. No arm clipped samples or crossed the backlog cap. This is not a power or thermal measurement.
+
+The separator failed the isolated 300 ms word even without TV; with TV, it returned no word and no attributable leakage. That is a miss, not a successful short-speech result. It also lost five of B's seven words in the normal solo case. This is worth testing with full sentences via private room replay, but not a replacement for Cake dictation. Room-manifest smoke replay in a fresh environment used two public WAV files, not room audio: raw and separator both retained 8/8 solo words, and raw emitted 12 words in the TV-only replay while the separator emitted none. Input hashes matched and `--omit-transcript` removed final text from JSONL. No live mic, external TV or Electron run was attempted; acoustics and app-visible latency were not measured. Do not infer room performance, speaker authentication or redistribution rights from this run.
+
+## Licensing scope
+
+[Conv-TasNet `JorisCos/ConvTasNet_Libri2Mix_sepclean_16k`](https://huggingface.co/JorisCos/ConvTasNet_Libri2Mix_sepclean_16k/tree/e1ef95ab7a037950f3a606b9a56760cf94701d3d), by Cosentino Joris, is derived from LibriSpeech. The model card frontmatter says CC BY-SA 4.0; its license notice says CC BY-SA 3.0. Do not treat this experiment as redistribution clearance (or the checkpoint as a shipping dependency). The benchmark reads the unchanged local checkpoint and does not include it.
+
+The upstream repository includes Apache-2.0 license text. Its README attributes the bundled d-vector weights to the [`maum-ai/voicefilter` checkpoint](https://github.com/maum-ai/voicefilter); that repository did not expose license metadata via GitHub’s license API during this experiment. The upstream README separately mentions LibriSpeech, MUSAN and VoxCeleb2 (via the pretrained speaker model). The software license does **not** establish redistribution rights for the exact checkpoints or settle training-source obligations. Verify the mask and embedding checkpoint grants and provenance before any redistribution. This prototype neither redistributes the weights nor proposes shipping Python/ONNX Runtime.
