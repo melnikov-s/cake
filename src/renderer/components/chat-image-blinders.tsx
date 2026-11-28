@@ -3,7 +3,8 @@ import { observer, useOptionalStore } from "r-state-tree/react";
 import { sampleImageBrightness, type ImageBrightness } from "../lib/image-brightness";
 import { cn } from "../lib/utils";
 import { RootStore } from "../stores/RootStore";
-import { Button } from "./ui/button";
+import { IconButton } from "./ui/icon-button";
+import { EyeIcon } from "./ui/icons";
 
 /** Call from an observer keyed to one image source so inline and fullscreen share its blinders. */
 export function useImageBlinders() {
@@ -32,36 +33,37 @@ export function useImageBlinders() {
     onError() {
       setBrightness("dark");
     },
-    showControl: enabled && (brightness === "bright" || brightness === "unknown"),
-    removed,
-    toggle: () => setRemoved((value) => !value),
+    showControl: enabled && !removed && (brightness === "bright" || brightness === "unknown"),
+    reveal: () => setRemoved(true),
   };
 }
 
 export function ImageBlindersButton({
   blinders,
-  alt,
+  className,
+  focusAfterReveal = blinders.imageRef,
 }: {
   blinders: ReturnType<typeof useImageBlinders>;
-  alt: string;
+  className?: string;
+  focusAfterReveal?: { readonly current: HTMLElement | null };
 }) {
   if (!blinders.showControl) return null;
-  const label = blinders.removed ? "Restore blinders" : "Remove blinders";
   return (
-    <Button
-      size="sm"
-      variant="outline"
-      // With touch (including hybrid devices), keep the action tappable without hover.
-      className="absolute right-[min(0.5rem,10%)] bottom-[min(0.5rem,10%)] hidden dark:inline-flex [@media(hover:hover)_and_(not_(any-pointer:coarse))]:pointer-events-none [@media(hover:hover)_and_(not_(any-pointer:coarse))]:opacity-0 group-hover/blinders:pointer-events-auto group-hover/blinders:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
-      aria-label={alt ? `${label}: ${alt}` : label}
+    <IconButton
+      ariaLabel="Remove blinders"
+      className={cn(
+        "absolute top-[min(0.5rem,10%)] right-[min(0.5rem,10%)] hidden size-8 bg-popover text-popover-foreground shadow-xs ring-1 ring-border/75 hover:bg-muted focus-visible:outline-ring dark:grid [@media(any-pointer:coarse)]:size-11",
+        className,
+      )}
       onClick={(event) => {
         event.preventDefault(); // Markdown may link the image.
         event.stopPropagation();
-        blinders.toggle();
+        if (event.detail === 0) focusAfterReveal.current?.focus({ preventScroll: true });
+        blinders.reveal();
       }}
     >
-      {label}
-    </Button>
+      <EyeIcon />
+    </IconButton>
   );
 }
 
@@ -81,8 +83,9 @@ const ChatImageSource = observer(function ChatImageSource({
 }: ChatImageProps) {
   const blinders = useImageBlinders();
   return (
-    <span className={cn("group/blinders relative inline-block max-w-full", frameClassName)}>
+    <span className={cn("relative inline-block max-w-full", frameClassName)}>
       <img
+        tabIndex={-1}
         {...props}
         ref={blinders.imageRef}
         className={cn(className, blinders.className)}
@@ -95,7 +98,7 @@ const ChatImageSource = observer(function ChatImageSource({
           onError?.(event);
         }}
       />
-      <ImageBlindersButton blinders={blinders} alt={props.alt ?? ""} />
+      <ImageBlindersButton blinders={blinders} />
     </span>
   );
 });

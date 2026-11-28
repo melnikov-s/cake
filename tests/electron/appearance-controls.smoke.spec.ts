@@ -1,15 +1,39 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { seedBlindersComparison } from "../../scripts/visual-capture/scenarios";
 import { openProjectChat, openSettings } from "./fixtures/workspace-navigation";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 const imageName = "Appearance settings in light mode";
-const removeName = `Remove blinders: ${imageName}`;
-const restoreName = `Restore blinders: ${imageName}`;
+const secondImageName = "Second copy of the Appearance settings";
+const revealButton = (scope: Locator) =>
+  scope.getByRole("button", { name: "Remove blinders", exact: true });
+
+async function expectRevealAtRest(image: Locator, reveal: Locator) {
+  await expect(image).toHaveCSS("filter", shaded);
+  await expect(reveal).toBeVisible();
+  await expect(reveal).toBeEmpty(); // Its SVG is decorative, not a visible label.
+  await expect(reveal.locator("svg")).toBeVisible();
+  await expect(reveal).toHaveCSS("opacity", "1");
+  await expect(reveal).toHaveCSS("pointer-events", "auto");
+  expect(await image.evaluate((img) => img.matches(":hover"))).toBe(false);
+  expect(await reveal.evaluate((button) => button.matches(":hover, :focus"))).toBe(false);
+  const [photo, button] = await Promise.all([image.boundingBox(), reveal.boundingBox()]);
+  expect(button!.y - photo!.y).toBeGreaterThanOrEqual(0);
+  expect(button!.y - photo!.y).toBeLessThanOrEqual(8);
+  const rightInset = photo!.x + photo!.width - button!.x - button!.width;
+  expect(rightInset).toBeGreaterThanOrEqual(0);
+  expect(rightInset).toBeLessThanOrEqual(8);
+}
+
+const imageSize = (image: Locator) =>
+  image.evaluate((img) => {
+    const { width, height } = img.getBoundingClientRect();
+    return { width, height };
+  });
 const shaded = "brightness(0.25)";
 
 test("Dynamic Theme and Blinders preserve brightness and image controls across chat and fullscreen", async ({}, info) => {
@@ -53,8 +77,8 @@ test("Dynamic Theme and Blinders preserve brightness and image controls across c
         page.getByRole("button", { name: "Back to chat", exact: true }).click();
       // Park away from both the navigation rail and the image in every rest capture.
       const mouseAway = () => page.mouse.move(1238, 2);
-      const capture = (name: string) =>
-        page.screenshot({ path: info.outputPath(`${name}.png`), animations: "disabled" });
+      const capture = (image: Locator, name: string) =>
+        image.screenshot({ path: info.outputPath(`${name}.png`), animations: "disabled" });
       const dynamic = page.getByRole("switch", { name: "Dynamic Theme" });
       const blinders = page.getByRole("switch", { name: "Blinders Mode" });
       const html = page.locator("html");
@@ -100,22 +124,22 @@ test("Dynamic Theme and Blinders preserve brightness and image controls across c
 
       const opener = page.getByRole("button", { name: `View ${imageName} enlarged` });
       const inline = opener.getByRole("img");
-      const remove = page.getByRole("button", { name: removeName, exact: true });
-      const restore = page.getByRole("button", { name: restoreName, exact: true });
+      const remove = revealButton(opener.locator(".."));
+      const secondOpener = page.getByRole("button", { name: `View ${secondImageName} enlarged` });
+      const secondInline = secondOpener.getByRole("img");
+      const secondRemove = revealButton(secondOpener.locator(".."));
       await expect(inline).toHaveCSS("filter", "none");
       await expect
         .poll(() => inline.evaluate((img: HTMLImageElement) => img.naturalWidth))
         .toBeGreaterThan(0);
       await expect(remove).toHaveCount(0);
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-      const originalPixels = await inline.screenshot({ animations: "disabled" });
-      const inlineSize = () =>
-        inline.evaluate((img) => {
-          const { width, height } = img.getBoundingClientRect();
-          return { width, height };
-        });
-      const originalSize = await inlineSize();
-      await capture("01-inline-original");
+      // Keep the crop clear of the transcript's scroll fades in both states.
+      const centerInline = () =>
+        inline.evaluate((img) => img.scrollIntoView({ block: "center", behavior: "instant" }));
+      await centerInline();
+      const originalPixels = await capture(inline, "00-inline-original");
+      const originalSize = await imageSize(inline);
 
       await appearance();
       await blinders.click();
@@ -123,73 +147,84 @@ test("Dynamic Theme and Blinders preserve brightness and image controls across c
       await backToChat();
       await mouseAway();
       await expect(html).toHaveAttribute("data-theme", "dark");
-      await expect(inline).toHaveCSS("filter", shaded);
-      await expect(remove).toHaveCSS("opacity", "0");
-      await expect(remove).toHaveCSS("pointer-events", "none");
-      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-      expect(await inlineSize()).toEqual(originalSize);
-      await capture("02-inline-dimmed");
+      await expectRevealAtRest(inline, remove);
+      await centerInline();
+      expect(await imageSize(inline)).toEqual(originalSize);
+      await capture(inline, "01-inline-at-rest");
 
-      await inline.hover();
-      await expect(remove).toHaveCSS("opacity", "1");
-      await capture("03-inline-hover");
       await remove.click();
       await mouseAway();
-      await expect(restore).toHaveCSS("opacity", "0");
+      await expect(remove).toHaveCount(0);
       await expect(inline).toHaveCSS("filter", "none");
       await expect(page.getByRole("dialog", { name: imageName })).toHaveCount(0);
-      expect(await inlineSize()).toEqual(originalSize);
-      expect((await inline.screenshot({ animations: "disabled" })).equals(originalPixels)).toBe(
-        true,
+      expect(await imageSize(inline)).toEqual(originalSize);
+      const restoredPixels = await capture(inline, "02-inline-after-activation");
+      const largestChannelChange = await app.evaluate(
+        ({ nativeImage }, [before, after]) => {
+          const decode = (png: string) => nativeImage.createFromBuffer(Buffer.from(png, "base64"));
+          const original = decode(before);
+          const restored = decode(after);
+          const { width, height } = original.getSize();
+          if (restored.getSize().width !== width || restored.getSize().height !== height)
+            return 255;
+          const a = original.toBitmap();
+          const b = restored.toBitmap();
+          return a.reduce(
+            (delta, channel, index) => Math.max(delta, Math.abs(channel - b[index])),
+            0,
+          );
+        },
+        [originalPixels.toString("base64"), restoredPixels.toString("base64")] as const,
       );
-      await capture("04-inline-after-click");
+      // Chromium can round composited channels by one 8-bit step between captures.
+      expect(largestChannelChange).toBeLessThanOrEqual(1);
+      await expect(secondInline).toHaveCSS("filter", shaded);
+      await expect(secondRemove).toBeVisible();
 
-      // Cake reserves plain Tab for writing; Option+Tab uses native focus navigation.
-      await opener.focus();
-      await page.keyboard.press("Alt+Tab");
-      await expect(restore).toBeFocused();
-      await expect(restore).toHaveCSS("opacity", "1");
-      await page.keyboard.press("Space");
-      await expect(inline).toHaveCSS("filter", shaded);
-      await expect(remove).toBeFocused();
+      await opener.click();
+      const firstViewer = page.getByRole("dialog", { name: imageName, exact: true });
+      await expect(firstViewer.getByRole("img", { name: imageName })).toHaveCSS("filter", "none");
+      await expect(revealButton(firstViewer)).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(opener).toBeFocused();
 
       // The same open chat follows the schedule when the clock changes.
       await page.clock.setFixedTime(new Date(2026, 0, 16, 6, 30));
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       await expect(html).toHaveAttribute("data-theme", "light");
-      await expect(inline).toHaveCSS("filter", "none");
-      await expect(remove).toBeHidden();
+      await expect(secondInline).toHaveCSS("filter", "none");
+      await expect(secondRemove).toBeHidden();
       await page.clock.setFixedTime(new Date(2026, 0, 16, 18, 45));
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(inline).toHaveCSS("filter", shaded);
-
-      await opener.click();
-      await mouseAway();
-      const viewer = page.getByRole("dialog", { name: imageName, exact: true });
-      const enlarged = viewer.getByRole("img", { name: imageName });
-      const fullscreenRemove = viewer.getByRole("button", { name: removeName, exact: true });
-      const fullscreenRestore = viewer.getByRole("button", { name: restoreName, exact: true });
-      await expect(enlarged).toHaveCSS("filter", shaded);
-      await expect(fullscreenRemove).toHaveCSS("opacity", "0");
-      await enlarged.hover();
-      await expect(fullscreenRemove).toHaveCSS("opacity", "1");
-      await capture("05-fullscreen-hover");
-      await fullscreenRemove.click();
-      await mouseAway();
-      await expect(fullscreenRestore).toHaveCSS("opacity", "0");
-      await expect(enlarged).toHaveCSS("filter", "none");
-      await capture("06-fullscreen-after-click");
-      await viewer.getByRole("button", { name: `Exit fullscreen ${imageName}` }).focus();
-      await page.keyboard.press("Alt+Tab");
-      await expect(fullscreenRestore).toBeFocused();
-      await expect(fullscreenRestore).toHaveCSS("opacity", "1");
-      await page.keyboard.press("Enter");
-      await expect(enlarged).toHaveCSS("filter", shaded);
-      await page.keyboard.press("Space");
-      await expect(enlarged).toHaveCSS("filter", "none");
-      await page.keyboard.press("Escape");
-      await expect(opener).toBeFocused();
+      await expect(secondInline).toHaveCSS("filter", shaded);
       await expect(inline).toHaveCSS("filter", "none");
+
+      await secondOpener.click();
+      await mouseAway();
+      const viewer = page.getByRole("dialog", { name: secondImageName, exact: true });
+      const enlarged = viewer.getByRole("img", { name: secondImageName });
+      const fullscreenRemove = revealButton(viewer);
+      await expectRevealAtRest(enlarged, fullscreenRemove);
+      const fullscreenSize = await imageSize(enlarged);
+      await capture(enlarged, "03-fullscreen-at-rest");
+
+      // Cake reserves plain Tab for writing; Option+Tab uses native focus navigation.
+      await viewer.getByRole("button", { name: `Exit fullscreen ${secondImageName}` }).focus();
+      await page.keyboard.press("Alt+Tab");
+      await expect(fullscreenRemove).toBeFocused();
+      await expect(fullscreenRemove).toHaveCSS("outline-style", "solid");
+      await expect(fullscreenRemove).toHaveCSS("outline-width", "2px");
+      await page.keyboard.press("Space");
+      await expect(fullscreenRemove).toHaveCount(0);
+      await expect(enlarged).toHaveCSS("filter", "none");
+      await expect(enlarged).toBeFocused();
+      expect(await imageSize(enlarged)).toEqual(fullscreenSize);
+      await enlarged.blur();
+      await capture(enlarged, "04-fullscreen-after-activation");
+      await page.keyboard.press("Escape");
+      await expect(secondOpener).toBeFocused();
+      await expect(secondInline).toHaveCSS("filter", "none");
+      await expect(secondRemove).toHaveCount(0);
 
       // System-mode changes also drive protection. Composer attachments use the same policy.
       await appearance();
@@ -224,23 +259,27 @@ test("Dynamic Theme and Blinders preserve brightness and image controls across c
       );
       const brightAttachment = page.getByRole("img", { name: "bright.png", exact: true });
       const darkAttachment = page.getByRole("img", { name: "dark.png", exact: true });
-      const attachmentRemove = page.getByRole("button", {
-        name: "Remove blinders: bright.png",
+      const tileFor = (name: string) =>
+        page.locator('[data-slot="attachment-tile"]').filter({
+          has: page.getByRole("img", { name, exact: true }),
+        });
+      const attachmentRemove = revealButton(tileFor("bright.png"));
+      const dismissAttachment = tileFor("bright.png").getByRole("button", {
+        name: "Remove bright.png",
         exact: true,
       });
       await expect(brightAttachment).toHaveCSS("filter", shaded);
       await expect
         .poll(() => darkAttachment.evaluate((img: HTMLImageElement) => img.naturalWidth))
         .toBe(1);
-      await darkAttachment.hover();
       await expect(darkAttachment).toHaveCSS("opacity", "1");
       await expect(darkAttachment).toHaveCSS("filter", "none");
-      await expect(page.getByRole("button", { name: /blinders: dark\.png/ })).toHaveCount(0);
+      await expect(revealButton(tileFor("dark.png"))).toHaveCount(0);
       await page.emulateMedia({ colorScheme: "light" });
       await expect(brightAttachment).toHaveCSS("filter", "none");
       await page.emulateMedia({ colorScheme: "dark" });
       await expect(brightAttachment).toHaveCSS("filter", shaded);
-      await expect(attachmentRemove).toHaveCSS("opacity", "0");
+      await expect(attachmentRemove).toHaveCSS("opacity", "1");
 
       // Emulate a touch input, then tap without moving a mouse onto the image.
       const cdp = await page.context().newCDPSession(page);
@@ -248,15 +287,20 @@ test("Dynamic Theme and Blinders preserve brightness and image controls across c
       await expect(attachmentRemove).toHaveCSS("opacity", "1");
       await expect(attachmentRemove).toHaveCSS("pointer-events", "auto");
       const target = (await attachmentRemove.boundingBox())!;
+      const dismiss = (await dismissAttachment.boundingBox())!;
+      expect(target.width).toBeGreaterThanOrEqual(44);
+      expect(target.height).toBeGreaterThanOrEqual(44);
+      expect(target.x + target.width).toBeLessThanOrEqual(dismiss.x);
       await cdp.send("Input.dispatchTouchEvent", {
         type: "touchStart",
         touchPoints: [{ x: target.x + target.width / 2, y: target.y + target.height / 2 }],
       });
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       await expect(brightAttachment).toHaveCSS("filter", "none");
+      await expect(attachmentRemove).toHaveCount(0);
       await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
       await cdp.detach();
-      await page.getByRole("button", { name: "Remove bright.png" }).click();
+      await dismissAttachment.click();
       await expect(brightAttachment).toHaveCount(0);
     } finally {
       await app.close();

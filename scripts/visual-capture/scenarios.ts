@@ -5053,7 +5053,13 @@ export async function seedBlindersComparison(paths: ScenarioFixturePaths) {
   await mkdir(scratch, { recursive: true });
   await seedDurableChat(chat, [
     "Can you show me the light-theme settings?",
-    "Here’s the Appearance panel in light mode.\n\n![Appearance settings in light mode](captures/appearance-light.png)",
+    [
+      "Here’s the Appearance panel in light mode.",
+      "",
+      "![Appearance settings in light mode](captures/appearance-light.png)",
+      "",
+      "![Second copy of the Appearance settings](captures/appearance-light.png)",
+    ].join("\n"),
   ]);
   return join(scratch, "appearance-light.png");
 }

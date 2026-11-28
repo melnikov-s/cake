@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { IconButton } from "./icon-button";
@@ -12,6 +12,7 @@ export function AttachmentTile({
   imageSrc,
   image,
   imageActions,
+  previewRef,
   caption,
   onRemove,
   onClick,
@@ -24,6 +25,7 @@ export function AttachmentTile({
   /** Custom thumbnail and separate actions, so an image action never nests inside a preview button. */
   image?: ReactNode;
   imageActions?: ReactNode;
+  previewRef?: Ref<HTMLButtonElement>;
   /** One muted line under a text label, e.g. where the attachment came from. */
   caption?: ReactNode;
   onRemove?(): void;
@@ -74,7 +76,13 @@ export function AttachmentTile({
           {content}
         </PopoverTrigger>
       ) : onClick ? (
-        <Button variant="ghost" className={bodyClassName} aria-label={ariaLabel} onClick={onClick}>
+        <Button
+          ref={previewRef}
+          variant="ghost"
+          className={bodyClassName}
+          aria-label={ariaLabel}
+          onClick={onClick}
+        >
           {content}
         </Button>
       ) : (

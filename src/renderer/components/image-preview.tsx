@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from "react";
+import { useRef, useState, type ComponentProps } from "react";
 import { observer } from "r-state-tree/react";
 import { ImageBlindersButton, useImageBlinders } from "./chat-image-blinders";
 import { FullscreenSurface } from "@/components/fullscreen-surface";
@@ -36,6 +36,8 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
 }: ImagePreviewProps) {
   const [open, setOpen] = useState(false);
   const blinders = useImageBlinders();
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const fullscreenImage = useRef<HTMLImageElement>(null);
   const inlineImage: ComponentProps<"img"> = {
     ref: blinders.imageRef,
     src,
@@ -52,7 +54,7 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
         as={presentation === "image" ? "span" : "div"}
         label="Image actions"
         items={items}
-        className={cn("group/blinders relative inline-block max-w-full", className)}
+        className={cn("relative inline-block max-w-full", className)}
       >
         {presentation === "attachment" ? (
           <AttachmentTile
@@ -65,7 +67,17 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
                 className={cn("h-full w-full rounded-md object-contain", blinders.className)}
               />
             }
-            imageActions={<ImageBlindersButton blinders={blinders} alt={alt} />}
+            imageActions={
+              <ImageBlindersButton
+                blinders={blinders}
+                focusAfterReveal={previewButton}
+                // Leave room for the attachment's dismiss action, including its touch target.
+                className={
+                  onRemove ? "top-1 right-7 [@media(any-pointer:coarse)]:right-13" : undefined
+                }
+              />
+            }
+            previewRef={previewButton}
             ariaLabel={`View ${alt} enlarged`}
             onClick={() => setOpen(true)}
             onRemove={onRemove}
@@ -73,6 +85,7 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
         ) : (
           <>
             <Button
+              ref={previewButton}
               variant="ghost"
               className={cn(
                 "block h-auto max-w-full cursor-zoom-in overflow-hidden rounded-lg p-0 leading-none hover:bg-transparent",
@@ -84,7 +97,7 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
             >
               <img {...inlineImage} className={cn(imageClassName, blinders.className)} />
             </Button>
-            <ImageBlindersButton blinders={blinders} alt={alt} />
+            <ImageBlindersButton blinders={blinders} focusAfterReveal={previewButton} />
           </>
         )}
       </ContextMenu>
@@ -104,21 +117,19 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
           onClose={() => setOpen(false)}
         >
           <figure className="m-0 flex h-full w-full flex-col items-center justify-center gap-3 bg-muted/35 p-8">
-            <ContextMenu
-              label="Image actions"
-              items={items}
-              className="group/blinders relative max-w-full"
-            >
+            <ContextMenu label="Image actions" items={items} className="relative max-w-full">
               <img
+                ref={fullscreenImage}
                 src={src}
                 alt={alt}
+                tabIndex={-1}
                 draggable={false}
                 className={cn(
                   "max-h-[calc(100vh-112px)] max-w-full rounded-lg border border-border/65 bg-card object-contain shadow-xl",
                   blinders.className,
                 )}
               />
-              <ImageBlindersButton blinders={blinders} alt={alt} />
+              <ImageBlindersButton blinders={blinders} focusAfterReveal={fullscreenImage} />
             </ContextMenu>
             {error && <Callout variant="error">{error}</Callout>}
             {caption ? (
