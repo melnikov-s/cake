@@ -21,6 +21,7 @@ import {
   makeCakeSessionRuntimesLayer,
 } from "../../../src/services/pi/CakeSessionRuntimes";
 import { loadWorkspacePiSessionSummary } from "../../../src/services/pi/runtime/session-discovery";
+import { imageContent, promptText } from "../../../src/services/pi/runtime/user-message-transport";
 import { workingDirectorySessionPath } from "../../../src/services/storage/session-files";
 import { makeRuntimeRecoveryStorageTestLayer } from "../helpers/piRuntimeFixture";
 
@@ -41,7 +42,10 @@ const saved: SavedDraft = {
   status: "saved",
 };
 
-const fixture = Effect.fn("SavedDrafts.testFixture")(function* (withPending = false) {
+const fixture = Effect.fn("SavedDrafts.testFixture")(function* (
+  withPending = false,
+  draft: SavedDraft = saved,
+) {
   const directory = yield* Effect.acquireRelease(
     Effect.promise(() => mkdtemp(join(tmpdir(), "cake-draft-reconcile-"))),
     (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
@@ -107,14 +111,14 @@ const fixture = Effect.fn("SavedDrafts.testFixture")(function* (withPending = fa
     ),
   );
   const storage = yield* SavedDraftStorage.pipe(Effect.provideContext(context));
-  yield* storage.create(saved);
-  const claimed = yield* storage.claim(saved.sessionId, saved.revision, cwd);
-  const accept = (text = saved.text) =>
+  yield* storage.create(draft);
+  const claimed = yield* storage.claim(draft.sessionId, draft.revision, cwd);
+  const accept = (text = draft.text, attachments = draft.attachments) =>
     manager.appendMessage({
       role: "user",
       content: [
-        { type: "text", text },
-        { type: "image", data, mimeType: "image/png" },
+        { type: "text", text: promptText(text, [...attachments]) },
+        ...imageContent([...attachments]),
       ],
       timestamp: Date.now(),
     });
@@ -260,6 +264,100 @@ it.live.each(["partial write", "unrelated input", "wrong header", "orphan user"]
       expect(yield* f.persisted()).toContain(data);
       expect(yield* Effect.promise(() => readFile(f.sessionFile, "utf8"))).toBe(original);
     }),
+);
+
+it.live.each(["missing", "different", "matching"] as const)(
+  "checks %s contextual and image attachment payloads on refresh and explicit recovery",
+  (variant) =>
+    Effect.gen(function* () {
+      const image = {
+        kind: "image" as const,
+        data: "AQID",
+        mimeType: "image/png",
+        name: "same.png",
+      };
+      const context = {
+        kind: "source" as const,
+        name: "source",
+        selectedText: "Alpha",
+        location: { path: "/project/file", range: { start: { line: 1 }, end: { line: 1 } } },
+      };
+      const variants = [
+        { claim: [image], different: [{ ...image, data: "BAUG" }] },
+        { claim: [context], different: [{ ...context, selectedText: "Omega" }] },
+      ];
+      for (const { claim, different } of variants) {
+        for (const route of ["refresh", "explicit recovery"] as const) {
+          const f = yield* fixture(false, { ...saved, attachments: claim });
+          f.accept(
+            saved.text,
+            variant === "missing" ? [] : variant === "different" ? different : claim,
+          );
+          if (route === "refresh")
+            yield* reconcileInterrupted().pipe(Effect.provideContext(f.context));
+          else {
+            const recovery = yield* recoverUncertain(saved.sessionId, f.claimed.revision).pipe(
+              Effect.provideContext(f.context),
+              Effect.result,
+            );
+            expect(recovery._tag).toBe(variant === "matching" ? "Success" : "Failure");
+          }
+          const [record] = yield* f.storage.list();
+          if (variant === "matching")
+            expect(record).toMatchObject({ status: "activated", text: "", attachments: [] });
+          else expect(record).toEqual(f.claimed);
+        }
+      }
+    }),
+);
+
+it.live(
+  "accepts persisted image bytes with their generated original link but not a link alone",
+  () =>
+    Effect.gen(function* () {
+      const image = {
+        kind: "image" as const,
+        data: "AQID",
+        name: "image.png",
+        mimeType: "image/png",
+      };
+      const inputReference = {
+        kind: "input" as const,
+        id: crypto.randomUUID(),
+        name: image.name,
+        mimeType: image.mimeType,
+        byteLength: 3,
+      };
+      const originalPath = "/vault/original-image.png";
+      for (const withPixels of [false, true]) {
+        const f = yield* fixture(false, { ...saved, attachments: [image] });
+        f.accept(
+          saved.text,
+          withPixels
+            ? [{ ...image, inputReference, originalPath }]
+            : [{ kind: "file", name: image.name, path: originalPath, inputReference }],
+        );
+        yield* reconcileInterrupted().pipe(Effect.provideContext(f.context));
+        const [record] = yield* f.storage.list();
+        if (withPixels) expect(record).toMatchObject({ status: "activated", attachments: [] });
+        else expect(record).toEqual(f.claimed);
+      }
+    }),
+);
+
+it.live("keeps an uncertain file claim even when the saved row names a matching file", () =>
+  Effect.gen(function* () {
+    const attachment = { kind: "file" as const, name: "notes.txt", path: "/outside/notes.txt" };
+    const f = yield* fixture(false, { ...saved, attachments: [attachment] });
+    f.accept();
+    yield* reconcileInterrupted().pipe(Effect.provideContext(f.context));
+    const recovered = yield* recoverUncertain(saved.sessionId, f.claimed.revision).pipe(
+      Effect.provideContext(f.context),
+      Effect.result,
+    );
+    expect(recovered._tag).toBe("Failure");
+    expect(yield* f.storage.list()).toEqual([f.claimed]);
+  }),
 );
 
 it.live("two refreshes of one cold claim settle it once", () =>

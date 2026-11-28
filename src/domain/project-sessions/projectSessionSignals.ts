@@ -233,8 +233,8 @@ const projectChange = Effect.fn("ProjectSessions.projectSignalChange")(function*
       change.workingDirectory;
     const sessionDirectory =
       "sessionDirectory" in change ? change.sessionDirectory : configuration.sessionDirectory;
-    // Runtime activity does not change membership. Read resolution metadata without
-    // enumerating transcripts, including the family root authority for a late notice.
+    // Read resolution metadata without enumerating transcripts, including the
+    // family root authority for a late activity notice.
     const resolved = yield* archive.resolvedIds({
       cwd: family?.workingDirectory ?? workingDirectory,
       activeRoot: sessionDirectory,
@@ -242,15 +242,36 @@ const projectChange = Effect.fn("ProjectSessions.projectSignalChange")(function*
     });
     if (resolved.has(family?.parentSessionId ?? change.sessionId))
       return { _tag: "Resolved", sessionId: change.sessionId } as const;
-    return {
-      _tag: "Upserted",
-      session: yield* signalFor(
-        change.sessionId,
-        { ...change, workingDirectory, sessionDirectory },
-        families,
-        family,
-      ),
-    } as const;
+    const session = yield* signalFor(
+      change.sessionId,
+      { ...change, workingDirectory, sessionDirectory },
+      families,
+      family,
+    );
+    // Pending first turns can show live activity before Pi creates a transcript.
+    // Once idle, settlement and late activity/status notices may keep the row
+    // only if the same exact target is still a durable member.
+    if (!session.running) {
+      const namespace = yield* archive.locate(change.sessionId, {
+        cwd: workingDirectory,
+        activeRoot: sessionDirectory,
+        resolvedRoot: configuration.resolvedSessionDirectory,
+      });
+      if (namespace === "resolved")
+        return { _tag: "Resolved", sessionId: change.sessionId } as const;
+      if (namespace === undefined) {
+        const purpose = families.sessionPurposes?.find(
+          ({ sessionId }) => sessionId === change.sessionId,
+        )?.purpose;
+        return {
+          _tag: "Reconciled",
+          entries: [
+            { sessionId: change.sessionId, resolved: false, ...(purpose ? { purpose } : null) },
+          ],
+        } satisfies Reconciled;
+      }
+    }
+    return { _tag: "Upserted", session } as const;
   }
 });
 

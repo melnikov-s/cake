@@ -33,7 +33,7 @@ export class TranscriptAttachmentImagesStore extends Store<TranscriptAttachmentI
     return this.imageCache?.image(this.owner + referenceId) ?? this.loads.get(referenceId);
   }
 
-  remember(referenceId: string, mimeType: string, data: string) {
+  private remember(referenceId: string, mimeType: string, data: string) {
     batch(() => {
       this.loads.delete(referenceId);
       this.cacheForWrite().remember(this.owner + referenceId, `data:${mimeType};base64,${data}`);

@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { jsonObjectSchema } from "../../contracts/serialization/json-contract";
 import { Browser } from "../../services/browser/Browser";
 import { BrowserError } from "../../contracts/browser/browser-errors";
@@ -6,6 +6,7 @@ import { BrowserRpc } from "../protocol/BrowserRpc";
 import {
   RendererConnection,
   RendererConnectionMiddleware,
+  RendererDocumentLifetime,
 } from "../protocol/RendererConnectionMiddleware";
 
 const withConnection = <A, E, R>(operation: (connectionId: number) => Effect.Effect<A, E, R>) =>
@@ -13,9 +14,12 @@ const withConnection = <A, E, R>(operation: (connectionId: number) => Effect.Eff
 
 export const browserHandlers = BrowserRpc.middleware(RendererConnectionMiddleware).of({
   "browser.open-browser": (request) =>
-    withConnection((connectionId) =>
-      Effect.flatMap(Browser, (browser) => browser.open(connectionId, request)),
-    ),
+    Effect.gen(function* () {
+      const { connectionId } = yield* RendererConnection;
+      const document = yield* Effect.serviceOption(RendererDocumentLifetime);
+      const browser = yield* Browser;
+      return yield* browser.open(connectionId, request, Option.getOrUndefined(document));
+    }),
   "browser.close-browser-page": ({ sessionId }) =>
     withConnection((connectionId) =>
       Effect.flatMap(Browser, (browser) => browser.closeSession(connectionId, sessionId)).pipe(

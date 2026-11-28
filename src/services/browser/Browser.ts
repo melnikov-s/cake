@@ -29,6 +29,7 @@ export interface BrowserService {
   readonly open: (
     connectionId: number,
     input: { readonly sessionId: string; readonly url?: string; readonly startupUrl?: string },
+    document?: AbortSignal,
   ) => Effect.Effect<BrowserState, BrowserError>;
   readonly closeSession: (
     connectionId: number,

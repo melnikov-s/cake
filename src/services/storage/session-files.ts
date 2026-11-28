@@ -283,6 +283,7 @@ export async function readSessionDirectoryIndex(directory: string) {
   }
   return {
     empty: files.size === 0,
+    size: files.size,
     find: (sessionId: string) => {
       const path = files.get(sessionId);
       if (path === null) throw new Error(`Session ID collision detected: ${sessionId}`);

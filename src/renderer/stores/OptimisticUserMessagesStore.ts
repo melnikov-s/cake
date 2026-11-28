@@ -1,18 +1,16 @@
 import { widgetItemPart } from "../../utils/widget-item-parts";
-import { Store, computed, observable, untracked } from "r-state-tree";
+import { Store, computed, observable } from "r-state-tree";
 import type {
   Annotation,
   Attachment,
   UiPart,
 } from "../../contracts/conversations/session-contract";
-import type { TranscriptAttachmentImagesStore } from "./TranscriptAttachmentImagesStore";
 
 interface PendingUserMessage {
   /** Also the sender's client id, which admission adopts as the stored input's turn id. */
   id: string;
   turnId?: string;
   canonicalPartCount: number;
-  knownImageReferences: string[];
   expectedOccurrence: number;
   replacingEntryId?: string;
   text: string;
@@ -30,8 +28,6 @@ export interface OptimisticQueuedUserMessage {
 
 export interface OptimisticUserMessagesStoreProps {
   canonicalParts(): UiPart[];
-  /** Receives a sent image's pixels under the saved reference that replaces it. */
-  attachmentImages?(): TranscriptAttachmentImagesStore;
 }
 
 /** Owns optimistic user-message projection until the canonical transcript contains it. */
@@ -42,11 +38,9 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
     super(props);
     this.effect(() => {
       const reconciled = this.pending.filter((message) => this.isReconciled(message));
-      const claimed = new Set<string>();
-      for (const message of reconciled) {
-        untracked(() => this.handOffImages(message, claimed));
-        this.remove(message.id);
-      }
+      // The saved row's opaque vault ID cannot be verified by optimistic text,
+      // filename, or order. Render its pixels only after the authorized read.
+      for (const message of reconciled) this.remove(message.id);
     });
   }
 
@@ -218,13 +212,6 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
     this.pending.push({
       id,
       canonicalPartCount: canonical.length,
-      knownImageReferences: attachments.some((attachment) => attachment.kind === "image")
-        ? canonical.flatMap((part) =>
-            part.kind === "attachment" && part.inputReference?.mimeType.startsWith("image/")
-              ? [part.inputReference.id]
-              : [],
-          )
-        : [],
       expectedOccurrence:
         this.occurrenceCount(
           text,
@@ -260,37 +247,6 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
 
   clear() {
     this.pending.splice(0);
-  }
-
-  /** Cake Chat saves an image as a named vault reference without pixels. Hand the
-   * sent pixels to that reference so the image stays visible across reconciliation. */
-  private handOffImages(message: PendingUserMessage, claimed: Set<string>) {
-    const images = this.props.attachmentImages?.();
-    if (!images) return;
-    const canonical = this.props.canonicalParts();
-    // A cache miss is not evidence of a new reference: historic same-name
-    // images may have been evicted while this message was pending.
-    const known = new Set(message.knownImageReferences);
-    for (const attachment of message.attachments) {
-      if (attachment.kind !== "image") continue;
-      const candidates = canonical.flatMap((part, index) =>
-        part.kind === "attachment" &&
-        !part.data &&
-        part.inputReference?.name === attachment.name &&
-        part.inputReference.mimeType === attachment.mimeType &&
-        !known.has(part.inputReference.id) &&
-        !claimed.has(part.inputReference.id)
-          ? [{ index, id: part.inputReference.id }]
-          : [],
-      );
-      const match =
-        candidates.find(({ index }) => index >= message.canonicalPartCount) ?? candidates.at(-1);
-      if (match) {
-        claimed.add(match.id);
-        if (images.image(match.id)?.status !== "ready")
-          images.remember(match.id, attachment.mimeType, attachment.data);
-      }
-    }
   }
 
   private replacementRange(parts: readonly UiPart[], entryId: string) {

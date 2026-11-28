@@ -726,7 +726,9 @@ A loading flag is presentation state, not a concurrency policy.
   expanded transcript rows (including virtualizer overscan) pin their URLs and can
   exceed either limit; releasing the pins reapplies the budget immediately. A
   hidden or unloaded projection can retain only budgeted, unpinned URLs; disposing
-  the owning Store removes its entries. Drafts, optimistic images, inline transcript
+  the owning Store removes its entries. Saved image rows use the authorized read
+  even on first reconciliation: a filename, byte length, or message position does
+  not identify the vault original. Drafts, optimistic images, inline transcript
   data, and vaulted originals are outside this cache and are not evicted by it.
 
 These are cache accounting limits, not process-memory limits: they do not include

@@ -7,6 +7,7 @@ import {
   Exit,
   FileSystem,
   Layer,
+  Option,
   Path,
   RcMap,
   Schema,
@@ -18,12 +19,12 @@ import {
   findSessionFilesByIds,
   findSessionFileById,
   findSessionFileMetadataById,
-  readSessionDirectoryIndex,
   sessionDirectoryPath,
   sessionDirectoryVersion,
   sessionRouting,
   streamSessionFiles,
 } from "./session-files";
+import { makeSessionDirectoryIndexCache } from "./session-routing-index-cache";
 import {
   SessionArchiveStorage,
   SessionResolutionIndex,
@@ -521,19 +522,7 @@ export const makeSessionArchiveStorageLive = (
           effect.pipe(Effect.mapError((cause) => archiveError("locate", sessionId, cause))),
       );
 
-      // Only filename indexes are retained, and only reused after checking the
-      // current directory version. A positive route is still located live below.
-      const filenameIndexes = yield* Cache.makeWith(
-        ({ directory }: { readonly directory: string; readonly version: string }) =>
-          Effect.tryPromise({
-            try: () => readSessionDirectoryIndex(directory),
-            catch: (cause) => archiveError("indexDirectory", "", cause),
-          }),
-        {
-          capacity: 2048,
-          timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-        },
-      );
+      const filenameIndexes = yield* makeSessionDirectoryIndexCache();
       const directoryVersion = (sessionId: string, directory: string) =>
         Effect.tryPromise({
           try: () => sessionDirectoryVersion(directory),
@@ -544,12 +533,28 @@ export const makeSessionArchiveStorageLive = (
         cwd: string,
         { directory, shared }: ReturnType<typeof sessionRouting>,
       ) {
-        const version = yield* directoryVersion(sessionId, directory);
-        if (version === undefined) return false;
-        const key = Object.freeze({ directory, version });
-        const index = yield* Cache.get(filenameIndexes, key).pipe(
-          Effect.onInterrupt(() => Cache.invalidate(filenameIndexes, key)),
+        const index = yield* withUpdateLock(
+          `filename-index:${directory}`,
+          Effect.gen(function* () {
+            const version = yield* directoryVersion(sessionId, directory);
+            if (version === undefined) {
+              yield* Cache.invalidate(filenameIndexes, directory);
+              return undefined;
+            }
+            const cached = Option.getOrUndefined(
+              yield* Cache.getOption(filenameIndexes, directory).pipe(
+                Effect.mapError((cause) => archiveError("locateAcross", sessionId, cause)),
+              ),
+            );
+            if (cached?.version === version) return cached.index;
+            // A failed or interrupted refresh must not retain an obsolete index.
+            yield* Cache.invalidate(filenameIndexes, directory);
+            return (yield* Cache.get(filenameIndexes, directory).pipe(
+              Effect.mapError((cause) => archiveError("locateAcross", sessionId, cause)),
+            ))?.index;
+          }),
         );
+        if (!index) return false;
         return yield* Effect.try({
           try: () =>
             index.find(sessionId) !== undefined &&

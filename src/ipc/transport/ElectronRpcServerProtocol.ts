@@ -21,6 +21,7 @@ interface RpcDocument {
   readonly prefix: string;
   readonly streams: Set<string>;
   readonly consent: AbortController;
+  readonly lifetime: AbortController;
 }
 
 interface IncomingMessage {
@@ -83,6 +84,7 @@ export const makeElectronRpcServerProtocolLive = (group: {
           prefix: `${generation++}:`,
           streams: new Set(),
           consent: new AbortController(),
+          lifetime: new AbortController(),
         });
         let current: RpcDocument | undefined = nextDocument();
         const retire = () => {
@@ -90,6 +92,7 @@ export const makeElectronRpcServerProtocolLive = (group: {
           current = undefined;
           if (!document) return;
           document.consent.abort();
+          document.lifetime.abort();
           // Interrupt through the server, including streams already waiting for an Ack.
           // Don't disconnect the window or interrupt unrelated unary requests.
           for (const requestId of document.streams) {
@@ -118,6 +121,7 @@ export const makeElectronRpcServerProtocolLive = (group: {
         };
         const dispose = () => {
           current?.consent.abort();
+          current?.lifetime.abort();
           current = undefined;
           contents.removeListener("render-process-gone", retire);
           contents.removeListener("did-start-navigation", navigation);
@@ -162,23 +166,32 @@ export const makeElectronRpcServerProtocolLive = (group: {
         // A notification has no reply channel (Effect allocates its own request ID).
         if (message._tag === "Request" && message.isNotification && streamTags.has(message.tag))
           return;
+        // Browser open belongs to the committed document, not a navigation attempt.
+        // Interactive consent still ends at navigation intent.
+        const controller =
+          message._tag !== "Request"
+            ? undefined
+            : message.tag === "browser.open-browser"
+              ? document.lifetime
+              : message.tag === "sessionChats.prompt" ||
+                  message.tag === "projectSessions.start" ||
+                  message.tag === "cakeChats.start" ||
+                  message.tag === "cakeChats.tutorImportPdf" ||
+                  message.tag === "cakeChats.tutorPdfChunk" ||
+                  message.tag === "savedDrafts.activate" ||
+                  message.tag === "dictation.prepareSpeaker" ||
+                  message.tag === "dictation.transcribe"
+                ? document.consent
+                : undefined;
         connectionIds.add(connectionId);
         Queue.offerUnsafe(incoming, {
           connectionId,
           message: fromDocument(connectionId, document, message),
           document,
-          ...(message._tag === "Request" &&
-          (message.tag === "sessionChats.prompt" ||
-            message.tag === "projectSessions.start" ||
-            message.tag === "cakeChats.start" ||
-            message.tag === "cakeChats.tutorImportPdf" ||
-            message.tag === "cakeChats.tutorPdfChunk" ||
-            message.tag === "savedDrafts.activate" ||
-            message.tag === "dictation.prepareSpeaker" ||
-            message.tag === "dictation.transcribe")
+          ...(controller
             ? {
                 documentLifetime: AbortSignal.any([
-                  document.consent.signal,
+                  controller.signal,
                   connections.signal(connectionId),
                 ]),
               }

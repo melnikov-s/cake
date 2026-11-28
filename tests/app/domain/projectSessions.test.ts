@@ -4027,6 +4027,91 @@ describe("Project Sessions domain", () => {
     },
   );
 
+  it.effect.each(["aborted", "failed", "complete"] as const)(
+    "settles a %s transcript-less first turn without leaving background membership",
+    (outcome) => {
+      const target = {
+        sessionId: "first-turn",
+        workingDirectory: "/project",
+        sessionDirectory: "/sessions",
+      };
+      let membershipReads = 0;
+      let running = false;
+      const located: string[] = [];
+      return Effect.gen(function* () {
+        const runtimes = yield* CakeSessionRuntimes;
+        const families = yield* SessionFamilyStorage;
+        yield* families.registerPurpose({
+          sessionId: target.sessionId,
+          projectPath: "/project",
+          purpose: "user",
+          createdPurpose: "user",
+        });
+        const hooks = yield* makeTurnLifecycle({
+          sessionId: target.sessionId,
+          location: {
+            ...target,
+            projectPath: "/project",
+            projectName: "Project",
+            resolvedSessionDirectory: "/resolved-sessions",
+          },
+        });
+        yield* Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<ProjectSessionSignalsUpdate>();
+          const stream = yield* observeSignals();
+          yield* stream.pipe(
+            Stream.runForEach((update) => Queue.offer(queue, update)),
+            Effect.forkScoped,
+          );
+          const model = SessionCatalog.create();
+          applySessionSignalsUpdate(model, yield* Queue.take(queue));
+          const initialReads = membershipReads;
+          assert.equal(model.signals.find(target.sessionId), undefined);
+          assert.ok(model.signals.find("persisted"));
+          running = true;
+          yield* hooks.onTurnActivityChanged;
+          applySessionSignalsUpdate(model, yield* Queue.take(queue));
+          assert.equal(model.signals.find(target.sessionId)?.running, true);
+          running = false;
+          yield* hooks.onTurnSettled({ sessionId: target.sessionId, turnId: "first", outcome });
+          applySessionSignalsUpdate(model, yield* Queue.take(queue));
+          assert.equal(model.signals.find(target.sessionId), undefined);
+          yield* hooks.onTurnActivityChanged;
+          applySessionSignalsUpdate(model, yield* Queue.take(queue));
+          assert.equal(membershipReads, initialReads);
+          assert.ok(located.length > 0);
+          assert.deepEqual([...new Set(located)], [target.sessionId]);
+          const [reconnected] = yield* stream.pipe(Stream.take(1), Stream.runCollect);
+          assert.equal(reconnected?._tag, "Snapshot");
+          assert.deepEqual([...model.signals.sessions], reconnected.sessions);
+          assert.deepEqual({ ...model.signals.purposes }, reconnected.purposes);
+        }).pipe(
+          Effect.provideService(CakeSessionRuntimes, {
+            ...runtimes,
+            currentStatus: (item) =>
+              item.sessionId === target.sessionId
+                ? Effect.sync(() => ({ streaming: running, pending: false, persisted: false }))
+                : runtimes.currentStatus(item),
+          }),
+        );
+      }).pipe(
+        Effect.provide(
+          makeLayer(undefined, {
+            sessionIds: () => Stream.make("persisted"),
+            onSessionIds: () => {
+              membershipReads++;
+            },
+            locate: (sessionId) =>
+              Effect.sync(() => {
+                located.push(sessionId);
+                return sessionId === "persisted" ? "active" : undefined;
+              }),
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect(
     "reconciles family resolution, relocated members, and explicit archived purposes without a scan",
     () => {

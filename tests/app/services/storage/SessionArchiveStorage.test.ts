@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { stat, utimes } from "node:fs/promises";
 import { afterEach, vi } from "vitest";
 import {
+  Cache,
   Clock,
   Deferred,
   Effect,
@@ -21,6 +22,7 @@ import {
 import { SessionArchiveStorage } from "../../../../src/services/storage/SessionArchiveStorage";
 import { makeSessionArchiveStorageLive } from "../../../../src/services/storage/SessionArchiveStorageLive";
 import * as sessionFiles from "../../../../src/services/storage/session-files";
+import * as routingIndexes from "../../../../src/services/storage/session-routing-index-cache";
 
 const PlatformLive = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
 
@@ -155,6 +157,54 @@ describe("SessionArchiveStorage", () => {
               expect(badDirectory.message).toContain("Not a Pi session directory");
             }),
           first,
+        );
+      }),
+    ),
+  );
+
+  it.live("retains only one filename index across repeated changes to a large directory", () =>
+    withPlatform(
+      Effect.gen(function* () {
+        const metadataRoot = yield* makeMetadataRoot();
+        const location = yield* makeFixture();
+        const fs = yield* FileSystem.FileSystem;
+        const directory = cakeWorkspaceSessionDirectory(location.cwd, location.activeRoot);
+        yield* Effect.forEach(
+          Array.from(
+            { length: 1_000 },
+            (_, i) => `${directory}/2026-01-01T00-00-00-000Z_extra-${i}.jsonl`,
+          ),
+          (file) => fs.writeFileString(file, ""),
+          { concurrency: 16, discard: true },
+        );
+        const makeCache = routingIndexes.makeSessionDirectoryIndexCache;
+        const cache = yield* makeCache();
+        vi.spyOn(routingIndexes, "makeSessionDirectoryIndexCache").mockImplementation(() =>
+          Effect.succeed(cache),
+        );
+        const listings = vi.spyOn(sessionFiles, "readSessionDirectoryIndex");
+        yield* runArchive(
+          metadataRoot,
+          (storage) =>
+            Effect.gen(function* () {
+              const miss = () => storage.locateAcross("missing-id", [location], (item) => item);
+              const churn = `${directory}/not-a-session`;
+              for (let generation = 0; generation < 40; generation++) {
+                if (generation % 2 === 0) yield* fs.writeFileString(churn, "");
+                else yield* fs.remove(churn);
+                expect(yield* miss()).toEqual([]);
+                expect(yield* miss()).toEqual([]);
+                expect(listings).toHaveBeenCalledTimes(generation + 1);
+                const retained = [...(yield* Cache.entries(cache))];
+                expect(retained.map(([key, item]) => [key, item?.index.size])).toEqual([
+                  [directory, 1_001],
+                ]);
+              }
+              yield* fs.remove(directory, { recursive: true });
+              expect(yield* miss()).toEqual([]);
+              expect(yield* Cache.size(cache)).toBe(0);
+            }),
+          location,
         );
       }),
     ),

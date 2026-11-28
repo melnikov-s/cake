@@ -67,7 +67,11 @@ import {
   streamWorkspaceSessions,
 } from "./runtime/session-discovery";
 import { makeDurableArtifactReferenceReader } from "./runtime/durable-artifact-references";
-import { firstTurnEvidence, type FirstTurnEvidence } from "./runtime/first-turn-evidence";
+import {
+  firstTurnEvidence,
+  type ClaimedInput,
+  type FirstTurnEvidence,
+} from "./runtime/first-turn-evidence";
 import type { ReviewParentContext } from "./runtime/sidecar-runtime";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
@@ -394,7 +398,7 @@ export class CakeSessionRuntimes extends Context.Service<
     /** Targeted cold first-turn evidence for a claimed saved Draft, not catalog metadata. */
     readonly firstTurnEvidence: (
       target: PiSessionTarget,
-      expectedText: string,
+      expected: ClaimedInput,
     ) => Effect.Effect<FirstTurnEvidence, PiSessionError>;
     readonly inspect: (
       target: PiSessionTarget,
@@ -603,13 +607,13 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
 
       const readFirstTurnEvidence = Effect.fn("CakeSessionRuntimes.firstTurnEvidence")(function* (
         target: PiSessionTarget,
-        expectedText: string,
+        expected: ClaimedInput,
       ) {
         const decoded = yield* Schema.decodeUnknownEffect(PiSessionTarget)(target).pipe(
           sessionError("firstTurnEvidence"),
         );
         return yield* Effect.tryPromise({
-          try: (signal) => firstTurnEvidence(decoded, expectedText, signal),
+          try: (signal) => firstTurnEvidence(decoded, expected, signal),
           catch: sessionErrorValue("firstTurnEvidence"),
         });
       });

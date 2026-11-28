@@ -240,7 +240,15 @@ it("copies pixels directly from pasted and sent previews and reports a failed fu
   try {
     using chat = mountCakeChat(CAKE_CHAT_SESSION_ID, {
       electron: { copyImage, setFullscreenSurfaceOpen: async () => {} },
-      sessionChats: { prompt },
+      sessionChats: {
+        prompt,
+        readAttachment: async () => ({
+          kind: "image",
+          reference,
+          mimeType: "image/png",
+          data: pixels,
+        }),
+      },
     });
     const user = userEvent.setup();
     fireEvent.paste(screen.getByRole("combobox"), {
@@ -366,6 +374,79 @@ it("does not seed an uncached older same-name reference when a new message recon
   expect(delivery.attachmentImages.image(reference.id)).toBeUndefined();
 });
 
+it("keeps interleaved same-name, same-size images bound to their delayed authoritative reads", async () => {
+  const otherReference = { ...reference, id: "b9363c1e-5b2f-4c8a-9e7d-6f1a2b3c4d5e" };
+  const otherPixels = "cG90YXRv"; // base64("potato"), also six bytes
+  const delayed =
+    Promise.withResolvers<Awaited<ReturnType<Client["sessionChats"]["readAttachment"]>>>();
+  const readAttachment = vi.fn<Client["sessionChats"]["readAttachment"]>(
+    async ({ reference: id }) =>
+      id === otherReference.id
+        ? delayed.promise
+        : { kind: "image", reference, mimeType: "image/png", data: pixels },
+  );
+  using fixture = createRendererStoreFixture({ client: { sessionChats: { readAttachment } } });
+  const session = fixture.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID);
+  const delivery = session.conversationSessionStore.composerStore.deliveryStore;
+  const publish = (revision: number, parts: UiPart[]) =>
+    applyConversationUpdate(session.model, {
+      _tag: "Snapshot",
+      revision,
+      snapshot: conversationSnapshot(session.sessionId, parts),
+    });
+  publish(1, [assistantPart]);
+  delivery.optimisticUserMessages.add(
+    "outgoing",
+    "Local question",
+    [{ kind: "image", name: reference.name, mimeType: reference.mimeType, data: pixels }],
+    "sending",
+    false,
+  );
+  const other = savedContextualUserMessage("Other question", [otherReference]).map((part) => ({
+    ...part,
+    id: `other-${part.id}`,
+  }));
+  publish(2, [assistantPart, ...other]);
+  const releaseOther = delivery.attachmentImages.retain(otherReference.id);
+  try {
+    expect(delivery.attachmentImages.image(otherReference.id)).toEqual({ status: "loading" });
+    publish(3, [
+      assistantPart,
+      ...other,
+      ...savedContextualUserMessage("Local question", [reference]),
+    ]);
+    expect(delivery.optimisticUserMessages.pending).toHaveLength(0);
+    expect(delivery.attachmentImages.image(otherReference.id)).toEqual({ status: "loading" });
+    const releaseLocal = delivery.attachmentImages.retain(reference.id);
+    try {
+      delayed.resolve({
+        kind: "image",
+        reference: otherReference,
+        mimeType: "image/png",
+        data: otherPixels,
+      });
+      await waitFor(() => {
+        expect(delivery.attachmentImages.image(otherReference.id)).toEqual({
+          status: "ready",
+          src: `data:image/png;base64,${otherPixels}`,
+        });
+        expect(delivery.attachmentImages.image(reference.id)).toEqual({
+          status: "ready",
+          src: imageSrc,
+        });
+      });
+      expect(readAttachment.mock.calls.map(([input]) => input.reference)).toEqual([
+        otherReference.id,
+        reference.id,
+      ]);
+    } finally {
+      releaseLocal();
+    }
+  } finally {
+    releaseOther();
+  }
+});
+
 it("shares one URL budget across conversations, keeping visible images pinned through switch and reload", async () => {
   const firstId = CAKE_CHAT_SESSION_ID;
   const secondId = `project-chat:${"b".repeat(64)}`;
@@ -456,9 +537,12 @@ describe.each([
       const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
         TurnId.make("10000000-0000-4000-8000-000000000001"),
       );
-      const readAttachment = vi.fn<Client["sessionChats"]["readAttachment"]>(async () => {
-        throw new Error("The sent screenshot must not be re-read from the vault");
-      });
+      const readAttachment = vi.fn<Client["sessionChats"]["readAttachment"]>(async () => ({
+        kind: "image",
+        reference,
+        mimeType: "image/png",
+        data: pixels,
+      }));
       using chat = mountCakeChat(sessionId, { sessionChats: { prompt, readAttachment } });
       await sendScreenshot(chat.view.container, text);
       const sentMessage = chat.view.container.querySelector(
@@ -485,19 +569,22 @@ describe.each([
         expect.objectContaining({ kind: "attachment", inputReference: reference }),
       );
       expect(saved.some((part) => part.kind === "attachment" && part.data)).toBe(false);
-      chat.publish([assistantPart, ...saved]);
-      // The hand-off is synchronous with reconciliation, before React renders the saved part.
-      expect(chat.session.composerStore.deliveryStore.attachmentImages.image(reference.id)).toEqual(
-        { status: "ready", src: imageSrc },
+      act(() => chat.publish([assistantPart, ...saved]));
+      await waitFor(() =>
+        expect(
+          chat.session.composerStore.deliveryStore.attachmentImages.image(reference.id),
+        ).toEqual({ status: "ready", src: imageSrc }),
       );
-      await act(async () => {});
 
       expect(chat.view.container.querySelector('[data-part-id^="optimistic-user-"]')).toBeNull();
       expect(transcriptImages(chat.view.container)).toEqual([imageSrc]);
       const figure = chat.view.container.querySelector<HTMLElement>("[data-part-id] figure")!;
       expect(within(figure).getByRole("link", { name: "shot.png" })).toBeDefined();
       expect(within(figure).queryByRole("status")).toBeNull();
-      expect(readAttachment).not.toHaveBeenCalled();
+      expect(readAttachment).toHaveBeenCalledExactlyOnceWith(
+        { sessionId, reference: reference.id },
+        expect.anything(),
+      );
       expect(prompt).toHaveBeenCalledTimes(1);
       await userEvent.setup().click(within(figure).getByRole("link", { name: "shot.png" }));
       expect(chat.openSession).toHaveBeenCalledExactlyOnceWith(sessionId, undefined, reference.id);

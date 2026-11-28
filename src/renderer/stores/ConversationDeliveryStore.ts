@@ -68,7 +68,6 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
   get optimisticUserMessages(): OptimisticUserMessagesStore {
     return createStore(OptimisticUserMessagesStore, {
       canonicalParts: this.props.canonicalParts,
-      attachmentImages: () => this.attachmentImages,
     });
   }
 

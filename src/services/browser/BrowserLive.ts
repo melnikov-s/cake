@@ -42,7 +42,7 @@ export const makeBrowserLive = (remote = false) =>
         Effect.try({ try: execute, catch: (cause) => browserError(operation, cause) });
 
       return Browser.of({
-        open: Effect.fn("Browser.open")(function* (connectionId, input) {
+        open: Effect.fn("Browser.open")(function* (connectionId, input, document) {
           const sender = yield* sync("open", () =>
             electron.requireRendererConnection(connectionId),
           );
@@ -55,7 +55,7 @@ export const makeBrowserLive = (remote = false) =>
               window,
               input.sessionId,
               input.url,
-              signal,
+              document ? AbortSignal.any([signal, document]) : signal,
               input.startupUrl,
             ),
           );

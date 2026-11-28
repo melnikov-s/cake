@@ -44,7 +44,7 @@ const activationEvidence = Effect.fn("SavedDrafts.activationEvidence")(function*
     sessionId: record.sessionId,
   };
   const status = yield* sessions.currentStatus(target);
-  const cold = yield* sessions.firstTurnEvidence(target, record.text);
+  const cold = yield* sessions.firstTurnEvidence(target, record);
   if (cold === "accepted") return cold;
   // Activity or a recovery intent blocks retry, but is not itself proof that
   // the input made it through preparation into the transcript.
