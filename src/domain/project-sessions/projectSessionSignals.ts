@@ -76,7 +76,7 @@ const snapshot = Effect.fn("ProjectSessions.signalsSnapshot")(function* () {
   const locations = [...(yield* projectSessionLocations.locations({ includeInactive: true }))];
   const families = yield* (yield* SessionFamilyStorage).state();
   const registered = new Set(locations.map((location) => location.projectPath));
-  const resolvedFamilies = new Set<string>();
+  const familyMembers = new Set<string>();
   const resolution = yield* archive.resolutionSnapshot();
   const resolvedSessionIds = new Set(Object.values(resolution.directories).flat());
   // A family can outlive its retired checkout's registration.
@@ -87,10 +87,9 @@ const snapshot = Effect.fn("ProjectSessions.signalsSnapshot")(function* () {
       resolvedRoot: configuration.resolvedSessionDirectory,
     });
     for (const id of familyMemberIds(family)) {
-      if (namespace === "resolved") {
-        resolvedFamilies.add(id);
-        resolvedSessionIds.add(id);
-      } else resolvedSessionIds.delete(id);
+      familyMembers.add(id);
+      if (namespace === "resolved") resolvedSessionIds.add(id);
+      else resolvedSessionIds.delete(id);
     }
     if (!registered.has(family.projectPath)) continue;
     for (const id of familyMemberIds(family)) {
@@ -117,7 +116,11 @@ const snapshot = Effect.fn("ProjectSessions.signalsSnapshot")(function* () {
     });
     const ids = yield* runtimes.sessionIds(location).pipe(Stream.runCollect);
     for (const id of ids) {
-      if (!resolved.has(id) && !resolvedFamilies.has(id) && !isCakeChatSessionId(id))
+      // A member's own storage bit is not lifecycle authority, even on reconnect.
+      if (
+        !(familyMembers.has(id) ? resolvedSessionIds.has(id) : resolved.has(id)) &&
+        !isCakeChatSessionId(id)
+      )
         signals.set(id, yield* signalFor(id, location, families));
     }
   }
@@ -180,8 +183,8 @@ const reconcile = Effect.fn("ProjectSessions.reconcileSignals")(function* (
       const active =
         registered &&
         !resolved &&
-        (sessionId === authorityId ? authority : yield* locate(sessionId, workingDirectory)) ===
-          "active";
+        (sessionId === authorityId ? authority : yield* locate(sessionId, workingDirectory)) !==
+          undefined;
       entries.push({
         sessionId,
         resolved,
@@ -215,8 +218,6 @@ const projectChange = Effect.fn("ProjectSessions.projectSignalChange")(function*
     return { _tag: "Removed", sessionId: change.sessionId } as const;
   if (change._tag === "ProjectSessionTitleChanged")
     return { _tag: "TitleChanged", sessionId: change.sessionId, title: change.title } as const;
-  if (change._tag === "ProjectSessionStatusChanged" && change.resolved)
-    return { _tag: "Resolved", sessionId: change.sessionId } as const;
   if (
     change._tag === "ProjectSessionActivityChanged" ||
     change._tag === "ProjectSessionTurnSettled" ||
@@ -233,15 +234,21 @@ const projectChange = Effect.fn("ProjectSessions.projectSignalChange")(function*
       change.workingDirectory;
     const sessionDirectory =
       "sessionDirectory" in change ? change.sessionDirectory : configuration.sessionDirectory;
-    // Read resolution metadata without enumerating transcripts, including the
-    // family root authority for a late activity notice.
-    const resolved = yield* archive.resolvedIds({
-      cwd: family?.workingDirectory ?? workingDirectory,
+    const location = (cwd: string) => ({
+      cwd,
       activeRoot: sessionDirectory,
       resolvedRoot: configuration.resolvedSessionDirectory,
     });
-    if (resolved.has(family?.parentSessionId ?? change.sessionId))
-      return { _tag: "Resolved", sessionId: change.sessionId } as const;
+    // Resolve against the same authority as reconnect. A member's own namespace
+    // can answer presence, but can neither resolve nor restore the family.
+    const rootNamespace = family
+      ? yield* archive.locate(family.parentSessionId, location(family.workingDirectory))
+      : undefined;
+    const resolved = family
+      ? rootNamespace === "resolved"
+      : (change._tag === "ProjectSessionStatusChanged" && change.resolved) ||
+        (yield* archive.resolvedIds(location(workingDirectory))).has(change.sessionId);
+    if (resolved) return { _tag: "Resolved", sessionId: change.sessionId } as const;
     const session = yield* signalFor(
       change.sessionId,
       { ...change, workingDirectory, sessionDirectory },
@@ -252,12 +259,11 @@ const projectChange = Effect.fn("ProjectSessions.projectSignalChange")(function*
     // Once idle, settlement and late activity/status notices may keep the row
     // only if the same exact target is still a durable member.
     if (!session.running) {
-      const namespace = yield* archive.locate(change.sessionId, {
-        cwd: workingDirectory,
-        activeRoot: sessionDirectory,
-        resolvedRoot: configuration.resolvedSessionDirectory,
-      });
-      if (namespace === "resolved")
+      const namespace =
+        family?.parentSessionId === change.sessionId
+          ? rootNamespace
+          : yield* archive.locate(change.sessionId, location(workingDirectory));
+      if (!family && namespace === "resolved")
         return { _tag: "Resolved", sessionId: change.sessionId } as const;
       if (namespace === undefined) {
         const purpose = families.sessionPurposes?.find(

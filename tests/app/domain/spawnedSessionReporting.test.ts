@@ -2212,6 +2212,7 @@ describe("automatic spawned-session reporting", () => {
           grant: () => Effect.die("not used"),
           list: () => Effect.die("not used"),
           inspect: () => Effect.die("not used"),
+          readForDisplay: () => Effect.die("not used"),
           authorizeForward: (owner, ids) =>
             Effect.sync(() => {
               assert.equal(owner, CAKE_CHAT_SESSION_ID);

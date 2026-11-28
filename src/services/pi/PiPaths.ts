@@ -1,12 +1,17 @@
 import {
   CONFIG_DIR_NAME,
   getAgentDir,
+  parseSessionEntries,
   SettingsManager,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { statSync } from "node:fs";
+import { constants, statSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import { fileURLToPath } from "node:url";
+import { Option, Schema } from "effect";
 
 /** Pi resolves its own agent home. Cake must never overwrite its process environment. */
 export const piAgentDirectory = () => resolve(getAgentDir());
@@ -77,11 +82,63 @@ export async function piSessionIdsForWorkingDirectory(
   return new Set(sessions.map((session) => session.id));
 }
 
-/** Pi's public lookup filters custom directories by the session header's cwd. */
-export function piSessionMatchesWorkingDirectory(
+const sharedHeaderScanBytes = 1024 * 1024;
+const decodeSessionHeader = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literal("session"),
+    id: Schema.String,
+    cwd: Schema.NonEmptyString,
+  }),
+);
+
+const cwdKey = (value: string) => {
+  const path = absolute(value.startsWith("file://") ? fileURLToPath(value) : value, process.cwd());
+  return process.platform === "win32" ? path.toLowerCase() : path;
+};
+
+/** Pi's public findById scans a whole directory synchronously. For exact discovery,
+ * read only the matched original and use Pi's parser on its first parsed entry. */
+export async function piSessionFileMatchesWorkingDirectory(
   cwd: string,
   sessionId: string,
-  directory: string,
-) {
-  return SessionManager.findById(cwd, sessionId, directory) !== undefined;
+  path: string,
+): Promise<boolean> {
+  try {
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!(await file.stat()).isFile()) return false;
+      const matches = (line: string) => {
+        const [entry] = parseSessionEntries(line);
+        if (!entry) return undefined;
+        const header = decodeSessionHeader(entry);
+        return (
+          Option.isSome(header) &&
+          header.value.id === sessionId &&
+          cwdKey(header.value.cwd) === cwdKey(cwd)
+        );
+      };
+      const buffer = Buffer.allocUnsafe(4096);
+      const decoder = new StringDecoder("utf8");
+      let pending = "";
+      for (let remaining = sharedHeaderScanBytes; remaining > 0;) {
+        const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, remaining), null);
+        if (bytesRead === 0) return matches(pending + decoder.end()) ?? false;
+        remaining -= bytesRead;
+        const lines = (pending + decoder.write(buffer.subarray(0, bytesRead))).split("\n");
+        pending = lines.pop() ?? "";
+        for (const line of lines) {
+          const match = matches(line);
+          if (match !== undefined) return match;
+        }
+      }
+      // Pi permits a final line without a newline at the scan boundary, but not beyond it.
+      const { bytesRead } = await file.read(buffer, 0, 1, null);
+      return bytesRead === 0 && matches(pending + decoder.end()) === true;
+    } finally {
+      await file.close();
+    }
+  } catch {
+    // Like Pi discovery, an unreadable or malformed header proves no membership.
+    return false;
+  }
 }

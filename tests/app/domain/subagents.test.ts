@@ -3302,17 +3302,18 @@ describe("Subagents", () => {
           mimeType: "image/png",
           byteLength: 1,
         };
-        const inspect = vi.fn<TaskInputStorage["Service"]["inspect"]>((sessionId, input) =>
-          input.reference === imageReference.id
-            ? Effect.succeed({
-                kind: "image",
-                reference: imageReference,
-                mimeType: "image/png",
-                data: "AA==",
-              })
-            : Effect.fail(
-                new AttachmentUploadError({ operation: "read", message: "No input grant" }),
-              ),
+        const readForDisplay = vi.fn<TaskInputStorage["Service"]["readForDisplay"]>(
+          (_sessionId, input) =>
+            input.reference === imageReference.id
+              ? Effect.succeed({
+                  kind: "image",
+                  reference: imageReference,
+                  mimeType: "image/png",
+                  data: "AA==",
+                })
+              : Effect.fail(
+                  new AttachmentUploadError({ operation: "read", message: "No input grant" }),
+                ),
         );
         yield* Effect.gen(function* () {
           const receipt = yield* subagents.start(
@@ -3327,12 +3328,12 @@ describe("Subagents", () => {
             reference: imageReference.id,
           };
           assert.equal((yield* subagentInputs.readAttachment(read)).kind, "image");
-          assert.equal(inspect.mock.calls[0]?.[0], child);
+          assert.equal(readForDisplay.mock.calls[0]?.[0], child);
           const wrongParent = yield* Effect.flip(
             subagentInputs.readAttachment({ ...read, parentSessionId: "other" }),
           );
           assert.match(wrongParent.message, /does not belong/);
-          assert.equal(inspect.mock.calls.length, 1);
+          assert.equal(readForDisplay.mock.calls.length, 1);
           const ungranted = yield* Effect.flip(
             subagentInputs.readAttachment({
               ...read,
@@ -3344,7 +3345,7 @@ describe("Subagents", () => {
           yield* Queue.take(fixture.reports);
           yield* subagentLifetime.close("parent", receipt.handleId);
           assert.equal((yield* subagentInputs.readAttachment(read)).kind, "image");
-          assert.equal(inspect.mock.calls.at(-1)?.[0], child);
+          assert.equal(readForDisplay.mock.calls.at(-1)?.[0], child);
           assert.equal(yield* Ref.get(fixture.constructions), constructions);
           const released = yield* Effect.flip(
             subagentInputs.submitUserInput({
@@ -3354,7 +3355,9 @@ describe("Subagents", () => {
             }),
           );
           assert.match(released.message, /released/);
-        }).pipe(Effect.provide(Layer.merge(fixture.layer, fakeTaskInputStorage({ inspect }))));
+        }).pipe(
+          Effect.provide(Layer.merge(fixture.layer, fakeTaskInputStorage({ readForDisplay }))),
+        );
       }),
   );
 

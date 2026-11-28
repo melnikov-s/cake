@@ -639,7 +639,7 @@ export const readAttachment = Effect.fn("SessionChats.readAttachment")(function*
   input: SessionChatTarget & AttachmentReadInput,
 ) {
   const inputs = yield* TaskInputStorage;
-  return yield* inputs.inspect(input.sessionId, input).pipe(asError("readAttachment"));
+  return yield* inputs.readForDisplay(input.sessionId, input).pipe(asError("readAttachment"));
 });
 
 export const inspect = Effect.fn("SessionChats.inspect")(function* (

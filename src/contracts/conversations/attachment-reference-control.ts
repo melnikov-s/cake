@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import type { CakeOperationResult } from "../agent/cake-operation";
 import type { JsonValue } from "../serialization/json-contract";
-import { TaskInputReference } from "./task-input";
+import { MAX_PASTED_TEXT_BYTES, TaskInputReference } from "./task-input";
 
 export const AttachmentReferenceQuery = Schema.Struct({
   after: Schema.optionalKey(TaskInputReference.fields.id),
@@ -29,20 +29,27 @@ const attachmentImageMimeTypes = ["image/png", "image/jpeg", "image/gif", "image
 export const isAttachmentImageMimeType = (mimeType: string) =>
   attachmentImageMimeTypes.some((supported) => supported === mimeType);
 
-export const AttachmentContent = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("image"),
-    reference: TaskInputReference,
-    data: Schema.String.check(Schema.isMaxLength(Math.ceil(8_000_000 / 3) * 4)),
-    mimeType: Schema.Literals(attachmentImageMimeTypes),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("text"),
-    reference: TaskInputReference,
-    text: Schema.String.check(Schema.isMaxLength(48_000)),
-    offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-    totalCharacters: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-    nextOffset: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-  }),
-]);
+export const AGENT_ATTACHMENT_IMAGE_LIMIT = 8_000_000;
+
+const attachmentContent = (imageByteLimit: number) =>
+  Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("image"),
+      reference: TaskInputReference,
+      data: Schema.String.check(Schema.isMaxLength(Math.ceil(imageByteLimit / 3) * 4)),
+      mimeType: Schema.Literals(attachmentImageMimeTypes),
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("text"),
+      reference: TaskInputReference,
+      text: Schema.String.check(Schema.isMaxLength(48_000)),
+      offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      totalCharacters: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      nextOffset: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+    }),
+  ]);
+export const AttachmentContent = attachmentContent(AGENT_ATTACHMENT_IMAGE_LIMIT);
 export type AttachmentContent = Schema.Schema.Type<typeof AttachmentContent>;
+
+/** Renderer previews may reload any supported original within the admission budget. */
+export const AttachmentDisplayContent = attachmentContent(MAX_PASTED_TEXT_BYTES);

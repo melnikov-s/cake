@@ -1,7 +1,7 @@
 import { deflateSync } from "node:zlib";
 
 /** Valid, deliberately oversized PNG so Pi's preview resizing is exercised. */
-export function originalImageBytes() {
+export function originalImageBytes(exactBytes?: number) {
   const crc32 = (data: Buffer) => {
     let crc = 0xffffffff;
     for (const byte of data) {
@@ -25,14 +25,21 @@ export function originalImageBytes() {
   header[9] = 2;
   const rows = Buffer.alloc((1 + 2400 * 3) * 8, 180);
   for (let row = 0; row < 8; row++) rows[row * (1 + 2400 * 3)] = 0;
-  return Buffer.concat([
-    Buffer.from("89504e470d0a1a0a", "hex"),
-    chunk("IHDR", header),
-    // Original metadata exceeds a common per-argument limit; previews discard it.
-    chunk("tEXt", Buffer.from("Comment\0" + "provider-original-metadata".repeat(9000))),
-    chunk("IDAT", deflateSync(rows)),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
+  const signature = Buffer.from("89504e470d0a1a0a", "hex");
+  const imageHeader = chunk("IHDR", header);
+  const pixels = chunk("IDAT", deflateSync(rows));
+  const end = chunk("IEND", Buffer.alloc(0));
+  const label = "Comment\0";
+  const metadata =
+    exactBytes === undefined
+      ? Buffer.from(label + "provider-original-metadata".repeat(9000))
+      : Buffer.alloc(
+          exactBytes - signature.length - imageHeader.length - pixels.length - end.length - 12,
+          "x",
+        );
+  metadata.write(label);
+  // Use a complete ancillary chunk so the exact-length fixture is still a valid PNG.
+  return Buffer.concat([signature, imageHeader, chunk("tEXt", metadata), pixels, end]);
 }
 
 /** Use ordinary Pi filesystem tools; do not introduce a binary-save runtime. */

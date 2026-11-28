@@ -5,9 +5,28 @@ import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Layer, ManagedRuntime, Stream } from "effect";
+import { Effect, Layer, ManagedRuntime, Queue, Stream } from "effect";
+import {
+  defaultApplicationState,
+  defaultProjectSettings,
+} from "../../src/contracts/application/application-data";
+import type { ProjectSessionSignalsUpdate } from "../../src/contracts/project-sessions/project-session-signals";
+import { observeSignals } from "../../src/domain/project-sessions/projectSessionSignals";
+import { makeTurnLifecycle } from "../../src/domain/project-sessions/projectSessionTurnLifecycle";
+import { SessionCatalog } from "../../src/renderer/models/SessionCatalog";
+import { applySessionSignalsUpdate } from "../../src/renderer/reducers/SessionSignalsReducer";
+import { PiSessionError } from "../../src/services/pi/CakeSessionRuntimes";
+import { ProjectSessionConfiguration } from "../../src/services/project-sessions/ProjectSessionConfiguration";
+import { SessionCatalogChanges } from "../../src/services/session-catalogs/SessionCatalogChanges";
+import { SessionCoordination } from "../../src/services/session-catalogs/SessionCoordination";
+import { SessionFamilyStorage } from "../../src/services/storage/SessionFamilyStorage";
+import { ManagedWorktrees } from "../../src/services/worktrees/ManagedWorktrees";
+import { familyStorageHarness } from "../app/helpers/familyStorageHarness";
+import { fakeApplicationState } from "../helpers/fakes/applicationState";
+import { fakeCakeSessionRuntimes } from "../helpers/fakes/cakeSessionRuntimes";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  findSessionFileById,
   findSessionFilesByIds,
   streamSessionFileIds,
   streamSessionFiles,
@@ -56,6 +75,11 @@ async function session(directory: string, id: string, cwd: string) {
 function observeIO(directory: string) {
   const scans = vi.spyOn(fs, "readdirSync");
   const headers = vi.spyOn(fs, "openSync");
+  const asyncHeaders = vi.spyOn(fsp, "open");
+  const transcriptPaths = (calls: ReadonlyArray<readonly [unknown, ...unknown[]]>) =>
+    calls
+      .map(([path]) => String(path))
+      .filter((path) => path.startsWith(`${directory}/`) && path.endsWith(".jsonl"));
   const asyncScans = vi.spyOn(fsp, "readdir");
   const filenameScans = vi.spyOn(fsp, "opendir");
   const stats = vi.spyOn(fsp, "stat");
@@ -78,11 +102,14 @@ function observeIO(directory: string) {
     list,
     lookup,
     stats,
+    headerPaths: () => [
+      ...transcriptPaths(headers.mock.calls),
+      ...transcriptPaths(asyncHeaders.mock.calls),
+    ],
     counts: () => ({
       syncScans: scans.mock.calls.filter(([path]) => String(path) === directory).length,
-      headerOpens: headers.mock.calls.filter(
-        ([path]) => String(path).startsWith(`${directory}/`) && String(path).endsWith(".jsonl"),
-      ).length,
+      headerOpens: transcriptPaths(headers.mock.calls).length,
+      asyncHeaderOpens: transcriptPaths(asyncHeaders.mock.calls).length,
       asyncScans: asyncScans.mock.calls.filter(([path]) => String(path) === directory).length,
       filenameScans: filenameScans.mock.calls.filter(([path]) => String(path) === directory).length,
       bodyStreams: bodies.mock.calls.filter(([path]) => String(path).startsWith(`${directory}/`))
@@ -97,6 +124,73 @@ afterEach(async () => {
   syncBuiltinESMExports();
   vi.unstubAllEnvs();
   await Promise.all(roots.splice(0).map((root) => fsp.rm(root, { recursive: true, force: true })));
+});
+
+const signalRuntime = (f: Awaited<ReturnType<typeof fixture>>, projects: string[]) => {
+  const roots = { activeRoot: f.input.root, resolvedRoot: join(f.root, "resolved") };
+  return ManagedRuntime.make(
+    Layer.mergeAll(
+      makeSessionArchiveStorageLive(join(f.root, "metadata"), roots).pipe(
+        Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+      ),
+      familyStorageHarness().layer,
+      fakeApplicationState(
+        {},
+        {
+          ...defaultApplicationState(),
+          projects: projects.map((path) => ({
+            path,
+            name: path,
+            addedAt: timestamp,
+            lastOpenedAt: timestamp,
+            settings: defaultProjectSettings(),
+          })),
+        },
+      ),
+      fakeCakeSessionRuntimes({
+        sessionIds: (location) =>
+          streamSessionFileIds({
+            workingDirectory: location.workingDirectory,
+            root: location.sessionDirectory,
+          }).pipe(
+            Stream.mapError(
+              (cause) => new PiSessionError({ operation: "sessionIds", message: String(cause) }),
+            ),
+          ),
+      }),
+      Layer.mock(ManagedWorktrees, { records: () => Effect.succeed([]) }),
+      Layer.succeed(ProjectSessionConfiguration, {
+        agentDirectory: f.agent,
+        sessionDirectory: roots.activeRoot,
+        resolvedSessionDirectory: roots.resolvedRoot,
+      }),
+      Layer.mock(SessionCoordination, { settleTurn: () => Effect.void }),
+      SessionCatalogChanges.layer,
+    ),
+  );
+};
+
+const startSignalObserver = Effect.fn("SharedDiscoveryTest.startSignalObserver")(function* () {
+  const stream = yield* observeSignals();
+  const queue = yield* Queue.unbounded<ProjectSessionSignalsUpdate>();
+  yield* stream.pipe(
+    Stream.runForEach((update) => Queue.offer(queue, update)),
+    Effect.forkScoped,
+  );
+  const model = SessionCatalog.create();
+  const next = Queue.take(queue).pipe(
+    Effect.tap((update) => Effect.sync(() => applySessionSignalsUpdate(model, update))),
+  );
+  yield* next;
+  return { model, next, stream };
+});
+
+const signalLocation = (f: Awaited<ReturnType<typeof fixture>>, cwd = f.cwd) => ({
+  projectPath: f.cwd,
+  projectName: "Project",
+  workingDirectory: cwd,
+  sessionDirectory: f.input.root,
+  resolvedSessionDirectory: join(f.root, "resolved"),
 });
 
 describe("shared-directory Pi discovery", () => {
@@ -191,12 +285,165 @@ describe("shared-directory Pi discovery", () => {
       // Only bytes in the file change. Filename evidence must not cache its header cwd.
       await session(f.shared, "target", other);
       expect(await runtime.runPromise(locate)).toEqual([other]);
-      expect(io.counts().headerOpens).toBeGreaterThan(0);
-      expect(io.counts().bodyStreams).toBe(0);
+      expect(io.headerPaths()).toEqual(
+        Array.from({ length: 6 }, () => join(f.shared, filename("target"))),
+      );
+      expect(io.counts()).toMatchObject({ bodyStreams: 0, syncScans: 0, headerOpens: 0 });
     } finally {
       await runtime.dispose();
     }
   });
+
+  it("checks exact shared candidates by both header ID and cwd, and rejects filename collisions before reading", async () => {
+    const f = await fixture();
+    const wrong = join(f.shared, filename("requested"));
+    await fsp.writeFile(
+      wrong,
+      `${JSON.stringify({ type: "session", version: 3, id: "other-id", cwd: f.cwd, timestamp })}\n`,
+    );
+    const io = observeIO(f.shared);
+    expect(await findSessionFileById("unknown", f.input)).toBeUndefined();
+    expect(io.headerPaths()).toEqual([]);
+    expect(await findSessionFileById("requested", f.input)).toBeUndefined();
+    expect(io.headerPaths()).toEqual([wrong]);
+    const duplicate = join(f.shared, `2026-01-02T00-00-00-000Z_requested.jsonl`);
+    await fsp.copyFile(wrong, duplicate);
+    await expect(findSessionFileById("requested", f.input)).rejects.toThrow(/collision/);
+    expect(io.headerPaths()).toEqual([wrong]);
+    await fsp.unlink(duplicate);
+    await session(f.shared, "requested", join(f.cwd, "nested", ".."));
+    expect(await findSessionFileById("requested", f.input)).toBe(wrong);
+    expect(io.headerPaths()).toEqual([wrong, wrong]);
+  });
+
+  it("after two observers attach, a settlement only opens the matched shared Pi header", async () => {
+    const f = await fixture();
+    const other = join(f.root, "other");
+    const own = await session(f.shared, "zzz-present", f.cwd);
+    await Promise.all(
+      Array.from({ length: 249 }, (_, i) => session(f.shared, `other-${i}`, other)),
+    );
+    const runtime = signalRuntime(f, [f.cwd, other]);
+    const io = observeIO(f.shared);
+    try {
+      await runtime.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const archive = yield* SessionArchiveStorage;
+            const location = signalLocation(f);
+            const first = yield* startSignalObserver();
+            const second = yield* startSignalObserver();
+            expect(first.model.signals.sessions).toHaveLength(250);
+            expect(second.model.signals.sessions).toHaveLength(250);
+            yield* archive.locate("zzz-present", {
+              cwd: f.cwd,
+              activeRoot: location.sessionDirectory,
+              resolvedRoot: location.resolvedSessionDirectory,
+            });
+            const warm = io.counts();
+            const headerStart = io.headerPaths().length;
+            for (const sessionId of ["absent", "zzz-present"]) {
+              const hooks = yield* makeTurnLifecycle({ sessionId, location });
+              yield* hooks.onTurnSettled({ sessionId, turnId: "abort", outcome: "aborted" });
+              for (const observer of [first, second]) {
+                yield* observer.next;
+                expect(Boolean(observer.model.signals.find(sessionId))).toBe(
+                  sessionId !== "absent",
+                );
+              }
+              expect(io.headerPaths().slice(headerStart)).toEqual(
+                sessionId === "absent" ? [] : [own, own],
+              );
+              expect(io.counts()).toMatchObject({
+                asyncScans: warm.asyncScans,
+                filenameScans: warm.filenameScans,
+                bodyStreams: warm.bodyStreams,
+                syncScans: warm.syncScans,
+              });
+            }
+          }),
+        ),
+      );
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it.each([false, true])(
+    "settlement and late activity follow the family root (resolved=%s), not the opposite child bit",
+    async (rootResolved) => {
+      const f = await fixture();
+      const childCwd = join(f.root, "child-checkout");
+      await session(f.shared, "parent", f.cwd);
+      await session(f.shared, "child", childCwd);
+      const runtime = signalRuntime(f, [f.cwd]);
+      try {
+        await runtime.runPromise(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const archive = yield* SessionArchiveStorage;
+              const families = yield* SessionFamilyStorage;
+              const location = signalLocation(f, childCwd);
+              yield* families.addChild({
+                familyId: "family",
+                parentSessionId: "parent",
+                childSessionId: "child",
+                projectPath: f.cwd,
+                parentWorkingDirectory: f.cwd,
+                childWorkingDirectory: childCwd,
+                requestId: "first",
+                createdAt: timestamp,
+              });
+              const roots = {
+                activeRoot: location.sessionDirectory,
+                resolvedRoot: location.resolvedSessionDirectory,
+              };
+              yield* archive.resolve(rootResolved ? "parent" : "child", {
+                ...roots,
+                cwd: rootResolved ? f.cwd : childCwd,
+              });
+              expect(yield* archive.locate("child", { ...roots, cwd: childCwd })).toBe(
+                rootResolved ? "active" : "resolved",
+              );
+              const observer = yield* startSignalObserver();
+              const { model } = observer;
+              const checkMember = () => {
+                expect(model.signals.isResolved("child")).toBe(rootResolved);
+                expect(Boolean(model.signals.find("child"))).toBe(!rootResolved);
+              };
+              checkMember();
+              const hooks = yield* makeTurnLifecycle({ sessionId: "child", location });
+              yield* hooks.onTurnSettled({
+                sessionId: "child",
+                turnId: "done",
+                outcome: "aborted",
+              });
+              yield* observer.next;
+              checkMember();
+              yield* hooks.onTurnActivityChanged;
+              yield* observer.next;
+              checkMember();
+              const [fresh] = yield* observer.stream.pipe(Stream.take(1), Stream.runCollect);
+              expect(fresh?._tag).toBe("Snapshot");
+              if (fresh?._tag !== "Snapshot") throw new Error("Missing reconnect snapshot");
+              expect(
+                [...model.signals.sessions].toSorted((a, b) =>
+                  a.sessionId.localeCompare(b.sessionId),
+                ),
+              ).toEqual(
+                [...fresh.sessions].toSorted((a, b) => a.sessionId.localeCompare(b.sessionId)),
+              );
+              expect([...model.signals.resolvedSessionIds].toSorted()).toEqual(
+                [...(fresh.resolvedSessionIds ?? [])].toSorted(),
+              );
+            }),
+          ),
+        );
+      } finally {
+        await runtime.dispose();
+      }
+    },
+  );
 
   it("keeps default, auxiliary and direct layouts cheap even with shared routing configured", async () => {
     const f = await fixture();
@@ -226,6 +473,7 @@ describe("shared-directory Pi discovery", () => {
     expect(io.counts()).toEqual({
       syncScans: 0,
       headerOpens: 0,
+      asyncHeaderOpens: 0,
       asyncScans: 0,
       filenameScans: 3,
       bodyStreams: 0,

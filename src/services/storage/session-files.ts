@@ -5,7 +5,7 @@ import { Effect, Stream } from "effect";
 import {
   piProjectSessionDirectory,
   piSessionIdsForWorkingDirectory,
-  piSessionMatchesWorkingDirectory,
+  piSessionFileMatchesWorkingDirectory,
 } from "../pi/PiPaths";
 
 const SESSION_FILE_PATTERN = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)_(.+)\.jsonl$/;
@@ -204,8 +204,12 @@ async function findSessionFileAt(
   const suffix = `_${sessionId}.jsonl`;
   const matches = entries.filter((entry) => entry.isFile() && entry.name.endsWith(suffix));
   if (matches.length > 1) throw new Error(`Session ID collision detected: ${sessionId}`);
-  if (shared && !piSessionMatchesWorkingDirectory(cwd, sessionId, directory)) return undefined;
-  return matches[0] ? join(directory, matches[0].name) : undefined;
+  const [match] = matches;
+  if (!match) return undefined;
+  const file = join(directory, match.name);
+  return !shared || (await piSessionFileMatchesWorkingDirectory(cwd, sessionId, file))
+    ? file
+    : undefined;
 }
 
 /** A single discovery generation, not live transcript authority. No bodies, stats,

@@ -728,8 +728,10 @@ A loading flag is presentation state, not a concurrency policy.
   hidden or unloaded projection can retain only budgeted, unpinned URLs; disposing
   the owning Store removes its entries. Saved image rows use the authorized read
   even on first reconciliation: a filename, byte length, or message position does
-  not identify the vault original. Drafts, optimistic images, inline transcript
-  data, and vaulted originals are outside this cache and are not evicted by it.
+  not identify the vault original. Renderer reads support admitted image originals
+  up to **8 MiB**; agent inspection retains its **8,000,000-byte** limit. Drafts,
+  optimistic images, inline transcript data, and vaulted originals are outside
+  this cache and are not evicted by it.
 
 These are cache accounting limits, not process-memory limits: they do not include
 in-flight capture or reads, returned payloads, JavaScript overhead, or decoded pixels.

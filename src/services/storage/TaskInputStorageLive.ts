@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
-import type {
-  AttachmentReadInput,
-  AttachmentReferenceQuery,
+import {
+  AGENT_ATTACHMENT_IMAGE_LIMIT,
+  type AttachmentReadInput,
+  type AttachmentReferenceQuery,
 } from "../../contracts/conversations/attachment-reference-control";
 import { Clock, Effect, Layer, Option, Schema, Semaphore } from "effect";
 import { attachmentSchema, type Attachment } from "../../contracts/conversations/session-contract";
@@ -381,9 +382,10 @@ export const makeTaskInputStorageLive = (state: string) =>
         if (hasMore) references.pop();
         return { references, nextAfter: hasMore ? (references.at(-1)?.id ?? null) : null };
       });
-      const inspect = Effect.fn("TaskInputStorage.inspect")(function* (
+      const readContent = Effect.fn("TaskInputStorage.readContent")(function* (
         sessionId: string,
         request: AttachmentReadInput,
+        audience: "agent" | "renderer",
       ) {
         const { reference } = yield* authorized(sessionId, request.reference);
         const original = yield* payload(reference.id);
@@ -413,8 +415,14 @@ export const makeTaskInputStorageLive = (state: string) =>
             Schema.Literals(["image/png", "image/jpeg", "image/gif", "image/webp"]),
           )(mimeType).pipe(Effect.mapError(() => failure("inspect")));
           const data = original.kind === "image" ? original.data : bytes?.toString("base64");
-          if (!data || Buffer.from(data, "base64").length > 8_000_000)
-            return yield* failure("inspect", "Image exceeds the 8 MB inspection limit.");
+          const limit = audience === "agent" ? AGENT_ATTACHMENT_IMAGE_LIMIT : MAX_PASTED_TEXT_BYTES;
+          if (!data || Buffer.byteLength(data, "base64") > limit)
+            return yield* failure(
+              "inspect",
+              audience === "agent"
+                ? "Image exceeds the 8 MB inspection limit."
+                : "Image exceeds the 8 MiB display limit.",
+            );
           return { kind: "image" as const, reference, mimeType: imageMime, data };
         }
         if (!(mimeType.startsWith("text/") || mimeType === "application/json"))
@@ -520,7 +528,8 @@ export const makeTaskInputStorageLive = (state: string) =>
         resolve,
         grant,
         list,
-        inspect,
+        inspect: (sessionId, input) => readContent(sessionId, input, "agent"),
+        readForDisplay: (sessionId, input) => readContent(sessionId, input, "renderer"),
         recipients: recipientIds,
         isRecipient,
         protectRecipient,

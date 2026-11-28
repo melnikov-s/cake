@@ -283,7 +283,9 @@ export const readAttachment = Effect.fn("Subagents.readAttachment")(function* (
       message: "That subagent handle does not belong to this parent session",
     });
   const storage = yield* TaskInputStorage;
-  return yield* storage.inspect(owner.privateSessionId, input).pipe(asError("readAttachment"));
+  return yield* storage
+    .readForDisplay(owner.privateSessionId, input)
+    .pipe(asError("readAttachment"));
 });
 
 /** Human and agent follow-ups share queue-first admission, retaining their own provenance. */

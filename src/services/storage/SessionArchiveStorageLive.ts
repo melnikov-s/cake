@@ -34,7 +34,7 @@ import {
   type ProjectSessionArchiveMigrationSource,
   type SessionArchiveLocation,
 } from "./SessionArchiveStorage";
-import { piSessionMatchesWorkingDirectory } from "../pi/PiPaths";
+import { piSessionFileMatchesWorkingDirectory } from "../pi/PiPaths";
 import { sessionTitleFromFile } from "../pi/runtime/session-title";
 import { atomicWriteFile } from "./internal/atomicFile";
 
@@ -510,18 +510,6 @@ export const makeSessionArchiveStorageLive = (
           effect.pipe(Effect.mapError((cause) => archiveError(operation, sessionId, cause))),
       );
 
-      const locate = Effect.fn("SessionArchiveStorage.locate")(
-        function* (sessionId: string, location: SessionArchiveLocation) {
-          yield* migrateLocation(location);
-          if (!(yield* findAt(sessionId, location, false))) return undefined;
-          return (yield* readResolvedIds(location)).has(sessionId)
-            ? ("resolved" as const)
-            : ("active" as const);
-        },
-        (effect, sessionId) =>
-          effect.pipe(Effect.mapError((cause) => archiveError("locate", sessionId, cause))),
-      );
-
       const filenameIndexes = yield* makeSessionDirectoryIndexCache();
       const directoryVersion = (sessionId: string, directory: string) =>
         Effect.tryPromise({
@@ -555,13 +543,33 @@ export const makeSessionArchiveStorageLive = (
           }),
         );
         if (!index) return false;
-        return yield* Effect.try({
-          try: () =>
-            index.find(sessionId) !== undefined &&
-            (!shared || piSessionMatchesWorkingDirectory(cwd, sessionId, directory)),
+        return yield* Effect.tryPromise({
+          try: async () => {
+            const file = index.find(sessionId);
+            return (
+              file !== undefined &&
+              (!shared || (await piSessionFileMatchesWorkingDirectory(cwd, sessionId, file)))
+            );
+          },
           catch: (cause) => archiveError("locateAcross", sessionId, cause),
         });
       });
+
+      const locate = Effect.fn("SessionArchiveStorage.locate")(
+        function* (sessionId: string, location: SessionArchiveLocation) {
+          yield* migrateLocation(location);
+          const routing = sessionRouting(directoryInput(location, false));
+          const present = routing.shared
+            ? yield* indexedMatch(sessionId, location.cwd, routing)
+            : Boolean(yield* findAt(sessionId, location, false));
+          if (!present) return undefined;
+          return (yield* readResolvedIds(location)).has(sessionId)
+            ? ("resolved" as const)
+            : ("active" as const);
+        },
+        (effect, sessionId) =>
+          effect.pipe(Effect.mapError((cause) => archiveError("locate", sessionId, cause))),
+      );
 
       const locateAcross = Effect.fn("SessionArchiveStorage.locateAcross")(function* <A>(
         sessionId: string,

@@ -10,7 +10,7 @@ import {
 } from "../../contracts/subagents/subagent-data";
 
 import {
-  AttachmentContent,
+  AttachmentDisplayContent,
   AttachmentReadInput,
 } from "../../contracts/conversations/attachment-reference-control";
 
@@ -33,7 +33,7 @@ export const SubagentRpc = RpcGroup.make(
       handleId: SubagentHandleId,
       ...AttachmentReadInput.fields,
     },
-    success: AttachmentContent,
+    success: AttachmentDisplayContent,
     error: SubagentError,
   }),
   Rpc.make("subagents.submit", {

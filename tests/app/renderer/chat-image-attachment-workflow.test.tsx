@@ -3,6 +3,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Effect, ManagedRuntime, Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
@@ -12,7 +16,19 @@ import type { InternalInput } from "../../../src/contracts/conversations/interna
 import { addArtifactPresentationReminder } from "../../../src/contracts/artifacts/artifact-presentation-context";
 import { internalInputEntryType } from "../../../src/services/pi/runtime/internal-input-projection";
 import { MarkdownLinkProvider } from "../../../src/renderer/components/ai-elements/markdown";
-import type { TaskInputReference } from "../../../src/contracts/conversations/task-input";
+import {
+  MAX_PASTED_TEXT_BYTES,
+  type TaskInputReference,
+} from "../../../src/contracts/conversations/task-input";
+import {
+  AttachmentDisplayContent,
+  AttachmentContent,
+} from "../../../src/contracts/conversations/attachment-reference-control";
+import { prepareTaskInputs } from "../../../src/domain/conversations/taskInputs";
+import { readAttachment as readSessionAttachment } from "../../../src/domain/conversations/sessionChats";
+import { makeTaskInputStorageLive } from "../../../src/services/storage/TaskInputStorageLive";
+import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage";
+import { originalImageBytes } from "../../fixtures/native-images";
 import type { Client } from "../../../src/renderer/client/Client";
 import { AttachmentReferencePreview } from "../../../src/renderer/components/attachment-reference-preview";
 import { attachmentLink } from "../../../src/contracts/conversations/message-reference";
@@ -446,6 +462,97 @@ it("keeps interleaved same-name, same-size images bound to their delayed authori
     releaseOther();
   }
 });
+
+it.each([8_102_648, MAX_PASTED_TEXT_BYTES])(
+  "reloads an admitted %i-byte PNG from the authorized vault after reconciliation",
+  async (size) => {
+    const dir = await mkdtemp(join(tmpdir(), "cake-image-display-limit-"));
+    const vault = ManagedRuntime.make(makeTaskInputStorageLive(dir));
+    const source = originalImageBytes(size);
+    expect(source.byteLength).toBe(size);
+    const data = source.toString("base64");
+    const url = `data:image/png;base64,${data}`;
+    const attachment = {
+      kind: "image" as const,
+      name: "boundary.png",
+      mimeType: "image/png",
+      data,
+    };
+    const sessionId = CAKE_CHAT_SESSION_ID;
+    try {
+      const [saved] = await vault.runPromise(prepareTaskInputs(sessionId, true, [attachment]));
+      if (saved?.kind !== "input") throw new Error("Admission did not produce a vault reference");
+      expect(saved.byteLength).toBe(size);
+      const readAttachment = vi.fn<Client["sessionChats"]["readAttachment"]>((input, options) =>
+        vault.runPromise(
+          readSessionAttachment(input).pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(AttachmentDisplayContent)),
+          ),
+          { signal: options?.signal },
+        ),
+      );
+      const denied = await vault.runPromise(
+        Effect.result(
+          readSessionAttachment({ sessionId: crypto.randomUUID(), reference: saved.id }),
+        ),
+      );
+      expect(denied._tag).toBe("Failure");
+      const agentRead = await vault.runPromise(
+        Effect.result(
+          Effect.flatMap(TaskInputStorage, (storage) =>
+            storage.inspect(sessionId, { reference: saved.id }),
+          ),
+        ),
+      );
+      expect(agentRead._tag).toBe("Failure");
+      if (agentRead._tag === "Failure")
+        expect(agentRead.failure.message).toContain("8 MB inspection limit");
+      expect(
+        Schema.decodeUnknownOption(AttachmentContent)({
+          kind: "image",
+          reference: saved,
+          data,
+          mimeType: "image/png",
+        })._tag,
+      ).toBe("None");
+      using chat = mountCakeChat(sessionId, { sessionChats: { readAttachment } });
+      act(() =>
+        chat.session.composerStore.deliveryStore.optimisticUserMessages.add(
+          "preview",
+          "Preview the PNG",
+          [attachment],
+          "sending",
+          true,
+        ),
+      );
+      expect(transcriptImages(chat.view.container).some((value) => value === url)).toBe(true);
+      act(() =>
+        chat.publish([assistantPart, ...savedContextualUserMessage("Preview the PNG", [saved])]),
+      );
+      const expectOriginal = () =>
+        waitFor(() =>
+          expect(transcriptImages(chat.view.container).some((value) => value === url)).toBe(true),
+        );
+      await expectOriginal();
+      expect(readAttachment).toHaveBeenCalledTimes(1);
+      await userEvent
+        .setup()
+        .click(screen.getByRole("button", { name: "Collapse image: boundary.png" }));
+      expect(
+        chat.session.composerStore.deliveryStore.attachmentImages.image(saved.id),
+      ).toBeUndefined();
+      await userEvent
+        .setup()
+        .click(screen.getByRole("button", { name: "Expand image: boundary.png" }));
+      await expectOriginal();
+      expect(readAttachment).toHaveBeenCalledTimes(2);
+    } finally {
+      await vault.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
 
 it("shares one URL budget across conversations, keeping visible images pinned through switch and reload", async () => {
   const firstId = CAKE_CHAT_SESSION_ID;

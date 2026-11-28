@@ -1,6 +1,6 @@
 import {
   AttachmentReadInput,
-  AttachmentContent,
+  AttachmentDisplayContent,
 } from "../../contracts/conversations/attachment-reference-control";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
@@ -105,7 +105,7 @@ export const SessionChatRpc = RpcGroup.make(
   }),
   Rpc.make("sessionChats.readAttachment", {
     payload: { ...SessionChatTarget.fields, ...AttachmentReadInput.fields },
-    success: AttachmentContent,
+    success: AttachmentDisplayContent,
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.inspect", {
