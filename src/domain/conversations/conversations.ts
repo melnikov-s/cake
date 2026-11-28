@@ -324,8 +324,6 @@ export const projectAttachments = (values: ReadonlyArray<Attachment>): ReadonlyA
         };
       case "image":
         return { ...value };
-      case "tutor-quote":
-        return { ...value, citation: { ...value.citation } };
       case "source":
         return {
           ...value,

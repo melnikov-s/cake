@@ -1,5 +1,3 @@
-import { TutorStore } from "./TutorStore";
-import { TutorPdfViewContext } from "./context/TutorPdfViewContext";
 import { ActivityHistoryStore } from "./ActivityHistoryStore";
 import { AutoMergeStore } from "./AutoMergeStore";
 import { DraftMoveStore } from "./DraftMoveStore";
@@ -10,7 +8,6 @@ import { AutomationSessionsStore } from "./AutomationSessionsStore";
 import {
   CAKE_CHAT_SESSION_ID,
   SESSION_ASSISTANT_ID,
-  TUTOR_SESSION_ID,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { DictationStore } from "./DictationStore";
@@ -141,32 +138,6 @@ export class RootStore extends Store<{
     assistant: () => this.sessionAssistantStore,
     dictation: () => this.dictationStore,
   });
-
-  [TutorPdfViewContext.provide]() {
-    return () => {
-      const shell = this.appShellStore;
-      const navigator = this.workspaceNavigatorStore;
-      return shell.surface === "tutor" &&
-        navigator.visible &&
-        !navigator.inCompanion &&
-        !shell.applicationSurface
-        ? this.tutorStore.visiblePdfPage
-        : null;
-    };
-  }
-
-  @child
-  get tutorStore() {
-    return createStore(TutorStore, {
-      learning: this.props.projection.tutorLearning,
-      session: () => this.cakeChatCollectionStore.registry.find(TUTOR_SESSION_ID),
-      open: () => {
-        this.cakeChatCollectionStore.registry.load(TUTOR_SESSION_ID);
-        this.appShellStore.selectWorkspace("tutor");
-      },
-      revealLibrary: () => this.workspaceNavigatorStore.showPane(),
-    });
-  }
 
   @child
   get activityHistoryStore(): ActivityHistoryStore {

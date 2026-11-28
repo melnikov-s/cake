@@ -3,7 +3,6 @@ import { Effect } from "effect";
 import {
   CAKE_CHAT_SESSION_ID,
   SESSION_ASSISTANT_ID,
-  TUTOR_SESSION_ID,
   PROJECT_CHAT_PREFIX,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { cakeChatSessionDirectory } from "../../services/pi-durable/cake-chat-directories";
@@ -35,7 +34,7 @@ export const resolve = Effect.fn("CakeChats.resolveLocation")(function* (
   sessionId: string,
 ) {
   if (sessionId === CAKE_CHAT_SESSION_ID) return global;
-  if (sessionId === SESSION_ASSISTANT_ID || sessionId === TUTOR_SESSION_ID)
+  if (sessionId === SESSION_ASSISTANT_ID)
     return {
       ...global,
       sessionDirectory: cakeChatSessionDirectory(global.sessionDirectory, sessionId)!,
@@ -67,12 +66,8 @@ export const make = (options: CakeChatLocationOptions): CakeChatLocation => ({
 export const configuration = (options: {
   readonly homeDirectory: string;
   readonly paths: Pick<CakePaths, "cakeChat" | "piAgent">;
-  readonly tutorBooksDirectory?: string;
 }): CakeChatRuntimeConfiguration => ({
   agentDirectory: options.paths.piAgent,
-  ...(options.tutorBooksDirectory !== undefined && {
-    tutorBooksDirectory: options.tutorBooksDirectory,
-  }),
   location: make({
     homeDirectory: options.homeDirectory,
     sessionDirectory: options.paths.cakeChat,

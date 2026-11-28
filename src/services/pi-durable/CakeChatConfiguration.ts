@@ -9,8 +9,6 @@ export interface CakeChatLocation {
 export interface CakeChatRuntimeConfiguration {
   readonly location: CakeChatLocation;
   readonly agentDirectory: string;
-  /** Trusted desktop-managed PDF directory; absent on a headless host. */
-  readonly tutorBooksDirectory?: string;
 }
 
 export class CakeChatConfiguration extends Context.Service<

@@ -1,6 +1,5 @@
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
-import { WorkspaceSourceList } from "./workspace-source-list";
 import { ConversationNavigatorRow } from "./conversation-navigator-row";
 import { Button } from "./ui/button";
 import { PlusIcon } from "./ui/icons";
@@ -40,7 +39,10 @@ export const ConversationNavigator = observer(function ConversationNavigator({
           <PlusIcon />
         </IconButton>
       </div>
-      <WorkspaceSourceList label="Session conversations">
+      <div
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-3"
+        aria-label="Session conversations"
+      >
         <section aria-label="Projects">
           {groups.map(({ path, name, home, headingKey, expanded, active, archive }) => (
             <section key={path} aria-label={name} data-project-path={path}>
@@ -145,7 +147,7 @@ export const ConversationNavigator = observer(function ConversationNavigator({
             {store.error}
           </p>
         )}
-      </WorkspaceSourceList>
+      </div>
     </section>
   );
 });

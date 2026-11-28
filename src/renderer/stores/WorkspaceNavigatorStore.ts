@@ -104,10 +104,6 @@ export class WorkspaceNavigatorStore extends Store<{
     return this.props.companionSession()?.workspaceChatSidebarVisible ?? this.accessoryVisible;
   }
 
-  showPane() {
-    this.accessoryVisible = true;
-  }
-
   togglePane() {
     const session = this.props.companionSession();
     if (session) session.toggleWorkspaceChatSidebar();

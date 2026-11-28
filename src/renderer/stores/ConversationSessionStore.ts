@@ -73,7 +73,6 @@ interface ConversationChatCapabilities {
   conversationMode?: ChatStoreProps["conversationMode"];
   /** Hidden for a conversation whose model is fixed by its kind, such as the session assistant. */
   modelPickerVisible?(): boolean;
-  textOnly?: boolean;
   antigravityAvailable?(): boolean;
   rewordWorkingDirectory?(): string | undefined;
   fallbackError?(): { message?: string; details?: string };
@@ -313,12 +312,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       editingMessage: () => this.composerStore.editingMessage,
       abort: () => this.abort(),
       attachments: () => this.composerStore.draftStore.visibleAttachments,
-      addPastedImages: capabilities.textOnly
-        ? undefined
-        : (files) => this.composerStore.draftStore.addPastedImages(files),
-      addPastedText: capabilities.textOnly
-        ? undefined
-        : (text) => this.composerStore.draftStore.addPastedText(text),
+      addPastedImages: (files) => this.composerStore.draftStore.addPastedImages(files),
+      addPastedText: (text) => this.composerStore.draftStore.addPastedText(text),
       removeAttachment: (index) => this.composerStore.draftStore.removeAttachment(index),
       annotations: () => this.composerStore.draftStore.annotationDraft.annotations,
       addReplyContext: (name, text) => this.composerStore.draftStore.addReplyContext(name, text),
@@ -428,7 +423,6 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           responseMode: input.responseMode ?? "text",
           ...(input.clientId === undefined ? null : { clientId: input.clientId }),
           ...(input.resumeQueue ? { resumeQueue: true } : null),
-          ...(input.tutorPdfView === undefined ? null : { tutorPdfView: input.tutorPdfView }),
           ...(input.artifactPresentation === undefined
             ? null
             : { artifactPresentation: input.artifactPresentation }),

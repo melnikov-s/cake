@@ -7,18 +7,9 @@ import {
 } from "../../utils/work-log-groups";
 
 export type UserContentPart = Extract<UiPart, { kind: "attachment" | "annotation" }>;
-type ContextPart = Extract<UiPart, { kind: "context" }>;
-export type TutorCitationPart = ContextPart & {
-  tutorCitation: NonNullable<ContextPart["tutorCitation"]>;
-};
-const isTutorCitation = (part: ContextPart): part is TutorCitationPart =>
-  Boolean(part.tutorCitation);
 
 /** Renderer-only composition; Pi parts and their identities remain unchanged. */
-export type TranscriptContentPart = UiPart & {
-  userContent?: readonly UserContentPart[];
-  tutorCitations?: readonly TutorCitationPart[];
-};
+export type TranscriptContentPart = UiPart & { userContent?: readonly UserContentPart[] };
 
 export type TranscriptItem =
   | TranscriptContentPart
@@ -37,11 +28,7 @@ export type TranscriptItem =
 export function transcriptItemParts(item: TranscriptItem): UiPart[] {
   if (item.kind === "loading-state" || item.kind === "history-divider") return [];
   const parts = "parts" in item ? item.parts : [item];
-  return parts.flatMap((part: TranscriptContentPart) => [
-    part,
-    ...(part.userContent ?? []),
-    ...(part.tutorCitations ?? []),
-  ]);
+  return parts.flatMap((part: TranscriptContentPart) => [part, ...(part.userContent ?? [])]);
 }
 
 /**
@@ -66,27 +53,15 @@ export function sameTranscriptItem(previous: TranscriptItem, next: TranscriptIte
 
 function sameContentPart(previous: TranscriptContentPart, next: TranscriptContentPart) {
   if (previous === next) return true;
-  const {
-    userContent: previousContent,
-    tutorCitations: previousCitations,
-    ...previousPart
-  } = previous;
-  const { userContent: nextContent, tutorCitations: nextCitations, ...nextPart } = next;
-  const sameParts = (a: readonly UiPart[] | undefined, b: readonly UiPart[] | undefined) =>
-    a === b ||
-    (a !== undefined &&
-      b !== undefined &&
-      a.length === b.length &&
-      a.every((part, i) => part === b[i]));
-  if (
-    (!previousContent && !previousCitations) ||
-    !sameParts(previousContent, nextContent) ||
-    !sameParts(previousCitations, nextCitations)
-  )
+  const { userContent: previousContent, ...previousPart } = previous;
+  const { userContent: nextContent, ...nextPart } = next;
+  // Only a user turn carrying attachments or annotations is rebuilt around its part.
+  if (!previousContent || !nextContent || previousContent.length !== nextContent.length)
     return false;
   const nextFields = new Map(Object.entries(nextPart));
   const previousFields = Object.entries(previousPart);
   return (
+    previousContent.every((part, index) => part === nextContent[index]) &&
     previousFields.length === nextFields.size &&
     previousFields.every(([key, value]) => nextFields.has(key) && nextFields.get(key) === value)
   );
@@ -231,21 +206,6 @@ function groupTranscriptDialogue(parts: UiPart[]): TranscriptItem[] {
     if (part.kind === "context") {
       flushActivity();
       context.push(part);
-      continue;
-    }
-    // Book Tutor cites before answering. Keep contiguous verified source chips on the
-    // immediately following prose, without crossing a lesson/learner/activity boundary.
-    if (
-      part.kind === "text" &&
-      part.role === "assistant" &&
-      !part.crossSession &&
-      !part.subagentReport &&
-      !part.agentSource &&
-      context.length > 0 &&
-      context.every(isTutorCitation)
-    ) {
-      items.push({ ...part, tutorCitations: context });
-      context = [];
       continue;
     }
     flushContext();

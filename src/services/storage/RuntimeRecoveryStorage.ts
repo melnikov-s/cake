@@ -3,7 +3,6 @@ import { InternalInput } from "../../contracts/conversations/internal-input";
 import { attachmentSchema } from "../../contracts/conversations/session-contract";
 import { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 import { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
-import { TutorPdfView } from "../../contracts/tutor/tutor-pdf-view";
 import { makeRecoveryRecordFiles } from "./internal/recoveryRecordFiles";
 
 /** Durable handoff intent for an unconsumed or active input, not transcript history. */
@@ -17,7 +16,6 @@ export const RuntimeRecoveryInput = Schema.Struct({
   presentationMode: Schema.optionalKey(ProjectSessionPresentationMode),
   responseMode: Schema.optionalKey(ConversationResponseMode),
   automaticTitle: Schema.optionalKey(Schema.Boolean),
-  tutorPdfView: Schema.optionalKey(TutorPdfView),
 });
 export interface RuntimeRecoveryInput extends Schema.Schema.Type<typeof RuntimeRecoveryInput> {}
 

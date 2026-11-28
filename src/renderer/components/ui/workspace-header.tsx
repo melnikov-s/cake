@@ -26,7 +26,7 @@ export function WorkspaceHeader({
   title: ReactNode;
   titleLeading?: ReactNode;
   compact?: boolean;
-  children?: ReactNode;
+  children: ReactNode;
 }) {
   const shellHeader = useContext(ShellHeaderContext);
   const [modeTarget, setModeTarget] = useState<HTMLDivElement | null>(null);

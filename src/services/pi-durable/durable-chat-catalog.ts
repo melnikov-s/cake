@@ -7,10 +7,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { access } from "node:fs/promises";
-import {
-  CAKE_CHAT_SESSION_ID,
-  TUTOR_SESSION_ID,
-} from "../../contracts/cake-chats/cake-chat-identity";
+import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type {
   PiSessionSummary,
   PiSessionPreview,
@@ -37,7 +34,7 @@ export function createDurableChatCatalog(
       return {
         id: sessionId,
         resolved: false,
-        title: sessionId === TUTOR_SESSION_ID ? "Tutor" : "Cake Chat",
+        title: "Cake Chat",
         created: metadata?.createdAt ?? new Date().toISOString(),
         modified: metadata?.modifiedAt ?? new Date().toISOString(),
         messageCount: metadata?.messageCount ?? 0,
@@ -51,7 +48,6 @@ export function createDurableChatCatalog(
         sessionFile: durableChatDatabase(directory),
         parts: (
           await readDurableOriginalPage({
-            tutor: sessionId === TUTOR_SESSION_ID,
             entries: (query, limit, cursor, context) =>
               storage.scanEntries(
                 { ...query, conversationId: ROOT_CONVERSATION_ID },

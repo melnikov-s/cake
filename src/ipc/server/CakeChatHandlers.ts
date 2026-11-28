@@ -1,10 +1,6 @@
 import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
-import { Effect, Option, Stream } from "effect";
-import { chooseTutorPdf } from "../../services/tutor/native-tutor-picker";
-import {
-  CAKE_CHAT_SESSION_ID,
-  TUTOR_SESSION_ID,
-} from "../../contracts/cake-chats/cake-chat-identity";
+import { Effect, Stream } from "effect";
+import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import * as locations from "../../domain/cake-chats/cakeChatLocations";
 import * as cakeChatMetadata from "../../domain/cake-chats/cakeChatMetadata";
 import * as cakeChatOperations from "../../domain/cake-chats/cakeChatOperations";
@@ -15,10 +11,7 @@ import type { CakeChatRuntimeConfiguration } from "../../services/pi-durable/Cak
 import { CakeChatComposerPresence } from "../../services/session-catalogs/CakeChatComposerPresence";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { CakeChatRpc } from "../protocol/CakeChatRpc";
-import {
-  RendererConnection,
-  RendererDocumentLifetime,
-} from "../protocol/RendererConnectionMiddleware";
+import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
 import { interactiveModelSubmit } from "./InteractiveModelSubmit";
 import { admitTurnAttachments } from "./AttachmentUploadHandlers";
 
@@ -34,62 +27,8 @@ const bindRenderer = (connectionId: number, sessionId: string) =>
     ),
   );
 
-export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration) => {
-  const acquireTutor = cakeChatOperations.acquireTarget(
-    { sessionId: TUTOR_SESSION_ID, tools: [] },
-    false,
-    configuration,
-  );
-  const bookDirectory = Effect.fn("Tutor.desktopBookDirectory")(function* () {
-    const document = yield* Effect.serviceOption(RendererDocumentLifetime);
-    if (Option.isSome(document) && !document.value.aborted && configuration.tutorBooksDirectory)
-      return { directory: configuration.tutorBooksDirectory, document: document.value };
-    return yield* new CakeChatError({
-      operation: "tutorPdf",
-      message: "Use the local Cake window to access this PDF",
-    });
-  });
-  return CakeChatRpc.of({
-    "cakeChats.tutorImportPdf": () =>
-      Effect.gen(function* () {
-        const { directory, document } = yield* bookDirectory();
-        const { connectionId } = yield* RendererConnection;
-        const source = yield* chooseTutorPdf(connectionId, document);
-        if (!source) return null;
-        yield* acquireTutor;
-        const durable = yield* CakeChatDurable;
-        return yield* durable.importTutorPdf(directory, source, document);
-      }).pipe(Effect.scoped, cakeChatMetadata.asError("importTutorPdf")),
-    "cakeChats.tutorPdfChunk": ({ bookId, offset }) =>
-      Effect.gen(function* () {
-        const { directory } = yield* bookDirectory();
-        yield* acquireTutor;
-        const durable = yield* CakeChatDurable;
-        return yield* durable.readTutorPdfChunk(directory, bookId, offset);
-      }).pipe(Effect.scoped, cakeChatMetadata.asError("readTutorPdfChunk")),
-    "cakeChats.tutorSelect": (input) =>
-      acquireTutor.pipe(
-        Effect.andThen(Effect.flatMap(CakeChatDurable, (durable) => durable.selectTutor(input))),
-        Effect.scoped,
-        cakeChatMetadata.asError("selectTutor"),
-      ),
-    "cakeChats.observeTutor": () =>
-      Stream.unwrap(
-        acquireTutor.pipe(
-          Effect.andThen(
-            Effect.map(CakeChatDurable, (durable) =>
-              durable
-                .observeTutor()
-                .pipe(
-                  Stream.mapError(
-                    (error) =>
-                      new CakeChatError({ operation: error.operation, message: error.message }),
-                  ),
-                ),
-            ),
-          ),
-        ),
-      ),
+export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration) =>
+  CakeChatRpc.of({
     "cakeChats.assistantContext": ({ context }) =>
       withConnection((connectionId) =>
         Effect.flatMap(CakeChatDurable, (durable) =>
@@ -153,15 +92,7 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
       withConnection((connectionId) =>
         Effect.flatMap(
           locations.resolve(configuration.location, input.parentSessionId ?? CAKE_CHAT_SESSION_ID),
-          (location) =>
-            input.parentSessionId === TUTOR_SESSION_ID
-              ? Effect.fail(
-                  new CakeChatError({
-                    operation: "startSideChat",
-                    message: "Tutor uses a single conversation",
-                  }),
-                )
-              : cakeChatSideChats.start(input, location, connectionId),
+          (location) => cakeChatSideChats.start(input, location, connectionId),
         ),
       ),
     "cakeChats.setUnread": ({ unread, sessionId = CAKE_CHAT_SESSION_ID }) =>
@@ -182,4 +113,3 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
         cakeChatOperations.respondControl(connectionId, controlRequestId, result),
       ),
   });
-};

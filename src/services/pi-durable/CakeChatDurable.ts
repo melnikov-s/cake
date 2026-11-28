@@ -4,8 +4,7 @@ import { SESSION_ASSISTANT_ID } from "../../contracts/cake-chats/cake-chat-ident
 import type { SessionInspectionQuery } from "../../contracts/conversations/session-query-data";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 
-import { Context, Deferred, Effect, Layer, Queue, Stream } from "effect";
-import type { TutorPdfChunk, TutorSelection, TutorState } from "../../contracts/tutor/tutor-state";
+import { Context, Deferred, Effect, Layer } from "effect";
 import type { CakeSessionRuntimeSetup } from "../pi/CakeSessionRuntimes";
 import type {
   PiSessionPreview,
@@ -19,7 +18,6 @@ import type { DurableCakeChatRuntime } from "./durable-chat-runtime";
 import { DurableChatError } from "./durable-chat-data";
 import {
   CAKE_CHAT_SESSION_ID,
-  TUTOR_SESSION_ID,
   cakeChatSideChatParentId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import type { RequestInspection } from "./request-inspection";
@@ -50,18 +48,6 @@ export class CakeChatDurable extends Context.Service<
     readonly createRuntime: (
       options: CakeSessionRuntimeSetup,
     ) => Effect.Effect<CakeSessionRuntime, DurableChatError>;
-    readonly selectTutor: (input: TutorSelection) => Effect.Effect<TutorState, DurableChatError>;
-    readonly importTutorPdf: (
-      directory: string,
-      source: string,
-      ownerSignal: AbortSignal,
-    ) => Effect.Effect<TutorState, DurableChatError>;
-    readonly readTutorPdfChunk: (
-      directory: string,
-      bookId: string,
-      offset: number,
-    ) => Effect.Effect<TutorPdfChunk, DurableChatError>;
-    readonly observeTutor: () => Stream.Stream<TutorState, DurableChatError>;
     readonly taskContext: (
       parentSessionId: string,
       entryId?: string,
@@ -98,7 +84,7 @@ export class CakeChatDurable extends Context.Service<
   }
 >()("cake/services/pi-durable/CakeChatDurable") {}
 
-const operation = <A>(name: string, evaluate: (signal: AbortSignal) => Promise<A>) =>
+const operation = <A>(name: string, evaluate: () => Promise<A>) =>
   Effect.tryPromise({
     try: evaluate,
     catch: (error) =>
@@ -179,43 +165,11 @@ export const makeCakeChatDurableLive = (
           },
         });
       }),
-      selectTutor: (input) =>
-        operation("selectTutor", async () => {
-          const tutor = live.get(TUTOR_SESSION_ID)?.tutor;
-          if (!tutor) throw new Error("Open Tutor before selecting a topic");
-          return tutor.select(input);
-        }),
-      importTutorPdf: (directory, source, ownerSignal) =>
-        operation("importTutorPdf", (signal) => {
-          const tutor = live.get(TUTOR_SESSION_ID)?.tutor;
-          if (!tutor) throw new Error("Open Tutor before importing a PDF");
-          return tutor.importPdf(directory, source, AbortSignal.any([signal, ownerSignal]));
-        }),
-      readTutorPdfChunk: (directory, bookId, offset) =>
-        operation("readTutorPdfChunk", async () => {
-          const tutor = live.get(TUTOR_SESSION_ID)?.tutor;
-          if (!tutor) throw new Error("Open Tutor before viewing a PDF");
-          return tutor.readPdfChunk(directory, bookId, offset);
-        }),
-      observeTutor: () =>
-        Stream.callback<TutorState, DurableChatError>(
-          (queue) =>
-            Effect.acquireRelease(
-              operation("observeTutor", async () => {
-                const tutor = live.get(TUTOR_SESSION_ID)?.tutor;
-                if (!tutor) throw new Error("Open Tutor before observing learning state");
-                return tutor.subscribe((state) => {
-                  Queue.offerUnsafe(queue, state);
-                });
-              }),
-              (unsubscribe) => Effect.sync(unsubscribe),
-            ),
-          { bufferSize: 1, strategy: "sliding" },
-        ),
       taskContext: (parentSessionId, entryId) =>
         operation("taskContext", async () => {
           const runtime = live.get(parentSessionId);
-          if (!runtime?.sideChats) throw new Error("This conversation cannot be forked as a task");
+          if (!runtime)
+            throw new Error("Open the originating permanent chat before forking a task");
           return runtime.sideChats.taskContext(entryId);
         }),
       createSideChatRuntime: Effect.fn("CakeChatDurable.createSideChatRuntime")(
@@ -238,24 +192,21 @@ export const makeCakeChatDurableLive = (
                   }),
               ),
             ));
-          return yield* operation(
-            "createSideChatRuntime",
-            () =>
-              runtime.sideChats?.open(configureSideChatRuntime(options)) ??
-              Promise.reject(new Error("Side chats are unavailable")),
+          return yield* operation("createSideChatRuntime", () =>
+            runtime.sideChats.open(configureSideChatRuntime(options)),
           );
         },
       ),
       transferQueuedToSideChat: (parentSessionId, sourceSessionId, targetSessionId, partId) =>
         operation("transferQueuedToSideChat", async () => {
           const runtime = live.get(parentSessionId);
-          if (!runtime?.sideChats) throw new Error("Side chats are unavailable");
+          if (!runtime) throw new Error("Open the main conversation before starting a side chat");
           return runtime.sideChats.transferQueued(sourceSessionId, targetSessionId, partId);
         }),
       forkSideChat: (parentSessionId, entryId) =>
         operation("forkSideChat", async () => {
           const runtime = live.get(parentSessionId);
-          if (!runtime?.sideChats) throw new Error("Side chats are unavailable");
+          if (!runtime) throw new Error("Open the main conversation before starting a side chat");
           return runtime.sideChats.fork(entryId);
         }),
       inspectSideChatMessages: (directory, sessionId, query) =>
@@ -263,7 +214,7 @@ export const makeCakeChatDurableLive = (
           const parent = cakeChatSideChatParentId(sessionId);
           if (!parent) throw new Error("Invalid Side Chat ID");
           const runtime = live.get(parent);
-          return runtime?.sessionFile === durableChatDatabase(directory) && runtime.sideChats
+          return runtime?.sessionFile === durableChatDatabase(directory)
             ? runtime.sideChats.inspectMessages(sessionId, query)
             : (await import("./durable-side-chat-messages")).readDurableSideChatMessages(
                 directory,
@@ -274,7 +225,7 @@ export const makeCakeChatDurableLive = (
       inspectSideChat: (sessionId) =>
         operation("inspectSideChat", async () => {
           const parent = cakeChatSideChatParentId(sessionId);
-          return parent ? live.get(parent)?.sideChats?.preview(sessionId) : undefined;
+          return parent ? live.get(parent)?.sideChats.preview(sessionId) : undefined;
         }),
       catalogEntry: (directory, sessionId = CAKE_CHAT_SESSION_ID) =>
         operation(

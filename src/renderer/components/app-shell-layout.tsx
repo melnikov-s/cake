@@ -13,7 +13,7 @@ import { AppSurfaceHeader } from "./app-surface-header";
 import { ConversationFocusContext } from "../lib/conversation-focus-context";
 import { FullscreenViewportContext } from "./fullscreen-viewport-context";
 import { SessionChatHomeButton } from "./session-chat-home-button";
-import { ShellHeaderContext, WorkspaceHeader } from "./ui/workspace-header";
+import { ShellHeaderContext } from "./ui/workspace-header";
 import { isMacPlatform } from "../lib/platform";
 import {
   MIN_WORKSPACE_PANEL_WIDTH,
@@ -46,9 +46,7 @@ export const AppShellLayout = observer(function AppShellLayout({
   const shell = root.appShellStore;
   const navigator = root.workspaceNavigatorStore;
   const terminal = root.terminalStore;
-  const tutorMode = shell.surface === "tutor";
-  const usesShellHeader =
-    (Boolean(root.workspaceSession) && !shell.applicationSurface) || tutorMode;
+  const conversationPaneVisible = Boolean(root.workspaceSession) && !shell.applicationSurface;
   const navigatorVisible = navigator.visible && !navigator.inCompanion && !shell.applicationSurface;
   const applicationView = shell.surface === "settings" || shell.surface === "automations";
   const shellRef = useRef<HTMLElement>(null);
@@ -115,11 +113,6 @@ export const AppShellLayout = observer(function AppShellLayout({
         />
         {!applicationView && <ProjectRail autoHide={autoHideRail} />}
         <ActivityHistoryDialog />
-        {tutorMode && (
-          <WorkspaceHeader
-            title={<strong className="truncate text-sm font-semibold">Tutor</strong>}
-          />
-        )}
         <div
           ref={setHeaderTarget}
           data-slot="shell-header"
@@ -130,7 +123,7 @@ export const AppShellLayout = observer(function AppShellLayout({
           data-tool-workspace={workspaceMode ? "" : undefined}
           className={cn(
             "relative col-start-2 row-start-2 grid h-full min-h-0 min-w-0 overflow-hidden [contain:inline-size]",
-            usesShellHeader
+            conversationPaneVisible
               ? "grid-rows-[minmax(0,1fr)_auto]"
               : "grid-rows-[auto_minmax(0,1fr)_auto]",
             !applicationView &&
@@ -143,7 +136,7 @@ export const AppShellLayout = observer(function AppShellLayout({
           data-session-id={shell.activeConversation?.sessionId}
           style={workspaceStyle}
         >
-          {!usesShellHeader && <AppSurfaceHeader />}
+          {!conversationPaneVisible && <AppSurfaceHeader />}
           <FullscreenViewportContext value={fullscreenViewport}>
             <ConversationFocusContext.Provider value={true}>
               <div
@@ -172,7 +165,7 @@ export const AppShellLayout = observer(function AppShellLayout({
           <ResizeHandle
             className={cn(
               "right-[calc(var(--command-width)+var(--navigator-width)-5px)] max-[700px]:hidden",
-              usesShellHeader && "top-[calc(var(--title-bar-height)+1px)]",
+              conversationPaneVisible && "top-[calc(var(--title-bar-height)+1px)]",
             )}
             label="Resize Workspace"
             value={accessoryWidth}
@@ -196,7 +189,7 @@ export const AppShellLayout = observer(function AppShellLayout({
           <ResizeHandle
             className={cn(
               "right-[calc(var(--command-width)-5px)] max-[700px]:hidden",
-              usesShellHeader && "top-[calc(var(--title-bar-height)+1px)]",
+              conversationPaneVisible && "top-[calc(var(--title-bar-height)+1px)]",
             )}
             label="Resize command pane"
             value={commandPaneWidth}
@@ -213,13 +206,11 @@ export const AppShellLayout = observer(function AppShellLayout({
             data-slot="shell-workspace-controls"
             className="absolute right-2 top-0 z-40 flex h-title-bar items-center gap-1 [app-region:no-drag]"
           >
-            {!tutorMode && (
-              <span
-                aria-hidden="true"
-                data-slot="workspace-tools-divider"
-                className="mx-1 h-4 w-px shrink-0 bg-hairline"
-              />
-            )}
+            <span
+              aria-hidden="true"
+              data-slot="workspace-tools-divider"
+              className="mx-1 h-4 w-px shrink-0 bg-hairline"
+            />
             <SidebarNavigationControls />
           </div>
         )}

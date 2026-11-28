@@ -1,5 +1,5 @@
 import { observer } from "r-state-tree/react";
-import type { TutorCitationPart, UserContentPart } from "./chat-transcript-items";
+import type { UserContentPart } from "./chat-transcript-items";
 import { InlineArtifactContext } from "./inline-artifact-context";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { Reasoning } from "@/components/ai-elements/reasoning";
@@ -18,8 +18,6 @@ import { InlineArtifactPreview } from "./inline-artifact-preview";
 import { CompactionMessage } from "@/components/compaction-message";
 import { TranscriptImageAttachment } from "./transcript-image-attachment";
 import { isAttachmentImageMimeType } from "../../contracts/conversations/attachment-reference-control";
-import { TutorCitationChip } from "./tutor/tutor-citation-chip";
-import { TutorSkillMap } from "./tutor/tutor-skill-map";
 import { toolImagesAreConversationResults } from "../../utils/cake-tool";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import {
@@ -388,18 +386,6 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
     );
   }
   if (part.kind === "context") {
-    if (part.tutorSkillMap) return <TutorSkillMap learning={part.tutorSkillMap} inline />;
-    if (part.tutorCitation) return <TutorCitationChip citation={part.tutorCitation} />;
-    if (part.tutorTopic || part.tutorBookContext)
-      return (
-        <div
-          role="separator"
-          aria-label={`${part.tutorBookContext ? "Book section" : "Topic"}: ${part.title}`}
-          className="flex w-full items-center gap-3 text-xs font-medium text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border"
-        >
-          <span className="max-w-[70%] truncate">{part.title}</span>
-        </div>
-      );
     const updates = behavior.store.sessionUpdates.filter((entry) => entry.props.partId === part.id);
     if (updates.length)
       return (
@@ -423,14 +409,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
     );
   }
   if (part.kind === "attachment")
-    return part.attachmentKind === "tutor-quote" && part.tutorCitation ? (
-      <div className="flex min-w-0 max-w-full items-start gap-2 rounded-md border border-hairline-subtle p-2 text-xs">
-        <TutorCitationChip citation={part.tutorCitation} />
-        <blockquote className="min-w-0 break-words text-muted-foreground">
-          {part.tutorCitation.quote}
-        </blockquote>
-      </div>
-    ) : part.attachmentKind === "source" && part.location ? (
+    return part.attachmentKind === "source" && part.location ? (
       <SourceAttachment
         attachment={{
           name: part.name,
@@ -502,7 +481,6 @@ export function UserMessageContent({
 export const TranscriptPart = observer(function TranscriptPart(props: {
   part: UiPart;
   userContent?: readonly UserContentPart[];
-  tutorCitations?: readonly TutorCitationPart[];
   behavior: CanonicalTranscriptBehavior;
   workLogItem?: boolean;
   subagentStartPart?: Extract<UiPart, { kind: "tool" }>;
@@ -530,20 +508,6 @@ export const TranscriptPart = observer(function TranscriptPart(props: {
         aria-label={props.part.pendingIncoming ? "Pending incoming update" : undefined}
       >
         <TranscriptPartContent {...props} />
-        {props.tutorCitations?.length ? (
-          <div
-            className="mt-1 flex flex-wrap gap-1.5"
-            role="group"
-            aria-label="PDF sources"
-            data-slot="tutor-answer-citations"
-          >
-            {props.tutorCitations.map((source) => (
-              <span key={source.id} data-part-id={source.id}>
-                <TutorCitationChip citation={source.tutorCitation} />
-              </span>
-            ))}
-          </div>
-        ) : null}
         {attachedSources.length > 0 && (
           <div className="grid min-w-0 gap-2">
             {attachedSources.map((source) => (

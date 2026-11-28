@@ -35,10 +35,7 @@ import { RendererRequestCoordinator } from "../../services/renderer-requests/Ren
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import type { PiQueuedMessages } from "../../contracts/conversations/pending-message-data";
 import { encodeCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
-import {
-  isCakeChatSessionId,
-  TUTOR_SESSION_ID,
-} from "../../contracts/cake-chats/cake-chat-identity";
+import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { acquireTarget } from "../project-sessions/projectSessionOperations";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
 import {
@@ -173,30 +170,6 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
   delivery: "fyi" | "prompt" | "steer" | "follow-up",
 ) {
   const handle = yield* acquire(input.sessionId);
-  if (input.sessionId === TUTOR_SESSION_ID) {
-    if (
-      delivery === "fyi" ||
-      input.crossSession ||
-      input.attachments.some((item) => item.kind !== "tutor-quote")
-    )
-      return yield* new SessionChatError({
-        operation: "deliver",
-        message: "Tutor accepts learner text and a PDF text selection only",
-      });
-    return TurnId.make(
-      yield* handle
-        .submit({
-          turnId: input.clientId ?? crypto.randomUUID(),
-          delivery,
-          text: input.text,
-          attachments: projectAttachments(input.attachments),
-          markdown: input.renderUserMessageAsMarkdown,
-          ...(input.resumeQueue ? { resumeQueue: true } : null),
-          ...(input.tutorPdfView === undefined ? null : { tutorPdfView: input.tutorPdfView }),
-        })
-        .pipe(asError("deliver")),
-    );
-  }
   const primary = handle.profile === "CakeChatSession" || handle.profile === "ProjectSession";
   const storage = handle.profile !== "SubagentSession" ? yield* SessionFamilyStorage : undefined;
   // `shared`: this send holds the recipient's delivery lock, so it may carry and consume the

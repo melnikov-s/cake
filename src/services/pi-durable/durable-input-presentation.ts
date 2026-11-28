@@ -1,6 +1,5 @@
 import { Option, Schema } from "effect";
 import { randomUUID } from "node:crypto";
-import { TutorPdfView } from "../../contracts/tutor/tutor-pdf-view";
 import { artifactTargetFromReminder } from "../../contracts/artifacts/artifact-presentation-context";
 import { InternalInput, withoutPassiveNotices } from "../../contracts/conversations/internal-input";
 import {
@@ -49,7 +48,6 @@ const Presentation = Schema.Struct({
   presentationMode: Schema.optionalKey(ProjectSessionPresentationMode),
   artifactTarget: Schema.optionalKey(Schema.Boolean),
   taskContext: Schema.optionalKey(DurableTaskContext),
-  tutorPdfView: Schema.optionalKey(TutorPdfView),
   attribution: Schema.optionalKey(
     Schema.Struct({
       conversationId: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -85,7 +83,6 @@ export function durableInputText(
   previousArtifactTarget = false,
   attributionConversationId?: number,
   taskContext?: DurableTaskContext,
-  tutorPdfView?: TutorPdfView,
 ) {
   const body = `${promptText(text, [...attachments])}${subagentReport ? `\n\nWorker provenance: ${JSON.stringify(subagentReport)}` : ""}`;
   const presented = presentation
@@ -95,7 +92,6 @@ export function durableInputText(
     internal,
     subagentReport,
     taskContext,
-    tutorPdfView,
     ...(attributionConversationId === undefined
       ? null
       : {
@@ -127,7 +123,6 @@ export function durableInputPresentation(value: string) {
         body,
         attribution: decoded.value.attribution,
         taskContext: decoded.value.taskContext,
-        tutorPdfView: decoded.value.tutorPdfView,
         subagentReport: decoded.value.subagentReport,
         internal: decoded.value.internal,
         text: body.slice(textOffset, textOffset + decoded.value.textLength),
@@ -152,7 +147,6 @@ export function durableInputPresentation(value: string) {
     body: value,
     attribution: undefined,
     taskContext: undefined,
-    tutorPdfView: undefined,
     text: value,
     textOffset: 0,
     markdown: false,
@@ -205,7 +199,6 @@ export function markDurableInputSteering(value: string, steering = true): string
     internal: input.internal,
     attribution: input.attribution,
     taskContext: input.taskContext,
-    tutorPdfView: input.tutorPdfView,
     subagentReport: input.subagentReport,
     textLength: input.text.length,
     textOffset: input.textOffset,

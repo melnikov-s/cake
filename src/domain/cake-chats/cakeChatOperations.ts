@@ -1,4 +1,3 @@
-import { TUTOR_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type { InteractiveModelSubmit } from "../conversations/interactiveModelPrompt";
 import { Effect, Stream, type Schema } from "effect";
 import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
@@ -145,31 +144,18 @@ export const start = Effect.fn("CakeChats.start")(function* (
   );
   if (input.newSession.configuration)
     yield* handle.applyConfiguration(input.newSession.configuration).pipe(asError("start"));
-  const tutor = input.sessionId === TUTOR_SESSION_ID;
-  const external =
-    !tutor && interactive && (yield* interactive(handle, input).pipe(asError("start")));
+  const external = interactive && (yield* interactive(handle, input).pipe(asError("start")));
   if (external) {
     yield* publishCatalogChange(input.sessionId, false);
     return external;
   }
-  if (tutor && input.attachments.some((item) => item.kind !== "tutor-quote"))
-    return yield* new CakeChatError({
-      operation: "start",
-      message: "Tutor accepts learner text and a PDF text selection only",
-    });
-  const prepared = tutor
-    ? { text: input.text }
-    : yield* prepareForChat(input.sessionId, input.text).pipe(asError("start"));
+  const prepared = yield* prepareForChat(input.sessionId, input.text).pipe(asError("start"));
   const turnId = TurnId.make(
     yield* deliverWhenAvailable(
       Effect.succeed(handle),
       prepared.text,
       projectAttachments(
-        tutor
-          ? input.attachments
-          : yield* prepareTaskInputs(input.sessionId, true, input.attachments).pipe(
-              asError("start"),
-            ),
+        yield* prepareTaskInputs(input.sessionId, true, input.attachments).pipe(asError("start")),
       ),
       input.renderUserMessageAsMarkdown,
     ).pipe(asError("start")),

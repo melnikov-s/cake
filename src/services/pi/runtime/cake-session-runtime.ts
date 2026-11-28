@@ -180,7 +180,6 @@ export interface CakeSessionRuntimeOptions {
   partialPricingCoverage?: boolean;
   agentDir: string;
   sessionDir: string;
-  tutorBooksDirectory?: string | undefined;
   /** Dedicated session directories (such as Discussion threads) have no workspace subdirectory. */
   directSessionDir?: boolean;
   newSession?: boolean;
@@ -300,7 +299,6 @@ export interface CakeSessionRuntime {
     responseMode?: ConversationResponseMode,
     internal?: RuntimeRecoveryInput["internal"],
     resumeQueue?: boolean,
-    tutorPdfView?: RuntimeRecoveryInput["tutorPdfView"],
   ): Promise<void>;
   listQueuedMessages(): Promise<{ steering: string[]; followUp: string[] }>;
   pendingMessages(): Promise<PiPendingMessages>;

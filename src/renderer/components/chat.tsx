@@ -465,13 +465,6 @@ export const Chat = observer(function Chat({
                     onOpen={transcriptBehavior?.openSourceLocation}
                     onRemove={() => store.removeAttachment(index)}
                   />
-                ) : attachment.kind === "tutor-quote" ? (
-                  <TextAttachment
-                    key={`tutor-quote-${index}`}
-                    name={attachment.name}
-                    text={attachment.citation.quote}
-                    onRemove={() => store.removeAttachment(index)}
-                  />
                 ) : attachment.kind === "text" ? (
                   <TextAttachment
                     key={`text-${index}`}

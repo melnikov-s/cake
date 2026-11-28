@@ -1,9 +1,5 @@
 import { Schema, type Stream } from "effect";
-import type { TutorLearning } from "../models/TutorLearning";
-import {
-  CAKE_CHAT_SESSION_ID,
-  TUTOR_SESSION_ID,
-} from "../../contracts/cake-chats/cake-chat-identity";
+import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { rendererStartupTiming } from "../lib/startup-timing";
 import { batch, effect as reactiveEffect, reaction, untracked, type Model } from "r-state-tree";
 import type {
@@ -84,7 +80,6 @@ type ObservedProjectSessionTarget = ProjectSessionTarget & {
 };
 
 interface ModelSource {
-  readonly tutorVisible?: () => boolean;
   readonly navigationTargets?: () => readonly ConversationNavigationMetadataTarget[];
   readonly focusedDiscussionOwners?: () => readonly ConversationNavigationMetadataTarget[];
   readonly focusedDiscussionTargets?: () => readonly ReviewThread[];
@@ -121,7 +116,6 @@ interface ModelObservation {
 type ModelObservationOptions = Omit<ModelObservation, "model" | "stop">;
 
 type ModelInput = {
-  readonly tutor?: TutorLearning;
   readonly selectedConversationId?: string;
   readonly workerTranscripts?: readonly {
     target: SubagentWorkerTarget;
@@ -261,23 +255,6 @@ export const createModelObserver = (
       active.add(key);
       observeModelStream(key, model, stream, apply, options);
     };
-
-    const tutor = input.tutor;
-    if (tutor)
-      observe(
-        "tutor-learning",
-        tutor,
-        (client) => client.cakeChats.observeTutor({}),
-        (state) => {
-          tutor.error = undefined;
-          tutor.state = state;
-        },
-        {
-          failed: (error) => {
-            tutor.error = error instanceof Error ? error.message : String(error);
-          },
-        },
-      );
 
     const observeDiscussionCatalog = (target: ProjectSessionTarget, model: DiscussionCatalog) =>
       observe(
@@ -603,7 +580,6 @@ export const createModelObserver = (
       sideChats,
     } of input.cakeChats) {
       assertSessionIdentity(conversation, target.sessionId);
-      if (target.sessionId === TUTOR_SESSION_ID) continue;
       observe(
         `cake-chat-side-chats:${target.sessionId}`,
         sideChats,
@@ -764,7 +740,6 @@ export const createModelObserver = (
           liveThreads.push(thread);
       }
       sync({
-        tutor: source.tutorVisible?.() ? source.projection.tutorLearning : undefined,
         selectedConversationId: source.selectedConversationId?.(),
         workerTranscripts: source.subagentTranscriptTargets?.().map((target) => ({
           target,
@@ -783,13 +758,11 @@ export const createModelObserver = (
                 ...target,
                 kind: "project-session" as const,
               })),
-              ...cakeChats
-                .filter(({ target }) => target.sessionId !== TUTOR_SESSION_ID)
-                .map(({ target }) => ({
-                  ...target,
-                  workingDirectory: "",
-                  kind: "cake-chat" as const,
-                })),
+              ...cakeChats.map(({ target }) => ({
+                ...target,
+                workingDirectory: "",
+                kind: "cake-chat" as const,
+              })),
               ...(source.focusedDiscussionOwners?.() ?? []),
             ].map((target) => [target.sessionId, target]),
           ).values(),
@@ -884,7 +857,6 @@ export const observeModels = (runtime: Runtime, projection: RootProjection, root
   });
   observer.observe({
     projection,
-    tutorVisible: () => root.appShellStore.surface === "tutor",
     observeSessionSignals: true,
     navigationTargets: () =>
       root.workspaceNavigatorStore.visible &&

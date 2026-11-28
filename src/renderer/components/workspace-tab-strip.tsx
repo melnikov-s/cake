@@ -40,13 +40,11 @@ function TabRow({
   label,
   tabs,
   stage,
-  showWidgets,
   measure = false,
 }: {
   label: string;
   tabs: readonly WorkspaceTab[];
   stage: WorkspaceTabStage;
-  showWidgets: boolean;
   measure?: boolean;
 }) {
   const presentation = workspaceTabPresentation(stage);
@@ -84,7 +82,7 @@ function TabRow({
           </button>
         ))}
       </div>
-      {showWidgets && <WidgetTabPicker display={presentation.widget} measure={measure} />}
+      <WidgetTabPicker display={presentation.widget} measure={measure} />
     </>
   );
 }
@@ -96,11 +94,9 @@ function TabRow({
 export function WorkspaceTabStrip({
   label,
   tabs,
-  showWidgets = true,
 }: {
   label: string;
   tabs: readonly WorkspaceTab[];
-  showWidgets?: boolean;
 }) {
   const stripRef = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<WorkspaceTabStage>("full");
@@ -139,7 +135,7 @@ export function WorkspaceTabStrip({
       data-stage={stage}
       className="relative flex h-full min-w-0 flex-1 items-center justify-between gap-1.5 overflow-clip [overflow-clip-margin:4px]"
     >
-      <TabRow label={label} tabs={tabs} stage={stage} showWidgets={showWidgets} />
+      <TabRow label={label} tabs={tabs} stage={stage} />
       <div
         aria-hidden="true"
         inert
@@ -151,7 +147,7 @@ export function WorkspaceTabStrip({
             data-measure-stage={measured}
             className="absolute top-0 left-0 flex w-max items-center gap-1.5"
           >
-            <TabRow label={label} tabs={tabs} stage={measured} showWidgets={showWidgets} measure />
+            <TabRow label={label} tabs={tabs} stage={measured} measure />
           </div>
         ))}
       </div>

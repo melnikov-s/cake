@@ -236,7 +236,6 @@ export function createSessionRuntimeHandle(input: {
       "permission" | "cakeBridgeOwnerSignal" | "automaticTitle"
     >,
     resumeQueue?: boolean,
-    tutorPdfView = recovered?.tutorPdfView,
   ) {
     if (!antigravity && shared.runtime.antigravitySelected)
       return yield* new PiSessionError({ operation: delivery, message: antigravityDesktopOnly });
@@ -392,7 +391,6 @@ export function createSessionRuntimeHandle(input: {
                 responseMode,
                 internal,
                 resumeQueue,
-                tutorPdfView,
               );
       },
       catch: (cause) => cause,
@@ -463,7 +461,6 @@ export function createSessionRuntimeHandle(input: {
               ...(presentationMode === undefined ? null : { presentationMode }),
               ...(responseMode === undefined ? null : { responseMode }),
               ...(automaticTitle === undefined ? null : { automaticTitle }),
-              ...(tutorPdfView === undefined ? null : { tutorPdfView }),
             },
             paused,
           ).pipe(sessionError(delivery));
@@ -636,7 +633,6 @@ export function createSessionRuntimeHandle(input: {
     admissionId?: string,
     internal?: RuntimeRecoveryInput["internal"],
     resumeQueue?: boolean,
-    tutorPdfView?: RuntimeRecoveryInput["tutorPdfView"],
   ) {
     const record = yield* recoveryStorage
       .get(shared.runtime.sessionId)
@@ -665,7 +661,6 @@ export function createSessionRuntimeHandle(input: {
       internal,
       undefined,
       resumeQueue,
-      tutorPdfView,
     );
   }, shared.queueEdits.withPermit);
 
@@ -878,7 +873,6 @@ export function createSessionRuntimeHandle(input: {
         input.turnId,
         input.internal,
         input.resumeQueue,
-        input.tutorPdfView,
       ),
     recover: (inputs, paused = false) =>
       recoverInputs(inputs, paused).pipe(shared.queueEdits.withPermit),

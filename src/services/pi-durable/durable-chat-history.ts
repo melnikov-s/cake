@@ -1,16 +1,3 @@
-import {
-  TUTOR_CONTEXT_ENTRY,
-  TUTOR_CITE_PAGE,
-  TUTOR_RECORD_DIAGNOSTIC,
-  TUTOR_UPDATE_SKILL_MAP,
-} from "../../contracts/tutor/tutor-state";
-import { decodeTutorCitation, decodeTutorInlineMap } from "./durable-tutor";
-import {
-  projectTutorCheckpointTool,
-  publicTutorCheckpointReply,
-  tutorActivityPart,
-  tutorCheckpointActivity,
-} from "./durable-tutor-activity";
 import { ASSISTANT_CONTEXT_ENTRY } from "./durable-assistant-context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -85,13 +72,12 @@ export interface DurableLiveProjection {
   readonly project: (response: DurableLiveResponse) => UiPart[];
 }
 
-function liveResponseProjector(
-  tutor: boolean,
-  identity?: {
-    assessment?: string;
-    attribution?: { taskAttributionPending: true } | { taskTodoId: string | null };
-  },
-) {
+type ResponseIdentity = Pick<
+  Extract<UiPart, { kind: "text" }>,
+  "taskTodoId" | "taskAttributionPending"
+>;
+
+function liveResponseProjector(identity: ResponseIdentity) {
   return ({ id, message }: DurableLiveResponse): UiPart[] =>
     projectSessionEntries(
       [
@@ -100,29 +86,28 @@ function liveResponseProjector(
           id,
           parentId: null,
           timestamp: new Date(message.timestamp).toISOString(),
-          message: identity?.assessment ? publicTutorCheckpointReply(message) : message,
+          message,
         },
       ],
       undefined,
       { live: true },
-    ).map((part) => {
-      if (part.kind === "tool" && tutor) return projectTutorCheckpointTool(part) ?? part;
-      return part.kind === "text"
+    ).map((part) =>
+      part.kind === "text"
         ? {
             ...part,
-            ...identity?.attribution,
+            ...identity,
             // A live projection key is not an original entry or receipt evidence.
             entryId: undefined,
             status: "streaming" as const,
           }
-        : part;
-    });
+        : part,
+    );
 }
 
 /** Original-only GUI projection. Keep each disk scan bounded, including pages containing
  * only derived nodes. No lifetime SessionManager or original-message cache is constructed. */
 export async function readDurableOriginalPage(
-  root: Pick<Conversation, "entries"> & { tutor?: boolean },
+  root: Pick<Conversation, "entries">,
   cursor?: string,
   activeTools: ReadonlyMap<string, number | null> = new Map(),
   presentationOverrides: Readonly<Record<string, boolean>> = {},
@@ -163,14 +148,14 @@ export async function readDurableOriginalPage(
                 display: true,
               },
             ]
-          : entry.kind === DURABLE_SIDE_CHAT_IMPORT || entry.kind === TUTOR_CONTEXT_ENTRY
+          : entry.kind === DURABLE_SIDE_CHAT_IMPORT
             ? [
                 {
                   type: "custom" as const,
                   id: String(entry.id),
                   parentId: null,
                   timestamp: new Date().toISOString(),
-                  customType: entry.kind,
+                  customType: DURABLE_SIDE_CHAT_IMPORT,
                   data: entry.data,
                 },
               ]
@@ -251,23 +236,20 @@ export async function readDurableOriginalPage(
               .flatMap((block) => (block.type === "text" ? [block.text] : []))
               .join("\n"),
       );
-      const assessment = root.tutor ? tutorCheckpointActivity(input.text) : undefined;
       if (
-        assessment ||
         isAutomaticInput(input.internal) ||
         input.subagentReport ||
         parseCrossSessionMessage(input.text)
       )
-        return { assessment };
+        return {};
       const attribution = attributions[entryId];
-      return {
-        attribution:
-          attribution?.pending || (!attribution && input.attribution)
-            ? { taskAttributionPending: true as const }
-            : attribution && { taskTodoId: attribution.todoId },
-      };
+      return attribution?.pending || (!attribution && input.attribution)
+        ? { taskAttributionPending: true as const }
+        : attribution
+          ? { taskTodoId: attribution.todoId }
+          : {};
     };
-    let responseIdentity: ReturnType<typeof identityForInput> | undefined;
+    let responseIdentity: ResponseIdentity = {};
     const chronological = page.items.slice().reverse();
     const firstInputOrReply = chronological.find(
       (entry) =>
@@ -363,74 +345,10 @@ export async function readDurableOriginalPage(
         flush();
         const original = page.items.find((item) => String(item.id) === entry.id);
         if (original) projected.push(...mark(projectImportedHistory(original)));
-      } else if (entry.type === "custom" && entry.customType === TUTOR_CONTEXT_ENTRY) {
-        flush();
-        const { text, mode } = Schema.decodeUnknownSync(
-          Schema.Struct({
-            text: Schema.String,
-            mode: Schema.optionalKey(Schema.Literals(["book", "topic"])),
-          }),
-        )(entry.data);
-        projected.push(
-          ...mark([
-            {
-              id: `tutor-topic-${entry.id}`,
-              kind: "context",
-              title: text,
-              text: "",
-              ...(mode === "book"
-                ? { tutorBookContext: true as const }
-                : { tutorTopic: true as const }),
-            },
-          ]),
-        );
-      } else if (entry.type === "message" && identities.get(entry.id)?.assessment) {
-        if (entry.message.role === "user") {
-          flush();
-          const title = identities.get(entry.id)?.assessment;
-          if (title)
-            projected.push(...mark([tutorActivityPart(`tutor-checkpoint-${entry.id}`, title)]));
-        } else if (entry.message.role === "assistant") {
-          chunk.push({ ...entry, message: publicTutorCheckpointReply(entry.message) });
-        } else chunk.push(entry);
       } else chunk.push(entry);
     }
     flush();
-    const parts = projected.map((part): UiPart => {
-      if (root.tutor && part.kind === "tool") {
-        const activity = projectTutorCheckpointTool(
-          part.state === "interrupted" && activeTools.has(part.id)
-            ? { ...part, state: "running" }
-            : part,
-        );
-        if (activity) return activity;
-      }
-      if (part.kind === "tool" && part.name === TUTOR_CITE_PAGE && part.state === "success") {
-        const citation = decodeTutorCitation(part.output);
-        if (citation)
-          return {
-            id: `tutor-citation-${part.id}`,
-            kind: "context",
-            title: `p. ${citation.printedPage}`,
-            text: "",
-            tutorCitation: citation,
-          };
-      }
-      if (
-        part.kind === "tool" &&
-        part.state === "success" &&
-        (part.name === TUTOR_RECORD_DIAGNOSTIC || part.name === TUTOR_UPDATE_SKILL_MAP)
-      ) {
-        const map = decodeTutorInlineMap(part.output);
-        if (map)
-          return {
-            id: `tutor-map-${part.id}`,
-            kind: "context",
-            title: map.title,
-            text: "",
-            tutorSkillMap: map,
-          };
-      }
+    const parts = projected.map((part) => {
       // Settled originals remain authoritative. Do not mark all history live:
       // abandoned unmatched calls must still read as interrupted during a new run.
       if (part.kind === "tool")
@@ -441,12 +359,12 @@ export async function readDurableOriginalPage(
           interviews.get(part.id),
         );
       if (part.kind !== "text" || !part.entryId) return part;
-      if (part.role !== "user") return { ...part, ...identities.get(part.entryId)?.attribution };
+      if (part.role !== "user") return { ...part, ...identities.get(part.entryId) };
       const origin = origins.get(part.entryId);
       const markdown = presentationOverrides[part.entryId];
       return {
         ...part,
-        ...identities.get(part.entryId)?.attribution,
+        ...identities.get(part.entryId),
         ...(origin ? { subagentReport: origin } : null),
         renderAs:
           markdown === undefined
@@ -460,7 +378,7 @@ export async function readDurableOriginalPage(
     });
     let live: DurableLiveProjection | undefined;
     if (liveResponse) {
-      const project = liveResponseProjector(Boolean(root.tutor), responseIdentity);
+      const project = liveResponseProjector(responseIdentity);
       const responseParts = project(liveResponse);
       parts.push(...responseParts);
       live = { project, partIds: responseParts.map((part) => part.id) };

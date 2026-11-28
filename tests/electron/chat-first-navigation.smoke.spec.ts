@@ -82,6 +82,7 @@ test("project home and native Browser keep conversation drafts and route To-do c
     const homeDraft = page.getByRole("combobox", { name: "Message Project Chat", exact: true });
     await homeDraft.click();
     await expect(homeDraft).toBeFocused();
+    await expect(page.getByRole("button", { name: "Open Tutor", exact: true })).toHaveCount(0);
     await homeDraft.pressSequentially("Keep the Project Chat draft");
     await expect(homeDraft).toHaveValue("Keep the Project Chat draft");
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();

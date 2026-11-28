@@ -1,10 +1,4 @@
 import { jsonObjectSchema, jsonValueSchema } from "../../contracts/serialization/json-contract";
-import {
-  TutorItemId,
-  TutorPdfChunk,
-  TutorSelection,
-  TutorState,
-} from "../../contracts/tutor/tutor-state";
 import { AssistantContext } from "../../contracts/cake-chats/assistant-context";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
@@ -31,27 +25,6 @@ import { TurnId } from "../../contracts/conversations/conversation-data";
 import { RendererConnectionMiddleware } from "./RendererConnectionMiddleware";
 
 export const CakeChatRpc = RpcGroup.make(
-  Rpc.make("cakeChats.tutorImportPdf", {
-    payload: {},
-    success: Schema.NullOr(TutorState),
-    error: CakeChatError,
-  }),
-  Rpc.make("cakeChats.tutorPdfChunk", {
-    payload: { bookId: TutorItemId, offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) },
-    success: TutorPdfChunk,
-    error: CakeChatError,
-  }),
-  Rpc.make("cakeChats.tutorSelect", {
-    payload: TutorSelection,
-    success: TutorState,
-    error: CakeChatError,
-  }),
-  Rpc.make("cakeChats.observeTutor", {
-    payload: {},
-    success: TutorState,
-    error: CakeChatError,
-    stream: true,
-  }),
   Rpc.make("cakeChats.assistantContext", {
     payload: { context: Schema.NullOr(AssistantContext) },
     error: CakeChatError,

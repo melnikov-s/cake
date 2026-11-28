@@ -48,7 +48,6 @@ import { MemorySummaryError, memoryWork, type MemoryWork } from "../opt-memory/m
 import { durableSideChatImport, importedHistoryText } from "./durable-side-chat-history";
 import { durableAntigravityOriginal } from "./durable-antigravity-entries";
 import { recoverRetainedMemory } from "./durable-memory-migration";
-import { hasTutorAssessmentTool, isTutorAssessmentInput } from "./durable-tutor-activity";
 
 const ChatMemoryState = Schema.Struct({
   ...MemoryTreeState.fields,
@@ -91,24 +90,11 @@ const AntigravityStateDoc = defineDoc<ChatMemoryState>({
   initial: () => initialMemoryTreeState(),
 });
 const AntigravityNodeEntry = defineEntry<MemoryNode>("cake.chat-memory-antigravity-node/v1");
-// A previous, unfiltered node can paraphrase a key. Re-index from originals instead
-// of attempting to redact it or making it available through a repair/Zoom lookup.
-const TutorStateDoc = defineDoc<ChatMemoryState>({
-  kind: "cake.chat-memory-tutor-state",
-  version: 1,
-  scope: "conversation",
-  checkpointWhen: () => false,
-  history: "latest",
-  fork: "initial",
-  initial: () => initialMemoryTreeState(),
-});
-const TutorNodeEntry = defineEntry<MemoryNode>("cake.chat-memory-tutor-node/v1");
 
 // SAFETY: SDK ids are branded numbers; values here come from Durable or schema-validated persisted Id fields.
 const entryId = (value: number) => value as EntryId;
 
 export interface DurableMemoryOptions {
-  readonly tutor?: boolean;
   readonly budget: () => number;
   readonly onConsolidating?: () => void;
   /** Safe category/model/range diagnostics; never provider bodies or causes. */
@@ -233,44 +219,10 @@ export function createDurableChatMemory(
   options: DurableMemoryOptions,
   transportSource?: (entry: EntryRecord) => string,
 ) {
-  const memoryState = transportSource
-    ? AntigravityStateDoc
-    : options.tutor
-      ? TutorStateDoc
-      : StateDoc;
-  const memoryNode = transportSource
-    ? AntigravityNodeEntry
-    : options.tutor
-      ? TutorNodeEntry
-      : NodeEntry;
+  const memoryState = transportSource ? AntigravityStateDoc : StateDoc;
+  const memoryNode = transportSource ? AntigravityNodeEntry : NodeEntry;
+  const source = transportSource ?? sourceText;
   const contextFor = (signal: AbortSignal) => withAbortSignal(signal, BACKGROUND_CONTEXT);
-  const source = async (entry: EntryRecord, includeTools: boolean, signal: AbortSignal) => {
-    if (transportSource) return transportSource(entry);
-    const text = sourceText(entry, includeTools);
-    if (!text || !options.tutor) return text;
-    if (
-      entry.model?.some(
-        (message) => isTutorAssessmentInput(message) || hasTutorAssessmentTool(message),
-      )
-    )
-      return "";
-    if (entry.kind !== "pi.assistant" && entry.kind !== "pi.tool-result") return text;
-    // Summary jobs can resume or repair arbitrary originals out of order. Use the
-    // preceding durable input, not whatever assessment happens to be open now.
-    let cursor: Cursor | undefined;
-    do {
-      const page = await root.entries(
-        { order: "descending", maxEntryId: entryId(entry.id - 1) },
-        16,
-        cursor,
-        contextFor(signal),
-      );
-      const input = page.items.find((original) => original.kind === "pi.user");
-      if (input) return input.model?.some(isTutorAssessmentInput) ? "" : text;
-      cursor = page.next;
-    } while (cursor !== undefined);
-    return "";
-  };
   let toolHistoryAfter = 0;
   /** Runtime boot calls this before admitting new inputs, including for an old
    * conversation that has no index yet. The saved boundary never moves on reopen. */
@@ -318,7 +270,7 @@ export function createDurableChatMemory(
         const original = (await storage.entry(root.id, entryId(ref), contextFor(signal)))?.entry;
         if (!original) throw new MemorySummaryError({ reason: "missing-original" });
         return (
-          (await source(original, original.id > toolHistoryAfter, signal)) ||
+          source(original, original.id > toolHistoryAfter) ||
           "Historical tool traffic omitted from automatic memory; the original remains retrievable."
         );
       },
@@ -417,7 +369,7 @@ export function createDurableChatMemory(
         let skipped: number | undefined;
         for (const original of page.items) {
           signal.throwIfAborted();
-          if (await source(original, original.id > toolHistoryAfter, signal)) {
+          if (source(original, original.id > toolHistoryAfter)) {
             if (batch.readyOnly) return incomplete();
             const firstOriginal = originals[0];
             if (

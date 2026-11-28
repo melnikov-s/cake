@@ -10,9 +10,6 @@ import { OptimisticUserMessagesStore } from "./OptimisticUserMessagesStore";
 import { TranscriptAttachmentImagesStore } from "./TranscriptAttachmentImagesStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
-import { TUTOR_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
-import type { TutorPdfView } from "../../contracts/tutor/tutor-pdf-view";
-import { TutorPdfViewContext } from "./context/TutorPdfViewContext";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 
 export interface ConversationDeliveryInput {
@@ -30,7 +27,6 @@ export interface ConversationDeliveryInput {
   /** The optimistic row's id; the stored queue item carries it as its turn id. */
   clientId?: string;
   resumeQueue?: boolean;
-  tutorPdfView?: TutorPdfView;
 }
 
 /** After this long without an answer, the composer offers to cancel the send. */
@@ -99,9 +95,6 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     if (builtin?.name === "compact")
       return this.compact(sessionId, builtin.args || undefined, text, attachments, restoreOnError);
 
-    // The viewer is window-local and mutable. Carry this submit-time value through queued delivery.
-    const tutorPdfView =
-      sessionId === TUTOR_SESSION_ID ? TutorPdfViewContext.consume(this)?.() : undefined;
     const operationId = this.props.operations.start(this.props.operationOwner);
     const controller = new AbortController();
     const stallTimer = setTimeout(() => {
@@ -127,7 +120,6 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
           signal: controller.signal,
           clientId: operationId,
           ...(resumeQueue ? { resumeQueue: true } : null),
-          ...(tutorPdfView === undefined ? null : { tutorPdfView }),
           ...(presentationMode === undefined ? null : { presentationMode }),
         }),
         controller.signal,

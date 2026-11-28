@@ -45,12 +45,8 @@ export const makeMainLive = (options: MainLiveOptions) => {
       Number.parseInt(release(), 10) >= 23,
     options.dictationHelperPath,
   );
-  // Backend session acquisition and the picker/viewer endpoints use the same managed root.
-  const backendOptions = {
-    paths: options.paths,
-    homeDirectory,
-    tutorBooksDirectory: join(options.userData, "tutor", "books"),
-  };
+  // One home directory for backend services and window endpoints alike.
+  const backendOptions = { paths: options.paths, homeDirectory };
   const cakeChat = cakeChatLocations.configuration(backendOptions);
   const BackendLive = makeBackendLive(backendOptions, (foundation) => {
     const ElectronLive = makeElectronLive({

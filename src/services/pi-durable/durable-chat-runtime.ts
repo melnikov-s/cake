@@ -1,9 +1,6 @@
 import { toDraft07JsonSchema } from "../../contracts/serialization/json-contract";
 import { emptyProjectTodos, projectTodoBaseline } from "../../contracts/projects/project-todos";
-import {
-  CAKE_CHAT_SESSION_ID,
-  TUTOR_SESSION_ID,
-} from "../../contracts/cake-chats/cake-chat-identity";
+import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS } from "../../contracts/cake-chats/cake-chat-preferences";
 import { refreshPiModelRuntime } from "../pi/runtime/refresh-pi-model-runtime";
@@ -28,22 +25,6 @@ import { durableAssistantEntryId } from "./durable-operation-context";
 import { randomUUID } from "node:crypto";
 import { copyJson } from "@earendil-works/chord/json";
 import { mkdir } from "node:fs/promises";
-import {
-  TUTOR_CITE_PAGE,
-  TUTOR_LOAD_SECTION,
-  type TutorPdfChunk,
-  type TutorSelection,
-  type TutorState,
-} from "../../contracts/tutor/tutor-state";
-import { openTopicStorage } from "../tutor/topic-storage";
-import { importTutorBook, readTutorPdfChunk } from "../tutor/book-files";
-import { isTutorPdfTool, tutorPdfRetrieval } from "./durable-tutor-pdf";
-import {
-  markTutorContext,
-  tutorRequestMessages,
-  tutorTools,
-  TUTOR_INSTRUCTIONS,
-} from "./durable-tutor";
 import { dirname, join } from "node:path";
 import type {
   Attachment,
@@ -150,7 +131,6 @@ import {
 } from "./durable-input-modes";
 import { applyArtifactExitTransition } from "../../contracts/artifacts/artifact-presentation-context";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
-import type { TutorPdfView } from "../../contracts/tutor/tutor-pdf-view";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 
 const unsupported = async () => {
@@ -163,14 +143,7 @@ const unsupported = async () => {
 export type DurableCakeChatRuntime = CakeSessionRuntime & {
   readonly assistantContext: (context: AssistantContext | null) => Promise<void>;
   readonly assistantContextSessionId: () => Promise<string | undefined>;
-  readonly compactMemory: () => Promise<void>;
-  readonly sideChats?: DurableSideChats;
-  readonly tutor?: {
-    select: (input: TutorSelection) => Promise<TutorState>;
-    importPdf: (directory: string, source: string, signal: AbortSignal) => Promise<TutorState>;
-    readPdfChunk: (directory: string, bookId: string, offset: number) => Promise<TutorPdfChunk>;
-    subscribe: (notify: (state: TutorState) => void) => () => void;
-  };
+  readonly sideChats: DurableSideChats;
   readonly catalog: ReturnType<typeof createDurableChatCatalog>;
 };
 
@@ -190,7 +163,6 @@ export async function createDurableCakeChatRuntime(
   const preferences = options.cakeChatMemory;
   const sessionId = options.sessionId;
   const companion = sessionId === SESSION_ASSISTANT_ID;
-  const tutor = sessionId === TUTOR_SESSION_ID;
   const defaultConfiguration = () =>
     cakeDefaultModelConfiguration(
       options.modelPresets?.() ?? options.coordinator?.modelPresets?.(),
@@ -199,65 +171,51 @@ export async function createDurableCakeChatRuntime(
     ? "Configure a utility model in Settings before using the companion"
     : missingCakeDefaultModel;
   const sessionFile = durableChatDatabase(options.sessionDir);
-  const scratchDirectory = cakeChatScratchDirectory(options.sessionDir);
-  await mkdir(scratchDirectory, { recursive: true });
-  const settings = SettingsManager.create(
-    tutor ? scratchDirectory : options.cwd,
-    options.agentDir,
-    {
-      projectTrusted: !tutor,
-    },
-  );
-  const commands = tutor
-    ? undefined
-    : await createDurableChatCommands(options.cwd, options.agentDir, settings);
-  const cakeDocsDirectory = tutor ? "" : await cakeAgentDocumentationDirectory(options.agentDir);
+  const settings = SettingsManager.create(options.cwd, options.agentDir, {
+    projectTrusted: true,
+  });
+  const commands = await createDurableChatCommands(options.cwd, options.agentDir, settings);
+  const cakeDocsDirectory = await cakeAgentDocumentationDirectory(options.agentDir);
   const instructions = async () =>
-    tutor
-      ? TUTOR_INSTRUCTIONS
-      : [
-          coordinatorSystemPrompt(
-            preferences.preferences().instructions,
-            cakeDocsDirectory,
-            companion,
-            companion ? "" : coreChatOperations(operations),
-            sessionId === CAKE_CHAT_SESSION_ID,
-          ),
-          durableArchiveRecallInstructions(sessionId),
-          options.additionalSystemPrompt,
-          await options.personalInstructions?.(),
-          options.cakeChatSystemPrompt?.(),
-          commands?.instructions(),
-          options.cakeChatTodos ? TASK_ATTRIBUTION_INSTRUCTIONS : undefined,
-        ]
-          .filter(Boolean)
-          .join("\n\n");
+    [
+      coordinatorSystemPrompt(
+        preferences.preferences().instructions,
+        cakeDocsDirectory,
+        companion,
+        companion ? "" : coreChatOperations(operations),
+        sessionId === CAKE_CHAT_SESSION_ID,
+      ),
+      durableArchiveRecallInstructions(sessionId),
+      options.additionalSystemPrompt,
+      await options.personalInstructions?.(),
+      options.cakeChatSystemPrompt?.(),
+      commands.instructions(),
+      options.cakeChatTodos ? TASK_ATTRIBUTION_INSTRUCTIONS : undefined,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   const catalogRuntime = await ModelRuntime.create({
     authPath: join(options.agentDir, "auth.json"),
     modelsPath: join(options.agentDir, "models.json"),
     modelsStorePath: join(options.agentDir, "models-cache.json"),
   });
   let fastMode = options.fastMode?.get() ?? false;
-  const agentExtensions = tutor
-    ? undefined
-    : await loadAgentDirectoryExtensions(options.agentDir, catalogRuntime);
-  const mcpServers = tutor
-    ? { servers: [], errors: [] }
-    : await loadCakeChatMcpServers({
-        agentDirectory: options.agentDir,
-        registered: agentExtensions?.mcpServers ?? [],
-      });
+  const agentExtensions = await loadAgentDirectoryExtensions(options.agentDir, catalogRuntime);
+  const scratchDirectory = cakeChatScratchDirectory(options.sessionDir);
+  await mkdir(scratchDirectory, { recursive: true });
+  const mcpServers = await loadCakeChatMcpServers({
+    agentDirectory: options.agentDir,
+    registered: agentExtensions.mcpServers,
+  });
   const mcp = new CakeChatMcp(mcpServers.servers, { cwd: scratchDirectory });
   const models = durableModels(
     catalogRuntime,
     () => fastMode,
     inspection,
-    tutor ? undefined : options.sessionReferences,
+    options.sessionReferences,
     sessionId,
   );
-  const configuredInitial = options.initialConfiguration ?? defaultConfiguration();
-  const initial =
-    companion || (tutor && isAntigravityModel(configuredInitial)) ? undefined : configuredInitial;
+  const initial = companion ? undefined : (options.initialConfiguration ?? defaultConfiguration());
   type ModelRef = { provider: string; modelId: string };
   const modelRef = ({ provider, modelId }: ModelRef): ModelRef => ({ provider, modelId });
   let selection = initial && modelRef(initial);
@@ -272,12 +230,12 @@ export async function createDurableCakeChatRuntime(
   };
   const operationModel = () => selection && { provider: selection.provider, id: selection.modelId };
   const projectModels = async () =>
-    (await projectModelCatalog(catalogRuntime, getSupportedThinkingLevels))
-      .filter((model) => !tutor || !isAntigravityModel(model))
-      .map(({ supportedThinkingLevels, ...model }) => ({
+    (await projectModelCatalog(catalogRuntime, getSupportedThinkingLevels)).map(
+      ({ supportedThinkingLevels, ...model }) => ({
         ...model,
         availableThinkingLevels: supportedThinkingLevels,
-      }));
+      }),
+    );
   let modelOptions = await projectModels();
   let disposed = false;
   let reloading: Promise<void> = Promise.resolve();
@@ -285,7 +243,7 @@ export async function createDurableCakeChatRuntime(
   let initialProjection = true;
   let streaming = false;
   let activeTurnIds: string[] = [];
-  const diagnostics: string[] = [...(agentExtensions?.errors ?? [])];
+  const diagnostics: string[] = [...agentExtensions.errors];
   const currentConfiguration = (): ExplicitCakeModelSelection | undefined =>
     selection && {
       ...selection,
@@ -336,7 +294,7 @@ export async function createDurableCakeChatRuntime(
   });
   const operations = new CakeOperationRegistry(
     [
-      ...(tutor ? [] : options.coordinator.operations(operationBridge)).map((operation) =>
+      ...options.coordinator.operations(operationBridge).map((operation) =>
         operation.command === "todos.create"
           ? {
               ...operation,
@@ -347,15 +305,15 @@ export async function createDurableCakeChatRuntime(
             }
           : operation,
       ),
-      ...(tutor ? [] : attributionOperations),
+      ...attributionOperations,
     ],
     options.sessionReferences?.project,
   );
   // Full-control clients use the same definitions without model-facing catalog curation.
   const fullControlOperations = new CakeOperationRegistry(
     [
-      ...(tutor ? [] : options.coordinator.operations(operationBridge, { fullControl: true })),
-      ...(tutor ? [] : attributionOperations),
+      ...options.coordinator.operations(operationBridge, { fullControl: true }),
+      ...attributionOperations,
     ],
     options.sessionReferences?.project,
   );
@@ -377,7 +335,7 @@ export async function createDurableCakeChatRuntime(
           const context = { ...callerContext, abortSignal: signal };
           // Forks inherit the declaration, but execute with their own identity and
           // originating conversation's controls, never the root's runtime bridge.
-          if (api.conversationId !== engine.root.id && sideChats) {
+          if (api.conversationId !== engine.root.id) {
             if (envelope.command === "interview.open")
               return sideChats.executeInterview(input, api, context);
             return sideChats.executeCake(input, api, context);
@@ -504,51 +462,31 @@ export async function createDurableCakeChatRuntime(
   await mkdir(dirname(sessionFile), { recursive: true });
   const storage = await openNodeSqliteStorage(sessionFile);
   // Only Global Chat offers direct non-project edits. Project Chat stays read-only.
-  const topics = tutor ? openTopicStorage(join(options.sessionDir, "learning.sqlite")) : undefined;
-  const pdfRetrieval =
-    topics &&
-    tutorPdfRetrieval({
-      topics,
-      root: () => engine.root,
-      directory: options.tutorBooksDirectory,
-      supportsImages: () => selectedModel(selection)?.input.includes("image") === true,
-    });
-  const localTools = tutor ? undefined : createCakeChatLocalTools(sessionId);
-  const tools: ToolRegistration[] = topics
-    ? [...tutorTools(topics, () => engine.root), ...(pdfRetrieval?.tools ?? [])]
-    : [
-        cake,
-        zoom,
-        repairMemory,
-        date,
-        ...createDurableArchiveRecallTools({
-          sessionId,
-          storage,
-          sideChatEntries: async (id) => {
-            const record = await storage.conversation(id, BACKGROUND_CONTEXT);
-            if (record?.parent?.conversationId !== engine.root.id)
-              throw new Error("Archive conversation is not authorized");
-            const conversation = await engine.harness.conversation(id, BACKGROUND_CONTEXT);
-            if (!conversation) throw new Error("Archive conversation is unavailable");
-            return conversation.entries.bind(conversation);
-          },
-        }),
-        ...(localTools?.active ?? []),
-        createCakeChatMcpTool(mcp),
-      ];
-  const toolsForCurrentContext = () => {
-    if (!topics) return tools;
-    return topics.getContext()?.kind === "book"
-      ? tools
-      : tools.filter(
-          ({ name }) =>
-            name !== TUTOR_CITE_PAGE && name !== TUTOR_LOAD_SECTION && !isTutorPdfTool(name),
-        );
-  };
-  const registeredTools: ToolRegistration[] = [...tools, ...(localTools?.inactive ?? [])];
+  const localTools = createCakeChatLocalTools(sessionId);
+  const tools: ToolRegistration[] = [
+    cake,
+    zoom,
+    repairMemory,
+    date,
+    ...createDurableArchiveRecallTools({
+      sessionId,
+      storage,
+      sideChatEntries: async (id) => {
+        const record = await storage.conversation(id, BACKGROUND_CONTEXT);
+        if (record?.parent?.conversationId !== engine.root.id)
+          throw new Error("Archive conversation is not authorized");
+        const conversation = await engine.harness.conversation(id, BACKGROUND_CONTEXT);
+        if (!conversation) throw new Error("Archive conversation is unavailable");
+        return conversation.entries.bind(conversation);
+      },
+    }),
+    ...localTools.active,
+    createCakeChatMcpTool(mcp),
+  ];
+  const registeredTools: ToolRegistration[] = [...tools, ...localTools.inactive];
   registry.install(
     defineExtension({
-      name: tutor ? "cake-tutor" : "cake-coordinator",
+      name: "cake-coordinator",
       tools: registeredTools.map((tool) => ({
         ...tool,
         execute: (args, api, context) =>
@@ -558,7 +496,7 @@ export async function createDurableCakeChatRuntime(
             () => tool.execute(args, api, context),
           ),
       })),
-      ...(!topics && { sections: [presetContextSection(options.modelPresets)] }),
+      sections: [presetContextSection(options.modelPresets)],
     }),
   );
   let publishing: Promise<void> | undefined;
@@ -623,15 +561,8 @@ export async function createDurableCakeChatRuntime(
     },
   };
   const newCoordinator = !(await storage.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT));
-  const projectTutorRequest = topics && tutorRequestMessages(topics);
   const engine = await openDurableChatEngine({
-    ...(projectTutorRequest &&
-      pdfRetrieval && {
-        projectRequestMessages: (messages) =>
-          pdfRetrieval.projectMessages(projectTutorRequest(messages)),
-      }),
     storage,
-    tutor,
     shutdownResource: shutdownResource(sessionId),
     models,
     registry,
@@ -640,7 +571,7 @@ export async function createDurableCakeChatRuntime(
     agent: {
       model: selection,
       thinkingLevel,
-      tools: toolsForCurrentContext(),
+      tools,
       instructions: await instructions(),
     },
     contextLimitTokens: () =>
@@ -689,37 +620,36 @@ export async function createDurableCakeChatRuntime(
   const antigravityDirectory = projectChat
     ? options.cwd
     : join(options.sessionDir, "antigravity-scratch");
-  if (!tutor && !companion && !projectChat) await mkdir(antigravityDirectory, { recursive: true });
-  const agy =
-    !tutor && !companion
-      ? createDurableAntigravity({
-          engine,
-          sessionId,
-          cwd: antigravityDirectory,
-          modelId: () => {
-            const chosen = selection ?? defaultConfiguration();
-            return chosen && isAntigravityModel(chosen) ? chosen.modelId : undefined;
-          },
-          cake: projectChat
-            ? projectChatAntigravityCake(operations, {
-                sessionId,
-                projectPath: options.cwd,
-                hasTodo: (id) => options.cakeChatTodos?.().some((todo) => todo.id === id) ?? false,
-              })
-            : undefined,
-          budget: () => preferences.preferences().memoryViewBytes,
-          contextLimit: () => preferences.preferences().contextLimitTokens,
-          async beforeInput() {
-            const assertCurrent = await turnStop.beforeInput();
-            if (!selection && adoptDefaultConfiguration()) {
-              await options.fastMode?.set(fastMode);
-              await configureAgent();
-            }
-            return assertCurrent;
-          },
-          onChanged: publish,
-        })
-      : undefined;
+  if (!companion && !projectChat) await mkdir(antigravityDirectory, { recursive: true });
+  const agy = !companion
+    ? createDurableAntigravity({
+        engine,
+        sessionId,
+        cwd: antigravityDirectory,
+        modelId: () => {
+          const chosen = selection ?? defaultConfiguration();
+          return chosen && isAntigravityModel(chosen) ? chosen.modelId : undefined;
+        },
+        cake: projectChat
+          ? projectChatAntigravityCake(operations, {
+              sessionId,
+              projectPath: options.cwd,
+              hasTodo: (id) => options.cakeChatTodos?.().some((todo) => todo.id === id) ?? false,
+            })
+          : undefined,
+        budget: () => preferences.preferences().memoryViewBytes,
+        contextLimit: () => preferences.preferences().contextLimitTokens,
+        async beforeInput() {
+          const assertCurrent = await turnStop.beforeInput();
+          if (!selection && adoptDefaultConfiguration()) {
+            await options.fastMode?.set(fastMode);
+            await configureAgent();
+          }
+          return assertCurrent;
+        },
+        onChanged: publish,
+      })
+    : undefined;
   const {
     inbox,
     read: queuedState,
@@ -753,7 +683,6 @@ export async function createDurableCakeChatRuntime(
           {
             entries: (query, limit, next) =>
               tx.scanEntries({ ...query, conversationId: engine.root.id }, limit, next),
-            tutor,
           },
           cursor,
           await readDurableActiveTools(tx, engine.root.id),
@@ -775,7 +704,7 @@ export async function createDurableCakeChatRuntime(
       model: next.selection ?? null,
       thinkingLevel: next.thinkingLevel,
       // Saved coordinators predate some tools; the offered set is code-owned, not persisted policy.
-      tools: toolsForCurrentContext(),
+      tools,
       instructions: await instructions(),
     };
     await engine.root.commit(async (tx) => {
@@ -790,7 +719,7 @@ export async function createDurableCakeChatRuntime(
   };
   const adoptDefaultConfiguration = () => {
     const preset = defaultConfiguration();
-    if (!preset || (tutor && isAntigravityModel(preset))) return false;
+    if (!preset) return false;
     if (isAntigravityModel(preset)) assertAntigravitySettings(preset);
     selection = modelRef(preset);
     thinkingLevel = preset.thinkingLevel;
@@ -799,9 +728,7 @@ export async function createDurableCakeChatRuntime(
     return true;
   };
   const canceledScheduledInputs = new Set<string>();
-  let selectingTutorItem = false;
-  let tutorAdmissions = 0;
-  const admitInput = async (
+  const admit = async (
     text: string,
     delivery: "prompt" | "steer" | "follow-up",
     attachments: Attachment[],
@@ -812,7 +739,6 @@ export async function createDurableCakeChatRuntime(
     internal?: InternalInput,
     presentationMode?: ProjectSessionPresentationMode,
     resumeQueue?: boolean,
-    tutorPdfView?: TutorPdfView,
   ) => {
     agy?.requireIdle();
     const assertCurrent = await turnStop.beforeInput();
@@ -826,8 +752,7 @@ export async function createDurableCakeChatRuntime(
         (attachment) =>
           attachment.kind !== "input" &&
           attachment.kind !== "annotation" &&
-          attachment.kind !== "widget-item" &&
-          !(tutor && attachment.kind === "tutor-quote"),
+          attachment.kind !== "widget-item",
       )
     )
       throw new Error("Cake Chat accepts attachment references only");
@@ -840,10 +765,9 @@ export async function createDurableCakeChatRuntime(
       queued,
       delivery,
     );
-    if (commands)
-      text = await commands.expand(
-        applyArtifactExitTransition(text, previousArtifactTarget, internal),
-      );
+    text = await commands.expand(
+      applyArtifactExitTransition(text, previousArtifactTarget, internal),
+    );
     await configureAgent();
     requireSelection();
     const busy =
@@ -878,7 +802,6 @@ export async function createDurableCakeChatRuntime(
           previousArtifactTarget,
           attributable ? engine.root.id : undefined,
           taskContext,
-          tutor ? tutorPdfView : undefined,
         ),
       },
       // Reference attachments have no image parts.
@@ -900,69 +823,24 @@ export async function createDurableCakeChatRuntime(
     if (id && canceledScheduledInputs.has(id)) await withdraw(submission.id);
     return submission;
   };
-  const admit = async (...args: Parameters<typeof admitInput>) => {
-    if (!topics) return admitInput(...args);
-    if (selectingTutorItem) throw new Error("Wait for Tutor to finish switching");
-    const active = topics.getContext();
-    if (!active) throw new Error("Choose a book or topic before sending a message");
-    if (args[2].length > 1 || args[5] || args[7])
-      throw new Error("Tutor accepts learner text and a single PDF selection only");
-    for (const attachment of args[2]) {
-      if (
-        active.kind !== "book" ||
-        attachment.kind !== "tutor-quote" ||
-        attachment.citation.bookId !== active.id
-      )
-        throw new Error("Attach selections from the active Tutor book only");
-      topics.citePage(
-        active.id,
-        { physicalPage: attachment.citation.physicalPage },
-        attachment.citation.quote,
-      );
-    }
-    tutorAdmissions++;
-    try {
-      await markTutorContext(engine.root, active);
-      return await admitInput(...args);
-    } finally {
-      tutorAdmissions--;
-    }
-  };
-  const switchTutorItem = async <A>(action: () => A | Promise<A>): Promise<A> => {
-    if (selectingTutorItem || tutorAdmissions)
-      throw new Error("Finish the current Tutor turn before switching books or topics");
-    selectingTutorItem = true;
-    try {
-      const waiting = await queueSnapshot();
-      const live = await engine.harness.snapshot(LiveDoc, engine.root.id, BACKGROUND_CONTEXT);
-      if (waiting.items.length || live?.run || engine.isCompacting())
-        throw new Error(
-          "Finish or stop the Tutor turn and clear queued messages before changing the active lesson",
-        );
-      return await action();
-    } finally {
-      selectingTutorItem = false;
-    }
-  };
-  const sideChats = tutor
-    ? undefined
-    : createDurableSideChats({
-        parentSessionId: sessionId,
-        harness: engine.harness,
-        root: engine.root,
-        storage,
-        sessionFile,
-        catalog: catalogRuntime,
-        settings,
-        models: () => modelOptions,
-        fastMode: () => fastMode,
-        instructions,
-        todoContext: () =>
-          projectTodoBaseline(
-            { ...emptyProjectTodos(), items: [...(options.cakeChatTodos?.() ?? [])] },
-            sessionId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat",
-          ),
-      });
+  const sideChats = createDurableSideChats({
+    parentSessionId: sessionId,
+    harness: engine.harness,
+    root: engine.root,
+    storage,
+    sessionFile,
+    catalog: catalogRuntime,
+    settings,
+    models: () => modelOptions,
+    fastMode: () => fastMode,
+    instructions,
+    todoContext: () =>
+      projectTodoBaseline(
+        { ...emptyProjectTodos(), items: [...(options.cakeChatTodos?.() ?? [])] },
+        sessionId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat",
+      ),
+  });
+
   async function publishGeneration() {
     const base = publishedLive;
     if (!base || base.invalidation !== snapshotInvalidation || turnStop.stopped()) return false;
@@ -1018,7 +896,6 @@ export async function createDurableCakeChatRuntime(
           {
             entries: (query, limit, cursor) =>
               tx.scanEntries({ ...query, conversationId: engine.root.id }, limit, cursor),
-            tutor,
           },
           undefined,
           await readDurableActiveTools(tx, engine.root.id),
@@ -1097,12 +974,12 @@ export async function createDurableCakeChatRuntime(
           fastModeAvailable: supportsFastMode(selected),
           piSettings: projectPiSettings(settings),
           diagnostics: [...diagnostics, ...mcpErrors],
-          commands: commands?.catalog() ?? [],
+          commands: commands.catalog(),
           usage: {
             tokens,
             cost: sums.reduce((sum, use) => sum + use.cost.total, 0),
           },
-          compatibility: commands?.compatibility() ?? { resources: [], diagnostics: [] },
+          compatibility: commands.compatibility(),
           extensionUi: { statuses: [] },
           tree: [],
         } satisfies ConversationSnapshot;
@@ -1142,27 +1019,6 @@ export async function createDurableCakeChatRuntime(
     sessionId,
     sessionFile,
     sideChats,
-    tutor: topics && {
-      subscribe: topics.subscribe,
-      select: (input) =>
-        switchTutorItem(() => {
-          topics.select(input);
-          return topics.read();
-        }),
-      importPdf: (directory, source, signal) =>
-        switchTutorItem(() =>
-          importTutorBook(topics, directory, source, signal, (instructions, context, signal) =>
-            preferences.summarize({
-              instructions,
-              context,
-              signal,
-              caller: currentConfiguration(),
-            }),
-          ),
-        ),
-      readPdfChunk: (directory, bookId, offset) =>
-        readTutorPdfChunk(topics, directory, bookId, offset),
-    },
     assistantContext: (context) => {
       if (!companion) throw new Error("Context transitions belong to the companion");
       return transitionAssistantContext(engine.root, context);
@@ -1170,12 +1026,12 @@ export async function createDurableCakeChatRuntime(
     assistantContextSessionId: async () =>
       (await engine.harness.snapshot(AssistantContextDoc, engine.root.id, BACKGROUND_CONTEXT))
         ?.context?.sessionId,
-    importSideChatHistory: sideChats && ((input) => sideChats.importHistory(input)),
+    importSideChatHistory: (input) => sideChats.importHistory(input),
     get streaming() {
       return Boolean(agy?.activeId()) || (!turnStop.stopped() && streaming);
     },
     get antigravitySelected() {
-      return !tutor && !companion && isAntigravityModel(selection ?? defaultConfiguration());
+      return !companion && isAntigravityModel(selection ?? defaultConfiguration());
     },
     get antigravityActive() {
       return agy?.activeId() !== undefined;
@@ -1239,7 +1095,6 @@ export async function createDurableCakeChatRuntime(
       responseMode,
       internal,
       resumeQueue,
-      tutorPdfView,
     ) {
       if (disposed) throw new Error("Coordinator has closed");
       const submission = await admit(
@@ -1253,7 +1108,6 @@ export async function createDurableCakeChatRuntime(
         internal,
         presentationMode,
         resumeQueue,
-        tutorPdfView,
       );
       // The wait rejects only when this engine closes or fails. The submission
       // stays queued or placed in storage, so that is not the request's outcome.
@@ -1308,12 +1162,6 @@ export async function createDurableCakeChatRuntime(
       await setDurableUserMessageMarkdown(engine.root, entryId, markdown);
     },
     async compact(instructions) {
-      if (tutor) {
-        // OptMem reuses persisted nodes; it cannot retroactively apply a one-off prompt.
-        if (instructions?.trim()) throw new Error("Use /compact without instructions in Tutor.");
-        await runtime.compactMemory();
-        return;
-      }
       agy?.requireIdle();
       requireSelection();
       const job = await engine.root.compact(instructions, BACKGROUND_CONTEXT);
@@ -1333,7 +1181,6 @@ export async function createDurableCakeChatRuntime(
     async setModel(provider, modelId) {
       if (companion)
         throw new Error("The companion follows the utility model configured in Settings");
-      if (tutor && isAntigravityModel({ provider })) throw new Error("Choose a Pi model for Tutor");
       if (!catalogRuntime.getModel(provider, modelId))
         throw new Error(`Unknown model ${provider}/${modelId}`);
       selection = { provider, modelId };
@@ -1351,8 +1198,6 @@ export async function createDurableCakeChatRuntime(
     async applyConfiguration(configuration: ChatConfiguration) {
       if (companion)
         throw new Error("The companion follows the utility model configured in Settings");
-      if (tutor && isAntigravityModel(configuration))
-        throw new Error("Choose a Pi model for Tutor");
       const { provider, modelId } = configuration;
       agy?.requireIdle();
       if (isAntigravityModel(configuration)) {
@@ -1388,7 +1233,6 @@ export async function createDurableCakeChatRuntime(
       publish();
     },
     async callCakeTool(command, input, signal) {
-      if (tutor) throw new Error("Cake control tools are not available in Tutor");
       return fullControlOperations.invoke(
         { command, input },
         { signal, toolCallId: randomUUID(), runtime },
@@ -1399,7 +1243,6 @@ export async function createDurableCakeChatRuntime(
       input: JsonObject,
       signal: AbortSignal,
     ): Promise<JsonValue> {
-      if (tutor) throw new Error("Cake control operations are not available in Tutor");
       const result = await operations.invoke(
         { command, input },
         {
@@ -1428,18 +1271,16 @@ export async function createDurableCakeChatRuntime(
           if (disposed) throw new Error("The Cake runtime has been disposed");
         };
         assertOpen();
-        if (commands) {
-          await commands.reload();
-          assertOpen();
-          const configured = await loadCakeChatMcpServers({
-            agentDirectory: options.agentDir,
-            registered: agentExtensions?.mcpServers ?? [],
-          });
-          assertOpen();
-          mcpErrors = configured.errors;
-          await mcp.reload(configured.servers);
-          assertOpen();
-        }
+        await commands.reload();
+        assertOpen();
+        const configured = await loadCakeChatMcpServers({
+          agentDirectory: options.agentDir,
+          registered: agentExtensions.mcpServers,
+        });
+        assertOpen();
+        mcpErrors = configured.errors;
+        await mcp.reload(configured.servers);
+        assertOpen();
         const errors = settings.drainErrors();
         if (errors.length) throw new Error(errors.map((error) => error.error.message).join("\n"));
         await configureAgent();
@@ -1451,7 +1292,6 @@ export async function createDurableCakeChatRuntime(
     rename: unsupported,
     // Forks only ever become side chats; Cake Chat itself stays one permanent conversation.
     async fork(entryId) {
-      if (!sideChats) throw new Error("Tutor uses a single conversation");
       return { sessionId: await sideChats.fork(entryId), sessionFile, artifactPointers: [] };
     },
     toolPrune: unsupported,
@@ -1466,7 +1306,6 @@ export async function createDurableCakeChatRuntime(
       try {
         await shutdownDiagnostics.promise("durable.engine.close", resource, () => engine.close());
       } finally {
-        topics?.close();
         await shutdownDiagnostics.promise("durable.mcp.closeAll", resource, () => mcp.close());
       }
     },

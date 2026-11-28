@@ -74,10 +74,7 @@ import {
   defaultCakeChatPreferences,
   defaultAssistantPreferences,
 } from "../../contracts/cake-chats/cake-chat-preferences";
-import {
-  SESSION_ASSISTANT_ID,
-  TUTOR_SESSION_ID,
-} from "../../contracts/cake-chats/cake-chat-identity";
+import { SESSION_ASSISTANT_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type { CakeChatTarget } from "../../contracts/cake-chats/cake-chat-data";
 import {
@@ -292,7 +289,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
 }): Effect.fn.Return<CakeSessionRuntimeAcquireOptions, never, CakeChatRuntimeServices> {
   const application = yield* ApplicationState;
   const companion = target.sessionId === SESSION_ASSISTANT_ID;
-  const tutor = target.sessionId === TUTOR_SESSION_ID;
   const senderSessionId = sideChatSessionId ?? target.sessionId;
   const models = yield* PiModels;
   const runtimeHost = yield* ProjectSessionRuntimeHost;
@@ -371,8 +367,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       (item) =>
         item.path === configuration.location.workingDirectory &&
         target.sessionId !== CAKE_CHAT_SESSION_ID &&
-        !companion &&
-        !tutor,
+        !companion,
     );
   // Resolve on every call: Companion's runtime/history remain app-wide as the user moves.
   const vscodeWorkingDirectory = Effect.fn("CakeChats.vscodeWorkingDirectory")(function* () {
@@ -396,13 +391,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
     if (draft) return draft.workingDirectory;
     return (yield* projectSessionMetadata.findLocation({ sessionId })).workingDirectory;
   });
-  const title = tutor
-    ? "Tutor"
-    : companion
-      ? "Companion"
-      : project
-        ? `${project.name} / Project Chat`
-        : "Cake Chat";
+  const title = companion ? "Companion" : project ? `${project.name} / Project Chat` : "Cake Chat";
   /** Same backend authority, receipts and ProjectAccess check as every other settings writer.
    * A Project Chat's caller carries its Project, so the handler rejects every other path. */
   const invokeProjectSettings = (
@@ -662,27 +651,24 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           ),
           { signal: input.signal },
         ),
-      cakeChatTodos:
-        companion || tutor
-          ? undefined
-          : () =>
-              project
-                ? (application.snapshot().projects.find((item) => item.path === project.path)?.todos
-                    ?.items ?? [])
-                : (application.snapshot().cakeChatTodos?.items ?? []),
+      cakeChatTodos: companion
+        ? undefined
+        : () =>
+            project
+              ? (application.snapshot().projects.find((item) => item.path === project.path)?.todos
+                  ?.items ?? [])
+              : (application.snapshot().cakeChatTodos?.items ?? []),
       onCakeChatTodoResponse:
-        companion || tutor || sideChatSessionId
+        companion || sideChatSessionId
           ? undefined
           : (id, ref, score) =>
               run(projectTodos.attachAttributedResponse(todoScope, id, ref, score)),
-      onCakeChatInputConsumed: tutor
-        ? undefined
-        : (text, signal) => {
-            const receipt = projectTodoReceipt(splitSessionDigestReminder(text).text);
-            return receipt === undefined
-              ? Promise.resolve()
-              : run(projectTodos.acknowledge(todoScope, receipt), { signal });
-          },
+      onCakeChatInputConsumed: (text, signal) => {
+        const receipt = projectTodoReceipt(splitSessionDigestReminder(text).text);
+        return receipt === undefined
+          ? Promise.resolve()
+          : run(projectTodos.acknowledge(todoScope, receipt), { signal });
+      },
       personalInstructions: async () => personalInstructions(application.snapshot(), "global"),
       cakeChatSystemPrompt: companion
         ? () =>
@@ -729,10 +715,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       },
       agentDir: configuration.agentDirectory,
       sessionDir: configuration.location.sessionDirectory,
-      ...(tutor &&
-        configuration.tutorBooksDirectory !== undefined && {
-          tutorBooksDirectory: configuration.tutorBooksDirectory,
-        }),
       newSession,
       initialConfiguration,
       sessionId: target.sessionId,

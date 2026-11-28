@@ -3,7 +3,6 @@ import { LlmModel } from "./LlmModel";
 import { AutomationCatalog } from "./AutomationCatalog";
 import { ArtifactCatalog } from "./ArtifactCatalog";
 import { Resource } from "./Resource";
-import { TutorLearning } from "./TutorLearning";
 import { CakeChatCatalog } from "./CakeChatCatalog";
 import { ProjectCatalog } from "./ProjectCatalog";
 import { Conversation } from "./Conversation";
@@ -28,7 +27,6 @@ export class RootProjection extends Model {
   @child(WorktreeCatalog) worktrees = WorktreeCatalog.create();
   @child(WorktreeOperationCatalog) worktreeOperations = WorktreeOperationCatalog.create();
   @child(CakeChatCatalog) cakeChatCatalog = CakeChatCatalog.create();
-  @child(TutorLearning) tutorLearning = TutorLearning.create();
   @child(ArtifactCatalog) artifacts = ArtifactCatalog.create();
   @child(Conversation) projectConversations: Conversation[] = observable([]);
   @child(Conversation) cakeChatConversations: Conversation[] = observable([]);

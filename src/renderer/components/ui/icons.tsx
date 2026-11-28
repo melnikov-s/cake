@@ -539,13 +539,6 @@ export const SparkleIcon = () => (
     <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3z" />
   </Icon>
 );
-export const GraduationCapIcon = ({ size = 16 }: { size?: number } = {}) => (
-  <Icon size={size}>
-    <path d="M2 10 12 5l10 5-10 5-10-5Z" />
-    <path d="M6 12v4c3 3 9 3 12 0v-4m4-2v6" />
-  </Icon>
-);
-
 export const SkillIcon = () => (
   <Icon size={14}>
     <path d="m12 3 1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4z" />
