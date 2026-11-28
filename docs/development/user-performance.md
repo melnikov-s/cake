@@ -4,6 +4,8 @@ These checks complement Electron correctness tests. They launch the compiled sli
 app with isolated, generated on-disk Pi history and a deterministic loopback model.
 They never read the user's profile. Normal `test:electron` excludes `@performance`;
 `playwright.performance.config.ts` runs it serially, without retries or native focus.
+For a repeated fixed session circuit measuring latency **and memory**, use the
+[session-churn benchmark](session-churn-performance.md). It is non-gating.
 The older `measure:session-switch` ABBA investigation remains available separately.
 
 Retained-transcript navigation correctness (drafts, same-target selection, rapid

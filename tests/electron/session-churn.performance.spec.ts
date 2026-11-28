@@ -14,10 +14,12 @@ import type { ChurnRun, MemorySample } from "../../scripts/performance/session-c
 import {
   churnDestination,
   churnSessionPrefix,
+  modelOrigin,
   projectName,
   seedChurnProfile,
 } from "./fixtures/session-churn";
 import { showSessions } from "./fixtures/workspace-navigation";
+import { installLocalModelHttpGuard } from "./main-harness";
 
 const anchor = 0;
 const idleMs = 1000;
@@ -55,7 +57,10 @@ async function installProbe(page: Page) {
     };
     const notReady = (target: Target, value: string) => {
       const pane = document.querySelector<HTMLElement>(target.pane);
-      const transcript = pane?.querySelector<HTMLElement>('.transcript[aria-label="Conversation"]');
+      if (!pane) return "destination pane not selected";
+      const transcript = pane.querySelector<HTMLElement>(
+        '.transcript:not([data-slot="content-transition-outgoing"] *)',
+      );
       if (!transcript || !visible(transcript)) return "no live visible destination transcript";
       const marker = Array.from(
         transcript.querySelectorAll<HTMLElement>('[data-slot="message-content"]'),
@@ -211,6 +216,7 @@ test("isolated session churn @performance", async () => {
   test.setTimeout(20 * 60_000);
   const directory = await mkdtemp(join(tmpdir(), "cake-churn-"));
   let application: ElectronApplication | undefined;
+  let failurePage: Page | undefined;
   let cdp: CDPSession | undefined;
   try {
     const profile = await seedChurnProfile(directory, count);
@@ -230,7 +236,9 @@ test("isolated session churn @performance", async () => {
       cwd: resolve(appRoot),
       env,
     }));
+    await installLocalModelHttpGuard(app, modelOrigin);
     const page = await app.firstWindow();
+    failurePage = page;
     let firstPageError: Error | undefined;
     page.on("pageerror", (error) => (firstPageError ??= error));
     await page.setViewportSize({ width: 1440, height: 1000 });
@@ -300,6 +308,17 @@ test("isolated session churn @performance", async () => {
     }
     if (firstPageError) throw firstPageError;
     await writeFile(output, JSON.stringify(run) + "\n", { flag: "wx" });
+  } catch (error) {
+    // The app owns its own Page, not Playwright's page fixture. Preserve the generated
+    // UI state on failure before closing it; never take snapshots in the measured loop.
+    if (failurePage && !failurePage.isClosed()) {
+      const snapshot = await failurePage
+        .locator("body")
+        .ariaSnapshot({ timeout: 5_000 })
+        .catch(() => undefined);
+      if (snapshot) await writeFile(test.info().outputPath("failure-ui.txt"), snapshot);
+    }
+    throw error;
   } finally {
     try {
       try {

@@ -110,6 +110,10 @@ export const validationCommands = {
     priority: 2,
     steps: [["node", "scripts/performance/user-performance.ts", "check"]],
   },
+  "measure:session-churn": {
+    priority: 2,
+    steps: [["node", "scripts/measure-session-churn.ts"]],
+  },
   "measure:session-switch": {
     priority: 2,
     steps: [["node", "scripts/measure-session-switching.mjs"]],

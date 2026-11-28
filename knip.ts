@@ -7,6 +7,7 @@ export default {
   entry: [
     "playwright.foreground.config.ts",
     "playwright.performance.config.ts",
+    "playwright.churn.config.ts",
     "src/renderer/index.html",
     "src/assets/vscode-companion/extension.js",
     "src/server/main.ts",

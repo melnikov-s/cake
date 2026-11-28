@@ -3,7 +3,10 @@ import { join } from "node:path";
 import { cakeWorkspaceSessionDirectory } from "../../../src/services/pi/runtime/session-discovery";
 import { store, windowStateChildren, windowStateDocument } from "../../fixtures/window-state";
 
+import { fixtureDefaultPreset, writeFixtureModels } from "./fixture-model";
+
 export const projectName = "Session churn project";
+export const modelOrigin = "http://127.0.0.1:1";
 const timestamp = "2026-01-01T00:00:00.000Z";
 const messagesPerSession = 12;
 
@@ -34,6 +37,8 @@ export async function seedChurnProfile(directory: string, count: number) {
   children.sessionRegistry = store(
     { targets: destinations.map(({ id }) => ({ sessionId: id, workspacePath: project })) },
     {
+      // Restored identities must be materialized for a cold visit to hydrate their transcript.
+      observationRetention: store({ materializedSessionIds: destinations.map(({ id }) => id) }),
       sessions: destinations.map(({ id, draft }) => ({
         key: id,
         ...store(
@@ -58,10 +63,13 @@ export async function seedChurnProfile(directory: string, count: number) {
     join(cakeHome, "state", "application.json"),
     JSON.stringify({
       schemaVersion: 1,
+      ...fixtureDefaultPreset(),
       projects: [{ path: project, name: projectName, addedAt: timestamp, lastOpenedAt: timestamp }],
     }),
   );
-  // The profile has no credentials, utility model or provider configuration. Only saved turns.
+  // A configured model exercises real runtime retention (81eb383b). No prompt is sent;
+  // the unused loopback endpoint has neither a listening server nor real credentials.
+  await writeFixtureModels(cakeHome, { baseUrl: `${modelOrigin}/v1` });
   await Promise.all(
     destinations.map(async ({ id, marker }, index) => {
       const entries = [

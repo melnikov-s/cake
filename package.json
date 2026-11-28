@@ -45,6 +45,7 @@
     "perf:check": "node scripts/validation-run.mjs perf:check",
     "perf:accept": "node scripts/performance/user-performance.ts accept",
     "measure:session-switch": "node scripts/validation-run.mjs measure:session-switch",
+    "measure:session-churn": "node scripts/validation-run.mjs measure:session-churn",
     "measure:session-references": "node scripts/validation-run.mjs measure:session-references",
     "measure:session-list": "node scripts/validation-run.mjs measure:session-list",
     "measure:backend-amplification": "node scripts/validation-run.mjs measure:backend-amplification",
