@@ -12,6 +12,7 @@ const model = process.env.CAKE_DICTATION_TEST_MODEL;
 const helper = process.env.CAKE_DICTATION_TEST_HELPER;
 const ctc = process.env.CAKE_DICTATION_TEST_CTC;
 const librispeech = process.env.CAKE_DICTATION_TEST_LIBRISPEECH;
+const separatorDirectory = process.env.CAKE_DICTATION_TEST_TRIAL;
 const run = promisify(execFile);
 
 async function syntheticSpeech(root: string, name: string, text: string) {
@@ -64,7 +65,13 @@ async function stream(
     );
   return partials;
 }
-async function fixture({ withoutSpeakerModels = false } = {}) {
+async function fixture({
+  withoutSpeakerModels = false,
+  trial,
+}: {
+  withoutSpeakerModels?: boolean;
+  trial?: string;
+} = {}) {
   if (!model) throw new Error("CAKE_DICTATION_TEST_MODEL is required");
   if (!helper)
     throw new Error("Set CAKE_DICTATION_TEST_HELPER to a native helper staged outside out/.");
@@ -78,7 +85,7 @@ async function fixture({ withoutSpeakerModels = false } = {}) {
       recursive: true,
     });
   }
-  const worker = new ParakeetWorker(executable, model, ctc ?? join(root, "ctc"));
+  const worker = new ParakeetWorker(executable, model, ctc ?? join(root, "ctc"), trial);
   return {
     root,
     worker,
@@ -104,6 +111,65 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
       const text = await f.transcribe({ utteranceId: "unfiltered", pcm: "", final: true });
       expect(text).toMatch(/review the new design/i);
     }, 90_000);
+
+    test.skipIf(!librispeech || !separatorDirectory)(
+      "replays calibration and competing speech through the live TV separator and native ASR",
+      async () => {
+        if (!librispeech || !separatorDirectory)
+          throw new Error("Missing public TV trial fixtures");
+        await using f = await fixture({ trial: separatorDirectory });
+        await f.worker.ready;
+        await expect(f.worker.prepareSpeaker()).resolves.toMatchObject({ separationTrial: true });
+        const [enrollment, target, tv] = await Promise.all([
+          recordedSpeech(f.root, librispeech, "6930-75918-0002"),
+          recordedSpeech(f.root, librispeech, "6930-75918-0000"),
+          recordedSpeech(f.root, librispeech, "1320-122617-0022"),
+        ]);
+        const replay = async (pcm: Buffer, round: string) => {
+          const replies = [];
+          for (let i = 0; i < pcm.length; i += 6400 * 4)
+            replies.push(
+              await f.worker.transcribe({
+                utteranceId: round,
+                speakerRoundId: round,
+                pcm: pcm.subarray(i, i + 6400 * 4).toString("base64"),
+                final: false,
+              }),
+            );
+          const final = await f.worker.transcribe({
+            utteranceId: round,
+            speakerRoundId: round,
+            pcm: "",
+            final: true,
+          });
+          await f.worker.endRound(round);
+          expect([...replies, final].some((reply) => reply.separator === "fallback")).toBe(false);
+          return { replies, final };
+        };
+        const calibration = await replay(enrollment, "enroll");
+        expect(calibration.replies.some((reply) => reply.separator === "enrolled")).toBe(true);
+        expect(calibration.final.text).not.toMatch(/congratulations/i);
+        const television = await replay(tv, "tv-only");
+        expect([...television.replies, television.final].every((reply) => reply.text === "")).toBe(
+          true,
+        );
+        const mix = generatedPcm(
+          Math.max(target.length, tv.length) / 4,
+          (i) =>
+            ((i * 4 < target.length ? target.readFloatLE(i * 4) : 0) +
+              (i * 4 < tv.length ? tv.readFloatLE(i * 4) : 0)) /
+            2,
+        );
+        const result = await replay(Buffer.concat([mix, Buffer.alloc(16000 * 4)]), "overlap");
+        expect(result.final.text).toMatch(/returned to its place/i);
+        expect(
+          [...result.replies, result.final].some(({ text }) =>
+            /delawares|tortoise|outstrip/i.test(text),
+          ),
+        ).toBe(false);
+      },
+      90_000,
+    );
 
     test.skipIf(!librispeech)(
       "keeps the first real voice and its opening, rejects another voice and overlap, and resets on cancel",

@@ -14,6 +14,8 @@ public struct AudioRequest: Decodable, Sendable {
   public let settings: SpeechRecognitionSettings?
   public let vocabulary: [VocabularyEntry]?
   public let speakerRoundId: String?
+  /// Internal helper protocol only. Keep round ownership but don't filter PCM a second time.
+  public let speakerPreprocessed: Bool?
 
   public static func validateID(_ id: String) throws {
     guard !id.isEmpty, id.utf8.count <= 400 else { throw ProtocolError.invalidRequest }
@@ -24,6 +26,9 @@ public struct AudioRequest: Decodable, Sendable {
     let request = try JSONDecoder().decode(AudioRequest.self, from: Data(line.utf8))
     try validateID(request.utteranceId)
     if let roundID = request.speakerRoundId { try validateID(roundID) }
+    if request.speakerPreprocessed == true && request.speakerRoundId == nil {
+      throw ProtocolError.invalidRequest
+    }
     guard request.pcm.utf8.count <= 854_000 else { throw ProtocolError.invalidRequest }
     try request.settings?.validate()
     guard (request.vocabulary?.count ?? 0) <= 100 else { throw ProtocolError.invalidRequest }

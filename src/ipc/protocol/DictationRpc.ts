@@ -36,7 +36,10 @@ export const DictationRpc = RpcGroup.make(
   Rpc.make("dictation.remove", { success: Schema.Void, error: DictationError }),
   Rpc.make("dictation.prepare", { success: Schema.Void, error: DictationError }),
   Rpc.make("dictation.prepareSpeaker", {
-    success: Schema.Struct({ reused: Schema.Boolean }),
+    success: Schema.Struct({
+      reused: Schema.Boolean,
+      separationTrial: Schema.optionalKey(Schema.Literal(true)),
+    }),
     error: DictationError,
   }),
   Rpc.make("dictation.release", { success: Schema.Void, error: DictationError }),

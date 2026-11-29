@@ -133,22 +133,22 @@ class BenchmarkTests(unittest.TestCase):
 
         # Smaller clock quanta make both regular publication and the trailing
         # two centers at EOF observable without sleeping for seconds.
-        with patch.multiple("separator", WINDOW=12 * HOP, CENTER=8 * HOP, CONTEXT=2 * HOP):
-            model = BlockSeparator(lambda x: np.stack([x * 100, x * 0]),
-                                   lambda _: np.array([1.0]))
-            model.set_enrollment(np.ones(2 * HOP, dtype=np.float32))
-            original = np.linspace(0.1, 0.3, 19 * HOP, dtype=np.float32)
-            helper = Helper()
-            with patch("benchmark.BATCH", HOP * 8):
-                row = replay(helper, Case("room", original, [], [], None), "test", "separator", model)
-            self.assertEqual(row["separator_accepted_blocks"], 3)
-            self.assertIsNone(row["first_stable_target_word_partial_ms"])
-            self.assertEqual([r["final"] for r in helper.requests], [False, False, True])
-            wire = b"".join(base64.b64decode(req["pcm"]) for req in helper.requests)
-            out = np.frombuffer(wire, dtype="<f4")
-            self.assertEqual(len(out), len(original))
-            idx = np.array([HOP, 9 * HOP, 17 * HOP])
-            np.testing.assert_allclose(out[idx], original[idx], rtol=1e-6)
+        model = BlockSeparator(lambda x: np.stack([x * 100, x * 0]),
+                               lambda _: np.array([1.0]), center=8 * HOP,
+                               left=2 * HOP, right=2 * HOP)
+        model.set_enrollment(np.ones(2 * HOP, dtype=np.float32))
+        original = np.linspace(0.1, 0.3, 19 * HOP, dtype=np.float32)
+        helper = Helper()
+        with patch("benchmark.BATCH", HOP * 8):
+            row = replay(helper, Case("room", original, [], [], None), "test", "separator", model)
+        self.assertEqual(row["separator_accepted_blocks"], 3)
+        self.assertIsNone(row["first_stable_target_word_partial_ms"])
+        self.assertEqual([r["final"] for r in helper.requests], [False, False, True])
+        wire = b"".join(base64.b64decode(req["pcm"]) for req in helper.requests)
+        out = np.frombuffer(wire, dtype="<f4")
+        self.assertEqual(len(out), len(original))
+        idx = np.array([HOP, 9 * HOP, 17 * HOP])
+        np.testing.assert_allclose(out[idx], original[idx], rtol=1e-6)
 
     def test_frontend_failure_reaches_waiting_consumer(self):
         pcm = PendingPCM()

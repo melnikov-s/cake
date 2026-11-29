@@ -46,6 +46,7 @@ interface Utterance {
   speakerFilter: boolean;
   speakerRoundId?: string;
   roundSent: boolean;
+  batchSamples: number;
   target: DictationTarget;
   controller: AbortController;
   capture?: MicrophoneCapture;
@@ -79,6 +80,9 @@ type StartReason =
   | "device"
   | "speaker-filter";
 const attemptId = () => crypto.randomUUID().slice(0, 8);
+const DICTATION_BATCH_SAMPLES = 12_800;
+// Submit the 400 ms lookahead without waiting for another full recognition block.
+const SEPARATION_BATCH_SAMPLES = 6_400;
 const CLEANUP_SILENCE_SAMPLES = 3 * 16_000;
 // Match SpeechGate's quiet endpoint, not utility cleanup's longer thinking pause.
 const VOICE_UTTERANCE_SILENCE_SAMPLES = 1.5 * 16_000;
@@ -172,7 +176,7 @@ export class DictationStore extends Store<{
   private modelLoad: { promise: Promise<void>; controller: AbortController } | undefined;
   /** Launch-only warmup of the opt-in speaker models; independent of any capture. */
   private speakerPreload:
-    | { promise: Promise<{ reused: boolean }>; controller: AbortController }
+    | { promise: ReturnType<Client["dictation"]["prepareSpeaker"]>; controller: AbortController }
     | undefined;
   /** A background preload failed with no capture waiting; the next field focus shows it. */
   private preloadFailure: unknown;
@@ -796,6 +800,7 @@ export class DictationStore extends Store<{
       id: crypto.randomUUID(),
       speakerFilter: this.props.preferences.values.dictationFirstSpeaker,
       roundSent: false,
+      batchSamples: DICTATION_BATCH_SAMPLES,
       target,
       controller: new AbortController(),
       chunks: [],
@@ -842,9 +847,10 @@ export class DictationStore extends Store<{
         this.trace("speaker-prepare-requested", speakerPreload ? { reason: "joined" } : {});
         const preparing = performance.now();
         try {
-          const { reused } = await (speakerPreload?.promise ??
+          const { reused, separationTrial } = await (speakerPreload?.promise ??
             this.prepareSpeaker(run.controller.signal));
           if (this.utterance !== run) return;
+          if (separationTrial) run.batchSamples = SEPARATION_BATCH_SAMPLES;
           this.trace("speaker-prepare-finished", {
             elapsedMs: since(preparing),
             reused,
@@ -931,7 +937,7 @@ export class DictationStore extends Store<{
             );
             return;
           }
-          if (run.samples >= 12_800 && !run.pending && !run.finishing) this.pump(run);
+          if (run.samples >= run.batchSamples && !run.pending && !run.finishing) this.pump(run);
         },
       );
       this.trace("mic-opened", { attempt: run.attempt, elapsedMs: since(opening) });
@@ -1064,7 +1070,7 @@ export class DictationStore extends Store<{
       // No audio crosses this acoustic boundary, even during a long quiet period.
       run.chunks = [];
       run.samples = 0;
-    } else if (run.samples >= 12_800) await this.transcribe(run, false);
+    } else if (run.samples >= run.batchSamples) await this.transcribe(run, false);
   }
   setTextProcessingMode(mode: TextProcessingMode): void {
     this.textProcessingMode = mode;
@@ -1134,7 +1140,7 @@ export class DictationStore extends Store<{
       .finally(() => {
         run.pending = undefined;
         if (this.utterance === run && !run.finishing) {
-          if (run.samples >= 12_800) this.pump(run);
+          if (run.samples >= run.batchSamples) this.pump(run);
           else this.scheduleCleanup(run);
         }
       });

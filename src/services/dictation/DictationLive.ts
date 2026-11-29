@@ -6,7 +6,17 @@ import {
 } from "../../contracts/dictation/vocabulary";
 import { join } from "node:path";
 import { rm } from "node:fs/promises";
-import { Clock, Effect, Layer, Queue, Semaphore, Stream, SubscriptionRef } from "effect";
+import {
+  Clock,
+  Config,
+  Effect,
+  Layer,
+  Option,
+  Queue,
+  Semaphore,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 import {
   DICTATION_PREPARATION_TIMEOUT_MS,
   DictationError,
@@ -44,6 +54,19 @@ export const makeDictationLive = (root: string, supported: boolean, helperPath: 
     Dictation,
     Effect.gen(function* () {
       const managedModelPath = join(root, "model");
+      const separatorDirectory = Option.getOrUndefined(
+        yield* Config.option(Config.String("CAKE_DICTATION_TRIAL")).pipe(
+          Effect.orElseSucceed(Option.none),
+        ),
+      );
+      const reportSeparator = (status: "ready" | "fallback" | "enrolled" | undefined) =>
+        status === "fallback"
+          ? Effect.logWarning(
+              "Dictation TV trial unavailable; using the stock first-speaker filter",
+            )
+          : status
+            ? Effect.logInfo("Dictation TV trial", { status })
+            : Effect.void;
       const state = yield* SubscriptionRef.make<DictationState>({
         supported,
         status: "missing",
@@ -307,7 +330,12 @@ export const makeDictationLive = (root: string, supported: boolean, helperPath: 
               yield* patch({ status: "loading", message: "Preparing dictation…" });
               const loadStarted = Date.now();
               yield* Effect.logInfo("Dictation model load started");
-              const next = new ParakeetWorker(helperPath, current.modelPath, join(root, "ctc"));
+              const next = new ParakeetWorker(
+                helperPath,
+                current.modelPath,
+                join(root, "ctc"),
+                separatorDirectory,
+              );
               worker = next;
               yield* native(async (signal) => {
                 const cancel = () => next.close();
@@ -349,7 +377,9 @@ export const makeDictationLive = (root: string, supported: boolean, helperPath: 
                   code: "engine-not-ready",
                   message: "The speech model is not ready. Retry dictation.",
                 });
-              return yield* native(() => active.prepareSpeaker()).pipe(
+              const { reused, separator, separationTrial } = yield* native(() =>
+                active.prepareSpeaker(),
+              ).pipe(
                 Effect.mapError((error) => {
                   const timeout = error.code === "engine-timeout";
                   return new DictationError({
@@ -358,6 +388,8 @@ export const makeDictationLive = (root: string, supported: boolean, helperPath: 
                   });
                 }),
               );
+              yield* reportSeparator(separator);
+              return { reused, ...(separationTrial && { separationTrial }) };
             }),
             false,
           );
@@ -391,7 +423,7 @@ export const makeDictationLive = (root: string, supported: boolean, helperPath: 
             Effect.gen(function* () {
               const active = worker;
               if (!active || round?.id !== id) return;
-              yield* native(() => active.endRound(id));
+              yield* reportSeparator(yield* native(() => active.endRound(id)));
               if (round?.passedSpeech === false) yield* reportSpeakerResult(id, false);
               clearRound();
             }),
@@ -431,6 +463,7 @@ export const makeDictationLive = (root: string, supported: boolean, helperPath: 
                   .transcribe(audio, installed && vocabulary ? vocabulary.entries : [])
                   .finally(() => signal.removeEventListener("abort", cancel));
               });
+              yield* reportSeparator(result.separator);
               if (activeRound && round === activeRound && activeRound.passedSpeech !== true) {
                 activeRound.passedSpeech = result.speakerPassedSpeech;
                 if (result.speakerPassedSpeech) yield* reportSpeakerResult(activeRound.id, true);

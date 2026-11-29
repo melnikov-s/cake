@@ -175,7 +175,7 @@ private final class Recognition {
 
   func transcribe(_ request: AudioRequest) async throws -> (text: String, speakerPassedSpeech: Bool?) {
     let filter: FirstSpeakerFilter?
-    if request.speakerRoundId != nil {
+    if request.speakerRoundId != nil && request.speakerPreprocessed != true {
       guard let speaker else { throw ProtocolError.invalidRequest }
       filter = speaker
     } else {
@@ -215,6 +215,9 @@ private final class Recognition {
       }
       try await consumePCM(previous)
     } else {
+      if request.speakerPreprocessed == true {
+        speakerPassedSpeech = samples.contains { $0 != 0 }
+      }
       try await consumePCM(samples)
     }
     if request.final {

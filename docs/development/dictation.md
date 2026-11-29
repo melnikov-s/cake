@@ -83,6 +83,59 @@ On macOS, microphone denial can be repaired in **System Settings → Privacy & S
 → Microphone**, then by toggling dictation off/on. Restoring the enabled preference
 does not restore a recording: capture prepares only in an eligible focused field.
 
+## Try live dictation with the TV on
+
+The optional TV trial replaces the audio front end of **Filter dictation to the
+first speaker** when launched with `CAKE_DICTATION_TRIAL`. Without the trial setup,
+that switch still uses the bundled first-speaker filter. With the switch off,
+Cake uses ordinary local dictation regardless of the launch environment.
+
+This is a personal trial for Apple Silicon source builds. Cake does not bundle or
+fetch the trial's Python runtime or model weights. Follow the
+[offline experiment setup](../../tools/dictation-experiment/README.md#reproduce-on-apple-silicon)
+through the Python and weight setup (skip the corpus download for live use). Keep
+`venv/`, `ovfl/` and `convtasnet.bin` together in that trusted private scratch
+directory. From the checkout with the trial code:
+
+```sh
+cp tools/dictation-experiment/{live_separator,separator}.py "$scratch/"
+pnpm build:slim && pnpm build:dictation
+CAKE_DICTATION_TRIAL="$scratch" pnpm start
+```
+
+Use an absolute `$scratch` path. If you're using your usual profile, quit the old
+Cake instance before launching this build. Enable the existing dictation and
+first-speaker switches and use an unsent draft for the trial. Use Recognition text
+processing and leave spoken-send off while evaluating it.
+
+1. **Mute the TV before the first filtered capture.** Wait for **Listening**, then
+   speak naturally for several seconds. The first two seconds of audible frames
+   are for calibration, not dictated text. Keep speaking until you see text from
+   the remainder of the phrase. The desktop log's `Dictation TV trial` entry with
+   `status: enrolled` also confirms calibration.
+2. Stop that draft or clear the test text. With the TV playing, listen silently
+   first; then dictate a sentence over it. Try louder TV and a single short word
+   separately. Don't use commands or send anything based on tentative results.
+3. The reference stays in the warm worker's memory across draft/field changes.
+   Restart Cake to recalibrate (including if the TV was heard during calibration),
+   or turn first-speaker filtering off to return to ordinary dictation.
+
+This version splits mono audio into two tracks and forwards only a sufficiently
+confident match. It adds 400 ms of lookahead plus local inference; some short or
+mixed speech can still be dropped, and TV speech can still leak. Calibration needs
+one audible person and cannot distinguish a TV or another speaker automatically.
+No microphone audio or voiceprint is recorded, persisted, or uploaded by the
+trial. The setup fetches only public software/weights. The desktop log records
+metadata only.
+
+If the trial cannot start, times out or fails, Cake logs `Dictation TV trial
+unavailable` and uses the bundled first-speaker filter for the rest of that
+worker's lifetime. It does not pass unchecked input to the recognizer. A runtime
+handoff keeps existing text but can lose the small amount of audio buffered in the
+trial, and the stock filter may lock onto the TV. This fallback is not evidence
+that the trial is working. Restart after correcting the setup; turning off the
+first-speaker switch always bypasses both filters.
+
 ## Model installation and attribution
 
 Model selection is stored in `<Electron userData>/dictation/settings.json`; managed
@@ -114,7 +167,7 @@ along with pending audio at the end of the round. Cake does not record, upload o
 voiceprints or microphone audio. Submitting a draft and using optional utility cleanup
 are separate provider operations; utility cleanup receives accepted text only.
 
-When the filter is on, the helper evaluates bounded windows (1.024 seconds of output plus up to 512 ms of
+With the bundled first-speaker filter, the helper evaluates bounded windows (1.024 seconds of output plus up to 512 ms of
 context on either side). After selecting a speaker, it can recheck an isolated short burst
 using up to three seconds of earlier audio in the same text span. Recovery requires one
 speaker track, previously verified speech on that track, and a match to the same round

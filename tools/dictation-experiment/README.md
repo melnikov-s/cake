@@ -1,11 +1,12 @@
 # Offline dictation over TV speech
 
-This experiment replays mono PCM at microphone speed into Cake’s **unchanged native Parakeet TDT v2/Core ML helper**. It doesn't launch Cake, edit settings, access the microphone, upload files, or persist a voiceprint. Setup fetches public assets; replay works offline. None of this code runs in the product.
+This experiment replays mono PCM at microphone speed into Cake’s native Parakeet TDT v2/Core ML helper. It doesn't launch Cake, edit settings, access the microphone, upload files, or persist a voiceprint. Setup fetches public assets; replay works offline. The optional [live TV trial](../../docs/development/dictation.md#try-live-dictation-with-the-tv-on) uses the same separator with in-memory calibration.
 
 - `raw`: stock first-speaker filter off.
 - `filter`: stock first-speaker filter on, with a fresh listening round per case and speaker models prepared before playback.
 - `extractor`: the prior pinned `open-voicefilter-lite` INT8 mask and d-vector ONNX models, with default CPU-provider scheduling. A clean enrollment clip conditions the mask; the output goes to the filter-off helper.
-- `separator`: a 16 kHz Asteroid Conv-TasNet model splits each 1.6 s window into two tracks. The same d-vector encoder scores sufficiently strong tracks against separate clean enrollment. Only the center 800 ms of a confident match reaches the filter-off helper; ambiguous or unmatched blocks become silence. This adds **400 ms of lookahead after each block** plus compute. The native app is not involved.
+- `separator`: a 16 kHz Asteroid Conv-TasNet model splits each 1.6 s window into two tracks. The same d-vector encoder scores sufficiently strong tracks against separate clean enrollment. Only the center 800 ms of a confident match reaches the filter-off helper; ambiguous or unmatched blocks become silence. This adds **400 ms of lookahead after each block** plus compute.
+- `live`: the trial's front end at its 400 ms capture cadence, including calibration from the separate public enrollment clip (first two audible seconds). Calls the updated native helper with the real preprocessed-audio marker. The trial retains the landed 400 ms lookahead rather than sacrificing sustained recognition with shorter windows. On an otherwise rejected, isolated 250–550 ms burst with just one substantial separated track, it can repeat the waveform for speaker scoring only (cosine ≥0.54); it never repeats audio for recognition or forwards the unfiltered mix. The `live` arm measures the same model and native protocol in-process, not Node/Python pipe or renderer delays.
 
 The previous extractor leaked TV-only speech outright. Scoring its outputs directly did not show a usable margin in a two-pair probe: on overlapping 800 ms windows, TV-only scored up to 0.48 cosine, while B at equal volume peaked at 0.45 on the input and 0.43 on the extracted signal. Forcing the upstream adaptive mask to full weight changed attenuation by about 1 dB in that probe, without creating a useful margin. Separating both voices first can expose enough of the target to score it, rather than asking a verifier to reject a still-mixed signal.
 
@@ -39,7 +40,7 @@ tar -xzf "$scratch/test-clean.tar.gz" -C "$scratch" \
 
 export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 HF_HUB_OFFLINE=1
 pnpm validation:run -- bash -euc '
-  for mode in separator raw filter extractor; do
+  for mode in live separator raw filter extractor; do
     "$1/venv/bin/python" -B tools/dictation-experiment/benchmark.py --mode "$mode" \
       --helper "$1/native/cake-dictation" --model "$2" \
       --corpus "$1/LibriSpeech/test-clean" --extractor-checkout "$1/ovfl" \
@@ -48,7 +49,16 @@ pnpm validation:run -- bash -euc '
 ' _ "$scratch" "$model"
 ```
 
-Allow roughly 12 minutes, plus model downloads and helper build. `--case substring` selects cases (for example `--case short`). The ONNX code revision and weights used by each arm are checked before model initialization. PyTorch loads the pinned checkpoint with `weights_only=True`. The JSON lines include final transcripts, word counts, interim leakage, timings and `input_pcm_sha256` (matching hashes identify matching input PCM across arms). Keep generated results, recordings, packages and weights out of Git. To run the focused tests:
+Allow roughly 15 minutes, plus model downloads and helper build. The `live` arm needs the updated helper from this checkout. To exercise real adapter pipes and native ASR without a physical mic or renderer, run the opt-in integration replay with the two trial scripts staged in `$scratch`:
+
+```sh
+cp tools/dictation-experiment/{live_separator,separator}.py "$scratch/"
+CAKE_DICTATION_TEST_TRIAL="$scratch" CAKE_DICTATION_TEST_HELPER="$scratch/native/cake-dictation" \
+  CAKE_DICTATION_TEST_MODEL="$model" CAKE_DICTATION_TEST_LIBRISPEECH="$scratch/LibriSpeech/test-clean" \
+  pnpm test:integration tests/integration/dictation-native.test.ts -t 'live TV separator'
+```
+
+The integration replay injects public PCM into the same main-side `ParakeetWorker` used by live dictation. It exercises calibration, end-round, TV-only rejection and mixed PCM through the actual Python subprocess and native speech engine. `--case substring` selects cases (for example `--case short`). The ONNX code revision and weights used by each arm are checked before model initialization. PyTorch loads the pinned checkpoint with `weights_only=True`. The JSON lines include final transcripts, word counts, interim leakage, timings and `input_pcm_sha256` (matching hashes identify matching input PCM across arms). Keep generated results, recordings, packages and weights out of Git. To run the focused tests:
 
 ```sh
 pnpm validation:run -- "$scratch/venv/bin/python" -B -m unittest discover -s tools/dictation-experiment
@@ -150,7 +160,7 @@ All three separator TV-only cases had no interim or final words. None of its ali
 
 Both enrolled arms kept up on this run. The new separator completed the 24.96 s case in 25.18 s (including the final reply); part of its tail was already silent. Its block cost stayed below the 800 ms block period, but lookahead and block compute delayed dispatch by about **1.08 s** at p95 even before decoding. A separator-only repeat (`--case continuous-overlap`) had the identical final transcript and 800 ms queue high-water, with 451 ms p95 block compute, 853 ms p95 dispatch lag at block ends, and 2.35 s to the stable first word in a native partial. It is not a latency improvement over the old extractor in the matched run. The old extractor had fallen behind in the earlier M4 experiment (1.57 s p95 capture lag on this fixture); that slowdown did not recur here, so the cross-run difference cannot be credited to the new candidate. The separator's 0 dB single-utterance first-word partials for A/B/C arrived after 2.32 / 2.42 / 3.94 s; the old extractor got A/B after 4.69 / 1.48 s and never got C. Missing first words are not timing wins.
 
-Over the full suite, driver CPU seconds / peak RSS were 4.01 s / 55.0 MiB (`raw`), 3.83 s / 55.2 MiB (`filter`), 382.39 s / 337.9 MiB (`extractor`), and 101.12 s / 562.5 MiB (`separator`). The new candidate used about 74% less driver CPU than the prior extractor but more peak memory, and far more driver CPU than stock. No arm clipped samples or crossed the backlog cap. This is not a power or thermal measurement.
+Over the full suite, driver CPU seconds / peak RSS were 4.01 s / 55.0 MiB (`raw`), 3.83 s / 55.2 MiB (`filter`), 382.39 s / 337.9 MiB (`extractor`), and 101.12 s / 562.5 MiB (`separator`). The offline separator used about 74% less driver CPU than the prior extractor but more peak memory, and far more driver CPU than stock. No arm clipped samples or crossed the backlog cap. This is not a power or thermal measurement.
 
 The separator failed the isolated 300 ms word even without TV; with TV, it returned no word and no attributable leakage. That is a miss, not a successful short-speech result. It also lost five of B's seven words in the normal solo case. This is worth testing with full sentences via private room replay, but not a replacement for Cake dictation. Room-manifest smoke replay in a fresh environment used two public WAV files, not room audio: raw and separator both retained 8/8 solo words, and raw emitted 12 words in the TV-only replay while the separator emitted none. Input hashes matched and `--omit-transcript` removed final text from JSONL. No live mic, external TV or Electron run was attempted; acoustics and app-visible latency were not measured. Do not infer room performance, speaker authentication or redistribution rights from this run.
 

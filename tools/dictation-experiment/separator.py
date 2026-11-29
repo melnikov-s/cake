@@ -1,14 +1,20 @@
-"""Experimental two-stream separation and target selection; not part of Cake."""
+"""Experimental two-stream separation and target selection for local replay and trial."""
 
 import hashlib
+import subprocess
+import sys
 
 import numpy as np
 
+UPSTREAM = "bfb557cb27f4ccd5ed8860a107aba9a0345d27ae"
+WEIGHTS = {
+    "voicefilter_lite.int8.onnx": "9c7a3b9a585b79cf6c976b5fdf0a38de7437074a839e9ea95a70057632b464b7",
+    "embedder.int8.onnx": "c4d17ba220a33d7f27866c78f573372f4ae2dd57b405cdacdaf4483ecc374812",
+}
 CONVTASNET_SHA256 = "8d97f012f7b2f22bb79cb0d0983a7ba27a52c1796ee3f63cbf25b4d28630adce"
 # Fixed for 16 kHz PCM. Recognize the center 800 ms of each 1600 ms window.
 CENTER = 12_800
 CONTEXT = 6_400
-WINDOW = CENTER + 2 * CONTEXT
 RAMP = 80  # 5 ms ramp at each hard block boundary
 
 
@@ -31,15 +37,21 @@ def choose_track(levels, similarity):
 
 
 class BlockSeparator:
-    def __init__(self, separate, embed):
+    def __init__(self, separate, embed, *, center=CENTER, left=CONTEXT, right=CONTEXT,
+                 recover_short=False):
         self.separate = separate
         self.embed = embed
+        self.center = center
+        self.left = left
+        self.context = left + right
+        self.window = center + self.context
+        self.recover_short = recover_short
         self.reference = None
         self.reset_state()
 
     def reset_state(self):
-        self.buffer = np.zeros(WINDOW, dtype=np.float32)
-        self.used = CONTEXT  # Zero left context at the beginning; no left padding emitted.
+        self.buffer = np.zeros(self.window, dtype=np.float32)
+        self.used = self.left  # Zero left context at the beginning; no left padding emitted.
         self.blocks = self.accepted = 0
 
     def set_enrollment(self, pcm):
@@ -51,36 +63,43 @@ class BlockSeparator:
         self.reset_state()
 
     def push(self, hop):
-        # Hops divide both the context and center by design.
         end = self.used + len(hop)
         self.buffer[self.used:end] = hop
         self.used = end
-        if self.used < WINDOW:
+        if self.used < self.window:
             return None
         output = self._center()
-        self.buffer[:2 * CONTEXT] = self.buffer[CENTER:]
-        self.used = 2 * CONTEXT
+        self.buffer[:self.context] = self.buffer[self.center:]
+        self.used = self.context
         return output
+
+    def feed(self, pcm):
+        while len(pcm):
+            count = min(len(pcm), self.window - self.used)
+            output = self.push(pcm[:count])
+            if output is not None:
+                yield output
+            pcm = pcm[count:]
 
     def finish(self):
         # At EOF there can be more than one center remaining (due to lookahead).
-        while self.used > CONTEXT:
-            length = min(CENTER, self.used - CONTEXT)
+        while self.used > self.left:
+            length = min(self.center, self.used - self.left)
             self.buffer[self.used:] = 0
             yield self._center()[:length]
-            self.buffer[:2 * CONTEXT] = self.buffer[CENTER:]
-            self.used -= CENTER
-        self.used = CONTEXT
+            self.buffer[:self.context] = self.buffer[self.center:]
+            self.used -= self.center
+        self.used = self.left
 
     def _center(self):
         if self.reference is None:
             raise ValueError("Separator needs an enrollment reference")
         self.blocks += 1
-        zeros = np.zeros(CENTER, dtype=np.float32)
+        zeros = np.zeros(self.center, dtype=np.float32)
         if rms(self.buffer) < 1e-5:
             return zeros
         sources = self.separate(self.buffer)
-        if sources.shape != (2, WINDOW) or not np.isfinite(sources).all():
+        if sources.shape != (2, self.window) or not np.isfinite(sources).all():
             raise ValueError("Unexpected Conv-TasNet output")
 
         # SI-SDR training leaves scale arbitrary. Project the sum back to the
@@ -101,17 +120,59 @@ class BlockSeparator:
                 clip = clip * (0.04 / rms(clip))  # Speaker scoring only, not output AGC.
                 similarity[i] = float(self.embed(clip) @ self.reference)
         best = choose_track(levels, similarity)
+        if best is None and self.recover_short:
+            best = self._short_track(sources, levels)
         if best is None:
             return zeros
         self.accepted += 1
-        result = sources[best, CONTEXT:CONTEXT + CENTER].copy()
+        result = sources[best, self.left:self.left + self.center].copy()
         ramp = np.linspace(0, 1, RAMP, dtype=np.float32)
         result[:RAMP] *= ramp
         result[-RAMP:] *= ramp[::-1]
         return result
 
+    def _short_track(self, sources, levels):
+        # Padding the embedder's mel features with zeros biases very short clips.
+        # Repeat real waveforms only for isolated 250–550 ms bursts with a single
+        # meaningful separated source. Don't relax the gate for overlapping speech,
+        # fragments with no observed onset/end, or output left context alone.
+        best = int(np.argmax(levels))
+        if levels[1 - best] >= 0.10 * levels[best]:
+            return None
+        peak = np.max(np.abs(self.buffer))
+        active = np.flatnonzero(np.abs(self.buffer) > 0.08 * peak)
+        start, end = active[0], active[-1] + 1
+        if not (self.left <= start < end <= self.left + self.center
+                and start >= 1600 and end <= self.window - 1600
+                and 4_000 <= end - start <= 8_800):
+            return None
+        clip = sources[best, start:end]
+        level = rms(clip)
+        if level < 1e-5:
+            return None
+        repeated = np.resize(clip, 2 * CENTER) * (0.04 / level)
+        return best if float(self.embed(repeated) @ self.reference) >= 0.54 else None
 
-def load_separator(embedding_path, weights_path):
+
+def extractor_paths(checkout, separator):
+    head = subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip()
+    clean = subprocess.check_output(["git", "-C", checkout, "status", "--porcelain"], text=True)
+    if head != UPSTREAM or clean:
+        raise ValueError(f"Use a clean open-voicefilter-lite checkout at {UPSTREAM}")
+    weights = list(WEIGHTS.items())
+    if separator:
+        weights = weights[1:]  # Separator only uses the existing d-vector checkpoints.
+    paths = [checkout / "models" / name for name, _ in weights]
+    for path, (_, expected) in zip(paths, weights):
+        with path.open("rb") as file:
+            if hashlib.file_digest(file, "sha256").hexdigest() != expected:
+                raise ValueError(f"ONNX checksum mismatch: {path.name}")
+    sys.path.insert(0, str(checkout / "packages/open-voicefilter-lite/src"))
+    return paths
+
+
+
+def load_separator(embedding_path, weights_path, *, threads=2, **windows):
     with weights_path.open("rb") as file:
         if hashlib.file_digest(file, "sha256").hexdigest() != CONVTASNET_SHA256:
             raise ValueError("Conv-TasNet weight checksum mismatch")
@@ -122,7 +183,7 @@ def load_separator(embedding_path, weights_path):
     from voicefilter_lite.hparams import HParams
     from voicefilter_lite.streaming import _extract_dvec
 
-    torch.set_num_threads(2)
+    torch.set_num_threads(threads)
     torch.set_num_interop_threads(1)
     checkpoint = torch.load(weights_path, weights_only=True, map_location="cpu")
     # This specific model card's training recipe and filterbank are for 16 kHz;
@@ -147,4 +208,4 @@ def load_separator(embedding_path, weights_path):
         length = max(0, hp.dvector_n_fft - len(pcm))
         return _extract_dvec(np.pad(pcm, (0, length)) if length else pcm, hp, encoder)
 
-    return BlockSeparator(separate, embed)
+    return BlockSeparator(separate, embed, **windows)

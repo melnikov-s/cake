@@ -2136,6 +2136,28 @@ describe("Dictation writing-field workflow", () => {
       },
     );
 
+    it.each([true, false])(
+      "uses short capture batches only when the separation trial is active (%s)",
+      async (active) => {
+        using f = launch(Promise.resolve(), restoredWithFilter);
+        f.prepareSpeaker.mockResolvedValue({
+          reused: false,
+          ...(active && { separationTrial: true }),
+        });
+        await f.user.click(message());
+        listening();
+        await f.audio.push(new Float32Array(6_400).fill(0.1));
+        if (active) {
+          expect(f.requests).toHaveLength(1);
+          expect(f.requests[0]?.audio.speakerRoundId).toBeTruthy();
+        } else {
+          expect(f.requests).toHaveLength(0);
+          await f.audio.push(new Float32Array(6_400).fill(0.1));
+          expect(f.requests).toHaveLength(1);
+        }
+      },
+    );
+
     it("muting during a joined speaker warmup prevents capture even when it completes", async () => {
       const speaker = deferred<{ reused: boolean }>();
       using f = launch(Promise.resolve(), restoredWithFilter);
