@@ -15,7 +15,14 @@ function declarations(path: string, source: string) {
   const calls: { name: string; start: number; end: number }[] = [];
   const states: { name: string; start: number; end: number }[] = [];
   const returns: { start: number; end: number; value: string }[] = [];
+  const functions: { start: number; end: number }[] = [];
+  const trackFunction = (n: { start: number; end: number }) => {
+    functions.push(n);
+  };
   new Visitor({
+    FunctionDeclaration: trackFunction,
+    FunctionExpression: trackFunction,
+    ArrowFunctionExpression: trackFunction,
     VariableDeclarator(d) {
       if (
         d.id.type !== "ArrayPattern" ||
@@ -52,26 +59,70 @@ function declarations(path: string, source: string) {
       if (name) calls.push({ name, start: n.start, end: n.end });
     },
   }).visit(parsed.program);
-  function add(name: string, kind: string, start: number, end: number, bodyStart = end) {
+  function add(
+    name: string,
+    kind: string,
+    start: number,
+    end: number,
+    bodyStart = end,
+    prefix = "",
+  ) {
     if (kind === "component" || kind === "function")
       for (const state of states) {
         if (state.start >= start && state.end <= end)
           add(`${name}.${state.name}`, "state", state.start, state.end);
       }
+    // Repeated signatures (including class overloads) describe one symbol. Keep them in declaration order.
+    const previous = symbols.get(name);
+    const nested = functions.filter((f) => f.start >= bodyStart && f.end <= end);
     symbols.set(name, {
       kind,
-      returns: returns.filter((r) => r.start >= start && r.end <= end).map((r) => r.value),
+      returns: returns
+        .filter(
+          (r) =>
+            r.start >= bodyStart &&
+            r.end <= end &&
+            !nested.some((f) => f.start <= r.start && f.end >= r.end),
+        )
+        .map((r) => r.value),
       facts: new Map(
         calls
           .filter((c) => c.start >= start && c.end <= end)
           .map((c) => [c.name, source.slice(c.start, c.end)]),
       ),
-      text: source.slice(start, end),
-      signature: source.slice(start, bodyStart).trim(),
+      text: (previous ? previous.text + "\n" : "") + prefix + source.slice(start, end),
+      signature:
+        (previous ? previous.signature + "\n" : "") +
+        prefix +
+        source.slice(start, bodyStart).trim(),
     });
   }
   for (const item of parsed.program.body) {
     if (item.type === "ImportDeclaration") imports.push(item.source.value);
+    if (item.type === "ExportNamedDeclaration" && !item.declaration) {
+      for (const spec of item.specifiers) {
+        const exported =
+          spec.exported.type === "Identifier" ? spec.exported.name : spec.exported.value;
+        const suffix = item.source
+          ? ` from ${source.slice(item.source.start, item.source.end)}`
+          : "";
+        const statement = `export${item.exportKind === "type" ? " type" : ""} { ${source.slice(spec.start, spec.end)} }${suffix};`;
+        symbols.set(`export ${exported}`, {
+          kind: "export",
+          signature: statement,
+          text: statement,
+          facts: new Map(),
+          returns: [],
+        });
+      }
+    }
+    if (item.type === "ExportAllDeclaration")
+      add(
+        `export ${item.exported ? source.slice(item.exported.start, item.exported.end) : "*"} from ${item.source.value}`,
+        "export",
+        item.start,
+        item.end,
+      );
     const node =
       item.type === "ExportNamedDeclaration" || item.type === "ExportDefaultDeclaration"
         ? item.declaration
@@ -98,15 +149,15 @@ function declarations(path: string, source: string) {
               facts.set(m.key.name, source.slice(m.start, m.end));
         }
         break;
+      case "TSDeclareFunction":
       case "FunctionDeclaration":
-        if (node.id)
-          add(
-            node.id.name,
-            /^[A-Z]/.test(node.id.name) ? "component" : "function",
-            item.start,
-            item.end,
-            node.body?.start,
-          );
+        add(
+          node.id?.name ?? "default",
+          /^[A-Z]/.test(node.id?.name ?? "") ? "component" : "function",
+          item.start,
+          item.end,
+          node.body?.start,
+        );
         break;
       case "VariableDeclaration":
         for (const d of node.declarations) {
@@ -121,8 +172,13 @@ function declarations(path: string, source: string) {
             d.start,
             d.end,
             fn?.body?.start,
+            source.slice(item.start, node.declarations[0]!.start),
           );
         }
+        break;
+      default:
+        if (item.type === "ExportDefaultDeclaration")
+          add("default", "export", item.start, item.end);
         break;
       case "ClassDeclaration": {
         const name = node.id?.name ?? "default";
@@ -178,6 +234,10 @@ export function semanticOutline(
               ? "Modified function signatures"
               : "Modified declarations";
     const changes: string[] = [];
+    if (next && old && /^export\b/.test(old.signature) && !/^export\b/.test(next.signature))
+      changes.push(`no longer exports ${name}`);
+    if (next && old && !/^export\b/.test(old.signature) && /^export\b/.test(next.signature))
+      changes.push(`now exports ${name}`);
     const label = type ? "member" : "call";
     for (const [key, value] of next?.facts ?? []) {
       if (!old?.facts.has(key)) changes.push(`adds ${label} ${key}`);

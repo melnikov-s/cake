@@ -88,6 +88,7 @@ export interface ConversationSessionStoreProps {
   /** Restores and assembles an existing runtime before a shared conversation command. */
   ensureSessionActive(): boolean | Promise<boolean>;
   composer: ComposerCapabilities;
+  composerContext?(): string | undefined;
   configuration: ConfigurationCapabilities;
   chat: ConversationChatCapabilities;
   sideChatTabs?: SideChatTabNavigation;
@@ -154,7 +155,10 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return createStore(ConversationComposerStore, {
       ...this.props.composer,
       sessionId: () => this.sessionId,
-      deliver: (input) => this.deliver(input),
+      deliver: (input) => {
+        const context = this.props.composerContext?.();
+        return this.deliver(context ? { ...input, text: `${input.text}\n\n${context}` } : input);
+      },
       editMessage: (input) =>
         this.withActiveSession(async () => {
           await this.client.sessionChats.editMessage(input, { signal: this.signal });

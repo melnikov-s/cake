@@ -28,6 +28,7 @@ export interface DiscussionSessionStoreProps {
  */
 export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
   private transcriptConsumers = 0;
+  reviewOutputContext: string | undefined;
 
   get transcriptDemanded() {
     return this.transcriptConsumers > 0 || this.conversationSessionStore.interviewStore.waiting;
@@ -119,6 +120,10 @@ export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
         editorText: (entryId) =>
           this.model.tree.find((entry) => entry.piId === entryId)?.editorText,
       },
+      composerContext: () =>
+        this.thread.anchor.view === "semantic-review" && this.reviewOutputContext !== undefined
+          ? `Current editable review output:\n${this.reviewOutputContext}`
+          : undefined,
       configuration: {},
       chat: {
         retainTranscript: () => this.retainTranscript(),

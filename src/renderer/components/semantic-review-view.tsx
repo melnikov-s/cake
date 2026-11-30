@@ -73,13 +73,25 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   onClose(): void;
 }) {
   const root = useStore(RootStore);
-  const chat = root.reviewsStore.chatStore(doc.thread);
+  const session = root.reviewsStore.discussionSession(doc.thread);
+  const chat = session?.chatStore;
   const [index, setIndex] = useState(-1),
     [raw, setRaw] = useState(false),
     [complete, setComplete] = useState(false),
-    [output, setOutput] = useState(""),
+    [editor, setEditor] = useState<{ output: string; edited: boolean; suggestion?: string }>({
+      output: "",
+      edited: false,
+    }),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false);
+  const { output, suggestion } = editor;
+  useEffect(() => {
+    if (!session || !complete) return;
+    session.reviewOutputContext = output;
+    return () => {
+      session.reviewOutputContext = undefined;
+    };
+  }, [session, complete, output]);
   const allFiles = [...doc.files, ...doc.related];
   const file = allFiles[index];
   function go(f: ReviewFile | undefined) {
@@ -99,7 +111,12 @@ export const SemanticReviewView = observer(function SemanticReviewView({
       ? latest.text.match(/<review-output>([\s\S]*?)<\/review-output>/)?.[1]?.trim()
       : undefined;
   useEffect(() => {
-    if (draft !== undefined) setOutput(draft);
+    if (draft !== undefined)
+      setEditor((current) =>
+        current.edited && current.output !== draft
+          ? { ...current, suggestion: draft }
+          : { output: draft, edited: false },
+      );
   }, [draft, latest?.id]);
   async function action(fn: () => Promise<void | string>, ok: string) {
     setBusy(true);
@@ -197,9 +214,36 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                     id="review-output"
                     className="min-h-[45vh] w-full resize-y rounded-md border border-border bg-muted/25 p-4 leading-relaxed"
                     value={output}
-                    onChange={(e) => setOutput(e.target.value)}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setEditor((current) => ({ ...current, output: value, edited: true }));
+                    }}
                     placeholder="Write your review prompt…"
                   />
+                  {suggestion !== undefined && (
+                    <section className="space-y-2 rounded border border-border p-3">
+                      <h2 className="font-medium">Suggested revision</h2>
+                      <p className="whitespace-pre-wrap">{suggestion}</p>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setEditor({ output: suggestion, edited: false })}
+                        >
+                          Use suggested revision
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            setEditor((current) => ({ output: current.output, edited: true }))
+                          }
+                        >
+                          Keep my text
+                        </Button>
+                      </div>
+                    </section>
+                  )}
                   <div className="flex justify-end gap-2">
                     <Button
                       size="sm"

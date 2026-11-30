@@ -25,14 +25,14 @@ for (const theme of ["light", "dark"] as const)
       userData: join(dir, "user"),
     };
     const server = await startFixtureModelServer({
-      assistant: (body) =>
-        fixtureTextReply(
-          body.includes("Shorten the proposed prompt")
-            ? "<review-output>Verify the contract.</review-output>"
-            : body.includes("Draft the output")
-              ? "<review-output>Check the removed declaration.</review-output>"
-              : "Inspect the changes in [review-pane.ts](#review/src/review-pane.ts).",
-        ),
+      assistant: (body, index) =>
+        index === 2 && body.includes("Shorten the proposed prompt")
+          ? undefined
+          : fixtureTextReply(
+              body.includes("Draft the output")
+                ? "<review-output>Check the removed declaration.</review-output>"
+                : "Inspect the changes in [review-pane.ts](#review/src/review-pane.ts).",
+            ),
     });
     let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
     try {
@@ -209,7 +209,7 @@ for (const theme of ["light", "dark"] as const)
         dialog
           .getByRole("table", { name: "Code changes" })
           .getByRole("row")
-          .filter({ hasText: /\+\s*paneWidth = 334/ }),
+          .filter({ hasText: /\+\s*export const paneWidth = 334/ }),
       ).toBeVisible();
       await page.screenshot({ path: info.outputPath(`${theme}-file.png`) });
       await dialog.getByRole("button", { name: "Diff", exact: true }).click();
@@ -243,6 +243,18 @@ for (const theme of ["light", "dark"] as const)
         const composer = dialog.getByRole("combobox", { name: "Ask Review Chat" });
         await composer.fill("Shorten the proposed prompt");
         await composer.press("Enter");
+        await expect.poll(() => server.assistantRequests.length).toBe(3);
+        expect(server.assistantRequests[2]).toContain(
+          "Current editable review output:\\nCheck the removal and run contract tests.",
+        );
+        await output.fill("Keep this newer edit.");
+        server.write("<review-output>Verify the contract.</review-output>");
+        server.release();
+        const apply = dialog.getByRole("button", { name: "Use suggested revision" });
+        await expect(apply).toBeVisible();
+        await expect(output).toHaveValue("Keep this newer edit.");
+        await page.screenshot({ path: info.outputPath(`${theme}-revision.png`) });
+        await apply.click();
         await expect(output).toHaveValue("Verify the contract.");
         const edited = "!printf literal-review-feedback";
         await output.fill(edited);
