@@ -22,7 +22,11 @@ async function fixture(options: Partial<DurableMemoryOptions> = {}) {
   const storage = new MemoryStorage();
   const harness = await Harness.open(
     storage,
-    { models: durableModels().models, registry: createRegistry(), settings: { contextRetentionMs: 0 } },
+    {
+      models: durableModels().models,
+      registry: createRegistry(),
+      settings: { contextRetentionMs: 0 },
+    },
     BACKGROUND_CONTEXT,
   );
   cleanup.push(() => harness.close(BACKGROUND_CONTEXT));
@@ -46,7 +50,15 @@ async function fixture(options: Partial<DurableMemoryOptions> = {}) {
         }),
       BACKGROUND_CONTEXT,
     );
-  return { memory, summarize, append };
+  /** The same chat opened by a later Cake build, e.g. after a summary bug was fixed. */
+  const reopen = (more: Partial<DurableMemoryOptions> = {}) =>
+    createDurableChatMemory(harness, root, storage, {
+      budget: () => 4_000,
+      summarize,
+      now: () => 1_700_000_000_000,
+      ...more,
+    });
+  return { memory, summarize, append, reopen };
 }
 
 /** Fail only the summary of RAW_B, the way the old 32k-cap bug rejected requests. */
@@ -82,7 +94,7 @@ it("keeps the raw error, model, attempts and time of an excerpt-only summary", a
   const status = await f.memory.status(signal());
   expect(status.originals).toEqual({ healthy: 3, degraded: 1, pending: 0, failed: 0 });
   // Its two ancestors are excerpts only because of B: dependents, not separate failures.
-  expect(status.nodes.degraded).toEqual({ firstLevel: 1, merged: 0, dependent: 2 });
+  expect(status.nodes.degraded).toEqual({ firstLevel: 1, merged: 0, dependent: 2, fixable: 0 });
   expect(status.failures).toEqual([{ reason: "invalid-request", count: 1 }]);
   expect(status.runs).toEqual([
     expect.objectContaining({
@@ -92,6 +104,8 @@ it("keeps the raw error, model, attempts and time of an excerpt-only summary", a
       model: "openai/gpt-5-mini",
       attempts: expect.any(Number),
       at: 1_700_000_000_000,
+      // Failed under the current Cake: no Fix all for it.
+      retry: "never",
       id: 1,
       n: 1,
       nodes: 1,
@@ -99,8 +113,22 @@ it("keeps the raw error, model, attempts and time of an excerpt-only summary", a
     }),
   ]);
   expect(status.statusOf(1, 1)).toMatchObject({ state: "degraded", error: RAW_ERROR });
-  expect(status.statusOf(0, 4)).toMatchObject({ state: "degraded", reason: "degraded-source" });
-  expect(status.degradedLeaves).toEqual([1]);
+  expect(status.statusOf(0, 4)).toMatchObject({
+    state: "degraded",
+    reason: "degraded-source",
+    retry: "with-sources",
+  });
+});
+
+it("marks an excerpt Fix all can rebuild once Cake fixed the bug behind it", async () => {
+  const f = await fixture({ healGenerations: [] });
+  failB(f);
+  for (const marker of "ABCD") await f.append(`RAW_${marker} `.repeat(200));
+  await f.memory.synchronize(signal());
+  const status = await f.reopen().status(signal());
+  expect(status.nodes.degraded).toEqual({ firstLevel: 1, merged: 0, dependent: 2, fixable: 1 });
+  expect(status.runs).toEqual([expect.objectContaining({ id: 1, retry: "fix-all" })]);
+  expect(status.statusOf(1, 1)).toMatchObject({ retry: "fix-all" });
 });
 
 it("records a strict-mode failure as failed on the pending job, with its raw error", async () => {
@@ -150,7 +178,12 @@ it("reports what is summarizing now, with model and start time, and clears it wh
   const pass = f.memory.synchronize(signal());
   await vi.waitFor(() =>
     expect(progress.at(-1)?.active).toContainEqual(
-      expect.objectContaining({ id: 0, n: 1, model: "openai/gpt-5-mini", startedAt: 1_700_000_000_000 }),
+      expect.objectContaining({
+        id: 0,
+        n: 1,
+        model: "openai/gpt-5-mini",
+        startedAt: 1_700_000_000_000,
+      }),
     ),
   );
   release();

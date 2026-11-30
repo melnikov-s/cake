@@ -18,9 +18,10 @@ import {
   type MemoryStatusRun,
 } from "../../contracts/cake-chats/memory-status";
 import {
-  MEMORY_HEAL_CONCURRENCY,
-  type MemoryHealPreview,
-  type MemoryHealRequest,
+  MEMORY_HEAL_DEFAULT_CONCURRENCY,
+  MEMORY_HEAL_MAX_CONCURRENCY,
+  type CakeChatMemoryHealRequest,
+  type CakeChatMemoryHealResult,
 } from "../../contracts/cake-chats/memory-heal";
 import {
   cakeChatCacheFreshness,
@@ -30,6 +31,9 @@ import {
 
 const memoryFailureKey = (failure: CakeChatMemoryBlocker) =>
   `${failure.id}+${failure.n}:${failure.reason}:${failure.model ?? ""}`;
+
+/** Running, or paused for a chat turn: Fix all and its estimate are unavailable. */
+const isHealActive = (state: string | undefined) => state === "running" || state === "waiting";
 
 export type MemoryStatusFilter = "all" | MemoryStatusRun["state"];
 
@@ -49,7 +53,7 @@ export class ContextInspectorStore extends Store<{
     super(props);
     this.effect(() => {
       const status = this.props.status?.();
-      if (!status?.cache && !status?.memoryProgress && status?.memoryHeal?.state !== "running")
+      if (!status?.cache && !status?.memoryProgress && !isHealActive(status?.memoryHeal?.state))
         return;
       this.now = Date.now();
       const timer = setInterval(() => {
@@ -67,7 +71,7 @@ export class ContextInspectorStore extends Store<{
     });
     let healing = false;
     this.effect(() => {
-      const now = this.props.status?.()?.memoryHeal?.state === "running";
+      const now = isHealActive(this.props.status?.()?.memoryHeal?.state);
       if (healing && !now && this.open) void this.loadMemoryStatus();
       healing = now;
     });
@@ -263,8 +267,8 @@ export class ContextInspectorStore extends Store<{
   }
 
   /** "Fix all": idle -> confirm (preview loaded) -> running -> finished/cancelled/failed. */
-  healConcurrency: number = MEMORY_HEAL_CONCURRENCY.default;
-  healPreview: MemoryHealPreview | undefined;
+  healConcurrency: number = MEMORY_HEAL_DEFAULT_CONCURRENCY;
+  healPreview: CakeChatMemoryHealResult["preview"];
   healPreviewLoading = false;
   healError: string | undefined;
   healRequesting = false;
@@ -274,12 +278,19 @@ export class ContextInspectorStore extends Store<{
     return this.status?.memoryHeal;
   }
   get healing() {
-    return this.memoryHeal?.state === "running";
+    return isHealActive(this.memoryHeal?.state);
   }
-  /** Summaries "Fix all" can still act on; the overview counts excerpt-only nodes. */
+  /** Excerpts Fix all can rebuild: their own call failed under a since-fixed Cake bug. */
   get brokenSummaries() {
+    return this.memoryStatus?.nodes.degraded.fixable ?? 0;
+  }
+  /** Excerpts with their own failure that Fix all does not cover. */
+  get uncoveredExcerpts() {
     const degraded = this.memoryStatus?.nodes.degraded;
-    return degraded ? degraded.firstLevel + degraded.merged + degraded.dependent : 0;
+    return degraded ? degraded.firstLevel + degraded.merged - degraded.fixable : 0;
+  }
+  get excerptDependents() {
+    return this.memoryStatus?.nodes.degraded.dependent ?? 0;
   }
   get canHeal() {
     return (
@@ -290,11 +301,11 @@ export class ContextInspectorStore extends Store<{
     );
   }
   setHealConcurrency(value: number) {
-    const { min, max } = MEMORY_HEAL_CONCURRENCY;
-    if (Number.isInteger(value)) this.healConcurrency = Math.min(max, Math.max(min, value));
+    if (Number.isInteger(value))
+      this.healConcurrency = Math.min(MEMORY_HEAL_MAX_CONCURRENCY, Math.max(1, value));
   }
 
-  private async requestHeal(request: MemoryHealRequest) {
+  private async requestHeal(request: CakeChatMemoryHealRequest) {
     return ClientContext.consume(this)!.sessionChats.memoryHeal(
       { sessionId: this.props.sessionId, request },
       { signal: this.signal },
@@ -308,8 +319,8 @@ export class ContextInspectorStore extends Store<{
     this.healPreviewLoading = true;
     this.healError = undefined;
     try {
-      const preview = await this.requestHeal({ action: "preview" });
-      if (generation === this.healGeneration && preview) this.healPreview = preview;
+      const { preview } = await this.requestHeal({ action: "preview" });
+      if (generation === this.healGeneration) this.healPreview = preview;
     } catch (error) {
       if (generation === this.healGeneration && !this.signal.aborted)
         this.healError = describeError(error).message;
@@ -355,7 +366,9 @@ export class ContextInspectorStore extends Store<{
 
   get visibleRuns() {
     const runs = this.memoryStatus?.runs ?? [];
-    return this.memoryFilter === "all" ? runs : runs.filter((run) => run.state === this.memoryFilter);
+    return this.memoryFilter === "all"
+      ? runs
+      : runs.filter((run) => run.state === this.memoryFilter);
   }
 
   setMemoryFilter(filter: MemoryStatusFilter) {

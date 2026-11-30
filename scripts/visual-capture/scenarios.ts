@@ -46,6 +46,7 @@ import {
   cakeChatSideChatSessionId,
 } from "../../src/contracts/cake-chats/cake-chat-identity.ts";
 import { openRequestInspectorFixture } from "./request-inspector-fixture.ts";
+import { createContextMemoryStatusScenarios } from "./context-memory-status.ts";
 import { addResponseModeReminder } from "../../src/contracts/conversations/response-mode-reminders.ts";
 import {
   encodeCrossSessionMessage,
@@ -10728,6 +10729,14 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   incomingTaskSectionsScenario,
   cakeChatArtifactScenario,
   contextOutlineScenario,
+  ...createContextMemoryStatusScenarios(cakeChatScenario.seed, async (page) => {
+    await assistantMarkdownCode.prepare(page, "default");
+    await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
+    await leaveRail(page);
+    await expect(page.getByRole("navigation", { name: "Conversation breadcrumb" })).toContainText(
+      "Cake Chat",
+    );
+  }),
   queuedPromptsScenario,
   queuedAttentionScenario,
   queuedAgentPromptsScenario,

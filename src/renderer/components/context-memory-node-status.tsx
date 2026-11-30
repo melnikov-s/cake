@@ -2,6 +2,7 @@ import { observer } from "r-state-tree/react";
 import type { MemoryNodeStatus } from "../../contracts/cake-chats/memory-status";
 import type { ContextInspectorStore } from "../stores/ContextInspectorStore";
 import {
+  attemptsText,
   formatMemoryDate,
   formatMemoryTime,
   memoryReasonLabel,
@@ -18,9 +19,8 @@ export const MemoryNodeDetails = observer(function MemoryNodeDetails({
 }) {
   const facts = [
     status.model,
-    status.attempts !== undefined
-      ? `${status.attempts} ${status.attempts === 1 ? "attempt" : "attempts"}`
-      : undefined,
+    // A dependent was never summarized itself; its child's attempts tell the story.
+    status.reason === "degraded-source" ? undefined : attemptsText(status.attempts),
     status.at !== undefined ? `last ${formatMemoryTime(status.at, store.clock)}` : undefined,
   ].filter(Boolean);
   return (

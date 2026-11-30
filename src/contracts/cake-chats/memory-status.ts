@@ -15,13 +15,23 @@ export type MemoryStatusReason = Schema.Schema.Type<typeof MemoryStatusReason>;
 
 /**
  * When Cake will try a summary again:
- * - never: excerpts are not retried automatically (the agent's memory_repair can rebuild them);
+ * - fix-all: never retried automatically; the user's Fix all rebuilds it (a Cake-caused failure);
+ * - with-sources: a merged excerpt only because a summary below it is; rebuilt with them;
+ * - never: not retried automatically and outside Fix all's causes;
  * - impossible: the original is gone;
  * - manual: the chat is paused until the user chooses Retry;
  * - next-pass: the next memory pass, which runs after the next completed reply;
  * - running: the memory pass running now.
  */
-export const MemoryRetry = Schema.Literals(["never", "impossible", "manual", "next-pass", "running"]);
+export const MemoryRetry = Schema.Literals([
+  "fix-all",
+  "with-sources",
+  "never",
+  "impossible",
+  "manual",
+  "next-pass",
+  "running",
+]);
 export type MemoryRetry = Schema.Schema.Type<typeof MemoryRetry>;
 
 export const MemoryNodeState = Schema.Literals(["healthy", "pending", "failed", "degraded"]);
@@ -72,8 +82,9 @@ export const CakeChatMemoryStatus = Schema.Struct({
   }),
   nodes: Schema.Struct({
     healthy: levels,
-    /** `dependent`: merged summaries degraded only because a source below them is. */
-    degraded: Schema.Struct({ ...levels.fields, dependent: count }),
+    /** `dependent`: merged summaries degraded only because a source below them is.
+     * `fixable`: excerpts whose own failure Fix all covers (its preview's `broken`). */
+    degraded: Schema.Struct({ ...levels.fields, dependent: count, fixable: count }),
     pending: levels,
     failed: levels,
   }),
@@ -106,19 +117,22 @@ export const CakeChatMemoryProgress = Schema.Struct({
   /** Summaries in this pass not yet built, including active and queued ones. */
   remaining: count,
 });
-export interface CakeChatMemoryProgress extends Schema.Schema.Type<
-  typeof CakeChatMemoryProgress
-> {}
+export interface CakeChatMemoryProgress extends Schema.Schema.Type<typeof CakeChatMemoryProgress> {}
 
-/** When a summary in this state is tried again, given whether the chat is paused and a
- * memory pass is running now. */
+/** When a summary in this state is tried again, given whether the chat is paused, a memory
+ * pass is running now and (for excerpts) whether Fix all covers its own failure. */
 export function memoryRetry(
   state: MemoryNodeState | "uncovered",
   reason: MemoryStatusReason | undefined,
   live: { readonly paused: boolean; readonly running: boolean },
+  fixable = false,
 ): MemoryRetry | undefined {
   if (state === "healthy") return undefined;
-  if (state === "degraded") return reason === "missing-original" ? "impossible" : "never";
+  if (state === "degraded") {
+    if (reason === "missing-original") return "impossible";
+    if (reason === "degraded-source") return "with-sources";
+    return fixable ? "fix-all" : "never";
+  }
   if (live.paused) return "manual";
   return state === "pending" && live.running ? "running" : "next-pass";
 }
@@ -129,6 +143,7 @@ export function degradedNodeStatus(
     readonly reason: MemoryStatusReason;
   } = { reason: "unrecorded" },
   n = 1,
+  fixable = false,
 ): MemoryNodeStatus {
   const reason =
     degraded.reason === "unrecorded" && n > 1 ? ("degraded-source" as const) : degraded.reason;
@@ -136,6 +151,6 @@ export function degradedNodeStatus(
     ...degraded,
     state: "degraded",
     reason,
-    retry: memoryRetry("degraded", reason, { paused: false, running: false })!,
+    retry: memoryRetry("degraded", reason, { paused: false, running: false }, fixable)!,
   };
 }

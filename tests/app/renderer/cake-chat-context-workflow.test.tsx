@@ -686,7 +686,7 @@ it("shows actual preparation activity, a limit-triggered plan despite warm cache
     screen.getByRole("rowheader", { name: "Update reason" }).nextElementSibling?.textContent,
   ).toBe("Cache may have expired");
   // The bare label is explained: why Cake could not trust the cache, and what it did instead.
-  expect(
-    document.querySelector('[data-slot="update-reason"]')?.textContent,
-  ).toMatch(/could not tell whether the provider still cached this chat.*rebuilt the context from memory/);
+  expect(document.querySelector('[data-slot="update-reason"]')?.textContent).toMatch(
+    /could not tell whether the provider still cached this chat.*rebuilt the context from memory/,
+  );
 });

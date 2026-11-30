@@ -10,7 +10,7 @@ export const memoryStatus = (
   originals: { healthy: 0, degraded: 0, pending: 0, failed: 0, uncovered: 0 },
   nodes: {
     healthy: level(),
-    degraded: { ...level(), dependent: 0 },
+    degraded: { ...level(), dependent: 0, fixable: 0 },
     pending: level(),
     failed: level(),
   },

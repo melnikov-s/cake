@@ -1,7 +1,8 @@
-import type {
-  MemoryNodeStatus,
-  MemoryStatusReason,
-  MemoryStatusRun,
+import {
+  memoryRetry,
+  type MemoryNodeStatus,
+  type MemoryStatusReason,
+  type MemoryStatusRun,
 } from "../../contracts/cake-chats/memory-status";
 import {
   isDegradedMemoryNode,
@@ -10,7 +11,8 @@ import {
   type StoredNode,
 } from "./memory-tree";
 
-type Detail = Omit<MemoryNodeStatus, "retry">;
+/** Excerpts carry their retry; pending and failed ones depend on the live pass. */
+type Detail = MemoryNodeStatus;
 type Item = Detail & {
   readonly state: "pending" | "failed" | "degraded";
   readonly id: number;
@@ -32,13 +34,15 @@ export async function memoryHealth(
   current: MemoryTreeState,
   node: (entry: number, signal: AbortSignal) => Promise<StoredNode>,
   sourceRange: (found: StoredNode, signal: AbortSignal) => Promise<SourceRange>,
+  /** Fix all covers this excerpt's own failure (memory-tree's heal generations). */
+  healable: (found: StoredNode) => boolean,
   signal: AbortSignal,
 ) {
   const originals = { healthy: 0, degraded: 0, pending: 0, failed: 0 };
   const level = (): Level => ({ firstLevel: 0, merged: 0 });
   const nodes = {
     healthy: level(),
-    degraded: { ...level(), dependent: 0 },
+    degraded: { ...level(), dependent: 0, fixable: 0 },
     pending: level(),
     failed: level(),
   };
@@ -49,6 +53,7 @@ export async function memoryHealth(
   const fail = (reason: MemoryStatusReason) =>
     failures.set(reason, (failures.get(reason) ?? 0) + 1);
 
+  const idle = { paused: false, running: false };
   const visit = async (found: StoredNode): Promise<void> => {
     signal.throwIfAborted();
     if (!isDegradedMemoryNode(found)) {
@@ -61,7 +66,9 @@ export async function memoryHealth(
     // Excerpts written before failure details were recorded carry only a text marker.
     const reason: MemoryStatusReason =
       found.degraded?.reason ?? (found.n === 1 ? "unrecorded" : "degraded-source");
-    const detail: Detail = { ...found.degraded, state: "degraded", reason };
+    const retry = memoryRetry("degraded", reason, idle, healable(found))!;
+    const detail: Detail = { ...found.degraded, state: "degraded", reason, retry };
+    if (retry === "fix-all") nodes.degraded.fixable += 1;
     statuses.set(`${found.id}+${found.n}`, detail);
     if (found.n === 1) {
       originals.degraded += 1;
@@ -90,7 +97,9 @@ export async function memoryHealth(
         ...(await sourceRange(found, signal)),
       });
     }
-    await Promise.all((found.children ?? []).map(async (entry) => visit(await node(entry, signal))));
+    await Promise.all(
+      (found.children ?? []).map(async (entry) => visit(await node(entry, signal))),
+    );
   };
 
   const pending = current.pending;
@@ -99,9 +108,7 @@ export async function memoryHealth(
     const job = pending!.jobs[link.job]!;
     if (job.entry !== undefined) return visit(await node(job.entry, signal));
     const state = job.failure ? "failed" : "pending";
-    const detail: Detail = job.failure
-      ? { ...job.failure, state: "failed" }
-      : { state: "pending" };
+    const detail: Detail = job.failure ? { ...job.failure, state: "failed" } : { state: "pending" };
     statuses.set(`${job.id}+${job.n}`, detail);
     if (job.n === 1) {
       originals[state] += 1;
@@ -136,11 +143,6 @@ export async function memoryHealth(
     nodes,
     failures: [...failures].map(([reason, count]) => ({ reason, count })),
     runs: groupRuns(items),
-    /** Indexed originals; leaf ids of excerpt-only first-level summaries, in order. */
-    count: current.count,
-    degradedLeaves: items
-      .filter((item) => item.state === "degraded" && item.n === 1)
-      .map((item) => item.id),
     /** Status of one indexed range, or undefined when it is not in the current tree. */
     statusOf(id: number, n: number): Detail | undefined {
       const known = statuses.get(`${id}+${n}`);
@@ -176,6 +178,7 @@ function groupRuns(items: readonly Item[]): MemoryStatusRun[] {
       item.n === 1 &&
       last.end === item.id &&
       last.reason === item.reason &&
+      last.retry === item.retry &&
       last.model === item.model
     ) {
       const newer = (item.at ?? -Infinity) >= (last.at ?? -Infinity);

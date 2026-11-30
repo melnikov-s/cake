@@ -198,6 +198,10 @@ export const ContextInspector = observer(function ContextInspector({
                   )}
                 </div>
               )}
+              {/* Before the first memory handoff there is no Memory section to hold it. */}
+              {!store.loading && !store.sources.some((node) => node.id === "memory") && (
+                <ContextMemoryStatus store={store} />
+              )}
               {store.loading && <LoadingSpinner label="Loading context" />}
               {store.error && (
                 <Callout variant="error" role="alert">

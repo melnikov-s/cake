@@ -6,7 +6,7 @@ import type {
 } from "../../contracts/cake-chats/memory-status";
 import type { CakeChatContextStatus } from "../../contracts/cake-chats/context-policy";
 
-export const memoryReasonLabel: Record<MemoryStatusReason, string> = {
+export const memoryReasonLabel = {
   configuration: "Model setup problem",
   "invalid-request": "Request rejected (Cake bug)",
   authentication: "Not signed in to the provider",
@@ -19,15 +19,15 @@ export const memoryReasonLabel: Record<MemoryStatusReason, string> = {
   "missing-original": "Original message missing",
   "degraded-source": "Built from an excerpt below",
   unrecorded: "Reason not recorded",
-};
+} as const satisfies Record<MemoryStatusReason, string>;
 
-export const memoryStateLabel: Record<MemoryNodeState | MemoryStatusRun["state"], string> = {
+export const memoryStateLabel = {
   healthy: "Summarized",
   pending: "Pending",
   failed: "Failed",
   degraded: "Excerpt only",
   uncovered: "Not indexed",
-};
+} as const satisfies Record<MemoryNodeState | MemoryStatusRun["state"], string>;
 
 export const memoryStateBadge = {
   healthy: "default",
@@ -42,8 +42,12 @@ export function memoryRetryText(
   state?: MemoryStatusRun["state"] | MemoryNodeState,
 ) {
   switch (retry) {
-    case "never":
+    case "fix-all":
       return "Never retried automatically. Fix all rebuilds it.";
+    case "with-sources":
+      return "Rebuilt by Fix all once the summaries below it are fixed.";
+    case "never":
+      return "Never retried automatically, and Fix all does not cover this cause.";
     case "impossible":
       return "Cannot be retried: the original message is gone.";
     case "manual":
@@ -58,10 +62,7 @@ export function memoryRetryText(
 }
 
 /** Why the last memory rewrite ran, in words a user can act on. */
-export const summaryReasonText: Record<
-  NonNullable<CakeChatContextStatus["lastSummary"]>["reason"],
-  [string, string]
-> = {
+export const summaryReasonText = {
   limit: ["Context limit", "The next message would not fit the context limit."],
   "cache-cold": [
     "Prompt cache expired",
@@ -73,7 +74,18 @@ export const summaryReasonText: Record<
   ],
   overflow: ["Provider overflow", "The provider rejected the request as too long."],
   manual: ["Manual", "You chose Compact now."],
-};
+} as const satisfies Record<
+  NonNullable<CakeChatContextStatus["lastSummary"]>["reason"],
+  readonly [string, string]
+>;
+
+/** Zero attempts means the pass skipped it, e.g. after the model failed for every request. */
+export const attemptsText = (attempts: number | undefined) =>
+  attempts === undefined
+    ? undefined
+    : attempts === 0
+      ? "not attempted"
+      : `${attempts} ${attempts === 1 ? "attempt" : "attempts"}`;
 
 export function formatMemoryTime(at: number, now: number) {
   const seconds = Math.max(0, Math.round((now - at) / 1_000));

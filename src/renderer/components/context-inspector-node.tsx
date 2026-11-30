@@ -9,11 +9,7 @@ import { Callout } from "./ui/callout";
 import { LoadingSpinner } from "./ui/loading-state";
 import { ContextMemoryStatus } from "./context-memory-status";
 import { MemoryNodeDetails } from "./context-memory-node-status";
-import {
-  memoryReasonLabel,
-  memoryStateBadge,
-  memoryStateLabel,
-} from "../lib/memory-status-text";
+import { memoryReasonLabel, memoryStateBadge, memoryStateLabel } from "../lib/memory-status-text";
 import { cn } from "@/lib/utils";
 
 export const ContextInspectorNode = observer(function ContextInspectorNode({
@@ -69,8 +65,7 @@ export const ContextInspectorNode = observer(function ContextInspectorNode({
             : undefined
         }
         badge={
-          node.kind === "summary" &&
-          (node.summaryDepth !== undefined || status || summarizing) ? (
+          node.kind === "summary" && (node.summaryDepth !== undefined || status || summarizing) ? (
             <span id={`${contentId}-depth`} className="mt-0.5 flex shrink-0 gap-1">
               {node.summaryDepth !== undefined && (
                 <Badge variant="accent" size="xs" className="whitespace-nowrap">

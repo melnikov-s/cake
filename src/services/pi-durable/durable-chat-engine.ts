@@ -82,12 +82,6 @@ import {
 } from "./durable-context-policy";
 
 import { AntigravityReplyEntry, isAntigravityOriginal } from "./durable-antigravity-entries";
-import {
-  createProvisionalMemoryHealer,
-  handleMemoryHeal,
-  type MemoryHealer,
-} from "./durable-memory-heal";
-import type { MemoryHealRequest } from "../../contracts/cake-chats/memory-heal";
 
 /** Problem runs returned to the Context dialog; the rest are counted, not listed. */
 const MEMORY_STATUS_RUNS = 200;
@@ -225,7 +219,6 @@ export async function openDurableChatEngine(options: {
   let heal: ReturnType<typeof createDurableMemoryHeal> | undefined;
   let activity: CakeChatContextStatus["activity"];
   let memoryProgress: CakeChatMemoryProgress | undefined;
-  let healer: MemoryHealer;
   let contextRevision = 0;
   let compacting = false;
   const writeMemoryHead = async (
@@ -933,20 +926,6 @@ export async function openDurableChatEngine(options: {
         !(await readBlocker(closing.signal)),
     });
     await memory.initializeToolPolicy(closing.signal);
-    healer = createProvisionalMemoryHealer({
-      status: async (signal) => {
-        const health = await memory.status(signal);
-        return {
-          status: { nodes: health.nodes, failures: health.failures },
-          count: health.count,
-          degradedLeaves: health.degradedLeaves,
-        };
-      },
-      repair: (id, n, signal) => repairMemory(id, n, signal),
-      closing: closing.signal,
-      now,
-      onChanged: () => options.onChanged(),
-    });
     await root.commit(async (tx) => {
       await tx.doc(ChatMetadataDoc, root.id);
     }, BACKGROUND_CONTEXT);
@@ -1326,16 +1305,11 @@ export async function openDurableChatEngine(options: {
         if (cache) Object.assign(status, { cache });
         if (activity) Object.assign(status, { activity });
         if (memoryProgress) Object.assign(status, { memoryProgress });
-        const heal = healer.progress();
-        if (heal) Object.assign(status, { memoryHeal: heal });
         if (policy?.lastSummary) Object.assign(status, { lastSummary: policy.lastSummary });
         const healing = heal?.progress();
         if (healing && healing.state !== "idle") Object.assign(status, { memoryHeal: healing });
         return status;
       },
-      /** "Fix all" from the Context dialog: the only trigger that rebuilds broken summaries. */
-      memoryHeal: (request: MemoryHealRequest) =>
-        handleMemoryHeal(healer, request, closing.signal),
       /** Read-only summary health for the Context dialog; never waits on or starts a pass. */
       async memoryStatus(signal: AbortSignal): Promise<CakeChatMemoryStatus> {
         const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
@@ -1343,8 +1317,9 @@ export async function openDurableChatEngine(options: {
         const paused = (await readBlocker(signal)) !== undefined;
         const live = { paused, running: memoryProgress !== undefined };
         const withRetry = <T extends { state: MemoryNodeStatus["state"] | "uncovered" }>(
-          value: T & { reason?: MemoryNodeStatus["reason"] },
+          value: T & Pick<MemoryNodeStatus, "reason" | "retry">,
         ) => {
+          if (value.retry) return value;
           const retry = memoryRetry(value.state, value.reason, live);
           return retry === undefined ? value : { ...value, retry };
         };

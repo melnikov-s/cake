@@ -1208,5 +1208,6 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     healEstimate,
     healNode,
     healFold,
+    healable,
   };
 }

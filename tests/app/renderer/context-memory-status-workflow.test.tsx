@@ -6,7 +6,7 @@ import { StoreProvider } from "r-state-tree/react";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import type { CakeChatContextStatus } from "../../../src/contracts/cake-chats/context-policy";
 import type { CakeChatMemoryStatus } from "../../../src/contracts/cake-chats/memory-status";
-import type { MemoryHealProgress } from "../../../src/contracts/cake-chats/memory-heal";
+import type { CakeChatMemoryHealProgress } from "../../../src/contracts/cake-chats/memory-heal";
 import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
 import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
@@ -54,7 +54,7 @@ const brokenStatus = memoryStatus({
   originals: { healthy: 3, degraded: 2, pending: 1, failed: 1, uncovered: 4 },
   nodes: {
     healthy: { firstLevel: 3, merged: 1 },
-    degraded: { firstLevel: 2, merged: 0, dependent: 1 },
+    degraded: { firstLevel: 2, merged: 0, dependent: 1, fixable: 2 },
     pending: { firstLevel: 1, merged: 0 },
     failed: { firstLevel: 1, merged: 0 },
   },
@@ -70,7 +70,7 @@ const brokenStatus = memoryStatus({
       model: "openai/gpt-5-mini",
       attempts: 1,
       at: now - 120_000,
-      retry: "never",
+      retry: "fix-all",
       id: 2,
       n: 1,
       nodes: 2,
@@ -107,10 +107,23 @@ const brokenStatus = memoryStatus({
     "2+2": {
       state: "degraded",
       reason: "degraded-source",
-      retry: "never",
+      retry: "with-sources",
     },
     "4+1": { state: "healthy" },
   },
+});
+
+const heal = (overrides: Partial<CakeChatMemoryHealProgress>): CakeChatMemoryHealProgress => ({
+  state: "running",
+  concurrency: 4,
+  running: 0,
+  done: 0,
+  failed: 0,
+  remaining: 0,
+  calls: 0,
+  tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  costUsd: 0,
+  ...overrides,
 });
 
 afterEach(() => {
@@ -122,7 +135,9 @@ function fixture(status: CakeChatMemoryStatus, initial: CakeChatContextStatus = 
   let current = status;
   const inspect = vi.fn<Client["sessionChats"]["inspect"]>(async () => outline);
   const memoryHeal = vi.fn<Client["sessionChats"]["memoryHeal"]>(async ({ request }) =>
-    request.action === "preview" ? { broken: 3, estimatedCalls: 3 } : null,
+    request.action === "preview"
+      ? { preview: { broken: 2, estimatedCalls: 3 }, progress: heal({ state: "idle" }) }
+      : { progress: heal({ state: request.action === "start" ? "running" : "cancelled" }) },
   );
   const f = createRendererStoreFixture({
     client: {
@@ -226,6 +241,54 @@ it("shows coverage, states, causes and every problem range with its raw error an
   expect(within(list).getByRole("listitem").textContent).toContain("originals 50..53");
 });
 
+it("says plainly when Fix all does not cover an excerpt's cause", async () => {
+  using _ = fixture(
+    memoryStatus({
+      originals: { healthy: 2, degraded: 2, pending: 0, failed: 0, uncovered: 0 },
+      nodes: {
+        ...memoryStatus().nodes,
+        degraded: { firstLevel: 2, merged: 0, dependent: 0, fixable: 1 },
+      },
+      failures: [
+        { reason: "invalid-request", count: 1 },
+        { reason: "output-limit", count: 1 },
+      ],
+      runs: [
+        {
+          state: "degraded",
+          reason: "invalid-request",
+          retry: "fix-all",
+          id: 1,
+          n: 1,
+          nodes: 1,
+          originals: 1,
+        },
+        {
+          state: "degraded",
+          reason: "output-limit",
+          retry: "never",
+          id: 3,
+          n: 1,
+          nodes: 1,
+          originals: 1,
+        },
+      ],
+    }),
+  );
+  const { section } = await openDialog();
+  const runs = within(within(section).getByRole("list", { name: "Memory problems" })).getAllByRole(
+    "listitem",
+  );
+  expect(runs[0]!.textContent).toContain("Fix all rebuilds it.");
+  expect(runs[1]!.textContent).toContain(
+    "Never retried automatically, and Fix all does not cover this cause.",
+  );
+  expect(within(section).getByText(/broken summar/).textContent).toBe("1 broken summary");
+  expect(section.querySelector('[data-slot="memory-heal"]')!.textContent).toContain(
+    "1 other excerpt stays as is.",
+  );
+});
+
 it("badges each summary next to its depth and explains a degraded one", async () => {
   using _ = fixture(brokenStatus);
   await openDialog();
@@ -236,7 +299,9 @@ it("badges each summary next to its depth and explains a degraded one", async ()
   expect(broken.textContent).toContain("Excerpt only");
   const details = broken.closest("section")!.querySelector('[data-slot="memory-node-status"]')!;
   expect(details.textContent).toContain("Built from an excerpt below");
-  expect(details.textContent).toContain("Never retried automatically");
+  expect(details.textContent).toContain(
+    "Rebuilt by Fix all once the summaries below it are fixed.",
+  );
   const healthy = screen.getByRole("button", { name: "[originals=42..42] user: ok" });
   expect(healthy.textContent).toContain("Summarized");
 });
@@ -278,19 +343,15 @@ it("shows what is summarizing now, its model, start time and what is queued next
 it("estimates before fixing, starts with the chosen parallelism, shows live progress and cancels", async () => {
   using f = fixture(brokenStatus);
   const { user, section } = await openDialog();
-  expect(within(section).getByText(/broken summar/).textContent).toBe("3 broken summaries");
+  // Summaries a since-fixed Cake bug broke; the merged one above them follows when they are fixed.
+  expect(within(section).getByText(/broken summar/).textContent).toBe("2 broken summaries");
   const parallel = within(section).getByRole("combobox", { name: "Summaries fixed at once" });
   expect((parallel as HTMLSelectElement).value).toBe("4");
-  expect(within(parallel).getAllByRole("option").map((option) => option.textContent)).toEqual([
-    "1",
-    "2",
-    "3",
-    "4",
-    "5",
-    "6",
-    "7",
-    "8",
-  ]);
+  expect(
+    within(parallel)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
   await user.selectOptions(parallel, "6");
 
   await user.click(within(section).getByRole("button", { name: "Fix all" }));
@@ -299,26 +360,34 @@ it("estimates before fixing, starts with the chosen parallelism, shows live prog
     expect.anything(),
   );
   // Nothing rebuilds until the estimate is confirmed.
-  expect(
-    (await within(section).findByText(/model calls/)).closest("p")!.textContent,
-  ).toBe("Rebuild 3 broken summaries: about 3 model calls, 6 at once.");
+  expect((await within(section).findByText(/model calls/)).closest("p")!.textContent).toBe(
+    "Rebuild 2 broken summaries: about 3 model calls, 6 at once.",
+  );
   await user.click(within(section).getByRole("button", { name: "Start" }));
   expect(f.memoryHeal).toHaveBeenLastCalledWith(
     { sessionId: CAKE_CHAT_SESSION_ID, request: { action: "start", concurrency: 6 } },
     expect.anything(),
   );
 
-  const running: MemoryHealProgress = {
+  const running = heal({
     state: "running",
     concurrency: 6,
+    running: 1,
     done: 1,
     failed: 1,
     remaining: 1,
+    calls: 3,
+    averageCallMs: 2_400,
+    tokens: { input: 9_000, output: 400, cacheRead: 1_000, cacheWrite: 0 },
+    costUsd: 0.0123,
     startedAt: now - 10_000,
-  };
+  });
   f.publish({ ...context, memoryHeal: running });
   const progress = within(section).getByRole("status", { name: "Fixing summaries" });
-  expect(progress.textContent).toContain("6 at once");
+  expect(progress.textContent).toContain("1/6 at once");
+  expect(progress.textContent).toContain(
+    "3 calls · 2.4 s avg · 10,000 in / 400 out tokens · $0.01",
+  );
   expect(progress.textContent).toContain("1fixed");
   expect(progress.textContent).toContain("1failed again");
   expect(progress.textContent).toContain("1remaining");
@@ -330,11 +399,28 @@ it("estimates before fixing, starts with the chosen parallelism, shows live prog
   );
 });
 
+it("says when a fix pauses for the chat and why it stopped", async () => {
+  using f = fixture(brokenStatus);
+  f.publish({ ...context, memoryHeal: heal({ state: "waiting", remaining: 2, startedAt: now }) });
+  const { section } = await openDialog();
+  expect(within(section).getByRole("status", { name: "Fixing summaries" }).textContent).toContain(
+    "Fix paused for the chat",
+  );
+  f.publish({
+    ...context,
+    memoryHeal: heal({ state: "stopped", stoppedReason: "authentication", finishedAt: now }),
+  });
+  const result = within(section).getByRole("status", { name: "Last fix" });
+  expect(result.textContent).toContain("Fix stopped");
+  expect(result.textContent).toContain("Not signed in to the provider");
+  expect(within(section).getByRole("button", { name: "Fix all" })).toBeTruthy();
+});
+
 it("keeps the finished result and rereads health when a fix ends", async () => {
   using f = fixture(brokenStatus);
   f.publish({
     ...context,
-    memoryHeal: { state: "running", concurrency: 4, done: 0, failed: 0, remaining: 3, startedAt: now },
+    memoryHeal: heal({ remaining: 3, startedAt: now }),
   });
   const { section } = await openDialog();
   f.setStatus(
@@ -345,15 +431,7 @@ it("keeps the finished result and rereads health when a fix ends", async () => {
   );
   f.publish({
     ...context,
-    memoryHeal: {
-      state: "finished",
-      concurrency: 4,
-      done: 3,
-      failed: 0,
-      remaining: 0,
-      startedAt: now,
-      finishedAt: now,
-    },
+    memoryHeal: heal({ state: "done", done: 3, startedAt: now, finishedAt: now }),
   });
   const result = await within(section).findByRole("status", { name: "Last fix" });
   expect(result.textContent).toContain("Fix finished");

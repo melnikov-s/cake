@@ -36,7 +36,9 @@ it("does not acquire an unsent chat and reads its Pi context once materialized",
   const inspect = vi
     .fn<Client["sessionChats"]["inspect"]>()
     .mockResolvedValue(toJsonValue(context));
-  using fixture = createRendererStoreFixture({ client: { sessionChats: { inspect: routeMemoryStatus(inspect) } } });
+  using fixture = createRendererStoreFixture({
+    client: { sessionChats: { inspect: routeMemoryStatus(inspect) } },
+  });
   const pending = fixture.root.cakeChatCollectionStore.pendingSessions;
   pending.create(CAKE_CHAT_SESSION_ID);
   const store =

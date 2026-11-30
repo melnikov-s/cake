@@ -5,6 +5,7 @@ import type {
 } from "../../contracts/cake-chats/memory-status";
 import type { ContextInspectorStore, MemoryStatusFilter } from "../stores/ContextInspectorStore";
 import {
+  attemptsText,
   formatMemoryDate,
   formatMemoryTime,
   memoryReasonLabel,
@@ -18,7 +19,7 @@ import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
 import { LoadingSpinner } from "./ui/loading-state";
 import { Select } from "./ui/select";
-import { MEMORY_HEAL_CONCURRENCY } from "../../contracts/cake-chats/memory-heal";
+import { MEMORY_HEAL_MAX_CONCURRENCY } from "../../contracts/cake-chats/memory-heal";
 import { cn } from "@/lib/utils";
 
 const number = (value: number) => value.toLocaleString();
@@ -110,11 +111,13 @@ const RunRow = observer(function RunRow({
     !["completion-skipped", "missing-original", "degraded-source"].includes(run.reason);
   const facts = [
     run.model,
-    run.attempts !== undefined && failure
-      ? `${run.attempts} ${run.attempts === 1 ? "attempt" : "attempts"}`
-      : undefined,
+    failure ? attemptsText(run.attempts) : undefined,
     run.at !== undefined ? `last ${formatMemoryTime(run.at, store.clock)}` : undefined,
   ].filter(Boolean);
+  // The status read can predate the pass now building this range.
+  const retry = store.memoryProgress?.active.some((item) => item.id === run.id && item.n === run.n)
+    ? "running"
+    : run.retry;
   return (
     <li className="space-y-1 py-1.5" data-slot="memory-status-run" data-state={run.state}>
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -154,15 +157,15 @@ const RunRow = observer(function RunRow({
           </p>
         )
       )}
-      {(facts.length > 0 || run.retry) && (
+      {(facts.length > 0 || retry) && (
         <p className="text-muted-foreground">
           {facts.length > 0 && (
             <span title={run.at !== undefined ? formatMemoryDate(run.at) : undefined}>
               {facts.join(" · ")}
-              {run.retry ? " · " : ""}
+              {retry ? " · " : ""}
             </span>
           )}
-          {run.retry && memoryRetryText(run.retry, run.state)}
+          {retry && memoryRetryText(retry, run.state)}
         </p>
       )}
     </li>
@@ -189,7 +192,10 @@ const LiveProgress = observer(function LiveProgress({ store }: { store: ContextI
       {progress.active.length > 0 && (
         <ul className="space-y-0.5">
           {progress.active.map((item) => (
-            <li key={`${item.id}+${item.n}`} className="flex flex-wrap gap-x-1.5 text-muted-foreground">
+            <li
+              key={`${item.id}+${item.n}`}
+              className="flex flex-wrap gap-x-1.5 text-muted-foreground"
+            >
               <span className="font-mono text-foreground">
                 {item.id}+{item.n}
               </span>
@@ -215,9 +221,10 @@ const LiveProgress = observer(function LiveProgress({ store }: { store: ContextI
 });
 
 const concurrencyChoices = Array.from(
-  { length: MEMORY_HEAL_CONCURRENCY.max - MEMORY_HEAL_CONCURRENCY.min + 1 },
-  (_, index) => MEMORY_HEAL_CONCURRENCY.min + index,
+  { length: MEMORY_HEAL_MAX_CONCURRENCY },
+  (_, index) => index + 1,
 );
+const reasonLabels: ReadonlyMap<string, string> = new Map(Object.entries(memoryReasonLabel));
 
 /** "Fix all": the only trigger that rebuilds broken summaries. Estimate first, then start. */
 const HealPanel = observer(function HealPanel({ store }: { store: ContextInspectorStore }) {
@@ -225,7 +232,7 @@ const HealPanel = observer(function HealPanel({ store }: { store: ContextInspect
   const broken = store.brokenSummaries;
   if (!heal && broken === 0) return null;
   const preview = store.healPreview;
-  const running = heal?.state === "running";
+  const running = store.healing ? heal : undefined;
   const ended = heal && !running ? heal : undefined;
   return (
     <div
@@ -237,10 +244,13 @@ const HealPanel = observer(function HealPanel({ store }: { store: ContextInspect
         <div role="status" aria-label="Fixing summaries" className="space-y-1">
           <div className="flex items-center gap-1.5">
             <Spinner />
-            <span className="font-medium text-foreground">Fixing summaries</span>
+            <span className="font-medium text-foreground">
+              {running.state === "waiting" ? "Fix paused for the chat" : "Fixing summaries"}
+            </span>
             <span className="text-muted-foreground">
-              · {heal.concurrency} at once · started{" "}
-              {formatMemoryTime(heal.startedAt, store.clock)}
+              · {running.running}/{running.concurrency} at once
+              {running.startedAt !== undefined &&
+                ` · started ${formatMemoryTime(running.startedAt, store.clock)}`}
             </span>
             <Button
               variant="outline"
@@ -252,7 +262,7 @@ const HealPanel = observer(function HealPanel({ store }: { store: ContextInspect
               Cancel
             </Button>
           </div>
-          <HealCounts heal={heal} />
+          <HealCounts heal={running} />
         </div>
       ) : preview ? (
         <div className="space-y-1">
@@ -287,7 +297,7 @@ const HealPanel = observer(function HealPanel({ store }: { store: ContextInspect
             <div role="status" aria-label="Last fix" className="space-y-0.5">
               <p className="text-foreground">
                 <span className="font-medium">
-                  {ended.state === "finished"
+                  {ended.state === "done"
                     ? "Fix finished"
                     : ended.state === "cancelled"
                       ? "Fix cancelled"
@@ -304,7 +314,12 @@ const HealPanel = observer(function HealPanel({ store }: { store: ContextInspect
                 )}
               </p>
               <HealCounts heal={ended} />
-              {ended.error && <p className="text-destructive">{ended.error}</p>}
+              {ended.stoppedReason && (
+                <p className="text-destructive">
+                  {reasonLabels.get(ended.stoppedReason) ?? ended.stoppedReason}. Start again once
+                  the summary model works.
+                </p>
+              )}
             </div>
           )}
           {broken > 0 && (
@@ -340,6 +355,13 @@ const HealPanel = observer(function HealPanel({ store }: { store: ContextInspect
               </Button>
             </div>
           )}
+          {broken > 0 && store.uncoveredExcerpts > 0 && (
+            <p className="text-muted-foreground">
+              Fix all rebuilds summaries a since-fixed Cake bug broke;{" "}
+              {number(store.uncoveredExcerpts)} other{" "}
+              {store.uncoveredExcerpts === 1 ? "excerpt stays" : "excerpts stay"} as is.
+            </p>
+          )}
         </div>
       )}
       {store.healError && (
@@ -353,6 +375,16 @@ const HealPanel = observer(function HealPanel({ store }: { store: ContextInspect
 
 function HealCounts({ heal }: { heal: NonNullable<ContextInspectorStore["memoryHeal"]> }) {
   const total = heal.done + heal.failed + heal.remaining;
+  const spend = [
+    heal.calls > 0 ? `${number(heal.calls)} ${heal.calls === 1 ? "call" : "calls"}` : undefined,
+    heal.averageCallMs !== undefined
+      ? `${(heal.averageCallMs / 1000).toFixed(1)} s avg`
+      : undefined,
+    heal.tokens.input + heal.tokens.output > 0
+      ? `${number(heal.tokens.input + heal.tokens.cacheRead)} in / ${number(heal.tokens.output)} out tokens`
+      : undefined,
+    heal.costUsd > 0 ? `$${heal.costUsd < 0.01 ? "<0.01" : heal.costUsd.toFixed(2)}` : undefined,
+  ].filter(Boolean);
   return (
     <div className="space-y-1">
       {total > 0 && (
@@ -372,6 +404,7 @@ function HealCounts({ heal }: { heal: NonNullable<ContextInspectorStore["memoryH
           ["remaining", heal.remaining, "bg-muted-foreground/45"],
         ]}
       />
+      {spend.length > 0 && <p className="text-muted-foreground">{spend.join(" · ")}</p>}
     </div>
   );
 }
@@ -406,7 +439,11 @@ export const ContextMemoryStatus = observer(function ContextMemoryStatus({
     ) : null;
   const { originals, nodes } = status;
   const total =
-    originals.healthy + originals.degraded + originals.failed + originals.pending + originals.uncovered;
+    originals.healthy +
+    originals.degraded +
+    originals.failed +
+    originals.pending +
+    originals.uncovered;
   const filters: [MemoryStatusFilter, string, number][] = (
     [
       ["failed", "Failed"],
@@ -487,7 +524,11 @@ export const ContextMemoryStatus = observer(function ContextMemoryStatus({
       <LiveProgress store={store} />
       {status.runs.length === 0 ? (
         !store.memoryProgress && (
-          <p className="text-muted-foreground">Every original is summarized.</p>
+          <p className="text-muted-foreground">
+            {store.excerptDependents === 0
+              ? "Every original is summarized."
+              : `Every original has its own summary; ${number(store.excerptDependents)} merged ${store.excerptDependents === 1 ? "summary" : "summaries"} above them still ${store.excerptDependents === 1 ? "contains" : "contain"} excerpts.`}
+          </p>
         )
       ) : (
         <div className="space-y-1">

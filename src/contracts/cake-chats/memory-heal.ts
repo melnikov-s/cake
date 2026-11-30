@@ -11,7 +11,7 @@ import { Schema } from "effect";
  * - cancel: stop now; finished rebuilds are kept.
  */
 export const MEMORY_HEAL_DEFAULT_CONCURRENCY = 4;
-const MEMORY_HEAL_MAX_CONCURRENCY = 8;
+export const MEMORY_HEAL_MAX_CONCURRENCY = 8;
 
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 

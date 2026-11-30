@@ -102,6 +102,14 @@ const logMemorySummaryFailure = (failure: MemorySummaryFailure) =>
 // SAFETY: SDK ids are branded numbers; values here come from Durable or schema-validated persisted Id fields.
 const entryId = (value: number) => value as EntryId;
 
+/** Originals after the newest indexed one; the scan stops at UNCOVERED_SCAN_LIMIT. */
+interface UncoveredOriginals {
+  count: number;
+  fromEntryId?: number;
+  throughEntryId?: number;
+  capped: boolean;
+}
+
 export interface DurableMemoryOptions {
   readonly budget: () => number;
   readonly strictSummaryFailures?: boolean;
@@ -548,7 +556,7 @@ export function createDurableChatMemory(
           source: `Pi Durable summary ${child.id}+${child.n}`,
           detail: { memoryId: child.id, memoryCount: child.n },
           memoryStatus: isDegradedMemoryNode(child)
-            ? degradedNodeStatus(child.degraded, child.n)
+            ? degradedNodeStatus(child.degraded, child.n, tree.healable(child))
             : { state: "healthy" },
         })),
       };
@@ -571,13 +579,8 @@ export function createDurableChatMemory(
   /** Read-only: persisted tree health plus originals not yet in the index. Never builds. */
   const status = async (signal: AbortSignal) => {
     const current = await state(signal);
-    const health = await memoryHealth(current, tree.node, tree.sourceRange, signal);
-    const uncovered: {
-      count: number;
-      fromEntryId?: number;
-      throughEntryId?: number;
-      capped: boolean;
-    } = { count: 0, capped: false };
+    const health = await memoryHealth(current, tree.node, tree.sourceRange, tree.healable, signal);
+    const uncovered: UncoveredOriginals = { count: 0, capped: false };
     let scanned = 0;
     let cursor: Cursor | undefined;
     do {
