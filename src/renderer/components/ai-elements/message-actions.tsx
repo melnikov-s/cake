@@ -94,7 +94,7 @@ export function MessageActions({
               },
               window: { width: window.innerWidth, height: window.innerHeight },
               composerTop: (
-                dock?.querySelector<HTMLElement>(".workbench-composer") ?? dock
+                dock?.querySelector<HTMLElement>('[data-slot="composer-stack"]') ?? dock
               )?.getBoundingClientRect().top,
             }),
             row,

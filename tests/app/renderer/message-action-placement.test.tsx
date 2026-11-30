@@ -210,9 +210,9 @@ describe("shared message action bar", () => {
         const element = this as HTMLElement;
         if (element.classList.contains("transcript"))
           return rect({ top: 0, bottom: 600, left: 0, right: 800 }) as DOMRect;
-        if (element.classList.contains("workbench-composer"))
-          return rect({ top: composerTop, bottom: 600, left: 0, right: 800 }) as DOMRect;
         const slot = element.dataset.slot;
+        if (slot === "composer-stack")
+          return rect({ top: composerTop, bottom: 600, left: 0, right: 800 }) as DOMRect;
         if (slot === "message")
           return rect({ top: 100, bottom: 520, left: 100, right: 700 }) as DOMRect;
         if (slot === "message-content")
@@ -236,7 +236,7 @@ describe("shared message action bar", () => {
           </Message>
         </div>
         <div data-slot="composer-dock">
-          <div className="workbench-composer" />
+          <div data-slot="composer-stack" />
         </div>
       </div>,
     );

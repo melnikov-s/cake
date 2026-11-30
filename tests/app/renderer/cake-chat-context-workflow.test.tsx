@@ -37,12 +37,15 @@ const status: CakeChatContextStatus = {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function fixture(
   initial = status,
   scope: "global" | "project-chat" = "global",
   parts: ConversationSnapshot["parts"] = [],
+  { embedded = true }: { embedded?: boolean } = {},
 ) {
   const inspect = vi.fn(async () => ({
     sources: [
@@ -106,8 +109,8 @@ function fixture(
     <StoreProvider store={f.root}>
       <Chat
         store={owner.conversationSessionStore.chatStore}
-        compact
-        embedded
+        compact={embedded}
+        embedded={embedded}
         composerFocusEnabled={false}
       />
     </StoreProvider>,
@@ -184,7 +187,9 @@ it.each(["global", "project-chat"] as const)(
     f.publish(status, false, blocker);
     const draft = f.owner.conversationSessionStore.composerStore.draftStore;
     act(() => draft.setText("Keep this next question"));
-    expect(screen.getByText(/fixture\/offline · Sign in/)).toBeTruthy();
+    expect(screen.getByLabelText("Chat paused: memory summarization failed").textContent).toContain(
+      "offline · Sign in",
+    );
     expect(f.owner.conversationSessionStore.canSubmit).toBe(false);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Model settings" }));
@@ -193,7 +198,11 @@ it.each(["global", "project-chat"] as const)(
     const done = Promise.withResolvers<void>();
     f.retry.mockReturnValueOnce(done.promise);
     await user.click(screen.getByRole("button", { name: /^Retry$/ }));
-    expect(screen.getByRole("button", { name: "Retrying…" }).hasAttribute("disabled")).toBe(true);
+    const retrying = screen.getByRole("button", { name: /^Retrying…/ });
+    expect(retrying.hasAttribute("disabled")).toBe(true);
+    // Not the faded primary fill: the busy state stays readable at full opacity.
+    expect(retrying.className).toContain("disabled:opacity-100");
+    expect(retrying.className).not.toContain("bg-primary");
     expect(f.retry).toHaveBeenCalledExactlyOnceWith(
       { sessionId: f.sessionId },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -205,6 +214,70 @@ it.each(["global", "project-chat"] as const)(
     expect(draft.text).toBe("Keep this next question");
   },
 );
+
+it("names the summarization model briefly and keeps its full ID on hover", () => {
+  using f = fixture(status, "project-chat");
+  const model = "fireworks-300k/fireworks:accounts/fireworks/models/deepseek-v4p1-flash-1017";
+  f.publish(status, false, { id: 0, n: 1, reason: "authentication", model });
+  const banner = screen.getByLabelText("Chat paused: memory summarization failed");
+  const name = within(banner).getByText("deepseek-v4p1-flash-1017", { exact: true });
+  expect(name.getAttribute("title")).toBe(model);
+  expect(name.className).toContain("truncate");
+  expect(banner.textContent).not.toContain("fireworks-300k");
+  expect(banner.textContent).toContain("deepseek-v4p1-flash-1017 · Sign in");
+});
+
+it("reserves the paused banner's height at the transcript bottom with an opaque surface", () => {
+  let notify = () => {};
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        notify = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const label = "Chat paused: memory summarization failed";
+  // Pane bottom 800; composer top 650; the banner docks above it at 560. The dock's
+  // transparent gradient padding starts higher (540) and must not count.
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const element = this as HTMLElement;
+    const box = (top: number, bottom: number) =>
+      ({
+        top,
+        bottom,
+        left: 0,
+        right: 800,
+        x: 0,
+        y: top,
+        width: 800,
+        height: bottom - top,
+      }) as DOMRect;
+    if (element.dataset.slot === "chat") return box(0, 800);
+    if (element.dataset.slot === "composer-dock") return box(540, 800);
+    if (element.classList.contains("workbench-composer")) return box(650, 800);
+    const dock = element.closest('[data-slot="composer-dock"]');
+    if (
+      dock &&
+      (element.getAttribute("aria-label") === label ||
+        element.querySelector(`[aria-label="${label}"]`))
+    )
+      return box(560, 800);
+    return box(0, 0);
+  });
+  using f = fixture(status, "project-chat", [], { embedded: false });
+  f.publish(status, false, { id: 0, n: 1, reason: "authentication", model: "fixture/offline" });
+  act(() => notify());
+  const banner = screen.getByLabelText(label);
+  const chat = banner.closest<HTMLElement>('[data-slot="chat"]')!;
+  expect(chat.style.getPropertyValue("--composer-dock-height")).toBe("240px");
+  expect(banner.className).not.toMatch(/(^|\s)(absolute|fixed)(\s|$)/);
+  // The transcript scrolls beneath the dock; a translucent tint would show it through.
+  expect(banner.className).toContain("bg-[color-mix(in_oklab,var(--warning)_15%,var(--composer))]");
+  expect(banner.className).not.toMatch(/(^|\s)bg-warning\/\d+/);
+});
 
 it("presents an invalid summarization request as a Cake bug, not a model choice", async () => {
   using f = fixture(status, "project-chat");

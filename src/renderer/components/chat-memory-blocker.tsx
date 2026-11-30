@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type { CakeChatMemoryBlocker } from "../../contracts/cake-chats/memory-blocker";
 import type { ContextInspectorStore } from "../stores/ContextInspectorStore";
@@ -5,6 +6,7 @@ import { RootStore } from "../stores/RootStore";
 import { SettingsModelChoiceField } from "./settings-model-choice-field";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
+import { formatVisibleElapsed } from "./ui/loading-state";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
 const failureText = {
@@ -20,6 +22,31 @@ const failureText = {
   "completion-failed": "The model could not produce a summary. Try again or choose another model.",
 } satisfies Record<CakeChatMemoryBlocker["reason"], string>;
 
+/** "fireworks/accounts/fireworks/models/deepseek-v4" → "deepseek-v4"; callers keep the full ID. */
+function memoryModelDisplayName(model: string) {
+  return model.split(/[/:]/).findLast(Boolean) ?? model;
+}
+
+function RetryingLabel() {
+  const [startedAt] = useState(() => Date.now());
+  const [now, setNow] = useState(startedAt);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const elapsed = formatVisibleElapsed(now - startedAt);
+  return (
+    <>
+      <span
+        className="size-3 rounded-full border border-muted-foreground/35 border-t-foreground motion-safe:animate-spin"
+        aria-hidden="true"
+      />
+      Retrying…
+      {elapsed && <span className="tabular-nums">{elapsed}</span>}
+    </>
+  );
+}
+
 export const ChatMemoryBlocker = observer(function ChatMemoryBlocker({
   store,
 }: {
@@ -31,16 +58,28 @@ export const ChatMemoryBlocker = observer(function ChatMemoryBlocker({
   const busy = store.retryingMemory || Boolean(store.status?.activity);
   // Cake's own bug: naming the model or offering model settings would misdirect the user.
   const modelFault = blocked.reason !== "invalid-request";
+  const retryDisabled = busy || !store.canRetryMemory || settings.cakeChat.saving;
   return (
     <Callout
       variant="warning"
-      className="pointer-events-auto mb-2"
+      // The composer dock overlays the transcript, which scrolls beneath it: stay opaque.
+      className="pointer-events-auto mb-2 bg-[color-mix(in_oklab,var(--warning)_15%,var(--composer))]"
       aria-label="Chat paused: memory summarization failed"
     >
       <div role="status">
         <p className="font-medium">Chat paused: memory summarization failed</p>
         <p className="break-words">
-          {modelFault && blocked.model ? `${blocked.model} · ` : ""}
+          {modelFault && blocked.model && (
+            <>
+              <span
+                className="inline-block max-w-full truncate align-bottom font-medium"
+                title={blocked.model}
+              >
+                {memoryModelDisplayName(blocked.model)}
+              </span>
+              {" · "}
+            </>
+          )}
           {failureText[blocked.reason]}
         </p>
       </div>
@@ -73,10 +112,13 @@ export const ChatMemoryBlocker = observer(function ChatMemoryBlocker({
         )}
         <Button
           size="sm"
-          disabled={busy || !store.canRetryMemory || settings.cakeChat.saving}
+          // A faded primary fill is unreadable on the warning tint; disabled uses the outline.
+          variant={retryDisabled ? "outline" : "default"}
+          className={busy ? "gap-1.5 text-muted-foreground disabled:opacity-100" : undefined}
+          disabled={retryDisabled}
           onClick={() => void store.retryMemory()}
         >
-          {busy ? "Retrying…" : "Retry"}
+          {busy ? <RetryingLabel /> : "Retry"}
         </Button>
       </div>
     </Callout>

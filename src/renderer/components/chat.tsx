@@ -257,13 +257,15 @@ export const Chat = observer(function Chat({
     }
 
     const updateInset = () => {
-      const composerTop = dock
-        .querySelector<HTMLElement>(".workbench-composer")
+      // The stack starts at its first docked surface (a notice above the composer, or the
+      // composer itself), not at the dock's transparent gradient padding.
+      const stackTop = dock
+        .querySelector<HTMLElement>('[data-slot="composer-stack"]')
         ?.getBoundingClientRect().top;
       const inset =
-        composerTop === undefined
+        stackTop === undefined
           ? dock.offsetHeight
-          : layout.getBoundingClientRect().bottom - composerTop;
+          : layout.getBoundingClientRect().bottom - stackTop;
       layout.style.setProperty("--composer-dock-height", `${inset}px`);
     };
     updateInset();
@@ -352,6 +354,7 @@ export const Chat = observer(function Chat({
       )}
     >
       <div
+        data-slot="composer-stack"
         className={cn(
           "relative mx-auto w-full min-w-0",
           // Pane composers keep a stable gutter for Scroll to bottom on the right and a matching
