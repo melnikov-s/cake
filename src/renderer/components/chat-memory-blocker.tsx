@@ -19,11 +19,10 @@ const failureText = {
   "invalid-request":
     "Cake built an invalid summarization request. This is a Cake bug, not a problem with the model. Retry, or report it if it keeps happening.",
   authentication: "Sign in to the model’s provider or choose another model.",
-  // Only these two reasons are retried before the chat pauses (see memory-work.ts).
+  // Only these three reasons are retried before they are reported (see memory-work.ts).
   transient: `The provider did not respond after ${MEMORY_SUMMARY_ATTEMPTS} attempts. Try again or choose another model.`,
   "empty-summary": `The model returned an empty summary ${MEMORY_SUMMARY_ATTEMPTS} times. Try again or choose another model.`,
-  "tool-output":
-    "The model returned a tool call instead of a summary. Choose another model or retry.",
+  "tool-output": `The model returned a tool call instead of a summary ${MEMORY_SUMMARY_ATTEMPTS} times. Try again or choose another model.`,
   "output-limit": "The model reached its output limit. Choose another model or retry.",
   "completion-failed": "The model could not produce a summary. Try again or choose another model.",
 } satisfies Record<CakeChatMemoryBlocker["reason"], string>;

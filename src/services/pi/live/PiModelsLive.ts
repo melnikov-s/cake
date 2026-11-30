@@ -360,6 +360,10 @@ export const makePiModelsLive = (agentDirectory: string) =>
             const options: SimpleStreamOptions = {
               reasoning,
               maxTokens,
+              // Chat memory sends the coordinator's tools only to share its cached prefix.
+              // Forbid calls at the provider: prompt text alone ("Call no tools") was not
+              // enough, and a tool call fails the summary.
+              toolChoice: input.chat ? "none" : undefined,
               signal,
               fetch: capture?.fetch(),
               onPayload: (payload) => {
@@ -458,6 +462,8 @@ export const makePiModelsLive = (agentDirectory: string) =>
             // A cut-off utility reply is never a usable answer; report it instead of partial text.
             if (!input.chat && response.stopReason === "length")
               throw new Error("Model output was truncated at the model's output limit");
+            // Text beside a tool call is the preamble to that call, not a finished summary:
+            // the memory layer retries the call rather than salvaging it.
             if (
               input.chat &&
               (response.stopReason === "error" ||

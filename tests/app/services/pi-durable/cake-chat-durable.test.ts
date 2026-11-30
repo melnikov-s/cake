@@ -2645,22 +2645,29 @@ it.each(["warm", "cold"] as const)(
   },
 );
 
-it("retries intermittent empty summaries silently instead of pausing the chat", async () => {
-  const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true, false, {
-    strictSummaryFailures: true,
-  });
-  f.summarize
-    .mockResolvedValueOnce("")
-    .mockResolvedValueOnce("  \n")
-    .mockResolvedValue("Recovered on the third attempt");
-  await f.send("FLAKY_ORIGINAL ".repeat(100), "original");
-  await vi.waitFor(() => expect(f.summarize).toHaveBeenCalledTimes(3));
-  expect((await f.view()).text).toContain("Recovered on the third attempt");
-  expect(f.summarize).toHaveBeenCalledTimes(3);
-  expect(await f.blocker()).toBeUndefined();
-  expect(await f.notice()).toBeUndefined();
-  expect(await f.send("Next question", "next")).toMatchObject({ status: "done" });
-});
+it.each(["empty-summary", "tool-output"] as const)(
+  "retries intermittent %s replies silently instead of notifying or pausing",
+  async (reason) => {
+    const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true, false, {
+      strictSummaryFailures: true,
+    });
+    const failure = () =>
+      reason === "empty-summary"
+        ? Promise.resolve("  \n")
+        : Promise.reject(new PiModelCompletionError({ message: "PRIVATE", category: reason }));
+    f.summarize
+      .mockImplementationOnce(failure)
+      .mockImplementationOnce(failure)
+      .mockResolvedValue("Recovered on the third attempt");
+    await f.send("FLAKY_ORIGINAL ".repeat(100), "original");
+    await vi.waitFor(() => expect(f.summarize).toHaveBeenCalledTimes(3));
+    expect((await f.view()).text).toContain("Recovered on the third attempt");
+    expect(f.summarize).toHaveBeenCalledTimes(3);
+    expect(await f.blocker()).toBeUndefined();
+    expect(await f.notice()).toBeUndefined();
+    expect(await f.send("Next question", "next")).toMatchObject({ status: "done" });
+  },
+);
 
 it("reports a deterministic summary failure without retrying it", async () => {
   const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true, false, {

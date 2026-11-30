@@ -701,16 +701,18 @@ Failures persist as degraded, repairable nodes with a fixed category, selected m
 when resolved, and attempt count; diagnostics also include the original-entry range.
 Provider bodies, secrets and reasoning are discarded at the memory boundary. Pi returns
 provider failures as assistant messages; its retryability classifier identifies transient
-responses (429, 5xx, dropped connections, timeouts). Transient and empty/reasoning-only
-replies get three lifecycle-cancellable calls in total before a failure can pause the chat:
-transience backs off 250ms then 500ms, while an empty reply retries at once because it is
-stochastic, not load. Reasoning summaries get a 32,768-token output cap (bounded by the
-model's own limit), since adaptive reasoning spends the same cap as the text; the former
-2,048-token cap often ended at `length` with only thinking. Unknown exceptions, invalid
-requests, invalid model configuration, authentication failures, tool-call and
-transport-oversized replies are not retried. Configuration/auth failures suppress further
-calls within the same work pass. Five size-correction turns remain separate from this
-retry budget.
+responses (429, 5xx, dropped connections, timeouts). Transient, empty/reasoning-only and
+tool-call replies get three lifecycle-cancellable calls in total before the failure is
+reported as a notice or pause: transience backs off 250ms then 500ms, while empty and
+tool-call replies retry at once because they are stochastic, not load. Text beside a tool
+call is its preamble, never salvaged as a summary. Summaries send the coordinator's tools
+only to share its cached prefix, with provider `tool_choice: none`. Reasoning summaries
+get a 32,768-token output cap (bounded by the model's own limit), since adaptive reasoning
+spends the same cap as the text; the former 2,048-token cap often ended at `length` with
+only thinking. Unknown exceptions, invalid requests, invalid model configuration,
+authentication failures and transport-oversized replies are not retried.
+Configuration/auth failures suppress further calls within the same work pass. Five
+size-correction turns remain separate from this retry budget.
 
 Degraded nodes are never inputs to parent summaries. Their bounded text comes from
 retained originals or valid children, not previous excerpts. Old nested excerpt nodes

@@ -62,42 +62,50 @@ it.effect("exhausts the transient retry budget without exposing the provider bod
   }),
 );
 
-it.effect("retries an intermittent empty summary at once, then succeeds", () =>
-  Effect.gen(function* () {
-    let calls = 0;
-    const answer = yield* retryMemoryCompletion(async () => {
-      calls += 1;
-      if (calls < MEMORY_SUMMARY_ATTEMPTS)
-        throw new MemorySummaryError({ reason: "empty-summary" });
-      return "Recovered";
-    });
-    expect(answer).toBe("Recovered");
-    expect(calls).toBe(MEMORY_SUMMARY_ATTEMPTS);
-  }),
+const stochastic = {
+  "empty-summary": () => new MemorySummaryError({ reason: "empty-summary" }),
+  "tool-output": () =>
+    new PiModelCompletionError({ message: "PRIVATE_ARGUMENTS", category: "tool-output" }),
+} as const;
+const stochasticReasons = Object.keys(stochastic) as (keyof typeof stochastic)[];
+
+it.effect.each(stochasticReasons)(
+  "retries an intermittent %s reply at once, then succeeds",
+  (reason) =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const answer = yield* retryMemoryCompletion(async () => {
+        calls += 1;
+        if (calls < MEMORY_SUMMARY_ATTEMPTS) throw stochastic[reason]();
+        return "Recovered";
+      });
+      expect(answer).toBe("Recovered");
+      expect(calls).toBe(MEMORY_SUMMARY_ATTEMPTS);
+    }),
 );
 
-it.effect("reports empty-summary only after every attempt came back empty", () =>
+it.effect.each(stochasticReasons)("reports %s only after every attempt failed that way", (reason) =>
   Effect.gen(function* () {
     let calls = 0;
     const error = yield* Effect.flip(
       retryMemoryCompletion(async () => {
         calls += 1;
-        throw new MemorySummaryError({ reason: "empty-summary" });
+        throw stochastic[reason]();
       }),
     );
-    expect(error.reason).toBe("empty-summary");
+    expect(error.reason).toBe(reason);
     expect(calls).toBe(MEMORY_SUMMARY_ATTEMPTS);
+    expect(JSON.stringify(error)).not.toContain("PRIVATE_ARGUMENTS");
   }),
 );
 
 it.effect.each([
   new UnknownPiModelError({ provider: "fixture", modelId: "missing" }),
   new UnauthenticatedPiModelError({ provider: "fixture", modelId: "fixture" }),
-  new PiModelCompletionError({ message: "PRIVATE_BODY", category: "tool-output" }),
   new PiModelCompletionError({ message: "PRIVATE_BODY", category: "invalid-request" }),
   new PiModelCompletionError({ message: "PRIVATE_BODY", category: "output-limit" }),
   new Error("429 in unknown error text is not proof of transience"),
-])("does not retry deterministic, tool-only or unclassified failures %#", (error) =>
+])("does not retry deterministic or unclassified failures %#", (error) =>
   Effect.gen(function* () {
     let calls = 0;
     const failure = yield* Effect.flip(

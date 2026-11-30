@@ -85,6 +85,7 @@ describe("PiModels", () => {
         .mockImplementation(async (model, _context, options) => {
           assert.equal(options?.maxTokens, undefined);
           assert.equal(options?.reasoning, "low");
+          assert.equal(options?.toolChoice, undefined);
           return {
             role: "assistant",
             content: [{ type: "text", text: "Useful title " + "x".repeat(100) }],
@@ -224,7 +225,9 @@ describe("PiModels", () => {
         .mockImplementation(async (model, context, options) => {
           assert.equal(options?.maxTokens, maxTokens);
           assert.equal(context.systemPrompt, "Stable coordinator system and compaction rules");
+          // Tools stay for the shared cache prefix, but the summarizer may not call them.
           assert.deepEqual(context.tools, tools);
+          assert.equal(options?.toolChoice, "none");
           assert.deepEqual(
             context.messages.map((message) => message.role),
             ["user", "assistant", "user"],

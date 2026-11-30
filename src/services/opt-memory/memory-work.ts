@@ -56,14 +56,16 @@ const classify = (error: unknown): MemorySummaryError => {
 };
 
 /** Failures an identical call can fix. Pi's classifier marks provider transience (429, 5xx,
- * dropped connections, timeouts). An empty reply is stochastic: adaptive reasoning can spend
- * the whole output budget before any text. Everything else is deterministic. */
+ * dropped connections, timeouts). Empty and tool-call replies are stochastic model output:
+ * adaptive reasoning can spend the output budget before any text, and a model can emit a
+ * tool call despite tool_choice none. Everything else is deterministic. */
+const stochastic = new Set<MemorySummaryError["reason"]>(["empty-summary", "tool-output"]);
 const retryable = (error: MemorySummaryError) =>
-  error.reason === "transient" || error.reason === "empty-summary";
+  error.reason === "transient" || stochastic.has(error.reason);
 
 /** Idempotent completion only. MEMORY_SUMMARY_ATTEMPTS calls total, lifecycle-cancelled.
- * Transience backs off exponentially from 250ms; an empty reply is not load, so it retries
- * at once. Length correction is a separate bounded conversation in the tree. */
+ * Transience backs off exponentially from 250ms; stochastic output is not load, so it
+ * retries at once. Length correction is a separate bounded conversation in the tree. */
 export const retryMemoryCompletion = Effect.fn("Memory.complete")(
   (operation: (signal: AbortSignal) => Promise<string>) =>
     Effect.tryPromise({
@@ -76,7 +78,7 @@ export const retryMemoryCompletion = Effect.fn("Memory.complete")(
           Schedule.setInputType<MemorySummaryError>(),
           Schedule.while(({ input }) => retryable(input)),
           Schedule.modifyDelay(({ input, duration }) =>
-            Effect.succeed(input.reason === "empty-summary" ? Duration.zero : duration),
+            Effect.succeed(stochastic.has(input.reason) ? Duration.zero : duration),
           ),
         ),
       ),

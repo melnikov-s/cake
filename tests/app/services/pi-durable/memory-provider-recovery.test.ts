@@ -110,7 +110,7 @@ it.each(["transient", "authentication", "configuration", "tool-output", "empty-s
                   ? 0
                   : mode === "transient"
                     ? 2
-                    : mode === "empty-summary"
+                    : mode === "empty-summary" || mode === "tool-output"
                       ? 3
                       : 1,
               );
@@ -125,7 +125,7 @@ it.each(["transient", "authentication", "configuration", "tool-output", "empty-s
                 expect(reports.join(" ")).toContain(`"category":"${mode}"`);
                 expect(reports.join(" ")).toContain('"model":"openai/gpt-5-mini"');
                 expect(reports.join(" ")).toContain(
-                  `"attempts":${mode === "empty-summary" ? 3 : 1}`,
+                  `"attempts":${mode === "empty-summary" || mode === "tool-output" ? 3 : 1}`,
                 );
                 expect(reports.join(" ")).toMatch(/"fromEntryId":\d+,"throughEntryId":\d+/);
                 recovered = true;
