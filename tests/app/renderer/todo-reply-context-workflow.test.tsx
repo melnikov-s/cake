@@ -147,11 +147,13 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
       await user.click(screen.getByRole("button", { name: "Remove To-do · Task B" }));
       expect(focusA().getAttribute("aria-pressed")).toBe("true");
 
-      // Message replies use exactly the same existing attachment preview/remove/send path.
+      // Message replies summarize the quote without changing the draft or removal path.
       fireEvent.change(screen.getByRole("combobox"), { target: { value: "Keep my draft" } });
       await user.click(screen.getByRole("button", { name: "Reply to message" }));
       expect((screen.getByRole("combobox") as HTMLTextAreaElement).value).toBe("Keep my draft");
-      expect(screen.getByRole("button", { name: "Remove Reply to message" })).toBeDefined();
+      expect(
+        screen.getByRole("button", { name: "Preview quoted message: Older answer" }),
+      ).toBeDefined();
       await user.click(screen.getByRole("button", { name: "Remove Reply to message" }));
       await user.click(panel.getByRole("button", { name: "Attach to-do as context: Task B" }));
       await user.click(screen.getByRole("button", { name: "Send" }));

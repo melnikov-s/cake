@@ -15,6 +15,7 @@ import {
 import {
   TaskInputReference,
   MAX_PASTED_TEXT_BYTES,
+  messageReplyAttachmentName,
 } from "../../contracts/conversations/task-input";
 import { AttachmentUploadError } from "../../contracts/filesystem/attachment-uploads-errors";
 import { TaskInputStorage } from "./TaskInputStorage";
@@ -386,7 +387,7 @@ export const makeTaskInputStorageLive = (state: string) =>
         request: AttachmentReadInput,
         audience: "agent" | "renderer",
       ) {
-        const { reference } = yield* authorized(sessionId, request.reference);
+        const { reference, ownerSessionId } = yield* authorized(sessionId, request.reference);
         const original = yield* payload(reference.id);
         let bytes: Buffer | undefined;
         if (original.kind === "file") {
@@ -458,7 +459,7 @@ export const makeTaskInputStorageLive = (state: string) =>
             "Invalid text range. Offset must be within the attachment and limit between 1 and 48000 characters.",
           );
         const end = Math.min(text.length, offset + limit);
-        return {
+        const content = {
           kind: "text" as const,
           reference,
           text: text.slice(offset, end),
@@ -466,6 +467,9 @@ export const makeTaskInputStorageLive = (state: string) =>
           totalCharacters: text.length,
           nextOffset: end < text.length ? end : null,
         };
+        return audience === "renderer" && reference.name === messageReplyAttachmentName
+          ? { ...content, ownerSessionId }
+          : content;
       });
       const resolve = Effect.fn("TaskInputStorage.resolve")(
         (recipientSessionId: string, attachments: readonly Attachment[]) =>

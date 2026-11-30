@@ -12,6 +12,9 @@ import { DictationContext } from "./context/DictationContext";
 import type { DictationSubmission } from "./DictationStore";
 import { MessageReferencePreviewStore } from "./MessageReferencePreviewStore";
 import { incomingMessageReferences } from "../lib/incoming-message-references";
+import { messageReplyContext, messageReplyQuote } from "../lib/message-reply-context";
+import { messageReplyAttachmentName } from "../../contracts/conversations/task-input";
+import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { messageReferencesInText } from "../../contracts/conversations/message-reference-forwarding";
 import { sessionNotificationEntries } from "../../contracts/cake-chats/session-digest-reminder";
 import { SessionUpdateEntryStore } from "./SessionUpdateEntryStore";
@@ -491,9 +494,25 @@ export class ChatStore extends Store<ChatStoreProps> {
       part.kind === "text" && part.entryId === entryId ? [part.text] : [],
     );
     this.addReplyContext(
-      "Reply to message",
-      `> replying to message: ${entryId}\n\n${quoted.join("\n\n")}`,
+      messageReplyAttachmentName,
+      messageReplyQuote(entryId, quoted.join("\n\n")),
     );
+  }
+
+  /** Only reply references need the start of the vaulted quote before activation. */
+  async readMessageReply(sessionId: string, reference: string, signal: AbortSignal) {
+    const content = await ClientContext.consume(this)?.sessionChats.readAttachment(
+      { sessionId, reference, limit: 8_000 },
+      { signal: AbortSignal.any([this.signal, signal]) },
+    );
+    if (
+      content?.kind !== "text" ||
+      !content.ownerSessionId ||
+      !isCakeChatSessionId(content.ownerSessionId)
+    )
+      return undefined;
+    const reply = messageReplyContext(content.reference.name, content.text);
+    return reply && { ...reply, sessionId: content.ownerSessionId };
   }
 
   get canPasteImages() {

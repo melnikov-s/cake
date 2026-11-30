@@ -441,8 +441,10 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
       </Badge>
     ) : part.inputReference && behavior.messageReferenceSessionId ? (
       <AttachmentReference
+        key={`${behavior.messageReferenceSessionId}:${part.inputReference.id}`}
         sessionId={behavior.messageReferenceSessionId}
         reference={part.inputReference}
+        store={behavior.store}
       />
     ) : (
       <Badge variant="mono" className="w-fit rounded-xl">

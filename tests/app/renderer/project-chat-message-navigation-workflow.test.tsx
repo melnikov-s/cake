@@ -5,6 +5,8 @@ import { applySnapshot } from "r-state-tree";
 import { expect, it, vi } from "vitest";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import type { Client } from "../../../src/renderer/client/Client";
+import { attachmentLink } from "../../../src/contracts/conversations/message-reference";
+import type { TaskInputReference } from "../../../src/contracts/conversations/task-input";
 import { RendererRoot } from "../../../src/renderer/components/renderer-root";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { snapshot } from "../helpers/piRuntimeFixture";
@@ -101,6 +103,82 @@ it("jumps from Markdown in Project Chat to its exact assistant entry on an earli
   );
   expect(inspect).not.toHaveBeenCalled();
   expect(openExternalUrl).not.toHaveBeenCalled();
+});
+
+it("links a legacy reply without preview text to its original and keeps ordinary attachments lazy", async () => {
+  const quote = "> replying to message: 2507\n\n![image only](cake://image)";
+  const reply: TaskInputReference = {
+    kind: "input",
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "Reply to message",
+    mimeType: "text/plain",
+    byteLength: quote.length,
+  };
+  const paste: TaskInputReference = {
+    ...reply,
+    id: "00000000-0000-4000-8000-000000000002",
+    name: "Pasted text · 90 lines",
+  };
+  const readAttachment = vi.fn<Client["sessionChats"]["readAttachment"]>(async () => ({
+    kind: "text",
+    reference: reply,
+    ownerSessionId: sessionId,
+    text: quote,
+    offset: 0,
+    totalCharacters: quote.length,
+    nextOffset: null,
+  }));
+  using fixture = projectChatFixture({ sessionChats: { readAttachment } });
+  const { root } = fixture;
+  const chat = root.cakeChatCollectionStore.registry.load(sessionId);
+  const original = answer("2507", "Original answer");
+  applyConversationUpdate(chat.model, {
+    _tag: "Snapshot",
+    revision: 1,
+    snapshot: {
+      ...snapshot,
+      sessionId,
+      parts: [
+        original,
+        { ...answer("2600", "My reply"), role: "user" },
+        ...[reply, paste].map((inputReference): UiPart => ({
+          kind: "attachment",
+          id: inputReference.id,
+          name: inputReference.name,
+          attachmentKind: "file",
+          mediaType: inputReference.mimeType,
+          inputReference,
+        })),
+      ],
+    },
+  });
+  const interaction = chat.conversationSessionStore.chatStore.transcriptInteraction;
+  interaction.setTranscriptScrollPosition({ kind: "top" });
+  await root.navigationStore.openCakeChat(sessionId);
+  const openSession = vi.fn((id: string, entryId?: string) =>
+    root.navigationStore.openSessionLink(id, entryId),
+  );
+  using view = unmountOnDispose(
+    render(
+      <RendererRoot
+        rootStore={root}
+        openSession={openSession}
+        openExternalUrl={vi.fn()}
+        openSubagent={vi.fn()}
+      />,
+    ),
+  );
+  const fallback = await screen.findByRole("link", { name: "Go to original message" });
+  expect(fallback.textContent).toBe("Original message");
+  expect(fallback.getAttribute("href")).toBe(reference);
+  const pasteLink = screen.getByRole("link", { name: paste.name });
+  expect(pasteLink.getAttribute("href")).toBe(attachmentLink(sessionId, paste.id));
+  expect(readAttachment).toHaveBeenCalled();
+  for (const [request] of readAttachment.mock.calls)
+    expect(request).toEqual({ sessionId, reference: reply.id, limit: 8_000 });
+  await userEvent.setup().click(fallback);
+  await act(async () => await openSession.mock.results[0]?.value);
+  expect(interaction.selectedMessageId).toBe(original.id);
 });
 
 // Drain the open's scheduled frame before initial observation is allowed to publish.

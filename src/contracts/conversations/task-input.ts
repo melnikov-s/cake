@@ -10,6 +10,9 @@ export const TaskInputReference = Schema.Struct({
 });
 export interface TaskInputReference extends Schema.Schema.Type<typeof TaskInputReference> {}
 
+/** Reserved label of the text attachment used for a message reply quote. */
+export const messageReplyAttachmentName = "Reply to message";
+
 export const inputRefsSchema = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
 ).check(Schema.isMaxLength(20));

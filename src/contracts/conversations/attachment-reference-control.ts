@@ -31,25 +31,36 @@ export const isAttachmentImageMimeType = (mimeType: string) =>
 
 export const AGENT_ATTACHMENT_IMAGE_LIMIT = 8_000_000;
 
-const attachmentContent = (imageByteLimit: number) =>
-  Schema.Union([
-    Schema.Struct({
-      kind: Schema.Literal("image"),
-      reference: TaskInputReference,
-      data: Schema.String.check(Schema.isMaxLength(Math.ceil(imageByteLimit / 3) * 4)),
-      mimeType: Schema.Literals(attachmentImageMimeTypes),
-    }),
-    Schema.Struct({
-      kind: Schema.Literal("text"),
-      reference: TaskInputReference,
-      text: Schema.String.check(Schema.isMaxLength(48_000)),
-      offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-      totalCharacters: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-      nextOffset: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-    }),
-  ]);
-export const AttachmentContent = attachmentContent(AGENT_ATTACHMENT_IMAGE_LIMIT);
+const imageAttachmentContent = (imageByteLimit: number) =>
+  Schema.Struct({
+    kind: Schema.Literal("image"),
+    reference: TaskInputReference,
+    data: Schema.String.check(Schema.isMaxLength(Math.ceil(imageByteLimit / 3) * 4)),
+    mimeType: Schema.Literals(attachmentImageMimeTypes),
+  });
+
+const textAttachmentContent = Schema.Struct({
+  kind: Schema.Literal("text"),
+  reference: TaskInputReference,
+  text: Schema.String.check(Schema.isMaxLength(48_000)),
+  offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  totalCharacters: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  nextOffset: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+});
+
+export const AttachmentContent = Schema.Union([
+  imageAttachmentContent(AGENT_ATTACHMENT_IMAGE_LIMIT),
+  textAttachmentContent,
+]);
 export type AttachmentContent = Schema.Schema.Type<typeof AttachmentContent>;
 
 /** Renderer previews may reload any supported original within the admission budget. */
-export const AttachmentDisplayContent = attachmentContent(MAX_PASTED_TEXT_BYTES);
+export const AttachmentDisplayContent = Schema.Union([
+  imageAttachmentContent(MAX_PASTED_TEXT_BYTES),
+  Schema.Struct({
+    ...textAttachmentContent.fields,
+    // Entry IDs in reply quotes are local to the input's owner, not the viewer.
+    ownerSessionId: Schema.optionalKey(Schema.NonEmptyString),
+  }),
+]);
+export type AttachmentDisplayContent = Schema.Schema.Type<typeof AttachmentDisplayContent>;

@@ -11,11 +11,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 import { openProjectChat, openSession } from "./fixtures/workspace-navigation";
+import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
+import { messageReference } from "../../src/contracts/conversations/message-reference";
+
+const earlierAnswer = (surface: string) =>
+  `### Earlier ${surface} answer\n\nKeep the original transcript available so readers can verify which recommendation they are replying to without copying its entire history.`;
 
 const repository = resolve(import.meta.dirname, "../..");
 
 for (const theme of ["dark", "light"] as const)
-  test(`permanent chat replies preserve drafts, focus the new line and send readable references (${theme})`, async () => {
+  test(`permanent chat replies preserve drafts, focus the new line and send readable references (${theme})`, async ({}, testInfo) => {
     test.setTimeout(90_000);
     const root = await mkdtemp(join(tmpdir(), "cake-permanent-chat-reply-"));
     const paths = {
@@ -80,6 +85,11 @@ for (const theme of ["dark", "light"] as const)
         },
       ];
       state.data.defaultModelPresetId = presetId;
+      state.data.cakeChatPreferences = {
+        instructions: "",
+        memoryViewBytes: 128_000,
+        summarizationModel: { source: "inherit" },
+      };
       await writeFile(applicationPath, JSON.stringify(state));
 
       const hash = createHash("sha256").update(paths.project).digest("hex");
@@ -105,7 +115,7 @@ for (const theme of ["dark", "light"] as const)
               model: [
                 {
                   role: "assistant",
-                  content: [{ type: "text", text: `Earlier ${surface} answer` }],
+                  content: [{ type: "text", text: earlierAnswer(surface!) }],
                   timestamp: 2,
                   api: "anthropic-messages",
                   provider: "anthropic",
@@ -174,6 +184,12 @@ for (const theme of ["dark", "light"] as const)
       });
       const page = await app.firstWindow();
       await page.emulateMedia({ reducedMotion: "reduce" });
+      if (theme === "dark") {
+        await app.evaluate(({ BrowserWindow }) => {
+          BrowserWindow.getAllWindows()[0]!.setContentSize(820, 700);
+        });
+        await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(820);
+      }
       // Launch starts in global Cake Chat (40566199); open the seeded Project Session first.
       await openSession(page, "How should agents capture Cake UI changes?");
       await expect(
@@ -206,6 +222,7 @@ for (const theme of ["dark", "light"] as const)
           newest.getByRole("button", { name: "Reply to message", exact: true }),
         ).toHaveCount(0);
         const id = entryIds.get(surface)!;
+        const sessionId = surface === "Cake Chat" ? CAKE_CHAT_SESSION_ID : `project-chat:${hash}`;
         const original = page.locator(`[data-part-id="entry-${id}-text-0"] article`).first();
         const reply = original.getByRole("button", { name: "Reply to message", exact: true });
         // Scroll to an old message using the transcript, not the composer.
@@ -265,9 +282,14 @@ for (const theme of ["dark", "light"] as const)
         await expect(input).toHaveValue(sent);
         await input
           .locator("xpath=ancestor::form")
-          .getByRole("button", { name: "Reply to message", exact: true })
+          .getByRole("button", {
+            name: `Preview quoted message: Earlier ${surface} answer Keep the original transcript`,
+            exact: false,
+          })
           .click();
-        await expect(page.locator("pre").filter({ hasText: reference })).toBeVisible();
+        const quote = page.locator("pre").filter({ hasText: reference });
+        await expect(quote).toBeVisible();
+        expect(await quote.textContent()).toBe(`${reference}\n\n${earlierAnswer(surface)}`);
         await input.press("Escape");
         await input.focus();
         await input.press("Enter");
@@ -298,6 +320,48 @@ for (const theme of ["dark", "light"] as const)
             exact: true,
           }),
         ).toHaveCount(0);
+
+        const sentArticle = sentMessage.locator("xpath=ancestor::article");
+        const sentLink = sentArticle.getByRole("link", {
+          name: `Go to original message: Earlier ${surface} answer Keep the original transcript`,
+          exact: false,
+        });
+        await expect(sentLink).toHaveAttribute("href", messageReference(sessionId, id));
+        await expect(sentLink.locator('[data-slot="message-reply-icon"] svg')).toBeVisible();
+        const label = sentLink.locator('[data-slot="message-reply-label"]');
+        await expect(label).toHaveText(/…$/);
+        expect(await label.evaluate((element) => getComputedStyle(element).textOverflow)).toBe(
+          "ellipsis",
+        );
+        await expect(
+          sentArticle.getByRole("button", { name: "Copy attachment link" }),
+        ).toBeVisible();
+        if (surface === "Project Chat") {
+          if (theme === "dark") {
+            await expect(label).toBeInViewport();
+            expect(
+              await label.evaluate((element) => ({
+                clipped: element.scrollWidth > element.clientWidth,
+                whiteSpace: getComputedStyle(element).whiteSpace,
+              })),
+            ).toEqual({ clipped: true, whiteSpace: "nowrap" });
+            await expect(sentLink.locator('[data-slot="message-reply-icon"] svg')).toBeInViewport();
+          }
+          const path = testInfo.outputPath(`sent-reply-${theme}.png`);
+          await page.screenshot({ path, animations: "disabled" });
+          await testInfo.attach(`sent-reply-${theme}`, { path, contentType: "image/png" });
+        }
+
+        await expect(original).not.toBeInViewport();
+        await sentLink.click();
+        const selectedOriginal = scroller
+          .locator('[data-slot="transcript-item"][aria-current="true"]')
+          .locator(`[data-part-id="entry-${id}-text-0"] article`)
+          .first();
+        await expect(selectedOriginal).toBeInViewport();
+        await expect(
+          selectedOriginal.getByRole("heading", { name: `Earlier ${surface} answer` }),
+        ).toBeVisible();
       }
     } finally {
       await app?.close();

@@ -139,6 +139,10 @@ No storage paths or contents are exposed by copying/opening a link into agent co
 File/input chips and previews expose **Copy attachment link**; message metadata retains
 pinned `inputReference` identities from Project attachment envelopes. Message reads
 strip those envelopes so reading a message does not implicitly read its attachments.
+Message replies are the exception in the transcript UI: a mounted reply reads the
+start of its authorized text attachment to summarize the quote and link to the exact
+message in the vault owner's chat. Its copy-attachment action and agent-visible quote
+are unchanged. Without a readable reply header the regular attachment link remains.
 
 The contract and link codec live in
 `src/contracts/conversations/message-reference.ts`; Pi entry projection lives in
