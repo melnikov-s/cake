@@ -11,6 +11,20 @@ export function reviewTranscriptText(parts: readonly Schema.Json[]) {
   });
 }
 
+export const SemanticReviewTarget = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("branch"),
+    workspacePath: Schema.NonEmptyString,
+    base: Schema.NonEmptyString,
+    tip: Schema.NonEmptyString,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("tree"),
+    workspacePath: Schema.NonEmptyString,
+    parentSessionId: Schema.NonEmptyString,
+  }),
+]);
+export type SemanticReviewTarget = typeof SemanticReviewTarget.Type;
 const symbol = Schema.Struct({
   name: Schema.String,
   kind: Schema.String,
@@ -39,3 +53,10 @@ export const SemanticReviewSnapshot = Schema.Struct({
   files: Schema.Array(SemanticReviewFile),
 });
 export interface SemanticReviewSnapshot extends Schema.Schema.Type<typeof SemanticReviewSnapshot> {}
+export const SemanticReviewResult = Schema.Struct({
+  ...SemanticReviewSnapshot.fields,
+  members: Schema.Array(
+    Schema.Struct({ sessionId: Schema.NonEmptyString, workingDirectory: Schema.NonEmptyString }),
+  ),
+});
+export interface SemanticReviewResult extends Schema.Schema.Type<typeof SemanticReviewResult> {}

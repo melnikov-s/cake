@@ -399,6 +399,20 @@ export const makeContributionRepository = (projectPath: string, git: GitService)
   return {
     inspect,
     sourceTip,
+    retiredEvidence: Effect.fn("WorktreeContribution.retiredEvidence")(function* (
+      record: WorktreeRecord,
+    ) {
+      if (!record.contributionRef) return yield* failure("No retained contribution checkpoint");
+      const { checkpoint } = yield* load(record.contributionRef);
+      if (checkpoint.retiredSource !== checkpoint.source || checkpoint.pending)
+        return yield* failure("No settled retirement checkpoint");
+      if (checkpoint.reason) return unavailable(checkpoint.source, checkpoint.reason);
+      return {
+        baseline: yield* resolve(checkpoint.baseline),
+        tip: yield* resolve(checkpoint.source),
+        unavailableReason: null,
+      };
+    }),
     hasPending,
     initialize,
     checkpoint,

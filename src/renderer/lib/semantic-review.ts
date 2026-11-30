@@ -14,6 +14,7 @@ export interface ReviewDocument {
   title: string;
   target: ReviewTarget;
   parentId: string;
+  workspacePath: string;
   files: ReviewFile[];
   related: ReviewFile[];
   subjects: string[];
@@ -31,34 +32,32 @@ export async function startReview(
   if (!parentId || !initial) throw new Error("Select a Project Session to review.");
   const owner = store.props.workspacePath();
   const catalog = root.sessionCatalogStore;
-  const ids = new Set([parentId]);
-  if (target === "tree")
-    for (const id of ids) {
-      for (const s of catalog.sessions)
-        if ((s.familyParentSessionId ?? s.parentSessionId) === id) ids.add(s.sessionId);
-    }
-  const paths = new Set([owner]);
+  if (target === "branch" && !initial.base) throw new Error("No comparison base for this branch.");
+  const snap = await root.client.managedWorktrees.semanticReview(
+    target === "tree"
+      ? { kind: "tree", workspacePath: owner, parentSessionId: parentId }
+      : { kind: "branch", workspacePath: owner, base: initial.base!, tip: initial.headRevision },
+  );
   const context: string[] = [];
   const notes: string[] = [];
   if (target === "tree")
-    for (const id of ids) {
+    for (const { sessionId: id, workingDirectory } of snap.members) {
       const summary = catalog.find(id);
-      if (summary) paths.add(summary.workingDirectory);
       let excerpts =
         root.sessionRegistry
           .peekSession(id)
           ?.canonicalParts.flatMap((p) =>
             p.kind === "text" && p.status === "complete" ? [p.text] : [],
           ) ?? [];
-      if (!excerpts.length && summary) {
+      if (!excerpts.length) {
         try {
           const preview = await root.client.projectSessions.inspect({
-            workingDirectory: summary.workingDirectory,
+            workingDirectory,
             sessionId: id,
           });
           excerpts = reviewTranscriptText(preview.parts);
         } catch {
-          notes.push("Transcript unavailable: " + summary.title);
+          notes.push("Transcript unavailable: " + (summary?.title ?? id));
         }
       }
       context.push(
@@ -70,46 +69,12 @@ export async function startReview(
             .join("\n"),
       );
     }
-  const files: ReviewFile[] = [];
-  const related: ReviewFile[] = [];
-  const subjects: string[] = [];
-  const ranges: { base: string; tip: string }[] = [];
-  for (const workspacePath of paths) {
-    const record = catalog.managedWorktree(workspacePath);
-    const retired =
-      workspacePath !== owner && (record?.state === "resolved" || record?.state === "landed");
-    const data =
-      workspacePath === owner
-        ? initial
-        : retired
-          ? undefined
-          : await root.client.managedWorktrees.inspectChanges({ workspacePath, base: undefined });
-    const base =
-      target === "tree"
-        ? (data?.baseRevision ?? record?.baseCommit ?? data?.branchPointRevision)
-        : data?.base;
-    const tip = data?.headRevision ?? record?.landedSourceCommit;
-    if (!base || !tip) {
-      notes.push(`No recorded comparison range for ${data?.branch ?? workspacePath}.`);
-      continue;
-    }
-    if (!ranges.some((r) => r.base === base && r.tip === tip)) ranges.push({ base, tip });
-  }
-  const [first, ...children] = ranges;
-  if (first) {
-    const snap = await root.client.managedWorktrees.semanticReview({
-      workspacePath: owner,
-      ...first,
-      children,
-      branchBase: target === "branch",
-    });
-    subjects.push(...snap.subjects);
-    for (const f of snap.related) related.push({ ...f, key: f.path, branch: initial.branch });
-    for (const f of snap.files) files.push({ ...f, key: f.path, branch: initial.branch });
-  }
+  const files = snap.files.map((f) => ({ ...f, key: f.path, branch: initial.branch }));
+  const related = snap.related.map((f) => ({ ...f, key: f.path, branch: initial.branch }));
+  const subjects = [...snap.subjects];
   const title =
     target === "tree"
-      ? `${initial.branch} · Parent + ${ids.size - 1} child session${ids.size === 2 ? "" : "s"}`
+      ? `${initial.branch} · Parent + ${snap.members.length - 1} child session${snap.members.length === 2 ? "" : "s"}`
       : `${initial.branch} → ${initial.base ?? "base"}`;
   const index = files
     .map(
@@ -125,6 +90,7 @@ export async function startReview(
     {
       view: "semantic-review",
       path: title,
+      semanticTarget: target,
       start: { diffLine: 0 },
       end: { diffLine: 0 },
       contextBefore: "",
@@ -141,6 +107,7 @@ export async function startReview(
     title,
     target,
     parentId,
+    workspacePath: owner,
     files,
     related,
     subjects,

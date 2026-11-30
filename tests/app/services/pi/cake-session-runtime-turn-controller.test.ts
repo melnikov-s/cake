@@ -13,7 +13,11 @@ import type { Attachment } from "../../../../src/contracts/conversations/session
 import { describe, expect, it, vi } from "vitest";
 import { createCakeSessionRuntimeTurnController } from "../../../../src/services/pi/runtime/cake-session-runtime-turn-controller";
 import { TurnCanceledError } from "../../../../src/services/pi/runtime/RuntimeTurnCompletion";
-import { encodeCrossSessionMessage } from "../../../../src/contracts/conversations/cross-session-message";
+import { reviewFeedbackMessage } from "../../../../src/contracts/reviews/review-feedback";
+import {
+  parseCrossSessionMessage,
+  encodeCrossSessionMessage,
+} from "../../../../src/contracts/conversations/cross-session-message";
 import { projectQueuedMessages } from "../../../../src/services/pi/runtime/queued-message-projection";
 import { projectConversationDisplay } from "../../../../src/services/pi/runtime/conversation-display-projection";
 import { appendToolPrunedBranch } from "../../../../src/services/pi/runtime/session-tool-prune";
@@ -900,6 +904,22 @@ describe("CakeSessionRuntime turn controller", () => {
       projectQueuedMessages([], [addResponseModeReminder("Visible text", "voice")])[0],
     ).toMatchObject({ text: "Visible text" });
   });
+  it.each(["!printf fixture", "/compact fixture", "  leading whitespace\n\ntrailing whitespace  "])(
+    "delivers reviewer edits literally, not as composer commands (%j)",
+    async (body) => {
+      const { controller, session } = createFixture();
+      const encoded = reviewFeedbackMessage("review-session", body);
+      await controller.prompt(encoded, "prompt", [], false);
+      expect(session.executeBash).not.toHaveBeenCalled();
+      expect(session.compact).not.toHaveBeenCalled();
+      const content = vi.mocked(session.prompt).mock.calls[0]?.[0];
+      expect(content).toBe(encoded);
+      expect(parseCrossSessionMessage(encoded)).toMatchObject({
+        text: body,
+        metadata: { sender: { sessionId: "review-session" } },
+      });
+    },
+  );
   it("voice decoration preserves built-in commands, attachments, cross-session provenance and presentation guidance", async () => {
     const { controller, session } = createFixture();
     await controller.prompt(

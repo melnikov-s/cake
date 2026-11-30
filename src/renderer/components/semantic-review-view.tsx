@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { NestedChat } from "./nested-chat";
+import { Textarea } from "./ui/textarea";
+import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
+import { DiffView } from "./ai-elements/diff-view";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
 import { ReviewArchitecture } from "./review-architecture";
@@ -45,26 +48,6 @@ function Tree({
         ),
       )}
     </>
-  );
-}
-function Patch({ lines }: { lines: string[] }) {
-  return (
-    <pre className="overflow-auto rounded-md border border-border bg-muted/25 py-2 text-xs leading-5">
-      {lines.map((l, i) => (
-        <div
-          key={i}
-          className={
-            l.startsWith("+")
-              ? "bg-success/10 px-3 text-success"
-              : l.startsWith("-")
-                ? "bg-destructive/10 px-3 text-destructive"
-                : "px-3"
-          }
-        >
-          {l || " "}
-        </div>
-      ))}
-    </pre>
   );
 }
 function changedLines(before: string, after: string) {
@@ -209,7 +192,8 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                       Draft from Review Chat
                     </button>
                   </div>
-                  <textarea
+                  <Textarea
+                    dictation
                     id="review-output"
                     className="min-h-[45vh] w-full resize-y rounded-md border border-border bg-muted/25 p-4 leading-relaxed"
                     value={output}
@@ -234,11 +218,11 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                         onClick={() =>
                           void action(
                             () =>
-                              root.client.sessionChats.prompt({
-                                sessionId: doc.parentId,
+                              root.client.discussionSessions.sendReviewFeedback({
+                                parentSessionId: doc.parentId,
+                                workingDirectory: doc.workspacePath,
+                                threadId: doc.thread,
                                 text: output,
-                                attachments: [],
-                                renderUserMessageAsMarkdown: false,
                               }),
                             "Sent to parent session",
                           )
@@ -265,23 +249,29 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                       </p>
                     </div>
                     <div className="flex gap-2 text-xs">
-                      {["Summary", file.status === "E" ? "Source" : "Diff"].map((x, i) => (
-                        <button
-                          key={x}
-                          aria-pressed={raw === !!i}
-                          className="rounded border border-border px-2 py-1 aria-pressed:bg-muted"
-                          onClick={() => setRaw(!!i)}
-                        >
-                          {x}
-                        </button>
-                      ))}
+                      <SegmentedControlGroup size="sm" aria-label="File view">
+                        {["Summary", file.status === "E" ? "Source" : "Diff"].map((label, i) => (
+                          <SegmentedControlButton
+                            key={label}
+                            active={raw === Boolean(i)}
+                            size="sm"
+                            onClick={() => setRaw(Boolean(i))}
+                          >
+                            {label}
+                          </SegmentedControlButton>
+                        ))}
+                      </SegmentedControlGroup>
                       <button className={link} disabled={!chat} onClick={() => ask(file)}>
                         Ask in chat
                       </button>
                     </div>
                   </div>
                   {raw ? (
-                    <Patch lines={(file.diff || file.note).split("\n")} />
+                    file.status === "E" || !file.diff ? (
+                      <pre className="overflow-auto text-xs">{file.diff || file.note}</pre>
+                    ) : (
+                      <DiffView diff={file.diff} filePath={file.path} />
+                    )
                   ) : (
                     <>
                       <p>
@@ -307,7 +297,12 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                                   </span>
                                 </summary>
                                 <div className="mt-2">
-                                  <Patch lines={changedLines(s.before, s.after)} />
+                                  <DiffView
+                                    diff={changedLines(s.before, s.after).join("\n")}
+                                    filePath={file.path}
+                                    label={s.name}
+                                    headerClassName="hidden"
+                                  />
                                 </div>
                               </details>
                             ))}

@@ -1,3 +1,4 @@
+import { reviewFeedbackMessage } from "../../contracts/reviews/review-feedback";
 import { DiscussionTitleRequests } from "../../services/discussion-sessions/DiscussionTitleRequests";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
@@ -603,6 +604,35 @@ const deliverFirstPrompt = Effect.fn("DiscussionSessions.deliverFirstPrompt")(fu
   });
   yield* environment.refreshParentIndex(prepared.record).pipe(asError("start"));
   return { turnId, thread: projectThread(prepared.record) };
+});
+
+/** Renderer-only explicit dispatch. Stored review ownership, not a caller-supplied recipient, selects the destination. */
+export const sendReviewFeedback = Effect.fn("DiscussionSessions.sendReviewFeedback")(function* (
+  target: DiscussionSessionTarget,
+  text: string,
+) {
+  const environment = yield* DiscussionSessionEnvironment;
+  const record = yield* environment
+    .get(target.workingDirectory, target.parentSessionId, target.threadId)
+    .pipe(asError("sendReviewFeedback"));
+  if (
+    record.anchor.view !== "semantic-review" ||
+    record.anchor.semanticTarget !== "tree" ||
+    !record.sidecarSessionId ||
+    !text.trim()
+  )
+    return yield* new DiscussionSessionError({
+      operation: "sendReviewFeedback",
+      message: "A session-tree review and nonempty feedback are required.",
+    });
+  const parent = yield* parentHandle({
+    workingDirectory: record.workingDirectory,
+    parentSessionId: record.parentSessionId,
+    threadId: record.id,
+  });
+  yield* parent
+    .prompt(reviewFeedbackMessage(record.sidecarSessionId, text), [])
+    .pipe(asError("sendReviewFeedback"));
 });
 
 /** Creates a Discussion Session and delivers its first prompt to a new sidecar. */

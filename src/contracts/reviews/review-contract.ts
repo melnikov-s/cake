@@ -18,6 +18,7 @@ const reviewPointSchema = Schema.Struct({
 });
 const reviewAnchorSchema = Schema.Struct({
   path: bounded(1, 8_192),
+  semanticTarget: Schema.optionalKey(Schema.Literals(["branch", "tree"])),
   view: Schema.optional(
     Schema.Literals(["file", "message", "session", "artifact", "semantic-review"]),
   ),

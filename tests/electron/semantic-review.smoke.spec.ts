@@ -162,7 +162,12 @@ for (const theme of ["light", "dark"] as const)
         .getByRole("button", { name: /review-pane.ts/ })
         .click();
       await dialog.getByText("paneWidth", { exact: true }).click();
-      await expect(dialog.getByText("+ paneWidth = 334", { exact: true })).toBeVisible();
+      await expect(
+        dialog
+          .getByRole("table", { name: "Code changes" })
+          .getByRole("row")
+          .filter({ hasText: /\+\s*paneWidth = 334/ }),
+      ).toBeVisible();
       await page.screenshot({ path: info.outputPath(`${theme}-file.png`) });
       await dialog.getByRole("button", { name: "Diff", exact: true }).click();
       await expect(dialog.getByText(/diff --git/)).toBeVisible();
@@ -196,10 +201,14 @@ for (const theme of ["light", "dark"] as const)
         await composer.fill("Shorten the proposed prompt");
         await composer.press("Enter");
         await expect(output).toHaveValue("Verify the contract.");
+        const edited = "!printf literal-review-feedback";
+        await output.fill(edited);
         expect(server.assistantRequests).toHaveLength(3);
         await dialog.getByRole("button", { name: "Send to Parent session" }).click();
         await expect.poll(() => server.assistantRequests.length).toBe(4);
-        expect(server.assistantRequests[3]).toContain("Verify the contract.");
+        expect(server.assistantRequests[3]).toContain(edited);
+        expect(server.assistantRequests[3]).toContain("Show me what’s ready to merge.");
+        expect(server.assistantRequests[3]).not.toContain("You are Review Chat.");
       } else {
         await expect(dialog.getByRole("button", { name: "Send to Parent session" })).toHaveCount(0);
         // An ordinary Project Session intercepts this prefix as a shell command.

@@ -57,6 +57,11 @@ export const DiscussionRpc = RpcGroup.make(
     success: DiscussionSessionAcceptedTurn,
     error: DiscussionSessionError,
   }),
+  Rpc.make("discussionSessions.sendReviewFeedback", {
+    payload: { ...DiscussionSessionTarget.fields, text: DiscussionSessionStartInput.fields.text },
+    success: Schema.Void,
+    error: DiscussionSessionError,
+  }),
   Rpc.make("discussionSessions.merge", {
     payload: DiscussionSessionTarget,
     success: DiscussionSessionMergeResult,

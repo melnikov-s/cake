@@ -20,6 +20,7 @@ const DiscussionPoint = Schema.Struct({
 });
 export const DiscussionAnchor = Schema.Struct({
   path: boundedPath,
+  semanticTarget: Schema.optionalKey(Schema.Literals(["branch", "tree"])),
   view: Schema.optionalKey(
     Schema.Literals(["file", "message", "session", "artifact", "semantic-review"]),
   ),

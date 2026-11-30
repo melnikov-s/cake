@@ -1,4 +1,4 @@
-import * as semanticReview from "../../domain/worktrees/semanticReview";
+import { inspectTarget } from "../../domain/worktrees/semanticReviewTarget";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
 import { Effect, Stream } from "effect";
 import * as managedWorktrees from "../../domain/worktrees/managedWorktrees";
@@ -21,7 +21,7 @@ export const managedWorktreeHandlers = ManagedWorktreeRpc.of({
   "managedWorktrees.confirmAgentPrompt": (request) =>
     Effect.flatMap(RendererConnection, () => worktreeLandings.confirmAgentPrompt(request)),
   "managedWorktrees.semanticReview": (input) =>
-    Effect.flatMap(RendererConnection, () => semanticReview.inspect(input)),
+    Effect.flatMap(RendererConnection, () => inspectTarget(input)),
   "managedWorktrees.inspectChanges": ({ workspacePath, base }) =>
     Effect.flatMap(RendererConnection, () => worktreeChanges.inspect(workspacePath, { base })),
   "managedWorktrees.observeCatalog": () => worktreeCatalog.observe(),

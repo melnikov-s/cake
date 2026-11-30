@@ -71,7 +71,10 @@ import type {
   InlineWidgetLanguage,
 } from "../../contracts/widgets/inline-widget-contract";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
-import type { SemanticReviewSnapshot } from "../../contracts/reviews/semantic-review";
+import type {
+  SemanticReviewTarget,
+  SemanticReviewResult,
+} from "../../contracts/reviews/semantic-review";
 import type { WorktreeChanges } from "../../contracts/worktrees/worktree-changes";
 import type { VscodeEditorAction } from "../../contracts/vscode/vscode-editor-action";
 import type {
@@ -396,15 +399,9 @@ interface ManagedWorktreeCommands {
   ): Promise<void>;
   /** `base` is the user's comparison choice; otherwise the backend infers it. */
   semanticReview(
-    input: {
-      workspacePath: string;
-      base: string;
-      tip: string;
-      branchBase?: boolean;
-      children?: readonly { base: string; tip: string }[];
-    },
+    input: SemanticReviewTarget,
     options?: ClientCommandOptions,
-  ): Promise<SemanticReviewSnapshot>;
+  ): Promise<SemanticReviewResult>;
   inspectChanges(
     input: { workspacePath: string; base: string | undefined },
     options?: ClientCommandOptions,

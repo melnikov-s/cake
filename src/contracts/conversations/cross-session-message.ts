@@ -260,10 +260,7 @@ export function parseCrossSessionMessage(
         resultDelivery,
         expectsResponse: resultDelivery !== "ignore",
       }),
-      text: content
-        .slice(end + suffix.length)
-        .replace(/^\s*\n/, "")
-        .trimStart(),
+      text: content.slice(end + suffix.length).replace(/^\r?\n\r?\n/, ""),
     };
   } catch {
     return undefined;
