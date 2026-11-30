@@ -40,7 +40,10 @@ import { createAgentControlOperations } from "../domain/subagents/cake-subagent-
 import { createCoordinatorOperations } from "../domain/cake-chats/cake-coordinator-operations";
 import { withChatContextLimit } from "../domain/cake-chats/cake-chat-context-limit-setting";
 import { createProjectCanvasOperations } from "../domain/project-canvas/project-canvas-operations";
-import { createProjectTodoOperations } from "../domain/projects/project-todo-operations";
+import {
+  createProjectTodoOperations,
+  createProjectTodoRecommendationOperation,
+} from "../domain/projects/project-todo-operations";
 import { createProjectChatInstructionOperations } from "../domain/projects/project-chat-instruction-operations";
 import { createCakeChatInstructionOperations } from "../domain/cake-chats/cake-chat-instruction-operations";
 import { createCakeChatProjectOperations } from "../domain/projects/cake-chat-project-operations";
@@ -266,6 +269,9 @@ export function coordinatorCakeOperations(
         ? createProjectChatInstructionOperations(options.projectChatInstructions)
         : []),
       ...(options.projectTodos ? createProjectTodoOperations(options.projectTodos) : []),
+      ...(!access?.fullControl && options.recommendProjectTodo
+        ? [createProjectTodoRecommendationOperation(options.recommendProjectTodo)]
+        : []),
       ...(options.projectCanvas ? createProjectCanvasOperations(options.projectCanvas) : []),
       ...(options.cakeChatWorktrees
         ? createCakeChatWorktreeOperations(options.cakeChatWorktrees)
@@ -301,6 +307,7 @@ export function configureCakeSessionRuntime(
   const {
     automationControl,
     projectTodos,
+    recommendProjectTodo,
     projectCanvas,
     messageReferenceControl,
     attachmentReferenceControl,
@@ -339,6 +346,7 @@ export function configureCakeSessionRuntime(
   const featureOptions: CakeOperationOptions = {
     automationControl,
     projectTodos,
+    recommendProjectTodo,
     projectCanvas,
     messageReferenceControl,
     attachmentReferenceControl,

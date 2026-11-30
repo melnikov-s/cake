@@ -12,6 +12,7 @@ import {
   ProjectTodoSnooze,
   ProjectTodoUnsnooze,
   ProjectTodoSelection,
+  ProjectTodoRecommendation,
   PROJECT_TODO_AUTO_COMPLETION_RULE,
   PROJECT_TODO_CLOSING_RULE,
   PROJECT_TODO_CREATION_RULE,
@@ -21,6 +22,32 @@ import {
   projectTodoCompletionSummary,
   type ProjectTodoControl,
 } from "../../contracts/projects/project-todos";
+
+export function createProjectTodoRecommendationOperation(
+  recommend: (
+    input: ProjectTodoRecommendation,
+    signal: AbortSignal,
+  ) => Promise<ProjectTodoRecommendation>,
+): CakeOperationDefinition {
+  return {
+    command: "todos.recommend",
+    topic: "todos",
+    summary: "Pick the next to-do for the Project Chat composer",
+    guidance: [
+      "Choose one open, non-snoozed to-do in this Project Chat. Give a short reason why it is worth doing next. Keep a valid pick unless priorities change.",
+      "Needs attention takes priority in the composer. A pick never edits a to-do, changes focus, sends a notification or starts work.",
+    ],
+    inputSchema: ProjectTodoRecommendation,
+    outputSchema: ProjectTodoRecommendation,
+    examples: [
+      { input: { id: "00000000-0000-4000-8000-000000000001", reason: "It unblocks the release." } },
+    ],
+    result: "Persisted to-do ID and reason for this Project Chat.",
+    async execute(input, { signal }) {
+      return recommend(await Schema.decodeUnknownPromise(ProjectTodoRecommendation)(input), signal);
+    },
+  };
+}
 
 export function createProjectTodoOperations(
   control: ProjectTodoControl,

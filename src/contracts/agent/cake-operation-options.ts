@@ -23,7 +23,7 @@ import type { ProjectSessionAgentPolicy } from "../project-sessions/project-sess
 import type { JsonObject, JsonValue } from "../serialization/json-contract";
 import type { WorktreeLandingControl } from "../worktrees/worktree-agent-control";
 import type { GlobalControlTool } from "./cake-operation-control";
-import type { ProjectTodoControl } from "../projects/project-todos";
+import type { ProjectTodoControl, ProjectTodoRecommendation } from "../projects/project-todos";
 import type { ProjectChatInstructionsControl } from "../projects/project-chat-instructions";
 import type { CakeChatInstructionsControl } from "../cake-chats/cake-chat-instructions";
 import type { CakeChatProjectControl } from "../projects/agent-projects";
@@ -194,6 +194,10 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
   cakeChatInstructions?: CakeChatInstructionsControl;
   projectChatInstructions?: ProjectChatInstructionsControl;
   projectTodos?: ProjectTodoControl;
+  recommendProjectTodo?(
+    input: ProjectTodoRecommendation,
+    signal: AbortSignal,
+  ): Promise<ProjectTodoRecommendation>;
   projectCanvas?: ProjectCanvasControl;
   cakeChatWorktrees?: CakeChatWorktreeControl;
   cakeChatProjects?: CakeChatProjectControl;

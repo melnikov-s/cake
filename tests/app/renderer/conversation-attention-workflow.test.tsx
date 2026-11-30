@@ -5,6 +5,7 @@ import { StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it } from "vitest";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
+import { applyProjectCatalogUpdate } from "../../../src/renderer/reducers/CatalogReducer";
 import type { AttentionActivation } from "../../../src/contracts/projects/attention-activation";
 import { ManagedRuntime } from "effect";
 import * as projectTodos from "../../../src/domain/projects/projectTodos";
@@ -35,6 +36,87 @@ const item: ProjectTodo = {
   attentionReason: "Which shortcut should open Quick switcher?",
 };
 const chat = `project-chat:${"a".repeat(64)}`;
+
+it("keeps the next-action slot current without changing the attention queue", () => {
+  const recommended: ProjectTodo = {
+    id: "00000000-0000-4000-8000-000000000012",
+    title: "Verify the release",
+    description: "Check the packaged application.",
+    status: "",
+    state: "open",
+    revision: 0,
+    associations: [],
+  };
+  const recommendation = { id: recommended.id, reason: "It unblocks shipping." };
+  const project = projectRecord({ path: "/cake" });
+  const other = {
+    ...projectRecord({ path: "/other" }),
+    todos: { ...emptyProjectTodos(), items: [recommended] },
+  };
+  using fixture = createRendererStoreFixture({ projects: [project, other] });
+  applySnapshot(fixture.models.cakeChatCatalog, {
+    loaded: true,
+    sessions: [{ sessionId: chat, title: "Project Chat", projectPath: "/cake" }],
+  });
+  const session = fixture.root.cakeChatCollectionStore.registry.load(chat);
+  render(
+    <StoreProvider store={fixture.root}>
+      <CakeChatComposerHeader session={session} />
+    </StoreProvider>,
+  );
+  let revision = 1;
+  const publish = (items: ProjectTodo[], picked?: typeof recommendation) =>
+    act(() =>
+      applyProjectCatalogUpdate(fixture.models.projects, {
+        _tag: "Event",
+        revision: revision++,
+        event: {
+          _tag: "Replaced",
+          projects: [
+            {
+              ...project,
+              todos: { ...emptyProjectTodos(), items },
+              ...(picked ? { todoRecommendation: picked } : null),
+            },
+            other,
+          ],
+        },
+      }),
+    );
+  const pick = () => screen.queryByRole("button", { name: "Recommended next: Verify the release" });
+  expect(screen.getByText("No eligible to-dos")).toBeTruthy();
+  publish([recommended]);
+  expect(screen.getByText("No to-do picked yet")).toBeTruthy();
+
+  publish([recommended], recommendation);
+  expect(pick()).toBeTruthy();
+  expect(screen.getByText(recommendation.reason)).toBeTruthy();
+  expect(session.todos.attentionItems).toHaveLength(0);
+
+  publish([recommended, item], recommendation);
+  expect(pick()).toBeNull();
+  expandAttention();
+  expect(screen.getByRole("button", { name: "Open attention: Choose shortcut" })).toBeTruthy();
+  publish([recommended, { ...item, needsAttention: false }], recommendation);
+  expect(pick()).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Needs attention ·/ })).toBeNull();
+
+  // Defensive projection: accept only live items from the owning project.
+  for (const items of [
+    [{ ...recommended, state: "done" as const }],
+    [{ ...recommended, snoozedUntil: "2030-01-01T00:00:00.000Z" }],
+    [],
+  ]) {
+    publish(items, recommendation);
+    expect(pick()).toBeNull();
+    expect(screen.getByText("No eligible to-dos")).toBeTruthy();
+  }
+
+  publish([recommended], recommendation);
+  publish([recommended]);
+  expect(pick()).toBeNull();
+  expect(screen.getByText("No to-do picked yet")).toBeTruthy();
+});
 
 it.each(["send", "reader", "navigation", "none"])(
   "an attention receipt after %s cannot resurrect an older reveal",

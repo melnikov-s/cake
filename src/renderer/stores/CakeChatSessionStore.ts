@@ -5,7 +5,11 @@ import {
   CAKE_CHAT_SESSION_ID,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
-import { CAKE_CHAT_TODO_SCOPE, type ProjectTodo } from "../../contracts/projects/project-todos";
+import {
+  CAKE_CHAT_TODO_SCOPE,
+  projectTodoRecommendationItem,
+  type ProjectTodo,
+} from "../../contracts/projects/project-todos";
 import { parseScheduledMessage } from "../../utils/scheduled-message-time";
 import { ProjectTodosStore } from "./ProjectTodosStore";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
@@ -153,6 +157,9 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
   }
   get sessionId() {
     return this.props.sessionId;
+  }
+  get isProjectChat() {
+    return isProjectChatSessionId(this.sessionId);
   }
   get streaming() {
     return this.model.streaming;
@@ -312,6 +319,19 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       chatStore: this.messageCommentsStore.draftChatStore,
     });
     return true;
+  }
+
+  get composerRecommendation() {
+    const project = this.props.project?.();
+    const recommendation = project?.todoRecommendation;
+    if (!project || !recommendation) return undefined;
+    const item = projectTodoRecommendationItem(project.todos.items, recommendation);
+    return item && { item, reason: recommendation.reason };
+  }
+
+  openRecommendedTodo(id: string) {
+    const item = this.composerRecommendation?.item;
+    if (item?.id === id && this.todos.attentionItems.length === 0) this.todos.reveal(item);
   }
 
   async activateAttention(item: ProjectTodo) {

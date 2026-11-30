@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { ProjectTodos } from "../projects/project-todos";
+import { ProjectTodoRecommendation, ProjectTodos } from "../projects/project-todos";
 import { WidgetAttachment } from "../widgets/widget-attachment";
 import { SessionPluginControls } from "./session-plugin-controls";
 import { ThinkingLevel } from "../pi/model-data";
@@ -259,6 +259,7 @@ export const ProjectRecord = Schema.Struct({
   autoMergeEnabled: Schema.optionalKey(Schema.Boolean),
   workflow: Schema.optionalKey(ProjectWorkflow),
   todos: Schema.optionalKey(ProjectTodos),
+  todoRecommendation: Schema.optionalKey(ProjectTodoRecommendation),
 });
 
 const SessionIds = boundedArray(boundedString(256), 10_000).check(Schema.isUnique());

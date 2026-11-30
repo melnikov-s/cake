@@ -24,6 +24,10 @@ snooze/unsnooze changes visibility only: id, expectedRevision, future UTC until.
 Reconcile with todos.list {state:"open",view:"reconciliation"}, then atomic update-many batches of at most 50. No per-session history reads.
 Side chats share the parent's list. messages.set-todo corrects requested historical attribution only; never rewrite transcript text.
 
+## Recommended next
+
+In the owning Project Chat, call `todos.recommend {id, reason}` to pick one open, non-snoozed to-do for the composer. On ordinary turns, fill a missing pick if useful and keep a valid one unless priorities change. Needs attention takes priority. The pick survives restart, clears when the item becomes ineligible, and does not edit a task, notify anyone, or start work. Clicking it reveals the to-do without attaching it to a prompt.
+
 ## Historical consolidation
 
 Existing `todos.update-many` supports an explicit, revision-checked transfer of required session associations between tasks **in the same list**, atomically validating the final ownership. Preserve every findings/report/source link and choose the outcome owner explicitly; do not silently consolidate history. Supporting subagent/source links may be retained on both items. After transfer, the old item may be annotated with the outcome link and completed when legitimately satisfied; no findings need deletion. There is no dedicated consolidation command or atomic cross-list transfer. This feature does not migrate historical duplicates automatically.

@@ -176,7 +176,7 @@ export async function createDurableCakeChatRuntime(
   });
   const commands = await createDurableChatCommands(options.cwd, options.agentDir, settings);
   const cakeDocsDirectory = await cakeAgentDocumentationDirectory(options.agentDir);
-  const instructions = async () =>
+  const instructions = async (scope?: "side-chat") =>
     [
       coordinatorSystemPrompt(
         preferences.preferences().instructions,
@@ -188,7 +188,7 @@ export async function createDurableCakeChatRuntime(
       durableArchiveRecallInstructions(sessionId),
       options.additionalSystemPrompt,
       await options.personalInstructions?.(),
-      options.cakeChatSystemPrompt?.(),
+      options.cakeChatSystemPrompt?.(scope),
       commands.instructions(),
       options.cakeChatTodos ? TASK_ATTRIBUTION_INSTRUCTIONS : undefined,
     ]
@@ -837,7 +837,7 @@ export async function createDurableCakeChatRuntime(
     settings,
     models: () => modelOptions,
     fastMode: () => fastMode,
-    instructions,
+    instructions: () => instructions("side-chat"),
     todoContext: () =>
       projectTodoBaseline(
         { ...emptyProjectTodos(), items: [...(options.cakeChatTodos?.() ?? [])] },

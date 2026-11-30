@@ -1,4 +1,8 @@
-import { emptyProjectTodos, type ProjectTodos } from "../../contracts/projects/project-todos";
+import {
+  emptyProjectTodos,
+  type ProjectTodos,
+  type ProjectTodoRecommendation,
+} from "../../contracts/projects/project-todos";
 import { Model, id, transient } from "r-state-tree";
 import {
   defaultProjectSettings,
@@ -15,6 +19,7 @@ export class Project extends Model {
   settings: ProjectSettings = defaultProjectSettings();
   workflow: ProjectWorkflow = defaultProjectWorkflow();
   todos: ProjectTodos = emptyProjectTodos();
+  todoRecommendation: ProjectTodoRecommendation | undefined;
   get selectedTodo() {
     return this.todos.items.find(
       (item) => item.id === this.todos.selectedId && item.state === "open" && !item.snoozedUntil,

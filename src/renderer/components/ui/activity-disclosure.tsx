@@ -30,6 +30,7 @@ export function ActivityDisclosure({
   sessionCount = 0,
   subagentCount = 0,
   sections = [],
+  afterSections,
 }: {
   summary: string;
   status: StatusDotProps["status"];
@@ -40,6 +41,7 @@ export function ActivityDisclosure({
   sessionCount?: number;
   subagentCount?: number;
   sections?: readonly InsetDisclosureSection[];
+  afterSections?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const contentId = useId();
@@ -87,6 +89,7 @@ export function ActivityDisclosure({
         : "running";
     return (
       <InsetDisclosures
+        afterSections={afterSections}
         sections={[
           ...(items.length
             ? [

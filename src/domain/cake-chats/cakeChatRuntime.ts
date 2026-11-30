@@ -43,6 +43,7 @@ import {
   CAKE_CHAT_TODO_SCOPE,
   emptyProjectTodos,
   projectTodoBaseline,
+  projectTodoRecommendationItem,
 } from "../../contracts/projects/project-todos";
 import { projectTodoReceipt } from "../../contracts/projects/project-todo-context";
 import { splitSessionDigestReminder } from "../../contracts/cake-chats/session-digest-reminder";
@@ -369,6 +370,12 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         target.sessionId !== CAKE_CHAT_SESSION_ID &&
         !companion,
     );
+  const owningProjectChat =
+    project !== undefined &&
+    !sideChatSessionId &&
+    target.sessionId === projectChatSessionId(project.path)
+      ? project
+      : undefined;
   // Resolve on every call: Companion's runtime/history remain app-wide as the user moves.
   const vscodeWorkingDirectory = Effect.fn("CakeChats.vscodeWorkingDirectory")(function* () {
     if (project) return project.path;
@@ -680,10 +687,14 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               "Utility model; separate companion.memoryViewBytes/contextLimitTokens/instructions settings. Shared Cake Chat instructions do not apply. Change lasting instructions only when requested; read/preserve first.",
             ].join("\n\n")
         : project
-          ? () => {
+          ? (scope) => {
               const current = application
                 .snapshot()
                 .projects.find((item) => item.path === project.path);
+              const recommendation = current?.todoRecommendation;
+              const picked =
+                recommendation &&
+                projectTodoRecommendationItem(current?.todos?.items ?? [], recommendation);
               return [
                 "## Project Chat scope",
                 `You are the permanent Project Chat for ${JSON.stringify(project.name)} at ${JSON.stringify(project.path)}.`,
@@ -691,9 +702,15 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 "Stay in this project; ask before forwarding elsewhere. Discuss directly; delegate only when useful, using the registered root.",
                 "VS Code/Terminal use this root; Browser belongs to this chat. Keep discussion primary.",
                 "Chats have separate memories; share focused requests/refs, not whole histories or repeated relays.",
-                !sideChatSessionId &&
-                  target.sessionId === projectChatSessionId(project.path) &&
-                  projectChatAutoMergePrompt(current),
+                owningProjectChat && projectChatAutoMergePrompt(current),
+                owningProjectChat &&
+                  scope !== "side-chat" &&
+                  [
+                    "## Composer recommendation",
+                    'cake {command:"todos.recommend", input:{id, reason}} — pick one open, non-snoozed to-do with a brief reason why it should be next.',
+                    'On ordinary turns, fill a missing pick when useful; keep a valid pick unless priorities materially change. Use the open preview below or todos.list {category:"active"}. Skip if no eligible to-dos. Needs attention takes priority; a pick does not start work.',
+                    picked ? `Current pick: ${picked.id}.` : "Current pick: none.",
+                  ].join("\n"),
                 projectTodoBaseline(current?.todos ?? emptyProjectTodos()),
                 current?.settings?.projectChatInstructions,
               ]
@@ -732,7 +749,10 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       // A Project Chat never writes shared Cake Chat guidance; projects.settings.* is
       // restricted to its own Project by the backend handler.
       allowedCakeOperations: project
-        ? CAKE_CHAT_OPERATIONS.filter((command) => !command.startsWith("settings.cake-chat."))
+        ? [
+            ...CAKE_CHAT_OPERATIONS.filter((command) => !command.startsWith("settings.cake-chat.")),
+            ...(owningProjectChat ? ["todos.recommend"] : []),
+          ]
         : CAKE_CHAT_OPERATIONS,
       persistArtifact: (artifact, stagedState) =>
         runArtifact(
@@ -833,6 +853,9 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               ),
             )
           : undefined,
+      recommendProjectTodo: owningProjectChat
+        ? (input, signal) => run(projectTodos.recommend(owningProjectChat.path, input), { signal })
+        : undefined,
       projectTodos: {
         select: (input, signal) =>
           run(

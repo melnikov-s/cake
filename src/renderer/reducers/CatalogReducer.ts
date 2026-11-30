@@ -1,5 +1,6 @@
 import { applySnapshot, batch, toSnapshot, type Snapshot } from "r-state-tree";
 import { Project } from "../models/Project";
+import type { ProjectRecord } from "../../contracts/application/application-data";
 import { SessionSummary } from "../models/SessionSummary";
 import { CakeChatSummary } from "../models/CakeChatSummary";
 import type {
@@ -29,7 +30,7 @@ export function applyProjectCatalogUpdate(model: ProjectCatalog, update: Project
         ? projects.filter((project) => startsTodoList(model.find(project.path), project))
         : [];
     batch(() => {
-      applySnapshot(model, { projects: [...projects] });
+      applySnapshot(model, { projects: projects.map(projectSnapshot) });
       for (const project of createdProjects) model.find(project.path)!.todoCreationRevision += 1;
     });
     return;
@@ -48,14 +49,19 @@ export function applyProjectCatalogUpdate(model: ProjectCatalog, update: Project
       const existing = model.find(event.project.path);
       if (existing) {
         const created = startsTodoList(existing, event.project);
-        applySnapshot(existing, event.project);
+        applySnapshot(existing, projectSnapshot(event.project));
         if (created) existing.todoCreationRevision += 1;
-      } else model.projects.push(Project.create(event.project));
+      } else model.projects.push(Project.create(projectSnapshot(event.project)));
     } else {
       const index = model.projects.findIndex((project) => project.path === event.path);
       if (index >= 0) model.projects.splice(index, 1);
     }
   });
+}
+
+function projectSnapshot(project: ProjectRecord) {
+  // An absent persisted pick clears it on the existing Project model.
+  return { ...project, todoRecommendation: project.todoRecommendation };
 }
 
 /** Done items still belong to the list. Only an addition to a known empty list qualifies. */

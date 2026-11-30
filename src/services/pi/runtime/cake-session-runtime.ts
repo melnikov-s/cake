@@ -194,7 +194,7 @@ export interface CakeSessionRuntimeOptions {
   /** How this Project lands Managed Worktree work; `pull-request` never merges through Cake. */
   worktreeLanding?: "merge" | "pull-request";
   /** Permanent chats reread project-owned guidance at each message; never used by coding runtimes. */
-  cakeChatSystemPrompt?(): string;
+  cakeChatSystemPrompt?(scope?: "side-chat"): string;
   /** Live list for background turn attribution. */
   cakeChatTodos?(): readonly ProjectTodo[];
   /** Attach a proven original to this chat's own list, independently of agent edits. */

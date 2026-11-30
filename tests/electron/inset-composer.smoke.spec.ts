@@ -194,7 +194,10 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
     await expect(attention).toHaveCount(0);
     await expect(activity).toHaveAttribute("aria-expanded", "false");
     await update(0, 0);
-    await expect(page.locator('[data-slot="inset-disclosures"]')).toHaveCount(0);
+    await expect(activity).toHaveCount(0);
+    await expect(attention).toHaveCount(0);
+    await expect(page.getByText("No eligible to-dos", { exact: true })).toBeVisible();
+    await expect(composer).toHaveValue("Keep this unsent draft");
     await update(3, 2);
     await expect(activity).toHaveAttribute("aria-expanded", "false");
     await expect(attention).toHaveAttribute("aria-expanded", "false");

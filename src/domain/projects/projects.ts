@@ -702,6 +702,8 @@ const sameProjects = (left: ReadonlyArray<ProjectRecord>, right: ReadonlyArray<P
       project.autoMergeEnabled === other.autoMergeEnabled &&
       JSON.stringify(project.settings) === JSON.stringify(other.settings) &&
       JSON.stringify(project.workflow) === JSON.stringify(other.workflow) &&
-      JSON.stringify(project.todos) === JSON.stringify(other.todos)
+      JSON.stringify(project.todos) === JSON.stringify(other.todos) &&
+      project.todoRecommendation?.id === other.todoRecommendation?.id &&
+      project.todoRecommendation?.reason === other.todoRecommendation?.reason
     );
   });

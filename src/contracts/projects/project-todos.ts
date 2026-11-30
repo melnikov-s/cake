@@ -206,6 +206,24 @@ export const ProjectTodo = Schema.Struct({
 );
 export interface ProjectTodo extends Schema.Schema.Type<typeof ProjectTodo> {}
 
+/** The Project Chat composer pick is not an edit to the to-do list. */
+export const ProjectTodoRecommendation = Schema.Struct({
+  id: ProjectTodo.fields.id,
+  reason: text(240).check(Schema.isMinLength(1), Schema.isTrimmed()),
+});
+export interface ProjectTodoRecommendation extends Schema.Schema.Type<
+  typeof ProjectTodoRecommendation
+> {}
+
+export function projectTodoRecommendationItem(
+  items: readonly ProjectTodo[],
+  recommendation: ProjectTodoRecommendation,
+) {
+  return items.find(
+    (item) => item.id === recommendation.id && item.state === "open" && !item.snoozedUntil,
+  );
+}
+
 export const projectTodoCategory = (item: ProjectTodo) =>
   item.state === "done"
     ? "done"

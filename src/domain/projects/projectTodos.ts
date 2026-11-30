@@ -29,6 +29,8 @@ import {
   ProjectTodo,
   projectTodoReminder,
   projectTodoCategory,
+  projectTodoRecommendationItem,
+  type ProjectTodoRecommendation,
   projectTodoSessionIds,
   projectTodoAssociationKey,
   ProjectTodoCreate,
@@ -214,14 +216,42 @@ const change = Effect.fn("ProjectTodos.change")(function* (
           ? { ...current, cakeChatTodos: todos }
           : {
               ...current,
-              projects: current.projects.map((item) =>
-                item.path === scope ? { ...item, todos } : item,
-              ),
+              projects: current.projects.map((item) => {
+                if (item.path !== scope) return item;
+                const { todoRecommendation, ...project } = item;
+                // A pick must not revive on reopen or unsnooze without a new model decision.
+                return todoRecommendation &&
+                  !projectTodoRecommendationItem(todos.items, todoRecommendation)
+                  ? { ...project, todos }
+                  : { ...item, todos };
+              }),
             };
       }),
     )
     .pipe(mapError);
   return stored(next, scope) ?? emptyProjectTodos();
+});
+
+/** Only the owning Project Chat is given this operation. Validate against committed items. */
+export const recommend = Effect.fn("ProjectTodos.recommend")(function* (
+  scope: string,
+  input: ProjectTodoRecommendation,
+) {
+  const application = yield* ApplicationState;
+  yield* application
+    .transact((current) => {
+      const project = current.projects.find((item) => item.path === scope);
+      if (!project || !projectTodoRecommendationItem(project.todos?.items ?? [], input))
+        return Effect.fail(error("Choose an open, non-snoozed to-do in this project"));
+      return Effect.succeed({
+        ...current,
+        projects: current.projects.map((item) =>
+          item === project ? { ...item, todoRecommendation: input } : item,
+        ),
+      });
+    })
+    .pipe(mapError);
+  return input;
 });
 
 /** Backend-only deadline transition. Recheck inside the serialized transaction: a later

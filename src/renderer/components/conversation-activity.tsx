@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { InsetDisclosureSection } from "./ui/inset-disclosures";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
@@ -19,6 +20,7 @@ export const ConversationActivity = observer(function ConversationActivity({
   onOpen,
   placement = "header",
   composerSections = [],
+  composerNextAction,
 }: {
   sessionId: string;
   subagents: SubagentActivityStore;
@@ -26,6 +28,7 @@ export const ConversationActivity = observer(function ConversationActivity({
   onOpen?(): void;
   placement?: "header" | "composer" | "strip";
   composerSections?: readonly InsetDisclosureSection[];
+  composerNextAction?: ReactNode;
 }) {
   const root = useStore(RootStore);
   const conversationActivity = root.conversationActivityStore;
@@ -34,7 +37,7 @@ export const ConversationActivity = observer(function ConversationActivity({
     .filter((session) => session.status === "running");
   const runs = subagents.activeRuns.filter((run) => run.status === "running");
   const running = sessions.length + runs.length;
-  if (running === 0 && composerSections.length === 0) return null;
+  if (running === 0 && composerSections.length === 0 && !composerNextAction) return null;
   const projectPath =
     running > 0 && placement !== "header" ? root.projectForSession(sessionId) : undefined;
   const showAutoMerge =
@@ -48,6 +51,7 @@ export const ConversationActivity = observer(function ConversationActivity({
       sessionCount={sessions.length}
       subagentCount={runs.length}
       sections={composerSections}
+      afterSections={composerNextAction}
       summary={`${running} running`}
       status="running"
       onOpen={onOpen}

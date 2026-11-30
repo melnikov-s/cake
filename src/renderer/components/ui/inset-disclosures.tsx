@@ -22,7 +22,13 @@ export interface InsetDisclosureSection {
 }
 
 /** Exclusive, non-dismissive disclosures attached to a composer. */
-export function InsetDisclosures({ sections }: { sections: readonly InsetDisclosureSection[] }) {
+export function InsetDisclosures({
+  sections,
+  afterSections,
+}: {
+  sections: readonly InsetDisclosureSection[];
+  afterSections?: ReactNode;
+}) {
   const [openId, setOpenId] = useState<string | null>(null);
   const prefix = useId();
   const group = useRef<HTMLDivElement>(null);
@@ -123,6 +129,7 @@ export function InsetDisclosures({ sections }: { sections: readonly InsetDisclos
           </section>
         );
       })}
+      {afterSections}
     </div>
   );
 }

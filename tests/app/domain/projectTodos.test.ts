@@ -41,6 +41,48 @@ import { messageReference } from "../../../src/contracts/conversations/message-r
 
 const project = "/project";
 
+it.effect.each(["snoozed", "done"] as const)(
+  "clears a pick when its to-do is %s and never revives it without a new pick",
+  (transition) => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      yield* upsertProject(project, "Project");
+      const item = yield* todos.create(project, {
+        title: "Verify build",
+        description: "Check it.",
+      });
+      const pick = { id: item.id, reason: "It unblocks the release." };
+      const application = yield* ApplicationState;
+      const record = () => application.snapshot().projects[0];
+      const original = record()?.todos;
+      yield* todos.recommend(project, pick);
+      expect(record()?.todoRecommendation).toEqual(pick);
+      expect(record()?.todos).toEqual(original);
+      const change =
+        transition === "snoozed"
+          ? { snoozedUntil: "2030-01-01T00:00:00.000Z" }
+          : { state: "done" as const };
+      const updated = yield* todos.update(project, {
+        id: item.id,
+        expectedRevision: item.revision,
+        ...change,
+      });
+      expect(record()?.todoRecommendation).toBeUndefined();
+      const after = application.snapshot();
+      expect(yield* todos.recommend(project, pick).pipe(Effect.flip)).toMatchObject({
+        message: "Choose an open, non-snoozed to-do in this project",
+      });
+      expect(application.snapshot()).toBe(after);
+      yield* todos.update(project, {
+        id: item.id,
+        expectedRevision: updated.revision,
+        ...(transition === "snoozed" ? { snoozedUntil: null } : { state: "open" }),
+      });
+      expect(record()?.todoRecommendation).toBeUndefined();
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
 it.effect.each([project, CAKE_CHAT_TODO_SCOPE])(
   "ranks and retains automatic originals without overwriting manual edits in %s",
   (scope) => {
