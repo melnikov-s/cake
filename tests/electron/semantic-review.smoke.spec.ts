@@ -79,6 +79,30 @@ for (const theme of ["light", "dark"] as const)
           .map((s) => JSON.stringify(s))
           .join("\n") + "\n",
       );
+      // Family startup legitimately removes never-materialized reservations. A retired child has a Pi archive even though its checkout no longer exists.
+      if (theme === "light") {
+        const retired = join(dir, "retired-checkout");
+        const archive = cakeWorkspaceSessionDirectory(
+          retired,
+          join(paths.cakeHome, "pi/resolved-sessions"),
+        );
+        await mkdir(archive, { recursive: true });
+        await writeFile(
+          join(archive, "1970-01-01T00-00-00-000Z_archived-child.jsonl"),
+          [
+            { type: "session", version: 3, id: "archived-child", cwd: retired, timestamp },
+            {
+              type: "message",
+              id: "request",
+              parentId: null,
+              timestamp,
+              message: { role: "user", content: "Review the archived contribution.", timestamp: 0 },
+            },
+          ]
+            .map((e) => JSON.stringify(e))
+            .join("\n") + "\n",
+        );
+      }
       await writeFile(
         join(paths.cakeHome, "state/session-families.json"),
         JSON.stringify({
