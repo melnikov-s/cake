@@ -123,7 +123,7 @@ export function createCakeSessionRuntimeEventProjection(input: {
   const { session, sessionId, emit } = input;
   const isFork = Boolean(session.sessionManager.getHeader()?.parentSession);
   const activeToolCalls = new Map<string, ActiveToolCall>();
-  // Compare only within the current assistant message, not across turns or snapshots.
+  // Dedupe only within the current assistant message, and only while snapshots agree.
   const publishedAssistantParts = new Map<string, UiPart>();
   const publishAssistantParts = (parts: readonly UiPart[]) => {
     for (const part of parts) {
@@ -517,18 +517,25 @@ export function createCakeSessionRuntimeEventProjection(input: {
     nestedActivity.clear();
   };
 
-  const streamingParts = (): UiPart[] =>
-    stopped
-      ? stoppedStreamingParts
-      : [
-          ...(pendingAssistantUpdate
-            ? projectLiveMessage(pendingAssistantUpdate)
-            : projectLiveMessage.streamingParts(session.state.streamingMessage)),
-          ...nestedActivity.snapshot(
-            pendingToolProgress && plainProgressPart(pendingToolProgress),
-            pendingToolProgress?.parentToolCallId,
-          ),
-        ];
+  const streamingParts = (): UiPart[] => {
+    if (stopped) return stoppedStreamingParts;
+    const assistantParts = pendingAssistantUpdate
+      ? projectLiveMessage(pendingAssistantUpdate)
+      : projectLiveMessage.streamingParts(session.state.streamingMessage);
+    for (const part of assistantParts) {
+      const published = publishedAssistantParts.get(part.id);
+      // A reconnect can see progress ahead of the broadcast. Neither value is
+      // safe to dedupe until the next broadcast brings both observers in sync.
+      if (published && !isDeepStrictEqual(published, part)) publishedAssistantParts.delete(part.id);
+    }
+    return [
+      ...assistantParts,
+      ...nestedActivity.snapshot(
+        pendingToolProgress && plainProgressPart(pendingToolProgress),
+        pendingToolProgress?.parentToolCallId,
+      ),
+    ];
+  };
 
   return {
     currentUsage,

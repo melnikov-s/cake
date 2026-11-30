@@ -1,5 +1,6 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
+import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import {
   createCakeSessionRuntimeEventProjection,
   type RuntimeProjectionEvent,
@@ -289,6 +290,90 @@ describe("Cake runtime streaming projection", () => {
       vi.advanceTimersByTime(50);
       expect(parts().at(-2)).toMatchObject({ kind: "reasoning", text: reasoning.thinking });
       expect(parts().at(-1)).toMatchObject({ kind: "text", text: "new attempt" });
+    } finally {
+      projection.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { name: "returns to the broadcast value", snapshotLimit: 10, nextLimit: 1, broadcasts: 1 },
+    { name: "keeps the pending snapshot value", snapshotLimit: 10, nextLimit: 10, broadcasts: 1 },
+    { name: "agrees with the broadcast value", snapshotLimit: 1, nextLimit: 1, broadcasts: 0 },
+  ])("reconciles continuous and reconnected observers when progress $name", (scenario) => {
+    vi.useFakeTimers();
+    const continuous = new Map<string, UiPart>();
+    const reconnected = new Map<string, UiPart>();
+    const broadcasts: UiPart[] = [];
+    const session = {
+      sessionManager: { getHeader: () => undefined },
+      agent: { state: { tools: [] } },
+      systemPrompt: "",
+      getSteeringMessages: () => [],
+      getFollowUpMessages: () => [],
+      getSessionStats: () => ({ tokens: {}, cost: 0 }),
+      state: { streamingMessage: nestedAssistant },
+    };
+    const projection = createCakeSessionRuntimeEventProjection({
+      session: session as unknown as AgentSession,
+      sessionId: "session-1",
+      emit: (event) => {
+        if (event.type !== "part-updated") return;
+        broadcasts.push(event.part);
+        continuous.set(event.part.id, event.part);
+        reconnected.set(event.part.id, event.part);
+      },
+      compactionQueuedMessages: () => [],
+      isDisposed: () => false,
+    });
+    const update = (limit: number) => {
+      const message = {
+        ...nestedAssistant,
+        content: [{ type: "toolCall" as const, id: "lookup", name: "read", arguments: { limit } }],
+      };
+      session.state.streamingMessage = message;
+      projection.projectEvent({
+        type: "message_update",
+        message,
+        assistantMessageEvent: {
+          type: "toolcall_delta",
+          contentIndex: 0,
+          delta: "",
+          partial: message,
+        },
+      });
+    };
+    const input = (limit: number) =>
+      expect.objectContaining({
+        kind: "tool",
+        input: JSON.stringify({ limit }, null, 2),
+        inputStreaming: true,
+      });
+    try {
+      projection.projectEvent({ type: "message_start", message: nestedAssistant });
+      update(1);
+      vi.advanceTimersByTime(50);
+      expect([...continuous.values()]).toEqual([input(1)]);
+      broadcasts.length = 0;
+
+      update(scenario.snapshotLimit);
+      const snapshot = projection.streamingParts();
+      expect(snapshot).toEqual([input(scenario.snapshotLimit)]);
+      expect(broadcasts).toEqual([]);
+      reconnected.clear();
+      for (const part of snapshot) reconnected.set(part.id, part);
+      update(scenario.nextLimit);
+      vi.advanceTimersByTime(50);
+
+      const current = projection.streamingParts();
+      expect(current).toEqual([input(scenario.nextLimit)]);
+      expect([...continuous.values()]).toEqual(current);
+      expect([...reconnected.values()]).toEqual(current);
+      expect(broadcasts).toHaveLength(scenario.broadcasts);
+
+      update(scenario.nextLimit);
+      vi.advanceTimersByTime(50);
+      expect(broadcasts).toHaveLength(scenario.broadcasts);
     } finally {
       projection.dispose();
       vi.useRealTimers();
