@@ -171,8 +171,17 @@ for (const theme of ["light", "dark"] as const)
         await dialog.getByRole("button", { name: "Send to Parent session" }).click();
         await expect.poll(() => server.assistantRequests.length).toBe(3);
         expect(server.assistantRequests[2]).toContain("Check the removal and run contract tests.");
-      } else
+      } else {
         await expect(dialog.getByRole("button", { name: "Send to Parent session" })).toHaveCount(0);
+        // An ordinary Project Session intercepts this prefix as a shell command.
+        // Review Chat must instead deliver it as inert text on the same tool-free session.
+        const composer = dialog.getByRole("combobox", { name: "Ask Review Chat" });
+        await composer.fill("!printf review-shell-check");
+        await composer.press("Enter");
+        await expect.poll(() => server.assistantRequests.length).toBe(3);
+        expect(server.assistantRequests[2]).toContain("!printf review-shell-check");
+        expect(JSON.parse(server.assistantRequests[2]!).tools ?? []).toEqual([]);
+      }
     } finally {
       await app?.close();
       await server.close();

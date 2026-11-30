@@ -57,7 +57,7 @@ export const inspect = Effect.fn("SemanticReview.inspect")(function* (input: {
     const format = (yield* run(["rev-parse", "--show-object-format"])).trim();
     yield* run(["init", "--bare", "--template=", "--object-format=" + format, dir]);
     yield* fs
-      .writeFileString(dir + "/objects/info/alternates", objects + "\\n")
+      .writeFileString(dir + "/objects/info/alternates", objects + "\n")
       .pipe(Effect.mapError((e) => error(e.message)));
     repositoryArgs = ["--git-dir=" + dir, "--work-tree=" + root];
     for (const child of input.children) {

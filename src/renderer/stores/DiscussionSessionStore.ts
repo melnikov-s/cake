@@ -126,13 +126,18 @@ export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
         estimatedContextUsage: true,
         history: this.history,
         commands: () => [],
-        placeholder: () => "Ask a follow-up…",
+        placeholder: () =>
+          this.thread.anchor.view === "semantic-review"
+            ? "Ask about the changes…"
+            : "Ask a follow-up…",
         inputLabel: () =>
-          this.thread.anchor.view === "message" || this.thread.anchor.view === "artifact"
-            ? "Reply to selection side chat"
-            : this.thread.anchor.view === "session"
-              ? "Reply to side chat"
-              : "Reply to code chat",
+          this.thread.anchor.view === "semantic-review"
+            ? "Ask Review Chat"
+            : this.thread.anchor.view === "message" || this.thread.anchor.view === "artifact"
+              ? "Reply to selection side chat"
+              : this.thread.anchor.view === "session"
+                ? "Reply to side chat"
+                : "Reply to code chat",
         leadingParts: () => this.anchorParts,
         suggestFiles: (prefix) =>
           this.conversationSessionStore.composerStore.draftStore.suggestFiles(prefix),
