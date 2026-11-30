@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { Effect, FileSystem } from "effect";
 import { Git } from "../../services/git/Git";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
@@ -168,5 +169,50 @@ export const inspect = Effect.fn("SemanticReview.inspect")(function* (input: {
       )).flatMap((s) => s.trim().split("\n").filter(Boolean)),
     ),
   ];
-  return { base, tip, subjects, files } satisfies SemanticReviewSnapshot;
+  // Resolve direct, project-local imports at the same immutable revision. Never read a working-tree path.
+  const related: SemanticReviewFile[] = [];
+  const changed = new Set(files.map((f) => f.path));
+  const candidates = new Set<string>();
+  for (const file of files)
+    for (const specifier of file.imports) {
+      if (!specifier.startsWith(".")) continue;
+      const stem = posix.join(posix.dirname(file.path), specifier).replace(/\.js$/, "");
+      if (stem === ".." || stem.startsWith("../")) continue;
+      for (const p of [stem, stem + ".ts", stem + ".tsx", stem + "/index.ts", stem + "/index.tsx"])
+        if (!changed.has(p) && candidates.size < 1000) candidates.add(p);
+    }
+  if (candidates.size) {
+    const rows = (yield* run([
+      "--literal-pathspecs",
+      "ls-tree",
+      "-l",
+      "-z",
+      tip,
+      "--",
+      ...candidates,
+    ])).split("\0");
+    for (const row of rows) {
+      const m = /^100(?:644|755) blob ([0-9a-f]+)\s+(\d+)\t([\s\S]+)$/.exec(row);
+      if (!m || related.length >= 40) continue;
+      const path = m[3]!;
+      if (!candidates.has(path)) continue;
+      const size = Number(m[2]);
+      const source = size <= 60000 ? yield* run(["cat-file", "blob", m[1]!]) : "";
+      related.push({
+        path,
+        status: "E",
+        additions: 0,
+        deletions: 0,
+        symbols: [],
+        imports: [],
+        diff: source.includes("\0") ? "" : source,
+        rationale: "",
+        note:
+          size > 60000
+            ? "Existing dependency exceeds the source preview limit."
+            : "Imported by the change; this file was not modified.",
+      });
+    }
+  }
+  return { base, tip, subjects, files, related } satisfies SemanticReviewSnapshot;
 }, Effect.scoped);

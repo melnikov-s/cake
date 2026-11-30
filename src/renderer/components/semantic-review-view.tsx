@@ -4,7 +4,8 @@ import { RootStore } from "../stores/RootStore";
 import { NestedChat } from "./nested-chat";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
-import { relativeDependency, type ReviewFile, type ReviewDocument } from "../lib/semantic-review";
+import { ReviewArchitecture } from "./review-architecture";
+import type { ReviewFile, ReviewDocument } from "../lib/semantic-review";
 import { describeError } from "../lib/error-details";
 
 const link = "text-left text-primary hover:underline";
@@ -80,7 +81,7 @@ function changedLines(before: string, after: string) {
     ...b.slice(b.length - j, b.length - j + 1).map((x) => "  " + x),
   ];
 }
-const fileStatus = { A: "Added", M: "Modified", D: "Deleted" };
+const fileStatus = { A: "Added", M: "Modified", D: "Deleted", E: "Existing dependency" };
 export const SemanticReviewView = observer(function SemanticReviewView({
   doc,
   onClose,
@@ -96,11 +97,12 @@ export const SemanticReviewView = observer(function SemanticReviewView({
     [output, setOutput] = useState(""),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false);
-  const file = doc.files[index];
+  const allFiles = [...doc.files, ...doc.related];
+  const file = allFiles[index];
   function go(f: ReviewFile | undefined) {
     setComplete(false);
     setRaw(false);
-    setIndex(f ? doc.files.indexOf(f) : -1);
+    setIndex(f ? allFiles.indexOf(f) : -1);
   }
   const latest = chat?.parts.findLast(
     (p) =>
@@ -116,7 +118,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   useEffect(() => {
     if (draft !== undefined) setOutput(draft);
   }, [draft, latest?.id]);
-  async function action(fn: () => Promise<unknown>, ok: string) {
+  async function action(fn: () => Promise<void | string>, ok: string) {
     setBusy(true);
     setNotice("");
     try {
@@ -263,7 +265,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                       </p>
                     </div>
                     <div className="flex gap-2 text-xs">
-                      {["Summary", "Diff"].map((x, i) => (
+                      {["Summary", file.status === "E" ? "Source" : "Diff"].map((x, i) => (
                         <button
                           key={x}
                           aria-pressed={raw === !!i}
@@ -349,42 +351,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                     </aside>
                   )}
                   <h2 className="font-semibold">Where it slots in</h2>
-                  <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-3 rounded-lg border border-border p-4">
-                    {Array.from(groups, ([group, rows]) => (
-                      <section key={group} className="space-y-2">
-                        <h3 className="text-xs font-medium text-muted-foreground">{group}</h3>
-                        {rows.map((f) => (
-                          <div key={f.key}>
-                            <button
-                              className={
-                                "w-full truncate rounded-md border p-2 text-left text-xs " +
-                                (f.status === "A"
-                                  ? "border-primary bg-accent/40"
-                                  : "border-dashed border-border bg-muted/40")
-                              }
-                              title={f.key}
-                              onClick={() => go(f)}
-                            >
-                              {f.path.split("/").at(-1)}
-                            </button>
-                            {f.imports
-                              .map((i) => relativeDependency(f, i, doc.files))
-                              .filter((d) => !!d)
-                              .slice(0, 4)
-                              .map((d) => (
-                                <button
-                                  key={d.key}
-                                  className={link + " block truncate text-xs"}
-                                  onClick={() => go(d)}
-                                >
-                                  ↳ {d.path.split("/").at(-1)}
-                                </button>
-                              ))}
-                          </div>
-                        ))}
-                      </section>
-                    ))}
-                  </div>
+                  <ReviewArchitecture files={allFiles} select={go} />
                 </>
               )}
             </div>
@@ -392,10 +359,11 @@ export const SemanticReviewView = observer(function SemanticReviewView({
           <aside
             className="flex w-[30%] min-w-64 shrink-0 flex-col border-l border-border bg-sidebar/30"
             onClickCapture={(e) => {
-              const href = (e.target as Element).closest("a")?.getAttribute("href");
+              if (!(e.target instanceof Element)) return;
+              const href = e.target.closest("a")?.getAttribute("href");
               if (!href?.startsWith("#review/")) return;
               const ref = href.slice(8);
-              const f = doc.files.find((f) => ref === f.key || ref.startsWith(f.key + "#"));
+              const f = allFiles.find((f) => ref === f.key || ref.startsWith(f.key + "#"));
               const symbol = f && ref.slice(f.key.length + 1);
               if (f) {
                 e.preventDefault();

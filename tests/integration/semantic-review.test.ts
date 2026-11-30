@@ -21,6 +21,7 @@ it("reviews committed TypeScript declarations and raw patches, never dirty sourc
       file,
       "export interface Result { ok: boolean }\nexport function read(){return false}\nexport type Legacy = number;\n",
     );
+    await writeFile(join(cwd, "existing.ts"), "export const baseline=true;");
     await git("add", ".");
     await git("commit", "-m", "Base");
     const base = (await git("rev-parse", "HEAD")).stdout.trim();
@@ -32,7 +33,7 @@ it("reviews committed TypeScript declarations and raw patches, never dirty sourc
     await git("checkout", "-b", "feature", base);
     await writeFile(
       file,
-      "export interface Result { ok?: boolean }\nexport function read(){return true}\nexport function create(input:string){return input}\n",
+      "import './existing';\nexport interface Result { ok?: boolean }\nexport function read(){return true}\nexport function create(input:string){return input}\n",
     );
     await git("commit", "-am", "Update the result contract");
     await writeFile(file, "uncommitted secret");
@@ -45,6 +46,13 @@ it("reviews committed TypeScript declarations and raw patches, never dirty sourc
       inspect({ workspacePath: cwd, base: "main", tip: "HEAD" }).pipe(Effect.provide(layer)),
     );
     expect(doc.files).toHaveLength(1);
+    expect(doc.related).toEqual([
+      expect.objectContaining({
+        path: "existing.ts",
+        status: "E",
+        diff: "export const baseline=true;",
+      }),
+    ]);
     expect(doc.files[0]?.symbols.map((s) => [s.name, s.group])).toEqual([
       ["Result", "Modified interfaces & types"],
       ["read", "Changed implementations"],

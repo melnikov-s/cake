@@ -1,12 +1,14 @@
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { saveClipboardSnapshot, restoreClipboardSnapshot } from "./clipboard-harness";
-import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { seedSessionChanges } from "../fixtures/session-changes";
-import { sessionChangesScenario } from "../../scripts/visual-capture/session-changes";
+import { openSession } from "./fixtures/workspace-navigation";
 import {
   startFixtureModelServer,
   fixtureTextReply,
@@ -33,6 +35,22 @@ for (const theme of ["light", "dark"] as const)
     let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
     try {
       const { worktree } = await seedSessionChanges(paths, theme);
+      const module = "src/chrome/layout.ts";
+      await mkdir(join(worktree, "src/chrome"));
+      await writeFile(
+        join(worktree, module),
+        "import {paneWidth} from '../review-pane';\nexport const layoutWidth=paneWidth;\n",
+      );
+      const git = (...args: string[]) => promisify(execFile)("git", args, { cwd: worktree });
+      await git("add", module);
+      await git(
+        "commit",
+        "--only",
+        "-m",
+        "Connect the changes pane to the workspace layout",
+        "--",
+        module,
+      );
       const timestamp = new Date(0).toISOString(),
         parentSessionId = "session-changes-review",
         sessionId = "review-child";
@@ -114,8 +132,8 @@ for (const theme of ["light", "dark"] as const)
       });
       const page = await app.firstWindow();
       await page.setViewportSize({ width: 1440, height: 860 });
-      await sessionChangesScenario.prepare(page, "closed");
-      await page.getByRole("button", { name: "Review changes · 3 commits", exact: true }).click();
+      await openSession(page, "Review changes");
+      await page.getByRole("button", { name: "Review changes · 4 commits", exact: true }).click();
       const tree = theme === "dark";
       await page
         .getByRole("button", { name: tree ? "Review session tree" : "Review branch", exact: true })

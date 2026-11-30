@@ -1,4 +1,7 @@
-import type { SemanticReviewFile } from "../../contracts/reviews/semantic-review";
+import {
+  reviewTranscriptText,
+  type SemanticReviewFile,
+} from "../../contracts/reviews/semantic-review";
 import type { RootStore } from "../stores/RootStore";
 import type { SessionChangesStore } from "../stores/SessionChangesStore";
 
@@ -12,6 +15,7 @@ export interface ReviewDocument {
   target: ReviewTarget;
   parentId: string;
   files: ReviewFile[];
+  related: ReviewFile[];
   subjects: string[];
   notes: string[];
   thread: string;
@@ -52,17 +56,7 @@ export async function startReview(
             workingDirectory: summary.workingDirectory,
             sessionId: id,
           });
-          excerpts = preview.parts.flatMap((p) =>
-            p &&
-            typeof p === "object" &&
-            !Array.isArray(p) &&
-            "kind" in p &&
-            p.kind === "text" &&
-            "text" in p &&
-            typeof p.text === "string"
-              ? [p.text]
-              : [],
-          );
+          excerpts = reviewTranscriptText(preview.parts);
         } catch {
           notes.push("Transcript unavailable: " + summary.title);
         }
@@ -77,6 +71,7 @@ export async function startReview(
       );
     }
   const files: ReviewFile[] = [];
+  const related: ReviewFile[] = [];
   const subjects: string[] = [];
   const ranges: { base: string; tip: string }[] = [];
   for (const workspacePath of paths) {
@@ -109,6 +104,7 @@ export async function startReview(
       branchBase: target === "branch",
     });
     subjects.push(...snap.subjects);
+    for (const f of snap.related) related.push({ ...f, key: f.path, branch: initial.branch });
     for (const f of snap.files) files.push({ ...f, key: f.path, branch: initial.branch });
   }
   const title =
@@ -141,7 +137,16 @@ export async function startReview(
     true,
   );
   if (!thread) throw new Error("Review Chat did not start.");
-  return { title, target, parentId, files, subjects, notes, thread } satisfies ReviewDocument;
+  return {
+    title,
+    target,
+    parentId,
+    files,
+    related,
+    subjects,
+    notes,
+    thread,
+  } satisfies ReviewDocument;
 }
 
 export function relativeDependency(
