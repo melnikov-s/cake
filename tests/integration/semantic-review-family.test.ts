@@ -132,15 +132,29 @@ it("does not reapply a landed child over a subsequent parent edit after squash",
   const tip = await git(child, "rev-parse", "HEAD");
   const saved = await Effect.runPromise(
     Effect.gen(function* () {
-      return yield* retainContribution(records[1]!, () => Effect.void, yield* Git, true);
+      return yield* retainContribution(records[1]!, () => Effect.void, yield* Git);
     }).pipe(Effect.provide(makeGitLive())),
   );
   await git(parent, "merge", "--squash", "child");
   await git(parent, "commit", "-m", "Land child");
   await writeFile(join(parent, "child.ts"), "export const child=false;");
   await git(parent, "commit", "-am", "Change child policy");
-  records[1] = { ...saved, state: "resolved", landedSourceCommit: tip, resolvedFrom: "landed" };
+  records[1] = { ...saved, state: "landed", landedSourceCommit: tip };
   const snap = await review();
   expect(snap.files).toHaveLength(1);
   expect(snap.files[0]?.diff).toContain("+export const child=false;");
+  // A landed worktree may remain usable. Only its unlanded suffix belongs on
+  // top of the parent's current tree, not the historical child.ts contents.
+  await writeFile(join(child, "followup.ts"), "export const followup=true;");
+  await git(child, "add", ".");
+  await git(child, "commit", "-m", "Follow up on landing");
+  const updated = await review();
+  expect(updated.files.map((f) => f.path)).toEqual(["child.ts", "followup.ts"]);
+  expect(updated.files[0]?.diff).toContain("+export const child=false;");
+});
+it("rejects conflicting unmerged contributions instead of presenting the parent alone", async () => {
+  await writeFile(join(parent, "child.ts"), "export const conflict=true;");
+  await git(parent, "add", ".");
+  await git(parent, "commit", "-m", "Conflicting parent edit");
+  await expect(review()).rejects.toThrow(/cannot be combined cleanly/);
 });
