@@ -4,6 +4,7 @@ import type { SemanticReviewFile } from "../../contracts/reviews/semantic-review
 type Declaration = {
   kind: string;
   signature: string;
+  overloads?: string[];
   text: string;
   facts: Map<string, string>;
   returns: string[];
@@ -66,6 +67,7 @@ function declarations(path: string, source: string) {
     end: number,
     bodyStart = end,
     prefix = "",
+    overload = false,
   ) {
     if (kind === "component" || kind === "function")
       for (const state of states) {
@@ -77,6 +79,9 @@ function declarations(path: string, source: string) {
     const nested = functions.filter((f) => f.start >= bodyStart && f.end <= end);
     symbols.set(name, {
       kind,
+      overloads: overload
+        ? [...(previous?.overloads ?? []), source.slice(start, end).trim()]
+        : previous?.overloads,
       returns: returns
         .filter(
           (r) =>
@@ -157,18 +162,21 @@ function declarations(path: string, source: string) {
           item.start,
           item.end,
           node.body?.start,
+          "",
+          node.type === "TSDeclareFunction",
         );
         break;
       case "VariableDeclaration":
         for (const d of node.declarations) {
-          if (d.id.type !== "Identifier") continue;
+          const binding =
+            d.id.type === "Identifier" ? d.id.name : source.slice(d.id.start, d.id.end);
           const fn =
             d.init?.type === "ArrowFunctionExpression" || d.init?.type === "FunctionExpression"
               ? d.init
               : null;
           add(
-            d.id.name,
-            fn ? (/^[A-Z]/.test(d.id.name) ? "component" : "function") : node.kind,
+            binding,
+            fn ? (/^[A-Z]/.test(binding) ? "component" : "function") : node.kind,
             d.start,
             d.end,
             fn?.body?.start,
@@ -191,6 +199,8 @@ function declarations(path: string, source: string) {
               m.start,
               m.end,
               m.type === "MethodDefinition" ? m.value.body?.start : undefined,
+              "",
+              m.type === "MethodDefinition" && !m.value.body,
             );
         }
         break;
@@ -238,6 +248,12 @@ export function semanticOutline(
       changes.push(`no longer exports ${name}`);
     if (next && old && !/^export\b/.test(old.signature) && /^export\b/.test(next.signature))
       changes.push(`now exports ${name}`);
+    if (next && old) {
+      for (const sig of old.overloads ?? [])
+        if (!next.overloads?.includes(sig)) changes.push(`removes overload ${sig}`);
+      for (const sig of next.overloads ?? [])
+        if (!old.overloads?.includes(sig)) changes.push(`adds overload ${sig}`);
+    }
     const label = type ? "member" : "call";
     for (const [key, value] of next?.facts ?? []) {
       if (!old?.facts.has(key)) changes.push(`adds ${label} ${key}`);

@@ -10,6 +10,10 @@ it("reports export-only changes on each exported binding without including sibli
   ]);
   expect(result[1]?.before).toBe("export const second = 2");
 });
+it("reports removed exports on destructured bindings", () => {
+  const source = "const {foo: local} = values;";
+  expect(outline(`export ${source}`, source)[0]?.summary).toContain("No longer exports");
+});
 it("tracks removed named, type, wildcard and default re-exports even if the local declaration stays", () => {
   const retained = "const local=1;";
   const result = outline(
@@ -38,6 +42,7 @@ it.each([
   const result = outline(before, before.replaceAll("number", "boolean"));
   expect(result).toHaveLength(1);
   expect(result[0]).toMatchObject({ name, group: "Modified function signatures" });
+  expect(result[0]?.summary).toMatch(/Removes overload .*x:number.*adds overload .*x:boolean/);
   expect(result[0]?.before).toContain("x:number");
   expect(result[0]?.after).toContain("x:boolean");
 });
