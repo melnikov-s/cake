@@ -594,8 +594,14 @@ type FenceLocation = {
 
 const markdownParser = unified().use(remarkParse);
 
+// Only rule out the impossible case. Remark still decides whether a run of
+// markers is a fence, including inside blockquotes and list items.
+const mayContainCodeFence = (markdown: string) =>
+  markdown.includes("```") || markdown.includes("~~~");
+
 /** A lone diagram already owns its fullscreen action in the diagram toolbar. */
 export function isStandaloneDiagram(markdown: string): boolean {
+  if (!mayContainCodeFence(markdown)) return false;
   const { children } = markdownParser.parse(markdown);
   return children.length === 1 && children[0]?.type === "code" && children[0].lang === "mermaid";
 }
@@ -663,6 +669,7 @@ function lastFence(markdown: string): FenceLocation | undefined {
 }
 
 function markChangingFence(markdown: string, mutableCode: boolean) {
+  if (!mayContainCodeFence(markdown)) return markdown;
   const finalFence = lastFence(markdown);
   if (!finalFence || (!mutableCode && !finalFence.incomplete)) return markdown;
   const markedOpening = `${markdown.slice(0, finalFence.languageStart)}${finalFence.normalizedLanguage}${markdown.slice(finalFence.languageEnd, finalFence.openingInfoEnd)} ${streamingCodeMarker}${markdown.slice(finalFence.openingInfoEnd, finalFence.contentStart)}`;

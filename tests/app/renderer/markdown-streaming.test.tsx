@@ -45,6 +45,18 @@ describe("streaming Markdown with real highlighting", () => {
     expect(fixture.container.textContent).not.toContain("__cake_streaming_code__");
   });
 
+  it("starts tracking a nested tilde fence when its marker first arrives", async () => {
+    const prose = "Opening **prose** with `inline code`.";
+    using fixture = renderMarkdown(`${prose}\n\n> - ~~`, { props: { streaming: true } });
+    expect(codeBodies(fixture.container)).toHaveLength(0);
+    const source = `${prose}\n\n> - ~~~ts\n>   const nestedTildes = true;`;
+    await fixture.update(source);
+    expect(codeBodies(fixture.container).map(highlighted)).toEqual([false]);
+    expect(codeBodies(fixture.container)[0]!.textContent).toContain("const nestedTildes = true;");
+    await fixture.update(`${source}\n>   ~~~`);
+    await waitFor(() => expect(codeBodies(fixture.container).map(highlighted)).toEqual([true]));
+  });
+
   it.each([
     ["> ```ts\n> const quoted = true;", "> ```ts\n> const quoted = true;\n> ```"],
     [
