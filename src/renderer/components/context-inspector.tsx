@@ -10,6 +10,8 @@ import { Button } from "./ui/button";
 import { LoadingSpinner } from "./ui/loading-state";
 import { ContextUsageButton } from "./ui/context-usage-button";
 import { formatEstimatedContextTokens } from "../lib/context-token-estimate";
+import { summaryReasonText } from "../lib/memory-status-text";
+import { ContextMemoryStatus } from "./context-memory-status";
 
 export const ContextInspector = observer(function ContextInspector({
   store,
@@ -56,16 +58,7 @@ export const ContextInspector = observer(function ContextInspector({
         "Memory change",
         `${summary.beforeTokens.toLocaleString()} → ${summary.afterTokens.toLocaleString()}`,
       ],
-      [
-        "Update reason",
-        {
-          limit: "Context limit",
-          "cache-cold": "Cache cold",
-          "cache-unknown": "Cache unknown",
-          overflow: "Overflow",
-          manual: "Manual",
-        }[summary.reason],
-      ],
+      ["Update reason", summaryReasonText[summary.reason][0]],
     );
   }
   useEffect(() => () => store.close(), [store]);
@@ -194,6 +187,15 @@ export const ContextInspector = observer(function ContextInspector({
                       ))}
                     </tbody>
                   </table>
+                  {summary && (
+                    <p
+                      data-slot="update-reason"
+                      className="mt-1.5 px-1 text-xs leading-snug text-muted-foreground"
+                    >
+                      <span className="text-foreground">Why memory was last rewritten:</span>{" "}
+                      {summaryReasonText[summary.reason][1]}
+                    </p>
+                  )}
                 </div>
               )}
               {store.loading && <LoadingSpinner label="Loading context" />}

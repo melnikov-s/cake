@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { MemoryNodeStatus } from "../cake-chats/memory-status";
 
 /** An ephemeral read-only projection, never a second transcript or prompt authority. */
 export interface ContextInspectionNode {
@@ -10,6 +11,8 @@ export interface ContextInspectionNode {
   /** Summary-tree layers above originals, not UI nesting or model-call count. Originals are depth 0. */
   readonly summaryDepth?: number;
   readonly children?: readonly ContextInspectionNode[];
+  /** Persisted outcome of a memory summary, when known. */
+  readonly memoryStatus?: MemoryNodeStatus;
   readonly detail?: {
     readonly entryId?: string;
     readonly memoryId?: number;
@@ -26,6 +29,7 @@ export const ContextInspectionNode: Schema.Codec<ContextInspectionNode> = Schema
   kind: Schema.optionalKey(Schema.Literals(["summary", "original"])),
   summaryDepth: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
   children: Schema.optionalKey(Schema.Array(Schema.suspend(() => ContextInspectionNode))),
+  memoryStatus: Schema.optionalKey(MemoryNodeStatus),
   detail: Schema.optionalKey(
     Schema.Struct({
       entryId: Schema.optionalKey(Schema.String),

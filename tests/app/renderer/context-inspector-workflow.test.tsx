@@ -13,6 +13,7 @@ import type { Client } from "../../../src/renderer/client/Client";
 import { toJsonValue } from "../../../src/utils/to-json-value";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
+import { routeMemoryStatus } from "./fixtures/memory-status-fixtures";
 
 afterEach(cleanup);
 
@@ -35,7 +36,7 @@ it("does not acquire an unsent chat and reads its Pi context once materialized",
   const inspect = vi
     .fn<Client["sessionChats"]["inspect"]>()
     .mockResolvedValue(toJsonValue(context));
-  using fixture = createRendererStoreFixture({ client: { sessionChats: { inspect } } });
+  using fixture = createRendererStoreFixture({ client: { sessionChats: { inspect: routeMemoryStatus(inspect) } } });
   const pending = fixture.root.cakeChatCollectionStore.pendingSessions;
   pending.create(CAKE_CHAT_SESSION_ID);
   const store =
@@ -71,7 +72,7 @@ it("keeps the permanent-chat compaction action out of ordinary Project Session c
   using fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project" })],
     sessions: [sessionSummary({ sessionId: "ordinary-session", projectPath: "/project" })],
-    client: { sessionChats: { inspect } },
+    client: { sessionChats: { inspect: routeMemoryStatus(inspect) } },
   });
   const store = fixture.root.sessionRegistry.load("ordinary-session", "/project")
     .conversationSessionStore.contextInspectorStore;
@@ -94,7 +95,7 @@ it("distinguishes loading, failed reads and true emptiness, then refreshes real 
     .mockResolvedValueOnce({ sources: [] })
     .mockResolvedValue(toJsonValue(context));
   using fixture = createRendererStoreFixture({
-    client: { sessionChats: { inspect }, cakeChats: startedCakeChat },
+    client: { sessionChats: { inspect: routeMemoryStatus(inspect) }, cakeChats: startedCakeChat },
   });
   const store =
     fixture.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID)
@@ -129,7 +130,7 @@ it("routes selection changes to the new conversation and ignores the previous la
   );
   using fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project" })],
-    client: { sessionChats: { inspect }, cakeChats: startedCakeChat },
+    client: { sessionChats: { inspect: routeMemoryStatus(inspect) }, cakeChats: startedCakeChat },
   });
   const global =
     fixture.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID)
@@ -241,7 +242,7 @@ it.each(["project-chat", "global"])(
     });
     using fixture = createRendererStoreFixture({
       projects: [projectRecord({ path: "/project" })],
-      client: { sessionChats: { inspect }, cakeChats: startedCakeChat },
+      client: { sessionChats: { inspect: routeMemoryStatus(inspect) }, cakeChats: startedCakeChat },
     });
     const sessionId = scope === "global" ? CAKE_CHAT_SESSION_ID : projectChatSessionId("/project");
     const owner = fixture.root.cakeChatCollectionStore.registry.load(sessionId);
@@ -328,7 +329,7 @@ it("offers retry for failed history without losing the current summary", async (
     return toJsonValue(originals);
   });
   using fixture = createRendererStoreFixture({
-    client: { sessionChats: { inspect }, cakeChats: startedCakeChat },
+    client: { sessionChats: { inspect: routeMemoryStatus(inspect) }, cakeChats: startedCakeChat },
   });
   const store =
     fixture.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID)
@@ -367,7 +368,7 @@ it("aborts a closed reader, ignores its late result, and refreshes from the curr
     )
     .mockResolvedValue(toJsonValue(context));
   using fixture = createRendererStoreFixture({
-    client: { sessionChats: { inspect }, cakeChats: startedCakeChat },
+    client: { sessionChats: { inspect: routeMemoryStatus(inspect) }, cakeChats: startedCakeChat },
   });
   const store =
     fixture.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID)

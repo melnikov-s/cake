@@ -68,6 +68,13 @@ import {
   type CakeChatContextStatus,
 } from "../../contracts/cake-chats/context-policy";
 import {
+  memoryRetry,
+  type CakeChatMemoryProgress,
+  type CakeChatMemoryStatus,
+  type MemoryNodeStatus,
+} from "../../contracts/cake-chats/memory-status";
+
+import {
   ContextPolicy,
   ContextPolicyDoc,
   durableContextBreakdown,
@@ -75,6 +82,15 @@ import {
 } from "./durable-context-policy";
 
 import { AntigravityReplyEntry, isAntigravityOriginal } from "./durable-antigravity-entries";
+import {
+  createProvisionalMemoryHealer,
+  handleMemoryHeal,
+  type MemoryHealer,
+} from "./durable-memory-heal";
+import type { MemoryHealRequest } from "../../contracts/cake-chats/memory-heal";
+
+/** Problem runs returned to the Context dialog; the rest are counted, not listed. */
+const MEMORY_STATUS_RUNS = 200;
 
 class MemoryBlockedError extends Schema.TaggedError<MemoryBlockedError>()(
   "MemoryBlockedError",
@@ -208,6 +224,8 @@ export async function openDurableChatEngine(options: {
   let memory: ReturnType<typeof createDurableChatMemory>;
   let heal: ReturnType<typeof createDurableMemoryHeal> | undefined;
   let activity: CakeChatContextStatus["activity"];
+  let memoryProgress: CakeChatMemoryProgress | undefined;
+  let healer: MemoryHealer;
   let contextRevision = 0;
   let compacting = false;
   const writeMemoryHead = async (
@@ -868,6 +886,11 @@ export async function openDurableChatEngine(options: {
           options.onChanged();
         }
       },
+      onProgress: (progress) => {
+        memoryProgress = progress;
+        options.onChanged();
+      },
+      now,
       // Provider text never enters reports (it may hold private bodies or retry wording).
       onExcerpt: ({ id, n, fromEntryId, throughEntryId, reason, attempts, model }) =>
         options.onReport(
@@ -910,6 +933,20 @@ export async function openDurableChatEngine(options: {
         !(await readBlocker(closing.signal)),
     });
     await memory.initializeToolPolicy(closing.signal);
+    healer = createProvisionalMemoryHealer({
+      status: async (signal) => {
+        const health = await memory.status(signal);
+        return {
+          status: { nodes: health.nodes, failures: health.failures },
+          count: health.count,
+          degradedLeaves: health.degradedLeaves,
+        };
+      },
+      repair: (id, n, signal) => repairMemory(id, n, signal),
+      closing: closing.signal,
+      now,
+      onChanged: () => options.onChanged(),
+    });
     await root.commit(async (tx) => {
       await tx.doc(ChatMetadataDoc, root.id);
     }, BACKGROUND_CONTEXT);
@@ -1288,10 +1325,73 @@ export async function openDurableChatEngine(options: {
         };
         if (cache) Object.assign(status, { cache });
         if (activity) Object.assign(status, { activity });
+        if (memoryProgress) Object.assign(status, { memoryProgress });
+        const heal = healer.progress();
+        if (heal) Object.assign(status, { memoryHeal: heal });
         if (policy?.lastSummary) Object.assign(status, { lastSummary: policy.lastSummary });
         const healing = heal?.progress();
         if (healing && healing.state !== "idle") Object.assign(status, { memoryHeal: healing });
         return status;
+      },
+      /** "Fix all" from the Context dialog: the only trigger that rebuilds broken summaries. */
+      memoryHeal: (request: MemoryHealRequest) =>
+        handleMemoryHeal(healer, request, closing.signal),
+      /** Read-only summary health for the Context dialog; never waits on or starts a pass. */
+      async memoryStatus(signal: AbortSignal): Promise<CakeChatMemoryStatus> {
+        const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
+        const health = await memory.status(signal);
+        const paused = (await readBlocker(signal)) !== undefined;
+        const live = { paused, running: memoryProgress !== undefined };
+        const withRetry = <T extends { state: MemoryNodeStatus["state"] | "uncovered" }>(
+          value: T & { reason?: MemoryNodeStatus["reason"] },
+        ) => {
+          const retry = memoryRetry(value.state, value.reason, live);
+          return retry === undefined ? value : { ...value, retry };
+        };
+        const active = await root.context(context);
+        const boundary = await harness.snapshot(BoundaryDoc, root.id, context);
+        const handoff =
+          active.head?.id === boundary?.marker
+            ? active.head?.model?.find((message) => message.role === "user")
+            : undefined;
+        const head: Record<string, MemoryNodeStatus> = {};
+        const text = typeof handoff?.content === "string" ? handoff.content : "";
+        for (const match of text.matchAll(/^(\d+)\+(\d+)\|/gm)) {
+          const found = health.statusOf(Number(match[1]), Number(match[2]));
+          if (found) head[`${match[1]}+${match[2]}`] = withRetry(found);
+        }
+        const runs = [
+          ...health.runs.map(withRetry),
+          ...(health.uncovered.count > 0
+            ? [
+                withRetry({
+                  state: "uncovered" as const,
+                  nodes: 0,
+                  originals: health.uncovered.count,
+                  ...(health.uncovered.fromEntryId === undefined
+                    ? null
+                    : {
+                        fromEntryId: health.uncovered.fromEntryId,
+                        throughEntryId: health.uncovered.throughEntryId!,
+                      }),
+                }),
+              ]
+            : []),
+        ];
+        return {
+          originals: {
+            ...health.originals,
+            uncovered: health.uncovered.count,
+            ...(health.uncovered.capped ? { uncoveredCapped: true } : null),
+          },
+          nodes: health.nodes,
+          failures: health.failures,
+          runs: runs.slice(0, MEMORY_STATUS_RUNS),
+          omittedRuns: Math.max(0, runs.length - MEMORY_STATUS_RUNS),
+          head,
+          paused,
+          checkedAt: now(),
+        };
       },
       async contextInspection(cwd: string) {
         const context = await root.context(BACKGROUND_CONTEXT);

@@ -12,6 +12,17 @@ import { ClientContext } from "./context/ClientContext";
 import { describeError } from "../lib/error-details";
 import { estimateContextTokens } from "../lib/context-token-estimate";
 import {
+  decodeCakeChatMemoryStatus,
+  type CakeChatMemoryStatus,
+  type MemoryNodeStatus,
+  type MemoryStatusRun,
+} from "../../contracts/cake-chats/memory-status";
+import {
+  MEMORY_HEAL_CONCURRENCY,
+  type MemoryHealPreview,
+  type MemoryHealRequest,
+} from "../../contracts/cake-chats/memory-heal";
+import {
   cakeChatCacheFreshness,
   cakeChatSummaryReason,
   type CakeChatContextStatus,
@@ -19,6 +30,8 @@ import {
 
 const memoryFailureKey = (failure: CakeChatMemoryBlocker) =>
   `${failure.id}+${failure.n}:${failure.reason}:${failure.model ?? ""}`;
+
+export type MemoryStatusFilter = "all" | MemoryStatusRun["state"];
 
 /** Window-local context reader and explicit permanent-chat memory action. Browsing is read-only. */
 export class ContextInspectorStore extends Store<{
@@ -35,7 +48,9 @@ export class ContextInspectorStore extends Store<{
   constructor(props: ContextInspectorStore["props"]) {
     super(props);
     this.effect(() => {
-      if (!this.props.status?.()?.cache) return;
+      const status = this.props.status?.();
+      if (!status?.cache && !status?.memoryProgress && status?.memoryHeal?.state !== "running")
+        return;
       this.now = Date.now();
       const timer = setInterval(() => {
         this.now = Date.now();
@@ -43,10 +58,27 @@ export class ContextInspectorStore extends Store<{
       return () => clearInterval(timer);
     });
     this.effect(() => () => this.close());
+    // A finished pass changes persisted health: reread it while the dialog is open.
+    let running = false;
+    this.effect(() => {
+      const now = this.props.status?.()?.memoryProgress !== undefined;
+      if (running && !now && this.open) void this.loadMemoryStatus();
+      running = now;
+    });
+    let healing = false;
+    this.effect(() => {
+      const now = this.props.status?.()?.memoryHeal?.state === "running";
+      if (healing && !now && this.open) void this.loadMemoryStatus();
+      healing = now;
+    });
   }
 
   get status() {
     return this.props.status?.();
+  }
+  /** Ticks each second while cache expiry or a memory pass is shown. */
+  get clock() {
+    return this.now;
   }
   get memoryPause() {
     return this.props.memoryPause?.();
@@ -217,6 +249,196 @@ export class ContextInspectorStore extends Store<{
   private generation = 0;
   private controller: AbortController | undefined;
 
+  memoryStatus: CakeChatMemoryStatus | undefined;
+  memoryStatusLoading = false;
+  memoryStatusError: string | undefined;
+  memoryFilter: MemoryStatusFilter = "all";
+  /** Summary node scrolled to and marked by the last jump. */
+  highlighted: string | undefined;
+  jumpError: string | undefined;
+  private statusGeneration = 0;
+
+  get memoryProgress() {
+    return this.status?.memoryProgress;
+  }
+
+  /** "Fix all": idle -> confirm (preview loaded) -> running -> finished/cancelled/failed. */
+  healConcurrency: number = MEMORY_HEAL_CONCURRENCY.default;
+  healPreview: MemoryHealPreview | undefined;
+  healPreviewLoading = false;
+  healError: string | undefined;
+  healRequesting = false;
+  private healGeneration = 0;
+
+  get memoryHeal() {
+    return this.status?.memoryHeal;
+  }
+  get healing() {
+    return this.memoryHeal?.state === "running";
+  }
+  /** Summaries "Fix all" can still act on; the overview counts excerpt-only nodes. */
+  get brokenSummaries() {
+    const degraded = this.memoryStatus?.nodes.degraded;
+    return degraded ? degraded.firstLevel + degraded.merged + degraded.dependent : 0;
+  }
+  get canHeal() {
+    return (
+      this.brokenSummaries > 0 &&
+      !this.healing &&
+      !this.healRequesting &&
+      !(this.props.isStreaming?.() ?? this.props.isBusy())
+    );
+  }
+  setHealConcurrency(value: number) {
+    const { min, max } = MEMORY_HEAL_CONCURRENCY;
+    if (Number.isInteger(value)) this.healConcurrency = Math.min(max, Math.max(min, value));
+  }
+
+  private async requestHeal(request: MemoryHealRequest) {
+    return ClientContext.consume(this)!.sessionChats.memoryHeal(
+      { sessionId: this.props.sessionId, request },
+      { signal: this.signal },
+    );
+  }
+
+  /** First click: count what would be rebuilt and how many model calls that costs. */
+  async previewHeal() {
+    if (!this.canHeal || this.signal.aborted) return;
+    const generation = ++this.healGeneration;
+    this.healPreviewLoading = true;
+    this.healError = undefined;
+    try {
+      const preview = await this.requestHeal({ action: "preview" });
+      if (generation === this.healGeneration && preview) this.healPreview = preview;
+    } catch (error) {
+      if (generation === this.healGeneration && !this.signal.aborted)
+        this.healError = describeError(error).message;
+    } finally {
+      if (generation === this.healGeneration && !this.signal.aborted)
+        this.healPreviewLoading = false;
+    }
+  }
+
+  dismissHealPreview() {
+    this.healGeneration++;
+    this.healPreview = undefined;
+    this.healPreviewLoading = false;
+  }
+
+  /** Second click, after the estimate: the only trigger that rebuilds summaries. */
+  async startHeal() {
+    if (!this.healPreview || !this.canHeal || this.signal.aborted) return;
+    this.healRequesting = true;
+    this.healError = undefined;
+    try {
+      await this.requestHeal({ action: "start", concurrency: this.healConcurrency });
+      if (!this.signal.aborted) this.healPreview = undefined;
+    } catch (error) {
+      if (!this.signal.aborted) this.healError = describeError(error).message;
+    } finally {
+      if (!this.signal.aborted) this.healRequesting = false;
+    }
+  }
+
+  async cancelHeal() {
+    if (!this.healing || this.healRequesting || this.signal.aborted) return;
+    this.healRequesting = true;
+    this.healError = undefined;
+    try {
+      await this.requestHeal({ action: "cancel" });
+    } catch (error) {
+      if (!this.signal.aborted) this.healError = describeError(error).message;
+    } finally {
+      if (!this.signal.aborted) this.healRequesting = false;
+    }
+  }
+
+  get visibleRuns() {
+    const runs = this.memoryStatus?.runs ?? [];
+    return this.memoryFilter === "all" ? runs : runs.filter((run) => run.state === this.memoryFilter);
+  }
+
+  setMemoryFilter(filter: MemoryStatusFilter) {
+    this.memoryFilter = filter;
+  }
+
+  /** A loaded detail node carries its own status; active head lines use the status read. */
+  nodeStatus(node: ContextInspectionNode): MemoryNodeStatus | undefined {
+    if (node.memoryStatus) return node.memoryStatus;
+    const detail = node.detail;
+    if (detail?.memoryId === undefined || detail.memoryCount === undefined) return undefined;
+    return this.memoryStatus?.head[`${detail.memoryId}+${detail.memoryCount}`];
+  }
+
+  /** Summarizing now: true when this node's range is being built in the running pass. */
+  isSummarizing(node: ContextInspectionNode) {
+    const detail = node.detail;
+    return Boolean(
+      detail?.memoryId !== undefined &&
+      this.memoryProgress?.active.some(
+        (item) => item.id === detail.memoryId && item.n === detail.memoryCount,
+      ),
+    );
+  }
+
+  async loadMemoryStatus() {
+    if (!this.open || !this.supportsCompaction || this.props.isPending()) return;
+    const generation = ++this.statusGeneration;
+    const signal = AbortSignal.any([this.signal, this.controller?.signal ?? this.signal]);
+    const current = () => this.open && generation === this.statusGeneration && !signal.aborted;
+    this.memoryStatusLoading = true;
+    this.memoryStatusError = undefined;
+    try {
+      const value = await ClientContext.consume(this)!.sessionChats.inspect(
+        { sessionId: this.props.sessionId, kind: "memory-status" },
+        { signal },
+      );
+      if (current()) this.memoryStatus = decodeCakeChatMemoryStatus(value);
+    } catch (error) {
+      if (current()) this.memoryStatusError = describeError(error).message;
+    } finally {
+      if (current()) this.memoryStatusLoading = false;
+    }
+  }
+
+  /** Expand the active memory tree down to one summary, loading each level on the way. */
+  async jumpTo(target: { id: number; n: number }) {
+    this.jumpError = undefined;
+    this.highlighted = undefined;
+    const contains = (node: ContextInspectionNode) => {
+      const detail = node.detail;
+      return (
+        detail?.memoryId !== undefined &&
+        detail.memoryCount !== undefined &&
+        detail.memoryId <= target.id &&
+        target.id + target.n <= detail.memoryId + detail.memoryCount
+      );
+    };
+    const memory = this.sources.find((node) => node.id === "memory");
+    if (memory && !this.expanded.includes(memory.id)) this.expanded = [...this.expanded, memory.id];
+    let level = memory?.children ?? [];
+    for (;;) {
+      const node = level.find(contains);
+      if (!node) {
+        this.jumpError = `Summary ${target.id}+${target.n} is not in the active memory view yet; it appears after the next memory update.`;
+        return;
+      }
+      if (node.detail?.memoryId === target.id && node.detail.memoryCount === target.n) {
+        this.highlighted = node.id;
+        return;
+      }
+      if (!this.expanded.includes(node.id)) this.expanded = [...this.expanded, node.id];
+      if (!this.details[node.id]) await this.loadDetail(node);
+      if (this.signal.aborted || !this.open) return;
+      const children = this.details[node.id];
+      if (!children) {
+        this.jumpError = this.detailErrors[node.id] ?? "Earlier detail is unavailable.";
+        return;
+      }
+      level = children;
+    }
+  }
+
   get estimatedTokens(): number | undefined {
     if (!this.open || this.loading || this.error) return undefined;
     return estimateContextTokens(this.sources);
@@ -241,6 +463,16 @@ export class ContextInspectorStore extends Store<{
       this.details = {};
       this.detailErrors = {};
       this.pending = [];
+      this.memoryStatus = undefined;
+      this.memoryStatusLoading = false;
+      this.memoryStatusError = undefined;
+      this.memoryFilter = "all";
+      this.highlighted = undefined;
+      this.jumpError = undefined;
+      this.healGeneration++;
+      this.healPreview = undefined;
+      this.healPreviewLoading = false;
+      this.healError = undefined;
     });
   }
 
@@ -262,11 +494,14 @@ export class ContextInspectorStore extends Store<{
       this.detailErrors = {};
       this.pending = [];
       this.expanded = ["memory"];
+      this.highlighted = undefined;
+      this.jumpError = undefined;
     });
     try {
       // An unsent conversation has no Pi runtime or assembled context to inspect.
       // Do not materialize one merely to browse, or confuse acquisition failure with emptiness.
       if (this.props.isPending()) return;
+      void this.loadMemoryStatus();
       const value = await ClientContext.consume(this)!.sessionChats.inspect(
         { sessionId: this.props.sessionId, kind: "context-outline" },
         { signal },

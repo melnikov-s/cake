@@ -1084,6 +1084,8 @@ export async function createDurableCakeChatRuntime(
           await engine.memory.inspect(query.memoryId, query.memoryCount, engine.signal),
         );
       }
+      if (query.kind === "memory-status")
+        return toJsonValue(await engine.memoryStatus(engine.signal));
       if (query.kind === "messages-list")
         return toJsonValue(await listDurableMessageReferences(engine.root, sessionId, query));
       if (query.kind === "messages-read")

@@ -2,6 +2,7 @@ import { Schema, Struct } from "effect";
 import type { CompletionChat, CompletionFailureCategory } from "../../contracts/pi/model-data";
 import type { ProviderUsageObservation } from "../../contracts/pi/request-observation";
 import { CakeChatMemoryBlocker } from "../../contracts/cake-chats/memory-blocker";
+import type { CakeChatMemoryProgress } from "../../contracts/cake-chats/memory-status";
 import { MEMORY_INPUT_BYTES, MEMORY_NODE_BYTES, memoryBytes, utf8Slice } from "./memory-policy";
 import {
   abortableMemoryTask,
@@ -21,6 +22,8 @@ export const MemoryDegradation = Schema.Struct({
   /** The heal generation (SUMMARY_HEAL_GENERATIONS) this failure was recorded under. Absent:
    * before healing existed. */
   healGeneration: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** Epoch milliseconds of the last attempt. */
+  at: Schema.optionalKey(Schema.Number),
 });
 export type MemoryDegradation = Schema.Schema.Type<typeof MemoryDegradation>;
 export const MemoryNode = Schema.Struct({
@@ -43,6 +46,8 @@ const Job = Schema.Struct({
   left: Schema.optionalKey(Link),
   right: Schema.optionalKey(Link),
   entry: Schema.mutableKey(Schema.optionalKey(Id)),
+  /** Last strict-mode failure of this still-unbuilt job; attempts accumulate across passes. */
+  failure: Schema.mutableKey(Schema.optionalKey(MemoryDegradation)),
 });
 const Reference = Schema.Struct({
   parts: Schema.mutableKey(Schema.mutable(Schema.Array(Part))),
@@ -175,7 +180,12 @@ export class MemoryRangeError extends Schema.TaggedError<MemoryRangeError>()("Me
 
 export class MemoryIndexSummaryError extends Schema.TaggedError<MemoryIndexSummaryError>()(
   "MemoryIndexSummaryError",
-  CakeChatMemoryBlocker.fields,
+  {
+    ...CakeChatMemoryBlocker.fields,
+    // Status details persisted on the pending job, not in the chat projection's blocker.
+    attempts: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+    at: Schema.optionalKey(Schema.Number),
+  },
 ) {}
 
 export interface MemoryTreeOptions {
@@ -184,6 +194,9 @@ export interface MemoryTreeOptions {
   /** Local-only bounded excerpts for transport views that must not call a model. */
   readonly extractive?: boolean;
   readonly onConsolidating?: () => void;
+  /** Live progress of a build pass; undefined when the pass ends. Never persisted. */
+  readonly onProgress?: (progress: CakeChatMemoryProgress | undefined) => void;
+  readonly now?: () => number;
   readonly onExcerpt?: (line: { id: number; n: number } & SourceRange & MemoryDegradation) => void;
   /** Exactly once per summary that ends without a usable answer. */
   readonly onFailure?: (failure: MemorySummaryFailure) => void;
@@ -227,6 +240,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
   const healGenerations = options.healGenerations ?? SUMMARY_HEAL_GENERATIONS;
   const healGeneration = currentHealGeneration(healGenerations);
   const healable = (item: MemoryNode) => isHealableFailure(item, healGenerations);
+  const now = () => options.now?.() ?? Date.now();
   // Follow only the two boundary paths, never scan a summary's entire subtree.
   // Existing immutable nodes already carry all provenance; no index migration or
   // lifetime cache is needed to recover bounds after restart.
@@ -294,6 +308,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     work: MemoryWork,
     shared: { instructions: string; tools: CompletionChat["tools"] },
     strictFailure = false,
+    observeModel?: (model: string) => void,
   ) => {
     work.signal.throwIfAborted();
     const text = sources.join("\n");
@@ -315,6 +330,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     let model: string | undefined;
     let reason: MemoryDegradation["reason"] = "completion-failed";
     let detail: string | undefined;
+    let at: number | undefined;
     for (let attempt = 0; attempt < 5; attempt += 1) {
       let answer: string;
       try {
@@ -331,6 +347,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
               ...(work.onUsage ? { onUsage: work.onUsage } : null),
               onModel: (selected) => {
                 model = selected.slice(0, 256);
+                observeModel?.(model);
               },
             })
           ).trim();
@@ -344,6 +361,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
         if (!(error instanceof MemorySummaryError)) throw error;
         reason = error.reason;
         detail = error.detail;
+        at = now();
         break;
       }
       if (shortest === undefined || memoryBytes(answer) < memoryBytes(shortest)) shortest = answer;
@@ -393,8 +411,10 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
         id: task.id,
         n: task.n,
         reason,
+        attempts,
         ...(model === undefined ? null : { model }),
         ...(detail === undefined ? null : { error: detail }),
+        ...(at === undefined ? null : { at }),
       };
       throw new MemoryIndexSummaryError(failure);
     }
@@ -406,6 +426,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
         ...(model === undefined ? null : { model }),
         ...(detail === undefined ? null : { error: detail }),
         ...(failed ? { healGeneration } : null),
+        ...(at === undefined ? null : { at }),
       },
     };
   };
@@ -639,8 +660,41 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     type Summary = { text: string; degraded?: MemoryDegradation };
     type Completion = { index: number; summary: Summary } | { index: number; error: unknown };
     const active = new Map<number, Promise<Completion>>();
+    type Running = CakeChatMemoryProgress["active"][number];
+    const running = new Map<number, Running>();
+    const progress = () => {
+      if (!options.onProgress) return;
+      const queued = [
+        ...ready,
+        ...leaves
+          .slice(nextLeaf)
+          .filter(({ job }) => job.entry === undefined)
+          .map(({ index }) => index),
+      ]
+        .slice(0, 3)
+        .map((index) => ({ id: jobs[index]!.id, n: jobs[index]!.n }));
+      options.onProgress({
+        active: [...running.values()],
+        queued,
+        remaining: jobs.filter((job) => job.entry === undefined).length,
+      });
+    };
+    const observe = (index: number, update: Partial<Running>) => {
+      const current = running.get(index);
+      if (!current) return;
+      running.set(index, { ...current, ...update });
+      progress();
+    };
     const launch = (index: number) => {
       const job = jobs[index]!;
+      running.set(index, {
+        id: job.id,
+        n: job.n,
+        ...(job.original === undefined
+          ? null
+          : { fromEntryId: job.original, throughEntryId: job.original }),
+        startedAt: now(),
+      });
       const task = (async () => {
         const context = await prefix(job);
         let sources: string[];
@@ -660,6 +714,11 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
           const children = await Promise.all(
             [job.left!, job.right!].map((link) => node(resolve(link), signal)),
           );
+          if (options.onProgress)
+            observe(index, {
+              fromEntryId: (await sourceRange(children[0]!, signal)).fromEntryId,
+              throughEntryId: (await sourceRange(children[1]!, signal)).throughEntryId,
+            });
           if (children.some(isDegradedMemoryNode)) {
             const usable = (
               await Promise.all(children.map((child) => usableSources(child, signal)))
@@ -696,6 +755,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
           },
           shared,
           options.strictSummaryFailures,
+          (model) => observe(index, { model }),
         );
       })();
       active.set(
@@ -722,12 +782,30 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
         signal.throwIfAborted();
         if (!retryingFailedRange) while (ready.length && active.size < 8) launch(ready.shift()!);
         if (!active.size) break;
+        progress();
         const result = await Promise.race(active.values());
         retryingFailedRange = false;
         active.delete(result.index);
-        if ("error" in result) throw result.error;
+        running.delete(result.index);
+        if ("error" in result) {
+          const error = result.error;
+          if (!(error instanceof MemoryIndexSummaryError)) throw error;
+          // Persist the failure on the still-pending job so status survives restarts.
+          const failed = jobs[result.index]!;
+          const detail = {
+            reason: error.reason,
+            attempts: (failed.failure?.attempts ?? 0) + (error.attempts ?? 0),
+            ...(error.model === undefined ? null : { model: error.model }),
+            ...(error.error === undefined ? null : { error: error.error }),
+            ...(error.at === undefined ? null : { at: error.at }),
+          };
+          failed.failure = detail;
+          await save(current, signal);
+          throw new MemoryIndexSummaryError({ id: error.id, n: error.n, ...detail });
+        }
         signal.throwIfAborted();
         const job = jobs[result.index]!;
+        delete job.failure;
         const value = { id: job.id, n: job.n, ...result.summary };
         const built: MemoryNode =
           job.n === 1
@@ -770,6 +848,8 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
       // Drain wrappers before releasing the serialized persistence owner. A
       // cancellation-ignoring provider can never publish a late node.
       await Promise.all(active.values());
+      running.clear();
+      options.onProgress?.(undefined);
     }
   };
 
@@ -1113,6 +1193,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
   return {
     state,
     node,
+    sourceRange,
     anchored,
     presented,
     nodes,

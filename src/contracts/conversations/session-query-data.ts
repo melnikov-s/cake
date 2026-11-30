@@ -100,6 +100,7 @@ export const SessionInspectionQuery = Schema.Struct({
     "context",
     "context-outline",
     "memory-detail",
+    "memory-status",
     "usage",
     "commands",
     "pending",

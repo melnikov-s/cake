@@ -46,6 +46,11 @@ import { MemorySummaryError, memoryWork, type MemoryWork } from "../opt-memory/m
 import { durableSideChatImport, importedHistoryText } from "./durable-side-chat-history";
 import { durableAntigravityOriginal } from "./durable-antigravity-entries";
 import { recoverRetainedMemory } from "./durable-memory-migration";
+import { memoryHealth } from "../opt-memory/memory-health";
+import { degradedNodeStatus } from "../../contracts/cake-chats/memory-status";
+
+/** Entries scanned for never-indexed originals before the count is reported as a lower bound. */
+const UNCOVERED_SCAN_LIMIT = 20_000;
 
 const ChatMemoryState = Schema.Struct({
   ...MemoryTreeState.fields,
@@ -101,6 +106,8 @@ export interface DurableMemoryOptions {
   readonly budget: () => number;
   readonly strictSummaryFailures?: boolean;
   readonly onConsolidating?: () => void;
+  readonly onProgress?: MemoryTreeOptions["onProgress"];
+  readonly now?: () => number;
   /** Safe category/model/range diagnostics; never provider bodies or causes. */
   readonly onExcerpt?: MemoryTreeOptions["onExcerpt"];
   /** One call per failed summary, with a bounded raw-error excerpt, for the log. */
@@ -540,6 +547,9 @@ export function createDurableChatMemory(
           summaryDepth: 1 + Math.log2(child.n),
           source: `Pi Durable summary ${child.id}+${child.n}`,
           detail: { memoryId: child.id, memoryCount: child.n },
+          memoryStatus: isDegradedMemoryNode(child)
+            ? degradedNodeStatus(child.degraded, child.n)
+            : { state: "healthy" },
         })),
       };
     }
@@ -558,11 +568,45 @@ export function createDurableChatMemory(
       })),
     };
   };
+  /** Read-only: persisted tree health plus originals not yet in the index. Never builds. */
+  const status = async (signal: AbortSignal) => {
+    const current = await state(signal);
+    const health = await memoryHealth(current, tree.node, tree.sourceRange, signal);
+    const uncovered: {
+      count: number;
+      fromEntryId?: number;
+      throughEntryId?: number;
+      capped: boolean;
+    } = { count: 0, capped: false };
+    let scanned = 0;
+    let cursor: Cursor | undefined;
+    do {
+      const page = await root.entries(
+        { order: "ascending", minEntryId: entryId(health.indexedThrough + 1) },
+        64,
+        cursor,
+        contextFor(signal),
+      );
+      for (const entry of page.items) {
+        if (++scanned > UNCOVERED_SCAN_LIMIT) {
+          uncovered.capped = true;
+          break;
+        }
+        if (!source(entry, entry.id > toolHistoryAfter)) continue;
+        uncovered.count += 1;
+        uncovered.fromEntryId ??= entry.id;
+        uncovered.throughEntryId = entry.id;
+      }
+      cursor = page.next;
+    } while (cursor !== undefined && !uncovered.capped);
+    return { ...health, uncovered };
+  };
   return {
     initializeToolPolicy,
     synchronize,
     zoom,
     inspect,
+    status,
     repair: tree.repair,
     healCandidates: tree.healCandidates,
     healEstimate: tree.healEstimate,

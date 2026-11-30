@@ -12,6 +12,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/session-contract";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { projectRecord } from "./fixtures/catalog-fixtures";
+import { routeMemoryStatus } from "./fixtures/memory-status-fixtures";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import type { CakeChatContextStatus } from "../../../src/contracts/cake-chats/context-policy";
 import { Chat } from "../../../src/renderer/components/chat";
@@ -89,7 +90,7 @@ function fixture(
     client: {
       workspaces: { setCakeChatPreferences },
       sessionChats: {
-        inspect,
+        inspect: routeMemoryStatus(inspect),
         compactMemory: compact,
         retryMemory: retry,
         trimMemoryContext: trim,
@@ -683,5 +684,9 @@ it("shows actual preparation activity, a limit-triggered plan despite warm cache
   );
   expect(
     screen.getByRole("rowheader", { name: "Update reason" }).nextElementSibling?.textContent,
-  ).toBe("Cache unknown");
+  ).toBe("Cache may have expired");
+  // The bare label is explained: why Cake could not trust the cache, and what it did instead.
+  expect(
+    document.querySelector('[data-slot="update-reason"]')?.textContent,
+  ).toMatch(/could not tell whether the provider still cached this chat.*rebuilt the context from memory/);
 });
