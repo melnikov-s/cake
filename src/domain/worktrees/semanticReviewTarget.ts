@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
-import { WorktreeStorage } from "../../services/storage/WorktreeStorage";
+import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import {
   familyChildren,
   familyMember,
@@ -44,8 +44,8 @@ export const inspectTarget = Effect.fn("SemanticReview.inspectTarget")(function*
   const members: SessionFamilyMember[] = [root];
   if (family)
     for (const member of members) members.push(...familyChildren(family, member.sessionId));
-  const records = yield* (yield* WorktreeStorage)
-    .load()
+  const records = yield* (yield* ManagedWorktrees)
+    .records()
     .pipe(Effect.mapError((e) => unavailable(e.message)));
   const git = yield* Git;
   const rangeFor = Effect.fn("SemanticReview.memberRange")(function* (member: SessionFamilyMember) {
@@ -74,6 +74,9 @@ export const inspectTarget = Effect.fn("SemanticReview.inspectTarget")(function*
   });
   // Require a parent range before inspecting any child. Never substitute a branch fork point for missing contribution evidence.
   const parent = yield* rangeFor(root);
+  const included = new Set(
+    members.map((member) => member.managedWorktreePath ?? member.workingDirectory),
+  );
   const seen = new Set([parent.record.worktreePath]);
   const children: { base: string; tip: string }[] = [];
   for (const member of members.slice(1)) {
@@ -82,10 +85,10 @@ export const inspectTarget = Effect.fn("SemanticReview.inspectTarget")(function*
     const child = yield* rangeFor(member);
     const landingTarget = child.record.parentWorktreePath ?? child.record.projectPath;
     // A recorded landing into an included checkout already belongs to its current net tree, including later edits/reverts after a squash.
-    const acknowledged = seen.has(landingTarget) ? child.record.landedSourceCommit : undefined;
+    const acknowledged = included.has(landingTarget) ? child.record.landedSourceCommit : undefined;
     seen.add(path);
     if (acknowledged === child.tip) continue;
-    if (acknowledged)
+    if (acknowledged) {
       yield* git
         .run(parent.record.projectPath, ["merge-base", "--is-ancestor", acknowledged, child.tip])
         .pipe(
@@ -95,11 +98,25 @@ export const inspectTarget = Effect.fn("SemanticReview.inspectTarget")(function*
             ),
           ),
         );
+      // Imported history can carry upstream edits that aren't work by this family. A raw suffix is only a proven local delta for a linear continuation.
+      const merges = yield* git
+        .run(parent.record.projectPath, [
+          "rev-list",
+          "--merges",
+          "--max-count=1",
+          `${acknowledged}..${child.tip}`,
+        ])
+        .pipe(Effect.mapError((e) => unavailable(e.message)));
+      if (merges.trim())
+        return yield* unavailable(
+          `Cannot isolate post-landing edits from merged history in ${child.record.branch}.`,
+        );
+    }
     children.push({ base: acknowledged ?? child.base, tip: child.tip });
   }
   return {
     ...(yield* inspect({
-      workspacePath: target.workspacePath,
+      workspacePath: parent.record.projectPath,
       base: parent.base,
       tip: parent.tip,
       children,

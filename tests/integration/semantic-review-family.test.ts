@@ -9,7 +9,7 @@ import { afterEach, beforeEach, it, expect } from "vitest";
 import { inspectTarget } from "../../src/domain/worktrees/semanticReviewTarget";
 import { fakeProjectAccess } from "../helpers/fakes/projectAccess";
 import { fakeSessionFamilyStorage } from "../helpers/fakes/sessionFamilyStorage";
-import { WorktreeStorage } from "../../src/services/storage/WorktreeStorage";
+import { fakeManagedWorktrees } from "../helpers/fakes/managedWorktrees";
 import type { WorktreeRecord } from "../../src/contracts/worktrees/managed-worktree-data";
 import { makeGitLive } from "../../src/services/git/GitLive";
 import { Git } from "../../src/services/git/Git";
@@ -97,10 +97,7 @@ function review() {
                 ],
               }),
           }),
-          Layer.succeed(
-            WorktreeStorage,
-            WorktreeStorage.of({ load: () => Effect.succeed(records), save: () => Effect.void }),
-          ),
+          fakeManagedWorktrees({ records: () => Effect.succeed(records) }),
         ),
       ),
     ),

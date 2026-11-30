@@ -92,6 +92,17 @@ for (const theme of ["light", "dark"] as const)
                 workingDirectory: worktree,
                 createdAt: timestamp,
                 children: [
+                  ...(theme === "light"
+                    ? [
+                        {
+                          sessionId: "archived-child",
+                          parentSessionId,
+                          requestId: "archived-request",
+                          workingDirectory: join(dir, "retired-checkout"),
+                          createdAt: timestamp,
+                        },
+                      ]
+                    : []),
                   {
                     sessionId,
                     parentSessionId,
@@ -137,6 +148,14 @@ for (const theme of ["light", "dark"] as const)
       await openSession(page, "Review changes");
       await page.getByRole("button", { name: "Review changes · 4 commits", exact: true }).click();
       const tree = theme === "dark";
+      if (!tree) {
+        await page.getByRole("button", { name: "Review session tree", exact: true }).click();
+        await expect(
+          page.getByText(/No recorded contribution range for child archived-child/),
+        ).toBeVisible();
+        await expect(page.getByRole("dialog", { name: "Semantic review" })).toHaveCount(0);
+        expect(server.assistantRequests).toHaveLength(0);
+      }
       await page
         .getByRole("button", { name: tree ? "Review session tree" : "Review branch", exact: true })
         .click();
