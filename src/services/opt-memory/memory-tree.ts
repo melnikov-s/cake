@@ -303,9 +303,8 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
       task.n === 1
         ? `Compaction: compress message ${task.id} into one line of at most 512 bytes\n(about 70 words), the length of this ruler:\n${"-".repeat(512)}`
         : `Compaction: merge lines ${task.id}+${task.n / 2} and ${task.id + task.n / 2}+${task.n / 2}, adjacent, into one line of at most\n512 bytes (about 70 words), the length of this ruler:\n${"-".repeat(512)}\n<chat> may hold their messages, ${task.id} to ${task.id + task.n - 1}, in more detail: take details\nof them from there too.`;
-    // Persisted active heads can predate the shared compaction section. Preserve
-    // their exact system/cache prefix, but never drop compaction's data/provenance
-    // safeguards while waiting for the next ordinary request to update that head.
+    // Adapters send the compaction policy as the summarizer's own instructions; this
+    // only restores it for an adapter whose instructions omit it.
     const policy = shared.instructions.includes(options.compactionPolicy)
       ? ""
       : `\n${options.compactionPolicy}`;

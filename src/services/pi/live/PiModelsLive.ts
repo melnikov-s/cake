@@ -364,10 +364,11 @@ export const makePiModelsLive = (agentDirectory: string) =>
             const options: SimpleStreamOptions = {
               reasoning,
               maxTokens,
-              // Chat memory sends the coordinator's tools only to share its cached prefix.
-              // Forbid calls at the provider: prompt text alone ("Call no tools") was not
-              // enough, and a tool call fails the summary.
-              toolChoice: input.chat ? "none" : undefined,
+              // A chat-shaped completion that carries tools may not call them: prompt text
+              // alone ("Call no tools") was not enough, and a tool call fails the summary.
+              // Without tools there is nothing to forbid, and OpenAI-style APIs reject
+              // tool_choice without tools.
+              toolChoice: input.chat?.tools.length ? "none" : undefined,
               signal,
               fetch: capture?.fetch(),
               onPayload: (payload) => {
@@ -435,7 +436,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
                     },
                   ],
             };
-            if (input.chat)
+            if (input.chat?.tools.length)
               modelContext.tools = input.chat.tools.map((tool) => ({
                 ...tool,
                 // SAFETY: decoded JSON Schema from the coordinator's SDK-owned tools.

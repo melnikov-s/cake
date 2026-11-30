@@ -198,7 +198,7 @@ describe("PiModels", () => {
     { modelId: "gpt-5-mini", thinkingLevel: "low", maxTokens: 32_768 },
     { modelId: "gpt-4o-mini", thinkingLevel: "off", maxTokens: 2_048 },
   ] as const)(
-    "sends the shared memory system/tools prefix and real assistant/user shortening turns without a utility wrapper ($thinkingLevel reasoning gets $maxTokens output tokens)",
+    "sends memory instructions, any tools as uncallable, and real assistant/user shortening turns without a utility wrapper ($thinkingLevel reasoning gets $maxTokens output tokens)",
     async ({ modelId, thinkingLevel, maxTokens }) => {
       const directory = await mkdtemp(join(tmpdir(), "cake-memory-prefix-"));
       const auth = vi
@@ -224,8 +224,8 @@ describe("PiModels", () => {
         .spyOn(ModelRuntime.prototype, "completeSimple")
         .mockImplementation(async (model, context, options) => {
           assert.equal(options?.maxTokens, maxTokens);
-          assert.equal(context.systemPrompt, "Stable coordinator system and compaction rules");
-          // Tools stay for the shared cache prefix, but the summarizer may not call them.
+          assert.equal(context.systemPrompt, "Stable summarizer rules");
+          // A chat completion that carries tools may not call them.
           assert.deepEqual(context.tools, tools);
           assert.equal(options?.toolChoice, "none");
           assert.deepEqual(
@@ -263,7 +263,7 @@ describe("PiModels", () => {
           Effect.gen(function* () {
             return yield* (yield* PiModels).complete({
               selection: { provider: "openai", modelId, thinkingLevel, fastMode: false },
-              instructions: "Stable coordinator system and compaction rules",
+              instructions: "Stable summarizer rules",
               context: "<chat>built prefix</chat>\\nCompaction: compress message 4",
               chat: { tools, previous },
               maximumOutputCharacters: 4_096,
@@ -280,6 +280,69 @@ describe("PiModels", () => {
       }
     },
   );
+
+  vitestIt("sends a toolless memory summary without tools or tool_choice", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cake-memory-toolless-"));
+    const auth = vi
+      .spyOn(ModelRuntime.prototype, "checkAuth")
+      .mockResolvedValue({ type: "api_key", source: "fixture" });
+    const available = vi
+      .spyOn(ModelRuntime.prototype, "getAvailable")
+      .mockImplementation(async function (this: ModelRuntime, provider) {
+        return this.getModels(provider);
+      });
+    const complete = vi
+      .spyOn(ModelRuntime.prototype, "completeSimple")
+      .mockImplementation(async (model, context, options) => {
+        assert.equal(context.systemPrompt, "Summarizer rules");
+        // OpenAI-style APIs reject tool_choice without tools.
+        assert.equal(context.tools, undefined);
+        assert.equal(options?.toolChoice, undefined);
+        return {
+          role: "assistant",
+          content: [{ type: "text", text: "Summary" }],
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "stop",
+          timestamp: 0,
+        };
+      });
+    try {
+      const answer = await Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* PiModels).complete({
+            selection: {
+              provider: "openai",
+              modelId: "gpt-4o-mini",
+              thinkingLevel: "off",
+              fastMode: false,
+            },
+            instructions: "Summarizer rules",
+            context: "Compaction: compress message 4",
+            chat: { tools: [], previous: [] },
+            maximumOutputCharacters: 4_096,
+            timeoutMs: 120_000,
+          });
+        }).pipe(Effect.provide(makePiModelsLive(directory))),
+      );
+      assert.equal(answer, "Summary");
+      assert.equal(complete.mock.calls.length, 1);
+    } finally {
+      complete.mockRestore();
+      available.mockRestore();
+      auth.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 
   vitestIt("supplies and persists Pi's installation ID for provider login", async () => {
     const directory = await mkdtemp(join(tmpdir(), "cake-provider-device-id-"));

@@ -706,11 +706,9 @@ unfinished nodes, not their already committed children.
 The bounded working window limits live state; dependencies drain before admitting another
 source window. Reads and zoom lazily retrieve immutable entries, not a lifetime node cache.
 
-Sources/pairs within 512 bytes pass through unchanged. Oversized nodes use the shared
-coordinator system prompt and tool definitions (tools are never executed by the compactor),
-a 512-dash ruler and up to five total attempts. Saved active heads predating the shared
-compaction section receive its data/provenance safeguards in the task until an ordinary
-request updates the system prefix; maintenance never rewrites that retained head. Shortening feedback uses actual byte counts,
+Sources/pairs within 512 bytes pass through unchanged. Oversized nodes use the summarizer's
+own fixed instructions (`MEMORY_COMPACTOR_PROMPT`), never the chat's system prompt, project
+instructions or tools, a 512-dash ruler and up to five total attempts. Shortening feedback uses actual byte counts,
 a UTF-8-safe cut marker, and real assistant/user turns in the same request conversation.
 After five oversized responses the shortest complete response is retained, as specified;
 it can exceed 512 bytes. The view measures actual sizes. A stored answer is never truncated.
@@ -722,8 +720,8 @@ responses (429, 5xx, dropped connections, timeouts). Transient, empty/reasoning-
 tool-call replies get three lifecycle-cancellable calls in total before the failure is
 reported as a notice or pause: transience backs off 250ms then 500ms, while empty and
 tool-call replies retry at once because they are stochastic, not load. Text beside a tool
-call is its preamble, never salvaged as a summary. Summaries send the coordinator's tools
-only to share its cached prefix, with provider `tool_choice: none`. Reasoning summaries
+call is its preamble, never salvaged as a summary. Summaries send no tools; a chat-shaped
+completion that does carry tools gets provider `tool_choice: none`. Reasoning summaries
 get a 32,768-token output cap (bounded by the model's own limit), since adaptive reasoning
 spends the same cap as the text; the former 2,048-token cap often ended at `length` with
 only thinking. Unknown exceptions, invalid requests, invalid model configuration,

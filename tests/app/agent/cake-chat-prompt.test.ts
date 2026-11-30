@@ -25,9 +25,10 @@ describe("compact Cake Chat guidance", () => {
     );
   });
 
-  it("links the task guide and includes the compaction policy once", () => {
+  it("links the task guide and carries no summarizer rules", () => {
     expect(prompt).toContain("/cake/docs/index.md");
-    expect(prompt.split(MEMORY_COMPACTOR_PROMPT)).toHaveLength(2);
+    expect(prompt).not.toContain(MEMORY_COMPACTOR_PROMPT);
+    expect(prompt).not.toContain("Compaction:");
   });
 
   it.each([

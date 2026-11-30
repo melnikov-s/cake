@@ -804,8 +804,8 @@ it("keeps mixed worker evidence out of user-labelled memory through compression 
   expect(exact).not.toContain("user: <system-reminder>");
   const summaryCalls = JSON.stringify(f.summarize.mock.calls);
   expect(summaryCalls).toContain("work: received workflow context");
-  expect(summaryCalls).toContain(JSON.stringify(MEMORY_COMPACTOR_PROMPT).slice(1, -1));
-  expect(f.summarize.mock.calls[0]?.[0].instructions).toContain("Always use worktrees");
+  expect(f.summarize.mock.calls[0]?.[0].instructions).toBe(MEMORY_COMPACTOR_PROMPT);
+  expect(summaryCalls).not.toContain("Always use worktrees");
   for (let i = 0; i < 12; i++) await f.send(`Other user input ${i}`, `later-${i}`);
   f.budget(2048);
   await f.view();
@@ -1070,7 +1070,7 @@ it("keeps Cake Chat's canonical instructions across compaction and ordinary run 
 });
 
 /** Summaries cross the real PiModels request boundary into a fake provider adapter. */
-function piModelsSummarizer() {
+function piModelsSummarizer(answer = "talk: summarized long-prompt history") {
   const summarizer: PiModel = {
     provider: "fixture-provider",
     providerName: "Fixture",
@@ -1084,7 +1084,8 @@ function piModelsSummarizer() {
     available: true,
     authTypes: ["api_key"],
   };
-  const requests: { instructions: string }[] = [];
+  /** body is everything the provider adapter receives for one summary call. */
+  const requests: { instructions: string; body: string }[] = [];
   const layer = makePiModelsLayer({
     loadCatalog: () => Effect.succeed([summarizer]),
     loadNonChatCatalog: () => Effect.succeed([]),
@@ -1093,8 +1094,8 @@ function piModelsSummarizer() {
     logout: () => Effect.void,
     complete: (input) =>
       Effect.sync(() => {
-        requests.push({ instructions: input.instructions });
-        return "talk: summarized long-prompt history";
+        requests.push({ instructions: input.instructions, body: JSON.stringify(input) });
+        return answer;
       }),
   });
   const summarize: DurableMemoryOptions["summarize"] = (input) =>
@@ -1131,8 +1132,48 @@ it("summarizes a chat whose system prompt exceeds 32,000 characters without a bl
   await f.view();
   expect(await f.blocker()).toBeUndefined();
   expect(provider.requests.length).toBeGreaterThan(0);
-  expect(provider.requests[0]!.instructions.length).toBeGreaterThan(65_000);
-  expect(provider.requests[0]!.instructions).toContain("Self-healing project rule.");
+  expect(provider.requests[0]!.instructions).toBe(MEMORY_COMPACTOR_PROMPT);
+});
+
+/** Leaf and merge summary requests for a chat with the given system prompt. */
+async function summaryRequests(instructions: string) {
+  // Oversized answers make every pair exceed 512 bytes, so merges also reach the model.
+  const provider = piModelsSummarizer(`talk: ${"merged detail ".repeat(26)}`);
+  const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, false, false, {
+    strictSummaryFailures: true,
+    instructions,
+    summarize: provider.summarize,
+  });
+  for (let i = 0; i < 4; i++) await f.send(`DETAIL_${i} `.repeat(80), `long-${i}`);
+  f.budget(1_024);
+  expect((await f.view()).complete).toBe(true);
+  return provider.requests;
+}
+const SYSTEM_MARKER = "SYSTEM_PROMPT_MARKER_7f3a";
+const chatInstructions = (chars: number) =>
+  `<cake-chat-instructions>${SYSTEM_MARKER} ${"Project rule. ".repeat(chars / 14)}</cake-chat-instructions>`;
+
+it("gives summaries the same fixed instructions whether the chat prompt is 5k or 70k characters", async () => {
+  const short = await summaryRequests(chatInstructions(5_000));
+  const long = await summaryRequests(chatInstructions(70_000));
+  expect(long.length).toBeGreaterThan(0);
+  for (const request of [...short, ...long])
+    expect(request.instructions).toBe(MEMORY_COMPACTOR_PROMPT);
+  expect(long.map((request) => request.instructions)).toEqual(
+    short.map((request) => request.instructions),
+  );
+});
+
+it("never sends the chat's system prompt or tools in leaf or merge summary requests", async () => {
+  const requests = await summaryRequests(chatInstructions(70_000));
+  const bodies = requests.map((request) => request.body);
+  expect(bodies.some((body) => body.includes("Compaction: compress message"))).toBe(true);
+  expect(bodies.some((body) => body.includes("Compaction: merge lines"))).toBe(true);
+  for (const body of bodies) {
+    expect(body).not.toContain(SYSTEM_MARKER);
+    expect(body).not.toContain("Project rule.");
+    expect(body).not.toContain("Retrieve original detail"); // The chat's zoom tool.
+  }
 });
 
 it("backfills a range a former long-prompt configuration failure left unsummarized", async () => {

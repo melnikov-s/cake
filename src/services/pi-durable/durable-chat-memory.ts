@@ -13,11 +13,7 @@ import {
   type Storage,
 } from "@earendil-works/pi-durable";
 import { Schema } from "effect";
-import {
-  getCurrentSystemPrompt,
-  getCurrentTools,
-} from "@earendil-works/pi-durable-ai/utils/transcript";
-import { CompletionChat } from "../../contracts/pi/model-data";
+import type { CompletionChat } from "../../contracts/pi/model-data";
 import type { ProviderUsageObservation } from "../../contracts/pi/request-observation";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
@@ -291,19 +287,9 @@ export function createDurableChatMemory(
           "Historical tool traffic omitted from automatic memory; the original remains retrievable."
         );
       },
-      context: async (signal) => {
-        if (transportSource) return { instructions: "", tools: [] };
-        const active = await root.context(contextFor(signal));
-        return {
-          instructions: getCurrentSystemPrompt(active.messages) || MEMORY_COMPACTOR_PROMPT,
-          tools: (
-            await Schema.decodeUnknownPromise(CompletionChat)({
-              tools: getCurrentTools(active.messages),
-              previous: [],
-            })
-          ).tools,
-        };
-      },
+      // The summarizer sees only its own fixed instructions and the history it summarizes:
+      // never the chat's system prompt, project instructions or tools.
+      context: async () => ({ instructions: MEMORY_COMPACTOR_PROMPT, tools: [] }),
       render: transportSource
         ? (nodes) => nodes.map((node) => node.text.replace(/\p{Cc}+/gu, " ").trim()).join("\n")
         : render,
