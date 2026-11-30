@@ -25,7 +25,13 @@ import * as families from "../../../src/domain/session-families/sessionFamilies"
 import * as agentControl from "../../../src/domain/application/agentControl";
 import { NOTICE_DELIVERY_MAX_FAILURES } from "../../../src/contracts/session-families/session-family-document";
 import * as updateBatches from "../../../src/domain/session-families/updateBatches";
-import { setPurpose } from "../../../src/domain/project-sessions/projectSessionOperations";
+import {
+  setPurpose,
+  start as startProjectSession,
+} from "../../../src/domain/project-sessions/projectSessionOperations";
+import { create as saveDraft } from "../../../src/domain/project-sessions/savedDrafts";
+import { makeSavedDraftStorageLive } from "../../../src/services/storage/SavedDraftStorage";
+import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { acquireOptions as projectOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import { acquireOptions as chatOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
 import { createPrompted } from "../../../src/domain/project-sessions/projectSessionCreation";
@@ -549,8 +555,20 @@ it.effect(
           yield* Effect.gen(function* () {
             yield* updateBatches.runPass();
             yield* TestClock.adjust("5 minutes");
-            yield* Deferred.succeed(f.consumeQueued, undefined);
             yield* updateBatches.runPass();
+            assert.deepEqual(f.recipients, []);
+            yield* assembleCoordinator();
+            yield* Deferred.succeed(f.consumeQueued, undefined);
+            yield* sessionChats.deliver(
+              {
+                sessionId: CAKE_CHAT_SESSION_ID,
+                text: "What changed?",
+                attachments: [],
+                renderUserMessageAsMarkdown: false,
+              },
+              "prompt",
+              "human",
+            );
             yield* Deferred.await(f.persisted);
           }).pipe(
             Effect.provideService(CakeChatConfiguration, {
@@ -1030,82 +1048,159 @@ describe("to-do view focus on admission", () => {
   );
 });
 
-describe("automatic spawned-session reporting", () => {
-  it.effect(
-    "a fresh Project Chat FYI survives restart and the ordinary batch deadline admits it once",
-    () =>
+describe("user-owned Project Session creation FYI", () => {
+  it.effect.each(["ordinary", "saved-draft", "delegated"] as const)(
+    "uses the first durable identity boundary (%s)",
+    (kind) =>
       Effect.gen(function* () {
         const f = yield* fixture();
-        const target = projectChatSessionId("/project");
+        const directory = yield* Effect.acquireRelease(
+          Effect.promise(() => mkdtemp(join(tmpdir(), "cake-created-notice-"))),
+          (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+        );
+        const draftStorage = makeSavedDraftStorageLive(directory).pipe(
+          Layer.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
+        );
+        const sessionId = crypto.randomUUID();
         yield* f.run(
           Effect.gen(function* () {
-            const receipt = yield* agentMessaging.invoke(
-              {
-                name: "sessions.send",
-                arguments: {
-                  sessionId: target,
-                  text: "Retained project vision",
-                  delivery: "fyi",
-                  resultDelivery: "ignore",
-                },
-              },
-              { kind: "cake-chat", sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" },
+            const notices = () =>
+              f.storage
+                .state()
+                .pipe(
+                  Effect.map((state) =>
+                    (state.passiveNotices ?? []).filter(
+                      (notice) => notice.crossSession.sender.sessionId === sessionId,
+                    ),
+                  ),
+                );
+            const persistedNotice = yield* f.storage.changes().pipe(
+              Stream.mapEffect(notices),
+              Stream.filter((items) => items.length > 0),
+              Stream.take(1),
+              Stream.runCollect,
+              Effect.forkScoped,
             );
-            yield* Schema.decodeUnknownEffect(
-              Schema.Struct({
-                status: Schema.Literal("deferred"),
-                transcriptDelivery: Schema.Literal("pending"),
-              }),
-            )(receipt);
-            yield* updateBatches.runPass();
-            assert.equal(f.inputs.length, 0);
-            const restarted = yield* Layer.build(familyStorageHarness(f.harness.files).layer);
-            const storage = yield* SessionFamilyStorage.pipe(Effect.provide(restarted));
-            const deadline = (yield* storage.state()).updateBatches?.find(
-              (batch) => batch.recipientSessionId === target,
-            )?.dueAt;
-            assert.ok(deadline);
-            yield* TestClock.adjust("4 minutes");
-            yield* updateBatches
-              .runPass()
-              .pipe(Effect.provideService(SessionFamilyStorage, storage));
-            assert.equal(f.inputs.length, 0);
-            yield* TestClock.adjust("1 minute");
-            yield* Deferred.succeed(f.consumeQueued, undefined);
-            yield* updateBatches
-              .runPass()
-              .pipe(Effect.provideService(SessionFamilyStorage, storage));
-            yield* Deferred.await(f.persisted);
-            assert.equal(f.inputs.length, 1);
-            assert.equal(f.inputs[0]?.internal?._tag, "UpdateBatch");
-            assert.ok(f.inputs[0]?.text.includes("Retained project vision"));
-            assert.equal((yield* storage.state()).passiveNotices?.[0]?.delivered, true);
-            const thread = yield* agentMessaging
-              .invoke(
-                { name: "sessions.thread", arguments: {} },
-                { kind: "cake-chat", sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" },
-              )
-              .pipe(Effect.provideService(SessionFamilyStorage, storage));
-            yield* Schema.decodeUnknownEffect(
-              Schema.Struct({
-                thread: Schema.Struct({
-                  messages: Schema.Array(Schema.Struct({ status: Schema.Literal("accepted") })),
-                }),
-              }),
-            )(thread);
-            yield* updateBatches
-              .runPass()
-              .pipe(Effect.provideService(SessionFamilyStorage, storage));
-            assert.equal(f.inputs.length, 1);
-          }).pipe(
-            Effect.provideService(CakeChatConfiguration, {
-              location: { workingDirectory: "/home", sessionDirectory: "/chat" },
-              agentDirectory: "/cake",
-            }),
-            Effect.provide(makeRuntimeRecoveryStorageTestLayer()),
-          ),
+            const start = startProjectSession({
+              sessionId,
+              workingDirectory: "/project",
+              text: "Confidential first message",
+              name: "Confidential title",
+              attachments: [],
+              renderUserMessageAsMarkdown: false,
+              purpose: kind === "delegated" ? "delegated" : "user",
+            });
+            if (kind === "saved-draft") {
+              const save = saveDraft({
+                sessionId,
+                projectPath: "/project",
+                title: "Confidential draft title",
+                text: "Confidential unsent draft",
+                attachments: [],
+              });
+              const record = yield* save;
+              yield* save; // Repeated create receipt for the same durable draft.
+              assert.equal(record.status, "saved");
+              assert.equal(f.inputs.length, 0);
+              assert.equal(f.runtimeOptionsById.size, 0);
+              assert.equal((yield* notices()).length, 1);
+            }
+            yield* start;
+            yield* Deferred.await(f.entered);
+            if (kind !== "delegated") yield* Fiber.join(persistedNotice);
+            yield* Deferred.succeed(f.finish, { stopReason: "stop", text: resultText });
+            yield* Deferred.await(f.settled);
+            const entries = yield* notices();
+            assert.equal(entries.length, kind === "delegated" ? 0 : 1);
+            if (kind !== "delegated") {
+              assert.equal(entries[0]?.recipientSessionId, projectChatSessionId("/project"));
+              assert.match(entries[0]?.text ?? "", new RegExp(`cake://session/${sessionId}`));
+              assert.doesNotMatch(JSON.stringify(entries), /Confidential/);
+              assert.equal(entries[0]?.crossSession.expectsResponse, false);
+              assert.ok(!entries[0]?.delivered);
+            }
+          }).pipe(Effect.provide(draftStorage)),
         );
       }),
+  );
+});
+
+describe("automatic spawned-session reporting", () => {
+  it.effect("a fresh Project Chat FYI survives restart and waits for the first human message", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      const target = projectChatSessionId("/project");
+      yield* f.run(
+        Effect.gen(function* () {
+          const receipt = yield* agentMessaging.invoke(
+            {
+              name: "sessions.send",
+              arguments: {
+                sessionId: target,
+                text: "Retained project vision",
+                delivery: "fyi",
+                resultDelivery: "ignore",
+              },
+            },
+            { kind: "cake-chat", sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" },
+          );
+          yield* Schema.decodeUnknownEffect(
+            Schema.Struct({
+              status: Schema.Literal("deferred"),
+              transcriptDelivery: Schema.Literal("pending"),
+            }),
+          )(receipt);
+          yield* updateBatches.runPass();
+          assert.equal(f.inputs.length, 0);
+          const restarted = yield* Layer.build(familyStorageHarness(f.harness.files).layer);
+          const storage = yield* SessionFamilyStorage.pipe(Effect.provide(restarted));
+          assert.equal((yield* storage.state()).updateBatches?.length ?? 0, 0);
+          yield* TestClock.adjust("10 minutes");
+          yield* updateBatches.runPass().pipe(Effect.provideService(SessionFamilyStorage, storage));
+          assert.equal(f.inputs.length, 0);
+          yield* assembleCoordinator(target);
+          yield* Deferred.succeed(f.consumeQueued, undefined);
+          yield* sessionChats
+            .deliver(
+              {
+                sessionId: target,
+                text: "Read the retained project context",
+                attachments: [],
+                renderUserMessageAsMarkdown: false,
+              },
+              "prompt",
+              "human",
+            )
+            .pipe(Effect.provideService(SessionFamilyStorage, storage));
+          yield* Deferred.await(f.persisted);
+          assert.equal(f.inputs.length, 1);
+          assert.equal(f.inputs[0]?.internal?._tag, "UserWithReminders");
+          assert.ok(f.inputs[0]?.text.includes("Retained project vision"));
+          assert.equal((yield* storage.state()).passiveNotices?.[0]?.delivered, true);
+          const thread = yield* agentMessaging
+            .invoke(
+              { name: "sessions.thread", arguments: {} },
+              { kind: "cake-chat", sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" },
+            )
+            .pipe(Effect.provideService(SessionFamilyStorage, storage));
+          yield* Schema.decodeUnknownEffect(
+            Schema.Struct({
+              thread: Schema.Struct({
+                messages: Schema.Array(Schema.Struct({ status: Schema.Literal("accepted") })),
+              }),
+            }),
+          )(thread);
+          yield* updateBatches.runPass().pipe(Effect.provideService(SessionFamilyStorage, storage));
+          assert.equal(f.inputs.length, 1);
+        }).pipe(
+          Effect.provideService(CakeChatConfiguration, {
+            location: { workingDirectory: "/home", sessionDirectory: "/chat" },
+            agentDirectory: "/cake",
+          }),
+          Effect.provide(makeRuntimeRecoveryStorageTestLayer()),
+        ),
+      );
+    }),
   );
   it.effect.each(["global", "project-chat", "project-session"] as const)(
     "omitted send result delivery is notification for %s callers",
@@ -1259,12 +1354,12 @@ describe("automatic spawned-session reporting", () => {
                     : storage.markPassiveNoticeAdmission(ids, turnId, delivered),
               };
               const outcome = yield* sessionChats
-                .deliver(userInput, "prompt")
+                .deliver(userInput, "prompt", "human")
                 .pipe(Effect.provideService(SessionFamilyStorage, failing), Effect.exit);
               assert.equal(outcome._tag, "Failure");
             } else
               yield* sessionChats
-                .deliver(userInput, "prompt")
+                .deliver(userInput, "prompt", "human")
                 .pipe(Effect.provideService(SessionFamilyStorage, storage));
             yield* Deferred.await(f.persisted);
             assert.equal(f.inputs.length, 1);
@@ -1291,7 +1386,7 @@ describe("automatic spawned-session reporting", () => {
                   }
                 : runtimes;
             yield* sessionChats
-              .deliver({ ...userInput, text: "A later question" }, "prompt")
+              .deliver({ ...userInput, text: "A later question" }, "prompt", "human")
               .pipe(
                 Effect.provideService(SessionFamilyStorage, after),
                 Effect.provideService(CakeSessionRuntimes, recovery),

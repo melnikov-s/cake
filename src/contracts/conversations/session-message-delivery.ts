@@ -23,7 +23,7 @@ export const SessionMessageDeliveryOptions = Schema.Struct({
 }).check(sessionMessageDeliveryCheck);
 
 export const sessionMessageDeliveryGuidance =
-  "delivery: fyi is passive context, batched at user input/within 5 minutes; opening does not drain it. Busy waits for idle; stopped waits for user input. Receipts prove retention/admission, not visibility/execution. prompt assigns now; queue orders future work; omission steers active work or starts idle work. resultDelivery is separate. No acknowledgment-only replies.";
+  "delivery: fyi is context only. It never wakes the recipient and is read only with their next human message. Never request action or a response via FYI. Use prompt for an immediate question or assignment, queue for ordered future work, steer for corrections; omission steers active work or starts idle work. Use resultDelivery: reply when a response is owed. Receipts prove retention/admission, not visibility/execution. No acknowledgment-only replies.";
 
 export function immediateDelivery(
   streaming: boolean | undefined,

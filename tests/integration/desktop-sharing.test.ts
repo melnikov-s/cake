@@ -39,6 +39,7 @@ import { ClientConnections } from "../../src/services/clients/ClientConnections"
 import { ClientWorkspaces } from "../../src/services/clients/ClientWorkspaces";
 import { RendererRequestCoordinator } from "../../src/services/renderer-requests/RendererRequestCoordinator";
 import { ClientEvents } from "../../src/services/clients/ClientEvents";
+import { SessionFamilyStorage } from "../../src/services/storage/SessionFamilyStorage";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { connectClient, rawClient } from "./fixtures/network-client";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
@@ -484,8 +485,11 @@ it.live("only native IPC grants Project Chat bridge registration and consent", (
   Effect.gen(function* () {
     const admitted =
       yield* Queue.unbounded<Parameters<NonNullable<CakeSessionHandle["antigravity"]>>[2]>();
-    const { remote, local } = yield* setup(undefined, (_text, _markdown, access) =>
-      Queue.offer(admitted, access).pipe(Effect.as(crypto.randomUUID())),
+    const { backend, remote, local } = yield* setup(undefined, (_text, _markdown, access) =>
+      Effect.sync(() => access.onAdmission?.(true)).pipe(
+        Effect.andThen(Queue.offer(admitted, access)),
+        Effect.as(access.admissionId ?? crypto.randomUUID()),
+      ),
     );
     const input = {
       sessionId: cakeChatLocations.projectChatSessionId("/project"),
@@ -516,8 +520,29 @@ it.live("only native IPC grants Project Chat bridge registration and consent", (
       yield* Effect.promise(() => nonnative.permission(request, new AbortController().signal)),
     ).toBeUndefined();
 
+    const families = Context.get(backend.context, SessionFamilyStorage);
+    const id = crypto.randomUUID();
+    yield* families.deferPassiveNotice({
+      id,
+      recipientSessionId: input.sessionId,
+      text: "Quiet context, not an assignment",
+      crossSession: {
+        version: 1,
+        messageId: id,
+        threadId: id,
+        sequence: 1,
+        expectsResponse: false,
+        sender: { sessionId: "worker", title: "Worker", kind: "project-session" },
+      },
+    });
+    yield* local["sessionChats.prompt"]({ ...input, applicationGenerated: true });
+    expect((yield* Queue.take(admitted)).passiveNotices).toBeUndefined();
+    expect((yield* families.state()).passiveNotices?.[0]?.delivered).toBeUndefined();
+
     yield* local["sessionChats.prompt"](input);
     const native = yield* Queue.take(admitted);
+    expect(native.passiveNotices?.map((notice) => notice.id)).toEqual([id]);
+    expect((yield* families.state()).passiveNotices?.[0]?.delivered).toBe(true);
     expect(native.cakeBridgeOwnerSignal?.aborted).toBe(false);
     expect(
       yield* Effect.promise(() => native.permission(request, new AbortController().signal)),

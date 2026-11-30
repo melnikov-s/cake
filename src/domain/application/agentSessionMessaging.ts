@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { messageReference } from "../../contracts/conversations/message-reference";
 import { snapshotPromptFiles } from "../../services/filesystem/prompt-files";
 import {
@@ -8,9 +8,13 @@ import {
 import { acquireBySessionId } from "../discussion-sessions/discussionSessions";
 import {
   isCakeChatSessionId,
+  isProjectChatSessionId,
   cakeChatSideChatConversationId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
+import { registeredProjectChat } from "../cake-chats/cakeChatLocations";
+import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import * as discussionReferences from "../discussion-sessions/discussionSessionReferences";
 import type { AgentControlCaller } from "./agentControl";
 import type { BackendAgentInvocation } from "../../contracts/application/backend-agent-control";
 import {
@@ -41,6 +45,37 @@ const context = Effect.fn("AgentControl.context")(function* (sessionId: string) 
       Effect.catch(() => Effect.succeed({ usedTokens: null, windowTokens: null })),
     ),
   );
+});
+
+/** Permanent FYI destinations are verified without opening a Pi runtime. */
+const passiveSessionTarget = Effect.fn("AgentControl.passiveSessionTarget")(function* (
+  sessionId: string,
+) {
+  if (isProjectChatSessionId(sessionId))
+    return {
+      workingDirectory: (yield* registeredProjectChat(sessionId)).path,
+      title: "Project Chat",
+    };
+  if (isCakeChatSessionId(sessionId)) {
+    const configuration = Option.getOrUndefined(yield* Effect.serviceOption(CakeChatConfiguration));
+    return { workingDirectory: configuration?.location.workingDirectory, title: "Cake Chat" };
+  }
+  if (cakeChatSideChatConversationId(sessionId) !== undefined) {
+    const live = yield* (yield* CakeSessionRuntimes)
+      .acquireSession(sessionId)
+      .pipe(
+        Effect.catchTag("PiSessionError", (error) =>
+          error.operation === "acquireSession" && error.message.includes("has not been assembled")
+            ? Effect.succeed(undefined)
+            : Effect.fail(error),
+        ),
+      );
+    if (live?.profile === "DiscussionSession")
+      return { workingDirectory: (yield* live.snapshot()).workspacePath, title: "Side chat" };
+    const { record } = yield* discussionReferences.lookup(sessionId);
+    return { workingDirectory: record.workingDirectory, title: "Side chat" };
+  }
+  return undefined;
 });
 
 const threadView = Effect.fn("AgentControl.threadView")(function* (thread: CoordinationThread) {
@@ -211,8 +246,12 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
     return fail("That session thread reached its message limit.");
   }
   const sessions = yield* CakeSessionRuntimes;
-  const sideChat =
-    cakeChatSideChatConversationId(targetSessionId) !== undefined
+  const passiveTarget =
+    args.delivery === "fyi" ? yield* passiveSessionTarget(targetSessionId) : undefined;
+  const nativeSideChat = cakeChatSideChatConversationId(targetSessionId) !== undefined;
+  const sideChat = passiveTarget
+    ? undefined
+    : nativeSideChat
       ? yield* acquireBySessionId(targetSessionId).pipe(
           Effect.flatMap((handle) => handle.snapshot()),
         )
@@ -226,19 +265,27 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
         );
   const chatTarget =
     sideChat ??
-    (isCakeChatSessionId(targetSessionId)
+    (!passiveTarget && isCakeChatSessionId(targetSessionId)
       ? yield* (yield* cakeChatTargets.acquireAvailable(targetSessionId)).snapshot()
       : undefined);
-  const target = chatTarget
-    ? { workingDirectory: chatTarget.workspacePath, title: sideChat ? "Side chat" : "Project Chat" }
-    : yield* metadata.lookup({ sessionId: targetSessionId });
-  if (!chatTarget) yield* projectSessions.prepareAgentCommand({ sessionId: targetSessionId });
+  const target =
+    passiveTarget ??
+    (chatTarget
+      ? {
+          workingDirectory: chatTarget.workspacePath,
+          title: sideChat ? "Side chat" : "Project Chat",
+        }
+      : yield* metadata.lookup({ sessionId: targetSessionId }));
+  if (!chatTarget && args.delivery !== "fyi")
+    yield* projectSessions.prepareAgentCommand({ sessionId: targetSessionId });
   const status =
-    chatTarget ??
-    (yield* (yield* CakeSessionRuntimes).currentStatus({
-      ...(yield* metadata.findLocation({ sessionId: targetSessionId })),
-      sessionId: targetSessionId,
-    }));
+    args.delivery === "fyi"
+      ? undefined
+      : (chatTarget ??
+        (yield* (yield* CakeSessionRuntimes).currentStatus({
+          ...(yield* metadata.findLocation({ sessionId: targetSessionId })),
+          sessionId: targetSessionId,
+        })));
   const delivery = immediateDelivery(status?.streaming, args.delivery);
   const resultDelivery = delivery === "fyi" ? "ignore" : (args.resultDelivery ?? "notification");
   const expectsResponse = resultDelivery !== "ignore";
@@ -277,7 +324,7 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
   yield* coordination.record(thread, message);
   // Durable session replies must satisfy the same exact request journal as regular Pi
   // replies. A separate coordination thread alone does not settle that obligation.
-  if (replyToMessageId && !expectsResponse) {
+  if (delivery !== "fyi" && replyToMessageId && !expectsResponse) {
     const families = yield* SessionFamilyStorage;
     const sender = yield* sessions.acquireSession(caller.sessionId);
     const executing = yield* sender.currentTurnIds();
@@ -314,7 +361,7 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
       ),
     );
   message.turnId = turnId;
-  if (replyToMessageId && !expectsResponse)
+  if (delivery !== "fyi" && replyToMessageId && !expectsResponse)
     yield* (yield* SessionFamilyStorage).confirmResponse(messageId);
   if (thread.maxMessages !== undefined && sequence >= thread.maxMessages)
     yield* coordination.close(thread);

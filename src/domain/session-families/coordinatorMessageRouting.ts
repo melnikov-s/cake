@@ -12,7 +12,9 @@ import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
+  isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
+import { registeredProjectChat } from "../cake-chats/cakeChatLocations";
 import { prepareCoordinatorNotice } from "../conversations/taskInputs";
 import type { SessionCompletionReport } from "../../contracts/project-sessions/session-reporting";
 import { toJsonValue } from "../../utils/to-json-value";
@@ -107,7 +109,12 @@ export const routeCoordinatorMessage = Effect.fn("SessionFamilies.routeCoordinat
       return toJsonValue({ ok: true, command, status: "already-reported", expectsResponse: false });
     const messageText = appendMessageReferences(input.text, input.messageRefs ?? []);
     const sourceMessageRef = sourceEntryId ? messageReference(sessionId, sourceEntryId) : undefined;
-    if (pending && pending.outcome === undefined && input.resultDelivery !== "reply") {
+    if (
+      input.delivery !== "fyi" &&
+      pending &&
+      pending.outcome === undefined &&
+      input.resultDelivery !== "reply"
+    ) {
       if (!substantiveTurnResult({ stopReason: "stop", text: input.text }))
         return yield* failure(
           "A result report must contain substantive findings, changes, or a blocker—not an acknowledgment",
@@ -138,8 +145,6 @@ export const routeCoordinatorMessage = Effect.fn("SessionFamilies.routeCoordinat
           expectsResponse: false,
         });
     }
-    const destination = yield* chatTargets.acquireAvailable(targetId);
-    const snapshot = yield* destination.snapshot();
     const messageId = crypto.randomUUID();
     const replyToMessageId = pending?.requestMessageId ?? input.replyToMessageId;
     const metadata = {
@@ -169,6 +174,30 @@ export const routeCoordinatorMessage = Effect.fn("SessionFamilies.routeCoordinat
       targetId,
       encodeCrossSessionMessage(messageText, metadata),
     ).pipe(Effect.mapError((error) => failure(error.message)));
+    if (input.delivery === "fyi") {
+      if (isProjectChatSessionId(targetId))
+        yield* registeredProjectChat(targetId).pipe(
+          Effect.mapError((error) => failure(error.message)),
+        );
+      yield* storage.deferPassiveNotice({
+        id: messageId,
+        recipientSessionId: targetId,
+        text: parseCrossSessionMessage(encoded)?.text ?? messageText,
+        crossSession: metadata,
+      });
+      return toJsonValue({
+        ok: true,
+        command,
+        status: "deferred",
+        messageId,
+        threadId: metadata.threadId,
+        delivery: "fyi",
+        resultDelivery: "ignore",
+        expectsResponse: false,
+      });
+    }
+    const destination = yield* chatTargets.acquireAvailable(targetId);
+    const snapshot = yield* destination.snapshot();
     if (replyToMessageId && pending)
       yield* storage.prepareResponse(
         sessionId,
@@ -234,31 +263,6 @@ export const routeCoordinatorMessage = Effect.fn("SessionFamilies.routeCoordinat
       });
     }
     const delivery = immediateDelivery(snapshot.streaming, input.delivery);
-    if (delivery === "fyi") {
-      const prepared = parseCrossSessionMessage(encoded);
-      yield* storage.deferPassiveNotice({
-        id: messageId,
-        recipientSessionId: targetId,
-        text: prepared?.text ?? input.text,
-        crossSession: metadata,
-      });
-      if (substantiveTurnResult({ stopReason: "stop", text: input.text }))
-        yield* projectTodoUpdates.offer({
-          sessionId,
-          projectPath: location.projectPath,
-          text: input.text,
-        });
-      return toJsonValue({
-        ok: true,
-        command,
-        status: "deferred",
-        messageId,
-        threadId: metadata.threadId,
-        delivery,
-        resultDelivery: "ignore",
-        expectsResponse: false,
-      });
-    }
     const turnId =
       delivery === "steer"
         ? yield* destination.steer(encoded, attachments, false)

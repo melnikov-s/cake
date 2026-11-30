@@ -936,6 +936,15 @@ export function createSessionRuntimeHandle(input: {
         if (record?.inputs.some((item) => item.turnId === turnId)) return "pending" as const;
         return undefined;
       }),
+    ...(shared.runtime.hasAdmittedInput
+      ? {
+          hasAdmittedInput: (turnId: string) =>
+            call(
+              "hasAdmittedInput",
+              (runtime) => runtime.hasAdmittedInput?.(turnId) ?? Promise.resolve(false),
+            ),
+        }
+      : null),
     admittedDigestIds:
       shared.profile === "CakeChatSession" || shared.profile === "ProjectSession"
         ? () =>

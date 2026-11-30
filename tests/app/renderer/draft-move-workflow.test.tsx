@@ -6,6 +6,7 @@ import { toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Attachment } from "../../../src/contracts/conversations/session-contract";
 import type { SavedDraft } from "../../../src/contracts/project-sessions/saved-draft-data";
+import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
 import { ToastHost } from "../../../src/renderer/components/toast-host";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
@@ -84,6 +85,8 @@ function setup(
     snapshot?: StoreSnapshot;
     save?: () => Promise<void>;
     saved?: SavedDraft;
+    anotherProject?: boolean;
+    create?: () => Promise<void>;
     update?: (record: SavedDraft) => Promise<SavedDraft>;
     attachments?: Attachment[];
     queued?: boolean;
@@ -94,6 +97,18 @@ function setup(
   const prompt = vi.fn(async () => {
     throw new Error("Moving must never send");
   });
+  const createDraft = vi.fn(
+    async (input: Parameters<Client["savedDrafts"]["create"]>[0]): Promise<SavedDraft> => {
+      await options.create?.();
+      return {
+        ...savedDraft,
+        ...input,
+        sessionId: input.sessionId ?? crypto.randomUUID(),
+        labelIds: input.labelIds ?? [],
+        workingDirectory: input.projectPath,
+      };
+    },
+  );
   const showMenu = vi.fn(async () => "move-draft" as const);
   const queued = queuePart(1, "Wrong queue", { attachments: [image, note, annotation, context] });
   let revision = 1;
@@ -115,7 +130,10 @@ function setup(
   });
   const fixture = createRendererStoreFixture({
     snapshot: options.snapshot,
-    projects: [projectRecord({ path: "/project", name: "Project" })],
+    projects: [
+      projectRecord({ path: "/project", name: "Project" }),
+      ...(options.anotherProject ? [projectRecord({ path: "/other", name: "Other" })] : []),
+    ],
     sessions: [sourceId, ...(options.saved ? [] : [destinationId])].map((sessionId) =>
       sessionSummary({ sessionId, projectPath: "/project" }),
     ),
@@ -127,6 +145,7 @@ function setup(
       electron: { showComposerContextMenu: showMenu },
       sessionChats: { prompt, removeQueuedMessage: withdraw, updateQueuedMessage: updateQueued },
       savedDrafts: {
+        create: createDraft,
         list: async () => (options.saved ? [options.saved] : []),
         update: async (record) =>
           options.update ? options.update(record) : { ...record, revision: record.revision + 1 },
@@ -180,6 +199,7 @@ function setup(
     snapshots,
     prompt,
     showMenu,
+    createDraft,
     withdraw,
     updateQueued,
     queued,
@@ -192,6 +212,9 @@ function setup(
     async forwardQueue() {
       await user.click(screen.getByRole("button", { name: "Forward to another session" }));
       const picker = await screen.findByRole("dialog", { name: "Forward to another session" });
+      expect(
+        within(picker).queryByRole("button", { name: /Move draft to a new session/ }),
+      ).toBeNull();
       await expandProjectWithoutSelection(picker);
       expect(picker.querySelector(`[data-session-id="${sourceId}"]`)).toBeNull();
       await user.click(
@@ -224,6 +247,77 @@ async function expandProjectWithoutSelection(picker: HTMLElement) {
   expect(picker.querySelector("[data-session-id]")).toBeNull();
   await userEvent.click(within(picker).getByRole("button", { name: "Expand Project" }));
 }
+
+describe("move draft to a new session", () => {
+  it("creates a durable draft in the chosen project by keyboard without sending or reusing a draft, and supports Undo", async () => {
+    using fixture = setup({ anotherProject: true });
+    const source = fixture.source.composerStore.draftStore;
+    const text = source.text;
+    const attachments = source.submissionAttachments;
+    fireEvent.contextMenu(fixture.input("Source"));
+    const picker = await screen.findByRole("dialog", { name: "Move draft to session" });
+    const disclosure = within(picker).getByRole("button", { name: "Expand Other" });
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    const add = within(picker).getByRole("button", {
+      name: "Move draft to a new session in Other",
+    });
+    add.focus();
+    await fixture.user.keyboard("{Enter}");
+    await screen.findByText("Draft moved");
+    expect(fixture.createDraft).toHaveBeenCalledTimes(1);
+    const created = await fixture.createDraft.mock.results[0]!.value;
+    expect(created.sessionId).not.toBe(sourceId);
+    expect(created.sessionId).not.toBe(destinationId);
+    expect(created).toMatchObject({ projectPath: "/other", text });
+    expect(created.attachments).toHaveLength(attachments.length);
+    expect(created.attachments).toEqual(expect.arrayContaining(attachments));
+    expect(fixture.root.appShellStore.activeConversation).toEqual({
+      kind: "project-session",
+      sessionId: created.sessionId,
+    });
+    const pending = fixture.root.sessionRegistry.pendingSessions;
+    expect(pending.savedRecord(created.sessionId)).toMatchObject({
+      projectPath: "/other",
+      status: "saved",
+      text,
+    });
+    expect(source.hasContent).toBe(false);
+    expect(fixture.input("Destination").value).toBe("Existing draft");
+    expect(fixture.prompt).not.toHaveBeenCalled();
+    await fixture.user.click(screen.getByRole("button", { name: "Undo" }));
+    await screen.findByText("Draft restored. Nothing was sent.");
+    expect(source.text).toBe(text);
+    expect(source.submissionAttachments).toEqual(attachments);
+    expect(pending.savedRecord(created.sessionId)).toMatchObject({
+      text: "",
+      attachments: [],
+      status: "saved",
+    });
+  });
+
+  it("keeps the complete source draft when creating the new destination fails", async () => {
+    using fixture = setup({
+      create: async () => {
+        throw new Error("Creation failed");
+      },
+    });
+    const source = fixture.source.composerStore.draftStore;
+    const before = toSnapshot(source);
+    fireEvent.contextMenu(fixture.input("Source"));
+    const picker = await screen.findByRole("dialog", { name: "Move draft to session" });
+    await fixture.user.click(
+      within(picker).getByRole("button", { name: "Move draft to a new session in Project" }),
+    );
+    await screen.findByText("Creation failed");
+    expect(toSnapshot(source)).toEqual(before);
+    expect(fixture.root.appShellStore.activeConversation).toEqual({
+      kind: "project-session",
+      sessionId: sourceId,
+    });
+    expect(fixture.snapshots).toHaveLength(0);
+    expect(fixture.prompt).not.toHaveBeenCalled();
+  });
+});
 
 // UI-to-real-Store-to-persistence workflow evidence. Native right-click, typing,
 // portals and focus are separately exercised by the Electron smoke test.

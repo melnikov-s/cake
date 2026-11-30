@@ -260,19 +260,23 @@ for (const timing of ["next-user", "timer"] as const)
         expect(requests).toHaveLength(4);
         await submit("Message Project Chat", "Read retained handoff");
       } else {
-        // The recipient has never been opened; the ordinary scheduler drains the expired batch.
+        // The obsolete deadline is discarded without waking this never-opened Project Chat.
         await expect
-          .poll(() =>
-            requests.some((request) => {
-              const user = JSON.stringify(
-                request.messages.findLast((message) => message.role === "user")?.content,
-              );
-              return user.includes("Cake batched updates") && user.includes("PASSIVE_HANDOFF");
-            }),
-          )
-          .toBe(true);
+          .poll(async () => {
+            const state = JSON.parse(
+              await readFile(join(cakeHome, "state", "session-families.json"), "utf8"),
+            );
+            return state.data.updateBatches?.length ?? 0;
+          })
+          .toBe(0);
+        expect(requests).toHaveLength(3);
         await page.getByRole("link", { name: "Passive project", exact: true }).click();
         await expect(selected()).toHaveAttribute("data-session-id", passiveId);
+        await expect(selected().locator('[data-pending-incoming="true"]')).toContainText(
+          "PASSIVE_HANDOFF",
+        );
+        expect(requests).toHaveLength(3);
+        await submit("Message Project Chat", "Read retained handoff");
       }
       await expect(page.getByText("Retained handoff processed.", { exact: true })).toBeVisible();
       await expect(selected().locator('[data-pending-incoming="true"]')).toHaveCount(0);

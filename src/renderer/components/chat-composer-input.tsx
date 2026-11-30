@@ -198,6 +198,11 @@ export const ChatComposerInput = observer(function ChatComposerInput({
               setReferenceInteraction(false);
               void store.moveDraft(destination);
             }}
+            onCreateSession={(projectPath) => {
+              setReference(undefined);
+              setReferenceInteraction(false);
+              void store.moveDraftToNewSession(projectPath);
+            }}
           />
         </StoreProvider>
       )}

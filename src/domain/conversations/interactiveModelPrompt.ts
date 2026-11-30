@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Deferred, Effect, Option } from "effect";
 import {
   CAKE_CHAT_SESSION_ID,
   isProjectChatSessionId,
@@ -12,6 +12,10 @@ import { parseCrossSessionMessage } from "../../contracts/conversations/cross-se
 import { antigravityDesktopOnly } from "../../contracts/model-presets/antigravity-model";
 import { ClientConnections } from "../../services/clients/ClientConnections";
 import type { CakeSessionHandle } from "../../services/pi/CakeSessionRuntimes";
+import type { PassiveNotice } from "../../contracts/conversations/passive-notice";
+import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
+import { takePassiveNotices } from "../session-families/passiveNotices";
+import { DELIVERY_RUNTIME_TIMEOUT } from "./deliveryDeadlines";
 import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 
@@ -22,6 +26,7 @@ export type InteractiveModelInput = Pick<
   | "attachments"
   | "renderUserMessageAsMarkdown"
   | "clientId"
+  | "applicationGenerated"
   | "crossSession"
   | "responseMode"
   | "artifactPresentation"
@@ -101,11 +106,18 @@ export const interactiveModelPrompt = Effect.fn("Conversations.interactiveModelP
   yield* coordinator.requireDesktopConnection(input.sessionId, connectionId).pipe(asPromptError);
   const run = makePiCallbackExecutor(yield* Effect.context<RendererRequestCoordinator>());
   if (cakeBridgeOwnerSignal?.aborted) return yield* unavailable();
-  const turnId = yield* handle
-    .antigravity(input.text, input.renderUserMessageAsMarkdown, {
+  const antigravity = handle.antigravity;
+  const submit = (
+    admissionId = input.clientId,
+    passiveNotices?: readonly PassiveNotice[],
+    onAdmission?: (saved: boolean) => void,
+  ) =>
+    antigravity(input.text, input.renderUserMessageAsMarkdown, {
       cakeBridgeOwnerSignal,
       automaticTitle: input.automaticTitle,
-      admissionId: input.clientId,
+      admissionId,
+      passiveNotices,
+      onAdmission,
       async permission(request, signal) {
         const bridgeConsent = request.kind === "cake-operation";
         if (connections.kind(connectionId) !== "desktop") return undefined;
@@ -144,7 +156,31 @@ export const interactiveModelPrompt = Effect.fn("Conversations.interactiveModelP
         if (bridgeConsent && signal.aborted) return undefined;
         return decision === "allow" || decision === "deny" ? decision : undefined;
       },
-    })
-    .pipe(asPromptError);
-  return TurnId.make(turnId);
+    }).pipe(asPromptError);
+  const storage = Option.getOrUndefined(yield* Effect.serviceOption(SessionFamilyStorage));
+  if (!storage || input.applicationGenerated || /^[!/]/.test(input.text))
+    return TurnId.make(yield* submit());
+  return yield* storage.withUserDelivery(
+    input.sessionId,
+    Effect.gen(function* () {
+      const notices = yield* takePassiveNotices(handle, input.sessionId).pipe(
+        Effect.provideService(SessionFamilyStorage, storage),
+        asPromptError,
+      );
+      if (!notices.length) return TurnId.make(yield* submit());
+      const turnId = input.clientId ?? crypto.randomUUID();
+      const ids = notices.map((notice) => notice.id);
+      const receipt = yield* Deferred.make<boolean>();
+      yield* storage.markPassiveNoticeAdmission(ids, turnId).pipe(asPromptError);
+      const accepted = yield* submit(turnId, notices, (saved) =>
+        Deferred.doneUnsafe(receipt, Effect.succeed(saved)),
+      );
+      const saved = yield* Deferred.await(receipt).pipe(
+        Effect.timeoutOption(DELIVERY_RUNTIME_TIMEOUT),
+      );
+      if (Option.isSome(saved) && saved.value)
+        yield* storage.markPassiveNoticeAdmission(ids, turnId, true).pipe(asPromptError);
+      return TurnId.make(accepted);
+    }),
+  );
 });

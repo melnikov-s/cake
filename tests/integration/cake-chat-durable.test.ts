@@ -154,12 +154,28 @@ it.each([antigravityModel.modelId, "fixture-sonnet-medium"])(
     );
     const current = "Synthetic first global prompt";
     const id = crypto.randomUUID();
+    const notice = {
+      id: "external-fyi",
+      text: "Context for the next human message",
+      crossSession: {
+        version: 1 as const,
+        messageId: crypto.randomUUID(),
+        threadId: crypto.randomUUID(),
+        sequence: 1,
+        expectsResponse: false,
+        sender: { sessionId: "worker", title: "Worker", kind: "project-session" as const },
+      },
+    };
+    const admission = vi.fn();
     await first.runtime.antigravity?.({
       id,
       text: current,
       markdown: false,
+      passiveNotices: [notice],
+      onAdmission: admission,
       permission: async () => undefined,
     });
+    expect(admission).toHaveBeenCalledExactlyOnceWith(true);
     expect(h.requests).toHaveLength(0);
     const wire = (
       await readFile(join(sessionDir, "antigravity-scratch", "fixture-acp-wire.ndjson"), "utf8")
@@ -175,7 +191,7 @@ it.each([antigravityModel.modelId, "fixture-sonnet-medium"])(
         type: "text",
         text: expect.stringContaining("no Cake tools or project workspace"),
       }),
-      { type: "text", text: current },
+      { type: "text", text: `${current}\n\n${passiveNoticeContext([notice])}` },
     ]);
     expect(JSON.stringify(wire)).not.toContain("background content");
     await first.close();
@@ -188,6 +204,15 @@ it.each([antigravityModel.modelId, "fixture-sonnet-medium"])(
     });
     expect(reopened.runtime.antigravitySelected).toBe(true);
     const snapshot = await reopened.runtime.snapshot();
+    expect(await reopened.runtime.hasAdmittedInput?.(id)).toBe(true);
+    expect(snapshot.parts).toContainEqual(expect.objectContaining({ text: current, role: "user" }));
+    expect(snapshot.parts).toContainEqual(
+      expect.objectContaining({
+        id: "passive-external-fyi",
+        text: notice.text,
+        crossSession: notice.crossSession,
+      }),
+    );
     expect(snapshot.model).toMatchObject({ provider: preset.provider, id: preset.modelId });
     expect(snapshot.preset?.id).toBe(preset.id);
     expect(snapshot.parts).toContainEqual(
@@ -1953,6 +1978,12 @@ it.each(
         ),
     );
     await queued;
+    if (queuedKind !== "plain") {
+      expect(
+        await handles.runPromise(handle.hasAdmittedInput!("00000000-0000-4000-8000-000000000005")),
+      ).toBe(true);
+      expect(await handles.runPromise(handle.hasAdmittedInput!(crypto.randomUUID()))).toBe(false);
+    }
     expect(controlFailures).toEqual([]);
     expect(receipts).toHaveLength(2);
     expect(receipts).toEqual(

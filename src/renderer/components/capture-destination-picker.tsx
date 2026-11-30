@@ -8,7 +8,7 @@ import { CaptureDestinationPickerStore } from "../stores/CaptureDestinationPicke
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
-import { CakeIcon, ChevronIcon, ChevronDownIcon, FolderIcon } from "./ui/icons";
+import { CakeIcon, ChevronIcon, ChevronDownIcon, FolderIcon, PlusIcon } from "./ui/icons";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Avatar } from "./ui/avatar";
 import { IconSizeProvider } from "./ui/icon-size";
@@ -24,6 +24,7 @@ export const CaptureDestinationPicker = observer(function CaptureDestinationPick
   onOpenChange,
   anchorRef,
   onSelect,
+  onCreateSession,
 }: {
   disabled: boolean;
   ariaLabel?: string;
@@ -35,6 +36,7 @@ export const CaptureDestinationPicker = observer(function CaptureDestinationPick
   onOpenChange?(open: boolean): void;
   /** External insertion flows own selection and closing, rather than changing destinations. */
   onSelect?(destination: CaptureDestination): void;
+  onCreateSession?(projectPath: string): void;
 }) {
   const store = useStore(CaptureDestinationPickerStore);
   const [localOpen, setLocalOpen] = useState(false);
@@ -123,7 +125,10 @@ export const CaptureDestinationPicker = observer(function CaptureDestinationPick
               <div
                 data-slot="project-header"
                 className={cn(
-                  "grid h-8 w-full min-w-0 grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-1 rounded-md pl-1 pr-2 text-muted-foreground transition-colors",
+                  "grid h-8 w-full min-w-0 items-center gap-1 rounded-md pl-1 pr-2 text-muted-foreground transition-colors",
+                  onCreateSession
+                    ? "grid-cols-[auto_auto_minmax(0,1fr)_auto]"
+                    : "grid-cols-[auto_auto_minmax(0,1fr)]",
                   chatSelected && "bg-sidebar-active text-sidebar-selection-foreground",
                 )}
               >
@@ -170,6 +175,16 @@ export const CaptureDestinationPicker = observer(function CaptureDestinationPick
                 >
                   <span className="truncate">{project.name}</span>
                 </Button>
+                {onCreateSession && (
+                  <IconButton
+                    ariaLabel={`Move draft to a new session in ${project.name}`}
+                    tooltip="Move to a new session"
+                    disabled={disabled}
+                    onClick={() => onCreateSession(project.path)}
+                  >
+                    <PlusIcon />
+                  </IconButton>
+                )}
               </div>
               {!collapsed && (
                 <div className="flex flex-col gap-1 pl-4">

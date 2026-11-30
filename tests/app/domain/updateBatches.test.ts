@@ -222,7 +222,11 @@ const fixture = Effect.fn("UpdateBatchTest.fixture")(function* (
         document.updateBatches?.find((item) => item.recipientSessionId === "parent"),
       ),
     );
-  const userMessage = (text: string) =>
+  const userMessage = (
+    text: string,
+    origin: "human" | "application" = "human",
+    actionable = false,
+  ) =>
     provide(
       Effect.scoped(
         Effect.gen(function* () {
@@ -230,8 +234,31 @@ const fixture = Effect.fn("UpdateBatchTest.fixture")(function* (
             yield* acquireOptions({ location, sessionId: "parent", newSession: false }),
           );
           yield* chats.deliver(
-            { sessionId: "parent", text, attachments: [], renderUserMessageAsMarkdown: false },
+            {
+              sessionId: "parent",
+              text,
+              attachments: [],
+              renderUserMessageAsMarkdown: false,
+              ...(actionable
+                ? {
+                    crossSession: {
+                      version: 1 as const,
+                      messageId: crypto.randomUUID(),
+                      threadId: crypto.randomUUID(),
+                      sequence: 1,
+                      expectsResponse: true,
+                      resultDelivery: "reply" as const,
+                      sender: {
+                        sessionId: "other",
+                        title: "Other session",
+                        kind: "project-session" as const,
+                      },
+                    },
+                  }
+                : null),
+            },
             "prompt",
+            origin,
           );
         }),
       ),
@@ -364,101 +391,110 @@ describe("timed batch delivery", () => {
       }),
   );
 
-  it.effect(
-    "delivers a passive message to an open side chat without looking it up as a Project Session",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(START);
-        const f = yield* fixture();
-        yield* f.provide(
-          Effect.gen(function* () {
-            yield* (yield* CakeSessionRuntimes).acquire({
-              profile: { _tag: "DiscussionSession" },
-              runtime: {
-                sessionId: "parent",
-                cwd: "/project",
-                agentDir: "/cake",
-                sessionDir: "/cake/discussions",
-                directSessionDir: true,
-                requestUi: async () => undefined,
-              },
-            });
-          }),
-        );
-        yield* f.notice("Parent FYI");
-        yield* f.pass();
-        assert.equal(
-          (yield* f.batch())?.dueAt,
-          new Date(START + UPDATE_BATCH_WINDOW_MS).toISOString(),
-        );
-        const handle = yield* f.provide(
-          Effect.gen(function* () {
-            return yield* (yield* CakeSessionRuntimes).acquireSession("parent");
-          }),
-        );
-        assert.equal(handle.profile, "DiscussionSession");
-        assert.equal((yield* handle.snapshot()).streaming, false);
-        assert.deepEqual(yield* handle.currentTurnIds(), []);
-        assert.equal(f.admitted.length, 0);
-        yield* advance(UPDATE_BATCH_WINDOW_MS);
-        yield* f.pass();
-        yield* Deferred.await(f.started);
-        assert.equal(f.admitted.length, 1);
-        assert.equal(f.admitted[0]?.internal?._tag, "UpdateBatch");
-        assert.ok(f.admitted[0]?.text.includes("Parent FYI"));
-      }),
-  );
-  it.effect("opens one timer on the first item and delivers everything once after 5 minutes", () =>
+  it.effect("delivers a passive message to an open Side Chat on its next human input", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(START);
       const f = yield* fixture();
+      yield* f.provide(
+        Effect.gen(function* () {
+          yield* (yield* CakeSessionRuntimes).acquire({
+            profile: { _tag: "DiscussionSession" },
+            runtime: {
+              sessionId: "parent",
+              cwd: "/project",
+              agentDir: "/cake",
+              sessionDir: "/cake/discussions",
+              directSessionDir: true,
+              requestUi: async () => undefined,
+            },
+          });
+        }),
+      );
+      yield* f.notice("Parent FYI");
+      yield* f.pass();
       assert.equal(yield* f.batch(), undefined);
+      const handle = yield* f.provide(
+        Effect.gen(function* () {
+          return yield* (yield* CakeSessionRuntimes).acquireSession("parent");
+        }),
+      );
+      assert.equal(handle.profile, "DiscussionSession");
+      assert.equal((yield* handle.snapshot()).streaming, false);
+      assert.deepEqual(yield* handle.currentTurnIds(), []);
+      assert.equal(f.admitted.length, 0);
+      yield* advance(UPDATE_BATCH_WINDOW_MS);
+      yield* f.pass();
+      assert.equal(f.admitted.length, 0);
+      yield* f.provide(
+        chats.deliver(
+          {
+            sessionId: "parent",
+            text: "My Side Chat question",
+            attachments: [],
+            renderUserMessageAsMarkdown: false,
+          },
+          "prompt",
+          "human",
+        ),
+      );
+      yield* Deferred.await(f.started);
+      assert.equal(f.admitted.length, 1);
+      assert.equal(f.admitted[0]?.internal?._tag, "UserWithReminders");
+      assert.ok(f.admitted[0]?.text.includes("Parent FYI"));
+    }),
+  );
+  it.effect("batches results on their own deadline and carries FYIs only on human input", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const f = yield* fixture({ cache: warmCache(3 * 60_000) });
       yield* f.notice("First FYI");
       yield* f.pass();
-      const opened = yield* f.batch();
-      assert.equal(opened?.openedAt, new Date(START).toISOString());
-      assert.equal(opened?.dueAt, new Date(START + UPDATE_BATCH_WINDOW_MS).toISOString());
-
-      // Later items join the open batch without moving its deadline.
-      yield* advance(60_000);
-      yield* f.result("Tests pass");
-      yield* f.notice("Second FYI");
-      yield* f.pass();
-      assert.equal((yield* f.batch())?.dueAt, opened?.dueAt);
-      yield* advance(UPDATE_BATCH_WINDOW_MS - 60_000 - 1);
+      assert.equal(yield* f.batch(), undefined);
+      yield* advance(5 * 60_000);
       yield* f.pass();
       assert.equal(f.admitted.length, 0);
 
+      yield* f.result("Tests pass");
+      yield* f.pass();
+      const due = START + 10 * 60_000;
+      assert.equal((yield* f.batch())?.dueAt, new Date(due).toISOString());
+      yield* f.notice("Second FYI");
+      yield* advance(UPDATE_BATCH_WINDOW_MS - 1);
+      yield* f.pass();
+      assert.equal(f.admitted.length, 0);
       yield* advance(1);
       yield* f.pass();
-      assert.equal(f.admitted.length, 1);
-      const turn = f.admitted[0]!;
-      assert.equal(turn.lane, "follow-up");
-      assert.equal(turn.internal?._tag, "UpdateBatch");
-      assert.deepEqual(
-        turn.internal?._tag === "UpdateBatch" ? turn.internal.notices.map((n) => n.text) : [],
-        ["First FYI", "Second FYI"],
-      );
-      assert.match(turn.text, /Cake session updates/);
+      const [turn] = f.admitted;
+      assert.equal(turn?.lane, "follow-up");
+      assert.equal(turn?.internal?._tag, "UpdateBatch");
+      assert.deepEqual(turn?.internal?.notices, []);
       assert.match(turn.text, /Tests pass/);
-      assert.match(turn.text, /Cake batched updates/);
-      // The transcript shows Cake context only, no fabricated user text.
-      const shown = splitContextReminders(turn.text.split("\n\nCake passive updates")[0]!);
+      assert.ok(!turn.text.includes("FYI"));
+      const shown = splitContextReminders(turn.text);
       assert.equal(shown.text, "");
       assert.deepEqual(
         shown.reminders.map((item) => item.title),
         ["Cake · session updates", "Cake · batched updates"],
       );
+      assert.deepEqual((yield* f.state()).coordinatorDigest, []);
+      assert.ok((yield* f.state()).passiveNotices?.every((item) => !item.delivered));
 
-      const settled = yield* f.state();
-      assert.equal(settled.updateBatches?.length ?? 0, 0);
-      assert.deepEqual(settled.coordinatorDigest, []);
-      assert.ok(settled.passiveNotices?.every((item) => item.delivered));
-      // Delivered once: later passes do nothing.
-      yield* advance(UPDATE_BATCH_WINDOW_MS);
+      yield* f.userMessage("Automated continuation", "application");
+      yield* f.userMessage("Actionable cross-session message", "application", true);
+      assert.equal(f.admitted.length, 3);
+      assert.ok(f.admitted.slice(1).every((input) => !input.text.includes("FYI")));
+      yield* f.userMessage("My human message");
+      const origin = f.admitted[3]?.internal;
+      assert.ok(origin?._tag === "UserWithReminders");
+      assert.deepEqual(
+        origin.notices.map((notice) => notice.text),
+        ["First FYI", "Second FYI"],
+      );
+      yield* f.userMessage("Next human message");
+      assert.ok(!f.admitted[4]?.text.includes("FYI"));
+      assert.ok((yield* f.state()).passiveNotices?.every((item) => item.delivered));
       yield* f.pass();
-      yield* f.pass();
-      assert.equal(f.admitted.length, 1);
+      assert.equal(yield* f.batch(), undefined);
     }),
   );
 
@@ -467,7 +503,7 @@ describe("timed batch delivery", () => {
       yield* TestClock.setTime(START);
       // Written 3 minutes ago: the 5-minute cache expires in 2 minutes.
       const f = yield* fixture({ cache: warmCache(3 * 60_000) });
-      yield* f.notice("FYI");
+      yield* f.result("Report");
       yield* f.pass();
       const due = START + 2 * 60_000 - UPDATE_BATCH_CACHE_MARGIN_MS;
       assert.equal((yield* f.batch())?.dueAt, new Date(due).toISOString());
@@ -484,7 +520,7 @@ describe("timed batch delivery", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(START);
       const f = yield* fixture({ cache: warmCache(10 * 60_000) });
-      yield* f.notice("FYI");
+      yield* f.result("Report");
       yield* f.pass();
       assert.equal(
         (yield* f.batch())?.dueAt,
@@ -515,6 +551,9 @@ describe("timed batch delivery", () => {
       // A later item starts a fresh window rather than reusing the cancelled deadline.
       yield* f.notice("Later FYI");
       yield* f.pass();
+      assert.equal(yield* f.batch(), undefined);
+      yield* f.result("Later report");
+      yield* f.pass();
       const now = START + 60_000 + UPDATE_BATCH_WINDOW_MS;
       assert.equal((yield* f.batch())?.openedAt, new Date(now).toISOString());
     }),
@@ -524,12 +563,12 @@ describe("timed batch delivery", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(START);
       const f = yield* fixture({ busy: true });
-      yield* f.notice("Before");
+      yield* f.result("Before");
       yield* f.pass();
       yield* advance(UPDATE_BATCH_WINDOW_MS);
       yield* f.pass();
       assert.equal(f.admitted.length, 0);
-      yield* f.notice("While busy");
+      yield* f.result("While busy");
       yield* advance(60_000);
       yield* f.pass();
       assert.equal(f.admitted.length, 0);
@@ -537,11 +576,8 @@ describe("timed batch delivery", () => {
       yield* f.pass();
       assert.equal(f.admitted.length, 1);
       assert.equal(f.admitted[0]!.lane, "follow-up");
-      const internal = f.admitted[0]!.internal;
-      assert.deepEqual(
-        internal?._tag === "UpdateBatch" ? internal.notices.map((n) => n.text) : [],
-        ["Before", "While busy"],
-      );
+      assert.match(f.admitted[0]!.text, /Before/);
+      assert.match(f.admitted[0]!.text, /While busy/);
     }),
   );
 
@@ -549,13 +585,13 @@ describe("timed batch delivery", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(START);
       const f = yield* fixture({ hold: true });
-      yield* f.notice("First");
+      yield* f.result("First");
       yield* f.pass();
       yield* advance(UPDATE_BATCH_WINDOW_MS);
       yield* f.pass();
       assert.equal(f.admitted.length, 1);
       // The batch turn is still running.
-      yield* f.notice("During");
+      yield* f.result("During");
       yield* f.pass();
       const next = yield* f.batch();
       assert.equal(next?.turnId, undefined);
@@ -567,11 +603,7 @@ describe("timed batch delivery", () => {
       while ((yield* f.records()).some((record) => record.inputs.length)) yield* Effect.yieldNow;
       yield* f.pass();
       assert.equal(f.admitted.length, 2);
-      const internal = f.admitted[1]!.internal;
-      assert.deepEqual(
-        internal?._tag === "UpdateBatch" ? internal.notices.map((n) => n.text) : [],
-        ["During"],
-      );
+      assert.match(f.admitted[1]!.text, /During/);
     }),
   );
 
@@ -579,7 +611,7 @@ describe("timed batch delivery", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(START);
       const f = yield* fixture();
-      yield* f.notice("FYI");
+      yield* f.result("Retained result");
       yield* f.pass();
       const opened = yield* f.batch();
       yield* advance(4 * 60_000);
@@ -593,16 +625,24 @@ describe("timed batch delivery", () => {
     }),
   );
 
-  it.effect("re-derives a missing timer for items retained before batching existed", () =>
+  it.effect("closes an obsolete FYI-only timer without losing or sending the notice", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(START);
-      const f = yield* fixture();
+      const f = yield* fixture({ cache: warmCache(3 * 60_000) });
       yield* f.notice("Old FYI");
+      yield* f.provide(
+        f.storage.saveUpdateBatch({
+          recipientSessionId: "parent",
+          openedAt: new Date(START).toISOString(),
+          dueAt: new Date(START + 90_000).toISOString(),
+          turnId: crypto.randomUUID(),
+        }),
+      );
+      yield* advance(90_000);
       yield* f.pass();
-      yield* f.provide(f.storage.closeUpdateBatch("parent"));
-      yield* advance(10 * 60_000);
-      yield* f.pass();
-      assert.equal((yield* f.batch())?.openedAt, new Date(START + 10 * 60_000).toISOString());
+      assert.equal(yield* f.batch(), undefined);
+      assert.equal(f.admitted.length, 0);
+      assert.equal((yield* f.state()).passiveNotices?.[0]?.text, "Old FYI");
     }),
   );
 
@@ -639,8 +679,13 @@ describe("timed batch delivery", () => {
       assert.equal(restarted.admitted.length, 0);
       const state = yield* restarted.state();
       assert.equal(state.updateBatches?.length ?? 0, 0);
-      assert.ok(state.passiveNotices?.every((item) => item.delivered));
       assert.deepEqual(state.coordinatorDigest, []);
+      // An old FYI-only attempt isn't a reason to open a runtime. Its durable
+      // input receipt is reconciled at the next genuine human admission.
+      yield* restarted.userMessage("My actual follow-up");
+      assert.equal(restarted.admitted.length, 1);
+      assert.ok(!restarted.admitted[0]?.text.includes("FYI"));
+      assert.ok((yield* restarted.state()).passiveNotices?.every((item) => item.delivered));
     }),
   );
 
@@ -685,6 +730,7 @@ describe("timed batch delivery", () => {
         ],
       });
       yield* f.notice("FYI");
+      yield* f.result("Waiting report");
       yield* f.pass();
       yield* advance(UPDATE_BATCH_WINDOW_MS);
       yield* f.pass();
@@ -777,7 +823,7 @@ describe("worker report presentation", () => {
         assert.equal(origin.updates?.[0]?.text, "## Findings\n\n**Exact evidence**");
         assert.equal(origin.updates?.[0]?.source.title, "Investigate attribution");
         assert.ok(origin.updates?.[0]?.source.href.includes("?message=answer"));
-        assert.equal(origin.notices.length, 1);
+        assert.equal(origin.notices.length, timing === "next-user" ? 1 : 0);
         assert.equal(origin.reportNotices?.[0]?.text, "Session report");
         assert.equal(
           splitContextReminders(withoutPassiveNotices(f.admitted[0]!.text, origin)).text,
@@ -792,6 +838,7 @@ describe("worker report presentation", () => {
         const second = f.admitted[1]?.internal;
         assert.ok(second?._tag === "UserWithReminders");
         assert.deepEqual(second.updates, []);
+        assert.equal(second.notices.length, timing === "timer" ? 1 : 0);
         assert.equal((yield* f.state()).deferredReferences?.length, 2);
       }),
   );

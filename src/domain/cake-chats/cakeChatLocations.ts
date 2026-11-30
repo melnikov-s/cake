@@ -28,6 +28,21 @@ export const projectLocation = (
   )!,
 });
 
+export const registeredProjectChat = Effect.fn("CakeChats.registeredProjectChat")(function* (
+  sessionId: string,
+) {
+  const application = yield* ApplicationState;
+  const project = application
+    .snapshot()
+    .projects.find((item) => projectChatSessionId(item.path) === sessionId);
+  if (!project)
+    return yield* new CakeChatError({
+      operation: "locate",
+      message: "Project Chat belongs to no registered project",
+    });
+  return project;
+});
+
 /** Resolve only registered projects. Neither renderer input nor memory chooses storage paths. */
 export const resolve = Effect.fn("CakeChats.resolveLocation")(function* (
   global: CakeChatLocation,
@@ -39,15 +54,7 @@ export const resolve = Effect.fn("CakeChats.resolveLocation")(function* (
       ...global,
       sessionDirectory: cakeChatSessionDirectory(global.sessionDirectory, sessionId)!,
     };
-  const application = yield* ApplicationState;
-  const project = application
-    .snapshot()
-    .projects.find((item) => projectChatSessionId(item.path) === sessionId);
-  if (!project)
-    return yield* new CakeChatError({
-      operation: "locate",
-      message: "Project Chat belongs to no registered project",
-    });
+  const project = yield* registeredProjectChat(sessionId);
   return projectLocation(global, project.path);
 });
 

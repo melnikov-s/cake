@@ -202,6 +202,14 @@ export class RootStore extends Store<{
       navigation: () => this.navigationStore,
       routing: () => this.screenCaptureStore.destinations,
       persist: () => this.props.flushWindowState(),
+      createDraft: (projectPath, text, attachments) =>
+        this.projectSessionCreationStore.createDraft(
+          projectPath,
+          "New session",
+          text,
+          undefined,
+          attachments,
+        ),
       workingDirectory: (id) =>
         this.sessionCatalogStore.find(id)?.workingDirectory ??
         this.sessionRegistry.pendingSessions.savedRecord(id)?.workingDirectory,

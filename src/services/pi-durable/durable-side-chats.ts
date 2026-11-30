@@ -322,6 +322,8 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
         return !turnStop.stopped() && streaming;
       },
       executingTurnIds: () => activeTurnIds,
+      hasAdmittedInput: async (turnId) =>
+        Boolean(await storage.submissionByRequest(conversation.id, turnId, BACKGROUND_CONTEXT)),
       scheduledInputReceipt: (turnId) => scheduledInputReceipt(conversation, turnId),
       async cancelScheduledInput(turnId) {
         if ((await scheduledInputReceipt(conversation, turnId))?.status === "consumed") return;

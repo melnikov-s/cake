@@ -36,7 +36,11 @@ const deliverFromRenderer = (
               (error) => new SessionChatError({ operation: "deliver", message: error.message }),
             ),
           );
-          return yield* sessionChats.deliver(admitted, delivery);
+          return yield* sessionChats.deliver(
+            admitted,
+            delivery,
+            input.applicationGenerated ? "application" : "human",
+          );
         }),
       ),
     ),

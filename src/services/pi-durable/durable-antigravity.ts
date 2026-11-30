@@ -5,12 +5,16 @@ import { parseCrossSessionMessage } from "../../contracts/conversations/cross-se
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { acpPrompt } from "../antigravity/acp";
 import { cakePortableInstructions } from "../pi/runtime/cake-instructions";
-import { createAntigravityTurnController } from "../pi/runtime/antigravity-transcript";
+import {
+  antigravityModelInputText,
+  createAntigravityTurnController,
+} from "../pi/runtime/antigravity-transcript";
 import { splitContextReminders } from "../pi/runtime/session-context-reminders";
 import { parseContextAttachmentBlocks } from "../pi/runtime/user-message-transport";
 import {
   AntigravityReplyEntry,
   AntigravityUserEntry,
+  AntigravityAdmissionDoc,
   durableAntigravityOriginal,
   isAntigravityOriginal,
 } from "./durable-antigravity-entries";
@@ -138,12 +142,21 @@ export function createDurableAntigravity(options: {
             : undefined;
         assertCurrent();
         await tx.appendEntry(AntigravityUserEntry, root.id, {
-          data: { markdown: request.markdown },
+          data: {
+            markdown: request.markdown,
+            ...(request.passiveNotices?.length
+              ? { noticesJson: JSON.stringify(request.passiveNotices) }
+              : null),
+          },
           model: [{ role: "user", content: request.text, timestamp: Date.now() }],
         });
+        if (request.passiveNotices?.length)
+          (await tx.doc(AntigravityAdmissionDoc, root.id)).turnId = request.id;
       }, BACKGROUND_CONTEXT);
     },
-    async prepare({ text, permission, cakeBridgeOwnerSignal }, signal) {
+    async prepare(request, signal) {
+      const { permission, cakeBridgeOwnerSignal } = request;
+      const text = antigravityModelInputText(request);
       const cake = options.cake;
       const cakeCall =
         cakeBridgeOwnerSignal && cake

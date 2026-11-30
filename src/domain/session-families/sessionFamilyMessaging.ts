@@ -142,7 +142,7 @@ export const route: (
   const messageText = appendMessageReferences(input.text, input.messageRefs ?? []);
   const sourceMessageRef = sourceEntryId ? messageReference(sessionId, sourceEntryId) : undefined;
   let recordedReportTurnId: string | undefined;
-  if (pending && pending.outcome === undefined && input.outcome) {
+  if (input.delivery !== "fyi" && pending && pending.outcome === undefined && input.outcome) {
     if (!substantiveTurnResult({ stopReason: "stop", text: input.text }))
       return yield* routingError(
         "A terminal report must contain substantive findings, changes, or a blocker",
@@ -193,15 +193,19 @@ export const route: (
       `Session Family ${family.familyId} is resolved; restore it explicitly before messaging`,
     );
   if (!namespace) return yield* routingError(`Family member ${targetSessionId} could not be found`);
-  const destination = yield* sessions.acquire(
-    yield* acquireOptions({
-      location: destinationLocation,
-      sessionId: targetSessionId,
-      newSession: false,
-    }),
-  );
+  const destination =
+    input.delivery === "fyi"
+      ? undefined
+      : yield* sessions.acquire(
+          yield* acquireOptions({
+            location: destinationLocation,
+            sessionId: targetSessionId,
+            newSession: false,
+          }),
+        );
   yield* inheritTaskInputProtection(sessionId, targetSessionId);
-  const destinationSnapshot = yield* destination.snapshot();
+  const destinationSnapshot = destination ? yield* destination.snapshot() : undefined;
+  const destinationContext = crossSessionContextSnapshot(destinationSnapshot?.usage?.context);
   const destinationSummary = yield* sessions
     .catalogEntry(
       {
@@ -223,7 +227,7 @@ export const route: (
   const messageId = crypto.randomUUID();
   const threadId = pending?.threadId ?? input.threadId ?? crypto.randomUUID();
   const replyToMessageId = pending?.requestMessageId ?? input.replyToMessageId;
-  const delivery = immediateDelivery(destinationSnapshot.streaming, input.delivery);
+  const delivery = immediateDelivery(destinationSnapshot?.streaming, input.delivery);
   const resultDelivery = delivery === "fyi" ? "ignore" : (input.resultDelivery ?? "notification");
   const expectsResponse = resultDelivery !== "ignore";
   const messageMetadata = {
@@ -250,6 +254,24 @@ export const route: (
       ? messageMetadata
       : { ...messageMetadata, maxMessages: input.maxMessages },
   );
+  if (!destination) {
+    yield* families.deferPassiveNotice({
+      id: messageId,
+      recipientSessionId: targetSessionId,
+      text: messageText,
+      crossSession: messageMetadata,
+    });
+    return toJsonValue({
+      ok: true,
+      command,
+      status: "deferred",
+      messageId,
+      threadId,
+      delivery,
+      resultDelivery,
+      expectsResponse: false,
+    });
+  }
   if (
     replyToMessageId &&
     !(yield* families.prepareResponse(
@@ -281,30 +303,6 @@ export const route: (
           ...(input.resultKind ? { resultKind: input.resultKind } : null),
           text: messageText,
         });
-  }
-  if (delivery === "fyi") {
-    yield* families.deferPassiveNotice({
-      id: messageId,
-      recipientSessionId: targetSessionId,
-      text: messageText,
-      crossSession: messageMetadata,
-    });
-    if (!preparedRequests.length && substantiveTurnResult({ stopReason: "stop", text: input.text }))
-      yield* projectTodoUpdates.offer({
-        sessionId,
-        projectPath: location.projectPath,
-        text: input.text,
-      });
-    return toJsonValue({
-      ok: true,
-      command,
-      status: "deferred",
-      messageId,
-      threadId,
-      delivery,
-      resultDelivery,
-      expectsResponse: false,
-    });
   }
   const inputs = yield* TaskInputStorage;
   const refs = yield* inputs.authorizeForward(sessionId, input.inputRefs ?? [], targetSessionId);
@@ -344,7 +342,7 @@ export const route: (
       delivery,
       expectsResponse: false,
       ...(replyToMessageId ? { replyToMessageId } : null),
-      recipientContext: crossSessionContextSnapshot(destinationSnapshot.usage?.context),
+      recipientContext: destinationContext,
     });
   }
   const turnId =
@@ -392,7 +390,7 @@ export const route: (
     resultDelivery,
     ...(replyToMessageId ? { replyToMessageId } : null),
     status: delivery === "queue" ? "queued" : "accepted",
-    recipientContext: crossSessionContextSnapshot(destinationSnapshot.usage?.context),
+    recipientContext: destinationContext,
     ...(queue ? { queue } : null),
   });
 }, Effect.mapError(routingError));

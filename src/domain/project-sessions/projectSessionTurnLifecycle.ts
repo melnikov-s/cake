@@ -18,6 +18,7 @@ import { setSessionUnread } from "../application/application";
 import { publishProjectSession as publishProjectAutomationEvent } from "../automations/automationSourceEvents";
 import * as sessionFamilyAdmission from "../session-families/sessionFamilyAdmission";
 import { resolutionNamespace } from "./projectSessionResolution";
+import { announceUserSessionCreation } from "./projectSessionCreationNotice";
 
 type TurnLifecycle = Required<
   Pick<
@@ -77,6 +78,22 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
           projectPath: location.projectPath,
         });
     }).pipe(
+      Effect.andThen(
+        Effect.gen(function* () {
+          const state = yield* families.state();
+          if (
+            state.sessionPurposes?.find((item) => item.sessionId === sessionId)?.createdPurpose ===
+            "user"
+          )
+            yield* announceUserSessionCreation(sessionId, location.projectPath).pipe(
+              Effect.provideService(SessionFamilyStorage, families),
+            );
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not publish session creation FYI", error),
+          ),
+        ),
+      ),
       Effect.andThen(
         Option.isSome(automationEvents)
           ? publishProjectAutomationEvent({

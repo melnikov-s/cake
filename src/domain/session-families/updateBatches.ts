@@ -4,10 +4,6 @@ import {
   isCakeChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import {
-  passiveNoticeContext,
-  type StoredPassiveNotice,
-} from "../../contracts/conversations/passive-notice";
-import {
   addReferenceNotifications,
   pendingReportPage,
   pendingReportPresentation,
@@ -34,47 +30,17 @@ import { acquireOptions } from "../project-sessions/projectSessionRuntime";
 const UPDATE_BATCH_RETRY_MS = 60_000;
 
 /**
- * Conversations with deferred updates that no input has carried yet: notification-mode
- * results (digest), passive notices (FYIs, routine Workboard posts) and never-admitted
- * reference reports. Reports already admitted once stay discoverable but do not rearm a timer.
+ * Notification-mode results and never-admitted reference reports can schedule a batch.
+ * Passive notices are human-input context only and never participate in scheduling.
  */
 function pendingUpdateRecipients(document: SessionFamilyDocument): ReadonlySet<string> {
   const recipients = new Set<string>();
-  for (const notice of document.passiveNotices ?? [])
-    if (!notice.delivered) recipients.add(notice.recipientSessionId);
   for (const report of document.deferredReferences ?? [])
     if (!report.admissions && !report.attentionTodoId) recipients.add(report.recipientSessionId);
   for (const item of document.coordinatorDigest ?? [])
     if (!item.userInputOnly) recipients.add(item.coordinatorSessionId ?? CAKE_CHAT_SESSION_ID);
   return recipients;
 }
-
-/**
- * Undelivered passive notices for one recipient. A notice whose earlier admission Pi already
- * recorded (including a canceled input) is settled instead of being carried again.
- */
-export const takePassiveNotices = Effect.fn("UpdateBatches.takePassiveNotices")(function* (
-  handle: CakeSessionHandle,
-  sessionId: string,
-) {
-  const storage = yield* SessionFamilyStorage;
-  const passive: StoredPassiveNotice[] = [];
-  for (const notice of (yield* storage.state()).passiveNotices ?? []) {
-    if (notice.recipientSessionId !== sessionId || notice.delivered) continue;
-    const receipt =
-      notice.admissionTurnId && handle.inputReceipt
-        ? yield* handle.inputReceipt(notice.admissionTurnId)
-        : undefined;
-    if (receipt)
-      yield* storage.markPassiveNoticeAdmission(
-        [notice.id],
-        notice.admissionTurnId ?? notice.id,
-        true,
-      );
-    else passive.push(notice);
-  }
-  return passive;
-});
 
 /** Advisory cache facts, read the same way sessions.list reads them. Failure means unknown. */
 const contextMetadata = Effect.fn("UpdateBatches.contextMetadata")(function* (sessionId: string) {
@@ -188,44 +154,28 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
         (item) => item.recipientSessionId === recipientSessionId && !item.attentionTodoId,
       );
       const reportPage = pendingReportPage(references);
-      const passive = yield* takePassiveNotices(handle, recipientSessionId);
       const digest = yield* cakeChatDigest.prepareUserMessage(handle, updateBatchReminder);
-      if (
-        !digest.digestIds.length &&
-        !passive.length &&
-        !references.some((item) => !item.admissions)
-      )
+      if (!digest.digestIds.length && !references.some((item) => !item.admissions))
         return yield* storage.closeUpdateBatch(recipientSessionId);
       const text = addReferenceNotifications(digest.text, reportPage, references.length);
       const turnId = crypto.randomUUID();
       // Record the attempt first so a restart reconciles this admission instead of resending.
-      if (passive.length)
-        yield* storage.markPassiveNoticeAdmission(
-          passive.map((notice) => notice.id),
-          turnId,
-        );
       yield* storage.saveUpdateBatch({ ...batch, turnId });
       const presentation = pendingReportPresentation(reportPage);
       yield* handle.submit({
         turnId,
         delivery: "follow-up",
-        text: passive.length ? `${text}\n\n${passiveNoticeContext(passive)}` : text,
+        text,
         attachments: [],
         markdown: false,
         automaticTitle: false,
         internal: {
           _tag: "UpdateBatch",
-          notices: passive,
+          notices: [],
           reportNotices: presentation.notices,
           updates: presentation.updates,
         },
       });
-      if (passive.length)
-        yield* storage.markPassiveNoticeAdmission(
-          passive.map((notice) => notice.id),
-          turnId,
-          true,
-        );
       if (digest.digestIds.length) yield* storage.removeDigest(digest.digestIds);
       // Admission is not user-facing handling; report obligations stay until acknowledged.
       if (reportPage.length)
@@ -247,15 +197,9 @@ export const runPass = Effect.fn("UpdateBatches.runPass")(function* () {
   const pending = pendingUpdateRecipients(state);
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   for (const batch of state.updateBatches ?? [])
-    if (!pending.has(batch.recipientSessionId) && !batch.turnId)
+    if (!pending.has(batch.recipientSessionId))
       yield* storage.closeUpdateBatch(batch.recipientSessionId);
-  const recipients = new Set([
-    ...pending,
-    ...(state.updateBatches ?? []).flatMap((batch) =>
-      batch.turnId ? [batch.recipientSessionId] : [],
-    ),
-  ]);
-  for (const recipientSessionId of recipients) {
+  for (const recipientSessionId of pending) {
     const batch = state.updateBatches?.find(
       (item) => item.recipientSessionId === recipientSessionId,
     );

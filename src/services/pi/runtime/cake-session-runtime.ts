@@ -139,7 +139,11 @@ import {
 } from "./cake-session-runtime-configuration";
 import { createCakeSessionRuntimeContinuations } from "./cake-session-runtime-continuations";
 import type { RuntimeUiRequest } from "./runtime-ui-request";
-import { createAntigravityTranscript, type CakeAntigravityInput } from "./antigravity-transcript";
+import {
+  createAntigravityTranscript,
+  hasAntigravityAdmission,
+  type CakeAntigravityInput,
+} from "./antigravity-transcript";
 import type { ReviewParentContext } from "./sidecar-runtime";
 
 /** Internal capture watermark used by Durable observations, not an RPC revision. */
@@ -274,6 +278,7 @@ export interface CakeSessionRuntime {
   recoverInput?(input: RuntimeRecoveryInput): Promise<void>;
   restoreInput?(input: RuntimeRecoveryInput): Promise<void>;
   hasConsumedInput?(turnId: string): boolean;
+  hasAdmittedInput?(turnId: string): Promise<boolean>;
   scheduledInputReceipt?(turnId: string): Promise<ScheduledInputReceipt | undefined>;
   cancelScheduledInput?(turnId: string): Promise<void>;
   pendingRecoveryInputs?(): ReadonlyArray<{
@@ -942,6 +947,8 @@ export async function createCakeSessionRuntime(
     hasConsumedInput(turnId) {
       return restartDecision(session.sessionManager.getEntries(), turnId).kind !== "pending";
     },
+    hasAdmittedInput: async (turnId) =>
+      hasAntigravityAdmission(session.sessionManager.getEntries(), turnId),
     async recoverInput(input) {
       requireNativeModel();
       const decision = restartDecision(session.sessionManager.getBranch(), input.turnId);

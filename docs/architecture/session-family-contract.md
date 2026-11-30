@@ -275,11 +275,11 @@ is copied: full reports remain Pi-owned. Execution continuation is independent o
 
 ### Batched delivery
 
-Everything deferred instead of waking a conversation accumulates in one pending batch per
-recipient conversation (global Cake Chat, a Project Chat or a parent Project Session):
-coordinatorDigest notification results, undelivered passiveNotices (delivery fyi and routine
-Workboard posts) and never-admitted deferredReferences (quiet worker reports). Already admitted
-reports remain discoverable but do not rearm a timer.
+Notification results (coordinatorDigest) and never-admitted deferredReferences (quiet worker
+reports) accumulate in one timed batch per recipient. Already admitted reports remain
+discoverable but do not rearm a timer. Passive notices (FYIs and routine Workboard posts) have
+no timer and only accompany a human message, never another automated input or an actionable
+cross-session message.
 
 - `updateBatches` holds one durable timer record per recipient: `openedAt`, `dueAt` and an
   optional admission `turnId`. The application delivery worker (`updateBatches.runPass`, run by
@@ -292,7 +292,7 @@ reports remain discoverable but do not rearm a timer.
 - When due, the worker waits while the recipient streams, has active turns or queued input,
   holds a Cake Chat composer draft, is explicitly stopped/blocked, or is resolved. Items that arrive
   meanwhile join the waiting batch. It then admits one follow-up input with `internal: UpdateBatch`,
-  the digest/reference reminders, passive notices and a `Cake batched updates` reminder. There is no
+  the digest/reference reminders and a `Cake batched updates` reminder. There is no
   user text; the transcript shows only Cake context pills.
 - The admission `turnId` is recorded before submission. After a restart, an existing Pi input
   receipt settles exactly the notices marked with that turn and the journaled digest receipts;
@@ -360,7 +360,7 @@ The first child reservation creates one **Workboard** (`message-board` artifact 
 
 `boards.read-new` discovers bounded relevant unread, non-superseded descriptions (including previously notified but deferred entries); `boards.read` retrieves selected bodies. `boards.current` pages current relevant descriptions, optionally by topic, regardless of existing receipts. Neither discovery query records body reads. A relevant successor explicitly supersedes its referenced entries for its recipients only; narrower audiences cannot hide decisions from other recipients. Superseded originals remain available through explicit reads, receipts and human browsing. Current denotes explicit relationships, not semantic agreement, verification or a uniquely authoritative proposal. Family-wide and explicitly addressed descriptions are eligible for notifications; authors do not receive notices of their own posts. Audience is routing, not privacy: family members may explicitly browse any entry. Entry and session receipt queries expose independent first-notified and first-read timestamps. Read means content supplied to a tool caller, not comprehension, agreement, action or memory after compaction. Human artifact browsing never records agent receipts.
 
-Necessary assignment/blocker events use Pi's supported context-only boundaries and durable idle fallback. Routine descriptions/completions are not injected at active boundaries: the durable passive inbox delivers them with the recipient's pending batch with typed provenance. Notification/read receipts are not understanding or execution evidence. Explicit stop, queue withdrawal and resolution remain authoritative; no acknowledgment or private relay is required.
+Necessary assignment/blocker events use Pi's supported context-only boundaries and durable idle fallback. Routine descriptions/completions are not injected at active boundaries: the durable passive inbox delivers them with the recipient's next human message with typed provenance. Notification/read receipts are not understanding or execution evidence. Explicit stop, queue withdrawal and resolution remain authoritative; no acknowledgment or private relay is required.
 
 ## Lifecycle
 

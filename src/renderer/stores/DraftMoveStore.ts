@@ -26,6 +26,9 @@ const capture = (draft: ComposerDraftStore) => {
   };
 };
 type DraftCheckpoint = ReturnType<typeof capture>;
+type DraftMoveDestination =
+  | CaptureDestination
+  | { kind: "new-project-session"; projectPath: string };
 const restore = (draft: ComposerDraftStore, checkpoint: DraftCheckpoint) => {
   draft.restore(checkpoint.state.text, checkpoint.state.attachments);
   draft.annotationDraft.append(checkpoint.state.annotations);
@@ -68,6 +71,7 @@ export class DraftMoveStore extends Store<{
   navigation(): NavigationStore;
   routing(): Omit<CapturePreferences, "defaultDestination">;
   persist(): Promise<void>;
+  createDraft(projectPath: string, text: string, attachments: Attachment[]): Promise<string>;
   workingDirectory(sessionId: string): string | undefined;
 }> {
   busy = false;
@@ -201,7 +205,7 @@ export class DraftMoveStore extends Store<{
     ToastContext.consume(this)!.show({ title: "Move draft", message, tone });
   }
 
-  async move(sourceId: string, source: ComposerDraftStore, destination: CaptureDestination) {
+  async move(sourceId: string, source: ComposerDraftStore, selection: DraftMoveDestination) {
     if (this.busy || !source.hasContent) return;
     if (source.pendingImageImports) {
       this.notify("Wait for the draft images to finish loading, then try again.");
@@ -210,10 +214,35 @@ export class DraftMoveStore extends Store<{
     this.busy = true;
     const from = capture(source);
     try {
-      if (!this.available(destination, sourceId))
-        throw new Error("Choose another editable session.");
+      const fresh = selection.kind === "new-project-session";
+      const pending = this.props.registry.pendingSessions;
+      let destination: CaptureDestination;
+      let createdRevision: number | undefined;
+      if (fresh) {
+        if (
+          !this.props.routing().projects.some((project) => project.path === selection.projectPath)
+        )
+          throw new Error("The destination project is no longer available.");
+        const attachments = mergeAttachments(from.attachments);
+        checkLimits(attachments);
+        const sessionId = await this.props.createDraft(
+          selection.projectPath,
+          from.text,
+          attachments,
+        );
+        destination = { kind: "project-session", sessionId };
+        createdRevision = pending.savedRecord(sessionId)?.revision;
+        if (createdRevision !== 1)
+          throw new Error("The new destination could not be verified. The source draft was kept.");
+      } else {
+        destination = selection;
+        if (!this.available(destination, sourceId))
+          throw new Error("Choose another editable session.");
+      }
+      const destinationAvailable = () =>
+        fresh ? pending.isDraft(destination.sessionId) : this.available(destination, sourceId);
       const conversation = await this.open(destination);
-      if (!conversation || !this.available(destination, sourceId))
+      if (!conversation || !destinationAvailable())
         throw new Error("The destination session is no longer editable.");
       if (!unchanged(source, from))
         throw new Error("The source draft changed. Nothing was moved; try again.");
@@ -225,23 +254,29 @@ export class DraftMoveStore extends Store<{
         throw new Error("Wait for the destination images to finish loading, then try again.");
       if (target === source) throw new Error("Choose another session.");
       const before = capture(target);
-      const pending = this.props.registry.pendingSessions;
       const saved =
         destination.kind === "project-session"
           ? pending.savedRecord(destination.sessionId)
           : undefined;
       if (saved && saved.status !== "saved")
         throw new Error("The destination draft is being activated.");
-      const text = joinText(joinText(saved?.text ?? "", before.text), from.text);
-      const combined = [...(saved?.attachments ?? []), ...before.attachments, ...from.attachments];
-      const attachments = mergeAttachments(combined);
-      checkLimits(attachments);
-
-      // Saved Draft updates use their existing compare-and-swap revision. Ordinary
-      // composers are already hydrated; never reload disk state over a live draft.
+      // The fresh destination already contains the payload in its first durable revision.
+      // Never merge into it or clear the source if someone else edited it after creation.
       let savedRevision: number | undefined;
       let after: DraftCheckpoint;
-      if (saved) {
+      if (fresh) {
+        if (!saved || saved.revision !== createdRevision || target.hasContent)
+          throw new Error("The new destination changed. The source draft was kept.");
+        savedRevision = createdRevision;
+        after = before;
+      } else if (saved) {
+        const text = joinText(joinText(saved.text, before.text), from.text);
+        const attachments = mergeAttachments([
+          ...saved.attachments,
+          ...before.attachments,
+          ...from.attachments,
+        ]);
+        checkLimits(attachments);
         await pending.updateDraft(destination.sessionId, text, attachments);
         savedRevision = saved.revision + 1;
         if (
@@ -259,7 +294,8 @@ export class DraftMoveStore extends Store<{
         await this.props.persist();
       } else {
         // Append via the ordinary attachment owner, including annotation bundles.
-        target.setText(text);
+        checkLimits([...before.attachments, ...from.attachments]);
+        target.setText(joinText(before.text, from.text));
         target.appendAttachments(from.attachments);
         after = capture(target);
         try {
@@ -270,7 +306,7 @@ export class DraftMoveStore extends Store<{
         }
       }
       const destinationUnchanged = () =>
-        this.available(destination, sourceId) &&
+        destinationAvailable() &&
         unchanged(target, after) &&
         (savedRevision === undefined ||
           pending.savedRecord(destination.sessionId)?.revision === savedRevision);
@@ -290,6 +326,10 @@ export class DraftMoveStore extends Store<{
         // Destination is durable. A failed source cleanup may leave a duplicate
         // after reload, never the only copy erased before its destination exists.
         cleanupFailed = true;
+      }
+      if (fresh && destinationUnchanged()) {
+        composer.beginEditMessage(`draft:${destination.sessionId}`);
+        after = capture(target);
       }
       target.requestFocus({ explicit: true });
       ToastContext.consume(this)!.show({
@@ -317,11 +357,14 @@ export class DraftMoveStore extends Store<{
                   "A draft changed during Undo. The source copy was restored; the destination was kept.",
                 );
               if (saved) {
-                await pending.updateDraft(destination.sessionId, saved.text, [
-                  ...saved.attachments,
-                ]);
+                await pending.updateDraft(
+                  destination.sessionId,
+                  fresh ? "" : saved.text,
+                  fresh ? [] : [...saved.attachments],
+                );
                 if (!unchanged(target, after))
                   throw new Error("The destination changed during Undo. Its new edits were kept.");
+                if (fresh) composer.cancelDraftEdit();
               }
               restore(target, before);
               await this.props.persist();

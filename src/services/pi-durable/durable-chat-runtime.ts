@@ -45,6 +45,7 @@ import {
 import { CakeOperationRegistry } from "../pi/runtime/cake-operation-registry";
 import { withCakeOperationDeadline } from "../pi/runtime/cake-operation-deadline";
 import { scheduledInputReceipt } from "./durable-scheduled-inputs";
+import { AntigravityAdmissionDoc } from "./durable-antigravity-entries";
 import { shutdownDiagnostics, shutdownResource } from "../diagnostics/shutdown-diagnostics";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { cakeToolDescription, cakeToolEnvelopeSchema } from "../../contracts/agent/cake-operation";
@@ -1049,6 +1050,10 @@ export async function createDurableCakeChatRuntime(
         return agy.start(request);
       }),
     executingTurnIds: () => activeTurnIds,
+    hasAdmittedInput: async (turnId) =>
+      Boolean(await storage.submissionByRequest(engine.root.id, turnId, BACKGROUND_CONTEXT)) ||
+      (await engine.harness.snapshot(AntigravityAdmissionDoc, engine.root.id, BACKGROUND_CONTEXT))
+        ?.turnId === turnId,
     scheduledInputReceipt: (turnId) => scheduledInputReceipt(engine.root, turnId),
     async cancelScheduledInput(turnId) {
       if ((await scheduledInputReceipt(engine.root, turnId))?.status === "consumed") return;

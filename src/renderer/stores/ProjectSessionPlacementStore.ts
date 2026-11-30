@@ -74,6 +74,7 @@ export class ProjectSessionPlacementStore extends Store<ProjectSessionPlacementS
         {
           sessionId: result.sessionId,
           text: input.prompt,
+          applicationGenerated: true,
           attachments: [],
           renderUserMessageAsMarkdown: false,
         },

@@ -5,7 +5,7 @@ import {
   type StoredPassiveNotice,
 } from "../../contracts/conversations/passive-notice";
 import { resumeAfterUserInput } from "../session-families/workboardDeliveries";
-import { takePassiveNotices } from "../session-families/updateBatches";
+import { takePassiveNotices } from "../session-families/passiveNotices";
 import * as messageReferences from "./messageReferences";
 import * as projectTodoAttention from "../projects/projectTodoAttention";
 import { DELIVERY_RUNTIME_TIMEOUT } from "./deliveryDeadlines";
@@ -168,13 +168,39 @@ export const bindRenderer = Effect.fn("SessionChats.bindRenderer")(function* (
 export const deliver = Effect.fn("SessionChats.deliver")(function* (
   input: SessionChatPromptInput,
   delivery: "fyi" | "prompt" | "steer" | "follow-up",
+  origin: "human" | "application" = "application",
 ) {
+  const coordinator = isCakeChatSessionId(input.sessionId);
+  if (delivery === "fyi") {
+    if (!input.crossSession || input.attachments.length)
+      return yield* new SessionChatError({
+        operation: "deliver",
+        message:
+          "FYIs require cross-session provenance and no attachments; forward message references in text instead",
+      });
+    const storage = yield* SessionFamilyStorage;
+    if (!coordinator)
+      yield* inheritTaskInputProtection(input.crossSession.sender.sessionId, input.sessionId).pipe(
+        asError("deliver"),
+      );
+    const message = coordinator
+      ? yield* prepareCoordinatorMessage(input).pipe(asError("deliver"))
+      : input;
+    yield* storage
+      .deferPassiveNotice({
+        id: input.crossSession.messageId,
+        recipientSessionId: input.sessionId,
+        text: message.text,
+        crossSession: message.crossSession ?? input.crossSession,
+      })
+      .pipe(asError("deliver"));
+    return TurnId.make(input.crossSession.messageId);
+  }
   const handle = yield* acquire(input.sessionId);
   const primary = handle.profile === "CakeChatSession" || handle.profile === "ProjectSession";
   const storage = handle.profile !== "SubagentSession" ? yield* SessionFamilyStorage : undefined;
-  // `shared`: this send holds the recipient's delivery lock, so it may carry and consume the
-  // shared quiet inbox (reports, session updates, FYIs, the update batch). Without the lock a
-  // person's message is admitted alone and those stay pending for the next message or batch.
+  // Only lock holders carry the report batch. FYIs have a single consumer (human sends,
+  // serialized separately) and still ride along if an automated delivery holds that lock.
   const admission = (shared: boolean) =>
     Effect.gen(function* () {
       if (handle.profile !== "CakeChatSession" && input.crossSession)
@@ -186,23 +212,6 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
         handle.profile === "CakeChatSession"
           ? yield* prepareCoordinatorMessage(input).pipe(asError("deliver"))
           : input;
-      if (delivery === "fyi") {
-        if (!storage || !message.crossSession || message.attachments.length)
-          return yield* new SessionChatError({
-            operation: "deliver",
-            message:
-              "FYIs require cross-session provenance and no attachments; forward message references in text instead",
-          });
-        yield* storage
-          .deferPassiveNotice({
-            id: message.crossSession.messageId,
-            recipientSessionId: input.sessionId,
-            text: message.text,
-            crossSession: message.crossSession,
-          })
-          .pipe(asError("deliver"));
-        return TurnId.make(message.crossSession.messageId);
-      }
       // Only passive source notifications wait; explicit questions and deliberate steering still run.
       if (
         storage &&
@@ -276,9 +285,11 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
       const carriesUpdates = Boolean(
         shared && storage && !message.crossSession && !/^[!/]/.test(message.text),
       );
-      const passive: readonly StoredPassiveNotice[] = carriesUpdates
-        ? yield* takePassiveNotices(handle, input.sessionId).pipe(asError("deliver"))
-        : [];
+      const human = !message.crossSession && !/^[!/]/.test(message.text);
+      const passive: readonly StoredPassiveNotice[] =
+        storage && human && origin === "human"
+          ? yield* takePassiveNotices(handle, input.sessionId).pipe(asError("deliver"))
+          : [];
       const attachments = projectAttachments(
         yield* prepareTaskInputs(
           input.sessionId,
@@ -290,7 +301,6 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
       // A person's message keeps its identity and exact text. Cake context (session updates,
       // reports, to-dos, artifact view) travels as hidden model context of the same input,
       // never as part of the visible, editable queue row. The sender's id becomes the turn id.
-      const human = !message.crossSession && !/^[!/]/.test(message.text);
       const admissionId =
         passive.length ||
         reportPage.length ||

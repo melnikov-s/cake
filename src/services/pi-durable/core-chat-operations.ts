@@ -38,7 +38,7 @@ export function coreChatOperations(operations: CakeOperationRegistry): string {
   // Omission targets the sender's recorded parent; permanent chats have none, so always address.
   if (add("sessions.send", ["delivery", "resultDelivery"], [], ["sessionId"]))
     lines.push(
-      "delivery: steer corrects active work; prompt assigns now; queue orders future work; fyi is passive. Omission steers active/starts idle. resultDelivery controls the return, not outbound delivery; fyi cannot request reply or forward attachments. Receipt is intake, not execution.",
+      "delivery: steer corrects active work; prompt asks or assigns now; queue orders future work. fyi is context only: no wake, read only with the next human message, never request action or a response. Omission steers active/starts idle. Use resultDelivery: reply for an owed response, not with fyi. FYI cannot forward attachments. Receipt is intake, not execution.",
     );
   add("sessions.abort", ["reason"]);
   if (add("sessions.set-model"))

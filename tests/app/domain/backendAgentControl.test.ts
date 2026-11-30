@@ -3338,6 +3338,7 @@ it.effect(
               renderUserMessageAsMarkdown: false,
             },
             "prompt",
+            "human",
           )
           .pipe(Effect.provide(f.context));
         const carried = yield* Queue.take(f.prompts);

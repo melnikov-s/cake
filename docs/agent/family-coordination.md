@@ -12,7 +12,7 @@ Before dependent implementation agree a small shared contract: signatures, file 
 
 ## Delivery and receipts
 
-Assignments/blockers deliver necessary work. Routine/completion posts are passive batches. Posts reach addressed recipients and root, excluding author.
+Assignments/blockers deliver necessary work. Routine/completion posts are context only and wait for the recipient's next human message. Posts reach addressed recipients and root, excluding author.
 Receipts show intake, not understanding/execution/completion. Retry with stable requestId.
 No acknowledgments, duplicate reports or private wake-ups. Stops/resolution cancel pending delivery; restore does not replay it. Explicit user channel exceptions apply.
 [Delivery/receipt details](family-details.md#board-delivery-and-receipts) explains statuses, coalescing and cancellation. [Child basics](family-startup.md) specifies questions/results; [delivery](communication.md) specifies launch result modes.

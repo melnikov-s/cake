@@ -32,7 +32,7 @@ export function createCakeChatProjectOperations(
       topic: "projects",
       summary: "List projects and Project Chat addresses",
       guidance: [
-        'Filter names/paths with query; use projects.info for timestamps. Send directly with sessions.send { sessionId: projectChatId, text, delivery: "fyi" } for a passive update; no filesystem lookup or hashing is needed.',
+        'Filter names/paths with query; use projects.info for timestamps. Send directly with sessions.send { sessionId: projectChatId, text, delivery: "fyi" } for context only (no wake or action request; read only on the next human message), or use delivery: "prompt" to ask or assign now. No filesystem lookup or hashing is needed.',
         compactDiscoveryGuidance,
       ],
       inputSchema: AgentListInput,

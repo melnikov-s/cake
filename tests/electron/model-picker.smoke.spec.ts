@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
@@ -611,6 +611,58 @@ test("shared model and session reference pickers preserve composer input and foc
         .locator(".transcript")
         .getByText("A draft to move, not send and review", { exact: true }),
     ).toHaveCount(0);
+
+    // A new destination is saved before it has a Pi transcript.
+    const sessionFiles = await readdir(sessionDirectory);
+    await chooseFromComposerMenu("Move draft to session…");
+    const plus = destinations.getByRole("button", {
+      name: "Move draft to a new session in project",
+    });
+    await expect(plus).toBeVisible();
+    await test.info().attach("move-draft-picker", {
+      body: await destinations.screenshot({
+        path: test.info().outputPath("move-draft-picker.png"),
+      }),
+      contentType: "image/png",
+    });
+    await plus.click();
+    await expect(
+      page
+        .getByRole("navigation", { name: "Conversation breadcrumb" })
+        .getByRole("button", { name: "New session", exact: true }),
+    ).toBeVisible();
+    await expect(movingInput).toHaveValue("A draft to move, not send and review");
+    await expect(movingInput).toBeFocused();
+    await expect
+      .poll(async () => {
+        const saved = JSON.parse(
+          await readFile(join(cakeHome, "state", "saved-drafts.json"), "utf8"),
+        );
+        const found = JSON.stringify(saved);
+        return found.includes("A draft to move, not send and review");
+      })
+      .toBe(true);
+    const saved = JSON.parse(await readFile(join(cakeHome, "state", "saved-drafts.json"), "utf8"));
+    const record = saved.records.find((draft: { title: string }) => draft.title === "New session");
+    expect(record).toMatchObject({ projectPath: project, status: "saved" });
+    await expect
+      .poll(async () => {
+        const family = JSON.parse(
+          await readFile(join(cakeHome, "state", "session-families.json"), "utf8"),
+        );
+        return family.data.passiveNotices?.filter(
+          (notice: { id: string }) => notice.id === `created:${record.sessionId}`,
+        );
+      })
+      .toEqual([
+        expect.objectContaining({
+          text: expect.stringContaining(`cake://session/${record.sessionId}`),
+        }),
+      ]);
+    expect(await readdir(sessionDirectory)).toEqual(sessionFiles);
+    await page.reload();
+    await openSession("New session");
+    await expect(page.locator(".transcript")).toContainText("A draft to move, not send and review");
   } finally {
     await application.close();
     await rm(temporaryRoot, { recursive: true, force: true });

@@ -344,7 +344,10 @@ const definitions = [
     discovery: {
       topic: "sessions",
       summary: "Reply in current exchange",
-      guidance: [promptFilesGuidance],
+      guidance: [
+        promptFilesGuidance,
+        "Do not use delivery: fyi for an owed reply. An FYI is context only, never wakes the recipient, and waits for their next human message.",
+      ],
     },
   },
   {

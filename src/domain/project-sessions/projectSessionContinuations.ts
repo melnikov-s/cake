@@ -18,6 +18,7 @@ import {
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { ArtifactStorage } from "../../services/storage/ArtifactStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
+import { announceUserSessionCreation } from "./projectSessionCreationNotice";
 import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
 import {
   archiveLocation,
@@ -167,6 +168,10 @@ export const fork = Effect.fn("ProjectSessions.fork")(function* (input: {
           createdPurpose: purpose,
         })
         .pipe(asError("fork"));
+      if (purpose === "user")
+        yield* announceUserSessionCreation(sessionId, destination.projectPath).pipe(
+          asError("fork"),
+        );
       yield* ensureSessionTodo(
         source.projectPath,
         sessionId,

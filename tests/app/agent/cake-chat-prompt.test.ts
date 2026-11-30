@@ -30,6 +30,20 @@ describe("compact Cake Chat guidance", () => {
     expect(prompt.split(MEMORY_COMPACTOR_PROMPT)).toHaveLength(2);
   });
 
+  it.each([
+    ["Project Chat", prompt],
+    ["global Cake Chat", coordinatorSystemPrompt("", "/docs", false, "", true)],
+    ["companion", coordinatorSystemPrompt("", "/docs", true)],
+  ])("gives %s the dormant FYI rule in the generated system prompt", (_, generated) => {
+    expect(generated).toContain("FYI is context only");
+    expect(generated).toContain(
+      "never wakes the recipient and is read only with their next human message",
+    );
+    expect(generated).toContain("Never use FYI to request action or a response");
+    expect(generated).toContain("delivery: prompt for a question or assignment");
+    expect(generated).toContain("use resultDelivery: reply when you need a response");
+  });
+
   it("scopes recall instructions to the exact conversation reference", () => {
     expect(durableArchiveRecallInstructions("test-chat")).toMatch(
       /^\n<original-conversation reference="cake:\/\/session\/test-chat">\n[\s\S]+\n<\/original-conversation>$/,

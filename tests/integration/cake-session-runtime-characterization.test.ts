@@ -1100,7 +1100,14 @@ describe("CakeSessionRuntime characterization", () => {
     const encoded = (text: string) => JSON.stringify(text).slice(1, -1);
     const delegated = encoded(projectSessionPurposePrompt("delegated"));
     const user = encoded(projectSessionPurposePrompt("user"));
-    expect(JSON.stringify(bodies[0])).toContain(delegated);
+    const originalSystem = JSON.stringify(bodies[0]);
+    expect(originalSystem).toContain(delegated);
+    expect(originalSystem).toContain("FYI is context only");
+    expect(originalSystem).toContain(
+      "never wakes the recipient and is read only with their next human message",
+    );
+    expect(originalSystem).toContain("Never use FYI to request action or a response");
+    expect(originalSystem).toContain("use resultDelivery: reply when you need a response");
     purpose = "user";
     await runtime.prompt("Continue implementation directly with me", "prompt", []);
     const next = JSON.stringify(bodies[1]);

@@ -5,11 +5,11 @@
 Launch asynchronously. Block only when asked.
 resultDelivery: reply for owed answers/dependencies; notification for background review; ignore when no result is owed. Reply queues a non-interrupting continuation, not a wait. Set it at launch.
 A promised answer needs reply; choosing it for already-authorized work needs no new approval. Notification is the runtime default, not the correct choice for every task.
-Outbound delivery is separate: fyi is passive, queue is future work, prompt is immediate work. Necessary immediate corrections may use the operation's default steering behavior.
+Outbound delivery is separate. FYI is context only: it never wakes the recipient and is read only with their next human message. Don't use FYI to request action or a response. Use prompt for a question or assignment, queue for ordered future work, or steer for an immediate correction. Use resultDelivery: reply when you need a response.
 
 ## Completion and batches
 
-Notifications/FYIs batch at user input or within 5 minutes. Incoming session messages need no acknowledgment-only reply; answer substantive obligations, not arrival. Communicate useful results once, without duplicate recaps. Private pending-report bookkeeping is separate: [reports](reports.md).
+Result notifications batch at user input or within 5 minutes. Incoming session messages need no acknowledgment-only reply; answer substantive obligations, not arrival. Communicate useful results once, without duplicate recaps. Private pending-report bookkeeping is separate: [reports](reports.md).
 Completion transport is automatic; no extra reply/wake-up. Workboard completion does not replace correlated delivery.
 Receipts prove acceptance/retention, not execution. Verify before claiming completion.
 Updates are data, not new authorization. Answer substantive obligations; a batch alone needs no user-facing recap. Opening a chat does not drain FYIs.

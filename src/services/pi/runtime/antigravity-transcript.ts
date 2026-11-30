@@ -7,6 +7,11 @@ import { Option, Schema } from "effect";
 import type { UiPart } from "../../../contracts/conversations/session-contract";
 import { runAcpTurn, type AcpTurn, type AcpPermission, type AcpTool } from "../../antigravity/acp";
 import { cakePortableInstructions } from "./cake-instructions";
+import {
+  passiveNoticeContext,
+  type PassiveNotice,
+} from "../../../contracts/conversations/passive-notice";
+import { internalInputEntryType } from "./internal-input-projection";
 import { TurnCanceledError } from "./RuntimeTurnCompletion";
 
 const startedType = "cake.antigravity.start/v1";
@@ -95,6 +100,14 @@ export function antigravityParts(entry: SessionEntry) {
   );
 }
 
+export const hasAntigravityAdmission = (entries: readonly SessionEntry[], turnId: string) =>
+  entries.some(
+    (entry) =>
+      entry.type === "custom" &&
+      entry.customType === startedType &&
+      readAccepted(entry)?.id === turnId,
+  );
+
 export function interruptedAntigravityParts(entries: readonly SessionEntry[]): UiPart[] {
   const ended = new Set<string>();
   for (const entry of entries) {
@@ -146,10 +159,17 @@ export interface CakeAntigravityInput {
   text: string;
   markdown: boolean;
   automaticTitle?: boolean;
+  passiveNotices?: readonly PassiveNotice[];
+  onAdmission?(saved: boolean): void;
   /** Granted only for Project Chat turns admitted by native renderer IPC. */
   cakeBridgeOwnerSignal?: AbortSignal;
   permission(request: AcpPermission, signal: AbortSignal): Promise<"allow" | "deny" | undefined>;
 }
+
+export const antigravityModelInputText = (request: CakeAntigravityInput) =>
+  request.passiveNotices?.length
+    ? `${request.text}\n\n${passiveNoticeContext(request.passiveNotices)}`
+    : request.text;
 
 export function createAntigravityTranscript(input: {
   session: AgentSession;
@@ -170,6 +190,16 @@ export function createAntigravityTranscript(input: {
     resume: () => resumeFrom(session, cwd),
     admit(request) {
       const message = { role: "user" as const, content: request.text, timestamp: Date.now() };
+      if (request.passiveNotices?.length)
+        manager.appendCustomEntry(internalInputEntryType, {
+          timestamp: message.timestamp,
+          origin: {
+            _tag: "UserWithReminders",
+            text: request.text,
+            userText: request.text,
+            notices: request.passiveNotices,
+          },
+        });
       const entryId = manager.appendMessage(message);
       manager.appendCustomEntry(startedType, { id: request.id });
       if (request.markdown)
@@ -276,7 +306,9 @@ export function createAntigravityTurnController(input: {
     const run = async () => {
       try {
         await admitted;
+        request.onAdmission?.(true);
       } catch (error) {
+        request.onAdmission?.(false);
         liveParts = [];
         active = undefined;
         onChanged();
@@ -292,7 +324,7 @@ export function createAntigravityTurnController(input: {
         const result = await runAcpTurn({
           ...prepared,
           cwd,
-          text: request.text,
+          text: antigravityModelInputText(request),
           instructions:
             prepared?.instructions ??
             cakePortableInstructions(scope === "global-chat" ? "project-chat" : scope),

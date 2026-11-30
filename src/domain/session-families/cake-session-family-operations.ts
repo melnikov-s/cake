@@ -260,7 +260,7 @@ export function createSessionFamilyOperations(
         "Send to projectChatId from projects.list directly; no repository/hash/history lookup. Receipt is intake/retention, not execution.",
         "Omit sessionId (or use parent) to message the sender's recorded parent, never a guessed chat. Missing, resolved or unavailable parent fails; permanent chats require an explicit target. Use cake-chat for Global Cake Chat. Questions need resultDelivery: reply; blocking decisions use sessions.reply outcome: blocked.",
         "Family messaging defaults to Workboard, including descendants; explicit user exceptions apply. User replies, Cake Chat and independent sessions are unaffected.",
-        "Outside the family, necessary immediate corrections steer active work by default; idle sessions start normally. Use delivery: fyi for passive batched updates, queue only for deliberately ordered future work.",
+        "Outside the family, necessary immediate corrections steer active work by default; idle sessions start normally. Use delivery: queue only for deliberately ordered future work.",
         resultDeliveryGuidance,
         sessionMessageDeliveryGuidance,
         "Set replyToMessageId when this message answers a specific request. A different or unrelated message never clears that request's response obligation.",
@@ -298,10 +298,8 @@ export function createSessionFamilyOperations(
         {
           input: {
             sessionId: "target-session-id",
-            text: "The review is complete.",
+            text: "For context, the current branch uses the shared sidebar component.",
             delivery: "fyi",
-            resultDelivery: "ignore",
-            replyToMessageId: "00000000-0000-4000-8000-000000000000",
           },
         },
         {
@@ -333,6 +331,7 @@ export function createSessionFamilyOperations(
         resultDeliveryGuidance,
         "The originating request's resultDelivery governs how its result reaches its parent; this reply's resultDelivery controls any subsequent return to the replier. Do not request an acknowledgment merely for reporting completion.",
         "Provide replyToMessageId when more than one request may be pending. Cake otherwise selects the latest matching request in the thread.",
+        "Do not use delivery: fyi for an owed answer or terminal report. An FYI is context only, never wakes the recipient, and waits for their next human message.",
         "Replies to originating Cake/Project Chat need no address. outcome: completed/blocked/failed; terminal delivery waits for the turn to settle.",
         "Notification batches passively; reply queues non-interrupting continuation. outcome: blocked escalates after settling, only for a decision preventing progress.",
         "Do not reply merely to acknowledge a result, notice, confirmation, lifecycle event, or delivery receipt.",

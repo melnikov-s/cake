@@ -729,6 +729,15 @@ export class ChatStore extends Store<ChatStoreProps> {
       return DraftMoveContext.consume(this)?.move(this.id, source, destination);
   }
 
+  moveDraftToNewSession(projectPath: string) {
+    const source = this.props.composerDraft?.();
+    if (source && !this.editingMessage)
+      return DraftMoveContext.consume(this)?.move(this.id, source, {
+        kind: "new-project-session",
+        projectPath,
+      });
+  }
+
   showComposerContextMenu(selection: string, x: number, y: number) {
     return ClientContext.consume(this)!.electron.showComposerContextMenu(
       {

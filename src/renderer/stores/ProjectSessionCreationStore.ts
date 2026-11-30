@@ -1,7 +1,7 @@
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { Store, child, createStore, effect as reactiveEffect } from "r-state-tree";
 import type { ProjectSessionStartInput } from "../../contracts/project-sessions/project-session-data";
-import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
+import type { Attachment, ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import type { ComposerDeliveryInput } from "./ConversationComposerStore";
 import { ClientContext } from "./context/ClientContext";
@@ -135,6 +135,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     name: string,
     initialPrompt: string,
     configuration?: ChatConfiguration,
+    attachments: Attachment[] = [],
   ) {
     const sessionId = crypto.randomUUID();
     this.pending.prepare(path, sessionId);
@@ -142,7 +143,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     conversation.setName(name);
     if (configuration) conversation.setConfiguration(configuration);
     try {
-      await this.pending.createDraft(sessionId, initialPrompt, []);
+      await this.pending.createDraft(sessionId, initialPrompt, attachments);
       this.signal.throwIfAborted();
       return sessionId;
     } catch (error) {

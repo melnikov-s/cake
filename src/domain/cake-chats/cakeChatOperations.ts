@@ -3,7 +3,7 @@ import { Effect, Stream, type Schema } from "effect";
 import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { JsonObject } from "../../contracts/serialization/json-contract";
 import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
-import { prepareForChat } from "../projects/projectTodos";
+import { deliver } from "../conversations/sessionChats";
 import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
@@ -11,11 +11,8 @@ import * as cakeChatRuntime from "./cakeChatRuntime";
 import type { CakeChatRuntimeConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
 import {
   acquire as acquireConversation,
-  deliverWhenAvailable,
   observe as observeConversationUpdates,
-  projectAttachments,
   projectPreviewSnapshot,
-  TurnId,
 } from "../conversations/conversations";
 import {
   CakeChatError,
@@ -24,7 +21,6 @@ import {
 } from "../../contracts/cake-chats/cake-chat-data";
 import * as cakeChatLocations from "./cakeChatLocations";
 import { asError, publishCatalogChange, sessionNamespace } from "./cakeChatMetadata";
-import { prepareTaskInputs } from "../conversations/taskInputs";
 
 export const acquireTarget = Effect.fn("CakeChats.acquireTarget")(function* (
   target: CakeChatTarget,
@@ -149,16 +145,9 @@ export const start = Effect.fn("CakeChats.start")(function* (
     yield* publishCatalogChange(input.sessionId, false);
     return external;
   }
-  const prepared = yield* prepareForChat(input.sessionId, input.text).pipe(asError("start"));
-  const turnId = TurnId.make(
-    yield* deliverWhenAvailable(
-      Effect.succeed(handle),
-      prepared.text,
-      projectAttachments(
-        yield* prepareTaskInputs(input.sessionId, true, input.attachments).pipe(asError("start")),
-      ),
-      input.renderUserMessageAsMarkdown,
-    ).pipe(asError("start")),
+  const active = (yield* handle.snapshot().pipe(asError("start"))).streaming;
+  const turnId = yield* deliver(input, active ? "follow-up" : "prompt", "human").pipe(
+    asError("start"),
   );
   yield* publishCatalogChange(input.sessionId, false);
   return turnId;

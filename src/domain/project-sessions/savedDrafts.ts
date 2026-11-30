@@ -15,6 +15,7 @@ import * as projectSessionLocations from "./projectSessionLocations";
 import * as projectSessionOperations from "./projectSessionOperations";
 import * as managedWorktrees from "../worktrees/managedWorktrees";
 import type { SavedDraft } from "../../contracts/project-sessions/saved-draft-data";
+import { announceUserSessionCreation } from "./projectSessionCreationNotice";
 
 const requireProject = Effect.fn("SavedDrafts.requireProject")(function* (projectPath: string) {
   const locations = yield* projectSessionLocations.locations();
@@ -158,7 +159,20 @@ export const create = Effect.fn("SavedDrafts.create")(function* (input: {
     revision: 1,
     status: "saved",
   };
-  return yield* (yield* SavedDraftStorage).create(record);
+  const storage = yield* SavedDraftStorage;
+  return yield* Effect.uninterruptible(
+    Effect.gen(function* () {
+      const saved = yield* storage.create(record);
+      // Legacy imports already existed before entering the shared draft authority.
+      if (input.createdAt === undefined)
+        yield* announceUserSessionCreation(saved.sessionId, saved.projectPath).pipe(
+          Effect.mapError(
+            (cause) => new SavedDraftError({ operation: "create", message: cause.message }),
+          ),
+        );
+      return saved;
+    }),
+  );
 });
 
 export const update = Effect.fn("SavedDrafts.update")(function* (

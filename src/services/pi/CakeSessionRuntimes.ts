@@ -207,6 +207,7 @@ export interface CakeSessionHandle {
   readonly inputReceipt?: (
     turnId: string,
   ) => Effect.Effect<"consumed" | "canceled" | "pending" | undefined, PiSessionError>;
+  readonly hasAdmittedInput?: (turnId: string) => Effect.Effect<boolean, PiSessionError>;
   readonly profile: CakeSessionRuntimeAcquireOptions["profile"]["_tag"];
   readonly antigravitySelected?: () => boolean;
   readonly antigravity?: (
@@ -214,7 +215,7 @@ export interface CakeSessionHandle {
     markdown: boolean,
     access: Pick<
       CakeAntigravityInput,
-      "permission" | "cakeBridgeOwnerSignal" | "automaticTitle"
+      "permission" | "cakeBridgeOwnerSignal" | "automaticTitle" | "passiveNotices" | "onAdmission"
     > & { admissionId?: string },
   ) => Effect.Effect<string, PiSessionError>;
   readonly updates: Stream.Stream<PiSessionUpdate, PiSessionError>;

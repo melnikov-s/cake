@@ -133,7 +133,19 @@ const fixture = () => {
     makeProjectSessionRuntimeMechanismTestLayer(),
     storage.layer,
     SessionCoordination.layer.pipe(Layer.provide(coordination.layer)),
-    fakeApplicationState({ snapshot: defaultApplicationState }),
+    fakeApplicationState({
+      snapshot: () => ({
+        ...defaultApplicationState(),
+        projects: [
+          {
+            path: location.projectPath,
+            name: location.projectName,
+            addedAt: "2026-01-01",
+            lastOpenedAt: "2026-01-01",
+          },
+        ],
+      }),
+    }),
     fakeCakeSessionRuntimes({
       executingTurnIds: () => Effect.succeed(["turn"]),
       acquire: () => unexpected("project acquisition/dispatch"),
@@ -232,8 +244,32 @@ for (const destination of ["family", "coordinator"] as const) {
     );
   }
 
+  it.effect(`${destination} retains explicit FYI as context even when a report is owed`, () => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      yield* setupPendingReport(destination);
+      const input = { text, delivery: "fyi" as const, outcome: "completed" as const };
+      const receipt =
+        destination === "family"
+          ? yield* route({ sessionId: "child", location }, "sessions.reply", input)
+          : yield* routeCoordinatorMessage("child", "sessions.reply", input, location);
+      const state = yield* (yield* SessionFamilyStorage).state();
+      expect(receipt).toMatchObject({
+        status: "deferred",
+        delivery: "fyi",
+        expectsResponse: false,
+      });
+      expect(state.turns[0]?.report).toBeUndefined();
+      expect(state.passiveNotices).toMatchObject([
+        { text, recipientSessionId: destination === "family" ? "root" : CAKE_CHAT_SESSION_ID },
+      ]);
+      expect(state.updateBatches ?? []).toEqual([]);
+      expect(f.mutations).toEqual([]);
+    }).pipe(Effect.provide(f.layer));
+  });
+
   it.effect.each(["notification", "ignore"] as const)(
-    `${destination} retains valid FYI terminal reporting with %s`,
+    `${destination} retains terminal reporting with %s`,
     (resultDelivery) => {
       const f = fixture();
       const offers: string[] = [];
@@ -242,7 +278,6 @@ for (const destination of ["family", "coordinator"] as const) {
         const input = {
           text,
           outcome: "completed" as const,
-          delivery: "fyi" as const,
           resultDelivery,
           inputRefs: [],
         };
