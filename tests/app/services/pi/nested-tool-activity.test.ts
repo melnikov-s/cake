@@ -1,6 +1,6 @@
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { Schema } from "effect";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   uiPartSchema,
   type UiPart,
@@ -37,6 +37,7 @@ function harness() {
     sessionManager: { getHeader: () => undefined },
     systemPrompt: "",
     agent: { state: { tools: [] } },
+    state: {},
     getSteeringMessages: () => [],
     getFollowUpMessages: () => [],
     getSessionStats: () => stats,
@@ -123,8 +124,16 @@ describe("nested tool activity boundary", () => {
         args: { path: "b.ts" },
         partialResult: { content: [{ type: "text", text: "partial" }], details: {} },
       });
-      expect(h.tool().nestedCalls?.calls[1]).toMatchObject({ state: "running", output: "partial" });
+      const snapshotRoot = h.projection.streamingParts().find((part) => part.id === "tool-script");
+      expect(snapshotRoot?.kind === "tool" && snapshotRoot.nestedCalls?.calls[1]).toMatchObject({
+        state: "running",
+        output: "partial",
+      });
       h.send(end("script/2", "script", true, "Read cancelled"));
+      expect(h.parts.at(-2)?.nestedCalls?.calls[1]).toMatchObject({
+        state: "running",
+        output: "partial",
+      });
       h.send(end("other/1", "other", false, "other result"));
       h.send(end("arbitrary-grandchild", "script/1", false, "deep result"));
       h.send(end("script/1", "script", false, "first result"));
@@ -152,6 +161,81 @@ describe("nested tool activity boundary", () => {
       );
     } finally {
       h.dispose();
+    }
+  });
+
+  it("coalesces only same-call text progress, preserving sticky output and lifecycle order", () => {
+    vi.useFakeTimers();
+    const h = harness();
+    const progress = (id: string, text: string, rich = false): AgentSessionEvent => ({
+      type: "tool_execution_update",
+      toolCallId: id,
+      toolName: "read",
+      parentToolCallId: "script",
+      args: {},
+      partialResult: {
+        content: rich
+          ? [{ type: "image", data: "aW1hZ2U=", mimeType: "image/png" }]
+          : [{ type: "text", text }],
+        details: rich ? { diff: "file patch" } : {},
+      },
+    });
+    try {
+      h.send(start("script", undefined, "codemode"));
+      h.send(start("a", "script"));
+      h.send(start("b", "script"));
+      h.send(progress("a", "", true));
+      expect(h.tool().nestedCalls?.calls[0]).toMatchObject({
+        diff: "file patch",
+        outputContent: [{ type: "image" }],
+      });
+      h.parts.length = 0;
+      h.send(progress("a", "superseded"));
+      h.send(progress("a", "latest a"));
+      expect(h.parts).toHaveLength(0);
+      expect(h.projection.streamingParts()[0]).toMatchObject({
+        nestedCalls: {
+          calls: [
+            expect.objectContaining({
+              state: "running",
+              output: "latest a",
+              diff: "file patch",
+              outputContent: [{ type: "image", data: "aW1hZ2U=", mimeType: "image/png" }],
+            }),
+            expect.anything(),
+          ],
+        },
+      });
+      expect(h.parts).toHaveLength(0);
+      h.send(progress("b", "first b"));
+      expect(h.parts).toHaveLength(1);
+      expect(h.tool().nestedCalls?.calls[0]).toMatchObject({ output: "latest a" });
+      h.send(progress("b", "latest b"));
+      vi.advanceTimersByTime(50);
+      expect(h.parts).toHaveLength(2);
+      expect(h.tool().nestedCalls?.calls[1]).toMatchObject({ output: "latest b" });
+      h.send(progress("a", "before end"));
+      h.send(end("a", "script", true, "failed"));
+      expect(h.parts.slice(2, 4).map((part) => part.nestedCalls?.calls[0])).toMatchObject([
+        { state: "running", output: "before end" },
+        {
+          state: "error",
+          output: "failed",
+          diff: "file patch",
+          outputContent: [{ type: "image" }],
+        },
+      ]);
+      h.send(progress("b", "before settlement"));
+      h.send({ type: "agent_settled", aborted: true });
+      expect(h.parts.slice(4).map((part) => part.nestedCalls?.calls[1])).toMatchObject([
+        { state: "running", output: "before settlement" },
+        { state: "interrupted", output: "before settlement" },
+      ]);
+      vi.advanceTimersByTime(50);
+      expect(h.parts).toHaveLength(6);
+    } finally {
+      h.dispose();
+      vi.useRealTimers();
     }
   });
 

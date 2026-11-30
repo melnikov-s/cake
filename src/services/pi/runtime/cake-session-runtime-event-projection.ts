@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
 import type {
@@ -52,6 +53,39 @@ export function activeCompactionNotice(): Extract<UiPart, { kind: "notice" }> {
   };
 }
 
+const PROGRESS_FRAME_MS = 50;
+
+type ToolProgressEvent = Extract<AgentSessionEvent, { type: "tool_execution_update" }>;
+type ToolPart = Extract<UiPart, { kind: "tool" }>;
+
+interface ActiveToolCall {
+  input: string;
+  command?: string;
+  artifactId?: string;
+  filePath?: string;
+  diff?: string;
+  outputContent?: ToolOutputContent[];
+}
+
+interface PendingToolProgress {
+  toolCallId: string;
+  toolName: string;
+  parentToolCallId?: string;
+  text: string;
+  call: ActiveToolCall;
+}
+
+function plainProgressPart({ toolCallId, toolName, text, call }: PendingToolProgress): ToolPart {
+  return {
+    id: boundedProjectionKey(`tool-${toolCallId}`),
+    kind: "tool",
+    name: toolName,
+    ...call,
+    output: formatToolResult({ content: [{ type: "text", text }] }),
+    state: "running",
+  };
+}
+
 interface PendingUserPresentation {
   readonly content: string;
   readonly renderUserMessageAsMarkdown: boolean;
@@ -88,20 +122,20 @@ export function createCakeSessionRuntimeEventProjection(input: {
 }): RuntimeEventProjection {
   const { session, sessionId, emit } = input;
   const isFork = Boolean(session.sessionManager.getHeader()?.parentSession);
-  const activeToolCalls = new Map<
-    string,
-    {
-      input: string;
-      command?: string;
-      artifactId?: string;
-      filePath?: string;
-      diff?: string;
-      outputContent?: ToolOutputContent[];
+  const activeToolCalls = new Map<string, ActiveToolCall>();
+  // Compare only within the current assistant message, not across turns or snapshots.
+  const publishedAssistantParts = new Map<string, UiPart>();
+  const publishAssistantParts = (parts: readonly UiPart[]) => {
+    for (const part of parts) {
+      if (isDeepStrictEqual(publishedAssistantParts.get(part.id), part)) continue;
+      publishedAssistantParts.set(part.id, part);
+      emit({ type: "part-updated", sessionId, part });
     }
-  >();
-  const nestedActivity = createNestedToolActivityProjection((part) =>
-    emit({ type: "part-updated", sessionId, part }),
-  );
+  };
+  const nestedActivity = createNestedToolActivityProjection((part) => {
+    publishedAssistantParts.delete(part.id);
+    emit({ type: "part-updated", sessionId, part });
+  });
   const pendingUserPresentations: PendingUserPresentation[] = [];
   let runtimePromptIds = new Set(
     (isFork
@@ -136,13 +170,17 @@ export function createCakeSessionRuntimeEventProjection(input: {
   // Pi's message_update carries the complete assistant message accumulated so far. Publishing
   // every token therefore retains and serializes a succession of ever-larger values across the
   // main PubSub and RPC boundary. Keep only the newest superseding update between UI frames.
-  const flushAssistantUpdate = () => {
+  const takeAssistantUpdate = () => {
     if (assistantUpdateTimer !== undefined) clearTimeout(assistantUpdateTimer);
     assistantUpdateTimer = undefined;
     const event = pendingAssistantUpdate;
     pendingAssistantUpdate = undefined;
+    return event;
+  };
+  const flushAssistantUpdate = () => {
+    const event = takeAssistantUpdate();
     if (!event || stopped || input.isDisposed()) return;
-    for (const part of projectLiveMessage(event)) emit({ type: "part-updated", sessionId, part });
+    publishAssistantParts(projectLiveMessage(event));
   };
 
   const scheduleAssistantUpdate = (
@@ -150,7 +188,65 @@ export function createCakeSessionRuntimeEventProjection(input: {
   ) => {
     pendingAssistantUpdate = event;
     if (assistantUpdateTimer !== undefined) return;
-    assistantUpdateTimer = setTimeout(flushAssistantUpdate, 50);
+    assistantUpdateTimer = setTimeout(flushAssistantUpdate, PROGRESS_FRAME_MS);
+  };
+
+  let pendingToolProgress: PendingToolProgress | undefined;
+  let toolProgressTimer: ReturnType<typeof setTimeout> | undefined;
+  const takeToolProgress = () => {
+    if (toolProgressTimer !== undefined) clearTimeout(toolProgressTimer);
+    toolProgressTimer = undefined;
+    const pending = pendingToolProgress;
+    pendingToolProgress = undefined;
+    return pending;
+  };
+  const flushToolProgress = () => {
+    const pending = takeToolProgress();
+    if (!pending || stopped || input.isDisposed()) return;
+    nestedActivity.project(plainProgressPart(pending), pending.parentToolCallId);
+  };
+  const schedulePlainToolProgress = ({
+    toolCallId,
+    toolName,
+    parentToolCallId,
+    partialResult,
+  }: ToolProgressEvent) => {
+    const call = activeToolCalls.get(toolCallId);
+    // Only consecutive plain-text replacements for the same started call can
+    // supersede one another. Rich output, diffs and artifact publications can
+    // survive later updates (or create a separate row), so preserve those edges.
+    const result: unknown = partialResult;
+    if (
+      !call ||
+      call.artifactId ||
+      typeof result !== "object" ||
+      result === null ||
+      !("content" in result)
+    )
+      return false;
+    const { content } = result;
+    const first: unknown = Array.isArray(content) && content.length === 1 ? content[0] : undefined;
+    if (
+      typeof first !== "object" ||
+      first === null ||
+      !("type" in first) ||
+      first.type !== "text" ||
+      !("text" in first) ||
+      typeof first.text !== "string" ||
+      toolResultDiff(toolName, result) !== undefined
+    )
+      return false;
+    const previous = pendingToolProgress;
+    if (
+      previous &&
+      (previous.toolCallId !== toolCallId ||
+        previous.toolName !== toolName ||
+        previous.parentToolCallId !== parentToolCallId)
+    )
+      flushToolProgress();
+    pendingToolProgress = { toolCallId, toolName, parentToolCallId, text: first.text, call };
+    toolProgressTimer ??= setTimeout(flushToolProgress, PROGRESS_FRAME_MS);
+    return true;
   };
 
   const currentUsage = (): SessionUsage => {
@@ -239,6 +335,10 @@ export function createCakeSessionRuntimeEventProjection(input: {
     // Cleanup events from the stopped run must not overwrite the frozen view.
     // Publication reopens only at the controller's next admitted input boundary.
     if (stopped) return;
+    if (event.type === "tool_execution_update" && schedulePlainToolProgress(event)) return;
+    // Publish accepted progress before any different event, including child
+    // starts/ends, retry, durable summaries and settlement.
+    flushToolProgress();
     // The ACP controller projects its own reply. A Pi custom message event is
     // only its durable storage mechanism, not a second transcript row.
     if (
@@ -266,11 +366,16 @@ export function createCakeSessionRuntimeEventProjection(input: {
       // A final assistant message supersedes its pending streaming projection. Tool execution
       // first flushes the latest tool-call arguments so ordering remains intuitive.
       if (event.type === "message_end" && event.message.role === "assistant") {
-        if (assistantUpdateTimer !== undefined) clearTimeout(assistantUpdateTimer);
-        assistantUpdateTimer = undefined;
-        pendingAssistantUpdate = undefined;
-      } else if (event.type === "tool_execution_start") flushAssistantUpdate();
-      for (const part of projectLiveMessage(event)) emit({ type: "part-updated", sessionId, part });
+        takeAssistantUpdate();
+        publishAssistantParts(projectLiveMessage(event));
+        publishedAssistantParts.clear();
+      } else {
+        if (event.type === "tool_execution_start") flushAssistantUpdate();
+        if (event.type === "message_start" && event.message.role === "assistant")
+          publishedAssistantParts.clear();
+        for (const part of projectLiveMessage(event))
+          emit({ type: "part-updated", sessionId, part });
+      }
     }
 
     if (event.type === "message_end") {
@@ -346,6 +451,8 @@ export function createCakeSessionRuntimeEventProjection(input: {
       );
     }
     if (event.type === "auto_retry_start") {
+      takeAssistantUpdate();
+      publishedAssistantParts.clear();
       for (const partId of projectLiveMessage.takeLastAssistantPartIds())
         emit({ type: "part-removed", sessionId, partId });
       emit({ type: "part-updated", sessionId, part: projectRetryNotice(event) });
@@ -392,6 +499,8 @@ export function createCakeSessionRuntimeEventProjection(input: {
     }
     if (event.type === "queue_update") syncQueuedParts();
     if (event.type === "agent_settled") {
+      flushAssistantUpdate();
+      publishedAssistantParts.clear();
       nestedActivity.settle();
       activeToolCalls.clear();
       emit({ type: "streaming", sessionId, streaming: false });
@@ -400,10 +509,10 @@ export function createCakeSessionRuntimeEventProjection(input: {
 
   const dispose = () => {
     if (usageUpdateTimer !== undefined) clearTimeout(usageUpdateTimer);
-    if (assistantUpdateTimer !== undefined) clearTimeout(assistantUpdateTimer);
     usageUpdateTimer = undefined;
-    assistantUpdateTimer = undefined;
-    pendingAssistantUpdate = undefined;
+    takeAssistantUpdate();
+    takeToolProgress();
+    publishedAssistantParts.clear();
     activeToolCalls.clear();
     nestedActivity.clear();
   };
@@ -415,7 +524,10 @@ export function createCakeSessionRuntimeEventProjection(input: {
           ...(pendingAssistantUpdate
             ? projectLiveMessage(pendingAssistantUpdate)
             : projectLiveMessage.streamingParts(session.state.streamingMessage)),
-          ...nestedActivity.snapshot(),
+          ...nestedActivity.snapshot(
+            pendingToolProgress && plainProgressPart(pendingToolProgress),
+            pendingToolProgress?.parentToolCallId,
+          ),
         ];
 
   return {
@@ -432,8 +544,10 @@ export function createCakeSessionRuntimeEventProjection(input: {
       stoppedStreamingParts = [];
     },
     stop() {
+      flushToolProgress();
       stoppedStreamingParts = streamingParts();
       flushAssistantUpdate();
+      publishedAssistantParts.clear();
       stopped = true;
       if (usageUpdateTimer !== undefined) clearTimeout(usageUpdateTimer);
       usageUpdateTimer = undefined;

@@ -12,21 +12,14 @@ export function createNestedToolActivityProjection(emit: (part: ToolPart) => voi
   const roots = new Map<string, string>();
   const parts = new Map<string, ToolPart>();
 
-  const project = (part: ToolPart, parentToolCallId?: string) => {
+  const mergePart = (part: ToolPart, parentToolCallId?: string) => {
     if (!parentToolCallId) {
-      roots.set(part.id, part.id);
       const previous = parts.get(part.id);
-      const next = previous?.nestedCalls ? { ...part, nestedCalls: previous.nestedCalls } : part;
-      parts.set(part.id, next);
-      emit(next);
-      return;
+      return previous?.nestedCalls ? { ...part, nestedCalls: previous.nestedCalls } : part;
     }
     const rootId = roots.get(boundedProjectionKey(`tool-${parentToolCallId}`));
     const root = rootId ? parts.get(rootId) : undefined;
-    if (!root || !rootId) return;
-    // Rich publications belong in the reading flow, not only inside batch activity.
-    if (part.artifactId) emit(part);
-    roots.set(part.id, rootId);
+    if (!root) return;
     const calls = [...(root.nestedCalls?.calls ?? [])];
     const index = calls.findIndex((call) => call.id === part.id);
     const dropped = index < 0 && calls.length >= 256;
@@ -47,8 +40,16 @@ export function createNestedToolActivityProjection(emit: (part: ToolPart) => voi
     else if (!dropped) calls.push(child);
     const nestedCalls = { ...root.nestedCalls, calls };
     if (dropped) nestedCalls.complete = false;
-    const next = { ...root, nestedCalls };
-    parts.set(rootId, next);
+    return { ...root, nestedCalls };
+  };
+
+  const project = (part: ToolPart, parentToolCallId?: string) => {
+    const next = mergePart(part, parentToolCallId);
+    if (!next) return;
+    // Rich publications belong in the reading flow, not only inside batch activity.
+    if (parentToolCallId && part.artifactId) emit(part);
+    roots.set(part.id, next.id);
+    parts.set(next.id, next);
     emit(next);
   };
 
@@ -101,6 +102,14 @@ export function createNestedToolActivityProjection(emit: (part: ToolPart) => voi
     record,
     settle,
     clear,
-    snapshot: () => [...parts.values()].filter((part) => roots.get(part.id) === part.id),
+    // Preview one pending progress update without advancing publication or
+    // changing the order of the roots in a reconnect snapshot.
+    snapshot: (pendingPart?: ToolPart, parentToolCallId?: string) => {
+      const pending = pendingPart ? mergePart(pendingPart, parentToolCallId) : undefined;
+      const result: ToolPart[] = [];
+      for (const part of parts.values())
+        if (roots.get(part.id) === part.id) result.push(pending?.id === part.id ? pending : part);
+      return result;
+    },
   };
 }

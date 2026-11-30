@@ -4,6 +4,7 @@ import {
   createCakeSessionRuntimeEventProjection,
   type RuntimeProjectionEvent,
 } from "../../../../src/services/pi/runtime/cake-session-runtime-event-projection";
+import { nestedAssistant } from "../../../fixtures/nested-tool-activity";
 import { projectQueuedMessages } from "../../../../src/services/pi/runtime/queued-message-projection";
 
 describe("Cake runtime streaming projection", () => {
@@ -191,6 +192,103 @@ describe("Cake runtime streaming projection", () => {
           part: expect.objectContaining({ text: "partial-1000", status: "streaming" }),
         }),
       ]);
+    } finally {
+      projection.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("publishes only changed assistant siblings, with full reconnect content and retry removal", () => {
+    vi.useFakeTimers();
+    const events: RuntimeProjectionEvent[] = [];
+    const session = {
+      sessionManager: { getHeader: () => undefined },
+      agent: { state: { tools: [] } },
+      systemPrompt: "",
+      getSteeringMessages: () => [],
+      getFollowUpMessages: () => [],
+      getSessionStats: () => ({ tokens: {}, cost: 0 }),
+    } as unknown as AgentSession;
+    const projection = createCakeSessionRuntimeEventProjection({
+      session,
+      sessionId: "session-1",
+      emit: (event) => events.push(event),
+      compactionQueuedMessages: () => [],
+      isDisposed: () => false,
+    });
+    const reasoning = { type: "thinking" as const, thinking: "r".repeat(1024) };
+    const message = (text: string) => ({
+      ...nestedAssistant,
+      content: [reasoning, { type: "text" as const, text }],
+      stopReason: "stop" as const,
+    });
+    const parts = () =>
+      events.flatMap((event) => (event.type === "part-updated" ? [event.part] : []));
+    try {
+      projection.projectEvent({ type: "message_start", message: message("") });
+      projection.projectEvent({
+        type: "message_update",
+        message: message(""),
+        assistantMessageEvent: {
+          type: "thinking_delta",
+          contentIndex: 0,
+          delta: reasoning.thinking,
+          partial: message(""),
+        },
+      });
+      vi.advanceTimersByTime(50);
+      expect(parts()).toEqual([
+        expect.objectContaining({ kind: "reasoning", status: "streaming" }),
+      ]);
+      events.length = 0;
+      const update = (text: string) =>
+        projection.projectEvent({
+          type: "message_update",
+          message: message(text),
+          assistantMessageEvent: {
+            type: "text_delta",
+            contentIndex: 1,
+            delta: text,
+            partial: message(text),
+          },
+        });
+      for (let frame = 1; frame <= 64; frame++) {
+        update("t".repeat(frame * 256));
+        vi.advanceTimersByTime(50);
+      }
+      expect(parts()).toHaveLength(65);
+      expect(parts().filter((part) => part.kind === "reasoning")).toEqual([
+        expect.objectContaining({ kind: "reasoning", status: "complete" }),
+      ]);
+      update("t".repeat(64 * 256));
+      const reconnect = projection.streamingParts();
+      expect(reconnect).toEqual([parts()[0], parts().at(-1)]);
+      vi.advanceTimersByTime(50);
+      expect(parts()).toHaveLength(65);
+      projection.projectEvent({ type: "message_end", message: message("final response") });
+      expect(parts().slice(65)).toEqual([
+        expect.objectContaining({
+          kind: "reasoning",
+          status: "complete",
+          response: expect.objectContaining({ requestedAt: nestedAssistant.timestamp }),
+        }),
+        expect.objectContaining({ kind: "text", status: "complete", text: "final response" }),
+      ]);
+      projection.projectEvent({
+        type: "auto_retry_start",
+        attempt: 1,
+        maxAttempts: 2,
+        delayMs: 100,
+        errorMessage: "retry",
+      });
+      expect(
+        events.flatMap((event) => (event.type === "part-removed" ? [event.partId] : [])),
+      ).toEqual(reconnect.map((part) => part.id));
+      projection.projectEvent({ type: "message_start", message: message("") });
+      update("new attempt");
+      vi.advanceTimersByTime(50);
+      expect(parts().at(-2)).toMatchObject({ kind: "reasoning", text: reasoning.thinking });
+      expect(parts().at(-1)).toMatchObject({ kind: "text", text: "new attempt" });
     } finally {
       projection.dispose();
       vi.useRealTimers();
