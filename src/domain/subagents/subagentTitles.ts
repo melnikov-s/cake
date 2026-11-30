@@ -1,7 +1,10 @@
 import { Effect, Stream, SubscriptionRef } from "effect";
 import type { SubagentHandleId } from "../../contracts/subagents/subagent-data";
 import { ApplicationState } from "../../services/storage/ApplicationState";
-import { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
+import {
+  SubagentCoordinator,
+  markMetadataChanged,
+} from "../../services/subagents/SubagentCoordinator";
 import { generateSessionTitle, utilityModelSelection } from "../utility-work/utilityWork";
 import { checkpoint, mutateHandle } from "./subagentHandleState";
 
@@ -40,8 +43,12 @@ export const assign = Effect.fn("SubagentTitles.assign")(function* (handleId: Su
   yield* coordinator.checkpoints.withPermit(
     Effect.gen(function* () {
       const history = yield* coordinator.storage.history.get(handleId);
-      if (history && !history.title)
+      if (history && !history.title) {
         yield* coordinator.storage.history.update({ ...history, title });
+        yield* SubscriptionRef.update(coordinator.state, (state) =>
+          markMetadataChanged(state, history.parentSessionId),
+        );
+      }
     }),
   );
 });

@@ -2,7 +2,12 @@ import { it } from "@effect/vitest";
 import { Deferred, Effect, Layer, Queue, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import { expect } from "vitest";
 import { type CakeSessionRuntimeAcquireOptions } from "../../../src/services/pi/CakeSessionRuntimes";
-import type { SubagentError, SubagentResult } from "../../../src/contracts/subagents/subagent-data";
+import {
+  SubagentHandleId,
+  type SubagentError,
+  type SubagentMetadata,
+  type SubagentResult,
+} from "../../../src/contracts/subagents/subagent-data";
 import * as subagentObservation from "../../../src/domain/subagents/subagentObservation";
 import * as discussions from "../../../src/domain/discussion-sessions/discussionSessions";
 import * as cakeChatMetadata from "../../../src/domain/cake-chats/cakeChatMetadata";
@@ -11,6 +16,10 @@ import { projectRecord } from "../renderer/fixtures/catalog-fixtures";
 import {
   SubagentCoordinator,
   SubagentCoordinatorLive,
+  insertHandle,
+  markMetadataChanged,
+  removeHandle,
+  updateHandle,
   type SubagentHandleState,
 } from "../../../src/services/subagents/SubagentCoordinator";
 import {
@@ -279,47 +288,153 @@ it.effect(
   },
 );
 
-it.effect("does not republish unchanged worker metadata for unrelated coordinator revisions", () =>
-  Effect.gen(function* () {
-    const coordinator = yield* SubagentCoordinator;
-    const record = subagentHistoryFixture();
-    const processed = yield* Queue.unbounded<void>();
-    const output = yield* Queue.unbounded<readonly { task: string }[]>();
-    const stream = yield* subagentObservation.observeMetadata(record.parentSessionId).pipe(
-      Effect.provideService(SubagentCoordinator, {
-        ...coordinator,
-        storage: {
-          ...coordinator.storage,
-          history: {
-            ...coordinator.storage.history,
-            list: () =>
-              coordinator.storage.history
-                .list()
-                .pipe(Effect.tap(() => Queue.offer(processed, undefined))),
-          },
-        },
+it.effect(
+  "only rebuilds the owning parent's catalog on metadata changes, not worker content",
+  () => {
+    const history = Array.from({ length: 64 }, (_, index) =>
+      subagentHistoryFixture({
+        handleId: SubagentHandleId.make(
+          `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+        ),
+        parentSessionId: `parent-${index % 8}`,
       }),
     );
-    yield* stream.pipe(
-      Stream.runForEach((value) => Queue.offer(output, value)),
-      Effect.forkScoped,
-    );
-    expect((yield* Queue.take(output))[0]?.task).toBe(record.task);
-    yield* Queue.take(processed);
-    for (let revision = 1; revision <= 3; revision += 1) {
-      yield* SubscriptionRef.update(coordinator.state, (state) => ({ ...state, revision }));
-      yield* Queue.take(processed);
-    }
-    yield* coordinator.storage.history.update({ ...record, task: "Updated worker task" });
-    yield* SubscriptionRef.update(coordinator.state, (state) => ({ ...state, revision: 4 }));
-    expect((yield* Queue.take(output))[0]?.task).toBe("Updated worker task");
-  }).pipe(
-    Effect.provide(
-      SubagentCoordinatorLive.pipe(
-        Layer.provide(makeSubagentStorageTestLayer([], [subagentHistoryFixture()])),
+    const record = subagentHistoryFixture({
+      parentSessionId: "parent-0",
+      handleId: SubagentHandleId.make("00000000-0000-4000-8000-000000000065"),
+    });
+    return Effect.gen(function* () {
+      const coordinator = yield* SubagentCoordinator;
+      const recovery: SubagentRecord = {
+        ...record,
+        parentProfile: "ProjectSession",
+        parentSessionDirectory: "/primary",
+        allowMutations: true,
+        tools: [],
+        inputReferences: [],
+        messageReferences: [],
+        notifyOnCompletion: false,
+        completionId: "completion",
+        completionDisposition: "waited",
+        pendingInputs: [],
+      };
+      const handle: SubagentHandleState = {
+        ...record,
+        recovery,
+        tools: [],
+        scope: yield* Scope.fork(yield* Effect.scope),
+        inputAdmission: yield* Semaphore.make(1),
+        completion: yield* Deferred.make<SubagentResult, SubagentError>(),
+        runtimeOptions: {
+          profile: { _tag: "SubagentSession" },
+          runtime: {
+            cwd: record.workingDirectory,
+            agentDir: "/agent",
+            sessionDir: record.sessionDirectory,
+            requestUi: async () => undefined,
+          },
+        },
+        inputReferences: [],
+        messageReferences: [],
+        status: "running",
+        activityRevision: 0,
+        streaming: false,
+        parts: [],
+        waiters: 0,
+        completionDisposition: "waited",
+      };
+      const observers = yield* Effect.forEach(history.slice(0, 8), (saved) =>
+        Effect.gen(function* () {
+          let lists = 0;
+          const output = yield* Queue.unbounded<readonly SubagentMetadata[]>();
+          const stream = yield* subagentObservation.observeMetadata(saved.parentSessionId).pipe(
+            Effect.provideService(SubagentCoordinator, {
+              ...coordinator,
+              storage: {
+                ...coordinator.storage,
+                history: {
+                  ...coordinator.storage.history,
+                  list: () =>
+                    Effect.sync(() => {
+                      lists++;
+                    }).pipe(Effect.andThen(coordinator.storage.history.list())),
+                },
+              },
+            }),
+          );
+          yield* stream.pipe(
+            Stream.runForEach((value) => Queue.offer(output, value)),
+            Effect.forkScoped,
+          );
+          expect(yield* Queue.take(output)).toHaveLength(8);
+          return { saved, output, lists: () => lists };
+        }),
+      );
+      const owner = observers[0]!;
+      const nextWorker = Queue.take(owner.output).pipe(
+        Effect.map((value) => value.find((item) => item.handleId === handle.handleId)),
+      );
+      yield* SubscriptionRef.update(coordinator.state, (state) => insertHandle(state, handle));
+      expect(yield* nextWorker).toMatchObject({ status: "running", released: false });
+
+      for (let revision = 1; revision <= 16; revision++) {
+        yield* SubscriptionRef.update(coordinator.state, (state) =>
+          updateHandle(state, handle.handleId, (current) => ({
+            ...current,
+            activityRevision: revision,
+            parts: [{ id: "reply", kind: "text", role: "assistant", text: "a".repeat(revision) }],
+          })),
+        );
+      }
+      yield* SubscriptionRef.update(coordinator.state, (state) =>
+        updateHandle(state, handle.handleId, (current) => ({
+          ...current,
+          recovery: { ...current.recovery, title: "Worker title" },
+          streaming: true,
+        })),
+      );
+      expect(yield* nextWorker).toMatchObject({ streaming: true, title: "Worker title" });
+      yield* SubscriptionRef.update(coordinator.state, (state) =>
+        updateHandle(state, handle.handleId, (current) => ({
+          ...current,
+          status: "error",
+          streaming: false,
+          error: "Provider failed",
+        })),
+      );
+      expect(yield* nextWorker).toMatchObject({
+        status: "error",
+        streaming: false,
+        error: "Provider failed",
+      });
+      yield* coordinator.storage.history.update({
+        ...record,
+        status: "error",
+        error: "Provider failed",
+      });
+      yield* SubscriptionRef.update(coordinator.state, (state) =>
+        removeHandle(state, handle.handleId),
+      );
+      expect(yield* nextWorker).toMatchObject({ released: true, resolved: true });
+
+      // A saved-title change also acts as a processing barrier for every observer.
+      for (const observer of observers) {
+        const { saved, output } = observer;
+        yield* coordinator.storage.history.update({ ...saved, title: "Saved title" });
+        yield* SubscriptionRef.update(coordinator.state, (state) =>
+          markMetadataChanged(state, saved.parentSessionId),
+        );
+        expect(
+          (yield* Queue.take(output)).find((item) => item.handleId === saved.handleId)?.title,
+        ).toBe("Saved title");
+      }
+      expect(observers.map((observer) => observer.lists())).toEqual([6, 2, 2, 2, 2, 2, 2, 2]);
+    }).pipe(
+      Effect.provide(
+        SubagentCoordinatorLive.pipe(Layer.provide(makeSubagentStorageTestLayer([], history))),
       ),
-    ),
-  ),
+    );
+  },
 );
 
 it.effect("does not republish unchanged discussion metadata on resync", () =>

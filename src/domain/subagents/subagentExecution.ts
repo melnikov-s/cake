@@ -36,6 +36,7 @@ import {
 } from "../../services/pi/subagent-system-prompt";
 import {
   SubagentCoordinator,
+  insertHandle,
   removeHandle,
   updateHandle,
   type SubagentHandleState,
@@ -586,9 +587,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         (item) => item.parentSessionId === prepared.parent.parentSessionId,
       ).length;
       if (owned >= MAX_HANDLES_PER_PARENT) return [false, state] as const;
-      const handles = new Map(state.handles);
-      handles.set(handleId, handle);
-      return [true, { revision: state.revision + 1, handles }] as const;
+      return [true, insertHandle(state, handle)] as const;
     });
     if (!inserted)
       return yield* new SubagentError({

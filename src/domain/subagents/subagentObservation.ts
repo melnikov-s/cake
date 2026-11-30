@@ -7,6 +7,7 @@ import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
 import {
   SubagentCoordinator,
   activityOf,
+  type SubagentCoordinatorState,
   type SubagentHandleState,
 } from "../../services/subagents/SubagentCoordinator";
 import type { SubagentHistory } from "../../services/storage/SubagentStorage";
@@ -79,7 +80,21 @@ export const observeMetadata = Effect.fn("Subagents.observeMetadata")(function* 
   parentSessionId: string,
 ) {
   const coordinator = yield* SubagentCoordinator;
-  return SubscriptionRef.changes(coordinator.state).pipe(
+  const metadataChanges = Stream.suspend(() => {
+    // The first ref value is the reconnect snapshot. Track only the marker,
+    // not the earlier worker state (which may contain large transcript parts).
+    let previous: SubagentCoordinatorState["metadataChange"] | null = null;
+    return SubscriptionRef.changes(coordinator.state).pipe(
+      Stream.filter((state) => {
+        const change = state.metadataChange;
+        const relevant =
+          previous === null || (change !== previous && change?.parentSessionId === parentSessionId);
+        previous = change;
+        return relevant;
+      }),
+    );
+  });
+  return metadataChanges.pipe(
     Stream.mapEffect((state) =>
       coordinator.storage.history
         .list()

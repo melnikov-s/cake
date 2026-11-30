@@ -71,6 +71,8 @@ export interface SubagentHandleState {
 export interface SubagentCoordinatorState {
   readonly revision: number;
   readonly handles: ReadonlyMap<SubagentHandleId, SubagentHandleState>;
+  /** Identity changes only when a parent's live or saved metadata may have changed. */
+  readonly metadataChange?: { readonly parentSessionId: string };
 }
 
 export interface SubagentCoordinatorService {
@@ -180,6 +182,36 @@ export const activityOf = (handle: SubagentHandleState): SubagentActivity => {
   return activity;
 };
 
+export const markMetadataChanged = (
+  state: SubagentCoordinatorState,
+  parentSessionId: string,
+): SubagentCoordinatorState => ({ ...state, metadataChange: { parentSessionId } });
+
+export const insertHandle = (
+  state: SubagentCoordinatorState,
+  handle: SubagentHandleState,
+): SubagentCoordinatorState => {
+  const handles = new Map(state.handles).set(handle.handleId, handle);
+  return markMetadataChanged(
+    { ...state, revision: state.revision + 1, handles },
+    handle.parentSessionId,
+  );
+};
+
+// Compare the fields consumed by liveMetadata, without projecting a metadata
+// object for every parts, usage, or pending-input update. Handle ownership is fixed.
+const sameLiveMetadata = (a: SubagentHandleState, b: SubagentHandleState) =>
+  a.anchorPartId === b.anchorPartId &&
+  a.task === b.task &&
+  a.status === b.status &&
+  a.resolvedModel === b.resolvedModel &&
+  a.fastMode === b.fastMode &&
+  a.streaming === b.streaming &&
+  a.recovery.title === b.recovery.title &&
+  a.projectPath === b.projectPath &&
+  a.failurePhase === b.failurePhase &&
+  a.error === b.error;
+
 export const updateHandle = (
   state: SubagentCoordinatorState,
   handleId: SubagentHandleId,
@@ -187,17 +219,25 @@ export const updateHandle = (
 ): SubagentCoordinatorState => {
   const current = state.handles.get(handleId);
   if (!current) return state;
-  const handles = new Map(state.handles);
-  handles.set(handleId, update(current));
-  return { revision: state.revision + 1, handles };
+  const next = update(current);
+  if (next === current) return state;
+  const handles = new Map(state.handles).set(handleId, next);
+  const updated = { ...state, revision: state.revision + 1, handles };
+  return sameLiveMetadata(current, next)
+    ? updated
+    : markMetadataChanged(updated, current.parentSessionId);
 };
 
 export const removeHandle = (
   state: SubagentCoordinatorState,
   handleId: SubagentHandleId,
 ): SubagentCoordinatorState => {
-  if (!state.handles.has(handleId)) return state;
+  const current = state.handles.get(handleId);
+  if (!current) return state;
   const handles = new Map(state.handles);
   handles.delete(handleId);
-  return { revision: state.revision + 1, handles };
+  return markMetadataChanged(
+    { ...state, revision: state.revision + 1, handles },
+    current.parentSessionId,
+  );
 };

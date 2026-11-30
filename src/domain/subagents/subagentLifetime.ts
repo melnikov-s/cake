@@ -14,6 +14,7 @@ import { SubagentError } from "../../contracts/subagents/subagent-data";
 import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
 import {
   SubagentCoordinator,
+  markMetadataChanged,
   removeHandle,
   type SubagentCoordinatorState,
   type SubagentHandleState,
@@ -128,10 +129,11 @@ const releaseHandle = Effect.fn("Subagents.releaseHandle")(function* (
         Object.assign(history, { failurePhase: current.failurePhase });
       yield* coordinator.storage.history.update(history);
       yield* coordinator.storage.remove(handle.handleId);
-      yield* SubscriptionRef.update(coordinator.state, (state) => ({
-        ...removeHandle(state, handle.handleId),
-        revision: state.revision + 1,
-      }));
+      yield* SubscriptionRef.update(coordinator.state, (state) =>
+        state.handles.has(handle.handleId)
+          ? removeHandle(state, handle.handleId)
+          : markMetadataChanged(state, current.parentSessionId),
+      );
     }),
   );
   yield* FiberMap.remove(coordinator.fibers, handle.handleId);
@@ -281,6 +283,9 @@ export const deleteOwned = Effect.fn("Subagents.deleteOwned")(function* (parentS
       yield* sessions.forgetRecovery(record.privateSessionId).pipe(asError("deleteOwned"));
       yield* coordinator.storage.remove(record.handleId);
       yield* coordinator.storage.history.remove(record.handleId);
+      yield* SubscriptionRef.update(coordinator.state, (state) =>
+        markMetadataChanged(state, parentId),
+      );
     }
   });
   yield* removeChildren(parentSessionId);
