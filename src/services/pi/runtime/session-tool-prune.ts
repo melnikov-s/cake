@@ -6,6 +6,7 @@ import {
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import type {
   AssistantMessage,
+  Message,
   UserMessage,
   Usage,
   TextContent,
@@ -31,8 +32,18 @@ export function toolPruneDialogueMessage(
   entry: SessionEntry,
   internal?: InternalInput,
 ): UserMessage | AssistantMessage | undefined {
+  if (entry.type !== "message") return undefined;
+  const message = entry.message;
+  if (message.role !== "user" && message.role !== "assistant") return undefined;
+  return toolPruneDialogue(message, internal);
+}
+
+/** The same replay policy for one model message, independent of Pi's session tree. */
+export function toolPruneDialogue(
+  message: Message,
+  internal?: InternalInput,
+): UserMessage | AssistantMessage | undefined {
   if (
-    entry.type !== "message" ||
     internal?._tag === "WorkboardDelivery" ||
     internal?._tag === "SubagentCompletion" ||
     internal?._tag === "AgentUpdate" ||
@@ -40,7 +51,6 @@ export function toolPruneDialogueMessage(
     internal?._tag === "AttentionItem"
   )
     return undefined;
-  const message = entry.message;
   if (message.role === "user") {
     const clean = (text: string) =>
       internal?._tag === "UserWithReminders" && internal.userText !== undefined

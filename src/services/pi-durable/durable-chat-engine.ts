@@ -48,12 +48,19 @@ import { MemoryIndexSummaryError } from "../opt-memory/memory-tree";
 import {
   CakeChatMemoryBlocker,
   cakeChatMemoryBlockedMessage,
+  messageTooLargeMessage,
+  systemTooLargeMessage,
+  type CakeChatMemoryPause,
 } from "../../contracts/cake-chats/memory-blocker";
+import { ContextTrimEntry, planContextTrim } from "./durable-context-trim";
 import { durableModelFacade } from "./durable-model-facade";
 import { acknowledgeScheduledInputs } from "./durable-scheduled-inputs";
 import { reportSlowCakeToolExecution } from "../pi/runtime/cake-tool-timing";
 import { durableContextInspection } from "./durable-context-inspection";
-import { estimateContextTokens } from "@earendil-works/pi-durable-ai/utils/estimate";
+import {
+  estimateContextTokens,
+  estimateMessageTokens,
+} from "@earendil-works/pi-durable-ai/utils/estimate";
 import {
   cakeChatSummaryReason,
   type CakeChatContextStatus,
@@ -72,6 +79,12 @@ class MemoryBlockedError extends Schema.TaggedError<MemoryBlockedError>()(
   {},
 ) {}
 
+/** Nothing Cake can summarize or trim makes room: the user must act. Safe to show verbatim. */
+class ContextTooLargeError extends Schema.TaggedError<ContextTooLargeError>()(
+  "ContextTooLargeError",
+  { message: Schema.String },
+) {}
+
 const RequiredReset = Schema.Literals(["limit", "overflow"]);
 const ResumeTurn = Schema.Struct({
   input: Schema.Int,
@@ -85,15 +98,29 @@ const PersistedBlocker = Schema.Struct({
   resume: Schema.optionalKey(ResumeTurn),
 });
 type PersistedBlocker = Schema.Schema.Type<typeof PersistedBlocker>;
+const MemoryHealth = Schema.Struct({
+  /** Pauses the chat: a limit/overflow reset could not summarize enough to fit. */
+  blocked: Schema.optionalKey(PersistedBlocker),
+  /** Never pauses: the latest background summary failed; originals stay in context. */
+  notice: Schema.optionalKey(CakeChatMemoryBlocker),
+});
 const memoryBlockerDocumentKind = "cake.chat-memory-blocker";
-const BlockerDoc = defineDoc<{ blocked?: PersistedBlocker }>({
+const BlockerDoc = defineDoc<Schema.Schema.Type<typeof MemoryHealth>>({
   kind: memoryBlockerDocumentKind,
-  version: 1,
+  version: 2,
   scope: "conversation",
   history: "latest",
   fork: "initial",
   checkpointWhen: ({ blocked }) => blocked === undefined,
   initial: () => ({}),
+  // Version 1 paused on any summary failure. Only a limit/overflow reset proves the
+  // turn could not fit; an idle failure there becomes a non-blocking notice.
+  migrate: (value, fromVersion) => {
+    const previous = Schema.decodeUnknownSync(MemoryHealth)(value);
+    if (fromVersion < 2 && previous.blocked && previous.blocked.resume?.reset === undefined)
+      return { notice: previous.blocked.failure };
+    return previous;
+  },
 });
 const Boundary = Schema.Struct({
   input: Schema.Int,
@@ -217,6 +244,11 @@ export async function openDurableChatEngine(options: {
     // SDK document values are transaction-scoped overlays.
     return failure && { ...failure };
   };
+  const memoryNotice = async (tx: Tx) => {
+    if (!options.memory.strictSummaryFailures) return undefined;
+    const notice = (await tx.doc(BlockerDoc, root.id)).notice;
+    return notice && { ...notice };
+  };
   const assertMemoryReady = async (tx: Tx) => {
     if (await memoryBlocker(tx)) throw new Error(cakeChatMemoryBlockedMessage);
   };
@@ -227,6 +259,8 @@ export async function openDurableChatEngine(options: {
     batch: Parameters<typeof memory.synchronize>[3] & {
       retry?: PersistedBlocker;
       resume?: PersistedBlocker["resume"];
+      /** The next turn cannot fit without this summary: a failure pauses the chat. */
+      block?: boolean;
     } = {},
   ) => {
     const work = batch.work ?? memoryWork(signal);
@@ -235,8 +269,9 @@ export async function openDurableChatEngine(options: {
     const result = worker.then(async () => {
       signal.throwIfAborted();
       if (!batch.retry && (await readBlocker(signal))) throw new MemoryBlockedError();
+      let view;
       try {
-        return await memory.synchronize(signal, cutoff, budget, {
+        view = await memory.synchronize(signal, cutoff, budget, {
           ...batch,
           work,
           retryRange: batch.retry?.failure,
@@ -248,13 +283,25 @@ export async function openDurableChatEngine(options: {
         const resume = batch.resume ?? batch.retry?.resume;
         await root.commit(async (tx) => {
           const failure = model === undefined ? { id, n, reason } : { id, n, reason, model };
+          const state = await tx.doc(BlockerDoc, root.id);
+          // With headroom the unsummarized originals simply stay in the active
+          // context; later maintenance retries the same persisted range.
+          if (!batch.block && !batch.retry) {
+            state.notice = failure;
+            return;
+          }
           const blocked = { failure, budget };
           if (cutoff !== undefined) Object.assign(blocked, { cutoff });
           if (resume !== undefined) Object.assign(blocked, { resume });
-          (await tx.doc(BlockerDoc, root.id)).blocked = blocked;
+          state.blocked = blocked;
         }, context);
         throw error;
       }
+      if (view.complete && (await harness.snapshot(BlockerDoc, root.id, context))?.notice)
+        await root.commit(async (tx) => {
+          delete (await tx.doc(BlockerDoc, root.id)).notice;
+        }, context);
+      return view;
     });
     worker = result.then(
       () => undefined,
@@ -517,9 +564,23 @@ export async function openDurableChatEngine(options: {
               .tokens;
           if (remaining < 128) {
             if (readyOnly) return defer();
-            throw new Error(
-              "The current input, tools and instructions cannot fit the context limit. Shorten the input or raise the Cake Chat limit.",
-            );
+            const tokens = (message: Message) =>
+              estimateMessageTokens(withoutDurableInputPresentation(message));
+            const systemTokens = system ? tokens(system) : 0;
+            if (systemTokens + 128 > limit)
+              throw new ContextTooLargeError({
+                message: systemTooLargeMessage(systemTokens, limit),
+              });
+            const latest = current.findLast((message) => message.role === "user");
+            const latestTokens = latest ? tokens(latest) : 0;
+            if (systemTokens + latestTokens + 128 > limit)
+              throw new ContextTooLargeError({
+                message: messageTooLargeMessage(latestTokens, limit),
+              });
+            throw new ContextTooLargeError({
+              message:
+                "The current input, its latest tool results and the instructions cannot fit the context limit. Shorten the input or raise the Cake Chat limit.",
+            });
           }
           let hasHistory: boolean;
           let historyCursor;
@@ -554,10 +615,13 @@ export async function openDurableChatEngine(options: {
                 !readyOnly && live?.run
                   ? { input, task: live.run.taskId, reset: reason }
                   : undefined;
+              // Limit/overflow: the turn cannot fit without these summaries, so only
+              // these failures pause the chat. Cache refreshes never call a model.
               const view = await index(signal, cutoff, budget, {
                 work: preparationWork,
                 readyOnly,
                 resume,
+                block: !readyOnly,
               });
               if (!view.complete) return defer();
               const messages: Message[] = system ? [system] : [];
@@ -707,7 +771,8 @@ export async function openDurableChatEngine(options: {
           const failure = error instanceof MemorySummaryError ? error.reason : "preparation-failed";
           const blocked =
             error instanceof MemoryIndexSummaryError || error instanceof MemoryBlockedError;
-          if (preparing && !aborted && !blocked)
+          const tooLarge = error instanceof ContextTooLargeError;
+          if (preparing && !aborted && !blocked && !tooLarge)
             options.onReport(
               new Error(
                 `Cake Chat context preparation paused: ${failure}; ${JSON.stringify(preparationWork?.metrics())}.`,
@@ -727,11 +792,13 @@ export async function openDurableChatEngine(options: {
             errorMessage:
               blocked && !aborted
                 ? cakeChatMemoryBlockedMessage
-                : preparing && !aborted
-                  ? `Cake Chat context preparation failed (${failure}). Originals and committed memory progress are preserved. Submit again to continue; if the input cannot fit, shorten it or raise the Cake Chat context limit.`
-                  : error instanceof Error
-                    ? error.message
-                    : String(error),
+                : tooLarge && !aborted
+                  ? error.message
+                  : preparing && !aborted
+                    ? `Cake Chat context preparation failed (${failure}). Originals and committed memory progress are preserved. Submit again to continue; if the input cannot fit, shorten it or raise the Cake Chat context limit.`
+                    : error instanceof Error
+                      ? error.message
+                      : String(error),
             usage: {
               input: 0,
               output: 0,
@@ -910,7 +977,51 @@ export async function openDurableChatEngine(options: {
       : undefined;
     // Reopen resumes the same persisted cursor, never replays indexed originals.
     pendingCutoff = (await root.entries({}, 1, undefined, BACKGROUND_CONTEXT)).items[0]?.id;
-    queueMicrotask(maintain);
+    // A known summary failure is retried by the next turn's maintenance, not on boot.
+    if (!(await harness.snapshot(BlockerDoc, root.id, BACKGROUND_CONTEXT))?.notice)
+      queueMicrotask(maintain);
+    /** Clear the pause and continue the turn it interrupted. After a retry the turn
+     * redoes its reset from the now-built summaries; after a trim the new head
+     * already fits, so the same input continues without another reset. */
+    const releasePause = async (tx: Tx, blocked: PersistedBlocker, redoReset: boolean) => {
+      const live = await tx.doc(LiveDoc, root.id);
+      const state = await tx.doc(BlockerDoc, root.id);
+      if (live.run) throw new Error("Chat changed while recovering memory.");
+      const pending = blocked.resume;
+      let continued = false;
+      // A subsequent Stop is not an instruction to restart that turn.
+      if (
+        pending &&
+        live.runFailure?.taskId === pending.task &&
+        ["model_error", "interrupted", "restart_limit"].includes(live.runFailure.reason)
+      ) {
+        const boundary = await tx.doc(BoundaryDoc, root.id);
+        const submission = await root.submit(tx, { type: "continue" });
+        boundary.resumed = { input: pending.input, submission };
+        if (redoReset && pending.reset !== undefined) boundary.resumed.reset = pending.reset;
+        if (!redoReset) boundary.input = pending.input;
+        continued = true;
+      }
+      delete state.blocked;
+      return continued;
+    };
+    const configuredLimit = () =>
+      options.contextLimitTokens?.() ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS;
+    const trimPlan = async (
+      model: { contextWindow: number; maxTokens?: number },
+      blocked: PersistedBlocker,
+    ) => {
+      const active = await root.context(BACKGROUND_CONTEXT);
+      const { limit } = durableAdmission(model, configuredLimit());
+      const totalTokens = durableContextBreakdown(active.messages).totalTokens;
+      const plan = planContextTrim(active, limit, {
+        // The interrupted turn resumes and must answer its user input.
+        endWithUser: blocked.resume !== undefined,
+        beforeTokens: totalTokens,
+        now: now(),
+      });
+      return { plan, limit, totalTokens };
+    };
     return {
       harness,
       root,
@@ -921,6 +1032,7 @@ export async function openDurableChatEngine(options: {
       index,
       repairMemory,
       memoryBlocker,
+      memoryNotice,
       assertMemoryReady,
       memoryBlockerDocumentKind,
       /** Recovery uses the persisted work window and the live settings port. The
@@ -949,32 +1061,79 @@ export async function openDurableChatEngine(options: {
             if (error instanceof MemoryIndexSummaryError) return;
             throw error;
           }
+          const resumed = await root.commit((tx) => releasePause(tx, blocked, true), context);
+          if (resumed) harness.resume();
+        } finally {
+          compacting = false;
+          foreground -= 1;
+          activity = undefined;
+          options.onChanged();
+          maintain();
+        }
+      },
+      /** Live pause projection: whether tool pruning alone, pruning plus dropping the
+       * oldest dialogue, or nothing Cake can trim makes the next turn fit. */
+      async memoryPause(model?: {
+        contextWindow: number;
+        maxTokens?: number;
+      }): Promise<CakeChatMemoryPause | undefined> {
+        const blocked = await readBlocker(closing.signal);
+        if (!blocked) return undefined;
+        const failure = { ...blocked.failure };
+        if (!model) return { failure };
+        const { plan, limit, totalTokens } = await trimPlan(model, blocked);
+        const recovery =
+          plan.kind === "prune" || plan.kind === "prune-drop"
+            ? { kind: plan.kind, afterTokens: plan.afterTokens }
+            : plan;
+        return { failure, fit: { totalTokens, limitTokens: limit, recovery } };
+      },
+      /** Deterministic limit-time recovery without a model call: strip tool traffic
+       * (and, if asked, the oldest dialogue) from the active head only. Originals,
+       * the memory index and Zoom stay intact, and a transcript marker records it. */
+      async trimContext(
+        model: { contextWindow: number; maxTokens?: number },
+        request: { dropOldest: boolean },
+      ) {
+        if (compacting) throw new Error("Memory preparation is already running for this chat.");
+        compacting = true;
+        foreground += 1;
+        maintenanceAbort?.abort();
+        const context = withAbortSignal(closing.signal, BACKGROUND_CONTEXT);
+        try {
+          await maintenance;
+          if ((await harness.snapshot(LiveDoc, root.id, context))?.run)
+            throw new Error("Wait for this chat to finish before trimming its context.");
+          const blocked = await readBlocker(closing.signal);
+          if (!blocked)
+            throw new Error(
+              "Trimming is only needed while the chat is paused at its context limit.",
+            );
+          const revision = contextRevision;
+          const { plan, limit } = await trimPlan(model, blocked);
+          if (plan.kind === "system-too-large")
+            throw new Error(systemTooLargeMessage(plan.systemTokens, limit));
+          if (plan.kind === "message-too-large")
+            throw new Error(messageTooLargeMessage(plan.messageTokens, limit));
+          if (plan.kind === "prune-drop" && !request.dropOldest)
+            throw new Error(
+              "Pruning tools alone no longer fits the context limit. Use Tool prune + drop oldest messages.",
+            );
           const resumed = await root.commit(async (tx) => {
-            const live = await tx.doc(LiveDoc, root.id);
-            const state = await tx.doc(BlockerDoc, root.id);
-            if (live.run) throw new Error("Chat changed while retrying memory.");
-            const pending = blocked.resume;
-            let continued = false;
-            // A subsequent Stop is not an instruction to restart that turn.
-            if (
-              pending &&
-              live.runFailure?.taskId === pending.task &&
-              ["model_error", "interrupted", "restart_limit"].includes(live.runFailure.reason)
-            ) {
-              const boundary = await tx.doc(BoundaryDoc, root.id);
-              const submission = await root.submit(tx, { type: "continue" });
-              boundary.resumed = { input: pending.input, submission };
-              if (pending.reset !== undefined) boundary.resumed.reset = pending.reset;
-              continued = true;
-            }
-            delete state.blocked;
+            if (revision !== contextRevision || (await tx.doc(LiveDoc, root.id)).run)
+              throw new Error("Chat changed while trimming. Try again.");
+            // The SDK reads tables only before the first table write: continue first.
+            const continued = await releasePause(tx, blocked, false);
+            delete (await tx.doc(ContextPolicyDoc, root.id)).request;
+            await tx.appendEntry(ResetEntry, root.id, { head: "self", model: plan.messages });
+            if (plan.messages[0]?.role === "system") await markSystemCarried(tx, root.id);
+            await tx.appendEntry(ContextTrimEntry, root.id, { data: plan.trim });
             return continued;
           }, context);
           if (resumed) harness.resume();
         } finally {
           compacting = false;
           foreground -= 1;
-          activity = undefined;
           options.onChanged();
           maintain();
         }
@@ -1036,8 +1195,12 @@ export async function openDurableChatEngine(options: {
             });
           }, context);
         } catch (error) {
-          if (error instanceof MemoryIndexSummaryError || error instanceof MemoryBlockedError)
-            throw new Error(cakeChatMemoryBlockedMessage);
+          if (error instanceof MemoryBlockedError) throw new Error(cakeChatMemoryBlockedMessage);
+          // A manual compaction with headroom never pauses the chat.
+          if (error instanceof MemoryIndexSummaryError)
+            throw new Error(
+              `Memory summarization failed (${error.reason}). Nothing changed: the chat keeps its current context.`,
+            );
           throw error;
         } finally {
           compacting = false;

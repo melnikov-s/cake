@@ -71,6 +71,7 @@ export const sessionChatHandlers = SessionChatRpc.of({
   "sessionChats.readAttachment": sessionChats.readAttachment,
   "sessionChats.compactMemory": sessionChats.compactMemory,
   "sessionChats.retryMemory": sessionChats.retryMemory,
+  "sessionChats.trimMemoryContext": sessionChats.trimMemoryContext,
   "sessionChats.compact": ({ instructions, ...target }) =>
     sessionChats.compact(target, instructions),
   "sessionChats.editMessage": (input) =>

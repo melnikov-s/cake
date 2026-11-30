@@ -890,6 +890,7 @@ export async function createDurableCakeChatRuntime(
     const accountingStartedAt = performance.now();
     const selected = selectedModel(selection);
     const cakeChatContext = selected && (await engine.contextStatus(selected));
+    const cakeChatMemoryPause = await engine.memoryPause(selected);
     const startedAt = performance.now();
     // One Session-line read prevents a completed original and its stale live
     // preview from appearing together, or model/inbox facts from different commits.
@@ -981,7 +982,7 @@ export async function createDurableCakeChatRuntime(
           diagnostics: [...diagnostics, ...mcpErrors],
           commands: commands.catalog(),
           usage: {
-            cakeChatMemoryBlocker: await engine.memoryBlocker(tx),
+            cakeChatMemoryNotice: await engine.memoryNotice(tx),
             tokens,
             cost: sums.reduce((sum, use) => sum + use.cost.total, 0),
           },
@@ -1008,7 +1009,7 @@ export async function createDurableCakeChatRuntime(
       );
     const projected = turnStop.project({
       ...snapshot,
-      usage: { ...snapshot.usage, cakeChatContext },
+      usage: { ...snapshot.usage, cakeChatContext, cakeChatMemoryPause },
       projectionRevision: revision,
     });
     return {
@@ -1182,6 +1183,12 @@ export async function createDurableCakeChatRuntime(
       agy?.requireIdle();
       if (disposed) throw new Error("The Cake runtime has been disposed");
       await engine.retryMemory();
+      publish();
+    },
+    async trimMemoryContext(dropOldest) {
+      agy?.requireIdle();
+      if (disposed) throw new Error("The Cake runtime has been disposed");
+      await engine.trimContext(requireSelection(), { dropOldest });
       publish();
     },
     async compactMemory() {

@@ -546,6 +546,28 @@ model output room (by default up to 16,384 tokens, capped by model output capaci
 the request output cap uses that same reserve.
 Side-chat requests retain their separate SDK behavior rather than mutating the root head.
 
+A failed memory summary pauses a permanent chat only when the next turn cannot fit.
+With headroom, the latest failure is stored as a non-blocking notice in the
+`cake.chat-memory-blocker` document (version 2). Unsummarized originals stay in the
+active context, and later maintenance retries the same range: on the next turn, not
+on boot. A limit/overflow reset whose summaries fail records `blocked`, with the
+interrupted turn. The pause projection (`cakeChatMemoryPause`) measures the active
+head against the admission limit and offers one of these:
+
+- Retry with the live summarization-model preference.
+- **Tool prune**, offered only if pruning alone fits. It uses the same semantics as
+  `sessions.tool-prune`.
+- **Tool prune + drop oldest messages**, which drops the oldest dialogue to about 75%
+  of the limit.
+
+If the system prompt or the newest message alone exceeds the limit, the pause offers no
+action and names the dead end instead. A trim makes no model call. It writes a new
+head (system, a `<context-trimmed>` model marker with the dropped `[originals=0..N]`
+range, then the kept dialogue) and a `cake.chat-context-trim/v1` transcript marker. It
+then continues the same input. Originals, the memory index and Zoom are untouched, so
+the next memory rebuild backfills real summaries for the dropped range. Version-1
+blockers from idle failures migrate to notices.
+
 The Context surface's **Compact now** action explicitly prepares and commits the same
 OptMem memory handoff for an idle permanent Project Chat or global Cake Chat, without
 waiting for cache expiry or a context threshold. It does not use the SDK's ordinary

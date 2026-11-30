@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect";
 import { AgentUpdateSource } from "./agent-update";
 import { TurnNoticeSource } from "./turn-stop";
 import type { SessionContextMetadata } from "./session-context-metadata";
-import { CakeChatMemoryBlocker } from "../cake-chats/memory-blocker";
+import { CakeChatMemoryBlocker, CakeChatMemoryPause } from "../cake-chats/memory-blocker";
 import { CakeChatContextStatus } from "../cake-chats/context-policy";
 import { MessageReference } from "./message-reference";
 import { InterviewRecord, InterviewResult } from "../interviews/interview";
@@ -520,7 +520,10 @@ export const modelOptionSchema = Schema.Struct({
 
 export const sessionUsageSchema = Schema.Struct({
   cakeChatContext: Schema.optional(CakeChatContextStatus),
-  cakeChatMemoryBlocker: Schema.optional(CakeChatMemoryBlocker),
+  /** Blocks sending: the next turn cannot fit and summaries failed to make room. */
+  cakeChatMemoryPause: Schema.optional(CakeChatMemoryPause),
+  /** Non-blocking: the latest background summary failed; originals stay in context. */
+  cakeChatMemoryNotice: Schema.optional(CakeChatMemoryBlocker),
   tokens: Schema.Struct({
     input: nonNegativeInt,
     output: nonNegativeInt,

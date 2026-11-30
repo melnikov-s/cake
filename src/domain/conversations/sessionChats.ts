@@ -658,6 +658,14 @@ export const retryMemory = Effect.fn("SessionChats.retryMemory")(function* (
   yield* handle.publishSessionChanged().pipe(asError("retryMemory"));
 });
 
+export const trimMemoryContext = Effect.fn("SessionChats.trimMemoryContext")(function* (
+  input: SessionChatTarget & { readonly dropOldest: boolean },
+) {
+  const handle = yield* acquire(input.sessionId);
+  yield* handle.trimMemoryContext(input.dropOldest).pipe(asError("trimMemoryContext"));
+  yield* handle.publishSessionChanged().pipe(asError("trimMemoryContext"));
+});
+
 export const compact = Effect.fn("SessionChats.compact")(function* (
   target: SessionChatTarget,
   instructions?: string,

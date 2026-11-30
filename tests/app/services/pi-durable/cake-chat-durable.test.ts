@@ -215,6 +215,7 @@ async function fixture(
     },
     view: () => engine.index(new AbortController().signal),
     blocker: () => engine.root.commit(engine.memoryBlocker, BACKGROUND_CONTEXT),
+    notice: () => engine.root.commit(engine.memoryNotice, BACKGROUND_CONTEXT),
     zoom: (id: number, n: number) => engine.memory.zoom(id, n, new AbortController().signal),
     budget: (value: number) => {
       budget = value;
@@ -1127,7 +1128,7 @@ it("summarizes a chat whose system prompt exceeds 32,000 characters without a bl
   expect(provider.requests[0]!.instructions).toContain("Self-healing project rule.");
 });
 
-it("retries a blocker left by the former long-prompt configuration failure", async () => {
+it("backfills a range a former long-prompt configuration failure left unsummarized", async () => {
   const provider = piModelsSummarizer();
   const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, false, false, {
     strictSummaryFailures: true,
@@ -1139,10 +1140,12 @@ it("retries a blocker left by the former long-prompt configuration failure", asy
   await f.send("Hello", "first");
   await f.send("LONG_DETAIL ".repeat(300), "long");
   await f.view().catch(() => undefined);
-  expect(await f.blocker()).toMatchObject({ reason: "configuration" });
-  f.summarize.mockImplementation(provider.summarize);
-  await f.engine.retryMemory();
+  // With headroom the failure is only a notice; the chat never pauses.
+  expect(await f.notice()).toMatchObject({ reason: "configuration" });
   expect(await f.blocker()).toBeUndefined();
+  f.summarize.mockImplementation(provider.summarize);
+  expect((await f.view()).complete).toBe(true);
+  expect(await f.notice()).toBeUndefined();
   expect(provider.requests.length).toBeGreaterThan(0);
 });
 
@@ -2287,6 +2290,173 @@ it("blocks required overflow compaction after its bounded summary retry and resu
   ).toHaveLength(1);
 });
 
+/** Six old turns, then a send that cannot fit while every summary fails. */
+async function pausedAtLimit(history: "tools" | "dialogue") {
+  const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true, false, {
+    strictSummaryFailures: true,
+  });
+  f.summarize.mockResolvedValue("");
+  await f.engine.root.commit(async (tx) => {
+    const id = f.engine.root.id;
+    for (let i = 0; i < 6; i += 1) {
+      const words = history === "dialogue" ? 400 : 60;
+      await tx.appendEntry(UserEntry, id, {
+        model: [
+          { role: "user", content: `OLDEST_${i} ${"dialogue ".repeat(words)}`, timestamp: i },
+        ],
+      });
+      if (history === "tools") {
+        await tx.appendEntry(AssistantEntry, id, {
+          model: [
+            durableAnswer("", [
+              { type: "toolCall", id: `call-${i}`, name: "zoom", arguments: { id: 0, n: 1 } },
+            ]),
+          ],
+        });
+        await tx.appendEntry(ToolResultEntry, id, {
+          model: [
+            {
+              role: "toolResult",
+              toolCallId: `call-${i}`,
+              toolName: "zoom",
+              content: [{ type: "text", text: `TOOL_OUTPUT_${i} ${"output ".repeat(600)}` }],
+              isError: false,
+              timestamp: i,
+            },
+          ],
+          data: { diagnostics: [] },
+        });
+      }
+      await tx.appendEntry(AssistantEntry, id, { model: [durableAnswer(`ANSWER_${i}`)] });
+    }
+  }, BACKGROUND_CONTEXT);
+  await vi.waitFor(async () => expect(await f.notice()).toMatchObject({ reason: "empty-summary" }));
+  const before = await f.engine.contextStatus(durableModel);
+  const limit = before.totalTokens - 200;
+  f.limit(limit);
+  const pending = "PENDING_QUESTION after the limit";
+  expect(await f.send(pending, "pending")).toMatchObject({
+    status: "unanswered",
+    reason: "model_error",
+  });
+  expect(f.requests).toHaveLength(0);
+  expect(await f.blocker()).toMatchObject({ reason: "empty-summary" });
+  return { f, limit, pending };
+}
+
+it("pauses only at the limit and offers Tool prune when stripping tool traffic alone fits", async () => {
+  const { f, limit, pending } = await pausedAtLimit("tools");
+  const paused = await f.engine.memoryPause(durableModel);
+  expect(paused).toMatchObject({
+    failure: { reason: "empty-summary" },
+    fit: { limitTokens: limit, recovery: { kind: "prune" } },
+  });
+  expect(paused!.fit!.totalTokens).toBeGreaterThan(limit);
+  const summaries = f.summarize.mock.calls.length;
+  await f.engine.trimContext(durableModel, { dropOldest: false });
+  expect(f.summarize).toHaveBeenCalledTimes(summaries); // Trimming never calls a model.
+  await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+  const request = f.requests[0]!;
+  expect(estimateContextTokens(request.messages).tokens).toBeLessThan(limit);
+  expect(request.messages.some((message) => message.role === "toolResult")).toBe(false);
+  const wire = JSON.stringify(request.messages);
+  expect(wire).not.toContain("TOOL_OUTPUT_");
+  // Prune keeps every dialogue message and the same pending input; nothing is dropped.
+  for (let i = 0; i < 6; i += 1) expect(wire).toContain(`OLDEST_${i} `);
+  expect(wire).toContain(pending);
+  expect(wire).toContain("<context-trimmed>");
+  expect(wire).not.toContain("[originals=");
+  expect(await f.blocker()).toBeUndefined();
+  const parts = (await readDurableOriginalPage(f.engine.root)).parts;
+  expect(parts).toContainEqual(
+    expect.objectContaining({ kind: "notice", title: "Context trimmed: tools pruned" }),
+  );
+  expect(JSON.stringify(parts)).toContain("TOOL_OUTPUT_0");
+});
+
+it("offers prune + drop when pruning alone cannot fit, and rejects a stale prune-only request", async () => {
+  const { f, limit } = await pausedAtLimit("dialogue");
+  expect(await f.engine.memoryPause(durableModel)).toMatchObject({
+    fit: { limitTokens: limit, recovery: { kind: "prune-drop" } },
+  });
+  await expect(f.engine.trimContext(durableModel, { dropOldest: false })).rejects.toThrow(
+    "Pruning tools alone no longer fits",
+  );
+  expect(await f.blocker()).toMatchObject({ reason: "empty-summary" });
+  expect(f.requests).toHaveLength(0);
+});
+
+it("drops the oldest dialogue under the limit, keeps every original, marks the transcript, and backfills later", async () => {
+  const { f, limit, pending } = await pausedAtLimit("dialogue");
+  const paused = await f.engine.memoryPause(durableModel);
+  const after =
+    paused?.fit?.recovery.kind === "prune-drop" ? paused.fit.recovery.afterTokens : Infinity;
+  expect(after).toBeLessThan(limit);
+  await f.engine.trimContext(durableModel, { dropOldest: true });
+  await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+  const request = f.requests[0]!;
+  expect(estimateContextTokens(request.messages).tokens).toBeLessThan(limit);
+  const wire = JSON.stringify(request.messages);
+  expect(wire).not.toContain("OLDEST_0 ");
+  expect(wire).toContain("OLDEST_5 ");
+  expect(wire).toContain(pending);
+  expect(wire).toMatch(/<context-trimmed>[^<]*\[originals=0\.\.\d+\][^<]*archive_search/);
+  expect(await f.blocker()).toBeUndefined();
+  // Originals stay in the transcript/archive; one visible marker records the drop.
+  const parts = (await readDurableOriginalPage(f.engine.root)).parts;
+  for (let i = 0; i < 6; i += 1)
+    expect(
+      parts.some(
+        (part) =>
+          part.kind === "text" && part.role === "user" && part.text.startsWith(`OLDEST_${i} `),
+      ),
+    ).toBe(true);
+  expect(
+    parts.filter(
+      (part) =>
+        part.kind === "notice" &&
+        part.title === "Context trimmed: oldest messages dropped" &&
+        // A dialogue-only history claims no tool pruning.
+        /Cake removed the \d+ oldest messages? from/.test(part.detail ?? ""),
+    ),
+  ).toHaveLength(1);
+  // Real summaries backfill later and replace the trimmed head at the next rebuild.
+  f.summarize.mockResolvedValue("user: backfilled summary of the dropped dialogue");
+  expect((await f.view()).complete).toBe(true);
+  expect(await f.notice()).toBeUndefined();
+  f.advance(6 * 60_000);
+  expect((await f.send("After the trim", "after")).status).toBe("done");
+  const rebuilt = JSON.stringify(f.requests.at(-1)?.messages);
+  expect(rebuilt).toContain("backfilled summary of the dropped dialogue");
+  expect(rebuilt).not.toContain("<context-trimmed>");
+  expect(rebuilt).toContain("After the trim");
+  expect((await f.engine.contextStatus(durableModel)).lastSummary?.reason).toBe("cache-cold");
+  expect((await f.zoom(0, 1)).text).toContain("OLDEST_0 ");
+});
+
+it.each(["system", "message"] as const)(
+  "rejects an oversized %s with a specific error instead of pausing",
+  async (kind) => {
+    const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true, false, {
+      strictSummaryFailures: true,
+      ...(kind === "system" ? { instructions: longChatInstructions } : {}),
+    });
+    f.limit(2_000);
+    const result = await f.send(kind === "message" ? "OVERSIZED ".repeat(1_000) : "Hi", kind);
+    expect(result).toMatchObject({ status: "unanswered", reason: "model_error" });
+    expect(f.requests).toHaveLength(0);
+    expect(f.summarize).not.toHaveBeenCalled();
+    expect(await f.blocker()).toBeUndefined();
+    const transcript = JSON.stringify((await readDurableOriginalPage(f.engine.root)).parts);
+    expect(transcript).toContain(
+      kind === "system"
+        ? "The system prompt (instructions and tools) alone is about"
+        : "Your latest message alone is about",
+    );
+    expect(transcript).toContain("2,000-token context limit");
+  },
+);
+
 it("rejects an input below the model window when it would consume the output reserve", async () => {
   const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true);
   const model = { ...durableModel, contextWindow: 1000, maxTokens: 200 };
@@ -2436,38 +2606,40 @@ it.each(["cache-cold", "cache-unknown"] as const)(
 );
 
 it.each(["warm", "cold"] as const)(
-  "does not call the coordinator on %s cache after idle memory fails",
+  "keeps a %s chat answering with originals after a background summary fails with headroom, then backfills",
   async (cache) => {
     const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true, false, {
       strictSummaryFailures: true,
     });
-    const original = "BLOCKED_ORIGINAL ".repeat(100);
+    const original = "UNSUMMARIZED_ORIGINAL ".repeat(100);
     f.summarize.mockResolvedValue("");
     await f.send(original, "original");
     await vi.waitFor(async () =>
-      expect(await f.blocker()).toMatchObject({ id: 0, n: 1, reason: "empty-summary" }),
+      expect(await f.notice()).toMatchObject({ id: 0, n: 1, reason: "empty-summary" }),
     );
-    // A ready sibling can commit independently, but the failed leaf never does.
-    await expect(f.zoom(0, 1)).rejects.toThrow("No memory line 0+1");
-    const before = await f.engine.root.context(BACKGROUND_CONTEXT);
-    if (cache === "cold") f.advance(6 * 60_000);
-    // Direct SDK admission bypasses the runtime preflight, as a send can race failure publication.
-    const input = `Accepted ${cache} input`;
-    expect(await f.send(input, "pending")).toMatchObject({
-      status: "unanswered",
-      reason: "model_error",
-    });
-    expect(f.requests).toHaveLength(1);
-    expect(f.summarize).toHaveBeenCalledTimes(1);
-    expect((await f.engine.root.context(BACKGROUND_CONTEXT)).head).toEqual(before.head);
-    f.summarize.mockResolvedValue("Recovered summary");
-    await f.engine.retryMemory();
-    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
-    const parts = (await readDurableOriginalPage(f.engine.root)).parts;
-    expect(
-      parts.filter((part) => part.kind === "text" && part.role === "user" && part.text === input),
-    ).toHaveLength(1);
     expect(await f.blocker()).toBeUndefined();
+    await f.engine.root.commit(f.engine.assertMemoryReady, BACKGROUND_CONTEXT);
+    await expect(f.zoom(0, 1)).rejects.toThrow("No memory line 0+1");
+    const head = (await f.engine.root.context(BACKGROUND_CONTEXT)).head;
+    if (cache === "cold") f.advance(6 * 60_000);
+    const input = `Accepted ${cache} input`;
+    // Cache refreshes never call a summarizer: the unsummarized original stays verbatim.
+    expect((await f.send(input, "next")).status).toBe("done");
+    expect(f.summarize).toHaveBeenCalledTimes(1);
+    expect(f.requests).toHaveLength(2);
+    expect(JSON.stringify(f.requests[1])).toContain(original);
+    expect(JSON.stringify(f.requests[1])).toContain(input);
+    expect((await f.engine.root.context(BACKGROUND_CONTEXT)).head).toEqual(head);
+    // A later summary attempt backfills the range and clears the notice.
+    f.summarize.mockResolvedValue("user: backfilled unsummarized original");
+    expect((await f.view()).complete).toBe(true);
+    expect(await f.notice()).toBeUndefined();
+    f.advance(6 * 60_000);
+    expect((await f.send("After backfill", "after")).status).toBe("done");
+    const last = JSON.stringify(f.requests.at(-1));
+    expect(last).toContain("backfilled unsummarized original");
+    expect(last).not.toContain(original);
+    expect((await f.zoom(0, 1)).text).toContain(original);
   },
 );
 
@@ -2538,8 +2710,9 @@ it("does not route required preparation failures through generic provider retrie
   await f.engine.index(new AbortController().signal);
   expect(f.summarize).toHaveBeenCalledTimes(calls); // Not replayed as maintenance.
   const originals = JSON.stringify((await readDurableOriginalPage(f.engine.root)).parts);
-  expect(originals).toContain("context preparation failed");
-  expect(originals).toContain("Submit again to continue");
+  // Nothing can be summarized or trimmed below the system prompt: a specific dead end.
+  expect(originals).toContain("The system prompt (instructions and tools) alone is about");
+  expect(originals).toContain("1-token context limit");
   expect(originals).not.toContain("secret fixture body");
   expect(f.onReport.mock.calls.map(([error]) => String(error)).join(" ")).not.toContain(
     "secret fixture body",

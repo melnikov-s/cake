@@ -26,6 +26,7 @@ import {
 } from "./durable-input-presentation";
 
 import { DURABLE_SIDE_CHAT_IMPORT, projectImportedHistory } from "./durable-side-chat-history";
+import { ContextTrimEntry, contextTrimPart } from "./durable-context-trim";
 
 /** Read only the current run's unfinished slots in the same transaction as history.
  * A missing start is authoritative: a sequential sibling is still waiting. */
@@ -210,7 +211,7 @@ export async function readDurableOriginalPage(
                           : []),
                       ];
                 })
-              : isAntigravityOriginal(entry)
+              : isAntigravityOriginal(entry) || ContextTrimEntry.is(entry)
                 ? [
                     {
                       type: "custom",
@@ -324,6 +325,12 @@ export async function readDurableOriginalPage(
     const externalById = new Map(
       page.items.filter(isAntigravityOriginal).map((entry) => [String(entry.id), entry]),
     );
+    const trims = new Map(
+      page.items.flatMap((entry) => {
+        const part = contextTrimPart(entry);
+        return part ? [[String(entry.id), part] as const] : [];
+      }),
+    );
     const projected = [];
     let chunk: SessionEntry[] = [];
     let inherited = false;
@@ -338,7 +345,11 @@ export async function readDurableOriginalPage(
       if (inherited !== nextInherited) flush();
       inherited = nextInherited;
       const external = externalById.get(entry.id);
-      if (external) {
+      const trim = trims.get(entry.id);
+      if (trim) {
+        flush();
+        projected.push(...mark([trim]));
+      } else if (external) {
         flush();
         projected.push(...mark(durableAntigravityParts(external, presentationOverrides[entry.id])));
       } else if (entry.type === "custom" && entry.customType === DURABLE_SIDE_CHAT_IMPORT) {

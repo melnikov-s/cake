@@ -18,11 +18,14 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   setting,
   label,
   description,
+  inline = false,
 }: {
   settings: SettingsStore;
   setting: CakeChatModelSetting;
   label: string;
   description: string;
+  /** Compact label + select for banners; the description stays available as a tooltip. */
+  inline?: boolean;
 }) {
   const store = settings.cakeChat;
   const fallback: CakeModelChoice = cakeChatModelSettingDefaults[setting];
@@ -68,15 +71,36 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   };
 
   return (
-    <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm max-[620px]:flex-col max-[620px]:items-stretch">
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <strong className="text-xs font-medium text-foreground">{label}</strong>
-        <small className="text-xs text-muted-foreground">{description}</small>
-      </span>
-      <span className="flex shrink-0 flex-col items-end gap-2">
+    <div
+      className={
+        inline
+          ? "flex min-w-0 flex-wrap items-center gap-2 text-xs"
+          : "flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm max-[620px]:flex-col max-[620px]:items-stretch"
+      }
+      title={inline ? description : undefined}
+    >
+      {inline ? (
+        <span className="font-medium text-foreground">{label}</span>
+      ) : (
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <strong className="text-xs font-medium text-foreground">{label}</strong>
+          <small className="text-xs text-muted-foreground">{description}</small>
+        </span>
+      )}
+      <span
+        className={
+          inline
+            ? "flex min-w-0 flex-wrap items-center gap-2"
+            : "flex shrink-0 flex-col items-end gap-2"
+        }
+      >
         <Select
           aria-label={label}
-          className="h-8 w-64 rounded-sm text-xs max-[620px]:w-full"
+          className={
+            inline
+              ? "h-7 w-72 max-w-full rounded-sm bg-background text-xs"
+              : "h-8 w-64 rounded-sm text-xs max-[620px]:w-full"
+          }
           value={value}
           onChange={(event) => choose(event.target.value)}
         >

@@ -2542,7 +2542,7 @@ it("executes the production memory_repair tool for a degraded range written by a
 });
 
 it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/blocked-project")])(
-  "persists and retries idle memory failure without a model turn in %s",
+  "keeps %s sendable after an idle memory failure with headroom and backfills it later",
   async (sessionId) => {
     const f = await fixture();
     let model = "fixture/unavailable";
@@ -2562,32 +2562,31 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/blocked-project")])(
       },
     };
     const first = await f.open(undefined, undefined, scope);
-    const original = "BLOCKED_IDLE_ORIGINAL ".repeat(100);
+    const original = "IDLE_FAILURE_ORIGINAL ".repeat(100);
     await first.runtime.prompt(original, "prompt", [], false, ids.first);
-    const blocked = (
+    const notice = (
       await f.waitSnapshot(first.runtime, (snapshot) =>
-        Boolean(snapshot.usage?.cakeChatMemoryBlocker),
+        Boolean(snapshot.usage?.cakeChatMemoryNotice),
       )
-    ).usage?.cakeChatMemoryBlocker;
-    expect(blocked).toEqual({ id: 0, n: 1, reason: "completion-failed", model });
-    const before = await first.runtime.inspectSession({ kind: "context-outline" });
+    ).usage?.cakeChatMemoryNotice;
+    expect(notice).toEqual({ id: 0, n: 1, reason: "completion-failed", model });
+    expect((await first.runtime.snapshot()).usage?.cakeChatMemoryPause).toBeUndefined();
     await first.close();
     const reopened = await f.open(undefined, undefined, scope);
-    expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryBlocker).toEqual(blocked);
-    await expect(reopened.runtime.assertMemoryReady?.()).rejects.toThrow("Chat is paused");
-    expect(summarize).toHaveBeenCalledTimes(1); // No provider replay on boot/admission.
-    await reopened.runtime.retryMemory?.();
-    expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryBlocker).toEqual(blocked);
-    expect(summarize).toHaveBeenCalledTimes(2);
-    expect(JSON.stringify(await reopened.runtime.snapshot())).not.toContain("private credential");
-    model = "fixture/available";
-    await reopened.runtime.retryMemory?.();
-    expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryBlocker).toBeUndefined();
-    expect(f.requests).toHaveLength(1);
-    expect(await reopened.runtime.inspectSession({ kind: "context-outline" })).toEqual(before);
+    const snapshot = await reopened.runtime.snapshot();
+    expect(snapshot.usage?.cakeChatMemoryNotice).toEqual(notice);
+    expect(snapshot.usage?.cakeChatMemoryPause).toBeUndefined();
+    expect(JSON.stringify(snapshot)).not.toContain("private credential");
     await reopened.runtime.assertMemoryReady?.();
+    expect(summarize).toHaveBeenCalledTimes(1); // No provider replay on boot/admission.
+    // The chat answers with the unsummarized original still in context.
     await reopened.runtime.prompt("Next answer", "prompt", [], false, ids.second);
     expect(f.requests).toHaveLength(2);
+    expect(JSON.stringify(f.requests[1]?.messages)).toContain(original);
+    model = "fixture/available";
+    await reopened.runtime.prompt("Backfill now", "prompt", [], false, ids.third);
+    await f.waitSnapshot(reopened.runtime, (next) => !next.usage?.cakeChatMemoryNotice);
+    expect(summarize.mock.calls.length).toBeGreaterThan(1);
   },
 );
 
@@ -2597,6 +2596,7 @@ it("reopens a required foreground blocker and continues the same original input 
   let contextLimitTokens = 300_000;
   let model = "fixture/offline";
   const summaries: string[] = [];
+  const summaryModels: string[] = [];
   const scope = {
     cakeChatMemory: {
       preferences: () => ({ memoryViewBytes: 4_000, contextLimitTokens, instructions: "" }),
@@ -2606,6 +2606,7 @@ it("reopens a required foreground blocker and continues the same original input 
         context,
       }: Parameters<NonNullable<CakeSessionRuntimeSetup["cakeChatMemory"]>["summarize"]>[0]) => {
         onModel?.(model);
+        summaryModels.push(model);
         summaries.push(context);
         if (summaries.length === 1) {
           started.resolve(signal);
@@ -2631,18 +2632,30 @@ it("reopens a required foreground blocker and continues the same original input 
   expect(signal.aborted).toBe(true);
   expect(f.requests).toHaveLength(1);
   const failed = await first.runtime.snapshot();
-  expect(failed.usage?.cakeChatMemoryBlocker).toMatchObject({ reason: "empty-summary", model });
+  expect(failed.usage?.cakeChatMemoryPause).toMatchObject({
+    failure: { reason: "empty-summary", model },
+    fit: { limitTokens: contextLimitTokens, recovery: { kind: "prune-drop" } },
+  });
+  expect(failed.usage?.cakeChatMemoryPause?.fit?.totalTokens).toBeGreaterThan(contextLimitTokens);
   expect(failed.usage?.cakeChatContext?.lastSummary).toEqual(before.lastSummary);
   expect(failed.usage?.cakeChatContext?.messageTokens).toBeGreaterThanOrEqual(before.messageTokens);
   await first.close();
   const reopened = await f.open(undefined, undefined, scope);
   await reopened.runtime.retryMemory?.();
-  expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryBlocker?.reason).toBe(
+  expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryPause?.failure.reason).toBe(
     "empty-summary",
   );
   expect(f.requests).toHaveLength(1);
+  // The summarization model chosen in the banner is the live preference Retry reads.
   model = "fixture/new-summarizer";
+  const attemptsBeforeRetry = summaryModels.length;
   await reopened.runtime.retryMemory?.();
+  expect(summaryModels.slice(attemptsBeforeRetry)).toEqual(
+    expect.arrayContaining(["fixture/new-summarizer"]),
+  );
+  expect(new Set(summaryModels.slice(attemptsBeforeRetry))).toEqual(
+    new Set(["fixture/new-summarizer"]),
+  );
   const result = await f.waitSnapshot(
     reopened.runtime,
     (snapshot) =>
@@ -2650,7 +2663,7 @@ it("reopens a required foreground blocker and continues the same original input 
       snapshot.parts.filter((part) => part.kind === "text" && part.role === "assistant").length ===
         2,
   );
-  expect(result.usage?.cakeChatMemoryBlocker).toBeUndefined();
+  expect(result.usage?.cakeChatMemoryPause).toBeUndefined();
   expect(result.usage?.cakeChatContext?.lastSummary?.reason).toBe("limit");
   expect(
     result.parts.filter(

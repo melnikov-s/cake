@@ -1157,6 +1157,12 @@ export function createSessionRuntimeHandle(input: {
           throw new Error("Memory recovery is only available for permanent chats.");
         return runtime.retryMemory();
       }),
+    trimMemoryContext: (dropOldest) =>
+      call("trimMemoryContext", (runtime) => {
+        if (!runtime.trimMemoryContext)
+          throw new Error("Context trimming is only available for permanent chats.");
+        return runtime.trimMemoryContext(dropOldest);
+      }),
     compactIfIdle: Effect.fn("CakeSessionRuntimes.compactIfIdle")(function* (instructions) {
       // Accepted work can precede the runtime's asynchronous preparation.
       if ((yield* Ref.get(shared.activeTurns)).size > 0) return { status: "busy" as const };

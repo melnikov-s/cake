@@ -1,13 +1,17 @@
 import { useEffect, useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
-import type { CakeChatMemoryBlocker } from "../../contracts/cake-chats/memory-blocker";
+import {
+  messageTooLargeMessage,
+  systemTooLargeMessage,
+  type CakeChatMemoryBlocker,
+  type CakeChatMemoryPause,
+} from "../../contracts/cake-chats/memory-blocker";
 import type { ContextInspectorStore } from "../stores/ContextInspectorStore";
 import { RootStore } from "../stores/RootStore";
 import { SettingsModelChoiceField } from "./settings-model-choice-field";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
 import { formatVisibleElapsed } from "./ui/loading-state";
-import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
 const failureText = {
   configuration: "Choose an available summarization model.",
@@ -27,7 +31,9 @@ function memoryModelDisplayName(model: string) {
   return model.split(/[/:]/).findLast(Boolean) ?? model;
 }
 
-function RetryingLabel() {
+const tokens = (value: number) => value.toLocaleString("en-US");
+
+function BusyLabel({ label }: { label: string }) {
   const [startedAt] = useState(() => Date.now());
   const [now, setNow] = useState(startedAt);
   useEffect(() => {
@@ -41,86 +47,191 @@ function RetryingLabel() {
         className="size-3 rounded-full border border-muted-foreground/35 border-t-foreground motion-safe:animate-spin"
         aria-hidden="true"
       />
-      Retrying…
+      {label}
       {elapsed && <span className="tabular-nums">{elapsed}</span>}
     </>
   );
 }
 
-export const ChatMemoryBlocker = observer(function ChatMemoryBlocker({
+function FailureLine({ failure }: { failure: CakeChatMemoryBlocker }) {
+  // Cake's own bug: naming the model would misdirect the user.
+  const showModel = failure.reason !== "invalid-request" && failure.model;
+  return (
+    <p className="break-words">
+      {showModel && (
+        <>
+          <span
+            className="inline-block max-w-full truncate align-bottom font-medium"
+            title={failure.model}
+          >
+            {memoryModelDisplayName(failure.model!)}
+          </span>
+          {" · "}
+        </>
+      )}
+      {failureText[failure.reason]}
+    </p>
+  );
+}
+
+// The composer dock overlays the transcript, which scrolls beneath it: stay opaque.
+const dockedSurface = {
+  warning: "pointer-events-auto mb-2 bg-[color-mix(in_oklab,var(--warning)_15%,var(--composer))]",
+  destructive:
+    "pointer-events-auto mb-2 bg-[color-mix(in_oklab,var(--destructive)_15%,var(--composer))]",
+};
+
+/** Dead end: neither summaries nor trimming can shrink what remains. No buttons that cannot help. */
+function ContextDeadEnd({ pause }: { pause: CakeChatMemoryPause }) {
+  const fit = pause.fit!;
+  const recovery = fit.recovery;
+  const detail =
+    recovery.kind === "system-too-large"
+      ? systemTooLargeMessage(recovery.systemTokens, fit.limitTokens)
+      : recovery.kind === "message-too-large"
+        ? messageTooLargeMessage(recovery.messageTokens, fit.limitTokens)
+        : "";
+  const title =
+    recovery.kind === "system-too-large"
+      ? "Chat paused: the system prompt is larger than the context limit"
+      : "Chat paused: the latest message is larger than the context limit";
+  return (
+    <Callout variant="error" className={dockedSurface.destructive} aria-label={title}>
+      <div role="status">
+        <p className="font-medium">{title}</p>
+        <p className="break-words">{detail}</p>
+      </div>
+    </Callout>
+  );
+}
+
+const pausedTitle = "Chat paused: context is full and memory summaries are failing";
+
+/** Blocks only when the next turn cannot fit. Offers exactly the actions that can make it fit. */
+export const ChatMemoryPause = observer(function ChatMemoryPause({
   store,
 }: {
   store: ContextInspectorStore;
 }) {
   const settings = useStore(RootStore).settingsStore;
-  const blocked = store.memoryBlocker;
-  if (!blocked) return null;
-  const busy = store.retryingMemory || Boolean(store.status?.activity);
-  // Cake's own bug: naming the model or offering model settings would misdirect the user.
-  const modelFault = blocked.reason !== "invalid-request";
-  const retryDisabled = busy || !store.canRetryMemory || settings.cakeChat.saving;
+  const pause = store.memoryPause;
+  if (!pause) return null;
+  const fit = pause.fit;
+  const recovery = fit?.recovery;
+  if (recovery?.kind === "system-too-large" || recovery?.kind === "message-too-large")
+    return <ContextDeadEnd pause={pause} />;
+  const busy = store.retryingMemory || store.trimmingContext || Boolean(store.status?.activity);
+  const modelFault = pause.failure.reason !== "invalid-request";
+  const disabled = busy || !store.canRetryMemory || settings.cakeChat.saving;
+  const trimLabel =
+    recovery?.kind === "prune-drop" ? "Tool prune + drop oldest messages" : "Tool prune";
   return (
-    <Callout
-      variant="warning"
-      // The composer dock overlays the transcript, which scrolls beneath it: stay opaque.
-      className="pointer-events-auto mb-2 bg-[color-mix(in_oklab,var(--warning)_15%,var(--composer))]"
-      aria-label="Chat paused: memory summarization failed"
-    >
+    <Callout variant="warning" className={dockedSurface.warning} aria-label={pausedTitle}>
       <div role="status">
-        <p className="font-medium">Chat paused: memory summarization failed</p>
-        <p className="break-words">
-          {modelFault && blocked.model && (
-            <>
-              <span
-                className="inline-block max-w-full truncate align-bottom font-medium"
-                title={blocked.model}
-              >
-                {memoryModelDisplayName(blocked.model)}
-              </span>
-              {" · "}
-            </>
-          )}
-          {failureText[blocked.reason]}
-        </p>
+        <p className="font-medium">{pausedTitle}</p>
+        {fit && (
+          <p>
+            The next turn needs about {tokens(fit.totalTokens)} tokens; the limit is{" "}
+            {tokens(fit.limitTokens)}.
+          </p>
+        )}
+        <FailureLine failure={pause.failure} />
       </div>
       {store.memoryRetryError && <p role="alert">{store.memoryRetryError}</p>}
-      <div className="flex flex-wrap gap-2">
-        {modelFault && (
-          <Popover>
-            <PopoverTrigger variant="outline" size="sm">
-              Model settings
-            </PopoverTrigger>
-            <PopoverContent
-              side="top"
-              align="start"
-              className="w-[min(32rem,calc(100vw-2rem))]"
-              aria-label="Summarization model settings"
-            >
-              <SettingsModelChoiceField
-                settings={settings}
-                setting="summarizationModel"
-                label="Summarization model"
-                description="Used to preserve chat history when context is compacted."
-              />
-              {settings.cakeChat.error && (
-                <p className="px-3.5 text-xs text-destructive" role="alert">
-                  {settings.cakeChat.error}
-                </p>
-              )}
-            </PopoverContent>
-          </Popover>
-        )}
+      {modelFault && (
+        <>
+          <SettingsModelChoiceField
+            settings={settings}
+            setting="summarizationModel"
+            label="Summarization model"
+            description="Used for this retry and for future summaries in every Cake Chat."
+            inline
+          />
+          {settings.cakeChat.error && (
+            <p className="text-destructive" role="alert">
+              {settings.cakeChat.error}
+            </p>
+          )}
+        </>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
           // A faded primary fill is unreadable on the warning tint; disabled uses the outline.
-          variant={retryDisabled ? "outline" : "default"}
-          className={busy ? "gap-1.5 text-muted-foreground disabled:opacity-100" : undefined}
-          disabled={retryDisabled}
+          variant={disabled ? "outline" : "default"}
+          className={
+            store.retryingMemory ? "gap-1.5 text-muted-foreground disabled:opacity-100" : undefined
+          }
+          disabled={disabled}
           onClick={() => void store.retryMemory()}
         >
-          {busy ? <RetryingLabel /> : "Retry"}
+          {store.retryingMemory || (busy && !store.trimmingContext) ? (
+            <BusyLabel label="Retrying…" />
+          ) : (
+            "Retry"
+          )}
         </Button>
+        {recovery && (
+          <Button
+            size="sm"
+            variant="outline"
+            className={
+              store.trimmingContext
+                ? "gap-1.5 text-muted-foreground disabled:opacity-100"
+                : undefined
+            }
+            disabled={disabled}
+            title={
+              recovery.kind === "prune"
+                ? "Remove tool calls and results from the active context and keep the dialogue. Nothing is deleted."
+                : "Remove tool calls and results, then the oldest messages, until the next turn fits. Originals stay in the archive."
+            }
+            onClick={() => void store.trimContext()}
+          >
+            {store.trimmingContext ? <BusyLabel label="Trimming…" /> : trimLabel}
+          </Button>
+        )}
+        {recovery && (
+          <span className="text-muted-foreground">
+            {recovery.kind === "prune"
+              ? `Keeps the dialogue: about ${tokens(recovery.afterTokens)} tokens after.`
+              : `About ${tokens(recovery.afterTokens)} tokens after. Dropped messages stay in the archive.`}
+          </span>
+        )}
       </div>
     </Callout>
+  );
+});
+
+/** Summaries failing with headroom never block: the originals stay in context. */
+export const ChatMemoryNotice = observer(function ChatMemoryNotice({
+  store,
+}: {
+  store: ContextInspectorStore;
+}) {
+  const notice = store.memoryNotice;
+  if (!notice) return null;
+  return (
+    <div
+      role="status"
+      aria-label="Memory summaries are failing"
+      className="pointer-events-auto mb-2 flex min-w-0 items-center gap-2 rounded-md border border-border/60 bg-[color-mix(in_oklab,var(--muted)_65%,var(--composer))] px-3 py-1.5 text-xs text-muted-foreground"
+    >
+      <span className="min-w-0 flex-1 truncate" title={failureText[notice.reason]}>
+        Memory summaries are failing
+        {notice.reason !== "invalid-request" && notice.model
+          ? ` (${memoryModelDisplayName(notice.model)})`
+          : ""}
+        . The chat continues with full history.
+      </span>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="h-6 px-2"
+        onClick={() => store.dismissMemoryNotice()}
+      >
+        Dismiss
+      </Button>
+    </div>
   );
 });

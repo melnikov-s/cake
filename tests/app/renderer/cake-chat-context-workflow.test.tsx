@@ -2,7 +2,10 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
-import type { CakeChatMemoryBlocker } from "../../../src/contracts/cake-chats/memory-blocker";
+import type {
+  CakeChatMemoryBlocker,
+  CakeChatMemoryPause,
+} from "../../../src/contracts/cake-chats/memory-blocker";
 import type { Client } from "../../../src/renderer/client/Client";
 import { renderTranscriptContent as render } from "./render-transcript-content";
 import { afterEach, expect, it, vi } from "vitest";
@@ -14,6 +17,10 @@ import type { CakeChatContextStatus } from "../../../src/contracts/cake-chats/co
 import { Chat } from "../../../src/renderer/components/chat";
 import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import {
+  defaultApplicationState,
+  type CakeChatPreferences,
+} from "../../../src/contracts/application/application-data";
 
 const at = Date.now();
 const status: CakeChatContextStatus = {
@@ -66,17 +73,37 @@ function fixture(
   }));
   const compact = vi.fn<Client["sessionChats"]["compactMemory"]>().mockResolvedValue(undefined);
   const retry = vi.fn<Client["sessionChats"]["retryMemory"]>().mockResolvedValue(undefined);
+  const trim = vi.fn<Client["sessionChats"]["trimMemoryContext"]>().mockResolvedValue(undefined);
+  const savedPreferences: CakeChatPreferences[] = [];
+  let revision = 0;
+  const setCakeChatPreferences = vi.fn<Client["workspaces"]["setCakeChatPreferences"]>(
+    async (preferences) => {
+      savedPreferences.push(preferences);
+      const state = { ...defaultApplicationState(), cakeChatPreferences: preferences };
+      f.root.settingsStore.applyApplicationState(++revision, state);
+      return state;
+    },
+  );
   const f = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project" })],
-    client: { sessionChats: { inspect, compactMemory: compact, retryMemory: retry } },
+    client: {
+      workspaces: { setCakeChatPreferences },
+      sessionChats: {
+        inspect,
+        compactMemory: compact,
+        retryMemory: retry,
+        trimMemoryContext: trim,
+      },
+    },
   });
+  f.root.settingsStore.applyApplicationState(0, defaultApplicationState());
   const sessionId = scope === "global" ? CAKE_CHAT_SESSION_ID : projectChatSessionId("/project");
   const owner = f.root.cakeChatCollectionStore.registry.load(sessionId);
   f.root.cakeChatCollectionStore.pendingSessions.markMaterialized(sessionId);
   function publish(
     context: CakeChatContextStatus,
     streaming = false,
-    blocker?: CakeChatMemoryBlocker,
+    memory: { pause?: CakeChatMemoryPause; notice?: CakeChatMemoryBlocker } = {},
   ) {
     act(() =>
       applyConversationSnapshot(owner.model, {
@@ -96,7 +123,8 @@ function fixture(
           tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
           cost: 0,
           cakeChatContext: context,
-          ...(blocker ? { cakeChatMemoryBlocker: blocker } : {}),
+          ...(memory.pause ? { cakeChatMemoryPause: memory.pause } : {}),
+          ...(memory.notice ? { cakeChatMemoryNotice: memory.notice } : {}),
         },
       }),
     );
@@ -121,6 +149,8 @@ function fixture(
     inspect,
     compact,
     retry,
+    trim,
+    savedPreferences,
     publish,
     [Symbol.dispose]() {
       view.unmount();
@@ -179,47 +209,161 @@ it.each(["global", "project-chat"] as const)(
   },
 );
 
+const pausedLabel = "Chat paused: context is full and memory summaries are failing";
+const pause = (
+  recovery: CakeChatMemoryPause["fit"] extends infer F
+    ? F extends { recovery: infer R }
+      ? R
+      : never
+    : never = { kind: "prune", afterTokens: 120_000 },
+  failure: CakeChatMemoryBlocker = {
+    id: 0,
+    n: 1,
+    reason: "authentication",
+    model: "fixture/offline",
+  },
+): CakeChatMemoryPause => ({
+  failure,
+  fit: { totalTokens: 301_000, limitTokens: 300_000, recovery },
+});
+
+it("keeps sending enabled when summaries fail with headroom and shows a dismissible notice", async () => {
+  using f = fixture(status, "project-chat");
+  const notice = { id: 0, n: 1, reason: "empty-summary", model: "fixture/offline" } as const;
+  f.publish(status, false, { notice });
+  const draft = f.owner.conversationSessionStore.composerStore.draftStore;
+  act(() => draft.setText("Next question"));
+  expect(f.owner.conversationSessionStore.canSubmit).toBe(true);
+  expect(screen.queryByLabelText(pausedLabel)).toBeNull();
+  const row = screen.getByLabelText("Memory summaries are failing");
+  expect(row.textContent).toContain("(offline)");
+  expect(row.textContent).toContain("The chat continues with full history.");
+  expect(within(row).queryByRole("button", { name: "Retry" })).toBeNull();
+  await userEvent.setup().click(within(row).getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByLabelText("Memory summaries are failing")).toBeNull();
+  // The same failure stays dismissed; a later different failure reappears.
+  f.publish(status, false, { notice });
+  expect(screen.queryByLabelText("Memory summaries are failing")).toBeNull();
+  f.publish(status, false, { notice: { ...notice, id: 2 } });
+  expect(screen.getByLabelText("Memory summaries are failing")).toBeTruthy();
+});
+
 it.each(["global", "project-chat"] as const)(
-  "shows %s's blocker beside the draft with a model picker and explicit Retry",
+  "pauses %s at the limit with honest copy, an inline summarization model and Retry",
   async (scope) => {
     using f = fixture(status, scope);
-    const blocker = { id: 0, n: 1, reason: "authentication", model: "fixture/offline" } as const;
-    f.publish(status, false, blocker);
+    f.publish(status, false, { pause: pause() });
     const draft = f.owner.conversationSessionStore.composerStore.draftStore;
     act(() => draft.setText("Keep this next question"));
-    expect(screen.getByLabelText("Chat paused: memory summarization failed").textContent).toContain(
-      "offline · Sign in",
-    );
+    const banner = screen.getByLabelText(pausedLabel);
+    expect(banner.textContent).toContain(pausedLabel);
+    expect(banner.textContent).toContain("needs about 301,000 tokens; the limit is 300,000");
+    expect(banner.textContent).toContain("offline · Sign in");
+    expect(banner.textContent).not.toMatch(/new chat|handoff/i);
     expect(f.owner.conversationSessionStore.canSubmit).toBe(false);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Model settings" }));
-    expect(screen.getByRole("combobox", { name: "Summarization model" })).toBeTruthy();
-    await user.keyboard("{Escape}");
+    // The picker sits inline in the banner, not behind another popover.
+    const picker = within(banner).getByRole("combobox", { name: "Summarization model" });
+    await user.selectOptions(picker, "inherit");
+    await waitFor(() =>
+      expect(f.savedPreferences.at(-1)?.summarizationModel).toEqual({ source: "inherit" }),
+    );
     const done = Promise.withResolvers<void>();
     f.retry.mockReturnValueOnce(done.promise);
-    await user.click(screen.getByRole("button", { name: /^Retry$/ }));
+    await waitFor(() =>
+      expect(
+        within(banner)
+          .getByRole("button", { name: /^Retry$/ })
+          .hasAttribute("disabled"),
+      ).toBe(false),
+    );
+    await user.click(within(banner).getByRole("button", { name: /^Retry$/ }));
     const retrying = screen.getByRole("button", { name: /^Retrying…/ });
     expect(retrying.hasAttribute("disabled")).toBe(true);
     // Not the faded primary fill: the busy state stays readable at full opacity.
     expect(retrying.className).toContain("disabled:opacity-100");
     expect(retrying.className).not.toContain("bg-primary");
+    // Retry runs after the chosen model is saved, so the live summarizer uses it.
+    expect(f.savedPreferences).toHaveLength(1);
     expect(f.retry).toHaveBeenCalledExactlyOnceWith(
       { sessionId: f.sessionId },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     await act(async () => done.resolve());
-    expect(screen.getByRole("button", { name: /^Retry$/ })).toBeTruthy();
     f.publish(status);
-    expect(screen.queryByText("Chat paused: memory summarization failed")).toBeNull();
+    expect(screen.queryByLabelText(pausedLabel)).toBeNull();
     expect(draft.text).toBe("Keep this next question");
   },
 );
 
+it.each([
+  ["prune", "Tool prune", false, "Keeps the dialogue: about 120,000 tokens after."],
+  [
+    "prune-drop",
+    "Tool prune + drop oldest messages",
+    true,
+    "About 120,000 tokens after. Dropped messages stay in the archive.",
+  ],
+] as const)(
+  "offers only the %s trim that makes the next turn fit",
+  async (kind, label, dropOldest, detail) => {
+    using f = fixture(status, "project-chat");
+    f.publish(status, false, { pause: pause({ kind, afterTokens: 120_000 }) });
+    const banner = screen.getByLabelText(pausedLabel);
+    expect(banner.textContent).toContain(detail);
+    const other = kind === "prune" ? "Tool prune + drop oldest messages" : "Tool prune";
+    expect(within(banner).queryByRole("button", { name: other })).toBeNull();
+    const done = Promise.withResolvers<void>();
+    f.trim.mockReturnValueOnce(done.promise);
+    await userEvent.setup().click(within(banner).getByRole("button", { name: label }));
+    expect(
+      within(banner)
+        .getByRole("button", { name: /^Trimming…/ })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    expect(
+      within(banner)
+        .getByRole("button", { name: /^Retry$/ })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    expect(f.trim).toHaveBeenCalledExactlyOnceWith(
+      { sessionId: f.sessionId, dropOldest },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(f.retry).not.toHaveBeenCalled();
+    await act(async () => done.resolve());
+  },
+);
+
+it.each([
+  [
+    { kind: "system-too-large", systemTokens: 310_000 },
+    "Chat paused: the system prompt is larger than the context limit",
+    "The system prompt (instructions and tools) alone is about 310,000 tokens, over this chat’s 300,000-token context limit.",
+  ],
+  [
+    { kind: "message-too-large", messageTokens: 299_500 },
+    "Chat paused: the latest message is larger than the context limit",
+    "Your latest message alone is about 299,500 tokens; with the system prompt it exceeds this chat’s 300,000-token context limit.",
+  ],
+] as const)("explains the %o dead end without useless buttons", (recovery, title, detail) => {
+  using f = fixture(status, "project-chat");
+  f.publish(status, false, { pause: pause(recovery) });
+  const banner = screen.getByLabelText(title);
+  expect(banner.textContent).toContain(detail);
+  expect(within(banner).queryAllByRole("button")).toHaveLength(0);
+  expect(within(banner).queryByRole("combobox")).toBeNull();
+  expect(screen.queryByLabelText(pausedLabel)).toBeNull();
+  expect(f.owner.conversationSessionStore.canSubmit).toBe(false);
+});
+
 it("names the summarization model briefly and keeps its full ID on hover", () => {
   using f = fixture(status, "project-chat");
   const model = "fireworks-300k/fireworks:accounts/fireworks/models/deepseek-v4p1-flash-1017";
-  f.publish(status, false, { id: 0, n: 1, reason: "authentication", model });
-  const banner = screen.getByLabelText("Chat paused: memory summarization failed");
+  f.publish(status, false, {
+    pause: pause(undefined, { id: 0, n: 1, reason: "authentication", model }),
+  });
+  const banner = screen.getByLabelText(pausedLabel);
   const name = within(banner).getByText("deepseek-v4p1-flash-1017", { exact: true });
   expect(name.getAttribute("title")).toBe(model);
   expect(name.className).toContain("truncate");
@@ -239,7 +383,7 @@ it("reserves the paused banner's height at the transcript bottom with an opaque 
       disconnect() {}
     },
   );
-  const label = "Chat paused: memory summarization failed";
+  const label = pausedLabel;
   // Pane bottom 800; composer top 650; the banner docks above it at 560. The dock's
   // transparent gradient padding starts higher (540) and must not count.
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
@@ -268,7 +412,7 @@ it("reserves the paused banner's height at the transcript bottom with an opaque 
     return box(0, 0);
   });
   using f = fixture(status, "project-chat", [], { embedded: false });
-  f.publish(status, false, { id: 0, n: 1, reason: "authentication", model: "fixture/offline" });
+  f.publish(status, false, { pause: pause() });
   act(() => notify());
   const banner = screen.getByLabelText(label);
   const chat = banner.closest<HTMLElement>('[data-slot="chat"]')!;
@@ -281,12 +425,14 @@ it("reserves the paused banner's height at the transcript bottom with an opaque 
 
 it("presents an invalid summarization request as a Cake bug, not a model choice", async () => {
   using f = fixture(status, "project-chat");
-  f.publish(status, false, { id: 0, n: 1, reason: "invalid-request", model: "fixture/offline" });
-  const banner = screen.getByLabelText("Chat paused: memory summarization failed");
+  f.publish(status, false, {
+    pause: pause(undefined, { id: 0, n: 1, reason: "invalid-request", model: "fixture/offline" }),
+  });
+  const banner = screen.getByLabelText(pausedLabel);
   expect(banner.textContent).toContain("Cake built an invalid summarization request");
   expect(banner.textContent).not.toContain("fixture/offline");
   expect(banner.textContent).not.toMatch(/choose/i);
-  expect(screen.queryByRole("button", { name: "Model settings" })).toBeNull();
+  expect(within(banner).queryByRole("combobox", { name: "Summarization model" })).toBeNull();
   await userEvent.setup().click(screen.getByRole("button", { name: /^Retry$/ }));
   expect(f.retry).toHaveBeenCalledOnce();
 });

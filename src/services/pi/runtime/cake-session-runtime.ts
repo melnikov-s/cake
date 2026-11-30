@@ -333,6 +333,8 @@ export interface CakeSessionRuntime {
   compact(instructions?: string): Promise<void>;
   compactMemory?(): Promise<void>;
   retryMemory?(): Promise<void>;
+  /** Limit-time recovery without a model call: prune tools, optionally drop the oldest dialogue. */
+  trimMemoryContext?(dropOldest: boolean): Promise<void>;
   assertMemoryReady?(): Promise<void>;
   compactIfIdle?(instructions?: string): Promise<IdleCompactionResult>;
   toolPruneIfIdle?(): Promise<IdleCompactionResult>;

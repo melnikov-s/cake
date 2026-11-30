@@ -121,6 +121,10 @@ export const SessionChatRpc = RpcGroup.make(
     payload: SessionChatTarget.fields,
     error: SessionChatError,
   }),
+  Rpc.make("sessionChats.trimMemoryContext", {
+    payload: { ...SessionChatTarget.fields, dropOldest: Schema.Boolean },
+    error: SessionChatError,
+  }),
   Rpc.make("sessionChats.compact", {
     payload: { ...SessionChatTarget.fields, instructions: Schema.optional(Schema.String) },
     error: SessionChatError,

@@ -4,7 +4,10 @@ import {
   decodeContextInspection,
   type ContextInspectionNode,
 } from "../../contracts/conversations/context-inspection";
-import type { CakeChatMemoryBlocker } from "../../contracts/cake-chats/memory-blocker";
+import type {
+  CakeChatMemoryBlocker,
+  CakeChatMemoryPause,
+} from "../../contracts/cake-chats/memory-blocker";
 import { ClientContext } from "./context/ClientContext";
 import { describeError } from "../lib/error-details";
 import { estimateContextTokens } from "../lib/context-token-estimate";
@@ -14,13 +17,17 @@ import {
   type CakeChatContextStatus,
 } from "../../contracts/cake-chats/context-policy";
 
+const memoryFailureKey = (failure: CakeChatMemoryBlocker) =>
+  `${failure.id}+${failure.n}:${failure.reason}:${failure.model ?? ""}`;
+
 /** Window-local context reader and explicit permanent-chat memory action. Browsing is read-only. */
 export class ContextInspectorStore extends Store<{
   sessionId: string;
   isPending(): boolean;
   isBusy(): boolean;
   status?(): CakeChatContextStatus | undefined;
-  memoryBlocker?(): CakeChatMemoryBlocker | undefined;
+  memoryPause?(): CakeChatMemoryPause | undefined;
+  memoryNotice?(): CakeChatMemoryBlocker | undefined;
   isStreaming?(): boolean;
 }> {
   private now = Date.now();
@@ -41,17 +48,31 @@ export class ContextInspectorStore extends Store<{
   get status() {
     return this.props.status?.();
   }
-  get memoryBlocker() {
-    return this.props.memoryBlocker?.();
+  get memoryPause() {
+    return this.props.memoryPause?.();
+  }
+
+  /** A background summary failure never blocks; its notice hides until a new failure. */
+  private dismissedNotice: string | undefined;
+  get memoryNotice() {
+    const notice = this.props.memoryNotice?.();
+    if (!notice || this.memoryPause) return undefined;
+    return this.dismissedNotice === memoryFailureKey(notice) ? undefined : notice;
+  }
+  dismissMemoryNotice() {
+    const notice = this.props.memoryNotice?.();
+    if (notice) this.dismissedNotice = memoryFailureKey(notice);
   }
 
   retryingMemory = false;
+  trimmingContext = false;
   memoryRetryError: string | undefined;
 
   get canRetryMemory() {
     return Boolean(
-      this.memoryBlocker &&
+      this.memoryPause &&
       !this.retryingMemory &&
+      !this.trimmingContext &&
       !(this.props.isStreaming?.() ?? this.props.isBusy()),
     );
   }
@@ -72,6 +93,25 @@ export class ContextInspectorStore extends Store<{
     }
   }
 
+  /** Offered only when the live fit check says the trim makes the next turn fit. */
+  async trimContext() {
+    const kind = this.memoryPause?.fit?.recovery.kind;
+    if (!this.canRetryMemory || this.signal.aborted) return;
+    if (kind !== "prune" && kind !== "prune-drop") return;
+    this.trimmingContext = true;
+    this.memoryRetryError = undefined;
+    try {
+      await ClientContext.consume(this)!.sessionChats.trimMemoryContext(
+        { sessionId: this.props.sessionId, dropOldest: kind === "prune-drop" },
+        { signal: this.signal },
+      );
+    } catch (error) {
+      if (!this.signal.aborted) this.memoryRetryError = describeError(error).message;
+    } finally {
+      if (!this.signal.aborted) this.trimmingContext = false;
+    }
+  }
+
   get cache() {
     return cakeChatCacheFreshness(this.status?.cache, this.now);
   }
@@ -88,8 +128,8 @@ export class ContextInspectorStore extends Store<{
       uncertain: "Uncertain",
       unknown: "Unknown",
     }[this.cache.state];
-    const next = this.memoryBlocker
-      ? "Paused — retry memory"
+    const next = this.memoryPause
+      ? "Paused — context full"
       : !this.status
         ? "Unknown"
         : this.status.activity === "summarizing"
@@ -107,7 +147,7 @@ export class ContextInspectorStore extends Store<{
   }
   get nextSend() {
     const status = this.status;
-    if (this.memoryBlocker) return "Chat paused — retry memory summarization";
+    if (this.memoryPause) return "Chat paused — context full and summaries failing";
     if (!status) return "Next message: context status unavailable";
     if (status.totalTokens === 0) return "Next message starts the conversation";
     if (status.activity) return "Preparing the next model context";
@@ -137,7 +177,7 @@ export class ContextInspectorStore extends Store<{
       !this.props.isPending() &&
       !this.props.isBusy() &&
       !this.status?.activity &&
-      !this.memoryBlocker &&
+      !this.memoryPause &&
       !this.compacting
     );
   }
