@@ -1,4 +1,8 @@
 import {
+  CakeChatMemoryHealRequest,
+  CakeChatMemoryHealResult,
+} from "../../contracts/cake-chats/memory-heal";
+import {
   AttachmentReadInput,
   AttachmentDisplayContent,
 } from "../../contracts/conversations/attachment-reference-control";
@@ -119,6 +123,11 @@ export const SessionChatRpc = RpcGroup.make(
   }),
   Rpc.make("sessionChats.retryMemory", {
     payload: SessionChatTarget.fields,
+    error: SessionChatError,
+  }),
+  Rpc.make("sessionChats.memoryHeal", {
+    payload: { ...SessionChatTarget.fields, request: CakeChatMemoryHealRequest },
+    success: CakeChatMemoryHealResult,
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.trimMemoryContext", {

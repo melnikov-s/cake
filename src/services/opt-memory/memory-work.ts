@@ -9,6 +9,7 @@ import {
   UnsupportedFastModeError,
   UnsupportedThinkingLevelError,
 } from "../../contracts/pi/model-data";
+import type { ProviderUsageObservation } from "../../contracts/pi/request-observation";
 
 /** The reusable core has no SDK context. Wait for either an adapter request or
  * its lifecycle cancellation, removing the listener when the request settles. */
@@ -31,27 +32,45 @@ export const MemoryFailureReason = Schema.Union([
 ]);
 export class MemorySummaryError extends Schema.TaggedError<MemorySummaryError>()(
   "MemorySummaryError",
-  { reason: MemoryFailureReason },
+  {
+    reason: MemoryFailureReason,
+    /** Short excerpt of the raw provider/resolution message, for logs and the stored
+     * failure only. Never forwarded to reports or model-facing error text. */
+    detail: Schema.optionalKey(Schema.String),
+  },
 ) {}
 
-/** Deliberately discard bodies, messages and causes at the memory boundary. Unknown
- * errors are not evidence of transience. Resolution/auth failures need user action. */
+/** Enough to tell one provider rejection from another without storing a response body. */
+const MEMORY_ERROR_CHARS = 500;
+/** Single-line, control-free and bounded: safe for a log line and a persisted node. */
+const memoryErrorExcerpt = (message: string, limit = MEMORY_ERROR_CHARS) => {
+  const line = message.replace(/[\p{Cc}\s]+/gu, " ").trim();
+  return line.length > limit ? `${line.slice(0, limit - 1)}…` : line;
+};
+const detail = (error: unknown) => {
+  const message = error instanceof Error ? memoryErrorExcerpt(error.message) : "";
+  return message ? { detail: message } : {};
+};
+
+/** Classify by category and keep only a bounded message excerpt, never bodies or causes.
+ * Unknown errors are not evidence of transience. Resolution/auth failures need user action. */
 const classify = (error: unknown): MemorySummaryError => {
   if (error instanceof MemorySummaryError) return error;
   if (error instanceof UnauthenticatedPiModelError)
-    return new MemorySummaryError({ reason: "authentication" });
+    return new MemorySummaryError({ reason: "authentication", ...detail(error) });
   if (
     error instanceof UnknownPiModelError ||
     error instanceof UnavailablePiModelError ||
     error instanceof UnsupportedFastModeError ||
     error instanceof UnsupportedThinkingLevelError
   )
-    return new MemorySummaryError({ reason: "configuration" });
+    return new MemorySummaryError({ reason: "configuration", ...detail(error) });
   return new MemorySummaryError({
     reason:
       error instanceof PiModelCompletionError
         ? (error.category ?? "completion-failed")
         : "completion-failed",
+    ...detail(error),
   });
 };
 
@@ -85,23 +104,36 @@ export const retryMemoryCompletion = Effect.fn("Memory.complete")(
     ),
 );
 
+/** Per-provider-call observation for accounting owners such as "Fix all". */
+export interface MemoryWorkHooks {
+  /** After every provider call, retries included, settled or not. */
+  readonly afterCall?: (call: { latencyMs: number }) => void;
+  readonly onUsage?: ProviderUsageObservation;
+}
+
 /** One serialized indexing/repair pass. A permanent model failure opens a local
  * circuit for the rest of this pass; it never spins across the historical backlog. */
-export function memoryWork(signal: AbortSignal) {
+export function memoryWork(signal: AbortSignal, hooks: MemoryWorkHooks = {}) {
   let calls = 0;
   let blocked: MemorySummaryError | undefined;
   const started = Date.now();
   return {
     signal,
+    onUsage: hooks.onUsage,
     metrics: () => ({ calls, elapsedMs: Date.now() - started }),
     async complete(operation: (signal: AbortSignal) => Promise<string>) {
       signal.throwIfAborted();
       if (blocked) throw blocked;
       try {
         return await Effect.runPromise(
-          retryMemoryCompletion((callSignal) => {
+          retryMemoryCompletion(async (callSignal) => {
             calls += 1;
-            return operation(AbortSignal.any([signal, callSignal]));
+            const at = Date.now();
+            try {
+              return await operation(AbortSignal.any([signal, callSignal]));
+            } finally {
+              hooks.afterCall?.({ latencyMs: Date.now() - at });
+            }
           }),
           { signal },
         );

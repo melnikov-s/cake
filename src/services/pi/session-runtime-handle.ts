@@ -1157,6 +1157,12 @@ export function createSessionRuntimeHandle(input: {
           throw new Error("Memory recovery is only available for permanent chats.");
         return runtime.retryMemory();
       }),
+    memoryHeal: (request) =>
+      call("memoryHeal", (runtime) => {
+        if (!runtime.memoryHeal)
+          throw new Error("Memory repair is only available for permanent chats.");
+        return runtime.memoryHeal(request);
+      }),
     trimMemoryContext: (dropOldest) =>
       call("trimMemoryContext", (runtime) => {
         if (!runtime.trimMemoryContext)

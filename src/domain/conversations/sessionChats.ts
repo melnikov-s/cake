@@ -1,3 +1,4 @@
+import type { CakeChatMemoryHealRequest } from "../../contracts/cake-chats/memory-heal";
 import * as artifactPresentationContext from "../artifacts/artifactPresentationContext";
 import { prepareForChat } from "../projects/projectTodos";
 import {
@@ -656,6 +657,16 @@ export const retryMemory = Effect.fn("SessionChats.retryMemory")(function* (
   const handle = yield* acquire(target.sessionId);
   yield* handle.retryMemory().pipe(asError("retryMemory"));
   yield* handle.publishSessionChanged().pipe(asError("retryMemory"));
+});
+
+/** The Context dialog's "Fix all"; progress also publishes with the chat's context status. */
+export const memoryHeal = Effect.fn("SessionChats.memoryHeal")(function* (
+  input: SessionChatTarget & { readonly request: CakeChatMemoryHealRequest },
+) {
+  const handle = yield* acquire(input.sessionId);
+  const result = yield* handle.memoryHeal(input.request).pipe(asError("memoryHeal"));
+  yield* handle.publishSessionChanged().pipe(asError("memoryHeal"));
+  return result;
 });
 
 export const trimMemoryContext = Effect.fn("SessionChats.trimMemoryContext")(function* (

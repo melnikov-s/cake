@@ -11,6 +11,9 @@ export const CakeChatMemoryBlocker = Schema.Struct({
   model: Schema.optionalKey(Schema.String),
   id: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   n: Schema.Int.check(Schema.isGreaterThan(0)),
+  /** Short excerpt of the provider's raw message, for the user and the log. Never sent to
+   * a model or into reports. */
+  error: Schema.optionalKey(Schema.String),
 });
 export interface CakeChatMemoryBlocker extends Schema.Schema.Type<typeof CakeChatMemoryBlocker> {}
 

@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { CakeChatMemoryHealProgress } from "./memory-heal";
 
 const tokens = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const CakeChatCacheRequest = Schema.Struct({
@@ -56,6 +57,8 @@ export const CakeChatContextStatus = Schema.Struct({
   cache: Schema.optionalKey(CakeChatCacheRequest),
   activity: Schema.optionalKey(Schema.Literals(["summarizing", "consolidating"])),
   lastSummary: Schema.optionalKey(CakeChatSummary),
+  /** Live "Fix all" progress; absent until started in this app session. */
+  memoryHeal: Schema.optionalKey(CakeChatMemoryHealProgress),
 });
 export interface CakeChatContextStatus extends Schema.Schema.Type<typeof CakeChatContextStatus> {}
 

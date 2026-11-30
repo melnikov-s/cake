@@ -1,3 +1,7 @@
+import type {
+  CakeChatMemoryHealRequest,
+  CakeChatMemoryHealResult,
+} from "../../contracts/cake-chats/memory-heal";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import type { CakeAntigravityInput } from "./runtime/antigravity-transcript";
 import type { InternalInput } from "../../contracts/conversations/internal-input";
@@ -300,6 +304,9 @@ export interface CakeSessionHandle {
   readonly compact: (instructions?: string) => Effect.Effect<void, PiSessionError>;
   readonly compactMemory: () => Effect.Effect<void, PiSessionError>;
   readonly retryMemory: () => Effect.Effect<void, PiSessionError>;
+  readonly memoryHeal: (
+    request: CakeChatMemoryHealRequest,
+  ) => Effect.Effect<CakeChatMemoryHealResult, PiSessionError>;
   readonly trimMemoryContext: (dropOldest: boolean) => Effect.Effect<void, PiSessionError>;
   readonly compactIfIdle: (
     instructions?: string,

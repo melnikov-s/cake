@@ -1,5 +1,6 @@
 import { Schema, Struct } from "effect";
-import type { CompletionChat } from "../../contracts/pi/model-data";
+import type { CompletionChat, CompletionFailureCategory } from "../../contracts/pi/model-data";
+import type { ProviderUsageObservation } from "../../contracts/pi/request-observation";
 import { CakeChatMemoryBlocker } from "../../contracts/cake-chats/memory-blocker";
 import { MEMORY_INPUT_BYTES, MEMORY_NODE_BYTES, memoryBytes, utf8Slice } from "./memory-policy";
 import {
@@ -15,6 +16,11 @@ export const MemoryDegradation = Schema.Struct({
   reason: MemoryFailureReason,
   attempts: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   model: Schema.optionalKey(Schema.String),
+  /** Short excerpt of the last failed call's raw message (see memoryErrorExcerpt). */
+  error: Schema.optionalKey(Schema.String),
+  /** The heal generation (SUMMARY_HEAL_GENERATIONS) this failure was recorded under. Absent:
+   * before healing existed. */
+  healGeneration: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type MemoryDegradation = Schema.Schema.Type<typeof MemoryDegradation>;
 export const MemoryNode = Schema.Struct({
@@ -66,6 +72,20 @@ export const initialMemoryTreeState = (): MemoryTreeState => ({
   parts: [],
 });
 
+/** A degraded node the heal can rebuild now; `children` are its valid sources when merged. */
+export type HealCandidate = {
+  readonly node: StoredNode;
+  readonly children?: readonly [StoredNode, StoredNode];
+};
+/** A rebuilt node persisted unattached: `target` is the entry it replaces. */
+export const HealReplacement = Schema.Struct({
+  id: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  n: Schema.Int.check(Schema.isGreaterThan(0)),
+  target: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  entry: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type HealReplacement = Schema.Schema.Type<typeof HealReplacement>;
+
 export type SourceRange = { readonly fromEntryId: number; readonly throughEntryId: number };
 export type AnchoredNode = StoredNode & SourceRange;
 /** Bound one request's <input>: head and tail of an oversized original, never a model overflow. */
@@ -94,6 +114,60 @@ const excerpt = (sources: readonly string[], limit = MEMORY_NODE_BYTES) => {
   );
 };
 
+/**
+ * Failure categories that were Cake bugs, by the Cake fix that made them succeed. A degraded
+ * node whose reason is listed under a generation newer than its own healGeneration is
+ * rebuilt by the Context dialog's "Fix all"; a rebuild that fails again is stamped with the
+ * current generation, so it is not retried until a later fix adds a generation. Genuine model
+ * failures (transient, output-limit, empty, tool calls...) are never listed. To requeue a newly
+ * fixed Cake bug, append a generation naming its reasons and fix.
+ */
+export type SummaryHealGenerations = ReadonlyArray<{
+  readonly generation: number;
+  readonly reasons: readonly CompletionFailureCategory[];
+  readonly fix: string;
+}>;
+const SUMMARY_HEAL_GENERATIONS: SummaryHealGenerations = [
+  {
+    generation: 1,
+    reasons: ["configuration", "invalid-request"],
+    fix: "Chat summaries accept system prompts over 32,000 characters (78cac1ea5)",
+  },
+];
+const currentHealGeneration = (generations: SummaryHealGenerations) =>
+  Math.max(0, ...generations.map(({ generation }) => generation));
+/** Its own summary failed for a reason a Cake fix newer than the failure has resolved. */
+const isHealableFailure = (node: MemoryNode, generations: SummaryHealGenerations) => {
+  const failure = node.degraded;
+  return (
+    failure !== undefined &&
+    generations.some(
+      ({ generation, reasons }) =>
+        generation > (failure.healGeneration ?? 0) &&
+        reasons.some((reason) => reason === failure.reason),
+    )
+  );
+};
+/** Degraded only because a source below it is; rebuildable once its children are valid. */
+const isDependentNode = (node: MemoryNode) =>
+  node.children !== undefined &&
+  isDegradedMemoryNode(node) &&
+  (node.degraded === undefined || node.degraded.reason === "degraded-source");
+
+/** One failed summary, for the log line; `error` is a bounded excerpt, never a body. */
+export interface MemorySummaryFailure {
+  readonly id: number;
+  readonly n: number;
+  readonly fromEntryId?: number;
+  readonly throughEntryId?: number;
+  readonly reason: MemoryDegradation["reason"];
+  readonly model?: string;
+  readonly attempts: number;
+  /** UTF-8 bytes of instructions + request context + correction turns. */
+  readonly requestBytes: number;
+  readonly error?: string;
+}
+
 export class MemoryRangeError extends Schema.TaggedError<MemoryRangeError>()("MemoryRangeError", {
   reason: Schema.Literals(["invalid-range", "not-ready"]),
   message: Schema.String,
@@ -111,11 +185,16 @@ export interface MemoryTreeOptions {
   readonly extractive?: boolean;
   readonly onConsolidating?: () => void;
   readonly onExcerpt?: (line: { id: number; n: number } & SourceRange & MemoryDegradation) => void;
+  /** Exactly once per summary that ends without a usable answer. */
+  readonly onFailure?: (failure: MemorySummaryFailure) => void;
+  /** Defaults to SUMMARY_HEAL_GENERATIONS; tests model a Cake upgrade with an older table. */
+  readonly healGenerations?: SummaryHealGenerations;
   readonly summarize: (input: {
     instructions: string;
     context: string;
     signal: AbortSignal;
     onModel?: (model: string) => void;
+    onUsage?: ProviderUsageObservation;
     previous?: readonly { role: "user" | "assistant"; text: string }[];
     tools?: CompletionChat["tools"];
   }) => Promise<string>;
@@ -134,6 +213,8 @@ export interface MemoryTreeAdapter {
     assigned: (entry: number) => void,
     signal: AbortSignal,
   ) => Promise<void>;
+  /** Persist an immutable node without touching the tree state; returns its entry. */
+  readonly appendNode: (node: MemoryNode, signal: AbortSignal) => Promise<number>;
   readonly original: (entry: number, signal: AbortSignal) => Promise<string>;
   readonly context: (
     signal: AbortSignal,
@@ -143,6 +224,9 @@ export interface MemoryTreeAdapter {
 
 export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTreeOptions) {
   const { state, node, save, render } = adapter;
+  const healGenerations = options.healGenerations ?? SUMMARY_HEAL_GENERATIONS;
+  const healGeneration = currentHealGeneration(healGenerations);
+  const healable = (item: MemoryNode) => isHealableFailure(item, healGenerations);
   // Follow only the two boundary paths, never scan a summary's entire subtree.
   // Existing immutable nodes already carry all provenance; no index migration or
   // lifetime cache is needed to recover bounds after restart.
@@ -206,7 +290,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
   const summarize = async (
     sources: readonly string[],
     prefix: string,
-    task: { id: number; n: number },
+    task: { id: number; n: number; range?: () => Promise<SourceRange> },
     work: MemoryWork,
     shared: { instructions: string; tools: CompletionChat["tools"] },
     strictFailure = false,
@@ -231,6 +315,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     let attempts = 0;
     let model: string | undefined;
     let reason: MemoryDegradation["reason"] = "completion-failed";
+    let detail: string | undefined;
     for (let attempt = 0; attempt < 5; attempt += 1) {
       let answer: string;
       try {
@@ -244,6 +329,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
               context,
               previous: [...previous],
               signal,
+              ...(work.onUsage ? { onUsage: work.onUsage } : null),
               onModel: (selected) => {
                 model = selected.slice(0, 256);
               },
@@ -258,6 +344,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
         work.signal.throwIfAborted();
         if (!(error instanceof MemorySummaryError)) throw error;
         reason = error.reason;
+        detail = error.detail;
         break;
       }
       if (shortest === undefined || memoryBytes(answer) < memoryBytes(shortest)) shortest = answer;
@@ -275,18 +362,52 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     // Public chat-memory spec: five attempts, retain the shortest, measure real
     // view bytes. It explicitly tolerates slight oversize, not arbitrary truncation.
     if (shortest !== undefined) return { text: shortest };
+    const failed =
+      reason !== "completion-skipped" &&
+      reason !== "missing-original" &&
+      reason !== "degraded-source";
+    // A summary skipped by the pass's open circuit (attempts 0) repeats the failure already
+    // logged for the call that opened it.
+    if (failed && attempts > 0 && options.onFailure) {
+      const range = await task.range?.().catch(() => undefined);
+      options.onFailure({
+        id: task.id,
+        n: task.n,
+        ...range,
+        reason,
+        ...(model === undefined ? null : { model }),
+        attempts,
+        requestBytes:
+          memoryBytes(shared.instructions) +
+          memoryBytes(context) +
+          previous.reduce((total, turn) => total + memoryBytes(turn.text), 0),
+        ...(detail === undefined ? null : { error: detail }),
+      });
+    }
     if (
       strictFailure &&
       reason !== "completion-skipped" &&
       reason !== "missing-original" &&
       reason !== "degraded-source"
     ) {
-      const failure = { id: task.id, n: task.n, reason };
-      throw new MemoryIndexSummaryError(model === undefined ? failure : { ...failure, model });
+      const failure = {
+        id: task.id,
+        n: task.n,
+        reason,
+        ...(model === undefined ? null : { model }),
+        ...(detail === undefined ? null : { error: detail }),
+      };
+      throw new MemoryIndexSummaryError(failure);
     }
     return {
       text: excerpt(sources),
-      degraded: model === undefined ? { reason, attempts } : { reason, attempts, model },
+      degraded: {
+        reason,
+        attempts,
+        ...(model === undefined ? null : { model }),
+        ...(detail === undefined ? null : { error: detail }),
+        ...(failed ? { healGeneration } : null),
+      },
     };
   };
 
@@ -553,10 +674,21 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
           }
           sources = children.map((child) => child.text);
         }
+        const range =
+          job.n === 1
+            ? async () => ({ fromEntryId: job.original!, throughEntryId: job.original! })
+            : async () => {
+                const [left, right] = await Promise.all(
+                  [job.left!, job.right!].map(async (link) =>
+                    sourceRange(await node(resolve(link), signal), signal),
+                  ),
+                );
+                return { fromEntryId: left!.fromEntryId, throughEntryId: right!.throughEntryId };
+              };
         return summarize(
           sources,
           context,
-          job,
+          { id: job.id, n: job.n, range },
           {
             ...work,
             signal,
@@ -738,7 +870,13 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
         try {
           if (found.original !== undefined)
             sources = [await adapter.original(found.original, work.signal)];
-          const summary = await summarize(sources, "", found, work, shared);
+          const summary = await summarize(
+            sources,
+            "",
+            { id: found.id, n: found.n, range: () => sourceRange(found, work.signal) },
+            work,
+            shared,
+          );
           value = { ...value, ...summary };
           if (summary.degraded)
             value = {
@@ -794,6 +932,183 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     await save(current, work.signal);
     return { attempted, repaired, calls: work.metrics().calls, automaticRetry: false as const };
   };
+  /** Every node the heal can rebuild now, newest history first: right subtrees before left,
+   * children before parents. A parent waits until a later pass, after its children are valid.
+   * Pruned at valid nodes, whose subtrees are valid. Read-only; undefined while indexing is
+   * pending, since the forest is about to change. */
+  const healCandidates = async (signal: AbortSignal, limit: number) => {
+    const current = await state(signal);
+    if (current.pending) return undefined;
+    const found: HealCandidate[] = [];
+    const visit = async (item: StoredNode): Promise<boolean> => {
+      signal.throwIfAborted();
+      if (!isDegradedMemoryNode(item)) return true;
+      if (found.length >= limit) return false;
+      let sources: [StoredNode, StoredNode] | undefined;
+      if (item.children) {
+        const [left, right] = await Promise.all(item.children.map((entry) => node(entry, signal)));
+        const rightValid = await visit(right!);
+        const leftValid = await visit(left!);
+        if (leftValid && rightValid) sources = [left!, right!];
+      }
+      if (found.length >= limit) return false;
+      if (
+        item.original !== undefined
+          ? healable(item)
+          : sources !== undefined && (isDependentNode(item) || healable(item))
+      )
+        found.push(sources ? { node: item, children: sources } : { node: item });
+      return false;
+    };
+    for (const root of [...current.forest].reverse()) {
+      if (found.length >= limit) break;
+      await visit(await node(root.entry, signal));
+    }
+    return found;
+  };
+
+  /** Rebuilds still owed, counting each degraded ancestor that will merge once its subtree heals.
+   * Full walk of the degraded region; callers refresh it occasionally, not per node. */
+  const healEstimate = async (signal: AbortSignal) => {
+    const current = await state(signal);
+    let broken = 0;
+    // A subtree is healable when every degraded node in it is; its rebuilds count either way.
+    const walk = async (item: StoredNode): Promise<{ healable: boolean; rebuilds: number }> => {
+      signal.throwIfAborted();
+      if (!isDegradedMemoryNode(item)) return { healable: true, rebuilds: 0 };
+      if (healable(item)) broken += 1;
+      if (item.original !== undefined)
+        return healable(item) ? { healable: true, rebuilds: 1 } : { healable: false, rebuilds: 0 };
+      if (!item.children) return { healable: false, rebuilds: 0 };
+      const results = [];
+      for (const entry of item.children) results.push(await walk(await node(entry, signal)));
+      const below = results.reduce((total, result) => total + result.rebuilds, 0);
+      const fixable =
+        results.every((result) => result.healable) && (isDependentNode(item) || healable(item));
+      return { healable: fixable, rebuilds: below + (fixable ? 1 : 0) };
+    };
+    let rebuilds = 0;
+    for (const root of current.forest)
+      rebuilds += (await walk(await node(root.entry, signal))).rebuilds;
+    return { broken, rebuilds };
+  };
+
+  /** One candidate's rebuild, persisted as an unattached node (see healFold). Returns
+   * `{ unavailable }` when the summary model itself is unusable now (configuration, authentication, transient)
+   * or the work refused the call: nothing is stamped, so the node stays eligible. */
+  const healNode = async (candidate: HealCandidate, work: MemoryWork) => {
+    const { node: found, children: sources } = candidate;
+    work.signal.throwIfAborted();
+    let texts: string[];
+    if (sources) texts = sources.map((child) => child.text);
+    else {
+      try {
+        texts = [await adapter.original(found.original!, work.signal)];
+      } catch (error) {
+        work.signal.throwIfAborted();
+        if (!(error instanceof MemorySummaryError) || error.reason !== "missing-original")
+          throw error;
+        texts = [];
+      }
+    }
+    let value: MemoryNode = Struct.omit(found, ["entry"]);
+    if (!texts.length)
+      value = {
+        ...value,
+        text: "Original content unavailable.",
+        degraded: { reason: "missing-original", attempts: found.degraded?.attempts ?? 0 },
+      };
+    else {
+      const summary = await summarize(
+        texts,
+        "",
+        { id: found.id, n: found.n, range: () => sourceRange(found, work.signal) },
+        work,
+        await adapter.context(work.signal),
+      );
+      if (
+        summary.degraded &&
+        ["configuration", "authentication", "transient", "completion-skipped"].includes(
+          summary.degraded.reason,
+        )
+      )
+        return { unavailable: summary.degraded.reason };
+      value = summary.degraded
+        ? {
+            ...value,
+            text: summary.text,
+            degraded: {
+              ...summary.degraded,
+              attempts: (found.degraded?.attempts ?? 0) + summary.degraded.attempts,
+              healGeneration,
+            },
+          }
+        : { ...Struct.omit(value, ["degraded"]), text: summary.text };
+    }
+    const replacement = await adapter.appendNode(value, work.signal);
+    if (value.degraded)
+      options.onExcerpt?.({
+        id: found.id,
+        n: found.n,
+        ...(await sourceRange(found, work.signal)),
+        ...value.degraded,
+      });
+    return {
+      replacement: { id: found.id, n: found.n, target: found.entry, entry: replacement },
+      healed: value.degraded === undefined,
+    };
+  };
+
+  /** Attach rebuilt nodes: republish each provenance path to its forest root and remap the
+   * views, in one state save. A target no longer in the tree (repaired meanwhile) is dropped.
+   * Returns false, changing nothing, while indexing is pending; the caller retries later. */
+  const healFold = async (replacements: readonly HealReplacement[], signal: AbortSignal) => {
+    const current = await state(signal);
+    if (current.pending) return false;
+    if (!replacements.length) return true;
+    const direct = new Map(replacements.map((item) => [item.target, item.entry]));
+    const swaps = new Map<number, number>();
+    const covers = (found: StoredNode) =>
+      replacements.some((item) => item.id >= found.id && item.id + item.n <= found.id + found.n);
+    const rebuild = async (found: StoredNode): Promise<number> => {
+      signal.throwIfAborted();
+      const replaced = direct.get(found.entry);
+      if (replaced !== undefined) {
+        swaps.set(found.entry, replaced);
+        return replaced;
+      }
+      if (!found.children || !covers(found)) return found.entry;
+      const left = await rebuild(await node(found.children[0], signal));
+      const right = await rebuild(await node(found.children[1], signal));
+      if (left === found.children[0] && right === found.children[1]) return found.entry;
+      let value: MemoryNode = { ...Struct.omit(found, ["entry"]), children: [left, right] };
+      // A still-degraded ancestor re-excerpts its now better sources, as repair does.
+      if (isDegradedMemoryNode(found))
+        value = {
+          ...value,
+          text: excerpt(await usableSources({ ...value, entry: found.entry }, signal)),
+        };
+      const entry = await adapter.appendNode(value, signal);
+      swaps.set(found.entry, entry);
+      return entry;
+    };
+    for (const root of current.forest) await rebuild(await node(root.entry, signal));
+    if (!swaps.size) return true;
+    const replace = (entry: number) => swaps.get(entry) ?? entry;
+    current.forest = current.forest.map((range) => ({ ...range, entry: replace(range.entry) }));
+    const remap = (parts: Part[]) =>
+      parts.map((part) => ({
+        ...part,
+        entry: replace(part.entry),
+        ancestors: part.ancestors.map(replace),
+      }));
+    current.parts = remap(current.parts);
+    if (current.reference) current.reference.parts = remap(current.reference.parts);
+    signal.throwIfAborted();
+    await save(current, signal);
+    return true;
+  };
+
   const children = async (found: StoredNode, signal: AbortSignal) =>
     Promise.all((found.children ?? []).map((ref) => node(ref, signal)));
   return {
@@ -809,5 +1124,9 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     repair,
     lookupIndexed,
     children,
+    healCandidates,
+    healEstimate,
+    healNode,
+    healFold,
   };
 }

@@ -14,3 +14,13 @@ export type ProviderRequestObservation = (
   },
   settings: { reasoning?: string; maxTokens: number; fastMode: boolean },
 ) => ProviderRequestObserver;
+
+/** Token and cost accounting of one settled provider call, as the provider reported it. */
+export type ProviderUsageObservation = (usage: {
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+  /** USD; 0 when the provider or catalog has no pricing. */
+  readonly costUsd: number;
+}) => void;

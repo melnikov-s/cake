@@ -1,3 +1,7 @@
+import type {
+  CakeChatMemoryHealRequest,
+  CakeChatMemoryHealResult,
+} from "../../../contracts/cake-chats/memory-heal";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
 import {
   ModelRuntime,
@@ -333,6 +337,8 @@ export interface CakeSessionRuntime {
   compact(instructions?: string): Promise<void>;
   compactMemory?(): Promise<void>;
   retryMemory?(): Promise<void>;
+  /** "Fix all" for Cake-caused summary failures: preview, start or cancel. */
+  memoryHeal?(request: CakeChatMemoryHealRequest): Promise<CakeChatMemoryHealResult>;
   /** Limit-time recovery without a model call: prune tools, optionally drop the oldest dialogue. */
   trimMemoryContext?(dropOldest: boolean): Promise<void>;
   assertMemoryReady?(): Promise<void>;

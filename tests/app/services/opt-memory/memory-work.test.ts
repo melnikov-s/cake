@@ -36,7 +36,10 @@ it.effect("retries a proven transient failure after bounded backoff, then succee
   }),
 );
 
-it.effect("exhausts the transient retry budget without exposing the provider body", () =>
+/** The provider message may reach logs and the stored failure only as the bounded `detail`. */
+const outsideDetail = ({ detail: _, ...rest }: MemorySummaryError) => JSON.stringify(rest);
+
+it.effect("exhausts the transient retry budget, keeping the provider message only as detail", () =>
   Effect.gen(function* () {
     let calls = 0;
     const fiber = yield* Effect.forkChild(
@@ -58,7 +61,8 @@ it.effect("exhausts the transient retry budget without exposing the provider bod
     const error = yield* Fiber.join(fiber);
     expect(calls).toBe(MEMORY_SUMMARY_ATTEMPTS);
     expect(error.reason).toBe("transient");
-    expect(JSON.stringify(error)).not.toMatch(/SECRET_TOKEN|PRIVATE_BODY/);
+    expect(outsideDetail(error)).not.toMatch(/SECRET_TOKEN|PRIVATE_BODY/);
+    expect(error.detail).toBe("SECRET_TOKEN PRIVATE_BODY");
   }),
 );
 
@@ -95,7 +99,7 @@ it.effect.each(stochasticReasons)("reports %s only after every attempt failed th
     );
     expect(error.reason).toBe(reason);
     expect(calls).toBe(MEMORY_SUMMARY_ATTEMPTS);
-    expect(JSON.stringify(error)).not.toContain("PRIVATE_ARGUMENTS");
+    expect(outsideDetail(error)).not.toContain("PRIVATE_ARGUMENTS");
   }),
 );
 
@@ -115,7 +119,22 @@ it.effect.each([
       }),
     );
     expect(calls).toBe(1);
-    expect(JSON.stringify(failure)).not.toContain("PRIVATE_BODY");
+    expect(outsideDetail(failure)).not.toContain("PRIVATE_BODY");
+  }),
+);
+
+it.effect("bounds the raw-error detail to one short line", () =>
+  Effect.gen(function* () {
+    const failure = yield* Effect.flip(
+      retryMemoryCompletion(async () => {
+        throw new PiModelCompletionError({
+          message: `400 Bad Request\r\n\t{"error":"${"x".repeat(2_000)}"}`,
+          category: "invalid-request",
+        });
+      }),
+    );
+    expect(failure.detail).toMatch(/^400 Bad Request \{"error":"x+…$/);
+    expect(failure.detail).toHaveLength(500);
   }),
 );
 

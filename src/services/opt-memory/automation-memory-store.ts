@@ -89,7 +89,7 @@ export function createAutomationMemoryStore(database: DatabaseSync) {
     note,
     adapter(
       memoryId: OptMemoryId,
-    ): Pick<MemoryTreeAdapter, "state" | "node" | "save" | "append" | "original"> {
+    ): Pick<MemoryTreeAdapter, "state" | "node" | "save" | "append" | "appendNode" | "original"> {
       return {
         state: async (signal) => {
           signal.throwIfAborted();
@@ -129,6 +129,14 @@ export function createAutomationMemoryStore(database: DatabaseSync) {
             assigned(Number(result.lastInsertRowid));
             save(memoryId, state);
           });
+        },
+        appendNode: async (node, signal) => {
+          signal.throwIfAborted();
+          return Number(
+            database
+              .prepare("INSERT INTO memory_nodes(memory_id, data) VALUES (?, ?)")
+              .run(memoryId, JSON.stringify(node)).lastInsertRowid,
+          );
         },
         original: async (entry, signal) => {
           signal.throwIfAborted();

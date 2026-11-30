@@ -22,7 +22,10 @@ import {
   type PiModelResolutionError,
 } from "../../contracts/pi/model-data";
 
-import type { ProviderRequestObservation } from "../../contracts/pi/request-observation";
+import type {
+  ProviderRequestObservation,
+  ProviderUsageObservation,
+} from "../../contracts/pi/request-observation";
 
 /** Paths and failed checks only. Schema decoding never reports input values here,
  * so prompt and context text cannot reach logs or error messages. */
@@ -66,6 +69,7 @@ export interface PiModelsAdapter {
   readonly complete: (
     input: BoundedCompletionInputValue,
     observeRequest?: ProviderRequestObservation,
+    observeUsage?: ProviderUsageObservation,
   ) => Effect.Effect<string, unknown>;
 }
 
@@ -87,6 +91,7 @@ export class PiModels extends Context.Service<
     readonly complete: (
       input: BoundedCompletionInputValue,
       observeRequest?: ProviderRequestObservation,
+      observeUsage?: ProviderUsageObservation,
     ) => Effect.Effect<
       string,
       PiModelCatalogError | PiModelResolutionError | PiModelCompletionError
@@ -212,6 +217,7 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
   const complete = Effect.fn("PiModels.complete")(function* (
     input: BoundedCompletionInputValue,
     observeRequest?: ProviderRequestObservation,
+    observeUsage?: ProviderUsageObservation,
   ) {
     const kind = input.chat === undefined ? "utility" : "chat";
     const decoded = yield* Schema.decodeUnknownEffect(
@@ -237,7 +243,7 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
         category: "configuration",
       });
     yield* resolve(decoded.selection);
-    const completion = adapter.complete(decoded, observeRequest).pipe(
+    const completion = adapter.complete(decoded, observeRequest, observeUsage).pipe(
       Effect.mapError((cause) =>
         cause instanceof PiModelCompletionError
           ? cause

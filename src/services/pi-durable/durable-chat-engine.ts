@@ -42,6 +42,8 @@ import { durableInputPresentation } from "./durable-input-presentation";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import { durableContextMetadata } from "./durable-context-metadata";
 import { createDurableChatMemory, type DurableMemoryOptions } from "./durable-chat-memory";
+import { createDurableMemoryHeal } from "./durable-memory-heal";
+import type { CakeChatMemoryHealRequest } from "../../contracts/cake-chats/memory-heal";
 import { withoutDurableInputPresentation } from "./durable-input-presentation";
 import { MemorySummaryError, memoryWork } from "../opt-memory/memory-work";
 import { MemoryIndexSummaryError } from "../opt-memory/memory-tree";
@@ -204,6 +206,7 @@ export async function openDurableChatEngine(options: {
   const closing = new AbortController();
   let root: Conversation;
   let memory: ReturnType<typeof createDurableChatMemory>;
+  let heal: ReturnType<typeof createDurableMemoryHeal> | undefined;
   let activity: CakeChatContextStatus["activity"];
   let contextRevision = 0;
   let compacting = false;
@@ -279,10 +282,16 @@ export async function openDurableChatEngine(options: {
       } catch (error) {
         signal.throwIfAborted();
         if (!(error instanceof MemoryIndexSummaryError)) throw error;
-        const { id, n, reason, model } = error;
+        const { id, n, reason, model, error: detail } = error;
         const resume = batch.resume ?? batch.retry?.resume;
         await root.commit(async (tx) => {
-          const failure = model === undefined ? { id, n, reason } : { id, n, reason, model };
+          const failure = {
+            id,
+            n,
+            reason,
+            ...(model === undefined ? null : { model }),
+            ...(detail === undefined ? null : { error: detail }),
+          };
           const state = await tx.doc(BlockerDoc, root.id);
           // With headroom the unsummarized originals simply stay in the active
           // context; later maintenance retries the same persisted range.
@@ -334,8 +343,11 @@ export async function openDurableChatEngine(options: {
   let maintenanceAbort: AbortController | undefined;
   let foreground = 0;
   const maintain = () => {
-    if (closing.signal.aborted || foreground > 0 || maintenance || pendingCutoff === undefined)
-      return;
+    if (closing.signal.aborted || foreground > 0 || maintenance) return;
+    // Nothing new to index: a started "Fix all" may continue.
+    if (pendingCutoff === undefined) return heal?.resume();
+    // Normal summarization comes first.
+    heal?.pause();
     let consumed = false;
     let work: ReturnType<typeof memoryWork> | undefined;
     maintenance = (async () => {
@@ -365,6 +377,7 @@ export async function openDurableChatEngine(options: {
         maintenanceAbort = undefined;
         maintenance = undefined;
         if (consumed && pendingCutoff !== undefined) maintain();
+        else heal?.resume();
       });
   };
   const models = durableModelFacade(options.models, {
@@ -374,6 +387,7 @@ export async function openDurableChatEngine(options: {
       let preparationWork: ReturnType<typeof memoryWork> | undefined;
       foreground += 1;
       maintenanceAbort?.abort();
+      heal?.pause();
       void (async () => {
         const signal = streamOptions?.signal
           ? AbortSignal.any([closing.signal, streamOptions.signal])
@@ -870,6 +884,31 @@ export async function openDurableChatEngine(options: {
           ),
         ),
     });
+    heal = createDurableMemoryHeal({
+      harness,
+      root,
+      memory,
+      closing: closing.signal,
+      now,
+      onChanged: () => options.onChanged(),
+      onReport: options.onReport,
+      // Attaching rebuilt nodes rewrites the tree state: serialize it with indexing.
+      exclusive: (run) => {
+        const result = worker.then(run);
+        worker = result.then(
+          () => undefined,
+          () => undefined,
+        );
+        return result;
+      },
+      idle: async () =>
+        !closing.signal.aborted &&
+        foreground === 0 &&
+        maintenance === undefined &&
+        !compacting &&
+        !(await harness.snapshot(LiveDoc, root.id, BACKGROUND_CONTEXT))?.run &&
+        !(await readBlocker(closing.signal)),
+    });
     await memory.initializeToolPolicy(closing.signal);
     await root.commit(async (tx) => {
       await tx.doc(ChatMetadataDoc, root.id);
@@ -1035,6 +1074,8 @@ export async function openDurableChatEngine(options: {
       memoryNotice,
       assertMemoryReady,
       memoryBlockerDocumentKind,
+      /** "Fix all": preview, start or cancel rebuilding Cake-caused summary failures. */
+      memoryHeal: (request: CakeChatMemoryHealRequest) => heal!.request(request),
       /** Recovery uses the persisted work window and the live settings port. The
        * SDK continuation reuses the committed input, never copy-submits text. */
       async retryMemory() {
@@ -1042,6 +1083,7 @@ export async function openDurableChatEngine(options: {
         compacting = true;
         foreground += 1;
         maintenanceAbort?.abort();
+        heal?.pause();
         const signal = closing.signal;
         const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
         try {
@@ -1099,6 +1141,7 @@ export async function openDurableChatEngine(options: {
         compacting = true;
         foreground += 1;
         maintenanceAbort?.abort();
+        heal?.pause();
         const context = withAbortSignal(closing.signal, BACKGROUND_CONTEXT);
         try {
           await maintenance;
@@ -1145,6 +1188,7 @@ export async function openDurableChatEngine(options: {
         compacting = true;
         foreground += 1;
         maintenanceAbort?.abort();
+        heal?.pause();
         const signal = closing.signal;
         const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
         try {
@@ -1245,6 +1289,8 @@ export async function openDurableChatEngine(options: {
         if (cache) Object.assign(status, { cache });
         if (activity) Object.assign(status, { activity });
         if (policy?.lastSummary) Object.assign(status, { lastSummary: policy.lastSummary });
+        const healing = heal?.progress();
+        if (healing && healing.state !== "idle") Object.assign(status, { memoryHeal: healing });
         return status;
       },
       async contextInspection(cwd: string) {
@@ -1268,6 +1314,7 @@ export async function openDurableChatEngine(options: {
           harness.close(BACKGROUND_CONTEXT),
         );
         closing.abort();
+        await shutdownDiagnostics.promise("durable.memory.heal", resource, () => heal?.close());
         await shutdownDiagnostics.promise(
           "durable.memory.maintenance",
           resource,

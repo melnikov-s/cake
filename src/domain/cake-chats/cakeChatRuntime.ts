@@ -911,6 +911,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 maximumOutputCharacters: 4_096,
               },
               input.observeRequest,
+              input.onUsage,
             ),
             { signal: input.signal },
           );

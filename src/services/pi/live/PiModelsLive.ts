@@ -14,7 +14,10 @@ import type {
 import type { TSchema } from "typebox";
 import { Cache, Clock, Duration, Effect, Exit, Layer, Option, Schema, Semaphore } from "effect";
 import { makePiModels, PiModels, type PiProviderAuthInteraction } from "../PiModels";
-import type { ProviderRequestObservation } from "../../../contracts/pi/request-observation";
+import type {
+  ProviderRequestObservation,
+  ProviderUsageObservation,
+} from "../../../contracts/pi/request-observation";
 import type {
   BoundedCompletionInput,
   PiModel,
@@ -323,6 +326,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
       const complete = Effect.fn("PiModelsLive.complete")(function* (
         input: BoundedCompletionInput,
         observeRequest?: ProviderRequestObservation,
+        observeUsage?: ProviderUsageObservation,
       ) {
         const runtime = yield* getRuntime();
         const model = runtime.getModel(input.selection.provider, input.selection.modelId);
@@ -441,6 +445,13 @@ export const makePiModelsLive = (agentDirectory: string) =>
             try {
               response = await runtime.completeSimple(model, modelContext, options);
               capture?.settle(response.stopReason === "error" || response.stopReason === "aborted");
+              observeUsage?.({
+                input: response.usage.input,
+                output: response.usage.output,
+                cacheRead: response.usage.cacheRead,
+                cacheWrite: response.usage.cacheWrite,
+                costUsd: response.usage.cost.total,
+              });
             } catch (error) {
               capture?.settle(true);
               throw error;
@@ -449,7 +460,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
               throw new PiModelCompletionError({
                 message: response.errorMessage,
                 // Pi returns provider failures as assistant messages, not rejected Promises.
-                // Classify in memory, never retain the provider body in memory diagnostics.
+                // Memory keeps only a bounded one-line excerpt for its log and failed node.
                 category:
                   /\b(?:401|403)\b|unauthenticated|unauthorized|invalid.?api.?key|authentication/i.test(
                     response.errorMessage,

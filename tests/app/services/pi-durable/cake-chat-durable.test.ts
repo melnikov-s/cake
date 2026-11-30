@@ -116,6 +116,7 @@ async function fixture(
     retry?: HarnessSettings["retry"];
     toolExecution?: HarnessSettings["toolExecution"];
     onInputConsumed?: Parameters<typeof openDurableChatEngine>[0]["onInputConsumed"];
+    healGenerations?: DurableMemoryOptions["healGenerations"];
   } = {},
 ) {
   const f = durableModels(answer);
@@ -176,7 +177,12 @@ async function fixture(
         "<cake-chat-instructions>Always use worktrees</cake-chat-instructions>",
       tools: [zoom],
     },
-    memory: { budget: () => budget, summarize, strictSummaryFailures: setup.strictSummaryFailures },
+    memory: {
+      budget: () => budget,
+      summarize,
+      strictSummaryFailures: setup.strictSummaryFailures,
+      ...(setup.healGenerations ? { healGenerations: setup.healGenerations } : null),
+    },
     contextLimitTokens: () => contextLimit,
     now: () => clock,
     settings: {
@@ -1148,6 +1154,86 @@ it("backfills a range a former long-prompt configuration failure left unsummariz
   expect((await f.view()).complete).toBe(true);
   expect(await f.notice()).toBeUndefined();
   expect(provider.requests.length).toBeGreaterThan(0);
+});
+
+it("fixes pre-fix Cake summary failures only on request, giving way to a chat turn", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cake-memory-heal-"));
+  cleanup.unshift(() => rm(directory, { recursive: true, force: true }));
+  const database = join(directory, "chat.sqlite");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  // Cake before the fix: every summary call was rejected by a Cake bug.
+  const before = await fixture(
+    undefined,
+    20_000,
+    await openNodeSqliteStorage(database),
+    undefined,
+    false,
+    false,
+    {
+      healGenerations: [],
+      summarize: async () => {
+        throw new MemorySummaryError({ reason: "configuration" });
+      },
+    },
+  );
+  for (let i = 0; i < 4; i += 1) await before.send(`DETAIL_${i} `.repeat(100), `before-${i}`);
+  await before.view();
+  await before.engine.close();
+  warn.mockRestore();
+
+  let held = true;
+  const aborted = vi.fn();
+  const f = await fixture(
+    undefined,
+    20_000,
+    await openNodeSqliteStorage(database),
+    undefined,
+    false,
+    false,
+    {
+      summarize: async ({ signal }) => {
+        if (held) {
+          held = false;
+          signal.addEventListener("abort", aborted, { once: true });
+          await new Promise((_, reject) =>
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+          );
+        }
+        return "talk: rebuilt summary " + "s".repeat(300);
+      },
+    },
+  );
+  // Opening the chat starts nothing.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(f.summarize).not.toHaveBeenCalled();
+  expect((await f.engine.contextStatus(durableModel)).memoryHeal).toBeUndefined();
+  const preview = (await f.engine.memoryHeal({ action: "preview" })).preview!;
+  expect(preview.broken).toBeGreaterThan(0);
+  expect(preview.estimatedCalls).toBeGreaterThanOrEqual(preview.broken);
+
+  await f.engine.memoryHeal({ action: "start" });
+  await vi.waitFor(() => expect(f.summarize).toHaveBeenCalled());
+  expect((await f.engine.contextStatus(durableModel)).memoryHeal).toMatchObject({
+    state: "running",
+    concurrency: 4,
+  });
+  // A chat turn takes priority: the rebuild in flight is cancelled, the turn answers.
+  await f.send("Next question", "turn");
+  expect(aborted).toHaveBeenCalledOnce();
+  expect(f.requests.length).toBeGreaterThan(0);
+  await vi.waitFor(
+    async () =>
+      expect((await f.engine.contextStatus(durableModel)).memoryHeal).toMatchObject({
+        state: "done",
+        failed: 0,
+        remaining: 0,
+      }),
+    { timeout: 5_000 },
+  );
+  expect((await f.engine.memoryHeal({ action: "preview" })).preview).toEqual({
+    broken: 0,
+    estimatedCalls: 0,
+  });
 });
 
 it("stops memory preparation without withdrawing queued input", async () => {

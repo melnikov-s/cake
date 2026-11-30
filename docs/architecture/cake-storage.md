@@ -568,6 +568,23 @@ then continues the same input. Originals, the memory index and Zoom are untouche
 the next memory rebuild backfills real summaries for the dropped range. Version-1
 blockers from idle failures migrate to notices.
 
+Every failed summary call logs one main-process `console.warn` line (category, model,
+memory line and original range, request bytes, and a bounded single-line raw-error
+excerpt). The degraded node keeps the same excerpt plus `healGeneration`, the Cake fix
+generation it failed under. Summaries that failed because of a since-fixed Cake bug are
+listed by generation in `SUMMARY_HEAL_GENERATIONS` (`memory-tree.ts`). Generation 1 covers
+`configuration` and `invalid-request` from the old 32,000-character instructions cap.
+Nothing rebuilds them automatically. The Context dialog's **Fix all** calls
+`sessionChats.memoryHeal` (`memory-heal.ts`): `preview` counts broken summaries and
+rebuild calls, `start` rebuilds newest history first (children before parents, 1–8 in
+flight, default 4) between chat turns and normal summarization, and `cancel` stops.
+Progress is published as `CakeChatContextStatus.memoryHeal`. Finished rebuilds wait in
+`cake.chat-memory-heal` until they are attached to the tree, so cancel, a turn or a
+restart never loses one; after a restart, start again to continue. A rebuild that fails
+with a model failure is stamped with the current generation and is not retried until a
+later generation lists its category. An unusable summary model (configuration,
+authentication, transient) stops the run without stamping anything.
+
 The Context surface's **Compact now** action explicitly prepares and commits the same
 OptMem memory handoff for an idle permanent Project Chat or global Cake Chat, without
 waiting for cache expiry or a context threshold. It does not use the SDK's ordinary

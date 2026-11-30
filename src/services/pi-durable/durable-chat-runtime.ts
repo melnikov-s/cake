@@ -1185,6 +1185,12 @@ export async function createDurableCakeChatRuntime(
       await engine.retryMemory();
       publish();
     },
+    async memoryHeal(request) {
+      if (disposed) throw new Error("The Cake runtime has been disposed");
+      const result = await engine.memoryHeal(request);
+      publish();
+      return result;
+    },
     async trimMemoryContext(dropOldest) {
       agy?.requireIdle();
       if (disposed) throw new Error("The Cake runtime has been disposed");

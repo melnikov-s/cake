@@ -18,6 +18,7 @@ import {
   getCurrentTools,
 } from "@earendil-works/pi-durable-ai/utils/transcript";
 import { CompletionChat } from "../../contracts/pi/model-data";
+import type { ProviderUsageObservation } from "../../contracts/pi/request-observation";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { MEMORY_COMPACTOR_PROMPT } from "./durable-memory-policy";
@@ -31,6 +32,7 @@ import {
   type AnchoredNode,
   type StoredNode,
   type MemoryTreeOptions,
+  type MemorySummaryFailure,
   isDegradedMemoryNode,
   MEMORY_DEGRADED_WARNING,
 } from "../opt-memory/memory-tree";
@@ -91,6 +93,11 @@ const AntigravityStateDoc = defineDoc<ChatMemoryState>({
 });
 const AntigravityNodeEntry = defineEntry<MemoryNode>("cake.chat-memory-antigravity-node/v1");
 
+/** One main-process log line per failed summary. The excerpt is bounded and single-line
+ * (memoryErrorExcerpt); request size is bytes, never the request itself. */
+const logMemorySummaryFailure = (failure: MemorySummaryFailure) =>
+  console.warn("Cake Chat memory summary failed", failure);
+
 // SAFETY: SDK ids are branded numbers; values here come from Durable or schema-validated persisted Id fields.
 const entryId = (value: number) => value as EntryId;
 
@@ -100,11 +107,15 @@ export interface DurableMemoryOptions {
   readonly onConsolidating?: () => void;
   /** Safe category/model/range diagnostics; never provider bodies or causes. */
   readonly onExcerpt?: MemoryTreeOptions["onExcerpt"];
+  /** One call per failed summary, with a bounded raw-error excerpt, for the log. */
+  readonly onFailure?: MemoryTreeOptions["onFailure"];
+  readonly healGenerations?: MemoryTreeOptions["healGenerations"];
   readonly summarize: (input: {
     instructions: string;
     context: string;
     signal: AbortSignal;
     onModel?: (model: string) => void;
+    onUsage?: ProviderUsageObservation;
     previous?: readonly { role: "user" | "assistant"; text: string }[];
     tools?: CompletionChat["tools"];
   }) => Promise<string>;
@@ -267,6 +278,11 @@ export function createDurableChatMemory(
           Object.assign(await tx.doc(memoryState, root.id), current);
         }, contextFor(signal));
       },
+      appendNode: (value, signal) =>
+        root.commit(
+          async (tx) => (await tx.appendEntry(memoryNode, root.id, { data: value })).id,
+          contextFor(signal),
+        ),
       original: async (ref, signal) => {
         const original = (await storage.entry(root.id, entryId(ref), contextFor(signal)))?.entry;
         if (!original) throw new MemorySummaryError({ reason: "missing-original" });
@@ -292,7 +308,12 @@ export function createDurableChatMemory(
         ? (nodes) => nodes.map((node) => node.text.replace(/\p{Cc}+/gu, " ").trim()).join("\n")
         : render,
     },
-    { ...options, extractive: Boolean(transportSource), compactionPolicy: MEMORY_COMPACTOR_PROMPT },
+    {
+      ...options,
+      onFailure: options.onFailure ?? logMemorySummaryFailure,
+      extractive: Boolean(transportSource),
+      compactionPolicy: MEMORY_COMPACTOR_PROMPT,
+    },
   );
   const { anchored, save, fitViews, plan, build, lookupIndexed } = tree;
 
@@ -551,5 +572,15 @@ export function createDurableChatMemory(
       })),
     };
   };
-  return { initializeToolPolicy, synchronize, zoom, inspect, repair: tree.repair };
+  return {
+    initializeToolPolicy,
+    synchronize,
+    zoom,
+    inspect,
+    repair: tree.repair,
+    healCandidates: tree.healCandidates,
+    healEstimate: tree.healEstimate,
+    healNode: tree.healNode,
+    healFold: tree.healFold,
+  };
 }
