@@ -196,7 +196,9 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
     await update(0, 0);
     await expect(activity).toHaveCount(0);
     await expect(attention).toHaveCount(0);
-    await expect(page.getByText("No eligible to-dos", { exact: true })).toBeVisible();
+    // Without a live pick the strip collapses completely: no placeholder row or reserved cap.
+    await expect(page.getByText("Recommended next", { exact: true })).toHaveCount(0);
+    await expect(page.locator('[data-slot="inset-disclosures"]')).toHaveCount(0);
     await expect(composer).toHaveValue("Keep this unsent draft");
     await update(3, 2);
     await expect(activity).toHaveAttribute("aria-expanded", "false");

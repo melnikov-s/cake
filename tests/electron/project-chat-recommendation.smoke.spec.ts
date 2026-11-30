@@ -144,8 +144,15 @@ test("Project Chat projects a model pick live, opens the real to-do and restores
     };
     const pickLabel = `Recommended next: ${todo.title}`;
     let page = await openChat();
-    await expect(page.getByText("No to-do picked yet")).toBeVisible();
     const composer = page.getByRole("combobox", { name: "Message Project Chat" });
+    await expect(composer).toBeVisible();
+    await expect(page.getByText("Recommended next", { exact: true })).toHaveCount(0);
+    await expect(page.locator('.workbench-composer [data-slot="inset-disclosures"]')).toHaveCount(
+      0,
+    );
+    await page
+      .locator(".workbench-composer")
+      .screenshot({ path: testInfo.outputPath("recommended-next-empty.png") });
     await composer.fill(prompt);
     await page.getByRole("button", { name: "Send", exact: true }).click();
     const recommended = page.getByRole("button", { name: pickLabel });

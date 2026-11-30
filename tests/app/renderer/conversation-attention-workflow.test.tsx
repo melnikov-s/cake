@@ -37,7 +37,7 @@ const item: ProjectTodo = {
 };
 const chat = `project-chat:${"a".repeat(64)}`;
 
-it("keeps the next-action slot current without changing the attention queue", () => {
+it("shows the next-action slot only for a live pick, without changing the attention queue", () => {
   const recommended: ProjectTodo = {
     id: "00000000-0000-4000-8000-000000000012",
     title: "Verify the release",
@@ -59,11 +59,16 @@ it("keeps the next-action slot current without changing the attention queue", ()
     sessions: [{ sessionId: chat, title: "Project Chat", projectPath: "/cake" }],
   });
   const session = fixture.root.cakeChatCollectionStore.registry.load(chat);
-  render(
+  const { container } = render(
     <StoreProvider store={fixture.root}>
       <CakeChatComposerHeader session={session} />
     </StoreProvider>,
   );
+  // No pick leaves no row, placeholder or empty strip behind.
+  const expectNoRow = () => {
+    expect(screen.queryByText("Recommended next")).toBeNull();
+    expect(container.innerHTML).toBe("");
+  };
   let revision = 1;
   const publish = (items: ProjectTodo[], picked?: typeof recommendation) =>
     act(() =>
@@ -84,9 +89,9 @@ it("keeps the next-action slot current without changing the attention queue", ()
       }),
     );
   const pick = () => screen.queryByRole("button", { name: "Recommended next: Verify the release" });
-  expect(screen.getByText("No eligible to-dos")).toBeTruthy();
+  expectNoRow();
   publish([recommended]);
-  expect(screen.getByText("No to-do picked yet")).toBeTruthy();
+  expectNoRow();
 
   publish([recommended], recommendation);
   expect(pick()).toBeTruthy();
@@ -109,13 +114,13 @@ it("keeps the next-action slot current without changing the attention queue", ()
   ]) {
     publish(items, recommendation);
     expect(pick()).toBeNull();
-    expect(screen.getByText("No eligible to-dos")).toBeTruthy();
+    expectNoRow();
   }
 
   publish([recommended], recommendation);
   publish([recommended]);
   expect(pick()).toBeNull();
-  expect(screen.getByText("No to-do picked yet")).toBeTruthy();
+  expectNoRow();
 });
 
 it.each(["send", "reader", "navigation", "none"])(

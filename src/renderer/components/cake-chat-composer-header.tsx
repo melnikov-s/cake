@@ -13,6 +13,9 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
   session: CakeChatSessionStore;
 }) {
   const attentionCount = session.todos.attentionItems.length;
+  // Only a live pick earns a row; no pick or a stale one leaves no placeholder.
+  const recommendation =
+    session.isProjectChat && !attentionCount ? session.composerRecommendation : undefined;
   return (
     <ConversationActivity
       placement="composer"
@@ -20,7 +23,7 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
       subagents={session.subagentActivityStore}
       sideChat={session.conversationSessionStore.sideChatStore}
       composerNextAction={
-        session.isProjectChat && !attentionCount ? <RecommendedNext session={session} /> : undefined
+        recommendation && <RecommendedNext session={session} recommendation={recommendation} />
       }
       composerSections={
         attentionCount
@@ -54,22 +57,11 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
 
 const RecommendedNext = observer(function RecommendedNext({
   session,
+  recommendation,
 }: {
   session: CakeChatSessionStore;
+  recommendation: NonNullable<CakeChatSessionStore["composerRecommendation"]>;
 }) {
-  const recommendation = session.composerRecommendation;
-  if (!recommendation)
-    return (
-      <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-1.5 px-2.5 text-xs">
-        <span className="shrink-0 text-muted-foreground" aria-hidden="true">
-          <TodoIcon size={12} />
-        </span>
-        <span className="font-medium">Recommended next</span>
-        <span className="text-muted-foreground">
-          {session.todos.openItems.length ? "No to-do picked yet" : "No eligible to-dos"}
-        </span>
-      </div>
-    );
   const { item, reason } = recommendation;
   const title = textPreview(item.title);
   const description = textPreview(reason);
