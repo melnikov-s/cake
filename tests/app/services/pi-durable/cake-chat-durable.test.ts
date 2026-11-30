@@ -87,7 +87,9 @@ import {
   addPresentationModeReminder,
   presentationModeFromReminder,
 } from "../../../../src/contracts/conversations/presentation-mode-reminders";
-import { PiModelCompletionError } from "../../../../src/contracts/pi/model-data";
+import { PiModelCompletionError, type PiModel } from "../../../../src/contracts/pi/model-data";
+import { makePiModelsLayer, PiModels } from "../../../../src/services/pi/PiModels";
+import { MemorySummaryError } from "../../../../src/services/opt-memory/memory-work";
 import type { ProjectSessionPresentationMode } from "../../../../src/contracts/project-sessions/project-session-presentation";
 import {
   addResponseModeReminder,
@@ -109,6 +111,7 @@ async function fixture(
   setup: {
     summarize?: DurableMemoryOptions["summarize"];
     strictSummaryFailures?: boolean;
+    instructions?: string;
     retry?: HarnessSettings["retry"];
     toolExecution?: HarnessSettings["toolExecution"];
     onInputConsumed?: Parameters<typeof openDurableChatEngine>[0]["onInputConsumed"];
@@ -167,7 +170,9 @@ async function fixture(
     registry,
     agent: {
       model: { provider: "fixture", modelId: "fixture" },
-      instructions: "<cake-chat-instructions>Always use worktrees</cake-chat-instructions>",
+      instructions:
+        setup.instructions ??
+        "<cake-chat-instructions>Always use worktrees</cake-chat-instructions>",
       tools: [zoom],
     },
     memory: { budget: () => budget, summarize, strictSummaryFailures: setup.strictSummaryFailures },
@@ -1054,6 +1059,91 @@ it("keeps Cake Chat's canonical instructions across compaction and ordinary run 
   await f.send("After changing instructions", "third");
   expect(JSON.stringify(f.requests.at(-1))).toContain("Genuinely changed Cake Chat instructions");
   expect(await systemCount()).toBe(count + 1);
+});
+
+/** Summaries cross the real PiModels request boundary into a fake provider adapter. */
+function piModelsSummarizer() {
+  const summarizer: PiModel = {
+    provider: "fixture-provider",
+    providerName: "Fixture",
+    id: "summarizer",
+    name: "Summarizer",
+    reasoning: false,
+    supportedThinkingLevels: ["off"],
+    fastMode: false,
+    input: ["text"],
+    authenticated: true,
+    available: true,
+    authTypes: ["api_key"],
+  };
+  const requests: { instructions: string }[] = [];
+  const layer = makePiModelsLayer({
+    loadCatalog: () => Effect.succeed([summarizer]),
+    loadNonChatCatalog: () => Effect.succeed([]),
+    refreshCatalog: () => Effect.void,
+    login: () => Effect.void,
+    logout: () => Effect.void,
+    complete: (input) =>
+      Effect.sync(() => {
+        requests.push({ instructions: input.instructions });
+        return "talk: summarized long-prompt history";
+      }),
+  });
+  const summarize: DurableMemoryOptions["summarize"] = (input) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* (yield* PiModels).complete({
+          selection: {
+            provider: summarizer.provider,
+            modelId: summarizer.id,
+            thinkingLevel: "off",
+            fastMode: false,
+          },
+          instructions: input.instructions,
+          context: input.context,
+          chat: { tools: input.tools ?? [], previous: input.previous ?? [] },
+          maximumOutputCharacters: 4_096,
+        });
+      }).pipe(Effect.provide(layer)),
+      { signal: input.signal },
+    );
+  return { requests, summarize };
+}
+const longChatInstructions = `<cake-chat-instructions>${"Self-healing project rule. ".repeat(2_500)}</cake-chat-instructions>`;
+
+it("summarizes a chat whose system prompt exceeds 32,000 characters without a blocker", async () => {
+  const provider = piModelsSummarizer();
+  const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, false, false, {
+    strictSummaryFailures: true,
+    instructions: longChatInstructions,
+    summarize: provider.summarize,
+  });
+  await f.send("Hello", "first");
+  await f.send("LONG_DETAIL ".repeat(300), "long");
+  await f.view();
+  expect(await f.blocker()).toBeUndefined();
+  expect(provider.requests.length).toBeGreaterThan(0);
+  expect(provider.requests[0]!.instructions.length).toBeGreaterThan(65_000);
+  expect(provider.requests[0]!.instructions).toContain("Self-healing project rule.");
+});
+
+it("retries a blocker left by the former long-prompt configuration failure", async () => {
+  const provider = piModelsSummarizer();
+  const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, false, false, {
+    strictSummaryFailures: true,
+    instructions: longChatInstructions,
+    summarize: async () => {
+      throw new MemorySummaryError({ reason: "configuration" });
+    },
+  });
+  await f.send("Hello", "first");
+  await f.send("LONG_DETAIL ".repeat(300), "long");
+  await f.view().catch(() => undefined);
+  expect(await f.blocker()).toMatchObject({ reason: "configuration" });
+  f.summarize.mockImplementation(provider.summarize);
+  await f.engine.retryMemory();
+  expect(await f.blocker()).toBeUndefined();
+  expect(provider.requests.length).toBeGreaterThan(0);
 });
 
 it("stops memory preparation without withdrawing queued input", async () => {

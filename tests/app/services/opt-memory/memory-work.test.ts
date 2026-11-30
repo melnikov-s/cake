@@ -109,3 +109,17 @@ it.effect("opens a per-pass circuit for permanent configuration failures", () =>
     expect(calls).toBe(1);
   }),
 );
+
+it.effect("keeps a request Cake built invalidly out of the model circuit and retry budget", () =>
+  Effect.promise(async () => {
+    const work = memoryWork(new AbortController().signal);
+    let calls = 0;
+    const operation = async () => {
+      calls += 1;
+      throw new PiModelCompletionError({ message: "PRIVATE_SHAPE", category: "invalid-request" });
+    };
+    await expect(work.complete(operation)).rejects.toMatchObject({ reason: "invalid-request" });
+    await expect(work.complete(operation)).rejects.toMatchObject({ reason: "invalid-request" });
+    expect(calls).toBe(2);
+  }),
+);

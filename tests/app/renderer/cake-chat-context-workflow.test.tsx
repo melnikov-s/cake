@@ -206,6 +206,18 @@ it.each(["global", "project-chat"] as const)(
   },
 );
 
+it("presents an invalid summarization request as a Cake bug, not a model choice", async () => {
+  using f = fixture(status, "project-chat");
+  f.publish(status, false, { id: 0, n: 1, reason: "invalid-request", model: "fixture/offline" });
+  const banner = screen.getByLabelText("Chat paused: memory summarization failed");
+  expect(banner.textContent).toContain("Cake built an invalid summarization request");
+  expect(banner.textContent).not.toContain("fixture/offline");
+  expect(banner.textContent).not.toMatch(/choose/i);
+  expect(screen.queryByRole("button", { name: "Model settings" })).toBeNull();
+  await userEvent.setup().click(screen.getByRole("button", { name: /^Retry$/ }));
+  expect(f.retry).toHaveBeenCalledOnce();
+});
+
 it("keeps compaction failure visible without a success or refresh, and permits an explicit retry", async () => {
   using f = fixture();
   f.compact.mockRejectedValueOnce(new Error("Memory preparation failed"));

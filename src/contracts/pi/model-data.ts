@@ -86,17 +86,35 @@ export const CompletionChat = Schema.Struct({
 });
 export interface CompletionChat extends Schema.Schema.Type<typeof CompletionChat> {}
 
-export const BoundedCompletionInput = Schema.Struct({
+const completionFields = {
   selection: ModelSelection,
-  instructions: nonEmptyBoundedString(32_000),
   context: Schema.String.check(Schema.isMaxLength(262_144)),
-  chat: Schema.optionalKey(CompletionChat),
   maximumOutputCharacters: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32_000 })),
   /** Omit for lifecycle-cancelled work such as conversation memory catch-up. */
   timeoutMs: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 120_000 })),
   ),
+};
+
+/** One-off utility work (titles, rankings): Cake writes these short instructions itself. */
+export const UtilityCompletionInput = Schema.Struct({
+  ...completionFields,
+  instructions: nonEmptyBoundedString(32_000),
+  chat: Schema.optionalKey(Schema.Never),
 });
+export interface UtilityCompletionInput extends Schema.Schema.Type<typeof UtilityCompletionInput> {}
+
+/** Memory summaries reuse the chat's own system prompt for its cache prefix, so they
+ * accept any prompt length the chat's turns accept. */
+export const ChatCompletionInput = Schema.Struct({
+  ...completionFields,
+  instructions: Schema.String.check(Schema.isMinLength(1)),
+  chat: CompletionChat,
+});
+export interface ChatCompletionInput extends Schema.Schema.Type<typeof ChatCompletionInput> {}
+
+/** Decode by kind (`chat` present or not) so a failure names the kind's own limit. */
+export type BoundedCompletionInput = UtilityCompletionInput | ChatCompletionInput;
 
 export class UnknownPiModelError extends Schema.TaggedError<UnknownPiModelError>()(
   "UnknownPiModelError",
@@ -147,6 +165,8 @@ export class PiProviderAuthError extends Schema.TaggedError<PiProviderAuthError>
 
 export const CompletionFailureCategory = Schema.Literals([
   "configuration",
+  /** Cake built a request its own contract rejects: a Cake bug, never a model choice. */
+  "invalid-request",
   "authentication",
   "transient",
   "empty-summary",
@@ -164,7 +184,6 @@ export class PiModelCompletionError extends Schema.TaggedError<PiModelCompletion
 export type ThinkingLevel = typeof ThinkingLevel.Type;
 export interface PiModel extends Schema.Schema.Type<typeof PiModel> {}
 export interface ModelSelection extends Schema.Schema.Type<typeof ModelSelection> {}
-export interface BoundedCompletionInput extends Schema.Schema.Type<typeof BoundedCompletionInput> {}
 export type PiModelResolutionError =
   | UnknownPiModelError
   | UnauthenticatedPiModelError

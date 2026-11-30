@@ -95,6 +95,8 @@ export function memoryWork(signal: AbortSignal) {
       } catch (error) {
         signal.throwIfAborted();
         const failure = classify(error);
+        // An invalid-request failure is Cake's own malformed input, not evidence that
+        // the chosen model is unusable, so it never trips the model circuit.
         if (failure.reason === "configuration" || failure.reason === "authentication")
           blocked = failure;
         throw failure;

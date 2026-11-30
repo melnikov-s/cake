@@ -2,9 +2,9 @@ import {
   antigravityDesktopOnly,
   isAntigravityModel,
 } from "../../contracts/model-presets/antigravity-model";
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer, Schema, SchemaIssue } from "effect";
 import {
-  BoundedCompletionInput,
+  ChatCompletionInput,
   ModelSelection,
   PiModel,
   PiNonChatModel,
@@ -16,12 +16,21 @@ import {
   UnknownPiModelError,
   UnsupportedFastModeError,
   UnsupportedThinkingLevelError,
+  UtilityCompletionInput,
   type BoundedCompletionInput as BoundedCompletionInputValue,
   type ModelSelection as ModelSelectionValue,
   type PiModelResolutionError,
 } from "../../contracts/pi/model-data";
 
 import type { ProviderRequestObservation } from "../../contracts/pi/request-observation";
+
+/** Paths and failed checks only. Schema decoding never reports input values here,
+ * so prompt and context text cannot reach logs or error messages. */
+const issueFormatter = SchemaIssue.makeFormatterStandardSchemaV1();
+const describeIssues = (issue: SchemaIssue.Issue) =>
+  issueFormatter(issue)
+    .issues.map(({ path, message }) => `${message} at ${JSON.stringify(path ?? [])}`)
+    .join("; ");
 
 export interface PiProviderAuthInteraction {
   readonly request: (input: {
@@ -204,10 +213,22 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
     input: BoundedCompletionInputValue,
     observeRequest?: ProviderRequestObservation,
   ) {
-    const decoded = yield* Schema.decodeUnknownEffect(BoundedCompletionInput)(input).pipe(
+    const kind = input.chat === undefined ? "utility" : "chat";
+    const decoded = yield* Schema.decodeUnknownEffect(
+      kind === "chat" ? ChatCompletionInput : UtilityCompletionInput,
+    )(input).pipe(
+      Effect.tapError((error) =>
+        Effect.logWarning("Cake built an invalid model completion request", {
+          kind,
+          issues: describeIssues(error.issue),
+        }),
+      ),
       Effect.mapError(
-        (cause) =>
-          new PiModelCompletionError({ message: cause.message, category: "configuration" }),
+        (error) =>
+          new PiModelCompletionError({
+            message: `Cake built an invalid ${kind} completion request: ${describeIssues(error.issue)}`,
+            category: "invalid-request",
+          }),
       ),
     );
     if (isAntigravityModel(decoded.selection))

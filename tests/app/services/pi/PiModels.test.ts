@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { Cache, Deferred, Effect, Fiber, Ref } from "effect";
+import { Cache, Deferred, Effect, Fiber, Layer, Logger, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, it as vitestIt, vi } from "vitest";
 import {
@@ -549,6 +549,84 @@ describe("PiModels", () => {
       assert.deepEqual(received?.selection, selection);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("accepts a chat summary carrying a system prompt longer than any utility bound", () => {
+    let received: Parameters<PiModelsAdapter["complete"]>[0] | undefined;
+    const instructions = "Project Chat system prompt. ".repeat(2_400);
+    assert.ok(instructions.length > 65_000);
+    const layer = makePiModelsLayer({
+      loadCatalog: () => Effect.succeed([model()]),
+      loadNonChatCatalog: () => Effect.succeed([]),
+      refreshCatalog: () => Effect.void,
+      login: () => Effect.void,
+      logout: () => Effect.void,
+      complete: (input) =>
+        Effect.sync(() => {
+          received = input;
+          return "summary";
+        }),
+    });
+    return Effect.gen(function* () {
+      const result = yield* (yield* PiModels).complete({
+        selection,
+        instructions,
+        context: "Compaction: compress message 0",
+        chat: { tools: [], previous: [] },
+        maximumOutputCharacters: 4_096,
+      });
+      assert.equal(result, "summary");
+      assert.equal(received?.instructions, instructions);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "reports a request Cake built invalidly as invalid-request for every model, logging only its shape",
+    () => {
+      const logs: string[] = [];
+      let completions = 0;
+      const second = model({ provider: "fireworks", id: "deepseek", name: "DeepSeek" });
+      const layer = makePiModelsLayer({
+        loadCatalog: () => Effect.succeed([model(), second]),
+        loadNonChatCatalog: () => Effect.succeed([]),
+        refreshCatalog: () => Effect.void,
+        login: () => Effect.void,
+        logout: () => Effect.void,
+        complete: () =>
+          Effect.sync(() => {
+            completions += 1;
+            return "unreachable";
+          }),
+      }).pipe(
+        Layer.provideMerge(
+          Logger.layer([Logger.make((event) => logs.push(JSON.stringify(event.message)))]),
+        ),
+      );
+      return Effect.gen(function* () {
+        const models = yield* PiModels;
+        const categories = [];
+        for (const chosen of [
+          selection,
+          { ...selection, provider: "fireworks", modelId: "deepseek" },
+        ]) {
+          const error = yield* Effect.flip(
+            models.complete({
+              selection: chosen,
+              instructions: "PRIVATE_PROMPT ".repeat(3_000),
+              context: "PRIVATE_CONTEXT",
+              maximumOutputCharacters: 80,
+            }),
+          );
+          categories.push(error._tag === "PiModelCompletionError" ? error.category : error._tag);
+        }
+        assert.deepEqual(categories, ["invalid-request", "invalid-request"]);
+        assert.equal(completions, 0);
+        assert.equal(logs.length, 2);
+        assert.match(logs[0]!, /instructions/);
+        assert.match(logs[0]!, /32000/);
+        assert.doesNotMatch(logs.join("\n"), /PRIVATE_PROMPT|PRIVATE_CONTEXT/);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("finishes lifecycle-owned memory completion after more than two minutes", () =>
     Effect.gen(function* () {
