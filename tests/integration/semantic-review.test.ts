@@ -1,0 +1,69 @@
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { NodeFileSystem } from "@effect/platform-node-shared";
+import { Effect, Layer } from "effect";
+import { expect, it } from "vitest";
+import { inspect } from "../../src/domain/worktrees/semanticReview";
+import { makeGitLive } from "../../src/services/git/GitLive";
+import { fakeProjectAccess } from "../helpers/fakes/projectAccess";
+it("reviews committed TypeScript declarations and raw patches, never dirty source", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "semantic-git-"));
+  const git = (...args: string[]) => promisify(execFile)("git", args, { cwd });
+  const file = join(cwd, "api [1].ts");
+  try {
+    await git("init", "-b", "main");
+    await git("config", "user.email", "fixture@example.test");
+    await git("config", "user.name", "Fixture");
+    await writeFile(
+      file,
+      "export interface Result { ok: boolean }\nexport function read(){return false}\nexport type Legacy = number;\n",
+    );
+    await git("add", ".");
+    await git("commit", "-m", "Base");
+    const base = (await git("rev-parse", "HEAD")).stdout.trim();
+    await git("checkout", "-b", "child");
+    await writeFile(join(cwd, "child.ts"), "export const child = true;");
+    await git("add", ".");
+    await git("commit", "-m", "Add child contract");
+    const child = (await git("rev-parse", "HEAD")).stdout.trim();
+    await git("checkout", "-b", "feature", base);
+    await writeFile(
+      file,
+      "export interface Result { ok?: boolean }\nexport function read(){return true}\nexport function create(input:string){return input}\n",
+    );
+    await git("commit", "-am", "Update the result contract");
+    await writeFile(file, "uncommitted secret");
+    const layer = Layer.mergeAll(
+      NodeFileSystem.layer,
+      makeGitLive(),
+      fakeProjectAccess({ isAllowed: () => Effect.succeed(true) }),
+    );
+    const doc = await Effect.runPromise(
+      inspect({ workspacePath: cwd, base: "main", tip: "HEAD" }).pipe(Effect.provide(layer)),
+    );
+    expect(doc.files).toHaveLength(1);
+    expect(doc.files[0]?.symbols.map((s) => [s.name, s.group])).toEqual([
+      ["Result", "Modified interfaces & types"],
+      ["read", "Changed implementations"],
+      ["create", "New declarations"],
+      ["Legacy", "Removed"],
+    ]);
+    expect(doc.files[0]?.diff).toContain("+export function read(){return true}");
+    expect(JSON.stringify(doc)).not.toContain("uncommitted secret");
+    const before = (await git("status", "--porcelain")).stdout;
+    const objects = (await git("count-objects", "-v")).stdout;
+    const combined = await Effect.runPromise(
+      inspect({ workspacePath: cwd, base, tip: "HEAD", children: [{ base, tip: child }] }).pipe(
+        Effect.provide(layer),
+      ),
+    );
+    expect(combined.files.map((f) => f.path)).toEqual(["api [1].ts", "child.ts"]);
+    expect((await git("status", "--porcelain")).stdout).toBe(before);
+    expect((await git("count-objects", "-v")).stdout).toBe(objects);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

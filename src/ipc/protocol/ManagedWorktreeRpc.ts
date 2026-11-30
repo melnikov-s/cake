@@ -1,3 +1,4 @@
+import { SemanticReviewSnapshot } from "../../contracts/reviews/semantic-review";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { Schema } from "effect";
 import { WorktreeChanges } from "../../contracts/worktrees/worktree-changes";
@@ -54,6 +55,21 @@ export const ManagedWorktreeRpc = RpcGroup.make(
     payload: { projectPath: Schema.NonEmptyString, enabled: Schema.Boolean },
     success: Schema.Void,
     error: WorktreeLandingError,
+  }),
+  Rpc.make("managedWorktrees.semanticReview", {
+    payload: {
+      workspacePath: Schema.NonEmptyString,
+      base: Schema.NonEmptyString,
+      tip: Schema.NonEmptyString,
+      branchBase: Schema.optionalKey(Schema.Boolean),
+      children: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({ base: Schema.NonEmptyString, tip: Schema.NonEmptyString }),
+        ).check(Schema.isMaxLength(256)),
+      ),
+    },
+    success: SemanticReviewSnapshot,
+    error: ManagedWorktreeError,
   }),
   Rpc.make("managedWorktrees.inspectChanges", {
     payload: {

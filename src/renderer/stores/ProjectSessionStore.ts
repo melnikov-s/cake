@@ -263,6 +263,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
   @child
   get changesStore(): SessionChangesStore {
     return createStore(SessionChangesStore, {
+      sessionId: () => this.sessionId,
       workspacePath: () => this.workspacePath,
       enabled: () => this.props.isActive() && !this.isForkPreview,
       isStreaming: () => this.isStreaming,

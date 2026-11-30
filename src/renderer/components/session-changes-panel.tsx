@@ -1,4 +1,9 @@
-import { observer } from "r-state-tree/react";
+import { useState } from "react";
+import { startReview, type ReviewDocument, type ReviewTarget } from "../lib/semantic-review";
+import { SemanticReviewView } from "./semantic-review-view";
+import { RootStore } from "../stores/RootStore";
+import { describeError } from "../lib/error-details";
+import { observer, useStore } from "r-state-tree/react";
 import { BranchIcon, VsCodeIcon } from "./ui/icons";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
@@ -16,12 +21,29 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
 }: {
   store: SessionChangesStore;
 }) {
+  const root = useStore(RootStore);
+  const [doc, setDoc] = useState<ReviewDocument>();
+  const [opening, setOpening] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  async function open(target: ReviewTarget) {
+    setOpening(true);
+    setReviewError("");
+    try {
+      setDoc(await startReview(root, store, target));
+    } catch (e) {
+      setReviewError(describeError(e).message);
+    } finally {
+      setOpening(false);
+    }
+  }
   const data = store.data;
   if (!data && store.loading && !store.error) return <LoadingState />;
   const dirty = data ? [...data.staged, ...data.unstaged] : [];
   const dirtyCount = new Set(dirty.map((file) => file.path)).size;
   return (
     <div className="h-full overflow-y-auto bg-sidebar/30 pb-4">
+      {doc && <SemanticReviewView doc={doc} onClose={() => setDoc(undefined)} />}
+      {reviewError && <Callout variant="error">{reviewError}</Callout>}
       {store.error && <Callout variant="error">{store.error}</Callout>}
       {data && (
         <>
@@ -70,6 +92,29 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
               Open in VS Code
             </Button>
           </div>
+          <div className="flex gap-2 px-4 pb-3">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={opening || !data.branchPointRevision}
+              onClick={() => void open("branch")}
+            >
+              Review branch
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={opening}
+              onClick={() => void open("tree")}
+            >
+              Review session tree
+            </Button>
+          </div>
+          {opening && (
+            <p role="status" className="px-4 text-xs">
+              Opening review…
+            </p>
+          )}
           <section aria-label="Contribution" className="pb-3">
             <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
               <span title="Net committed edits attributable to this worktree; uncommitted edits excluded">

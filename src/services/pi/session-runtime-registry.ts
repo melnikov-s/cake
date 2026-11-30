@@ -137,7 +137,7 @@ const validateProfile = Effect.fn("CakeSessionRuntimes.validateProfile")(functio
   if (
     valid &&
     (!runtime.projectInvestigation || profile === "SubagentSession") &&
-    (!runtime.reportOnly || profile === "AutomationSession")
+    (!runtime.reportOnly || profile === "AutomationSession" || profile === "DiscussionSession")
   )
     return;
   return yield* new PiSessionError({

@@ -1,0 +1,176 @@
+import { parseSync, Visitor } from "oxc-parser";
+import type { SemanticReviewFile } from "../../contracts/reviews/semantic-review";
+
+type Declaration = { kind: string; signature: string; text: string; facts: Map<string, string> };
+function declarations(path: string, source: string) {
+  const parsed = parseSync(path, source);
+  const symbols = new Map<string, Declaration>();
+  const imports: string[] = [];
+  const calls: { name: string; start: number; end: number }[] = [];
+  new Visitor({
+    CallExpression(n) {
+      const callee = n.callee;
+      const name =
+        callee.type === "Identifier"
+          ? callee.name
+          : callee.type === "MemberExpression" && callee.property.type === "Identifier"
+            ? callee.property.name
+            : undefined;
+      if (name) calls.push({ name, start: n.start, end: n.end });
+    },
+  }).visit(parsed.program);
+  function add(name: string, kind: string, start: number, end: number, bodyStart = end) {
+    symbols.set(name, {
+      kind,
+      facts: new Map(
+        calls
+          .filter((c) => c.start >= start && c.end <= end)
+          .map((c) => [c.name, source.slice(c.start, c.end)]),
+      ),
+      text: source.slice(start, end),
+      signature: source.slice(start, bodyStart).trim(),
+    });
+  }
+  for (const item of parsed.program.body) {
+    if (item.type === "ImportDeclaration") imports.push(item.source.value);
+    const node =
+      item.type === "ExportNamedDeclaration" || item.type === "ExportDefaultDeclaration"
+        ? item.declaration
+        : item;
+    if (!node) continue;
+    switch (node.type) {
+      case "TSInterfaceDeclaration":
+      case "TSTypeAliasDeclaration":
+      case "TSEnumDeclaration":
+        add(
+          node.id.name,
+          node.type === "TSInterfaceDeclaration"
+            ? "interface"
+            : node.type === "TSEnumDeclaration"
+              ? "enum"
+              : "type",
+          item.start,
+          item.end,
+        );
+        if (node.type === "TSInterfaceDeclaration") {
+          const facts = symbols.get(node.id.name)!.facts;
+          for (const m of node.body.body)
+            if ("key" in m && m.key.type === "Identifier")
+              facts.set(m.key.name, source.slice(m.start, m.end));
+        }
+        break;
+      case "FunctionDeclaration":
+        if (node.id)
+          add(
+            node.id.name,
+            /^[A-Z]/.test(node.id.name) ? "component" : "function",
+            item.start,
+            item.end,
+            node.body?.start,
+          );
+        break;
+      case "VariableDeclaration":
+        for (const d of node.declarations) {
+          if (d.id.type !== "Identifier") continue;
+          const fn =
+            d.init?.type === "ArrowFunctionExpression" || d.init?.type === "FunctionExpression"
+              ? d.init
+              : null;
+          add(
+            d.id.name,
+            fn ? (/^[A-Z]/.test(d.id.name) ? "component" : "function") : node.kind,
+            d.start,
+            d.end,
+            fn?.body?.start,
+          );
+        }
+        break;
+      case "ClassDeclaration": {
+        const name = node.id?.name ?? "default";
+        add(name, "class", item.start, node.body.start);
+        for (const m of node.body.body) {
+          if ("key" in m && m.key.type === "Identifier")
+            add(
+              `${name}.${m.key.name}`,
+              m.type === "MethodDefinition" ? "method" : "field",
+              m.start,
+              m.end,
+              m.type === "MethodDefinition" ? m.value.body?.start : undefined,
+            );
+        }
+        break;
+      }
+    }
+  }
+  return { symbols, imports, valid: parsed.errors.length === 0 };
+}
+export function semanticOutline(
+  path: string,
+  before: string,
+  after: string,
+): Pick<SemanticReviewFile, "symbols" | "imports" | "note"> {
+  if (!/\.[cm]?tsx?$/i.test(path))
+    return { symbols: [], imports: [], note: "Use Diff to inspect changes in this file." };
+  const a = declarations(path, before),
+    b = declarations(path, after);
+  if (!a.valid || !b.valid)
+    return {
+      symbols: [],
+      imports: b.imports,
+      note: "TypeScript could not be parsed. Inspect the raw diff.",
+    };
+  const symbols = [...new Set([...b.symbols.keys(), ...a.symbols.keys()])].flatMap((name) => {
+    const old = a.symbols.get(name),
+      next = b.symbols.get(name);
+    if (old?.text === next?.text) return [];
+    const kind = (next ?? old)!.kind;
+    const type = ["interface", "type", "enum"].includes(kind);
+    const group = !next
+      ? "Removed"
+      : !old
+        ? type
+          ? "New interfaces & types"
+          : "New declarations"
+        : type
+          ? "Modified interfaces & types"
+          : next.signature === old.signature
+            ? "Changed implementations"
+            : ["function", "method", "component"].includes(kind)
+              ? "Modified function signatures"
+              : "Modified declarations";
+    const changes: string[] = [];
+    const label = type ? "member" : "call";
+    for (const [key, value] of next?.facts ?? []) {
+      if (!old?.facts.has(key)) changes.push(`adds ${label} ${key}`);
+      else if (old.facts.get(key) !== value) changes.push(`updates ${label} ${key}`);
+    }
+    for (const key of old?.facts.keys() ?? [])
+      if (!next?.facts.has(key)) changes.push(`removes ${label} ${key}`);
+    const summary = changes.length
+      ? changes.slice(0, 3).join("; ")
+      : !next
+        ? `Removes the ${kind} declaration.`
+        : !old
+          ? `Introduces ${next.signature.split("\n")[0]?.trim().slice(0, 120)}.`
+          : group === "Changed implementations"
+            ? `Updates the body without changing the signature.`
+            : `Revises ${next.signature.split("\n")[0]?.trim().slice(0, 120)}.`;
+    return [
+      {
+        name,
+        kind,
+        group,
+        summary: summary[0]!.toUpperCase() + summary.slice(1),
+        before: old?.text ?? "",
+        after: next?.text ?? "",
+      },
+    ];
+  });
+  return {
+    symbols,
+    imports: b.imports,
+    note: symbols.length
+      ? ""
+      : "No named declaration changes. Inspect the raw diff for imports, comments or module-level edits.",
+  };
+}

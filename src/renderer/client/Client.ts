@@ -394,6 +394,16 @@ interface ManagedWorktreeCommands {
     options?: ClientCommandOptions,
   ): Promise<void>;
   /** `base` is the user's comparison choice; otherwise the backend infers it. */
+  semanticReview(
+    input: {
+      workspacePath: string;
+      base: string;
+      tip: string;
+      branchBase?: boolean;
+      children?: readonly { base: string; tip: string }[];
+    },
+    options?: ClientCommandOptions,
+  ): Promise<import("../../contracts/reviews/semantic-review").SemanticReviewSnapshot>;
   inspectChanges(
     input: { workspacePath: string; base: string | undefined },
     options?: ClientCommandOptions,

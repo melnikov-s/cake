@@ -292,7 +292,7 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
   }
 
   /** Starts a thread on the parent's current model; it then moves on its own. */
-  private async createThreadForSession(
+  async createThreadForSession(
     context: { sessionId: string; workingDirectory: string },
     anchor: DiscussionAnchor,
     body: string,

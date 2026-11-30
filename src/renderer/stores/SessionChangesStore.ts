@@ -9,6 +9,7 @@ import type { SideChatStore } from "./SideChatStore";
 import { describeError } from "../lib/error-details";
 
 export interface SessionChangesStoreProps {
+  sessionId?(): string;
   workspacePath(): string;
   enabled(): boolean;
   isStreaming(): boolean;

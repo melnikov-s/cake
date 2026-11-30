@@ -1,0 +1,181 @@
+import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
+import { saveClipboardSnapshot, restoreClipboardSnapshot } from "./clipboard-harness";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expect, test } from "@playwright/test";
+import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { seedSessionChanges } from "../fixtures/session-changes";
+import { sessionChangesScenario } from "../../scripts/visual-capture/session-changes";
+import {
+  startFixtureModelServer,
+  fixtureTextReply,
+  writeFixtureModels,
+  fixtureDefaultPreset,
+} from "./fixtures/fixture-model";
+for (const theme of ["light", "dark"] as const)
+  test(`semantic review shares a tool-free Pi conversation through completion (${theme})`, async ({}, info) => {
+    test.setTimeout(120000);
+    const dir = await mkdtemp(join(tmpdir(), "semantic-review-"));
+    const paths = {
+      project: join(dir, "project"),
+      cakeHome: join(dir, "home"),
+      userData: join(dir, "user"),
+    };
+    const server = await startFixtureModelServer({
+      assistant: (body) =>
+        fixtureTextReply(
+          body.includes("Draft the output")
+            ? "<review-output>Check the removed declaration.</review-output>"
+            : "Inspect the changes in [review-pane.ts](#review/src/review-pane.ts).",
+        ),
+    });
+    let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
+    try {
+      const { worktree } = await seedSessionChanges(paths, theme);
+      const timestamp = new Date(0).toISOString(),
+        parentSessionId = "session-changes-review",
+        sessionId = "review-child";
+      const sessionPath = cakeWorkspaceSessionDirectory(
+        worktree,
+        join(paths.cakeHome, "pi/sessions"),
+      );
+      await writeFile(
+        join(sessionPath, `1970-01-01T00-00-00-000Z_${sessionId}.jsonl`),
+        [
+          { type: "session", version: 3, id: sessionId, cwd: worktree, timestamp },
+          {
+            type: "message",
+            id: "child-input",
+            parentId: null,
+            timestamp,
+            message: {
+              role: "user",
+              content: "Keep the index separate from unstaged edits.",
+              timestamp: 0,
+            },
+          },
+        ]
+          .map((s) => JSON.stringify(s))
+          .join("\n") + "\n",
+      );
+      await writeFile(
+        join(paths.cakeHome, "state/session-families.json"),
+        JSON.stringify({
+          version: 12,
+          data: {
+            families: [
+              {
+                familyId: "family-review",
+                parentSessionId,
+                projectPath: paths.project,
+                workingDirectory: worktree,
+                createdAt: timestamp,
+                children: [
+                  {
+                    sessionId,
+                    parentSessionId,
+                    requestId: "child-request",
+                    workingDirectory: worktree,
+                    createdAt: timestamp,
+                  },
+                ],
+              },
+            ],
+            turns: [],
+            spawnedSessions: [],
+          },
+        }),
+      );
+      await writeFixtureModels(paths.cakeHome, {
+        baseUrl: server.baseUrl,
+        provider: "anthropic",
+        modelId: "fixture",
+      });
+      const state = join(paths.cakeHome, "state/application.json");
+      const value = JSON.parse(await readFile(state, "utf8"));
+      Object.assign(
+        value.data,
+        fixtureDefaultPreset({ provider: "anthropic", modelId: "fixture" }),
+      );
+      await writeFile(state, JSON.stringify(value));
+      const cwd = resolve(import.meta.dirname, "../..");
+      app = await electron.launch({
+        args: [cwd],
+        cwd,
+        env: {
+          ...process.env,
+          CAKE_ELECTRON_SMOKE: "1",
+          CAKE_HOME: paths.cakeHome,
+          CAKE_ELECTRON_USER_DATA: paths.userData,
+          PI_CODING_AGENT_DIR: join(paths.cakeHome, "pi"),
+          PI_CODING_AGENT_SESSION_DIR: "",
+        },
+      });
+      const page = await app.firstWindow();
+      await page.setViewportSize({ width: 1440, height: 860 });
+      await sessionChangesScenario.prepare(page, "closed");
+      await page.getByRole("button", { name: "Review changes · 3 commits", exact: true }).click();
+      const tree = theme === "dark";
+      await page
+        .getByRole("button", { name: tree ? "Review session tree" : "Review branch", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", { name: "Semantic review" });
+      await expect(dialog.getByText("Where it slots in")).toBeVisible();
+      await expect.poll(() => server.assistantRequests.length).toBe(1);
+      expect(JSON.parse(server.assistantRequests[0]!).tools ?? []).toEqual([]);
+      if (tree)
+        expect(server.assistantRequests[0]).toContain(
+          "Keep the index separate from unstaged edits.",
+        );
+      else
+        expect(server.assistantRequests[0]).not.toContain(
+          "Keep the index separate from unstaged edits.",
+        );
+      await expect(dialog.getByText(/Inspect the changes in/)).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`${theme}-overview.png`) });
+      await dialog.getByRole("link", { name: "review-pane.ts" }).click();
+      await expect(dialog.getByRole("heading", { name: "review-pane.ts" })).toBeVisible();
+      await dialog.getByRole("button", { name: "Overview & Diagram" }).click();
+      await dialog
+        .getByRole("navigation")
+        .getByRole("button", { name: /review-pane.ts/ })
+        .click();
+      await dialog.getByText("paneWidth", { exact: true }).click();
+      await expect(dialog.getByText("+ paneWidth = 334", { exact: true })).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`${theme}-file.png`) });
+      await dialog.getByRole("button", { name: "Diff", exact: true }).click();
+      await expect(dialog.getByText(/diff --git/)).toBeVisible();
+      await dialog.getByRole("button", { name: "Ask in chat" }).click();
+      await expect(dialog.getByRole("button", { name: /About src\/review-pane/ })).toBeVisible();
+      await dialog.getByRole("button", { name: "Complete review →", exact: true }).first().click();
+      await dialog.getByRole("button", { name: "Draft from Review Chat" }).click();
+      const output = dialog.getByLabel("Review output prompt");
+      await expect(output).toHaveValue("Check the removed declaration.");
+      expect(server.assistantRequests[1]).toContain("Inspect the changes in");
+      expect(JSON.parse(server.assistantRequests[1]!).tools ?? []).toEqual([]);
+      await output.fill("Check the removal and run contract tests.");
+      await saveClipboardSnapshot(app, "semantic-review");
+      try {
+        await dialog.getByRole("button", { name: "Copy prompt" }).click();
+        await expect(dialog.getByText("Copied", { exact: true })).toBeVisible();
+        expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe(
+          "Check the removal and run contract tests.",
+        );
+      } finally {
+        await restoreClipboardSnapshot(app, "semantic-review");
+      }
+      expect(server.assistantRequests).toHaveLength(2);
+      await page.screenshot({ path: info.outputPath(`${theme}-complete.png`) });
+      if (tree) {
+        await dialog.getByRole("button", { name: "Send to Parent session" }).click();
+        await expect.poll(() => server.assistantRequests.length).toBe(3);
+        expect(server.assistantRequests[2]).toContain("Check the removal and run contract tests.");
+      } else
+        await expect(dialog.getByRole("button", { name: "Send to Parent session" })).toHaveCount(0);
+    } finally {
+      await app?.close();
+      await server.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
