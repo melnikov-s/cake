@@ -187,7 +187,13 @@ export const makeReviewStorageLive = (
           contextLocks,
           key,
           Effect.gen(function* () {
-            const threads = yield* listSessionInternal(workspacePath, sessionId);
+            // Review deliberation is private. Only the explicit feedback action sends text to the parent, even when another discussion refreshes this index.
+            const records = yield* listRecords(workspacePath, sessionId);
+            const threads = yield* Effect.forEach(
+              records.filter((record) => record.anchor.view !== "semantic-review"),
+              project,
+              { concurrency: "unbounded" },
+            );
             const sections = threads.map((thread) =>
               [
                 `## Thread ${thread.id} · ${thread.status}`,

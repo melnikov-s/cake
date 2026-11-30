@@ -308,6 +308,35 @@ describe("ReviewStorage Discussion metadata", () => {
     }),
   );
 
+  it.effect(
+    "does not project a review transcript into the parent index, including unrelated thread refreshes",
+    () =>
+      withStorage(
+        "cake-private-review-",
+        (storage, fs, path, root) =>
+          Effect.gen(function* () {
+            const review = yield* storage.createDiscussion("/project", "parent", {
+              ...codeAnchor,
+              view: "semantic-review",
+              semanticTarget: "tree",
+              selectedText: "private context",
+            });
+            yield* storage.linkDiscussionSidecar("/project", "parent", review.id, {
+              sessionId: "review",
+              sessionFile: path.join(root, "review.jsonl"),
+            });
+            const other = yield* storage.createDiscussion("/project", "parent", codeAnchor);
+            yield* storage.refreshDiscussionContext("/project", "parent");
+            const index = yield* fs.readFileString(storage.reviewContextPath("/project", "parent"));
+            expect(index).toContain(other.id);
+            expect(index).not.toContain(review.id);
+            expect(index).not.toContain("private context");
+            expect(index).not.toContain(projectedParts[0]!.text);
+          }),
+        () => Effect.succeed({ parts: projectedParts }),
+      ),
+  );
+
   it.effect("refreshes the parent index and resolves Discussion anchors", () =>
     withStorage("cake-message-comments-", (storage, fileSystem) =>
       Effect.gen(function* () {
