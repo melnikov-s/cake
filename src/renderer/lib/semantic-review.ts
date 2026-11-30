@@ -109,7 +109,7 @@ export async function startReview(
   }
   const title =
     target === "tree"
-      ? `${initial.branch} · Parent + ${ids.size - 1} child sessions`
+      ? `${initial.branch} · Parent + ${ids.size - 1} child session${ids.size === 2 ? "" : "s"}`
       : `${initial.branch} → ${initial.base ?? "base"}`;
   const index = files
     .map(

@@ -1,13 +1,46 @@
 import { parseSync, Visitor } from "oxc-parser";
 import type { SemanticReviewFile } from "../../contracts/reviews/semantic-review";
 
-type Declaration = { kind: string; signature: string; text: string; facts: Map<string, string> };
+type Declaration = {
+  kind: string;
+  signature: string;
+  text: string;
+  facts: Map<string, string>;
+  returns: string[];
+};
 function declarations(path: string, source: string) {
   const parsed = parseSync(path, source);
   const symbols = new Map<string, Declaration>();
   const imports: string[] = [];
   const calls: { name: string; start: number; end: number }[] = [];
+  const states: { name: string; start: number; end: number }[] = [];
+  const returns: { start: number; end: number; value: string }[] = [];
   new Visitor({
+    VariableDeclarator(d) {
+      if (
+        d.id.type !== "ArrayPattern" ||
+        d.id.elements[0]?.type !== "Identifier" ||
+        d.init?.type !== "CallExpression"
+      )
+        return;
+      const c = d.init.callee;
+      const hook =
+        c.type === "Identifier"
+          ? c.name
+          : c.type === "MemberExpression" && c.property.type === "Identifier"
+            ? c.property.name
+            : "";
+      if (["useState", "useReducer", "createSignal"].includes(hook))
+        states.push({ name: d.id.elements[0].name, start: d.start, end: d.end });
+    },
+    ReturnStatement(n) {
+      if (n.argument)
+        returns.push({
+          start: n.start,
+          end: n.end,
+          value: source.slice(n.argument.start, n.argument.end).replace(/\s+/g, " ").slice(0, 80),
+        });
+    },
     CallExpression(n) {
       const callee = n.callee;
       const name =
@@ -20,8 +53,14 @@ function declarations(path: string, source: string) {
     },
   }).visit(parsed.program);
   function add(name: string, kind: string, start: number, end: number, bodyStart = end) {
+    if (kind === "component" || kind === "function")
+      for (const state of states) {
+        if (state.start >= start && state.end <= end)
+          add(`${name}.${state.name}`, "state", state.start, state.end);
+      }
     symbols.set(name, {
       kind,
+      returns: returns.filter((r) => r.start >= start && r.end <= end).map((r) => r.value),
       facts: new Map(
         calls
           .filter((c) => c.start >= start && c.end <= end)
@@ -146,6 +185,10 @@ export function semanticOutline(
     }
     for (const key of old?.facts.keys() ?? [])
       if (!next?.facts.has(key)) changes.push(`removes ${label} ${key}`);
+    if (next && old) {
+      const added = next.returns.filter((r) => !old.returns.includes(r));
+      if (added.length) changes.push(`now returns ${added[0]}`);
+    }
     const summary = changes.length
       ? changes.slice(0, 3).join("; ")
       : !next

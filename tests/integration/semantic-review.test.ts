@@ -26,7 +26,10 @@ it("reviews committed TypeScript declarations and raw patches, never dirty sourc
     await git("commit", "-m", "Base");
     const base = (await git("rev-parse", "HEAD")).stdout.trim();
     await git("checkout", "-b", "child");
-    await writeFile(join(cwd, "child.ts"), "export const child = true;");
+    await writeFile(
+      join(cwd, "child.ts"),
+      "export function Child(){const [open,setOpen]=useState(false);return open;}",
+    );
     await git("add", ".");
     await git("commit", "-m", "Add child contract");
     const child = (await git("rev-parse", "HEAD")).stdout.trim();
@@ -59,6 +62,7 @@ it("reviews committed TypeScript declarations and raw patches, never dirty sourc
       ["create", "New declarations"],
       ["Legacy", "Removed"],
     ]);
+    expect(doc.files[0]?.symbols.find((s) => s.name === "read")?.summary).toBe("Now returns true");
     expect(doc.files[0]?.diff).toContain("+export function read(){return true}");
     expect(JSON.stringify(doc)).not.toContain("uncommitted secret");
     const before = (await git("status", "--porcelain")).stdout;
@@ -67,6 +71,9 @@ it("reviews committed TypeScript declarations and raw patches, never dirty sourc
       inspect({ workspacePath: cwd, base, tip: "HEAD", children: [{ base, tip: child }] }).pipe(
         Effect.provide(layer),
       ),
+    );
+    expect(combined.files.find((f) => f.path === "child.ts")?.symbols).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: "state", name: "Child.open" })]),
     );
     expect(combined.files.map((f) => f.path)).toEqual(["api [1].ts", "child.ts"]);
     expect((await git("status", "--porcelain")).stdout).toBe(before);

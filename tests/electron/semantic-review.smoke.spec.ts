@@ -27,9 +27,11 @@ for (const theme of ["light", "dark"] as const)
     const server = await startFixtureModelServer({
       assistant: (body) =>
         fixtureTextReply(
-          body.includes("Draft the output")
-            ? "<review-output>Check the removed declaration.</review-output>"
-            : "Inspect the changes in [review-pane.ts](#review/src/review-pane.ts).",
+          body.includes("Shorten the proposed prompt")
+            ? "<review-output>Verify the contract.</review-output>"
+            : body.includes("Draft the output")
+              ? "<review-output>Check the removed declaration.</review-output>"
+              : "Inspect the changes in [review-pane.ts](#review/src/review-pane.ts).",
         ),
     });
     let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
@@ -173,6 +175,10 @@ for (const theme of ["light", "dark"] as const)
       expect(server.assistantRequests[1]).toContain("Inspect the changes in");
       expect(JSON.parse(server.assistantRequests[1]!).tools ?? []).toEqual([]);
       await output.fill("Check the removal and run contract tests.");
+      await dialog.getByRole("button", { name: "← Back to review" }).click();
+      await expect(dialog.getByText(/diff --git/)).toBeVisible();
+      await dialog.getByRole("button", { name: "Complete review →", exact: true }).first().click();
+      await expect(output).toHaveValue("Check the removal and run contract tests.");
       await saveClipboardSnapshot(app, "semantic-review");
       try {
         await dialog.getByRole("button", { name: "Copy prompt" }).click();
@@ -186,9 +192,14 @@ for (const theme of ["light", "dark"] as const)
       expect(server.assistantRequests).toHaveLength(2);
       await page.screenshot({ path: info.outputPath(`${theme}-complete.png`) });
       if (tree) {
+        const composer = dialog.getByRole("combobox", { name: "Ask Review Chat" });
+        await composer.fill("Shorten the proposed prompt");
+        await composer.press("Enter");
+        await expect(output).toHaveValue("Verify the contract.");
+        expect(server.assistantRequests).toHaveLength(3);
         await dialog.getByRole("button", { name: "Send to Parent session" }).click();
-        await expect.poll(() => server.assistantRequests.length).toBe(3);
-        expect(server.assistantRequests[2]).toContain("Check the removal and run contract tests.");
+        await expect.poll(() => server.assistantRequests.length).toBe(4);
+        expect(server.assistantRequests[3]).toContain("Verify the contract.");
       } else {
         await expect(dialog.getByRole("button", { name: "Send to Parent session" })).toHaveCount(0);
         // An ordinary Project Session intercepts this prefix as a shell command.
