@@ -282,6 +282,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       merge: this.sideChats.discussionSession(threadId)?.mergeStore,
       resolve: () => this.sideChats.resolveThread(threadId),
       chatStore,
+      owned: () => this.sideChats.chatStore(threadId) === chatStore,
     });
     this.sourceNavigation = sourceEntryId ? { chat: chatStore, entryId: sourceEntryId } : undefined;
     return true;
@@ -313,10 +314,12 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       return true;
     }
     this.messageCommentsStore.prepareSessionDraft();
+    const draft = this.messageCommentsStore.draftChatStore;
     this.conversationSessionStore.sideChatStore.open({
       key: "message-side-chat-draft",
       title: "Side chat",
-      chatStore: this.messageCommentsStore.draftChatStore,
+      chatStore: draft,
+      owned: () => this.messageCommentsStore.draftChatStore === draft,
     });
     return true;
   }

@@ -108,6 +108,7 @@ export const ConversationActivity = observer(function ConversationActivity({
               },
               model: () => subagents.model(run.key),
               chatStore,
+              owned: () => subagents.chatStore(run.key) === chatStore,
             });
           },
         })),

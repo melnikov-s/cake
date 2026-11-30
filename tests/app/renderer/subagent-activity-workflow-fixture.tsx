@@ -13,6 +13,7 @@ import type { ConversationSnapshot } from "../../../src/contracts/conversations/
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { Chat } from "../../../src/renderer/components/chat";
 import { SideChatLayout } from "../../../src/renderer/components/side-chat-layout";
+import { ConversationFocusContext } from "../../../src/renderer/lib/conversation-focus-context";
 import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
 import { applySubagentUpdate, type SubagentUpdate } from "./fixtures/subagent-projection-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
@@ -88,6 +89,8 @@ export function renderSubagentActivity(options: {
   catalogReady?: boolean;
   /** Render the transcript of this Project Chat (with its to-do panel open) instead of a Project Session. */
   projectChat?: boolean;
+  /** The app shell's focused presentation: a subagent replaces the primary chat in its pane. */
+  focusConversation?: boolean;
 }) {
   let todos = options.todos;
   const parent = options.projectChat ? projectChatSessionId : parentSessionId;
@@ -180,7 +183,7 @@ export function renderSubagentActivity(options: {
           },
         }}
       >
-        <>
+        <ConversationFocusContext.Provider value={options.focusConversation ?? false}>
           {todos && <Todos />}
           <SideChatLayout
             store={session.conversationSessionStore.sideChatStore}
@@ -201,7 +204,7 @@ export function renderSubagentActivity(options: {
               composerFocusEnabled={false}
             />
           </SideChatLayout>
-        </>
+        </ConversationFocusContext.Provider>
       </MarkdownLinkProvider>
     </StoreProvider>,
   );

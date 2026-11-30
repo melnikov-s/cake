@@ -224,6 +224,9 @@ export class DiscussionNavigationStore extends Store<{
           currentTitle: () => session.thread.title || title,
           chatStore: session.chatStore,
           parentChatStore: parent?.chatStore,
+          owned: () =>
+            this.session(target.sessionId)?.chatStore === session.chatStore &&
+            (!parent || this.session(target.parentSessionId)?.chatStore === parent.chatStore),
           merge: session.mergeStore,
           resolve: () => session.resolve(),
         });
@@ -246,6 +249,10 @@ export class DiscussionNavigationStore extends Store<{
           eyebrow: () => `Subagent · ${workers.run(target.handleId)?.status ?? "unavailable"}`,
           model: () => workers.model(target.handleId),
           chatStore,
+          owned: () =>
+            this.subagents
+              .find((owner) => owner.parentSessionId === target.sessionId)
+              ?.chatStore(target.handleId) === chatStore,
         });
       }
     } finally {

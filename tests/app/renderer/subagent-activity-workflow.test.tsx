@@ -7,6 +7,7 @@ import type { Client } from "../../../src/renderer/client/Client";
 import {
   handleId,
   parentSessionId,
+  projectChatSessionId,
   renderSubagentActivity,
   workerActivity,
   workerTranscript,
@@ -52,6 +53,49 @@ describe("Subagent activity workflow", () => {
       }),
     });
     expectNoHumanSideChat();
+  });
+  it("closes a focused worker chat its owner retires instead of rendering the disposed Store", async () => {
+    // Regression: the Project Chat pane kept rendering a subagent ChatStore that its
+    // SubagentActivityStore had already disposed ("cannot read child stores on a disposed store").
+    const worker = (overrides: Parameters<typeof workerActivity>[0] = {}) =>
+      workerActivity({
+        parentSessionId: projectChatSessionId,
+        status: "queued",
+        streaming: false,
+        parts: [],
+        ...overrides,
+      });
+    using fixture = renderSubagentActivity({
+      projectChat: true,
+      focusConversation: true,
+      activity: worker(),
+      parts: workerTranscript(),
+    });
+    await fixture.user.click((await screen.findByText("Work log")).closest("summary")!);
+    await fixture.user.click(await screen.findByRole("button", { name: "Open subagent chat" }));
+    const focused = () =>
+      fixture.container.querySelector('[data-slot="focused-secondary-conversation"]');
+    expect(focused()).not.toBeNull();
+    const workerChat = fixture.sideChatStore.target?.chatStore;
+    expect(workerChat).toBeDefined();
+
+    // The queued worker fails to start, so its owner no longer has a conversation for it.
+    fixture.publish({
+      _tag: "Activity",
+      revision: 2,
+      parentSessionId: projectChatSessionId,
+      activity: worker({
+        revision: 2,
+        status: "error",
+        failurePhase: "start",
+        error: "Worker could not start",
+      }),
+    });
+
+    expect(workerChat!.signal.aborted).toBe(true);
+    expect(focused()).toBeNull();
+    expect(fixture.sideChatStore.target).toBeUndefined();
+    expect(screen.getByText("Work log")).toBeDefined();
   });
   it("opens a public exact-message link in the retained worker chat and selects that message", async () => {
     using fixture = renderSubagentActivity({

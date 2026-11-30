@@ -608,11 +608,13 @@ export const ChatTranscript = observer(function ChatTranscript({
       if (!messageComments || !sideChat) return;
       messageComments.prepareDraft(capture.selection);
       pendingSelectionRef.current = undefined;
+      const draft = messageComments.draftChatStore;
       sideChat.open({
         key: `selection-draft:${store.id}`,
         title: "Side chat",
         eyebrow: () => "Selection",
-        chatStore: messageComments.draftChatStore,
+        chatStore: draft,
+        owned: () => messageComments.draftChatStore === draft,
       });
     },
     [messageComments, sideChat, store.id],

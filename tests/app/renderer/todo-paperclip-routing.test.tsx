@@ -112,6 +112,7 @@ it.each(["project session", "child session", "side chat", "subagent", "another p
         key: "test-secondary",
         title: "Secondary conversation",
         chatStore: secondary,
+        owned: () => true,
         navigationTarget:
           surface === "side chat"
             ? { kind: "side-chat", sessionId: "side", parentSessionId: ownerId, threadId: "thread" }
@@ -201,6 +202,7 @@ it("reports a missing owning Project Chat rather than attaching to an unrelated 
     key: "side",
     title: "Side chat",
     chatStore: secondary,
+    owned: () => true,
   });
   root.workspaceNavigatorStore.show("todos");
   using view = unmountOnDispose(

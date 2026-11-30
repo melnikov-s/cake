@@ -808,6 +808,7 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"1".repeat(64)}`])(
         title: "Side chat",
         eyebrow: () => "Selection",
         chatStore: chat.messageCommentsStore.draftChatStore,
+        owned: () => true,
       });
     });
     const draft = await screen.findByRole("combobox", { name: "Message about selected text" });

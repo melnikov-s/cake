@@ -632,6 +632,7 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
                   title: "Side chat",
                   eyebrow: () => "Selection",
                   chatStore,
+                  owned: () => behavior.messageComments?.chatStore(thread.id) === chatStore,
                 });
               }}
             >

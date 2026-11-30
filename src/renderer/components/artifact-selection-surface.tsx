@@ -35,11 +35,13 @@ export function ArtifactSelectionSurface({
   const sideChat = session.conversationSessionStore.sideChatStore;
   const openDraft = (capture: Capture) => {
     comments.prepareDraft(capture.selection);
+    const draft = comments.draftChatStore;
     sideChat.open({
       key: `artifact-selection-draft:${session.sessionId}`,
       title: "Side chat",
       eyebrow: () => "Artifact selection",
-      chatStore: comments.draftChatStore,
+      chatStore: draft,
+      owned: () => comments.draftChatStore === draft,
     });
     onReturnToChat();
   };

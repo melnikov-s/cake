@@ -34,6 +34,13 @@ export type SideChatTarget = SidePanelTarget &
         readonly chatStore: ChatStore;
         /** Nested discussions show their immediate origin instead of the workspace's primary chat. */
         readonly parentChatStore?: ChatStore;
+        /**
+         * Whether the Stores that own these chats still hold them. The panel only references
+         * them; their owners dispose them when a worker or thread leaves their collection.
+         * Read through the owner's live collection so the panel hides a retired chat before
+         * any of its readers render again.
+         */
+        readonly owned: () => boolean;
         readonly artifact?: never;
         readonly changes?: never;
         readonly pending?: never;
@@ -76,7 +83,13 @@ export interface SideChatStoreProps {
 
 /** Owns one session’s transient accessory selection and shared secondary-pane width. */
 export class SideChatStore extends Store<SideChatStoreProps> {
-  target: SideChatTarget | undefined;
+  private opened: SideChatTarget | undefined;
+
+  /** The open target, or nothing once its chat's owner has retired (disposed) that chat. */
+  get target(): SideChatTarget | undefined {
+    const target = this.opened;
+    return target?.chatStore && !target.owned() ? undefined : target;
+  }
   private primaryChatVisibility: (() => boolean) | undefined;
 
   /** Query the mounted layout, not stale geometry from before a hidden companion was revealed. */
@@ -97,6 +110,10 @@ export class SideChatStore extends Store<SideChatStoreProps> {
   constructor(props: SideChatStore["props"]) {
     super(props);
     this.effect(() => () => this.releaseTranscript?.());
+    // Forget a retired chat, so it cannot reappear or keep its transcript demand.
+    this.effect(() => {
+      if (this.opened && !this.target) this.forget();
+    });
   }
 
   /** Direct siblings of the selected chat; artifacts, drafts and private workers are not tabs. */
@@ -131,7 +148,7 @@ export class SideChatStore extends Store<SideChatStoreProps> {
       release?.();
       releaseParent?.();
     };
-    this.target = target;
+    this.opened = target;
   }
 
   async closeAndResolve() {
@@ -175,10 +192,14 @@ export class SideChatStore extends Store<SideChatStoreProps> {
   }
 
   close() {
-    this.target = undefined;
+    this.forget();
+    this.props.onClose?.();
+  }
+
+  private forget() {
+    this.opened = undefined;
     this.releaseTranscript?.();
     this.releaseTranscript = undefined;
-    this.props.onClose?.();
   }
 
   setWidth(width: number) {

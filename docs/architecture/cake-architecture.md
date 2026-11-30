@@ -517,6 +517,10 @@ is a refactoring signal, not precedent.
   lifetime: put shared Stores near the root; nest them only when one parent surface
   truly owns their lifetime and behavior. Main domain modules retain authoritative
   business rules.
+- A Store that shows another owner's child Store, such as a side panel showing a
+  worker or side chat `ChatStore`, holds a reference, not ownership. Owners dispose
+  children that leave their collection, so the holder must check the owner's live
+  collection in the same reactive read before rendering it (`SideChatTarget.owned`).
 - **RootStore** composes window dependencies; **NavigationStore** owns cross-Store
   navigation intents and coordinates focused workflow owners. Window lifetime does
   not make either the owner of every workflow. Parent Stores coordinate without

@@ -440,6 +440,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
       currentTitle: () => thread.title || "Side chat",
       resolve: () => this.props.reviews().resolveThread(threadId),
       chatStore,
+      owned: () => this.props.reviews().discussionSession(threadId)?.chatStore === chatStore,
     });
     return true;
   }
@@ -449,10 +450,12 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
     if (this.pending.isTemporary(this.sessionId)) return false;
     if (!prompt) {
       this.messageCommentsStore.prepareSessionDraft();
+      const draft = this.messageCommentsStore.draftChatStore;
       this.conversationSessionStore.sideChatStore.open({
         key: "session-side-chat-draft",
         title: "Side chat",
-        chatStore: this.messageCommentsStore.draftChatStore,
+        chatStore: draft,
+        owned: () => this.messageCommentsStore.draftChatStore === draft,
       });
       return true;
     }

@@ -504,6 +504,7 @@ export class NavigationStore extends Store<{
       eyebrow: () => `Subagent · ${subagents.run(handleId)?.status ?? run.status}`,
       model: () => subagents.model(handleId),
       chatStore,
+      owned: () => subagents.chatStore(handleId) === chatStore,
     });
     if (messageId) await this.revealWorkerMessage(subagents, handleId, messageId);
   }

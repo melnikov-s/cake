@@ -200,6 +200,7 @@ export const SubagentTool = observer(function SubagentTool({
                       },
                       model: () => subagents.model(run.key),
                       chatStore,
+                      owned: () => subagents.chatStore(run.key) === chatStore,
                     });
                   }}
                 >

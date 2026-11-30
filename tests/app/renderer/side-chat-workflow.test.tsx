@@ -184,6 +184,7 @@ function renderSideChats(
       title: "Side chat",
       eyebrow: () => "Selection",
       chatStore: session.messageCommentsStore.draftChatStore,
+      owned: () => true,
     });
   }
   const view = render(

@@ -142,6 +142,7 @@ export function renderProjectSelectionLifecycle(start: Client["discussionSession
     title: "Side chat",
     eyebrow: () => "Selection",
     chatStore: session.messageCommentsStore.draftChatStore,
+    owned: () => true,
   });
   const view = render(
     <StoreProvider store={fixture.root}>

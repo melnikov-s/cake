@@ -951,6 +951,7 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
           title: "Side chat",
           eyebrow: () => "Selection",
           chatStore: f.session.messageCommentsStore.draftChatStore,
+          owned: () => true,
         });
       });
       expect(screen.getByRole("combobox", { name: "Message about selected text" })).toBeDefined();
