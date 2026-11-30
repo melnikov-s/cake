@@ -421,9 +421,9 @@ it("keeps empty output repairable with a bounded original-backed view instead of
   await f.append("RAW_B ".repeat(100));
   f.summarize.mockResolvedValue("");
   expect((await f.view()).sourceCount).toBe(1);
-  expect(f.summarize).toHaveBeenCalledTimes(1);
+  expect(f.summarize).toHaveBeenCalledTimes(3);
   expect((await f.nodes())[0]?.data).toMatchObject({
-    degraded: { reason: "empty-summary", attempts: 1 },
+    degraded: { reason: "empty-summary", attempts: 3 },
   });
   const { text } = StoredNode((await f.nodes())[0]?.data);
   expect(text.startsWith("user: RAW_B RAW_B")).toBe(true);

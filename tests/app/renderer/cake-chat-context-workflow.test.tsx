@@ -437,6 +437,18 @@ it("presents an invalid summarization request as a Cake bug, not a model choice"
   expect(f.retry).toHaveBeenCalledOnce();
 });
 
+it.each([
+  ["empty-summary", "returned an empty summary 3 times"],
+  ["transient", "did not respond after 3 attempts"],
+] as const)("says a %s pause came after the silent retries ran out", (reason, text) => {
+  using f = fixture(status, "project-chat");
+  f.publish(status, false, { id: 0, n: 1, reason, model: "fixture/flaky" });
+  const banner = screen.getByLabelText("Chat paused: memory summarization failed");
+  expect(banner.textContent).toContain(`fixture/flaky · The `);
+  expect(banner.textContent).toContain(text);
+  expect(screen.getByRole("button", { name: /^Retry$/ })).toBeTruthy();
+});
+
 it("keeps compaction failure visible without a success or refresh, and permits an explicit retry", async () => {
   using f = fixture();
   f.compact.mockRejectedValueOnce(new Error("Memory preparation failed"));

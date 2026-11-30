@@ -1,4 +1,5 @@
 import { antigravityModel } from "../../src/contracts/model-presets/antigravity-model";
+import { MEMORY_SUMMARY_ATTEMPTS } from "../../src/contracts/cake-chats/memory-blocker";
 import { durableArchiveRecallInstructions } from "../../src/services/pi-durable/durable-archive-recall";
 import { cakeChatControlTools } from "../../src/contracts/application/window-control-definitions";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
@@ -2538,7 +2539,8 @@ it("executes the production memory_repair tool for a degraded range written by a
     type: "text",
     text: expect.stringContaining('"automaticRetry":false'),
   });
-  expect(f.summarize).toHaveBeenCalledTimes(2);
+  // Three silent attempts degraded the range; the explicit repair made one call.
+  expect(f.summarize).toHaveBeenCalledTimes(MEMORY_SUMMARY_ATTEMPTS + 1);
 });
 
 it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/blocked-project")])(

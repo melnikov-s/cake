@@ -191,9 +191,14 @@ describe("PiModels", () => {
     }
   });
 
-  vitestIt(
-    "sends the shared memory system/tools prefix and real assistant/user shortening turns without a utility wrapper",
-    async () => {
+  // Root cause of intermittent empty summaries: adaptive reasoning spends the same
+  // max_tokens as the text, so a 2k cap often ended at `length` with only thinking.
+  vitestIt.each([
+    { modelId: "gpt-5-mini", thinkingLevel: "low", maxTokens: 32_768 },
+    { modelId: "gpt-4o-mini", thinkingLevel: "off", maxTokens: 2_048 },
+  ] as const)(
+    "sends the shared memory system/tools prefix and real assistant/user shortening turns without a utility wrapper ($thinkingLevel reasoning gets $maxTokens output tokens)",
+    async ({ modelId, thinkingLevel, maxTokens }) => {
       const directory = await mkdtemp(join(tmpdir(), "cake-memory-prefix-"));
       const auth = vi
         .spyOn(ModelRuntime.prototype, "checkAuth")
@@ -217,7 +222,7 @@ describe("PiModels", () => {
       const complete = vi
         .spyOn(ModelRuntime.prototype, "completeSimple")
         .mockImplementation(async (model, context, options) => {
-          assert.equal(options?.maxTokens, 2_048);
+          assert.equal(options?.maxTokens, maxTokens);
           assert.equal(context.systemPrompt, "Stable coordinator system and compaction rules");
           assert.deepEqual(context.tools, tools);
           assert.deepEqual(
@@ -254,12 +259,7 @@ describe("PiModels", () => {
         const answer = await Effect.runPromise(
           Effect.gen(function* () {
             return yield* (yield* PiModels).complete({
-              selection: {
-                provider: "openai",
-                modelId: "gpt-5-mini",
-                thinkingLevel: "low",
-                fastMode: false,
-              },
+              selection: { provider: "openai", modelId, thinkingLevel, fastMode: false },
               instructions: "Stable coordinator system and compaction rules",
               context: "<chat>built prefix</chat>\\nCompaction: compress message 4",
               chat: { tools, previous },

@@ -701,11 +701,16 @@ Failures persist as degraded, repairable nodes with a fixed category, selected m
 when resolved, and attempt count; diagnostics also include the original-entry range.
 Provider bodies, secrets and reasoning are discarded at the memory boundary. Pi returns
 provider failures as assistant messages; its retryability classifier identifies transient
-responses. Only those receive one lifecycle-cancellable retry after 250ms. Unknown
-exceptions, invalid model configuration, authentication failures, empty/reasoning-only,
-tool-call and transport-oversized replies are not retried. Configuration/auth failures
-suppress further calls within the same work pass. Five size-correction turns remain
-separate from this transient retry budget.
+responses (429, 5xx, dropped connections, timeouts). Transient and empty/reasoning-only
+replies get three lifecycle-cancellable calls in total before a failure can pause the chat:
+transience backs off 250ms then 500ms, while an empty reply retries at once because it is
+stochastic, not load. Reasoning summaries get a 32,768-token output cap (bounded by the
+model's own limit), since adaptive reasoning spends the same cap as the text; the former
+2,048-token cap often ended at `length` with only thinking. Unknown exceptions, invalid
+requests, invalid model configuration, authentication failures, tool-call and
+transport-oversized replies are not retried. Configuration/auth failures suppress further
+calls within the same work pass. Five size-correction turns remain separate from this
+retry budget.
 
 Degraded nodes are never inputs to parent summaries. Their bounded text comes from
 retained originals or valid children, not previous excerpts. Old nested excerpt nodes
@@ -736,7 +741,7 @@ Successful terminal assistant commits coalesce into one pending cutoff; idle mai
 indexes through it without replacing the active head or cache evidence. Reopen resumes
 persisted jobs. Error, aborted and tool-use responses do not independently rearm maintenance.
 There is no expiry timer, polling worker, or automatic failed-call retry loop beyond the
-bounded transient retry: a later successful run, reopen or explicit foreground preparation
+bounded transient/empty retry: a later successful run, reopen or explicit foreground preparation
 offers another opportunity for unfinished DAG jobs after cancellation or storage failure,
 not for already committed degraded nodes.
 

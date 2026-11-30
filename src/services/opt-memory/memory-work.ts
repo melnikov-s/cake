@@ -1,4 +1,5 @@
-import { Effect, Schedule, Schema } from "effect";
+import { Duration, Effect, Schedule, Schema } from "effect";
+import { MEMORY_SUMMARY_ATTEMPTS } from "../../contracts/cake-chats/memory-blocker";
 import {
   CompletionFailureCategory,
   PiModelCompletionError,
@@ -54,8 +55,15 @@ const classify = (error: unknown): MemorySummaryError => {
   });
 };
 
-/** Idempotent completion only. Two calls total, 250ms backoff, lifecycle-cancelled.
- * Length correction is a separate bounded conversation in the tree. */
+/** Failures an identical call can fix. Pi's classifier marks provider transience (429, 5xx,
+ * dropped connections, timeouts). An empty reply is stochastic: adaptive reasoning can spend
+ * the whole output budget before any text. Everything else is deterministic. */
+const retryable = (error: MemorySummaryError) =>
+  error.reason === "transient" || error.reason === "empty-summary";
+
+/** Idempotent completion only. MEMORY_SUMMARY_ATTEMPTS calls total, lifecycle-cancelled.
+ * Transience backs off exponentially from 250ms; an empty reply is not load, so it retries
+ * at once. Length correction is a separate bounded conversation in the tree. */
 export const retryMemoryCompletion = Effect.fn("Memory.complete")(
   (operation: (signal: AbortSignal) => Promise<string>) =>
     Effect.tryPromise({
@@ -64,9 +72,12 @@ export const retryMemoryCompletion = Effect.fn("Memory.complete")(
     }).pipe(
       Effect.retry(
         Schedule.exponential("250 millis").pipe(
-          Schedule.upTo({ times: 1 }),
+          Schedule.upTo({ times: MEMORY_SUMMARY_ATTEMPTS - 1 }),
           Schedule.setInputType<MemorySummaryError>(),
-          Schedule.while(({ input }) => input.reason === "transient"),
+          Schedule.while(({ input }) => retryable(input)),
+          Schedule.modifyDelay(({ input, duration }) =>
+            Effect.succeed(input.reason === "empty-summary" ? Duration.zero : duration),
+          ),
         ),
       ),
     ),

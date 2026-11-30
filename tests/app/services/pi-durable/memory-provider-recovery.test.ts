@@ -106,7 +106,13 @@ it.each(["transient", "authentication", "configuration", "tool-output", "empty-s
               const head = await engine.root.context(BACKGROUND_CONTEXT);
               const view = await engine.index(new AbortController().signal);
               expect(calls, reports.join("\n")).toBe(
-                mode === "configuration" ? 0 : mode === "transient" ? 2 : 1,
+                mode === "configuration"
+                  ? 0
+                  : mode === "transient"
+                    ? 2
+                    : mode === "empty-summary"
+                      ? 3
+                      : 1,
               );
               expect(view.text).not.toContain("[excerpt;");
               expect(JSON.stringify(reports)).not.toMatch(
@@ -118,7 +124,9 @@ it.each(["transient", "authentication", "configuration", "tool-output", "empty-s
                 expect(view.text).toContain("ORIGINAL_DECISION");
                 expect(reports.join(" ")).toContain(`"category":"${mode}"`);
                 expect(reports.join(" ")).toContain('"model":"openai/gpt-5-mini"');
-                expect(reports.join(" ")).toContain('"attempts":1');
+                expect(reports.join(" ")).toContain(
+                  `"attempts":${mode === "empty-summary" ? 3 : 1}`,
+                );
                 expect(reports.join(" ")).toMatch(/"fromEntryId":\d+,"throughEntryId":\d+/);
                 recovered = true;
                 expect(await engine.repairMemory(0, 1, new AbortController().signal)).toMatchObject(

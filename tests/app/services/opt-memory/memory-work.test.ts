@@ -7,6 +7,7 @@ import {
   UnauthenticatedPiModelError,
   UnknownPiModelError,
 } from "../../../../src/contracts/pi/model-data";
+import { MEMORY_SUMMARY_ATTEMPTS } from "../../../../src/contracts/cake-chats/memory-blocker";
 import {
   memoryWork,
   MemorySummaryError,
@@ -50,10 +51,42 @@ it.effect("exhausts the transient retry budget without exposing the provider bod
       ),
     );
     yield* TestClock.adjust(250);
-    const error = yield* Fiber.join(fiber);
     expect(calls).toBe(2);
+    yield* TestClock.adjust(499);
+    expect(calls).toBe(2);
+    yield* TestClock.adjust(1);
+    const error = yield* Fiber.join(fiber);
+    expect(calls).toBe(MEMORY_SUMMARY_ATTEMPTS);
     expect(error.reason).toBe("transient");
     expect(JSON.stringify(error)).not.toMatch(/SECRET_TOKEN|PRIVATE_BODY/);
+  }),
+);
+
+it.effect("retries an intermittent empty summary at once, then succeeds", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const answer = yield* retryMemoryCompletion(async () => {
+      calls += 1;
+      if (calls < MEMORY_SUMMARY_ATTEMPTS)
+        throw new MemorySummaryError({ reason: "empty-summary" });
+      return "Recovered";
+    });
+    expect(answer).toBe("Recovered");
+    expect(calls).toBe(MEMORY_SUMMARY_ATTEMPTS);
+  }),
+);
+
+it.effect("reports empty-summary only after every attempt came back empty", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const error = yield* Effect.flip(
+      retryMemoryCompletion(async () => {
+        calls += 1;
+        throw new MemorySummaryError({ reason: "empty-summary" });
+      }),
+    );
+    expect(error.reason).toBe("empty-summary");
+    expect(calls).toBe(MEMORY_SUMMARY_ATTEMPTS);
   }),
 );
 
@@ -61,9 +94,10 @@ it.effect.each([
   new UnknownPiModelError({ provider: "fixture", modelId: "missing" }),
   new UnauthenticatedPiModelError({ provider: "fixture", modelId: "fixture" }),
   new PiModelCompletionError({ message: "PRIVATE_BODY", category: "tool-output" }),
-  new MemorySummaryError({ reason: "empty-summary" }),
+  new PiModelCompletionError({ message: "PRIVATE_BODY", category: "invalid-request" }),
+  new PiModelCompletionError({ message: "PRIVATE_BODY", category: "output-limit" }),
   new Error("429 in unknown error text is not proof of transience"),
-])("does not retry permanent, empty, tool-only or unclassified failures %#", (error) =>
+])("does not retry deterministic, tool-only or unclassified failures %#", (error) =>
   Effect.gen(function* () {
     let calls = 0;
     const failure = yield* Effect.flip(

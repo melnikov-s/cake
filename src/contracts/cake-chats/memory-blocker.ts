@@ -1,6 +1,10 @@
 import { Schema } from "effect";
 import { CompletionFailureCategory } from "../pi/model-data";
 
+/** Calls one summary gets before a retryable failure (transient or empty) can pause the
+ * chat. Shared so the pause banner can state how many attempts were made. */
+export const MEMORY_SUMMARY_ATTEMPTS = 3;
+
 /** Only structured, safe failure information crosses into the chat projection. */
 export const CakeChatMemoryBlocker = Schema.Struct({
   reason: CompletionFailureCategory,

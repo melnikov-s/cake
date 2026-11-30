@@ -88,6 +88,7 @@ import {
   presentationModeFromReminder,
 } from "../../../../src/contracts/conversations/presentation-mode-reminders";
 import { PiModelCompletionError, type PiModel } from "../../../../src/contracts/pi/model-data";
+import { MEMORY_SUMMARY_ATTEMPTS } from "../../../../src/contracts/cake-chats/memory-blocker";
 import { makePiModelsLayer, PiModels } from "../../../../src/services/pi/PiModels";
 import { MemorySummaryError } from "../../../../src/services/opt-memory/memory-work";
 import type { ProjectSessionPresentationMode } from "../../../../src/contracts/project-sessions/project-session-presentation";
@@ -2274,7 +2275,7 @@ it("blocks required overflow compaction after its bounded summary retry and resu
     reason: "model_error",
   });
   expect(aborted.aborted).toBe(true);
-  expect(failing).toHaveBeenCalledTimes(2);
+  expect(failing).toHaveBeenCalledTimes(MEMORY_SUMMARY_ATTEMPTS);
   expect(f.requests).toHaveLength(2);
   expect(await f.blocker()).toMatchObject({ id: 0, n: 1, reason: "transient" });
   expect((await f.engine.contextStatus(durableModel)).lastSummary).toBeUndefined();
@@ -2625,7 +2626,8 @@ it.each(["warm", "cold"] as const)(
     const input = `Accepted ${cache} input`;
     // Cache refreshes never call a summarizer: the unsummarized original stays verbatim.
     expect((await f.send(input, "next")).status).toBe("done");
-    expect(f.summarize).toHaveBeenCalledTimes(1);
+    // Empty replies were retried silently before the notice appeared.
+    expect(f.summarize).toHaveBeenCalledTimes(MEMORY_SUMMARY_ATTEMPTS);
     expect(f.requests).toHaveLength(2);
     expect(JSON.stringify(f.requests[1])).toContain(original);
     expect(JSON.stringify(f.requests[1])).toContain(input);
@@ -2642,6 +2644,37 @@ it.each(["warm", "cold"] as const)(
     expect((await f.zoom(0, 1)).text).toContain(original);
   },
 );
+
+it("retries intermittent empty summaries silently instead of pausing the chat", async () => {
+  const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true, false, {
+    strictSummaryFailures: true,
+  });
+  f.summarize
+    .mockResolvedValueOnce("")
+    .mockResolvedValueOnce("  \n")
+    .mockResolvedValue("Recovered on the third attempt");
+  await f.send("FLAKY_ORIGINAL ".repeat(100), "original");
+  await vi.waitFor(() => expect(f.summarize).toHaveBeenCalledTimes(3));
+  expect((await f.view()).text).toContain("Recovered on the third attempt");
+  expect(f.summarize).toHaveBeenCalledTimes(3);
+  expect(await f.blocker()).toBeUndefined();
+  expect(await f.notice()).toBeUndefined();
+  expect(await f.send("Next question", "next")).toMatchObject({ status: "done" });
+});
+
+it("reports a deterministic summary failure without retrying it", async () => {
+  const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true, false, {
+    strictSummaryFailures: true,
+  });
+  f.summarize.mockRejectedValue(
+    new PiModelCompletionError({ message: "PRIVATE_BODY", category: "output-limit" }),
+  );
+  await f.send("DETERMINISTIC_ORIGINAL ".repeat(100), "original");
+  await vi.waitFor(async () =>
+    expect(await f.notice()).toMatchObject({ id: 0, n: 1, reason: "output-limit" }),
+  );
+  expect(f.summarize).toHaveBeenCalledTimes(1);
+});
 
 it("closes blocked background maintenance even when the completion ignores cancellation", async () => {
   const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true);

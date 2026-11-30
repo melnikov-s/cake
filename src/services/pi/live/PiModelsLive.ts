@@ -170,6 +170,9 @@ export async function projectNonChatModelCatalog(
   return entries.flat();
 }
 
+/** Chat-memory output cap when reasoning shares it with the summary text. */
+const CHAT_REASONING_MAX_TOKENS = 32_768;
+
 export const makeSessionlessRuntimeCache = Effect.fn("PiModelsLive.makeRuntimeCache")(function* <
   A,
   E,
@@ -335,11 +338,17 @@ export const makePiModelsLive = (agentDirectory: string) =>
             const reasoning =
               input.selection.thinkingLevel === "off" ? undefined : input.selection.thinkingLevel;
             // Utility calls use the model's own output limit, since reasoning shares it; the
-            // deadline and maximumOutputCharacters bound them. Chat memory keeps its budget.
-            const chatMaxTokens = Math.min(
+            // deadline and maximumOutputCharacters bound them. Chat memory keeps a bounded
+            // budget, but adaptive thinking (and most non-Anthropic transports) spend
+            // reasoning from that same cap: at 2k tokens a reasoning model often stopped at
+            // `length` with only thinking, which surfaced as an empty summary.
+            const textMaxTokens = Math.min(
               8_192,
               Math.max(2_048, Math.ceil(input.maximumOutputCharacters / 2)),
             );
+            const chatMaxTokens = reasoning
+              ? Math.max(textMaxTokens, Math.min(model.maxTokens, CHAT_REASONING_MAX_TOKENS))
+              : textMaxTokens;
             const maxTokens = input.chat ? chatMaxTokens : undefined;
             const capture = observeRequest?.(model, {
               reasoning,

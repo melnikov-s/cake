@@ -234,10 +234,11 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     for (let attempt = 0; attempt < 5; attempt += 1) {
       let answer: string;
       try {
-        answer = (
-          await work.complete((signal) => {
-            attempts += 1;
-            return options.summarize({
+        // Empty is detected inside the call so the provider-boundary retry sees it.
+        answer = await work.complete(async (signal) => {
+          attempts += 1;
+          const text = (
+            await options.summarize({
               instructions: shared.instructions,
               tools: shared.tools,
               context,
@@ -246,13 +247,14 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
               onModel: (selected) => {
                 model = selected.slice(0, 256);
               },
-            });
-          })
-        ).trim();
-        if (!answer) throw new MemorySummaryError({ reason: "empty-summary" });
+            })
+          ).trim();
+          if (!text) throw new MemorySummaryError({ reason: "empty-summary" });
+          return text;
+        });
       } catch (error) {
-        // Retry policy lives at the provider-call boundary; empty/tool/config
-        // failures are not evidence of transience. Cancellation always propagates.
+        // Retry policy lives at the provider-call boundary: only transient and empty
+        // replies are retried there. Cancellation always propagates.
         work.signal.throwIfAborted();
         if (!(error instanceof MemorySummaryError)) throw error;
         reason = error.reason;
