@@ -104,8 +104,10 @@ async function seedMemory(directory: string, broken: boolean) {
       if (broken && /Original 76:/.test(text)) return Promise.resolve("");
       return Promise.resolve(SUMMARY);
     };
+    // Built by a Cake from before the 32k fix: Fix all may rebuild its rejections.
     const memory = createDurableChatMemory(harness, root, storage, {
       budget: () => 4096,
+      healGenerations: [],
       summarize: async (input) => summary(input),
       now: () => at,
     });
@@ -115,6 +117,7 @@ async function seedMemory(directory: string, broken: boolean) {
     const strict = createDurableChatMemory(harness, root, storage, {
       budget: () => 4096,
       strictSummaryFailures: true,
+      healGenerations: [],
       now: () => Date.now() - 4 * 60_000,
       summarize: async (input) => {
         input.onModel?.(MODEL);
@@ -230,9 +233,11 @@ export function createContextMemoryStatusScenarios(
           await status.getByRole("button", { name: "Fix all", exact: true }).click();
           await expect(status).toContainText("model calls");
           if (state !== "confirm") {
-            // The legacy block finishes; the newer rejected originals stay in flight.
+            // Newest first: the newer rejections finish; the legacy block stays in flight.
             holdSummary =
-              state === "running" ? (body) => /(Original|Reply) 6[4-9]:/.test(body) : undefined;
+              state === "running"
+                ? (body) => /(Original|Reply) (1[6-9]|2\d|3[01]):/.test(body)
+                : undefined;
             await status.getByRole("button", { name: "Start", exact: true }).click();
             if (state === "running")
               await expect(status.getByRole("status", { name: "Fixing summaries" })).toContainText(

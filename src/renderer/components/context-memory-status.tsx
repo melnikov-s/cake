@@ -105,8 +105,11 @@ const RunRow = observer(function RunRow({
         ? `${number(run.nodes)} summaries from ${run.id}+${run.n}`
         : `summary ${run.id}+${run.n}`;
   const failure = run.state === "failed" || run.state === "degraded";
-  const recordable =
+  // Failures recorded before Cake kept details carry no attempt time; newer ones without a
+  // message (an empty reply, say) need none beyond their cause.
+  const unrecorded =
     failure &&
+    run.at === undefined &&
     run.reason !== undefined &&
     !["completion-skipped", "missing-original", "degraded-source"].includes(run.reason);
   const facts = [
@@ -151,7 +154,7 @@ const RunRow = observer(function RunRow({
           {run.error}
         </pre>
       ) : (
-        recordable && (
+        unrecorded && (
           <p className="text-muted-foreground">
             Error message not recorded (this failed before Cake kept failure details).
           </p>

@@ -251,7 +251,7 @@ it("says plainly when Fix all does not cover an excerpt's cause", async () => {
       },
       failures: [
         { reason: "invalid-request", count: 1 },
-        { reason: "output-limit", count: 1 },
+        { reason: "empty-summary", count: 1 },
       ],
       runs: [
         {
@@ -265,7 +265,9 @@ it("says plainly when Fix all does not cover an excerpt's cause", async () => {
         },
         {
           state: "degraded",
-          reason: "output-limit",
+          reason: "empty-summary",
+          attempts: 3,
+          at: now - 60_000,
           retry: "never",
           id: 3,
           n: 1,
@@ -280,6 +282,9 @@ it("says plainly when Fix all does not cover an excerpt's cause", async () => {
     "listitem",
   );
   expect(runs[0]!.textContent).toContain("Fix all rebuilds it.");
+  // Legacy failures predate recorded details; an empty reply has no message to record.
+  expect(runs[0]!.textContent).toContain("Error message not recorded");
+  expect(runs[1]!.textContent).not.toContain("not recorded");
   expect(runs[1]!.textContent).toContain(
     "Never retried automatically, and Fix all does not cover this cause.",
   );
