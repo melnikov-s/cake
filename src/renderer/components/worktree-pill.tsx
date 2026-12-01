@@ -307,11 +307,14 @@ export const WorktreePill = observer(function WorktreePill({
   return (
     <ComposerCap data-testid="worktree-pill" data-slot="worktree-pill" className="gap-1">
       {header}
+      {/* Wrap rather than overflow: a nowrap end-aligned row spills out of the cap's start
+          edge. The branch keeps a readable basis and takes nearly all shared free space, so
+          actions sit at the end beside it but fill their own row, start-aligned, once wrapped. */}
       <div
-        className="flex min-w-0 flex-nowrap items-center gap-2 text-xs"
+        className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs"
         data-testid="worktree-pill-toolbar"
       >
-        <span className="flex h-7.5 min-w-0 flex-1 items-center gap-1.5 px-2 text-xs font-normal text-foreground">
+        <span className="flex h-7.5 min-w-0 flex-[9999_1_6rem] items-center gap-1.5 px-2 text-xs font-normal text-foreground">
           <span
             ref={branchRef}
             className="flex h-full min-w-0 items-center gap-1.5"
@@ -348,7 +351,7 @@ export const WorktreePill = observer(function WorktreePill({
             placement={tooltipAnchor === branchRef.current ? "above" : "below"}
           />
         )}
-        <div className="ml-auto flex min-w-0 flex-nowrap items-center justify-end gap-1">
+        <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-1">
           {status && (!landed || hasWorkSinceLanding) && status.behindCount > 0 && (
             <WorktreePillAction
               icon={<RebaseIcon />}

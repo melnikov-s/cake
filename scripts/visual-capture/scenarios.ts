@@ -8127,6 +8127,70 @@ const pausedWorktreeScenario: VisualCaptureScenario = {
   region: (page) => page.locator('[data-slot="composer-dock"]'),
 };
 
+/** Manual rebase conflict with the target advanced again: the widest paused action row. */
+const pausedConflictWorktreeScenario: VisualCaptureScenario = {
+  name: "paused-conflict-worktree",
+  description: "Manual conflict pause showing every paused worktree action in the composer cap",
+  states: ["default"],
+  async seed(paths, theme) {
+    const cleanup = await activityWorktreeScenario.seed(paths, theme);
+    const worktreePath = resolve(paths.project, "../worktree");
+    const git = (cwd: string, args: string[]) => promisify(execFile)("git", args, { cwd });
+    await writeFile(join(worktreePath, "README.md"), "source change\n");
+    await git(worktreePath, ["add", "README.md"]);
+    await git(worktreePath, ["commit", "-m", "source change"]);
+    await writeFile(join(paths.project, "README.md"), "target change\n");
+    await git(paths.project, ["add", "README.md"]);
+    await git(paths.project, ["commit", "-m", "target change"]);
+    await git(worktreePath, ["rebase", "main"]).catch(() => undefined);
+    if (
+      (await git(worktreePath, ["diff", "--name-only", "--diff-filter=U"])).stdout.trim() !==
+      "README.md"
+    )
+      throw new Error("Paused conflict fixture did not produce the intended README conflict");
+    // Advance the target during repair so Rebase joins the paused actions.
+    await writeFile(join(paths.project, "later.txt"), "Target moved during repair\n");
+    await git(paths.project, ["add", "later.txt"]);
+    await git(paths.project, ["commit", "-m", "target moved during repair"]);
+    const transcript = join(
+      workspaceSessionDirectory(worktreePath, join(paths.cakeHome, "pi", "sessions")),
+      "1970-01-01T00-00-00-000Z_visual-assistant-markdown-code.jsonl",
+    );
+    await writeFile(
+      transcript,
+      `${await readFile(transcript, "utf8")}${JSON.stringify({
+        type: "session_info",
+        id: "paused-conflict-title",
+        parentId: "assistant-1",
+        timestamp: new Date(0).toISOString(),
+        name: "Paused conflict repair",
+      })}\n`,
+    );
+    return cleanup;
+  },
+  async prepare(page) {
+    await page.getByRole("button", { name: "Search sessions", exact: true }).click();
+    const search = page.getByRole("dialog", { name: "Search sessions", exact: true });
+    await search
+      .getByRole("combobox", { name: "Search session titles" })
+      .fill("Paused conflict repair");
+    await search.getByRole("option").filter({ hasText: "Paused conflict repair" }).click();
+    const cap = page.getByTestId("worktree-pill");
+    await expect(cap.getByText("Paused — conflict repair required.")).toBeVisible();
+    for (const name of [
+      "Rebase",
+      "Commit & merge",
+      "Merge & resolve",
+      "Retry",
+      "Dismiss",
+      "Discard & resolve",
+    ])
+      await expect(cap.getByRole("button", { name, exact: true })).toBeVisible();
+    await page.mouse.move(1, 1);
+  },
+  region: (page) => page.locator('[data-slot="composer-dock"]'),
+};
+
 const existingWorktreeTitles = [
   [
     "quick-run-route-guards-523811",
@@ -10602,6 +10666,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   activityWorktreeScenario,
   worktreePromptConfirmationScenario,
   pausedWorktreeScenario,
+  pausedConflictWorktreeScenario,
   existingWorktreePickerScenario,
   conversationEntryScenario,
   modelPickerScenario,

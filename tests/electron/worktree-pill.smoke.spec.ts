@@ -670,3 +670,159 @@ test("lands new commits from an already-landed worktree before resolving it", as
     await rm(temporaryRoot, { recursive: true, force: true });
   }
 });
+
+test("keeps every paused conflict-repair action inside the composer cap at any width", async () => {
+  test.setTimeout(60_000);
+  const temporaryRoot = await mkdtemp(join(tmpdir(), "cake-paused-worktree-pill-"));
+  const userData = join(temporaryRoot, "user-data");
+  const project = join(temporaryRoot, "project");
+  const worktreePath = join(temporaryRoot, "worktree");
+  const cakeHome = join(temporaryRoot, "cake-home");
+  const sessionId = "paused-conflict-session";
+  await Promise.all([mkdir(userData, { recursive: true }), mkdir(project, { recursive: true })]);
+  const git = (args: string[], cwd = project) => execFileAsync("git", args, { cwd });
+  await git(["init", "-b", "main"]);
+  await git(["config", "user.email", "cake@example.test"]);
+  await git(["config", "user.name", "Cake Test"]);
+  await writeFile(join(project, "README.md"), "fixture\n");
+  await git(["add", "-A"]);
+  await git(["commit", "-m", "fixture"]);
+  await git(["worktree", "add", "-b", "agent/paused-conflict-repair", worktreePath]);
+  await writeFile(join(worktreePath, "README.md"), "source change\n");
+  await git(["commit", "-am", "source change"], worktreePath);
+  await writeFile(join(project, "README.md"), "target change\n");
+  await git(["commit", "-am", "target change"]);
+  // A rebase conflict left for repair, with the target advancing again during repair, is
+  // the widest paused row: Rebase, Commit & merge, Merge & resolve, Retry, Dismiss, Discard.
+  await expect(git(["rebase", "main"], worktreePath)).rejects.toThrow();
+  await writeFile(join(project, "later.txt"), "target moved during repair\n");
+  await git(["add", "later.txt"]);
+  await git(["commit", "-m", "target moved during repair"]);
+  const sessionDirectory = cakeWorkspaceSessionDirectory(
+    worktreePath,
+    join(cakeHome, "pi", "sessions"),
+  );
+  await mkdir(sessionDirectory, { recursive: true });
+  await writeFile(
+    join(sessionDirectory, `1970-01-01T00-00-00-000Z_${sessionId}.jsonl`),
+    `${sessionEntries(sessionId, worktreePath)
+      .map((entry) => JSON.stringify(entry))
+      .join("\n")}\n`,
+  );
+  await mkdir(join(cakeHome, "state"), { recursive: true });
+  await writeFile(
+    join(cakeHome, "state", "worktrees.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      records: [
+        {
+          projectPath: project,
+          worktreePath,
+          branch: "agent/paused-conflict-repair",
+          baseBranch: "main",
+          state: "active",
+          createdAt: new Date(0).toISOString(),
+        },
+      ],
+    }),
+  );
+  await writeFile(
+    join(userData, "window-state.json"),
+    windowState({ project: worktreePath, sessionId, theme: "system" }),
+  );
+  await writeFile(
+    join(cakeHome, "state", "application.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      projects: [
+        {
+          path: project,
+          name: "project",
+          addedAt: new Date(0).toISOString(),
+          lastOpenedAt: new Date(0).toISOString(),
+        },
+      ],
+    }),
+  );
+
+  const application = await electron.launch({
+    args: [repositoryRoot],
+    cwd: repositoryRoot,
+    env: {
+      ...process.env,
+      CAKE_ELECTRON_SMOKE: "1",
+      CAKE_ELECTRON_USER_DATA: userData,
+      CAKE_HOME: cakeHome,
+      PI_CODING_AGENT_DIR: join(cakeHome, "pi"),
+      PI_CODING_AGENT_SESSION_DIR: "",
+    },
+  });
+
+  try {
+    const page = await application.firstWindow();
+    await openSession(page, "Finished work");
+    const pill = page.getByTestId("worktree-pill");
+    await expect(pill.getByText("Paused — conflict repair required.")).toBeVisible({
+      timeout: 20_000,
+    });
+    const actions = [
+      "Rebase",
+      "Commit & merge",
+      "Merge & resolve",
+      "Retry",
+      "Dismiss",
+      "Discard & resolve",
+    ];
+    for (const name of actions)
+      await expect(pill.getByRole("button", { name, exact: true })).toBeVisible();
+
+    // Wide, roughly the reported width, the label breakpoint, and the narrowest composer.
+    for (const width of [900, 680, 560, 450, 320]) {
+      await pill.evaluate((element, targetWidth) => {
+        element.style.width = `${targetWidth}px`;
+        element.style.maxWidth = "none";
+        element.style.flex = "none";
+      }, width);
+      // Start-side overflow never grows scrollWidth, so compare actual geometry: each action
+      // stays inside the cap's padding box and clear of the branch status icon.
+      await expect
+        .poll(() =>
+          pill.evaluate((element, names) => {
+            const cap = element.getBoundingClientRect();
+            const style = getComputedStyle(element);
+            const left =
+              cap.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+            const right =
+              cap.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+            const icon = element
+              .querySelector('[data-testid="worktree-branch"] svg')
+              ?.getBoundingClientRect();
+            const buttons = [...element.querySelectorAll("button")];
+            return names.flatMap((name) => {
+              const button = buttons.find((item) => item.getAttribute("aria-label") === name);
+              if (!button) return [`${name}: missing`];
+              const bounds = button.getBoundingClientRect();
+              const problems: string[] = [];
+              if (bounds.left < left - 0.5 || bounds.right > right + 0.5)
+                problems.push(
+                  `${name}: outside ${left}–${right} at ${bounds.left}–${bounds.right}`,
+                );
+              if (
+                icon &&
+                bounds.left < icon.right &&
+                bounds.right > icon.left &&
+                bounds.top < icon.bottom &&
+                bounds.bottom > icon.top
+              )
+                problems.push(`${name}: overlaps the branch icon`);
+              return problems;
+            });
+          }, actions),
+        )
+        .toEqual([]);
+    }
+  } finally {
+    await application.close();
+    await rm(temporaryRoot, { recursive: true, force: true });
+  }
+});
