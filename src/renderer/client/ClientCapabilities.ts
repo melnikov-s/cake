@@ -99,13 +99,22 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.electron["copy-image"]({ dataUrl }),
           options,
         ).then(() => undefined),
-      finishScreenCapture: (capture, annotationColor, options) =>
-        execute(
+      finishScreenCapture: (capture, annotationColor, options) => {
+        const { autoOpenNote, endBatch } = options ?? {};
+        const request = { annotationColor };
+        if (autoOpenNote !== undefined) Object.assign(request, { autoOpenNote });
+        if (endBatch) Object.assign(request, { endBatch });
+        if (capture) Object.assign(request, { capture });
+        return execute(
           "electron.finish-screen-capture",
-          (client) =>
-            client.electron["finish-screen-capture"](
-              capture ? { annotationColor, capture } : { annotationColor },
-            ),
+          (client) => client.electron["finish-screen-capture"](request),
+          options,
+        ).then(() => undefined);
+      },
+      respondScreenCaptureAttachment: (request, options) =>
+        execute(
+          "electron.respond-screen-capture-attachment",
+          (client) => client.electron["respond-screen-capture-attachment"](request),
           options,
         ).then(() => undefined),
       chooseProject: (options) =>

@@ -45,6 +45,8 @@ export class ScreenCaptureOverlayStore extends Store<{
   busy = false;
   copied = false;
   cancelled = false;
+  autoOpenNote = true;
+  submitting = false;
   error: string | undefined;
   initializing = false;
   annotationColor: CaptureAnnotationColor = DEFAULT_CAPTURE_ANNOTATION_COLOR;
@@ -55,7 +57,8 @@ export class ScreenCaptureOverlayStore extends Store<{
     return snapshot
       ? createStore(CaptureDestinationPickerStore, {
           routing: () => snapshot.routing,
-          initialDestination: snapshot.routing.defaultDestination,
+          initialDestination:
+            snapshot.routing.batch?.destination ?? snapshot.routing.defaultDestination,
         })
       : undefined;
   }
@@ -64,6 +67,11 @@ export class ScreenCaptureOverlayStore extends Store<{
     if (this.busy || this.cancelled) return;
     this.annotationColor = color;
     this.copied = false;
+  }
+
+  toggleAutoOpenNote() {
+    if (this.busy || this.cancelled) return;
+    this.autoOpenNote = !this.autoOpenNote;
   }
 
   @child get speechPreferences(): SpeechInputSettingsStore {
@@ -94,6 +102,7 @@ export class ScreenCaptureOverlayStore extends Store<{
       const snapshot = await this.props.client.screenCaptureState({ signal: this.signal });
       if (!this.signal.aborted && !this.cancelled) {
         this.annotationColor = snapshot.routing.annotationColor;
+        this.autoOpenNote = snapshot.routing.autoOpenNote ?? true;
         const voice = snapshot.routing.dictation;
         const recognition = voice.recognition;
         this.speechPreferences.preferences = {
@@ -174,15 +183,22 @@ export class ScreenCaptureOverlayStore extends Store<{
         : undefined)
     );
   }
-  private get pendingDrawing(): CaptureDrawing | undefined {
+  get pendingDrawing(): CaptureDrawing | undefined {
     if (!this.dragStart || !this.dragEnd || this.mode === "crop") return undefined;
     return this.mode === "freehand"
       ? { kind: "freehand", points: this.stroke.slice(), label: "" }
       : { kind: "arrow", start: this.dragEnd, end: this.dragStart, label: "" };
   }
-  get visibleDrawings(): readonly CaptureDrawing[] {
-    const pending = this.pendingDrawing;
-    return pending ? [...this.drawings, pending] : this.drawings.slice();
+  get numberedDrawings(): CaptureDrawing[] {
+    return this.snapshot?.routing.batch
+      ? this.drawings.map((drawing, index) => ({ ...drawing, number: this.numberAt(index) }))
+      : this.drawings.slice();
+  }
+  numberAt(index: number) {
+    return (this.snapshot?.routing.batch?.firstNumber ?? 1) + index;
+  }
+  get editingDraft() {
+    return this.editingIndex !== undefined && !this.drawings[this.editingIndex]?.label;
   }
   get labelPoint() {
     const drawing = this.editingIndex === undefined ? undefined : this.drawings[this.editingIndex];
@@ -232,9 +248,11 @@ export class ScreenCaptureOverlayStore extends Store<{
       if (rect.width >= 2 && rect.height >= 2) void this.capture(rect);
     } else if (drawing) {
       this.drawings.push(drawing);
-      this.editingIndex = this.drawings.length - 1;
-      this.editingNew = true;
-      this.label = "";
+      if (this.autoOpenNote) {
+        this.editingIndex = this.drawings.length - 1;
+        this.editingNew = true;
+        this.label = "";
+      }
     }
   }
   abandonDrag() {
@@ -281,15 +299,16 @@ export class ScreenCaptureOverlayStore extends Store<{
     this.drawings.pop();
     this.copied = false;
   }
-  async capture(rect?: CaptureRect, copy = false) {
+  async capture(rect?: CaptureRect, copy = false, next = false) {
     if (!this.snapshot || this.busy || this.cancelled) return;
-    const destination = this.destinationPicker?.destination;
+    const destination =
+      this.snapshot.routing.batch?.destination ?? this.destinationPicker?.destination;
     if (!copy && !destination) {
       this.error = "Choose a destination before attaching the screenshot.";
       return;
     }
     this.commitLabel();
-    const drawings = this.drawings.slice();
+    const drawings = this.numberedDrawings;
     const annotationText = captureAnnotationText(drawings, rect);
     this.busy = true;
     this.error = undefined;
@@ -306,26 +325,30 @@ export class ScreenCaptureOverlayStore extends Store<{
         await this.props.copy(image, annotationText);
         this.copied = true;
       } else if (destination) {
+        this.submitting = true;
+        const submission = { image, annotationText, destination };
+        if (next) Object.assign(submission, { advanceBy: drawings.length });
         await this.props.client.finishScreenCapture(
-          { image, annotationText, destination },
+          submission,
           this.annotationColor,
-          { signal: this.signal },
+          this.completionOptions,
         );
       }
     } catch (error) {
       if (!this.signal.aborted && !this.cancelled) this.reportError(error);
     } finally {
+      this.submitting = false;
       this.busy = false;
     }
   }
-  async cancel() {
+  async cancel(endBatch = false) {
+    if (this.cancelled || this.submitting) return;
     this.cancelCapturePreview();
-    if (this.cancelled) return;
     this.cancelled = true;
     try {
-      await this.props.client.finishScreenCapture(undefined, this.annotationColor, {
-        signal: this.signal,
-      });
+      const options = this.completionOptions;
+      if (endBatch) Object.assign(options, { endBatch });
+      await this.props.client.finishScreenCapture(undefined, this.annotationColor, options);
     } catch (error) {
       if (!this.signal.aborted) {
         this.cancelled = false;
@@ -333,6 +356,13 @@ export class ScreenCaptureOverlayStore extends Store<{
       }
     }
   }
+  private get completionOptions() {
+    const options = { signal: this.signal };
+    if ((this.snapshot?.routing.autoOpenNote ?? true) !== this.autoOpenNote)
+      Object.assign(options, { autoOpenNote: this.autoOpenNote });
+    return options;
+  }
+
   private reportError(error: unknown) {
     this.error = error instanceof Error ? error.message : String(error);
   }

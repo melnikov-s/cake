@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   BrowserWindow,
   clipboard,
@@ -15,10 +16,9 @@ import {
   DEFAULT_CAPTURE_MAX_DIMENSION,
   DEFAULT_CAPTURE_SHORTCUT,
   type CapturePreferences,
-  type CaptureDestination,
-  type CaptureResult,
+  type CaptureAttachmentRequest,
+  type CaptureSubmission,
   type CaptureCompletion,
-  type CaptureAnnotationColor,
   type ScreenCaptureSettings,
   type ScreenCaptureSnapshot,
 } from "../../contracts/desktop/screen-capture-data";
@@ -33,6 +33,7 @@ interface CaptureWindowOptions {
   readonly hidden: boolean;
   readonly targetWindow: () => BrowserWindow | undefined;
   readonly requestCapture: (window: BrowserWindow) => void;
+  readonly requestAttachment: (owner: BrowserWindow, request: CaptureAttachmentRequest) => boolean;
 }
 
 /** Native boundary: one capture at a time, with its window and pixels owned until completion.
@@ -46,8 +47,14 @@ export class ScreenCaptureWindow {
   private stopped = false;
   private overlay: BrowserWindow | undefined;
   private snapshot: ScreenCaptureSnapshot | undefined;
-  private complete:
-    | ((capture?: CaptureResult, annotationColor?: CaptureAnnotationColor) => void)
+  private complete: ((completion?: CaptureCompletion) => void) | undefined;
+  private owner: BrowserWindow | undefined;
+  private batchOwner: BrowserWindow | undefined;
+  private pending:
+    | {
+        requestId: string;
+        settle(error?: string): void;
+      }
     | undefined;
 
   constructor(private readonly options: CaptureWindowOptions) {}
@@ -69,7 +76,8 @@ export class ScreenCaptureWindow {
     if (
       next &&
       !globalShortcut.register(next, () => {
-        const target = this.options.targetWindow();
+        if (this.batchOwner?.isDestroyed()) this.batchOwner = undefined;
+        const target = this.batchOwner ?? this.options.targetWindow();
         if (target) this.options.requestCapture(target);
         // macOS delivers a global shortcut to every process that registered it. A windowless
         // test instance left running beside the user's Cake must not answer its capture.
@@ -89,6 +97,7 @@ export class ScreenCaptureWindow {
 
   release(window: BrowserWindow) {
     this.settings.delete(window.id);
+    if (this.batchOwner === window) this.batchOwner = undefined;
   }
 
   async start(
@@ -99,6 +108,12 @@ export class ScreenCaptureWindow {
     if (this.stopped) throw new Error("Screen capture has shut down");
     if (signal.aborted) return { annotationColor: routing.annotationColor };
     if (this.capturing) throw new Error("A screen capture is already open");
+    if (this.batchOwner?.isDestroyed()) this.batchOwner = undefined;
+    if (this.batchOwner && this.batchOwner !== owner)
+      throw new Error("Continue or end the screenshot batch in the window where it started.");
+    // Reloading the owning renderer discards its in-memory batch, not attached draft content.
+    if (!routing.batch) this.batchOwner = undefined;
+    this.owner = owner;
     this.capturing = true;
     const onAbort = () => this.complete?.();
     signal.addEventListener("abort", onAbort, { once: true });
@@ -173,9 +188,9 @@ export class ScreenCaptureWindow {
       overlay.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       overlay.webContents.on("will-navigate", (event) => event.preventDefault());
       const result = new Promise<CaptureCompletion>((resolve) => {
-        this.complete = (capture, annotationColor = routing.annotationColor) => {
+        this.complete = (completion = { annotationColor: routing.annotationColor }) => {
           this.complete = undefined;
-          resolve(capture ? { annotationColor, capture } : { annotationColor });
+          resolve(completion);
         };
         overlay.on("closed", () => this.complete?.());
         overlay.webContents.on("render-process-gone", () => this.complete?.());
@@ -201,6 +216,8 @@ export class ScreenCaptureWindow {
       signal.removeEventListener("abort", onAbort);
       this.complete = undefined;
       this.snapshot = undefined;
+      this.owner = undefined;
+      this.pending?.settle("The screen capture was closed.");
       if (this.overlay && !this.overlay.isDestroyed()) this.overlay.destroy();
       this.overlay = undefined;
       this.capturing = false;
@@ -238,24 +255,52 @@ export class ScreenCaptureWindow {
     ]);
   }
 
-  finish(
+  async finish(
     senderId: number,
-    capture: { image: string; annotationText: string; destination: CaptureDestination } | undefined,
-    annotationColor: CaptureAnnotationColor,
+    capture: CaptureSubmission | undefined,
+    completion: CaptureCompletion,
   ) {
     const snapshot = this.state(senderId);
-    let data: string | undefined;
+    if (this.pending) throw new Error("The screenshot is already being attached.");
     if (capture) {
-      const { image } = capture;
-      data = this.decodeImage(image, snapshot.maxDimension).toPNG().toString("base64");
+      const owner = this.owner!;
+      const { image, ...details } = capture;
+      const data = this.decodeImage(image, snapshot.maxDimension).toPNG().toString("base64");
+      const requestId = randomUUID();
+      // Keep the original editor (and its unflattened marks) until the owning composer accepts.
+      await new Promise<void>((resolve, reject) => {
+        this.pending = {
+          requestId,
+          settle: (error) => {
+            this.pending = undefined;
+            if (error !== undefined) reject(new Error(error));
+            else {
+              this.batchOwner = capture.advanceBy !== undefined ? owner : undefined;
+              this.dismiss(completion);
+              resolve();
+            }
+          },
+        };
+        if (!this.options.requestAttachment(owner, { requestId, result: { data, ...details } }))
+          this.pending.settle(
+            "The destination window could not receive the screenshot. Try again.",
+          );
+      });
+    } else {
+      if (completion.endBatch) this.batchOwner = undefined;
+      this.dismiss(completion);
     }
+  }
+
+  respondToAttachment(senderId: number, requestId: string, error?: string) {
+    if (this.owner?.webContents.id !== senderId || this.pending?.requestId !== requestId)
+      throw new Error("This window does not own the pending screenshot attachment");
+    this.pending.settle(error);
+  }
+
+  private dismiss(completion: CaptureCompletion) {
     this.overlay?.hide();
-    this.complete?.(
-      data && capture
-        ? { data, annotationText: capture.annotationText, destination: capture.destination }
-        : undefined,
-      annotationColor,
-    );
+    this.complete?.(completion);
   }
 
   stop() {

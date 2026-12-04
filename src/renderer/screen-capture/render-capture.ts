@@ -68,6 +68,7 @@ export function paintCapture(
   drawings: readonly CaptureDrawing[],
   color: CaptureAnnotationColor,
   region?: CaptureRect,
+  pending?: CaptureDrawing,
 ) {
   context.clearRect(0, 0, image.naturalWidth, image.naturalHeight);
   context.drawImage(image, 0, 0);
@@ -76,7 +77,11 @@ export function paintCapture(
   context.lineCap = "round";
   context.lineJoin = "round";
   context.font = `600 ${16 * unit}px system-ui`;
-  for (const { drawing, number } of numberedCaptureDrawings(drawings, region)) {
+  const marks = [
+    ...numberedCaptureDrawings(drawings, region),
+    ...(pending ? [{ drawing: pending, number: undefined }] : []),
+  ];
+  for (const { drawing, number } of marks) {
     context.beginPath();
     if (drawing.kind === "freehand") {
       context.moveTo(drawing.points[0]!.x, drawing.points[0]!.y);
@@ -96,6 +101,7 @@ export function paintCapture(
       );
     }
     strokeAnnotation(context, color, unit);
+    if (number === undefined) continue;
     const { x, y, radius } = captureMarker(
       captureDrawingAnchor(drawing),
       image.naturalWidth,

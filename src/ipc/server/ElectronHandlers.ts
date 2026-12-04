@@ -50,6 +50,10 @@ export const electronHandlers = ElectronRpc.of({
     withConnection((id) =>
       Effect.flatMap(Electron, (service) => service.finishScreenCapture(id, request)),
     ),
+  "electron.respond-screen-capture-attachment": (request) =>
+    withConnection((id) =>
+      Effect.flatMap(Electron, (service) => service.respondScreenCaptureAttachment(id, request)),
+    ),
   "electron.choose-project": (request) =>
     withConnection((connectionId) =>
       Effect.flatMap(Electron, (service) => service.chooseProject(connectionId, request)),

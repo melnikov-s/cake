@@ -45,7 +45,9 @@ function overlayFixture(startScreenCapture?: Client["electron"]["startScreenCapt
   const fixture = createRendererStoreFixture({
     client: {
       cakeChats: { open: async () => undefined },
-      ...(startScreenCapture ? { electron: { startScreenCapture } } : null),
+      ...(startScreenCapture
+        ? { electron: { startScreenCapture, respondScreenCaptureAttachment: async () => {} } }
+        : null),
     },
   });
   applySnapshot(fixture.models.cakeChatCatalog, {
@@ -125,14 +127,17 @@ it("explains a missing Accessibility permission without attaching anything", asy
 });
 
 it("routes overlay screenshots only to Cake Chat and attaches them to its draft", async () => {
-  const startScreenCapture = vi.fn<Client["electron"]["startScreenCapture"]>(async (routing) => ({
-    annotationColor: routing.annotationColor,
-    capture: {
-      destination: routing.defaultDestination!,
-      data: "c2NyZWVu",
-      annotationText: "1. Inspect this\n   and this",
-    },
-  }));
+  const startScreenCapture = vi.fn<Client["electron"]["startScreenCapture"]>(async (routing) => {
+    await fixture.root.screenCaptureStore.attach({
+      requestId: crypto.randomUUID(),
+      result: {
+        destination: routing.defaultDestination!,
+        data: "c2NyZWVu",
+        annotationText: "1. Inspect this\n   and this",
+      },
+    });
+    return { annotationColor: routing.annotationColor };
+  });
   using view = overlayFixture(startScreenCapture);
   const { fixture, draft } = view;
   await act(() => startCakeChatOverlay(fixture.root));

@@ -22,6 +22,7 @@ import { cn } from "../../lib/utils";
 export function CaptureCanvas({
   image,
   drawings,
+  pending,
   selection,
   mode,
   disabled,
@@ -35,6 +36,7 @@ export function CaptureCanvas({
 }: {
   image: string;
   drawings: readonly CaptureDrawing[];
+  pending?: CaptureDrawing;
   selection?: CaptureRect;
   mode: CaptureMode;
   disabled?: boolean;
@@ -102,7 +104,7 @@ export function CaptureCanvas({
     canvas.height = loaded.naturalHeight;
     const context = canvas.getContext("2d");
     if (!context) return;
-    paintCapture(context, loaded, drawings, color);
+    paintCapture(context, loaded, drawings, color, undefined, pending);
     if (selection) {
       paintCaptureSelection(
         context,
@@ -111,7 +113,7 @@ export function CaptureCanvas({
         Math.max(1, Math.max(canvas.width, canvas.height) / 1800),
       );
     }
-  }, [loaded, drawings, selection, color]);
+  }, [loaded, drawings, pending, selection, color]);
   return (
     <div className="relative h-full w-full">
       <canvas
@@ -140,6 +142,7 @@ export function CaptureCanvas({
       />
       {loaded &&
         drawings.map((drawing, index) => {
+          const number = drawing.number ?? index + 1;
           const marker = captureMarker(
             captureDrawingAnchor(drawing),
             loaded.naturalWidth,
@@ -149,7 +152,7 @@ export function CaptureCanvas({
             <Button
               key={index}
               variant="ghost"
-              aria-label={`Edit annotation ${index + 1}`}
+              aria-label={`Edit annotation ${number}`}
               disabled={disabled}
               className="absolute z-10 min-h-6 min-w-6 -translate-x-1/2 -translate-y-1/2 rounded-full p-0 opacity-0 focus-visible:opacity-100"
               style={{
@@ -160,7 +163,7 @@ export function CaptureCanvas({
               }}
               onClick={() => onEdit(index)}
             >
-              {index + 1}
+              {number}
             </Button>
           );
         })}

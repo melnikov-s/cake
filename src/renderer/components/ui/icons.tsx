@@ -119,6 +119,11 @@ export const CameraIcon = () => (
     <circle cx="12" cy="13" r="3" />
   </Icon>
 );
+export const NoteIcon = () => (
+  <Icon>
+    <path d="M6 3h12a2 2 0 0 1 2 2v10l-6 6H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 21v-4a2 2 0 0 1 2-2h4M8 8h8m-8 4h5" />
+  </Icon>
+);
 export const CaptureArrowIcon = () => (
   <Icon>
     <path d="M5 19 19 5M9 5h10v10" />

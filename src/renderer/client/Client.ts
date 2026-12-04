@@ -28,7 +28,7 @@ import type {
   CapturePreferences,
   CaptureCompletion,
   CaptureAnnotationColor,
-  CaptureDestination,
+  CaptureSubmission,
   ScreenCaptureSettings,
   ScreenCaptureSnapshot,
 } from "../../contracts/desktop/screen-capture-data";
@@ -166,8 +166,12 @@ interface ElectronCommands {
   ): Promise<void>;
   copyImage(dataUrl: string, options?: ClientCommandOptions): Promise<void>;
   finishScreenCapture(
-    capture: { image: string; annotationText: string; destination: CaptureDestination } | undefined,
+    capture: CaptureSubmission | undefined,
     annotationColor: CaptureAnnotationColor,
+    options?: ClientCommandOptions & Pick<CaptureCompletion, "autoOpenNote" | "endBatch">,
+  ): Promise<void>;
+  respondScreenCaptureAttachment(
+    request: { requestId: string; error?: string },
     options?: ClientCommandOptions,
   ): Promise<void>;
   chooseProject(options?: ClientCommandOptions): Promise<string | undefined>;

@@ -7,11 +7,13 @@ import type { DictationStore } from "./DictationStore";
 import type { ArtifactPresentationContext } from "../../contracts/artifacts/artifact-presentation-context";
 import type { FullscreenSurfaceStore } from "./FullscreenSurfaceStore";
 import { ClientContext } from "./context/ClientContext";
-import { Store, snapshot } from "r-state-tree";
+import { Store, batch, snapshot } from "r-state-tree";
 import {
   DEFAULT_CAPTURE_MAX_DIMENSION,
   DEFAULT_CAPTURE_SHORTCUT,
+  type CaptureAttachmentRequest,
   type CaptureDestination,
+  type CaptureResult,
   type CapturePreferences,
   type CaptureSessionOption,
 } from "../../contracts/desktop/screen-capture-data";
@@ -29,9 +31,17 @@ import type { SidebarStore } from "./SidebarStore";
 import { ToastContext } from "./context/ToastContext";
 import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
 
-/** Owns native capture preferences and destination routing, not chat or transcript state.
- * Preferences persist in the window snapshot. Captures are single-flight; only destination
- * presentation facts cross into the native editor, and choices are revalidated on completion.
+interface ActiveCapture {
+  artifact: ArtifactPresentationContext | null;
+  accepted?: CaptureResult;
+}
+
+function sameDestination(left: CaptureDestination, right: CaptureDestination) {
+  return left.kind === right.kind && left.sessionId === right.sessionId;
+}
+
+/** Window-scoped capture preferences and batch routing. A batch advances only after a draft
+ * accepts its image and notes. Neither navigation nor canceling a shot ends the batch.
  */
 export class ScreenCaptureAttachmentStore extends Store<{
   client: Client["electron"];
@@ -50,6 +60,9 @@ export class ScreenCaptureAttachmentStore extends Store<{
   capturedArtifact(): ArtifactPresentationContext | null;
 }> {
   @snapshot annotationColor: CaptureAnnotationColor = DEFAULT_CAPTURE_ANNOTATION_COLOR;
+  @snapshot autoOpenNote = true;
+  private batch: CapturePreferences["batch"];
+  private active: ActiveCapture | undefined;
   @snapshot shortcut = DEFAULT_CAPTURE_SHORTCUT;
   @snapshot maxDimension = DEFAULT_CAPTURE_MAX_DIMENSION;
   busy = false;
@@ -296,50 +309,26 @@ export class ScreenCaptureAttachmentStore extends Store<{
           ? { kind: "cake-chat", sessionId: choices.cakeChats[0].sessionId }
           : undefined;
     // Keep the exact captured revision before selection or fullscreen cleanup changes it.
-    const artifact = this.props.capturedArtifact();
+    const capture: ActiveCapture = { artifact: this.props.capturedArtifact() };
+    this.active = capture;
     this.busy = true;
     try {
-      const preferences: CapturePreferences = { ...choices };
-      if (defaultDestination) Object.assign(preferences, { defaultDestination });
+      const destination = this.batch?.destination ?? defaultDestination;
+      const preferences: CapturePreferences = { ...choices, autoOpenNote: this.autoOpenNote };
+      if (destination) Object.assign(preferences, { defaultDestination: destination });
+      if (this.batch) Object.assign(preferences, { batch: this.batch });
       const completion = await this.props.client.startScreenCapture(preferences, {
         signal: this.signal,
       });
       if (this.signal.aborted) return;
       this.annotationColor = completion.annotationColor;
-      const result = completion.capture;
-      if (!result) return;
-      const target = await this.prepareDestination(result.destination);
-      if (this.signal.aborted) return;
-      if (!this.isAvailable(target)) throw new Error("The destination chat is no longer editable.");
+      this.autoOpenNote = completion.autoOpenNote ?? this.autoOpenNote;
+      if (completion.endBatch) this.batch = undefined;
+      const result = capture.accepted;
+      if (!result || result.advanceBy !== undefined) return;
+      const target = result.destination;
       const draft = this.findDraft(target);
-      if (!draft) throw new Error("The destination chat is no longer editable.");
-      if (draft.attachments.length >= 20)
-        throw new Error("The destination draft already has 20 attachments.");
-      // Names identify annotations within this draft; durable storage keeps its UUID keys.
-      const occupiedNames = new Set(
-        draft.attachments.flatMap((attachment) => ("name" in attachment ? [attachment.name] : [])),
-      );
-      let name: string;
-      do {
-        name = `${Math.floor(Math.random() * 36 ** 3)
-          .toString(36)
-          .padStart(3, "0")}.png`;
-      } while (occupiedNames.has(name));
-      draft.appendAttachments([
-        {
-          kind: "image",
-          name,
-          mimeType: "image/png",
-          data: result.data,
-        },
-      ]);
-      const context = [
-        artifact ? `Snapshot of cake://artifact/${artifact.artifactId}@r${artifact.revision}` : "",
-        result.annotationText,
-      ]
-        .filter(Boolean)
-        .join("\n");
-      if (context) draft.setText([draft.text, `${name}\n${context}`].filter(Boolean).join("\n\n"));
+      if (!draft) return;
       // Pixels and draft handoff are complete. Never dismiss captured content on failure/cancel.
       this.props.fullscreen().closeAll();
       // Reveal the destination before deciding whether its accessory hides the composer.
@@ -369,7 +358,77 @@ export class ScreenCaptureAttachmentStore extends Store<{
       if (!this.signal.aborted)
         this.reportError(error instanceof Error ? error.message : String(error));
     } finally {
+      this.active = undefined;
       this.busy = false;
     }
+  }
+
+  async attach({ requestId, result }: CaptureAttachmentRequest) {
+    const active = this.active;
+    if (!active || this.signal.aborted) return;
+    let error: string | undefined;
+    try {
+      if (active.accepted) throw new Error("This screenshot was already attached.");
+      if (this.batch && !sameDestination(this.batch.destination, result.destination))
+        throw new Error("End the screenshot batch before choosing a different destination.");
+      const target = await this.prepareDestination(result.destination);
+      if (this.signal.aborted || this.active !== active) return;
+      const draft = this.isAvailable(target) ? this.findDraft(target) : undefined;
+      if (!draft) throw new Error("The destination chat is no longer editable.");
+      if (draft.attachments.length >= 20)
+        throw new Error("The destination draft already has 20 attachments.");
+
+      // Names identify annotations within this draft; durable storage keeps its UUID keys.
+      const occupiedNames = new Set(
+        draft.attachments.flatMap((attachment) => ("name" in attachment ? [attachment.name] : [])),
+      );
+      let name: string;
+      do {
+        name = `${Math.floor(Math.random() * 36 ** 3)
+          .toString(36)
+          .padStart(3, "0")}.png`;
+      } while (occupiedNames.has(name));
+      const artifact = active.artifact;
+      const context = [
+        artifact ? `Snapshot of cake://artifact/${artifact.artifactId}@r${artifact.revision}` : "",
+        result.annotationText,
+      ]
+        .filter(Boolean)
+        .join("\n");
+      batch(() => {
+        draft.appendAttachments([
+          { kind: "image", name, mimeType: "image/png", data: result.data },
+        ]);
+        if (context)
+          draft.setText([draft.text, `${name}\n${context}`].filter(Boolean).join("\n\n"));
+        active.accepted = result;
+        this.batch =
+          result.advanceBy !== undefined
+            ? {
+                destination: target,
+                label: this.batch?.label ?? this.destinationLabel(target),
+                firstNumber: (this.batch?.firstNumber ?? 1) + result.advanceBy,
+              }
+            : undefined;
+      });
+    } catch (failure) {
+      error = failure instanceof Error ? failure.message : String(failure);
+    }
+    try {
+      await this.props.client.respondScreenCaptureAttachment(
+        error === undefined ? { requestId } : { requestId, error },
+        { signal: this.signal },
+      );
+    } catch (failure) {
+      if (!this.signal.aborted)
+        this.reportError(failure instanceof Error ? failure.message : String(failure));
+    }
+  }
+
+  private destinationLabel(target: CaptureDestination) {
+    return target.kind === "project-session"
+      ? this.props.catalog.find(target.sessionId)?.title || "New chat"
+      : this.props.cakeChat().summaries.find((session) => session.sessionId === target.sessionId)
+          ?.title || "Cake Chat";
   }
 }

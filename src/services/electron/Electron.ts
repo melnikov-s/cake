@@ -81,6 +81,10 @@ export interface ElectronService {
     connectionId: number,
     request: Payload<"finish-screen-capture">,
   ) => Effect.Effect<Success<"finish-screen-capture">, ElectronError>;
+  readonly respondScreenCaptureAttachment: (
+    connectionId: number,
+    request: Payload<"respond-screen-capture-attachment">,
+  ) => Effect.Effect<Success<"respond-screen-capture-attachment">, ElectronError>;
   readonly chooseProject: (
     connectionId: number,
     request: Payload<"choose-project">,

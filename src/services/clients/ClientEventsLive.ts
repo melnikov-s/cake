@@ -149,6 +149,7 @@ export const ClientEventsLive = Layer.effect(
         focused(
           connectionId,
           "surfaces",
+          "screen-capture-attachment-requested",
           "fullscreen-surface-close-requested",
           "window-state-flush-requested",
         ),

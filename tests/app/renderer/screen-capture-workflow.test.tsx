@@ -8,6 +8,7 @@ import { Schema } from "effect";
 import {
   CapturePreferences,
   type CaptureCompletion,
+  type CaptureResult,
 } from "../../../src/contracts/desktop/screen-capture-data";
 import {
   TurnId,
@@ -53,67 +54,87 @@ function emptyConversation(sessionId: string): ConversationSnapshot {
     tree: [],
   };
 }
-function renderCapture(startOverride?: Client["electron"]["startScreenCapture"], staged = false) {
+type CaptureFixtureCompletion = CaptureCompletion & { capture?: CaptureResult };
+
+function renderCapture(
+  startOverride?: (routing: CapturePreferences) => Promise<CaptureFixtureCompletion>,
+  staged = false,
+) {
   let overlay: { unmount(): void } | undefined;
   let overlayStore: ScreenCaptureOverlayStore | undefined;
   const startScreenCapture = vi.fn<Client["electron"]["startScreenCapture"]>(
-    startOverride ??
-      (async (routing) => {
-        const client = createTestClient({});
-        const completion = new Promise<CaptureCompletion>((resolve) => {
-          overlayStore = mount(
-            createStore(ScreenCaptureOverlayStore, {
-              client: {
-                screenCaptureState: async () => ({
-                  routing,
-                  image: "data:image/png;base64,fixture",
-                  automaticTopInset: 0,
-                  width: 1200,
-                  height: 800,
-                  maxDimension: 1024,
-                }),
-                finishScreenCapture: async (capture, annotationColor) => {
-                  resolve({
-                    annotationColor,
-                    ...(capture
-                      ? {
-                          capture: {
-                            data: png,
-                            annotationText: capture.annotationText,
-                            destination: capture.destination,
-                          },
-                        }
-                      : {}),
-                  });
-                },
-              },
-              speech: {
-                client: client.dictation,
-                postProcess: client.workspaces.postProcessDictation,
-                microphone: {
-                  open: async () => {
-                    throw new Error("No microphone");
-                  },
-                  devices: async () => [],
-                },
-              },
-              renderImage: async () => "data:image/png;base64,fixture",
-              copy: async () => {},
-            }),
-          );
-        });
-        overlay = render(<ScreenCaptureOverlay store={overlayStore!} />);
-        await overlayStore!.initialize();
-        try {
-          return await completion;
-        } finally {
-          overlay.unmount();
-          overlay = undefined;
-          overlayStore![Symbol.dispose]();
-          overlayStore = undefined;
+    startOverride
+      ? async (routing) => {
+          const { capture, ...completion } = await startOverride(routing);
+          if (capture) await attach(capture);
+          return completion;
         }
-      }),
+      : async (routing) => {
+          const client = createTestClient({});
+          const completion = new Promise<CaptureCompletion>((resolve) => {
+            overlayStore = mount(
+              createStore(ScreenCaptureOverlayStore, {
+                client: {
+                  screenCaptureState: async () => ({
+                    routing,
+                    image: "data:image/png;base64,fixture",
+                    automaticTopInset: 0,
+                    width: 1200,
+                    height: 800,
+                    maxDimension: 1024,
+                  }),
+                  finishScreenCapture: async (capture, annotationColor, options) => {
+                    if (capture) {
+                      const { image: _image, ...result } = capture;
+                      await attach({ data: png, ...result });
+                    }
+                    resolve({
+                      annotationColor,
+                      ...(options?.autoOpenNote !== undefined
+                        ? { autoOpenNote: options.autoOpenNote }
+                        : {}),
+                      ...(options?.endBatch ? { endBatch: true } : {}),
+                    });
+                  },
+                },
+                speech: {
+                  client: client.dictation,
+                  postProcess: client.workspaces.postProcessDictation,
+                  microphone: {
+                    open: async () => {
+                      throw new Error("No microphone");
+                    },
+                    devices: async () => [],
+                  },
+                },
+                renderImage: async () => "data:image/png;base64,fixture",
+                copy: async () => {},
+              }),
+            );
+          });
+          overlay = render(<ScreenCaptureOverlay store={overlayStore!} />);
+          await overlayStore!.initialize();
+          try {
+            return await completion;
+          } finally {
+            overlay.unmount();
+            overlay = undefined;
+            overlayStore![Symbol.dispose]();
+            overlayStore = undefined;
+          }
+        },
   );
+  const respondScreenCaptureAttachment = vi.fn<
+    Client["electron"]["respondScreenCaptureAttachment"]
+  >(async () => {});
+  async function attach(result: CaptureResult) {
+    // Native finish awaits the composer's response before closing or surfacing a rejection.
+    const requestId = crypto.randomUUID();
+    await fixture.root.screenCaptureStore.attach({ requestId, result });
+    const response = respondScreenCaptureAttachment.mock.lastCall?.[0];
+    if (response?.requestId === requestId && response.error !== undefined)
+      throw new Error(response.error);
+  }
   const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () => TurnId.make("capture-turn"));
   const configureScreenCapture = vi.fn<Client["electron"]["configureScreenCapture"]>(
     async () => {},
@@ -149,6 +170,7 @@ function renderCapture(startOverride?: Client["electron"]["startScreenCapture"],
     client: {
       electron: {
         startScreenCapture,
+        respondScreenCaptureAttachment,
         configureScreenCapture,
         showSessionContextMenu: menu,
         showProjectContextMenu: projectMenu,
@@ -224,6 +246,9 @@ function renderCapture(startOverride?: Client["electron"]["startScreenCapture"],
   return {
     root: fixture.root,
     models: fixture.models,
+    get overlayStore() {
+      return overlayStore!;
+    },
     capture,
     startScreenCapture,
     configureScreenCapture,
@@ -566,7 +591,7 @@ describe("Screen capture attachment destinations", () => {
   );
 
   it("completes only in the originating window when another window views the same destination", async () => {
-    const completion = Promise.withResolvers<CaptureCompletion>();
+    const completion = Promise.withResolvers<CaptureFixtureCompletion>();
     using origin = renderCapture(async () => completion.promise);
     using other = renderCapture();
     const destination = { kind: "cake-chat" as const, sessionId: projectChatId };
@@ -952,6 +977,62 @@ describe("Screen capture attachment destinations", () => {
       expect(fixture.prompt).not.toHaveBeenCalled();
     },
   );
+
+  it("does not redirect an unavailable batch and can explicitly end it without attaching", async () => {
+    using fixture = renderCapture();
+    const draft = (id: string) =>
+      fixture.root.sessionRegistry.findSession(id)!.conversationSessionStore.composerStore
+        .draftStore;
+    const annotate = async () => {
+      await fixture.user.click(screen.getByRole("button", { name: "Annotate" }));
+      act(() => {
+        fixture.overlayStore.begin({ x: 100, y: 150 });
+        fixture.overlayStore.end({ x: 200, y: 250 });
+      });
+    };
+    await begin(fixture);
+    await fixture.user.click(screen.getByRole("button", { name: "Open note after drawing" }));
+    await annotate();
+    await fixture.user.click(
+      (await openMenu(fixture)).getByRole("button", { name: "Attach & next" }),
+    );
+    await waitFor(() => expect(fixture.capture.busy).toBe(false));
+    expect(draft("alpha").text).toContain("1. (No text)");
+    act(() => {
+      fixture.models.sessionCatalog.sessions.find(
+        (session) => session.sessionId === "alpha",
+      )!.resolved = true;
+      fixture.select("beta");
+      fixture.root.appShellStore.recordConversationInteraction({
+        kind: "project-session",
+        sessionId: "beta",
+      });
+    });
+    act(() => {
+      void fixture.capture.capture();
+    });
+    await screen.findByRole("toolbar", { name: "Screen capture tools" });
+    expect(fixture.overlayStore.numberAt(0)).toBe(2);
+    await annotate();
+    const menu = await openMenu(fixture);
+    expect(menu.getByText("Batch destination: Session A")).toBeDefined();
+    expect(menu.queryByText("Session B")).toBeNull();
+    await fixture.user.click(menu.getByRole("button", { name: "Attach & finish" }));
+    expect(await screen.findByText("The destination chat is no longer editable.")).toBeDefined();
+    expect(fixture.overlayStore.drawings).toHaveLength(1);
+    expect(draft("beta").attachments).toHaveLength(0);
+    expect(draft("alpha").attachments).toHaveLength(1);
+    await fixture.user.click(menu.getByRole("button", { name: "End batch without attaching" }));
+    await waitFor(() => expect(fixture.capture.busy).toBe(false));
+    act(() => {
+      void fixture.capture.capture();
+    });
+    await screen.findByRole("toolbar", { name: "Screen capture tools" });
+    expect(fixture.overlayStore.numberAt(0)).toBe(1);
+    expect(fixture.overlayStore.destinationPicker?.destination?.sessionId).toBe("beta");
+    await fixture.user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(fixture.prompt).not.toHaveBeenCalled();
+  });
 
   it("uses an available destination when the last interaction is stale", async () => {
     using fixture = renderCapture();

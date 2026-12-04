@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { captureRouting } from "../../../helpers/screen-capture";
 import { ScreenCaptureWindow } from "../../../../src/services/electron/ScreenCaptureWindow";
 import {
+  type CaptureAttachmentRequest,
   captureAccelerator,
   captureOutputSize,
   captureRect,
@@ -119,16 +120,24 @@ beforeEach(() => {
 });
 function fixture() {
   const owner = new NativeWindow({ show: false });
+  let foreground = owner;
+  const setForeground = (window: BrowserWindow) => {
+    foreground = window;
+  };
   const requestCapture = vi.fn();
+  const requestAttachment = vi.fn(
+    (_owner: BrowserWindow, _request: CaptureAttachmentRequest) => true,
+  );
   const capture = new ScreenCaptureWindow({
     preloadPath: "/preload",
     rendererPath: "/renderer",
     hidden: true,
-    targetWindow: () => owner,
+    targetWindow: () => foreground,
     requestCapture,
+    requestAttachment,
   });
   capture.configure(owner, { shortcut: "Mod+Shift+6", maxDimension: 1024 });
-  return { owner, capture, requestCapture };
+  return { owner, capture, requestCapture, requestAttachment, setForeground };
 }
 function startOverlay(
   capture: ScreenCaptureWindow,
@@ -166,7 +175,8 @@ describe("Native screen capture lifetime", () => {
             visibleOnFullScreen: true,
           });
         }
-        if (outcome === "finish") capture.finish(window.webContents.id, undefined, "yellow");
+        if (outcome === "finish")
+          await capture.finish(window.webContents.id, undefined, { annotationColor: "yellow" });
         else if (outcome === "abort") controller.abort();
         else window.destroy();
         expect(await running).toEqual({ annotationColor: "yellow" });
@@ -176,8 +186,8 @@ describe("Native screen capture lifetime", () => {
       capture.stop();
     }
   });
-  it("selects the pointer's Retina display and exposes pixels only to the overlay owner", async () => {
-    const { owner, capture } = fixture();
+  it("selects the pointer's Retina display and waits for the owning composer to accept", async () => {
+    const { owner, capture, requestAttachment } = fixture();
     const { running, created } = startOverlay(capture, owner);
     const window = await created;
     // Toolbar clearance must not shift/shrink the native overlay or change capture coordinates.
@@ -199,27 +209,73 @@ describe("Native screen capture lifetime", () => {
       maxDimension: 1024,
       automaticTopInset: process.platform === "darwin" ? 50 : 0,
     });
-    capture.finish(
-      window.webContents.id,
-      {
-        destination: { kind: "cake-chat", sessionId: "chat" },
-        image: "data:image/png;base64,composed",
-        annotationText: "1. First\n   second",
-      },
-      "cyan",
-    );
-    expect(await running).toEqual({
+    const submission = {
+      destination: { kind: "cake-chat" as const, sessionId: "chat" },
+      image: "data:image/png;base64,composed",
+      annotationText: "1. First\n   second",
+    };
+    const finishing = capture.finish(window.webContents.id, submission, {
       annotationColor: "cyan",
-      capture: {
-        destination: { kind: "cake-chat", sessionId: "chat" },
-        data: Buffer.from("resized").toString("base64"),
-        annotationText: "1. First\n   second",
-      },
     });
+    const [recipient, request] = requestAttachment.mock.lastCall!;
+    expect(recipient).toBe(owner);
+    expect(request.result).toEqual({
+      destination: submission.destination,
+      data: Buffer.from("resized").toString("base64"),
+      annotationText: submission.annotationText,
+    });
+    expect(() => capture.respondToAttachment(window.webContents.id, request.requestId)).toThrow(
+      "does not own",
+    );
+    expect(window.isDestroyed()).toBe(false);
+    capture.respondToAttachment(owner.webContents.id, request.requestId, "Draft is full");
+    await expect(finishing).rejects.toThrow("Draft is full");
+    expect(window.isDestroyed()).toBe(false);
+    const retry = capture.finish(window.webContents.id, submission, { annotationColor: "cyan" });
+    capture.respondToAttachment(
+      owner.webContents.id,
+      requestAttachment.mock.lastCall![1].requestId,
+    );
+    await retry;
+    expect(await running).toEqual({ annotationColor: "cyan" });
     expect(native.output).toMatchObject({ width: 1024, height: 512 });
     expect(window.isDestroyed()).toBe(true);
     capture.stop();
   });
+  it("continues a batch from its owner even when another window becomes the shortcut target", async () => {
+    const { owner, capture, requestAttachment, requestCapture, setForeground } = fixture();
+    const { running, created } = startOverlay(capture, owner);
+    const window = await created;
+    const attaching = capture.finish(
+      window.webContents.id,
+      {
+        destination: { kind: "cake-chat", sessionId: "chat" },
+        image: "data:image/png;base64,composed",
+        annotationText: "",
+        advanceBy: 0,
+      },
+      { annotationColor: "yellow" },
+    );
+    capture.respondToAttachment(
+      owner.webContents.id,
+      requestAttachment.mock.lastCall![1].requestId,
+    );
+    await attaching;
+    await running;
+    const other = new NativeWindow({ show: false });
+    setForeground(other);
+    const shortcut = native.registered.get(captureAccelerator("Mod+Shift+6"))!;
+    shortcut();
+    expect(requestCapture).toHaveBeenLastCalledWith(owner);
+    await expect(
+      capture.start(other, captureRouting, new AbortController().signal),
+    ).rejects.toThrow("where it started");
+    capture.release(owner);
+    shortcut();
+    expect(requestCapture).toHaveBeenLastCalledWith(other);
+    capture.stop();
+  });
+
   it("copies image and numbered text in one native write without closing or delivering", async () => {
     const { owner, capture } = fixture();
     const { running, created } = startOverlay(capture, owner);
@@ -242,7 +298,7 @@ describe("Native screen capture lifetime", () => {
     expect(await png.text()).toBe("resized");
     expect(window.isDestroyed()).toBe(false);
     expect(() => capture.state(window.webContents.id)).not.toThrow();
-    capture.finish(window.webContents.id, undefined, "yellow");
+    await capture.finish(window.webContents.id, undefined, { annotationColor: "yellow" });
     expect(await running).toEqual({ annotationColor: "yellow" });
     capture.stop();
   });
@@ -259,7 +315,7 @@ describe("Native screen capture lifetime", () => {
     expect(window.isDestroyed()).toBe(true);
     const retry = startOverlay(capture, owner);
     const next = await retry.created;
-    capture.finish(next.webContents.id, undefined, "yellow");
+    await capture.finish(next.webContents.id, undefined, { annotationColor: "yellow" });
     expect(await retry.running).toEqual({ annotationColor: "yellow" });
     capture.stop();
   });
@@ -333,6 +389,7 @@ describe("Native screen capture lifetime", () => {
         rendererPath: "/renderer",
         hidden,
         targetWindow: () => undefined,
+        requestAttachment: () => false,
         requestCapture: vi.fn(),
       });
       capture.activate(owner);

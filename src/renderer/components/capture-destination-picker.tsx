@@ -1,4 +1,4 @@
-import { useState, type RefObject } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type {
   CaptureDestination,
@@ -25,6 +25,8 @@ export const CaptureDestinationPicker = observer(function CaptureDestinationPick
   anchorRef,
   onSelect,
   onCreateSession,
+  lockedLabel,
+  captureActions,
 }: {
   disabled: boolean;
   ariaLabel?: string;
@@ -37,6 +39,8 @@ export const CaptureDestinationPicker = observer(function CaptureDestinationPick
   /** External insertion flows own selection and closing, rather than changing destinations. */
   onSelect?(destination: CaptureDestination): void;
   onCreateSession?(projectPath: string): void;
+  lockedLabel?: string;
+  captureActions?: ReactNode;
 }) {
   const store = useStore(CaptureDestinationPickerStore);
   const [localOpen, setLocalOpen] = useState(false);
@@ -45,10 +49,15 @@ export const CaptureDestinationPicker = observer(function CaptureDestinationPick
     setLocalOpen(next);
     onOpenChange?.(next);
   };
+  const label = lockedLabel ?? store.label;
   const routing = store.routing;
-  const globalChats = routing.cakeChats.filter(
-    (session) => !routing.projects.some((project) => project.chatSessionId === session.sessionId),
-  );
+  const projects = lockedLabel === undefined ? routing.projects : [];
+  const globalChats =
+    lockedLabel !== undefined
+      ? []
+      : routing.cakeChats.filter(
+          (session) => !projects.some((project) => project.chatSessionId === session.sessionId),
+        );
   const choose = (destination: CaptureDestination) => {
     if (disabled) return;
     if (onSelect) onSelect(destination);
@@ -85,7 +94,7 @@ export const CaptureDestinationPicker = observer(function CaptureDestinationPick
       {!anchorRef && (
         <PopoverTrigger
           aria-label={ariaLabel}
-          title={store.label}
+          title={label}
           disabled={disabled}
           variant="ghost"
           size="sm"
@@ -95,7 +104,9 @@ export const CaptureDestinationPicker = observer(function CaptureDestinationPick
               : "h-7.5 w-52 min-w-0 justify-between gap-2 px-2 text-xs font-normal"
           }
         >
-          <span className="truncate">{store.label}</span>
+          <span className="truncate">
+            {captureActions && store.destination ? `Attach to ${label}` : label}
+          </span>
           <ChevronDownIcon />
         </PopoverTrigger>
       )}
@@ -105,6 +116,12 @@ export const CaptureDestinationPicker = observer(function CaptureDestinationPick
         align="start"
         className="w-80 max-h-[min(22rem,calc(100vh-9rem))] overflow-y-auto bg-sidebar p-1.5"
       >
+        {captureActions}
+        {lockedLabel !== undefined && (
+          <p className="px-2 py-1 text-xs text-muted-foreground">
+            Batch destination: {lockedLabel}
+          </p>
+        )}
         {globalChats.map((chat) => (
           <NavItem
             key={chat.sessionId}
@@ -117,7 +134,7 @@ export const CaptureDestinationPicker = observer(function CaptureDestinationPick
             onClick={() => choose({ kind: "cake-chat", sessionId: chat.sessionId })}
           />
         ))}
-        {routing.projects.map((project) => {
+        {projects.map((project) => {
           const collapsed = store.isProjectCollapsed(project.path);
           const chatSelected = selected("cake-chat", project.chatSessionId);
           return (

@@ -6,6 +6,8 @@ export const observeSurfaceEvents = (runtime: Runtime, root: RootStore) =>
   runtime.observe(
     (client) => client.events.surfaces(),
     (event) => {
+      if (event.type === "screen-capture-attachment-requested")
+        void root.screenCaptureStore.attach(event);
       // Main requests this flush only before closing the window or quitting.
       if (event.type === "window-state-flush-requested")
         void root.projectWorkbenchStore

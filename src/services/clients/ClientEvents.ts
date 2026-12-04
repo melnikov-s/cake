@@ -79,6 +79,7 @@ export interface ClientEventsService {
     connectionId: number,
   ) => Stream.Stream<
     FocusedCakeEvent<
+      | "screen-capture-attachment-requested"
       | "fullscreen-surface-close-requested"
       | "window-state-flush-requested"
       | "renderer-events-ready"

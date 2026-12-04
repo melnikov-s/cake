@@ -198,6 +198,7 @@ describe("Artifact accessory workflow", () => {
       using fixture = renderArtifacts(
         {
           electron: {
+            respondScreenCaptureAttachment: async () => {},
             startScreenCapture: () =>
               new Promise((resolve, reject) => {
                 complete = resolve;
@@ -239,19 +240,19 @@ describe("Artifact accessory workflow", () => {
       expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("alpha");
       await act(async () => {
         if (outcome === "failure") fail(new Error("Capture failed"));
-        else
-          complete({
-            annotationColor: "pink",
-            ...(outcome === "cancel"
-              ? {}
-              : {
-                  capture: {
-                    data: capturePng,
-                    annotationText: "Look at the heading",
-                    destination: target,
-                  },
-                }),
-          });
+        else {
+          if (outcome !== "cancel") {
+            await fixture.root.screenCaptureStore.attach({
+              requestId: crypto.randomUUID(),
+              result: {
+                data: capturePng,
+                annotationText: "Look at the heading",
+                destination: target,
+              },
+            });
+          }
+          complete({ annotationColor: "pink" });
+        }
         await capturing;
       });
       if (["cancel", "failure", "full"].includes(outcome)) {

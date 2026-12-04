@@ -80,25 +80,48 @@ export const CapturePreferences = Schema.Struct({
     firstSpeaker: Schema.optionalKey(Schema.Boolean),
   }),
   defaultDestination: Schema.optionalKey(CaptureDestination),
+  autoOpenNote: Schema.optionalKey(Schema.Boolean),
+  batch: Schema.optionalKey(
+    Schema.Struct({
+      destination: CaptureDestination,
+      label: Schema.String,
+      firstNumber: Schema.Int.check(Schema.isGreaterThan(0)),
+    }),
+  ),
 });
 export interface CapturePreferences extends Schema.Schema.Type<typeof CapturePreferences> {}
 
-const CaptureAnnotationText = Schema.String;
-export const CaptureResult = Schema.Struct({
-  data: Schema.String.check(Schema.isMaxLength(20_000_000)),
-  annotationText: CaptureAnnotationText,
+export const CaptureImage = Schema.String.check(Schema.isMaxLength(48_000_000));
+const captureDetails = {
+  annotationText: Schema.String,
   destination: CaptureDestination,
+  /** Present for Attach & next, including an unmarked shot (zero). */
+  advanceBy: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+};
+export const CaptureSubmission = Schema.Struct({ ...captureDetails, image: CaptureImage });
+export interface CaptureSubmission extends Schema.Schema.Type<typeof CaptureSubmission> {}
+
+export const CaptureResult = Schema.Struct({
+  ...captureDetails,
+  data: Schema.String.check(Schema.isMaxLength(20_000_000)),
 });
 export interface CaptureResult extends Schema.Schema.Type<typeof CaptureResult> {}
+
+export const CaptureAttachmentRequest = Schema.Struct({
+  requestId: Schema.String.check(Schema.isUUID()),
+  result: CaptureResult,
+});
+export interface CaptureAttachmentRequest extends Schema.Schema.Type<
+  typeof CaptureAttachmentRequest
+> {}
 
 /** Preferences return even when the overlay is cancelled, for the owner's window snapshot. */
 export const CaptureCompletion = Schema.Struct({
   annotationColor: CaptureAnnotationColor,
-  capture: Schema.optionalKey(CaptureResult),
+  autoOpenNote: Schema.optionalKey(Schema.Boolean),
+  endBatch: Schema.optionalKey(Schema.Boolean),
 });
 export interface CaptureCompletion extends Schema.Schema.Type<typeof CaptureCompletion> {}
-
-export const CaptureImage = Schema.String.check(Schema.isMaxLength(48_000_000));
 export const ScreenCaptureSnapshot = Schema.Struct({
   image: CaptureImage,
   routing: CapturePreferences,
@@ -133,14 +156,15 @@ export interface CaptureRect extends CapturePoint {
   readonly width: number;
   readonly height: number;
 }
-export type CaptureDrawing =
+export type CaptureDrawing = { readonly number?: number } & (
   | {
       readonly kind: "arrow";
       readonly start: CapturePoint;
       readonly end: CapturePoint;
       readonly label: string;
     }
-  | { readonly kind: "freehand"; readonly points: readonly CapturePoint[]; readonly label: string };
+  | { readonly kind: "freehand"; readonly points: readonly CapturePoint[]; readonly label: string }
+);
 
 export type CaptureMode = "crop" | "annotate" | "freehand";
 
@@ -151,7 +175,7 @@ export function captureDrawingAnchor(drawing: CaptureDrawing): CapturePoint {
 /** Keep original marker identities when a crop excludes other drawings. */
 export function numberedCaptureDrawings(drawings: readonly CaptureDrawing[], rect?: CaptureRect) {
   return drawings
-    .map((drawing, index) => ({ drawing, number: index + 1 }))
+    .map((drawing, index) => ({ drawing, number: drawing.number ?? index + 1 }))
     .filter(({ drawing }) => {
       if (!rect) return true;
       const points = drawing.kind === "arrow" ? [drawing.start, drawing.end] : drawing.points;

@@ -10,10 +10,10 @@ import { AgentActionNotice } from "./agent-action-notice";
 import { WidgetBrowserOutput } from "../widgets/widget-browser-output";
 import {
   CaptureImage,
-  CaptureDestination,
+  CaptureSubmission,
+  CaptureAttachmentRequest,
   CapturePreferences,
   CaptureCompletion,
-  CaptureAnnotationColor,
   ScreenCaptureSettings,
   ScreenCaptureSnapshot,
 } from "../desktop/screen-capture-data";
@@ -91,6 +91,10 @@ const embeddedEditorExplicitSelectionFields = {
 
 const cakeEventSchemas = {
   "screen-capture-requested": Schema.Struct({ type: Schema.Literal("screen-capture-requested") }),
+  "screen-capture-attachment-requested": Schema.Struct({
+    type: Schema.Literal("screen-capture-attachment-requested"),
+    ...CaptureAttachmentRequest.fields,
+  }),
   "window-blurred": Schema.Struct({ type: Schema.Literal("window-blurred") }),
   "cake-chat-overlay-requested": Schema.Struct({
     type: Schema.Literal("cake-chat-overlay-requested"),
@@ -402,11 +406,13 @@ export const embeddedEditorEventSchema = Schema.Union([
 
 export const surfaceEventSchema = Schema.Union([
   cakeEventSchemas["renderer-events-ready"],
+  cakeEventSchemas["screen-capture-attachment-requested"],
   cakeEventSchemas["window-state-flush-requested"],
   cakeEventSchemas["fullscreen-surface-close-requested"],
 ]);
 
 export const cakeEventSchema = Schema.Union([
+  cakeEventSchemas["screen-capture-attachment-requested"],
   cakeEventSchemas["embedded-editor-navigation-reveal"],
   cakeEventSchemas["window-control-requested"],
   cakeEventSchemas["window-state-flush-requested"],
@@ -471,14 +477,12 @@ export const cakeRpcPayloadSchemas = {
   "copy-screen-capture": Schema.Struct({ image: CaptureImage, annotationText: Schema.String }),
   "copy-image": Schema.Struct({ dataUrl: bounded(1, 48_000_000) }),
   "finish-screen-capture": Schema.Struct({
-    annotationColor: CaptureAnnotationColor,
-    capture: Schema.optionalKey(
-      Schema.Struct({
-        image: CaptureImage,
-        annotationText: Schema.String,
-        destination: CaptureDestination,
-      }),
-    ),
+    ...CaptureCompletion.fields,
+    capture: Schema.optionalKey(CaptureSubmission),
+  }),
+  "respond-screen-capture-attachment": Schema.Struct({
+    ...requestBase,
+    error: Schema.optionalKey(Schema.String),
   }),
   "choose-project": Schema.Struct({}),
   "open-external-url": Schema.Struct({
@@ -983,6 +987,7 @@ export const cakeRpcSuccessSchemas = {
   "copy-screen-capture": Schema.Struct({}),
   "copy-image": Schema.Struct({}),
   "finish-screen-capture": Schema.Struct({}),
+  "respond-screen-capture-attachment": Schema.Struct({}),
   "choose-project": cakeRpcResultSchemas["project-chosen"],
   "open-external-url": cakeRpcResultSchemas["external-url-opened"],
   "show-notification": cakeRpcResultSchemas["notification-shown"],

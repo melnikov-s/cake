@@ -57,6 +57,8 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
   }, [store]);
   const snapshot = store.snapshot;
   const labelPoint = store.labelPoint;
+  const batch = snapshot?.routing.batch;
+  const canAttach = Boolean(store.destinationPicker?.destination);
   const theme = snapshot?.routing.appearance.theme;
   const importedTheme = snapshot?.routing.appearance.importedTheme;
   useLayoutEffect(() => {
@@ -81,7 +83,8 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
       {snapshot && (
         <CaptureCanvas
           image={snapshot.image}
-          drawings={store.visibleDrawings}
+          drawings={store.numberedDrawings}
+          pending={store.pendingDrawing}
           selection={store.capturePreview ? undefined : store.selection}
           mode={store.mode}
           disabled={store.busy || store.cancelled || Boolean(store.capturePreview)}
@@ -107,7 +110,7 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
       )}
       {labelAnchor && (
         <StoreProvider store={store.dictationStore}>
-          {store.editingNew ? (
+          {store.editingDraft ? (
             <AnnotationDraftPopover
               key={store.editingIndex}
               anchor={labelAnchor}
@@ -127,7 +130,7 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
               anchor={labelAnchor}
               annotation={{
                 comment: store.label,
-                selectedText: `Annotation ${store.editingIndex! + 1}`,
+                selectedText: `Annotation ${store.numberAt(store.editingIndex!)}`,
               }}
               onSave={(comment) => {
                 store.label = comment;
@@ -172,15 +175,51 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
           destination={
             store.destinationPicker && (
               <StoreProvider store={store.destinationPicker}>
-                <CaptureDestinationPicker disabled={store.busy || store.cancelled} />
+                <CaptureDestinationPicker
+                  disabled={store.busy || store.cancelled}
+                  lockedLabel={batch?.label}
+                  captureActions={
+                    <div className="mb-1 flex flex-col border-b border-border pb-1">
+                      <Button
+                        variant="ghost"
+                        className="justify-start"
+                        disabled={!canAttach || store.busy}
+                        onClick={() => void store.capture(undefined, false, true)}
+                      >
+                        Attach &amp; next
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        className="justify-start"
+                        disabled={!canAttach || store.busy}
+                        onClick={() => void store.capture()}
+                      >
+                        Attach &amp; finish
+                      </Button>
+                      {batch && (
+                        <Button
+                          variant="ghost"
+                          className="justify-start"
+                          disabled={store.busy}
+                          onClick={() => void store.cancel(true)}
+                        >
+                          End batch without attaching
+                        </Button>
+                      )}
+                    </div>
+                  }
+                />
               </StoreProvider>
             )
           }
-          canAttach={Boolean(store.destinationPicker?.destination)}
+          canAttach={canAttach}
+          autoOpenNote={store.autoOpenNote}
+          onToggleAutoOpenNote={() => store.toggleAutoOpenNote()}
           mode={store.mode}
           color={store.annotationColor}
           onColor={(color) => store.selectColor(color)}
           busy={store.busy || !snapshot}
+          canCancel={!store.submitting && !store.cancelled}
           canUndo={store.drawings.length > 0}
           copied={store.copied}
           onCopy={() => void store.capture(undefined, true)}
@@ -200,7 +239,9 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
       )}
       {snapshot && store.error && (
         <div className="absolute bottom-4 left-1/2 z-20 max-w-[calc(100vw-32px)] -translate-x-1/2">
-          <Callout variant="error">{store.error}</Callout>
+          <Callout variant="error" role="alert">
+            {store.error}
+          </Callout>
         </div>
       )}
     </div>

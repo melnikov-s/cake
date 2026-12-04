@@ -12,6 +12,7 @@ import {
   CheckIcon,
   EditIcon,
   CropIcon,
+  NoteIcon,
   UndoIcon,
 } from "./icons";
 
@@ -22,7 +23,10 @@ export function CaptureToolbar({
   mode,
   color,
   onColor,
+  autoOpenNote,
+  onToggleAutoOpenNote,
   busy,
+  canCancel,
   canUndo,
   copied,
   onCopy,
@@ -36,7 +40,10 @@ export function CaptureToolbar({
   mode: CaptureMode;
   color: CaptureAnnotationColor;
   onColor(color: CaptureAnnotationColor): void;
+  autoOpenNote: boolean;
+  onToggleAutoOpenNote(): void;
   busy: boolean;
+  canCancel: boolean;
   canUndo: boolean;
   copied: boolean;
   onCopy(): void;
@@ -82,6 +89,18 @@ export function CaptureToolbar({
       >
         <EditIcon />
       </IconButton>
+      <IconButton
+        tooltip="Open note after drawing"
+        ariaLabel="Open note after drawing"
+        aria-pressed={autoOpenNote}
+        disabled={busy}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.stopPropagation();
+        }}
+        onClick={onToggleAutoOpenNote}
+      >
+        <NoteIcon />
+      </IconButton>
       <AnnotationColorPicker value={color} onChange={onColor} disabled={busy} />
       <IconButton tooltip="Undo drawing" disabled={busy || !canUndo} onClick={onUndo}>
         <UndoIcon />
@@ -104,7 +123,12 @@ export function CaptureToolbar({
       >
         <CaptureDisplayIcon />
       </IconButton>
-      <IconButton tooltip="Cancel · Escape" ariaLabel="Cancel" onClick={onCancel}>
+      <IconButton
+        tooltip="Cancel · Escape"
+        ariaLabel="Cancel"
+        disabled={!canCancel}
+        onClick={onCancel}
+      >
         <CloseIcon />
       </IconButton>
     </FloatingToolbar>

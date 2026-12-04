@@ -19,6 +19,7 @@ type ElectronOperation = keyof Pick<
   | "copy-screen-capture"
   | "copy-image"
   | "finish-screen-capture"
+  | "respond-screen-capture-attachment"
   | "choose-project"
   | "open-external-url"
   | "show-notification"
@@ -48,6 +49,7 @@ export const ElectronRpc = RpcGroup.make(
   electronRpc("copy-screen-capture"),
   electronRpc("copy-image"),
   electronRpc("finish-screen-capture"),
+  electronRpc("respond-screen-capture-attachment"),
   electronRpc("choose-project"),
   electronRpc("open-external-url"),
   electronRpc("show-notification"),

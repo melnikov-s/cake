@@ -84,13 +84,15 @@ describe("numbered screenshot export", () => {
     const rect = { x: 650, y: 450, width: 100, height: 100 };
     expect(numberedCaptureDrawings(drawings, rect).map(({ number }) => number)).toEqual([2]);
     expect(captureAnnotationText(drawings, rect)).toBe("2. Second");
+    const batched = drawings.map((drawing, index) => ({ ...drawing, number: index + 9 }));
+    expect(captureAnnotationText(batched, rect)).toBe("10. Second");
     // A crop inside the bounding box but away from the actual line has no orphan note.
     expect(captureAnnotationText(drawings, { x: 20, y: 80, width: 10, height: 10 })).toBe("");
     const marker = captureMarker({ x: 600, y: 400 }, 1200, 800, rect);
     expect(marker.x - marker.radius).toBeGreaterThanOrEqual(rect.x);
     expect(marker.y - marker.radius).toBeGreaterThanOrEqual(rect.y);
   });
-  it("paints only the numeric labels and keeps closed freehand strokes", () => {
+  it("paints batch numbers only for finished marks and keeps closed freehand strokes", () => {
     const context = {
       clearRect: vi.fn(),
       drawImage: vi.fn(),
@@ -107,8 +109,9 @@ describe("numbered screenshot export", () => {
       naturalWidth: { value: 1200 },
       naturalHeight: { value: 800 },
     });
-    paintCapture(context, image, drawings, "yellow");
-    expect(vi.mocked(context.fillText).mock.calls.map(([text]) => text)).toEqual(["1", "2"]);
+    const batched = drawings.map((drawing, index) => ({ ...drawing, number: index + 9 }));
+    paintCapture(context, image, batched, "yellow", undefined, drawings[0]);
+    expect(vi.mocked(context.fillText).mock.calls.map(([text]) => text)).toEqual(["9", "10"]);
     expect(context.lineTo).toHaveBeenCalledWith(700, 500);
     expect(context.lineTo).toHaveBeenCalledWith(600, 400);
     expect(context.arc).toHaveBeenCalledTimes(2);

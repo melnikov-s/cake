@@ -100,6 +100,11 @@ const makeElectronService = (
     },
     requestCapture: (window) =>
       clientEvents.sendTo(connectionForWindow(window), { type: "screen-capture-requested" }),
+    requestAttachment: (window, request) =>
+      clientEvents.sendTo(connectionForWindow(window), {
+        type: "screen-capture-attachment-requested",
+        ...request,
+      }),
   });
   const overlay: CakeChatOverlayWindow = new CakeChatOverlayWindow({
     preloadPath: options.preloadPath,
@@ -746,18 +751,33 @@ const makeElectronService = (
         catch: electronError,
       }),
     ),
-    finishScreenCapture: Effect.fn("Electron.finishScreenCapture")((connectionId, request) =>
-      Effect.try({
-        try: () => {
-          capture.finish(
-            requireRendererConnection(connectionId).id,
-            request.capture,
-            request.annotationColor,
-          );
-          return {};
-        },
-        catch: electronError,
-      }),
+    finishScreenCapture: Effect.fn("Electron.finishScreenCapture")(
+      (connectionId, { capture: submission, ...completion }) =>
+        Effect.tryPromise({
+          try: async () => {
+            await capture.finish(
+              requireRendererConnection(connectionId).id,
+              submission,
+              completion,
+            );
+            return {};
+          },
+          catch: electronError,
+        }),
+    ),
+    respondScreenCaptureAttachment: Effect.fn("Electron.respondScreenCaptureAttachment")(
+      (connectionId, { requestId, error }) =>
+        Effect.try({
+          try: () => {
+            capture.respondToAttachment(
+              requireRendererConnection(connectionId).id,
+              requestId,
+              error,
+            );
+            return {};
+          },
+          catch: electronError,
+        }),
     ),
     chooseProject: Effect.fn("Electron.chooseProject")(function* (connectionId) {
       const sender = yield* Effect.try({
