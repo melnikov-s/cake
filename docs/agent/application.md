@@ -6,6 +6,10 @@ projects.list: registered roots and projectChatId. app.state: viewed context. Se
 sessions.send: use projectChatId directly; no checkout inspection, hashing or AGENTS discovery. `projects.info` also supplies it before the first chat visit.
 sessions.open: navigation requires the user's permission. If unavailable, offer the titled `sessions.info` deepLink; do not change that permission. [Routing and receipts](session-discovery.md).
 
+`sessions.review {sessionId, scope: "branch" | "tree"}`: open Semantic Review directly in the invoking Cake window, without changing which conversation is selected. Pass the exact ID of a saved, non-resolved Project Session. Uses the same window-local permission as `sessions.open`. Users can also right-click the Project Session row and choose **Review branch** or **Review session tree**.
+
+Opening starts a separate, tool-free Review Chat on the target session's model. Cake sends a summary request with bounded commit subjects, changed-file details and patches; tree review also includes recent transcript excerpts from the target and its descendants. Branch review needs a comparison base; tree review needs recorded contribution ranges. The tool receipt contains only the opened target and scope (or an error), never review material. Nothing is sent to the parent conversation unless the user explicitly selects **Send to Parent session** in a tree review.
+
 ## Register and configure
 
 projects.add: register an existing directory, not create it. Permanent chats use a scoped mutation worker to create/clone a checkout first, then register its confirmed path. Project removal does not authorize session deletion.

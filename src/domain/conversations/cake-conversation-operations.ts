@@ -18,6 +18,7 @@ import {
   SessionNavigationInput,
   sessionNavigationHelp,
 } from "../../contracts/application/session-navigation";
+import { SessionReviewInput, sessionReviewHelp } from "../../contracts/application/session-review";
 import { CakeModelSelection } from "../../contracts/model-presets/cake-model-selection";
 import { jsonObjectSchema, type JsonObject } from "../../contracts/serialization/json-contract";
 
@@ -105,6 +106,13 @@ export function createConversationOperations(
       ...sessionNavigationHelp,
       inputSchema: SessionNavigationInput,
       execute: invokeAppControl("sessions.open"),
+    },
+    {
+      command: "sessions.review",
+      requires: "invokeAppControl",
+      ...sessionReviewHelp,
+      inputSchema: SessionReviewInput,
+      execute: invokeAppControl("sessions.review"),
     },
     {
       command: "sessions.cake",

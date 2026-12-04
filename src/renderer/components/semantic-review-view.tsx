@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { NestedChat } from "./nested-chat";
@@ -73,6 +73,20 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   onClose(): void;
 }) {
   const root = useStore(RootStore);
+  const dialog = useRef<HTMLDivElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const fullscreen = root.fullscreenSurfaceStore;
+  useLayoutEffect(() => {
+    if (!dialog.current) return;
+    const opener = document.activeElement;
+    const release = fullscreen.open(doc.thread, dialog.current, onClose);
+    closeButton.current?.focus({ preventScroll: true });
+    return () => {
+      release();
+      if (opener instanceof HTMLElement && opener.isConnected)
+        opener.focus({ preventScroll: true });
+    };
+  }, [fullscreen, doc.thread, onClose]);
   const session = root.reviewsStore.discussionSession(doc.thread);
   const chat = session?.chatStore;
   const [index, setIndex] = useState(-1),
@@ -148,10 +162,10 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   );
   const ask = (f: ReviewFile) => chat?.setDraft(`About ${f.key}: ${chat.draft}`);
   return (
-    <DialogBackdrop aria-label="Semantic review" className="p-0" onClose={onClose}>
+    <DialogBackdrop ref={dialog} aria-label="Semantic review" className="p-0" onClose={onClose}>
       <section className="flex h-full min-h-0 w-full flex-col bg-background text-foreground">
         <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-sidebar px-4 text-xs">
-          <button aria-label="Close review" onClick={onClose}>
+          <button ref={closeButton} aria-label="Close review" onClick={onClose}>
             ×
           </button>
           <strong>Review</strong>

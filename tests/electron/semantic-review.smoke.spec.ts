@@ -204,7 +204,7 @@ for (const theme of ["light", "dark"] as const)
         .getByRole("navigation")
         .getByRole("button", { name: /review-pane.ts/ })
         .click();
-      await dialog.getByText("paneWidth", { exact: true }).click();
+      await dialog.locator("summary").getByText("paneWidth", { exact: true }).click();
       await expect(
         dialog
           .getByRole("table", { name: "Code changes" })

@@ -47,6 +47,7 @@ export interface RootApplicationControlCapabilities {
   toastStore: ToastStore;
   requireProjectSessionWorkingDirectory(sessionId: string): string;
   prepareSessionChat(sessionId: string): Promise<void>;
+  openReview: AppControlHost["sessions"]["openReview"];
   navigationStore: NavigationStore;
   sessionRetirementStore: SessionRetirementStore;
 }
@@ -288,6 +289,7 @@ export function createRootApplicationControlHost(
       navigationEnabled: () => capabilities.settingsStore.agentNavigation.enabled,
       open: (sessionId, messageId) =>
         capabilities.navigationStore.openSession(sessionId, messageId),
+      openReview: capabilities.openReview,
       create: (input) => capabilities.projectSessionCreationStore.createPromptedSession(input),
       createDraft: (input) => capabilities.projectSessionCreationStore.createDraftSession(input),
       query: (sessionId, query) =>

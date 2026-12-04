@@ -528,6 +528,7 @@ export const cakeRpcPayloadSchemas = {
     familyChild: Schema.optional(Schema.Boolean),
     delegated: Schema.optionalKey(Schema.Boolean),
     permanent: Schema.optional(Schema.Boolean),
+    canReview: Schema.optionalKey(Schema.Boolean),
   }),
   "show-project-context-menu": Schema.Struct({
     path: bounded(1, 4_096),
@@ -873,6 +874,8 @@ const cakeRpcResultSchemas = {
         "delete",
         "move-to-user",
         "move-to-delegated",
+        "review-branch",
+        "review-tree",
       ]),
     ),
   }),

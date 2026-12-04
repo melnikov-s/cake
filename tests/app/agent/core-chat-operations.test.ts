@@ -92,6 +92,18 @@ describe("core coordinator calling reference", () => {
     expect(reference).not.toContain("session.resolve ");
   });
 
+  it("discovers the exact Semantic Review target and the side effect in Project Chat help", () => {
+    expect(operations.topicHelp("sessions")).toContain("sessions.review — Open Semantic Review");
+    expect(inputSchema("sessions.review")).toMatchObject({
+      properties: {
+        sessionId: { type: "string" },
+        scope: { enum: ["branch", "tree"] },
+      },
+      required: ["sessionId", "scope"],
+    });
+    expect(operations.operationHelp("sessions.review")).toContain("tool-free Review Chat");
+  });
+
   it("renders every registered required input, plus caller-required targets, as required", () => {
     // Shared contracts may default a key for some callers; permanent chats must still pass it.
     const callerRequired: Record<string, readonly string[]> = { "sessions.send": ["sessionId"] };

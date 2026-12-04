@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { startReview, type ReviewDocument, type ReviewTarget } from "../lib/semantic-review";
-import { SemanticReviewView } from "./semantic-review-view";
+import type { SessionReviewScope } from "../../contracts/application/session-review";
 import { RootStore } from "../stores/RootStore";
 import { describeError } from "../lib/error-details";
 import { observer, useStore } from "r-state-tree/react";
@@ -22,18 +21,16 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
   store: SessionChangesStore;
 }) {
   const root = useStore(RootStore);
-  const [doc, setDoc] = useState<ReviewDocument>();
-  const [opening, setOpening] = useState(false);
+  const review = root.semanticReviewStore;
   const [reviewError, setReviewError] = useState("");
-  async function open(target: ReviewTarget) {
-    setOpening(true);
+  const sessionId = store.props.sessionId?.();
+  async function open(scope: SessionReviewScope) {
+    if (!sessionId) return;
     setReviewError("");
     try {
-      setDoc(await startReview(root, store, target));
-    } catch (e) {
-      setReviewError(describeError(e).message);
-    } finally {
-      setOpening(false);
+      await review.open(sessionId, scope);
+    } catch (error) {
+      setReviewError(describeError(error).message);
     }
   }
   const data = store.data;
@@ -42,7 +39,6 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
   const dirtyCount = new Set(dirty.map((file) => file.path)).size;
   return (
     <div className="h-full overflow-y-auto bg-sidebar/30 pb-4">
-      {doc && <SemanticReviewView doc={doc} onClose={() => setDoc(undefined)} />}
       {reviewError && <Callout variant="error">{reviewError}</Callout>}
       {store.error && <Callout variant="error">{store.error}</Callout>}
       {data && (
@@ -96,7 +92,7 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
             <Button
               variant="outline"
               size="sm"
-              disabled={opening || !data.branchPointRevision}
+              disabled={!sessionId || review.opening || !data.branchPointRevision}
               onClick={() => void open("branch")}
             >
               Review branch
@@ -104,13 +100,13 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
             <Button
               variant="outline"
               size="sm"
-              disabled={opening}
+              disabled={!sessionId || review.opening}
               onClick={() => void open("tree")}
             >
               Review session tree
             </Button>
           </div>
-          {opening && (
+          {review.opening && (
             <p role="status" className="px-4 text-xs">
               Opening review…
             </p>

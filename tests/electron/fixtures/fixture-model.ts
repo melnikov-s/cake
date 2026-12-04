@@ -97,6 +97,22 @@ export const fixtureTextReply = (text: string) =>
   fixtureChunk({}, "stop") +
   "data: [DONE]\n\n";
 
+/** A complete streamed Cake operation call. */
+export const fixtureCakeCall = (id: string, invocation: { command: string; input?: object }) =>
+  fixtureChunk({
+    role: "assistant",
+    tool_calls: [
+      {
+        index: 0,
+        id,
+        type: "function",
+        function: { name: "cake", arguments: JSON.stringify(invocation) },
+      },
+    ],
+  }) +
+  fixtureChunk({}, "tool_calls") +
+  "data: [DONE]\n\n";
+
 /**
  * Cake utility-model requests (utilityWork.ts): to-do descriptions, titles, labels, session
  * descriptions, worktree names and rewording. They are not chat turns, so fixture servers

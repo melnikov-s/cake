@@ -10,10 +10,14 @@ import { SessionRegistryContext } from "./context/SessionRegistryContext";
 import { SidebarSessionListStore } from "./SidebarSessionListStore";
 import { SessionSearchStore } from "./SessionSearchStore";
 import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
+import { ToastContext } from "./context/ToastContext";
+import { describeError } from "../lib/error-details";
+import type { SessionReviewScope } from "../../contracts/application/session-review";
 
 export interface SidebarStoreProps {
   catalog: SessionCatalogStore;
   createAutomation?(projectPath: string): void;
+  openReview(sessionId: string, scope: SessionReviewScope): Promise<void>;
   cakeChat(): CakeChatCollectionStore;
   selectedConversation?(): { kind: "project-session" | "cake-chat"; sessionId: string } | undefined;
 }
@@ -101,7 +105,7 @@ export class SidebarStore extends Store<SidebarStoreProps> {
     this.width = width;
   }
 
-  showSessionContextMenu(
+  async showSessionContextMenu(
     sessionId: string,
     x: number,
     y: number,
@@ -110,7 +114,8 @@ export class SidebarStore extends Store<SidebarStoreProps> {
     familyChild?: boolean,
   ) {
     const session = this.props.catalog.find(sessionId);
-    return this.electron.showSessionContextMenu({
+    const canReview = Boolean(session && !session.pending && !session.draft && !resolved);
+    const result = await this.electron.showSessionContextMenu({
       sessionId,
       x,
       y,
@@ -119,7 +124,19 @@ export class SidebarStore extends Store<SidebarStoreProps> {
       delegated: session?.purpose === "delegated",
       unread,
       familyChild,
+      ...(canReview ? { canReview } : null),
     });
+    if (result?.action !== "review-branch" && result?.action !== "review-tree") return result;
+    if (!canReview) return;
+    try {
+      await this.props.openReview(sessionId, result.action === "review-branch" ? "branch" : "tree");
+    } catch (error) {
+      ToastContext.consume(this)?.show({
+        tone: "error",
+        title: "Could not open Semantic Review",
+        message: describeError(error).message,
+      });
+    }
   }
 
   async showProjectContextMenu(path: string, x: number, y: number) {

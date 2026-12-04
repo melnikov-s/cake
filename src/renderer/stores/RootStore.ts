@@ -68,6 +68,7 @@ import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
 import { SessionMetadataStore } from "./SessionMetadataStore";
 import { ConversationActivityStore } from "./ConversationActivityStore";
 import { ReviewsStore } from "./ReviewsStore";
+import { SemanticReviewStore } from "./SemanticReviewStore";
 import { SettingsStore } from "./SettingsStore";
 import { ExtensionUiStore } from "./ExtensionUiStore";
 import { FullscreenSurfaceStore } from "./FullscreenSurfaceStore";
@@ -1079,6 +1080,9 @@ export class RootStore extends Store<{
   get sidebarStore(): SidebarStore {
     return createStore(SidebarStore, {
       catalog: this.sessionCatalogStore,
+      openReview: async (sessionId, scope) => {
+        await this.semanticReviewStore.open(sessionId, scope);
+      },
       createAutomation: (projectPath) =>
         this.navigationStore.createAutomation({ _tag: "Project", projectPath }),
       cakeChat: () => this.cakeChatCollectionStore,
@@ -1089,6 +1093,15 @@ export class RootStore extends Store<{
           ? { kind: "cake-chat", sessionId: selection.sessionId }
           : undefined;
       },
+    });
+  }
+
+  @child
+  get semanticReviewStore(): SemanticReviewStore {
+    return createStore(SemanticReviewStore, {
+      catalog: this.sessionCatalogStore,
+      registry: this.sessionRegistry,
+      reviews: this.reviewsStore,
     });
   }
 
@@ -1389,6 +1402,7 @@ export class RootStore extends Store<{
         requireProjectSessionWorkingDirectory: (sessionId) =>
           this.requireProjectSessionWorkingDirectory(sessionId),
         prepareSessionChat: (sessionId) => this.prepareSessionChat(sessionId),
+        openReview: (sessionId, scope) => this.semanticReviewStore.open(sessionId, scope),
         navigationStore: this.navigationStore,
         sessionRetirementStore: this.sessionRetirementStore,
       }),

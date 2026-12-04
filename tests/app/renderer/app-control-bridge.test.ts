@@ -91,6 +91,41 @@ describe("AppControlRegistry", () => {
     expect(lookup).not.toHaveBeenCalled();
   });
 
+  it("gates review before inspecting the target and does not report failed review opens as success", async () => {
+    const lookup = vi.fn<Client["projectSessions"]["lookup"]>(async () => {
+      throw new Error("Project Session not found.");
+    });
+    const semanticReview = vi.fn<Client["managedWorktrees"]["semanticReview"]>();
+    using fixture = createCommandClientFinishFixture({
+      projectSessions: { lookup },
+      managedWorktrees: { semanticReview },
+    });
+    const host = fixture.root.applicationControlStore.props.host;
+    const permission = vi.spyOn(host.sessions, "navigationEnabled").mockReturnValue(false);
+    const input = { sessionId: "missing", scope: "tree" };
+    expect(await fixture.invoke("sessions.review", input)).toMatchObject({
+      ok: false,
+      command: "sessions.review",
+      error: expect.stringContaining("disabled"),
+    });
+    expect(lookup).not.toHaveBeenCalled();
+
+    permission.mockReturnValue(true);
+    await expect(fixture.invoke("sessions.review", { sessionId: "target" })).rejects.toThrow(
+      /scope/,
+    );
+    expect(lookup).not.toHaveBeenCalled();
+    expect(await fixture.invoke("sessions.review", input)).toEqual({
+      ok: false,
+      command: "sessions.review",
+      error: "Project Session not found.",
+    });
+    expect(lookup).toHaveBeenCalledWith({ sessionId: "missing" }, expect.anything());
+    expect(semanticReview).not.toHaveBeenCalled();
+    expect(fixture.root.semanticReviewStore.document).toBeUndefined();
+    expect(fixture.root.semanticReviewStore.opening).toBe(false);
+  });
+
   it("reuses immutable discovery schemas across repeated global and assistant queries", () => {
     const global = listAppControlTools();
     const assistant = listSessionAssistantControlTools();

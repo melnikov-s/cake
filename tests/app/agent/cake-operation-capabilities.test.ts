@@ -152,6 +152,7 @@ describe("Project Session operation capabilities", () => {
       "sessions.compact-batch",
       "sessions.tool-prune",
       "sessions.open",
+      "sessions.review",
       "sessions.history",
       "sessions.cancel-queued",
       "sessions.send-batch",

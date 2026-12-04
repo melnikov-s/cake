@@ -12,6 +12,7 @@ import { AttachmentReferencePreview } from "./attachment-reference-preview";
 import { QuakeTerminal } from "./quake-terminal";
 import { SessionContinuationDialog } from "./session-continuation-dialog";
 import { TreeNavigationDialog } from "./tree-navigation-dialog";
+import { SemanticReviewView } from "./semantic-review-view";
 import { UiHintMode } from "./ui/ui-hint-mode";
 
 export const AppOverlayHost = observer(function AppOverlayHost({
@@ -29,6 +30,11 @@ export const AppOverlayHost = observer(function AppOverlayHost({
   const floatingTerminal = !terminal.docked ? (
     <QuakeTerminal store={terminal} retirement={root.workingDirectoryRetirementStore} />
   ) : undefined;
+
+  const review = root.semanticReviewStore;
+  const reviewOverlay = review.document && (
+    <SemanticReviewView key={review.document.thread} doc={review.document} onClose={review.close} />
+  );
 
   // Workspace modes intentionally retain their existing smaller overlay set.
   if (workspaceMode) {
@@ -50,6 +56,7 @@ export const AppOverlayHost = observer(function AppOverlayHost({
         <SessionContinuationDialog store={workbench.sessionContinuationStore} />
         <TreeNavigationDialog store={workbench.commandPaneStore} />
         <UiHintMode store={root.uiHintModeStore} />
+        {reviewOverlay}
       </>
     );
   }
@@ -84,6 +91,7 @@ export const AppOverlayHost = observer(function AppOverlayHost({
       )}
       <UiHintMode store={root.uiHintModeStore} />
       <AgentAvailabilityNotice />
+      {reviewOverlay}
     </>
   );
 });

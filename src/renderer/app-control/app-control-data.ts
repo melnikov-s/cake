@@ -1,4 +1,8 @@
 import type { AutomationSessionIdentity } from "../../contracts/automations/automation-data";
+import type {
+  SessionReviewInput,
+  SessionReviewScope,
+} from "../../contracts/application/session-review";
 import type { ColorThemeChoice } from "../../contracts/themes/color-theme";
 import type {
   ThemeAddInput,
@@ -187,6 +191,10 @@ export interface AppControlHost {
     lookupChat(sessionId: string): Promise<CakeChatSummary>;
     navigationEnabled(): boolean;
     open(sessionId: string, messageId?: string): Promise<boolean | void>;
+    openReview(
+      sessionId: string,
+      scope: SessionReviewScope,
+    ): Promise<SessionReviewInput & { workspacePath: string }>;
     create(input: {
       inputRefs?: readonly string[];
       workspacePath: string;
@@ -375,6 +383,11 @@ type AppControlSuccess =
       ok: true;
       command: "sessions.open";
       opened: { workspacePath?: string; sessionId: string; messageId?: string };
+    }
+  | {
+      ok: true;
+      command: "sessions.review";
+      opened: SessionReviewInput & { workspacePath: string };
     }
   | {
       ok: true;

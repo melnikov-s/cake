@@ -454,6 +454,24 @@ describe("Client transport and device integration", () => {
     },
   );
 
+  it("offers both Semantic Review scopes in the browser Project Session menu", async () => {
+    using devices = browserDevices();
+    const showing = browserMenus(devices.menus).showSessionContextMenu({
+      sessionId: "project-session",
+      x: 0,
+      y: 0,
+      resolved: false,
+      draft: false,
+      canReview: true,
+    });
+    expect(devices.menus.items.slice(0, 2)).toEqual([
+      { label: "Review branch", action: "review-branch" },
+      { label: "Review session tree", action: "review-tree" },
+    ]);
+    await devices.menus.choose(devices.menus.items[1]!);
+    expect(await showing).toEqual({ action: "review-tree" });
+  });
+
   it.each([
     [true, "Move to My sessions", "move-to-user"],
     [false, "Move to Delegated", "move-to-delegated"],

@@ -6,10 +6,28 @@ import {
 import { resolveSessionReference } from "../../contracts/project-sessions/session-reference";
 import type { AppControlResult } from "./app-control-data";
 import { knownSession } from "./control-projections";
+import { describeError } from "../lib/error-details";
 
 import { defineControl } from "./control-definition";
 
 export const sessionInspectionControls = [
+  defineControl({
+    ...windowControlDefinitions["sessions.review"],
+    run: async ({ sessionId, scope }, { host }, command): Promise<AppControlResult> => {
+      if (!host.sessions.navigationEnabled())
+        return {
+          ok: false,
+          command,
+          error: "Agent session navigation is disabled in Settings → Agent for this window.",
+        };
+      try {
+        const opened = await host.sessions.openReview(sessionId, scope);
+        return { ok: true, command, opened };
+      } catch (error) {
+        return { ok: false, command, error: describeError(error).message };
+      }
+    },
+  }),
   defineControl({
     ...windowControlDefinitions["sessions.open"],
     run: async (input, { host }, command): Promise<AppControlResult> => {

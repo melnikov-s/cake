@@ -137,7 +137,9 @@ type SessionContextMenuAction = {
     | "unresolve"
     | "delete"
     | "move-to-user"
-    | "move-to-delegated";
+    | "move-to-delegated"
+    | "review-branch"
+    | "review-tree";
 };
 
 interface ElectronCommands {
@@ -209,6 +211,7 @@ interface ElectronCommands {
       familyChild?: boolean;
       delegated?: boolean;
       permanent?: boolean;
+      canReview?: boolean;
     },
     options?: ClientCommandOptions,
   ): Promise<SessionContextMenuAction | undefined>;

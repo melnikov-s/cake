@@ -1,3 +1,4 @@
+import { sessionReviewMenuItems } from "../../contracts/application/session-review";
 import type { Client } from "./Client";
 import type { ComposerInputElement } from "../lib/composer-input-element";
 import type { BrowserMenuStore, BrowserMenuItem } from "../stores/BrowserMenuStore";
@@ -158,6 +159,8 @@ export function browserMenus(
             ? { label: "Move to My sessions", action: "move-to-user" }
             : { label: "Move to Delegated", action: "move-to-delegated" },
         );
+      if (input.canReview && !input.permanent && !input.draft && !input.resolved)
+        items.unshift(...sessionReviewMenuItems);
       const action = await store.show("Session actions", items);
       return action === "rename" ||
         action === "mark-read" ||
@@ -166,7 +169,9 @@ export function browserMenus(
         action === "unresolve" ||
         action === "delete" ||
         action === "move-to-user" ||
-        action === "move-to-delegated"
+        action === "move-to-delegated" ||
+        action === "review-branch" ||
+        action === "review-tree"
         ? { action }
         : undefined;
     },

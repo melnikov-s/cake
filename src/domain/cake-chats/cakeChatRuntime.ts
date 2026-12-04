@@ -195,6 +195,7 @@ const CAKE_CHAT_OPERATIONS = [
   "sessions.compact-batch",
   "sessions.tool-prune",
   "sessions.open",
+  "sessions.review",
   "sessions.create",
   "sessions.fork",
   "sessions.send",
@@ -1037,6 +1038,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               else if (
                 invocation.name !== "sessions.compact" &&
                 invocation.name !== "sessions.tool-prune" &&
+                invocation.name !== "sessions.review" &&
                 Schema.is(Schema.String)(argumentsObject.sessionId)
               )
                 invocation = {
@@ -1072,6 +1074,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                   "sessions.send",
                   "sessions.info",
                   "sessions.open",
+                  "sessions.review",
                   "sessions.abort",
                   "sessions.compact",
                   "sessions.compact-batch",

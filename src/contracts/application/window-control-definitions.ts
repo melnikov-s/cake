@@ -30,6 +30,7 @@ import { inputRefsSchema } from "../conversations/task-input";
 import { promptFilesSchema, promptFilesGuidance } from "../conversations/prompt-files";
 import { CakeModelSelection } from "../model-presets/cake-model-selection";
 import { SessionNavigationInput, sessionNavigationHelp } from "./session-navigation";
+import { SessionReviewInput, sessionReviewHelp } from "./session-review";
 import { PROJECT_TODO_AUTO_COMPLETION_RULE } from "../projects/project-todos";
 import {
   AgentPendingListInput,
@@ -427,6 +428,12 @@ export const windowControlDefinitions = {
     args: SessionNavigationInput,
     scope: "global",
     discovery: sessionNavigationHelp,
+  },
+  "sessions.review": {
+    command: "sessions.review",
+    args: SessionReviewInput,
+    scope: "global",
+    discovery: sessionReviewHelp,
   },
 } as const;
 

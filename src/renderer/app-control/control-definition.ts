@@ -78,6 +78,7 @@ export function defineControl<
       const decoded = await decode(untrustedInput);
       const input = await Schema.decodeUnknownPromise(definition.args, {
         onExcessProperty: [
+          "sessions.review",
           "vscode.open",
           "vscode.selections.add",
           "vscode.selections.set",

@@ -10,6 +10,7 @@ import {
   type WebContents,
 } from "electron";
 import type { cakeRpcSuccessSchemas } from "../../contracts/application/cake-rpc-contract";
+import { sessionReviewMenuItems } from "../../contracts/application/session-review";
 import { ElectronError } from "../../contracts/desktop/electron-errors";
 import type { ElectronService } from "./Electron";
 
@@ -276,7 +277,19 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
                                 { label: "Delete", click: () => finish("delete") },
                               ]),
                         ]
-                      : [...activeItems, { label: "Resolve", click: () => finish("resolve") }]),
+                      : [
+                          ...(request.canReview
+                            ? [
+                                ...sessionReviewMenuItems.map(({ label, action }) => ({
+                                  label,
+                                  click: () => finish(action),
+                                })),
+                                { type: "separator" as const },
+                              ]
+                            : []),
+                          ...activeItems,
+                          { label: "Resolve", click: () => finish("resolve") },
+                        ]),
               ]);
               openSessionContextMenus.add(menu);
               menu.popup({
@@ -419,15 +432,5 @@ type SuccessComposerMenu = {
     | "insert-session"
     | "move-draft";
 };
-type SuccessSessionMenu = {
-  readonly action?:
-    | "rename"
-    | "mark-read"
-    | "mark-unread"
-    | "resolve"
-    | "unresolve"
-    | "delete"
-    | "move-to-user"
-    | "move-to-delegated";
-};
+type SuccessSessionMenu = (typeof cakeRpcSuccessSchemas)["show-session-context-menu"]["Type"];
 type SuccessProjectMenu = (typeof cakeRpcSuccessSchemas)["show-project-context-menu"]["Type"];
