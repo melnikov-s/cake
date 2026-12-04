@@ -303,9 +303,14 @@ export const makeContributionRepository = (projectPath: string, git: GitService)
       run(["update-ref", view, retained, previous ?? ""]).pipe(Effect.uninterruptible),
     );
     if (saved._tag === "Success") return baseline;
+    // An unchanged view means the update failed on its own (lock, permissions, disk), not a race.
+    const current = yield* resolve(view).pipe(Effect.option);
+    if (Option.getOrUndefined(current) === previous) return yield* Effect.fail(saved.failure);
     // Concurrent observers retaining the same baseline share the winning root, never overwrite it.
     // A concurrent checkpoint may instead have pruned the view; the reader must refresh.
-    const winner = yield* resolve(view).pipe(Effect.flatMap(exposed), Effect.option);
+    const winner = Option.isSome(current)
+      ? yield* exposed(current.value).pipe(Effect.option)
+      : Option.none<string>();
     if (Option.isSome(winner) && winner.value === baseline) return baseline;
     return yield* failure("The contribution view changed while being retained; refresh changes");
   });

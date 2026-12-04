@@ -3,9 +3,9 @@ import { afterEach, beforeEach, expect } from "vitest";
 import { Effect, Layer } from "effect";
 import { NodeFileSystem } from "@effect/platform-node";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { makeContributionStatsReader } from "../../../src/domain/worktrees/worktreeContributionStats";
 import { inspect } from "../../../src/domain/worktrees/worktreeChanges";
 import { changeTotals } from "../../../src/contracts/worktrees/worktree-changes";
@@ -21,10 +21,13 @@ import { fakeProjectAccess } from "../../helpers/fakes/projectAccess";
 let directory: string;
 let baseCommit: string;
 let commands: ReadonlyArray<string>[];
+// Machine-wide Git hooks and signing can add ~0.5s per fixture commit or merge; stay hermetic.
+const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull };
 const run = (...args: string[]) =>
   execFileSync("git", args, {
     cwd: directory,
     encoding: "utf8",
+    env,
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 const commit = (path: string, content: string) => {
@@ -52,7 +55,7 @@ const gitService = () =>
             cwd,
             encoding: "utf8",
             input: options?.stdin ?? "",
-            env: { ...process.env, ...options?.env },
+            env: { ...env, ...options?.env },
             stdio: ["pipe", "pipe", "pipe"],
           });
         },
@@ -600,9 +603,15 @@ it.effect(
       expect(yield* f.stats(f.worktree)).toMatchObject({ additions: 1, deletions: 0 });
       expect(viewRefs()).toEqual([]);
       const exposed = [(yield* f.expectTotals(1, 0, ["task.txt"])).baseRevision];
+      // Later reviews retain through the same path; skip their redundant stats and diff checks.
+      const expose = Effect.fn("test.expose")(function* () {
+        const evidence = yield* f.repository.inspectRetained(f.worktree);
+        expect(evidence.unavailableReason).toBeNull();
+        return evidence.baseline;
+      });
       for (const path of ["second.txt", "third.txt"]) {
         importUpstream(path);
-        exposed.push((yield* f.expectTotals(1, 0, ["task.txt"])).baseRevision);
+        exposed.push(yield* expose());
       }
       expect(viewRefs()).toEqual(["refs/cake/contribution-views/test"]);
       // The view roots the current and the replaced baseline, never an unbounded chain.
@@ -612,7 +621,7 @@ it.effect(
       expect(subjects.filter((subject) => subject === "Cake contribution diff")).toHaveLength(1);
       yield* f.repository.checkpoint(f.worktree, "refs/cake/contributions/test");
       expect(viewRefs()).toEqual([]);
-      yield* f.expectTotals(1, 0, ["task.txt"]);
+      expect(yield* expose()).toBe(exposed.at(-1));
       expect(viewRefs()).toEqual([]);
     }),
 );
@@ -624,7 +633,7 @@ it.effect("checkpoint saves prune legacy, orphaned and retired views but keep li
     const live = { ...f.worktree, contributionRef: "refs/cake/contributions/live" };
     const retired = { ...f.worktree, contributionRef: "refs/cake/contributions/retired" };
     yield* f.repository.initialize(live.contributionRef, baseCommit);
-    yield* f.repository.checkpoint(retired, retired.contributionRef, true);
+    yield* f.repository.checkpoint(retired, retired.contributionRef, {});
     const stale = [
       "retired",
       "orphan",
@@ -660,5 +669,19 @@ it.effect("a view pruned during retention asks the reader to refresh instead of 
       "The contribution view changed while being retained; refresh changes",
     );
     yield* f.expectTotals(1, 0, ["task.txt"]);
+  }),
+);
+
+it.effect("an unrelated view update failure surfaces the Git error instead of a refresh", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    commit("task.txt", "task\n");
+    importUpstream("upstream.txt");
+    const lock = join(directory, ".git/refs/cake/contribution-views/test.lock");
+    mkdirSync(dirname(lock), { recursive: true });
+    writeFileSync(lock, "");
+    const { unavailableReason } = yield* f.repository.inspectRetained(f.worktree);
+    expect(unavailableReason).toContain("test.lock");
+    expect(viewRefs()).toEqual([]);
   }),
 );
