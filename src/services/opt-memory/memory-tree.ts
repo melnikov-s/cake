@@ -1011,18 +1011,21 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     await save(current, work.signal);
     return { attempted, repaired, calls: work.metrics().calls, automaticRetry: false as const };
   };
-  /** Every node the heal can rebuild now, newest history first: right subtrees before left,
-   * children before parents. A parent waits until a later pass, after its children are valid.
-   * Pruned at valid nodes, whose subtrees are valid. Read-only; undefined while indexing is
-   * pending, since the forest is about to change. */
-  const healCandidates = async (signal: AbortSignal, limit: number) => {
+  /** Ready, unreserved nodes, newest history first: right subtrees before left.
+   * A parent waits until its children are valid in the published tree. Pruned at valid
+   * nodes, whose subtrees are valid. Undefined while indexing is pending. */
+  const healCandidates = async (
+    signal: AbortSignal,
+    limit: number,
+    reserved: ReadonlySet<number>,
+  ) => {
     const current = await state(signal);
     if (current.pending) return undefined;
     const found: HealCandidate[] = [];
     const visit = async (item: StoredNode): Promise<boolean> => {
       signal.throwIfAborted();
       if (!isDegradedMemoryNode(item)) return true;
-      if (found.length >= limit) return false;
+      if (found.length >= limit || reserved.has(item.entry)) return false;
       let sources: [StoredNode, StoredNode] | undefined;
       if (item.children) {
         const [left, right] = await Promise.all(item.children.map((entry) => node(entry, signal)));

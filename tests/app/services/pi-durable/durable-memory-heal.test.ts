@@ -20,6 +20,7 @@ import { createDurableMemoryHeal } from "../../../../src/services/pi-durable/dur
 import { MemoryNode } from "../../../../src/services/opt-memory/memory-tree";
 import { MemorySummaryError } from "../../../../src/services/opt-memory/memory-work";
 import { PiModelCompletionError } from "../../../../src/contracts/pi/model-data";
+import { CakeChatMemoryHealRequest } from "../../../../src/contracts/cake-chats/memory-heal";
 import { durableModels } from "../../../fixtures/durable-chat";
 
 const cleanup: Array<() => Promise<unknown>> = [];
@@ -57,7 +58,11 @@ async function sqlite() {
 async function open(
   storage: Storage,
   summarize: DurableMemoryOptions["summarize"],
-  options: { before?: boolean; onFailure?: DurableMemoryOptions["onFailure"] } = {},
+  options: {
+    before?: boolean;
+    onFailure?: DurableMemoryOptions["onFailure"];
+    beforeFold?: Promise<void>;
+  } = {},
 ) {
   const harness = await Harness.open(
     storage,
@@ -73,19 +78,33 @@ async function open(
   });
   let idle = true;
   const closing = new AbortController();
+  const folding = Promise.withResolvers<void>();
+  let changed = Promise.withResolvers<void>();
   const heal = createDurableMemoryHeal({
     harness,
     root,
     memory,
-    exclusive: (run) => run(),
+    exclusive: async (run) => {
+      folding.resolve();
+      await options.beforeFold;
+      return run();
+    },
     idle: async () => idle,
     closing: closing.signal,
     now: () => 0,
-    onChanged: () => undefined,
+    onChanged: () => {
+      changed.resolve();
+      changed = Promise.withResolvers<void>();
+    },
     onReport: (error) => {
       throw error;
     },
   });
+  const waitForProgress = async (
+    predicate: (progress: ReturnType<typeof heal.progress>) => boolean,
+  ) => {
+    while (!predicate(heal.progress())) await changed.promise;
+  };
   const close = async () => {
     closing.abort();
     await heal.close();
@@ -98,6 +117,7 @@ async function open(
     memory,
     heal,
     close,
+    folding: folding.promise,
     setIdle(value: boolean) {
       idle = value;
     },
@@ -123,24 +143,67 @@ async function open(
       } while (cursor !== undefined);
       return nodes;
     },
-    settled: () =>
-      vi.waitFor(() => expect(["done", "stopped", "cancelled"]).toContain(heal.progress().state), {
-        timeout: 5_000,
-      }),
+    waitForProgress,
+    settled: () => waitForProgress(({ state }) => ["done", "stopped", "cancelled"].includes(state)),
   };
 }
 
-/** Eight originals indexed by pre-fix Cake: every first-level summary failed with a Cake
- * bug and every merged summary above them is degraded only because of them. */
-async function brokenChat(storage: Storage) {
+/** A full tree of pre-fix Cake failures, with every leaf requiring a model call. */
+async function brokenChat(storage: Storage, count = 8) {
   const f = await open(storage, cakeBug, { before: true });
-  for (let i = 0; i < 8; i += 1) await f.append(`ORIGINAL_${i} `.repeat(100));
+  for (let i = 0; i < count; i += 1) await f.append(`ORIGINAL_${i} `.repeat(100));
   await f.memory.synchronize(signal());
   const nodes = await f.nodes();
-  expect(nodes.filter((node) => node.degraded?.reason === "configuration")).toHaveLength(8);
-  expect(nodes.filter((node) => node.degraded?.reason === "degraded-source")).toHaveLength(7);
+  expect(nodes.filter((node) => node.degraded?.reason === "configuration")).toHaveLength(count);
+  expect(nodes.filter((node) => node.degraded?.reason === "degraded-source")).toHaveLength(
+    count - 1,
+  );
   await f.close();
   cleanup.splice(cleanup.indexOf(f.close), 1);
+}
+
+function gatedSummaries() {
+  const calls: Array<{
+    node: ReturnType<typeof identify>;
+    context: string;
+    signal: AbortSignal;
+    finish: () => void;
+    fail: (reason: unknown) => void;
+  }> = [];
+  const inFlight = new Set<number>();
+  let peak = 0;
+  let started = Promise.withResolvers<void>();
+  const summarize: DurableMemoryOptions["summarize"] = ({ context, signal }) => {
+    const response = Promise.withResolvers<string>();
+    const index = calls.length;
+    inFlight.add(index);
+    peak = Math.max(peak, inFlight.size);
+    const abort = () => response.reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    calls.push({
+      node: identify(context),
+      context,
+      signal,
+      finish: () => response.resolve(summary(context)),
+      fail: response.reject,
+    });
+    started.resolve();
+    started = Promise.withResolvers<void>();
+    return response.promise.finally(() => {
+      inFlight.delete(index);
+      signal.removeEventListener("abort", abort);
+    });
+  };
+  return {
+    summarize,
+    calls,
+    inFlight,
+    peak: () => peak,
+    async call(index: number) {
+      while (!calls[index]) await started.promise;
+      return calls[index];
+    },
+  };
 }
 
 it("rebuilds Cake-caused failures newest first, children before parents, with exactly the previewed calls", async () => {
@@ -171,7 +234,9 @@ it("rebuilds Cake-caused failures newest first, children before parents, with ex
   });
   expect(requests).toHaveLength(15);
   // Newest history first: first-level summaries from the latest original backwards.
-  expect(requests.slice(0, 8)).toEqual([7, 6, 5, 4, 3, 2, 1, 0].map((id) => ({ id, n: 1 })));
+  expect(requests.filter(({ n }) => n === 1)).toEqual(
+    [7, 6, 5, 4, 3, 2, 1, 0].map((id) => ({ id, n: 1 })),
+  );
   // Each merged summary is rebuilt only after both of its halves.
   for (const [index, request] of requests.entries()) {
     if (request.n === 1) continue;
@@ -189,21 +254,85 @@ it("rebuilds Cake-caused failures newest first, children before parents, with ex
   expect(view.text).not.toContain("Memory degraded");
 });
 
-it("resumes after a restart without repeating finished rebuilds", async () => {
+it("clamps a request to 16 and refills past item 16 while a slow repair is still running", async () => {
+  const reopen = await sqlite();
+  await brokenChat(await reopen(), 32);
+  const provider = gatedSummaries();
+  const f = await open(await reopen(), provider.summarize);
+  const request = Schema.decodeUnknownSync(CakeChatMemoryHealRequest)({
+    action: "start",
+    concurrency: 100,
+  });
+  expect((await f.heal.request(request)).progress.concurrency).toBe(16);
+  await provider.call(15);
+  expect(f.heal.progress().running).toBe(16);
+  expect(provider.calls.map(({ node }) => node.id).sort((a, b) => b - a)).toEqual(
+    Array.from({ length: 16 }, (_, index) => 31 - index),
+  );
+
+  // Publish leaf 16, but 17 is still in flight: their parent is not ready.
+  provider.calls.find(({ node }) => node.id === 16)!.finish();
+  expect((await provider.call(16)).node).toEqual({ id: 15, n: 1 });
+  // Publish leaf 17, and the parent now outranks older independent leaves.
+  provider.calls.find(({ node }) => node.id === 17)!.finish();
+  const parent = await provider.call(17);
+  expect(parent.node).toEqual({ id: 16, n: 2 });
+  expect(parent.context).toContain("healed-16+1:");
+  expect(parent.context).toContain("healed-17+1:");
+  expect(provider.inFlight.has(0)).toBe(true);
+
+  for (let i = 0; i < 63; i += 1) (await provider.call(i)).finish();
+  await f.settled();
+  expect(provider.peak()).toBe(16);
+  expect(new Set(provider.calls.map(({ node }) => `${node.id}+${node.n}`)).size).toBe(63);
+  expect(provider.calls).toHaveLength(63);
+  expect(f.heal.progress()).toMatchObject({ state: "done", done: 63, running: 0 });
+});
+
+it("honors a lower limit and applies active changes as slots open", async () => {
   const reopen = await sqlite();
   await brokenChat(await reopen());
-  const first: Array<{ id: number; n: number }> = [];
-  const hung = Promise.withResolvers<string>();
-  let f = await open(await reopen(), async ({ context, signal: call }) => {
-    first.push(identify(context));
-    if (first.length <= 3) return summary(context);
-    call.addEventListener("abort", () => hung.reject(call.reason), { once: true });
-    return hung.promise;
-  });
+  const provider = gatedSummaries();
+  const f = await open(await reopen(), provider.summarize);
+  await f.heal.request({ action: "start", concurrency: 2 });
+  await provider.call(1);
+  expect(f.heal.progress()).toMatchObject({ concurrency: 2, running: 2 });
+  const first = provider.calls.findIndex(({ node }) => node.id === 6);
+  provider.calls[first]!.finish();
+  await provider.call(2);
+  expect(provider.peak()).toBe(2);
+
+  // Raising the cap wakes the scheduler even without a completion.
+  await f.heal.request({ action: "start", concurrency: 3 });
+  await provider.call(3);
+  expect(f.heal.progress()).toMatchObject({ concurrency: 3, running: 3 });
+  const lowered = await f.heal.request({ action: "start", concurrency: 2 });
+  expect(lowered.progress).toMatchObject({ concurrency: 2, running: 3 });
+  (await provider.call(3)).finish();
+  await f.waitForProgress(({ done, running }) => done === 2 && running === 2);
+  (await provider.call(2)).finish();
+  const replacement = await provider.call(4);
+  expect(provider.inFlight).toEqual(new Set([1 - first, 4]));
+  expect(replacement.node).toEqual({ id: 4, n: 2 });
+  expect(f.heal.progress()).toMatchObject({ concurrency: 2, running: 2 });
+  await f.heal.request({ action: "cancel" });
+});
+
+it("resumes after a restart without repeating a rebuild interrupted before publication", async () => {
+  const reopen = await sqlite();
+  await brokenChat(await reopen());
+  const beforeFold = Promise.withResolvers<void>();
+  const first = gatedSummaries();
+  let f = await open(await reopen(), first.summarize, { beforeFold: beforeFold.promise });
+  cleanup.push(async () => beforeFold.resolve());
   await f.heal.request({ action: "start", concurrency: 1 });
-  await vi.waitFor(() => expect(f.heal.progress().done).toBe(3));
-  // Quit mid-pass: three paid rebuilds are persisted but not yet attached to the tree.
-  await f.close();
+  (await first.call(0)).finish();
+  await f.folding;
+  expect(f.heal.progress().done).toBe(1);
+  // Quit after the rebuild is journaled, while the tree publication is still queued.
+  const closed = f.close();
+  beforeFold.resolve();
+  await closed;
   cleanup.splice(cleanup.indexOf(f.close), 1);
 
   const second: Array<{ id: number; n: number }> = [];
@@ -216,8 +345,8 @@ it("resumes after a restart without repeating finished rebuilds", async () => {
   await f.heal.request({ action: "start" });
   await f.settled();
   expect(f.heal.progress()).toMatchObject({ state: "done", failed: 0 });
-  for (const done of first.slice(0, 3)) expect(second).not.toContainEqual(done);
-  expect(second).toHaveLength(12);
+  expect(second).not.toContainEqual(first.calls[0]!.node);
+  expect(second).toHaveLength(14);
   expect((await f.heal.request({ action: "preview" })).preview).toEqual({
     broken: 0,
     estimatedCalls: 0,
@@ -247,12 +376,9 @@ it("gives way to the chat mid-rebuild and continues once it is idle", async () =
   // A chat turn starts: the in-flight rebuild is cancelled and nothing new is requested.
   f.setIdle(false);
   f.heal.pause();
-  await vi.waitFor(() => expect(f.heal.progress().state).toBe("waiting"));
+  await f.waitForProgress(({ state }) => state === "waiting");
   expect(aborted).toHaveBeenCalledOnce();
-  const during = requests.length;
-  f.heal.resume();
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(requests).toHaveLength(during);
+  expect(requests).toHaveLength(2);
   expect(f.heal.progress()).toMatchObject({ state: "waiting", done: 1, running: 0 });
   // The turn ends.
   f.setIdle(true);
@@ -266,28 +392,23 @@ it("gives way to the chat mid-rebuild and continues once it is idle", async () =
 it("cancels on request and keeps finished rebuilds", async () => {
   const reopen = await sqlite();
   await brokenChat(await reopen());
-  const storage = await reopen();
-  let calls = 0;
-  const f = await open(storage, async ({ context, signal: call }) => {
-    calls += 1;
-    if (calls <= 2) return summary(context);
-    return new Promise<string>((_, reject) =>
-      call.addEventListener("abort", () => reject(call.reason), { once: true }),
-    );
-  });
-  await f.heal.request({ action: "start", concurrency: 1 });
-  await vi.waitFor(() => expect(f.heal.progress().done).toBe(2));
+  const provider = gatedSummaries();
+  const f = await open(await reopen(), provider.summarize);
+  await f.heal.request({ action: "start", concurrency: 2 });
+  await provider.call(1);
+  (await provider.call(0)).finish();
+  const refill = await provider.call(2);
   expect((await f.heal.request({ action: "cancel" })).progress).toMatchObject({
     state: "cancelled",
-    done: 2,
+    done: 1,
     running: 0,
   });
-  const after = calls;
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(calls).toBe(after);
+  expect((await provider.call(1)).signal.aborted).toBe(true);
+  expect(refill.signal.aborted).toBe(true);
+  expect(provider.calls).toHaveLength(3);
   expect((await f.heal.request({ action: "preview" })).preview).toEqual({
-    broken: 6,
-    estimatedCalls: 13,
+    broken: 7,
+    estimatedCalls: 14,
   });
 });
 
@@ -305,11 +426,35 @@ it("stops without marking anything when the summary model is unusable", async ()
     done: 0,
     failed: 0,
   });
-  // The local circuit stops the pass after the first refusal.
+  // The local circuit stops admission after the first refusal.
   expect(summarize).toHaveBeenCalledOnce();
   expect((await f.heal.request({ action: "preview" })).preview).toEqual({
     broken: 8,
     estimatedCalls: 15,
+  });
+});
+
+it("does not refill after a provider stop and keeps other in-flight successes", async () => {
+  const reopen = await sqlite();
+  await brokenChat(await reopen());
+  const provider = gatedSummaries();
+  const f = await open(await reopen(), provider.summarize);
+  await f.heal.request({ action: "start", concurrency: 2 });
+  (await provider.call(1)).fail(new MemorySummaryError({ reason: "authentication" }));
+  await f.waitForProgress(({ running }) => running === 1);
+  (await provider.call(0)).finish();
+  await f.settled();
+  expect(provider.calls).toHaveLength(2);
+  expect(f.heal.progress()).toMatchObject({
+    state: "stopped",
+    stoppedReason: "authentication",
+    running: 0,
+    done: 1,
+    failed: 0,
+  });
+  expect((await f.heal.request({ action: "preview" })).preview).toEqual({
+    broken: 7,
+    estimatedCalls: 14,
   });
 });
 

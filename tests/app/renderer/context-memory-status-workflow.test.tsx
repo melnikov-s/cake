@@ -356,8 +356,8 @@ it("estimates before fixing, starts with the chosen parallelism, shows live prog
     within(parallel)
       .getAllByRole("option")
       .map((option) => option.textContent),
-  ).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
-  await user.selectOptions(parallel, "6");
+  ).toEqual(Array.from({ length: 16 }, (_, index) => String(index + 1)));
+  await user.selectOptions(parallel, "16");
 
   await user.click(within(section).getByRole("button", { name: "Fix all" }));
   expect(f.memoryHeal).toHaveBeenCalledExactlyOnceWith(
@@ -366,18 +366,18 @@ it("estimates before fixing, starts with the chosen parallelism, shows live prog
   );
   // Nothing rebuilds until the estimate is confirmed.
   expect((await within(section).findByText(/model calls/)).closest("p")!.textContent).toBe(
-    "Rebuild 2 broken summaries: about 3 model calls, 6 at once.",
+    "Rebuild 2 broken summaries: about 3 model calls, 16 at once.",
   );
   await user.click(within(section).getByRole("button", { name: "Start" }));
   expect(f.memoryHeal).toHaveBeenLastCalledWith(
-    { sessionId: CAKE_CHAT_SESSION_ID, request: { action: "start", concurrency: 6 } },
+    { sessionId: CAKE_CHAT_SESSION_ID, request: { action: "start", concurrency: 16 } },
     expect.anything(),
   );
 
   const running = heal({
     state: "running",
-    concurrency: 6,
-    running: 1,
+    concurrency: 16,
+    running: 3,
     done: 1,
     failed: 1,
     remaining: 1,
@@ -389,7 +389,7 @@ it("estimates before fixing, starts with the chosen parallelism, shows live prog
   });
   f.publish({ ...context, memoryHeal: running });
   const progress = within(section).getByRole("status", { name: "Fixing summaries" });
-  expect(progress.textContent).toContain("1/6 at once");
+  expect(progress.textContent).toContain("3/16 at once");
   expect(progress.textContent).toContain(
     "3 calls · 2.4 s avg · 10,000 in / 400 out tokens · $0.01",
   );
@@ -397,6 +397,8 @@ it("estimates before fixing, starts with the chosen parallelism, shows live prog
   expect(progress.textContent).toContain("1failed again");
   expect(progress.textContent).toContain("1remaining");
   expect(within(section).queryByRole("button", { name: "Fix all" })).toBeNull();
+  f.publish({ ...context, memoryHeal: { ...running, concurrency: 2 } });
+  expect(progress.textContent).toContain("3 running · lowering to 2 at once");
   await user.click(within(progress).getByRole("button", { name: "Cancel" }));
   expect(f.memoryHeal).toHaveBeenLastCalledWith(
     { sessionId: CAKE_CHAT_SESSION_ID, request: { action: "cancel" } },

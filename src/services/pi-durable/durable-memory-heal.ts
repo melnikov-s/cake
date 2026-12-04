@@ -3,11 +3,12 @@ import { defineDoc, type Conversation, type Harness } from "@earendil-works/pi-d
 import { Schema } from "effect";
 import {
   MEMORY_HEAL_DEFAULT_CONCURRENCY,
+  MEMORY_HEAL_MAX_CONCURRENCY,
   type CakeChatMemoryHealProgress,
   type CakeChatMemoryHealRequest,
   type CakeChatMemoryHealResult,
 } from "../../contracts/cake-chats/memory-heal";
-import { HealReplacement } from "../opt-memory/memory-tree";
+import { HealReplacement, type HealCandidate } from "../opt-memory/memory-tree";
 import { memoryWork } from "../opt-memory/memory-work";
 import type { createDurableChatMemory } from "./durable-chat-memory";
 
@@ -25,11 +26,8 @@ const HealDoc = defineDoc<Schema.Schema.Type<typeof HealState>>({
   initial: () => ({ unfolded: [] }),
 });
 
-/** Candidates chosen per pass; each pass attaches its results before choosing again, so a
- * parent is rebuilt in the pass after its children. */
-const PASS_SIZE = 16;
-/** Passes between full re-estimates of `remaining`; in between it counts down per rebuild. */
-const ESTIMATE_EVERY = 16;
+/** Rebuilds between full walks to refresh the estimate of `remaining`. */
+const ESTIMATE_EVERY = 256;
 
 const idleProgress = (): CakeChatMemoryHealProgress => ({
   state: "idle",
@@ -65,8 +63,10 @@ export function createDurableMemoryHeal(deps: {
 }) {
   let progress = idleProgress();
   let active = false;
+  let cancelling = false;
   let run: Promise<void> | undefined;
   let abort: AbortController | undefined;
+  let wake: (() => void) | undefined;
   /** A resume arrived while a paused run was still unwinding. */
   let resumeAgain = false;
   let latencyMs = 0;
@@ -87,7 +87,7 @@ export function createDurableMemoryHeal(deps: {
     deps.onChanged();
   };
   /** Attach finished rebuilds. False while normal indexing has a pending pass. */
-  const fold = async (signal: AbortSignal) => {
+  const fold = async (signal: AbortSignal, reserved?: Set<number>) => {
     const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
     const unfolded = [
       ...((await deps.harness.snapshot(HealDoc, deps.root.id, context))?.unfolded ?? []),
@@ -101,73 +101,113 @@ export function createDurableMemoryHeal(deps: {
         .filter((item) => !attached.has(item.entry))
         .map((item) => ({ ...item }));
     }, context);
+    for (const item of unfolded) reserved?.delete(item.target);
     return true;
   };
   const loop = async (signal: AbortSignal) => {
-    const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
-    let passes = 0;
-    while (active) {
-      if (!(await deps.idle())) return;
-      signal.throwIfAborted();
-      if (progress.state !== "running") update({ state: "running" });
-      if (!(await fold(signal))) return;
-      if (passes > 0 && passes % ESTIMATE_EVERY === 0)
-        update({ remaining: (await deps.memory.healEstimate(signal)).rebuilds });
-      const candidates = await deps.memory.healCandidates(signal, PASS_SIZE);
-      // Pending normal indexing finishes first; the next idle moment resumes.
-      if (!candidates) return;
-      if (!candidates.length) return finish("done");
-      let unavailable: string | undefined;
-      const work = memoryWork(signal, {
-        afterCall: (call) => {
-          latencyMs += call.latencyMs;
-          const calls = progress.calls + 1;
-          update({ calls, averageCallMs: latencyMs / calls });
-        },
-        onUsage: (usage) =>
-          update({
-            tokens: {
-              input: progress.tokens.input + usage.input,
-              output: progress.tokens.output + usage.output,
-              cacheRead: progress.tokens.cacheRead + usage.cacheRead,
-              cacheWrite: progress.tokens.cacheWrite + usage.cacheWrite,
-            },
-            costUsd: progress.costUsd + usage.costUsd,
-          }),
-      });
-      let next = 0;
-      const lane = async () => {
-        while (next < candidates.length && unavailable === undefined && active) {
-          signal.throwIfAborted();
-          const candidate = candidates[next++]!;
-          update({ running: progress.running + 1 });
-          try {
-            const result = await deps.memory.healNode(candidate, work);
-            if ("unavailable" in result) {
-              unavailable ??= result.unavailable;
-              continue;
-            }
-            await deps.root.commit(async (tx) => {
-              (await tx.doc(HealDoc, deps.root.id)).unfolded.push({ ...result.replacement });
-            }, context);
-            update(
-              result.healed
-                ? { done: progress.done + 1, remaining: Math.max(0, progress.remaining - 1) }
-                : { failed: progress.failed + 1, remaining: Math.max(0, progress.remaining - 1) },
-            );
-          } finally {
-            update({ running: progress.running - 1 });
-          }
+    // Keep this coordinator inside the Durable SDK's Promise/abort lifecycle. Only it
+    // folds and admits work; a target stays reserved until its replacement is published.
+    const reserved = new Set<number>();
+    const repairs = new Map<number, Promise<void>>();
+    let unavailable: string | undefined;
+    let failure: { error: unknown } | undefined;
+    const completed = () => progress.done + progress.failed;
+    let lastEstimate = completed();
+    const work = memoryWork(signal, {
+      afterCall: (call) => {
+        latencyMs += call.latencyMs;
+        const calls = progress.calls + 1;
+        update({ calls, averageCallMs: latencyMs / calls });
+      },
+      onUsage: (usage) =>
+        update({
+          tokens: {
+            input: progress.tokens.input + usage.input,
+            output: progress.tokens.output + usage.output,
+            cacheRead: progress.tokens.cacheRead + usage.cacheRead,
+            cacheWrite: progress.tokens.cacheWrite + usage.cacheWrite,
+          },
+          costUsd: progress.costUsd + usage.costUsd,
+        }),
+    });
+    const repair = async (candidate: HealCandidate) => {
+      const target = candidate.node.entry;
+      update({ running: progress.running + 1 });
+      try {
+        const result = await deps.memory.healNode(candidate, work);
+        if ("unavailable" in result) {
+          unavailable ??= result.unavailable;
+          reserved.delete(target);
+          return;
         }
-      };
-      const lanes = await Promise.allSettled(
-        Array.from({ length: Math.min(progress.concurrency, candidates.length) }, lane),
-      );
-      const failure = lanes.find((lane) => lane.status === "rejected");
-      if (failure) throw failure.reason;
-      if (!(await fold(signal))) return;
-      if (unavailable !== undefined) return finish("stopped", unavailable);
-      passes += 1;
+        // The rebuild has finished. Journal it even if the chat preempts the fold;
+        // shutdown drains these writes before closing the harness.
+        await deps.root.commit(async (tx) => {
+          (await tx.doc(HealDoc, deps.root.id)).unfolded.push({ ...result.replacement });
+        }, BACKGROUND_CONTEXT);
+        update({
+          ...(result.healed ? { done: progress.done + 1 } : { failed: progress.failed + 1 }),
+          remaining: Math.max(0, progress.remaining - 1),
+        });
+      } catch (error) {
+        failure ??= { error };
+      }
+    };
+    const onAbort = () => wake?.();
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      while (active) {
+        // Latch before awaiting storage reads so completions and limit changes can't
+        // get lost between checking for work and going idle.
+        const changed = Promise.withResolvers<void>();
+        wake = changed.resolve;
+        if (!(await deps.idle())) return;
+        signal.throwIfAborted();
+        if (failure) throw failure.error;
+        if (progress.state !== "running") update({ state: "running" });
+        // Fill slots already open before the fold. A completion during publication
+        // wakes the next iteration, which can see any ancestors it unlocks.
+        const openSlots = progress.concurrency - repairs.size;
+        if (!(await fold(signal, reserved))) return;
+        if (unavailable !== undefined) {
+          // Stop admission, but keep and publish any successful calls already in flight.
+          if (repairs.size === 0 && reserved.size === 0) return finish("stopped", unavailable);
+        } else if (openSlots > 0 && repairs.size < progress.concurrency) {
+          const before = completed();
+          if (before - lastEstimate >= ESTIMATE_EVERY && reserved.size === repairs.size) {
+            const estimate = await deps.memory.healEstimate(signal);
+            update({ remaining: Math.max(0, estimate.rebuilds - (completed() - before)) });
+            lastEstimate = before;
+          }
+          const slots = Math.min(openSlots, progress.concurrency - repairs.size);
+          if (slots <= 0) continue;
+          const candidates = await deps.memory.healCandidates(signal, slots, reserved);
+          signal.throwIfAborted();
+          if (!active || unavailable !== undefined || failure) continue;
+          // Pending normal indexing finishes first; the next idle moment resumes.
+          if (!candidates) return;
+          for (const candidate of candidates) {
+            if (repairs.size >= progress.concurrency) break;
+            const target = candidate.node.entry;
+            reserved.add(target);
+            repairs.set(
+              target,
+              repair(candidate).finally(() => {
+                repairs.delete(target);
+                update({ running: progress.running - 1 });
+                wake?.();
+              }),
+            );
+          }
+          if (repairs.size === 0 && reserved.size === 0) return finish("done");
+        }
+        await changed.promise;
+      }
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      wake = undefined;
+      // No admission barrier: only drain all tasks when leaving this idle period.
+      await Promise.all(repairs.values());
     }
   };
   /** Continue a started run once the chat is idle; a no-op otherwise. */
@@ -213,27 +253,38 @@ export function createDurableMemoryHeal(deps: {
       if (request.action === "cancel") {
         if (!active) return { progress };
         active = false;
+        cancelling = true;
         pause();
-        await run;
-        // Attach what finished so the dialog reflects it now, unless indexing is pending.
-        await fold(deps.closing).catch((error: unknown) => {
-          if (!deps.closing.aborted) deps.onReport(error);
-        });
-        finish("cancelled");
-        return { progress };
+        try {
+          await run;
+          // Attach what finished so the dialog reflects it now, unless indexing is pending.
+          await fold(deps.closing).catch((error: unknown) => {
+            if (!deps.closing.aborted) deps.onReport(error);
+          });
+          finish("cancelled");
+          return { progress };
+        } finally {
+          cancelling = false;
+        }
       }
-      const concurrency = request.concurrency ?? MEMORY_HEAL_DEFAULT_CONCURRENCY;
+      if (cancelling || deps.closing.aborted) return { progress };
+      const concurrency = Math.min(
+        MEMORY_HEAL_MAX_CONCURRENCY,
+        request.concurrency ?? MEMORY_HEAL_DEFAULT_CONCURRENCY,
+      );
+      const estimate = active ? undefined : await deps.memory.healEstimate(deps.closing);
+      if (cancelling || deps.closing.aborted) return { progress };
       if (active) {
         update({ concurrency });
+        wake?.();
         return { progress };
       }
-      const estimate = await deps.memory.healEstimate(deps.closing);
       latencyMs = 0;
       progress = {
         ...idleProgress(),
         state: "waiting",
         concurrency,
-        remaining: estimate.rebuilds,
+        remaining: estimate?.rebuilds ?? 0,
         startedAt: deps.now(),
       };
       active = true;

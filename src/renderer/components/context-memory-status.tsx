@@ -251,7 +251,10 @@ const HealPanel = observer(function HealPanel({ store }: { store: ContextInspect
               {running.state === "waiting" ? "Fix paused for the chat" : "Fixing summaries"}
             </span>
             <span className="text-muted-foreground">
-              · {running.running}/{running.concurrency} at once
+              ·{" "}
+              {running.running > running.concurrency
+                ? `${running.running} running · lowering to ${running.concurrency} at once`
+                : `${running.running}/${running.concurrency} at once`}
               {running.startedAt !== undefined &&
                 ` · started ${formatMemoryTime(running.startedAt, store.clock)}`}
             </span>

@@ -11,7 +11,7 @@ import { Schema } from "effect";
  * - cancel: stop now; finished rebuilds are kept.
  */
 export const MEMORY_HEAL_DEFAULT_CONCURRENCY = 4;
-export const MEMORY_HEAL_MAX_CONCURRENCY = 8;
+export const MEMORY_HEAL_MAX_CONCURRENCY = 16;
 
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
@@ -19,13 +19,8 @@ export const CakeChatMemoryHealRequest = Schema.Union([
   Schema.Struct({ action: Schema.Literal("preview") }),
   Schema.Struct({
     action: Schema.Literal("start"),
-    /** Rebuilds in flight at once, 1–8 (default 4). */
-    concurrency: Schema.optionalKey(
-      Schema.Int.check(
-        Schema.isGreaterThan(0),
-        Schema.isLessThanOrEqualTo(MEMORY_HEAL_MAX_CONCURRENCY),
-      ),
-    ),
+    /** Requested parallelism (default 4). The backend clamps it to the maximum. */
+    concurrency: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
   }),
   Schema.Struct({ action: Schema.Literal("cancel") }),
 ]);
@@ -49,7 +44,11 @@ const CakeChatMemoryHealPreview = Schema.Struct({
 export const CakeChatMemoryHealProgress = Schema.Struct({
   state: Schema.Literals(["idle", "running", "waiting", "done", "cancelled", "stopped"]),
   stoppedReason: Schema.optionalKey(Schema.String),
-  concurrency: count,
+  /** Admission limit. In-flight rebuilds drain naturally if it is lowered. */
+  concurrency: Schema.Int.check(
+    Schema.isGreaterThan(0),
+    Schema.isLessThanOrEqualTo(MEMORY_HEAL_MAX_CONCURRENCY),
+  ),
   /** Rebuilds in flight now. */
   running: count,
   /** Rebuilt and valid / rebuilt but failed again (logged; not retried until a later Cake fix). */
