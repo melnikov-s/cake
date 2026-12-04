@@ -25,7 +25,7 @@ const settingsResult = <E, R>(operation: string, effect: Effect.Effect<Applicati
   );
 
 export const workspaceHandlers = WorkspaceRpc.of({
-  "workspaces.post-process-dictation": ({ text }) => postProcessDictation(text),
+  "workspaces.post-process-dictation": ({ text, explicit }) => postProcessDictation(text, explicit),
   "workspaces.reword-composer-selection": (request) =>
     withConnection((connectionId) => projects.rewordComposerSelection(connectionId, request)),
   "workspaces.generate-session-title": (request) =>

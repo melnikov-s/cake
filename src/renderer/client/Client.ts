@@ -307,7 +307,10 @@ interface ImageSource {
 }
 
 interface WorkspaceCommands {
-  postProcessDictation(text: string, options?: ClientCommandOptions): Promise<string>;
+  postProcessDictation(
+    text: string,
+    options?: ClientCommandOptions & { explicit?: boolean },
+  ): Promise<string>;
   rewordComposerSelection(
     input: { selection: string; prompt?: string; workingDirectory?: string },
     options?: ClientCommandOptions,

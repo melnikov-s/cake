@@ -150,6 +150,40 @@ describe("dictation light post-processing", () => {
         "Condense the rambling while preserving all requirements.",
       ),
   );
+  it.effect("explicit composer cleanup sends short rambling speech to the configured model", () => {
+    const raw = "So for the export, I was thinking CSV, but actually make that JSON. And the name, let's use report.json. Also can you leave the existing downloads alone? That's important, don't overwrite any of them.";
+    const condensed = "Export JSON as report.json without overwriting existing downloads.";
+    const prompt = "Condense rambling into a concise request without losing requirements.";
+    return run(
+      Effect.gen(function* () {
+        expect(yield* postProcessDictation(raw)).toEqual({ text: raw });
+        expect(yield* postProcessDictation(raw, true)).toEqual({ text: condensed });
+      }),
+      (input) => {
+        expect(input.selection).toEqual({ ...utilityModel, fastMode: false });
+        expect(input.instructions).toContain(prompt);
+        expect(JSON.parse(input.context)).toEqual({ transcript: raw });
+        return Effect.succeed(JSON.stringify({ text: condensed }));
+      },
+      true,
+      prompt,
+      280,
+    );
+  });
+
+  for (const configured of [false, true]) {
+    it.effect(`reports failure instead of fake success for an explicit request (configured=${configured})`, () =>
+      run(
+        Effect.gen(function* () {
+          const error = yield* Effect.flip(postProcessDictation("Keep raw", true));
+          expect(error.operation).toBe("post-process-dictation");
+        }),
+        () => Effect.fail(new PiModelCompletionError({ message: "Unavailable" })),
+        configured,
+      ),
+    );
+  }
+
   it.effect("does not call any model without a configured utility preference", () =>
     run(
       postProcessDictation("Raw speech").pipe(

@@ -513,7 +513,10 @@ export const cakeRpcPayloadSchemas = {
     x: coordinate,
     y: coordinate,
   }),
-  "post-process-dictation": Schema.Struct({ text: bounded(0, 32_000) }),
+  "post-process-dictation": Schema.Struct({
+    text: bounded(0, 32_000),
+    explicit: Schema.optionalKey(Schema.Boolean),
+  }),
   "reword-composer-selection": Schema.Struct({
     selection: bounded(1, 32_000),
     prompt: Schema.optional(stringMax(4_096)),
