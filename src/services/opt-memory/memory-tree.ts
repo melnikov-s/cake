@@ -473,16 +473,19 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
       current.shrinking = memoryBytes(render(visible)) > target;
     }
     const text = render(visible);
-    if (memoryBytes(text) <= budget) return text;
+    if (memoryBytes(text) <= budget) return { text, visible };
     // An aligned forest can have several disjoint ranges even when no legal
     // merge remains. The transport view has no recall handles to preserve:
     // fit extracts from its selected ranges, favoring recent ranges if needed.
     if (options.extractive)
-      return excerpt(
-        visible.slice(-Math.max(1, Math.floor(budget / 16))).map((part) => part.text),
-        budget,
-      );
-    if (!visible.some(isDegradedMemoryNode)) return text;
+      return {
+        text: excerpt(
+          visible.slice(-Math.max(1, Math.floor(budget / 16))).map((part) => part.text),
+          budget,
+        ),
+        visible: [],
+      };
+    if (!visible.some(isDegradedMemoryNode)) return { text, visible };
     // Do not wedge a foreground send when even degraded leaves cannot fit. One
     // inclusive original range retains coverage; these are archive, not Zoom IDs.
     const first = visible[0]!;
@@ -490,7 +493,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     const prefix = `<chat>\nMemory degraded; retrieve originals.\n[originals=${first.fromEntryId}..${last.throughEntryId}]`;
     const tail = "\n</chat>";
     const room = budget - memoryBytes(prefix + tail) - 1;
-    if (room < 0) return text;
+    if (room < 0) return { text, visible };
     const sources = (
       await Promise.all(
         current.parts
@@ -503,12 +506,12 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     // Re-read originals/valid children at the final display budget, not excerpts
     // of saved excerpts. The inclusive reference covers any omitted content.
     const bounded = `${prefix}\n${excerpt(sources.slice(0, Math.max(1, Math.floor(room / 16))), room)}${tail}`;
-    return memoryBytes(bounded) <= budget ? bounded : prefix + tail;
+    return { text: memoryBytes(bounded) <= budget ? bounded : prefix + tail, visible: [] };
   };
 
   const fitViews = async (current: MemoryTreeState, signal: AbortSignal, budget: number) => {
     const before = current.parts.length;
-    const text = await fit(current, signal, budget);
+    const view = await fit(current, signal, budget);
     if (current.reference) {
       if (current.parts.length < before) {
         current.reference.parts = structuredClone(current.parts);
@@ -523,7 +526,7 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
       current.reference.parts = refState.parts;
       current.reference.shrinking = refState.shrinking;
     }
-    return text;
+    return view;
   };
 
   // A bounded persisted source window gives deterministic IDs without retaining
@@ -651,11 +654,12 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
         await include(await node(part.entry, signal), part.ancestors);
       // Splitting the one line crossing the task boundary can add bytes. Bound
       // that request's built prefix with the same merge policy, never a text cut.
-      return fit(
+      const { text } = await fit(
         { ...current, count: Math.min(current.count, end), parts: visible, shrinking: false },
         signal,
         32_000,
       );
+      return text;
     };
     type Summary = { text: string; degraded?: MemoryDegradation };
     type Completion = { index: number; summary: Summary } | { index: number; error: unknown };

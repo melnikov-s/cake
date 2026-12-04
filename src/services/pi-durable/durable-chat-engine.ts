@@ -42,6 +42,11 @@ import { durableInputPresentation } from "./durable-input-presentation";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import { durableContextMetadata } from "./durable-context-metadata";
 import { createDurableChatMemory, type DurableMemoryOptions } from "./durable-chat-memory";
+import {
+  MemoryHeadEntry,
+  carriedMemoryHeadData,
+  type MemoryHeadRange,
+} from "./durable-memory-head";
 import { createDurableMemoryHeal } from "./durable-memory-heal";
 import type { CakeChatMemoryHealRequest } from "../../contracts/cake-chats/memory-heal";
 import { withoutDurableInputPresentation } from "./durable-input-presentation";
@@ -224,6 +229,7 @@ export async function openDurableChatEngine(options: {
   const writeMemoryHead = async (
     tx: Tx,
     messages: Message[],
+    memoryRanges: MemoryHeadRange[],
     summary: NonNullable<CakeChatContextStatus["lastSummary"]>,
     input?: number,
   ) => {
@@ -231,7 +237,11 @@ export async function openDurableChatEngine(options: {
     const policy = await tx.doc(ContextPolicyDoc, root.id);
     delete policy.request;
     policy.lastSummary = summary;
-    const reset = await tx.appendEntry(ResetEntry, root.id, { head: "self", model: messages });
+    const reset = await tx.appendEntry(MemoryHeadEntry, root.id, {
+      head: "self",
+      model: messages,
+      data: { memoryRanges },
+    });
     if (messages[0]?.role === "system") await markSystemCarried(tx, root.id);
     if (input !== undefined) {
       boundary.input = input;
@@ -668,6 +678,7 @@ export async function openDurableChatEngine(options: {
                   writeMemoryHead(
                     tx,
                     messages,
+                    view.memoryRanges,
                     {
                       beforeTokens: before.totalTokens,
                       afterTokens: after,
@@ -1075,7 +1086,7 @@ export async function openDurableChatEngine(options: {
         beforeTokens: totalTokens,
         now: now(),
       });
-      return { plan, limit, totalTokens };
+      return { plan, limit, totalTokens, head: active.head };
     };
     return {
       harness,
@@ -1169,7 +1180,7 @@ export async function openDurableChatEngine(options: {
               "Trimming is only needed while the chat is paused at its context limit.",
             );
           const revision = contextRevision;
-          const { plan, limit } = await trimPlan(model, blocked);
+          const { plan, limit, head } = await trimPlan(model, blocked);
           if (plan.kind === "system-too-large")
             throw new Error(systemTooLargeMessage(plan.systemTokens, limit));
           if (plan.kind === "message-too-large")
@@ -1184,7 +1195,16 @@ export async function openDurableChatEngine(options: {
             // The SDK reads tables only before the first table write: continue first.
             const continued = await releasePause(tx, blocked, false);
             delete (await tx.doc(ContextPolicyDoc, root.id)).request;
-            await tx.appendEntry(ResetEntry, root.id, { head: "self", model: plan.messages });
+            const carried = carriedMemoryHeadData(head, plan.messages);
+            if (carried) {
+              await tx.appendEntry(MemoryHeadEntry, root.id, {
+                head: "self",
+                model: plan.messages,
+                data: carried,
+              });
+            } else {
+              await tx.appendEntry(ResetEntry, root.id, { head: "self", model: plan.messages });
+            }
             if (plan.messages[0]?.role === "system") await markSystemCarried(tx, root.id);
             await tx.appendEntry(ContextTrimEntry, root.id, { data: plan.trim });
             return continued;
@@ -1247,7 +1267,7 @@ export async function openDurableChatEngine(options: {
           await root.commit(async (tx) => {
             if (revision !== contextRevision || (await tx.doc(LiveDoc, root.id)).run)
               throw new Error("Chat changed while compacting. Try again when it is idle.");
-            await writeMemoryHead(tx, messages, {
+            await writeMemoryHead(tx, messages, view.memoryRanges, {
               beforeTokens: before.totalTokens,
               afterTokens: after,
               reason: "manual",

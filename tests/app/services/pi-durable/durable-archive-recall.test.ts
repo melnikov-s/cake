@@ -290,7 +290,7 @@ it("matches literal paths, quotes and newlines and applies role filters before p
   expect((await f.search({ query: literal, role: "toolResult" })).matches).toEqual([]);
 });
 
-it("uses memory-derived inclusive bounds to search only a summary's originals across pages", async () => {
+it("uses Zoom leaf entry IDs to search the archived originals of a successful summary across pages", async () => {
   const f = await fixture();
   const a = await f.append("needle first ".repeat(100));
   const tool = await f.engine.root.commit(
@@ -312,20 +312,21 @@ it("uses memory-derived inclusive bounds to search only a summary's originals ac
   );
   const b = await f.append("needle second ".repeat(100));
   await f.append("needle outside third ".repeat(100));
-  const view = await f.engine.index(new AbortController().signal, undefined, 140);
+  const signal = new AbortController().signal;
+  const view = await f.engine.index(signal, undefined, 128);
   expect(view.partCount).toBe(1);
-  const zoom = await f.engine.memory.zoom(0, 4, new AbortController().signal);
-  const anchor = /^0\+2\|\[originals=(\d+)\.\.(\d+)\]/.exec(zoom.text)!;
-  expect(anchor).not.toBeNull();
-  const bounds = { fromEntryId: Number(anchor[1]), throughEntryId: Number(anchor[2]) };
-  expect(bounds).toEqual({ fromEntryId: a.id, throughEntryId: tool.id });
+  const zoom = await f.engine.memory.zoom(0, 4, signal);
+  expect(zoom.text).toContain("0+2|user: compressed decision");
+  expect(zoom.text).not.toContain("[originals=");
   // Recover dialogue and tool evidence through Zoom after consolidation; archive
-  // lookup uses the same inclusive original-entry bounds, not memory coordinates.
-  const dialogue = await f.engine.memory.zoom(0, 1, new AbortController().signal);
+  // lookup uses inclusive original-entry IDs, not memory coordinates.
+  const dialogue = await f.engine.memory.zoom(0, 1, signal);
   expect(dialogue.text).toContain("needle first");
-  const toolLeaf = await f.engine.memory.zoom(1, 1, new AbortController().signal);
+  const toolLeaf = await f.engine.memory.zoom(1, 1, signal);
   expect(toolLeaf.text).toContain("needle tool evidence");
   expect(toolLeaf.text).toContain('"toolCallId":"bounded"');
+  const bounds = { fromEntryId: dialogue.page?.entryId, throughEntryId: toolLeaf.page?.entryId };
+  expect(bounds).toEqual({ fromEntryId: a.id, throughEntryId: tool.id });
   const first = await f.search({ ...bounds, query: "needle", limit: 1 });
   expect(first).toMatchObject({ ...bounds, matches: [{ entryId: a.id }], complete: false });
   const rest = await f.search({ ...bounds, query: "needle", afterEntryId: first.nextAfterEntryId });

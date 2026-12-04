@@ -33,6 +33,7 @@ import {
   MEMORY_DEGRADED_WARNING,
 } from "../opt-memory/memory-tree";
 import type { DurableChatMemoryView } from "./durable-chat-data";
+import { advertisedMemoryHead, type MemoryHeadRange } from "./durable-memory-head";
 import {
   durableInputPresentation,
   withoutDurableInputPresentation,
@@ -230,8 +231,12 @@ const sourceText = (entry: EntryRecord, includeTools = true) => {
       .join("\n") ?? ""
   );
 };
-const line = (node: AnchoredNode) =>
-  `${node.id}+${node.n}|[originals=${node.fromEntryId}..${node.throughEntryId}] ${node.text.replace(/\s*\n\s*/g, " ")}`;
+const line = (node: AnchoredNode) => {
+  const recovery = isDegradedMemoryNode(node)
+    ? `[originals=${node.fromEntryId}..${node.throughEntryId}] `
+    : "";
+  return `${node.id}+${node.n}|${recovery}${node.text.replace(/\s*\n\s*/g, " ")}`;
+};
 const render = (nodes: readonly AnchoredNode[]) =>
   `<chat>\n${nodes.some(isDegradedMemoryNode) ? `${MEMORY_DEGRADED_WARNING}\n` : ""}${nodes.map(line).join("\n")}\n</chat>`;
 /** One serialized caller owns indexing. No lifetime transcript or node cache is retained. */
@@ -316,7 +321,7 @@ export function createDurableChatMemory(
       compactionPolicy: MEMORY_COMPACTOR_PROMPT,
     },
   );
-  const { anchored, save, fitViews, plan, build, lookupIndexed } = tree;
+  const { sourceRange, save, fitViews, plan, build, lookupIndexed } = tree;
 
   const synchronize = async (
     signal: AbortSignal,
@@ -328,7 +333,7 @@ export function createDurableChatMemory(
       work?: MemoryWork;
       retryRange?: Parameters<typeof build>[3];
     } = {},
-  ): Promise<DurableChatMemoryView & { complete: boolean }> => {
+  ): Promise<DurableChatMemoryView & { complete: boolean; memoryRanges: MemoryHeadRange[] }> => {
     const work = batch.work ?? memoryWork(signal);
     signal = work.signal;
     let snapshot = await harness.snapshot(memoryState, root.id, contextFor(signal));
@@ -355,6 +360,7 @@ export function createDurableChatMemory(
     const incomplete = () => ({
       text: "",
       complete: false,
+      memoryRanges: [],
       bytes: 0,
       sourceCount: current.count,
       partCount: current.parts.length,
@@ -425,7 +431,7 @@ export function createDurableChatMemory(
         cursor = page.next;
       } while (cursor !== undefined);
     }
-    const text = await fitViews(current, signal, budget);
+    const { text, visible } = await fitViews(current, signal, budget);
     await save(current, signal);
     if (memoryBytes(text) > current.budget) {
       if (batch.readyOnly) return incomplete();
@@ -434,6 +440,14 @@ export function createDurableChatMemory(
     return {
       text,
       complete,
+      memoryRanges: transportSource
+        ? []
+        : visible.map(({ id, n, fromEntryId, throughEntryId }) => ({
+            id,
+            n,
+            fromEntryId,
+            throughEntryId,
+          })),
       bytes: memoryBytes(text),
       sourceCount: current.count,
       partCount: current.parts.length,
@@ -446,44 +460,36 @@ export function createDurableChatMemory(
       throw new Error(
         error.reason === "invalid-range"
           ? `No memory line ${id}+${n}. Use an existing id+n from <chat> or Zoom children: id is a nonnegative integer, n is a power of two (1, 2, 4, ...), id must be divisible by n, and the range must be indexed. For an unavailable range, use archive_search with the old line's [originals=A..B] bounds or a specific query, then archive_read.`
-          : `Memory line ${id}+${n} is not ready. Use another current <chat> range, or archive_search with its [originals=A..B] bounds, then archive_read.`,
+          : `Memory line ${id}+${n} is not ready. Use another current <chat> range, or archive_search with a specific query or [originals=A..B] bounds if present, then archive_read.`,
       );
     });
     const { head } = await root.context(contextFor(signal));
-    const heads =
-      head?.model?.flatMap((message) =>
-        message.role === "user" &&
-        typeof message.content === "string" &&
-        message.content.startsWith("<chat>\n")
-          ? [message.content]
-          : [],
-      ) ?? [];
-    // Recovery can restore older nodes, so write order alone no longer proves
-    // the retained head's handles still name the same original history.
+    const { hasHandoff, ranges } = advertisedMemoryHead(head);
+    // Recovery can restore older nodes; repair can write newer nodes for the
+    // same history. Verify against the original bounds advertised by this head.
     let stale = false;
     let verifiedHeadRange = false;
-    for (const text of heads) {
-      for (const match of text.matchAll(/^(\d+)\+(\d+)\|\[originals=(\d+)\.\.(\d+)\]/gm)) {
-        const start = Number(match[1]);
-        const size = Number(match[2]);
-        if (id < start || id + n > start + size) continue;
-        const advertised = await lookupIndexed(start, size, signal).catch((error: unknown) => {
-          if (error instanceof MemoryRangeError) return undefined;
-          throw error;
-        });
-        const bounds = advertised && (await anchored(advertised, signal));
-        verifiedHeadRange = true;
-        if (
-          !bounds ||
-          bounds.fromEntryId !== Number(match[3]) ||
-          bounds.throughEntryId !== Number(match[4])
-        )
-          stale = true;
+    for (const range of ranges) {
+      if (id < range.id || id + n > range.id + range.n) continue;
+      const advertised =
+        range.id === id && range.n === n
+          ? found
+          : await lookupIndexed(range.id, range.n, signal).catch((error: unknown) => {
+              if (error instanceof MemoryRangeError) return undefined;
+              throw error;
+            });
+      const bounds = advertised && (await sourceRange(advertised, signal));
+      verifiedHeadRange = true;
+      if (
+        bounds?.fromEntryId !== range.fromEntryId ||
+        bounds?.throughEntryId !== range.throughEntryId
+      ) {
+        stale = true;
+        break;
       }
     }
-    // Legacy heads without original bounds cannot prove identity after an index
-    // rebuild. A modern head with matching bounds remains valid after repair.
-    if (!verifiedHeadRange && head !== undefined && found.entry > head.id && heads.length > 0)
+    // A legacy unbounded head cannot prove identity for newer nodes.
+    if (!verifiedHeadRange && head !== undefined && found.entry > head.id && hasHandoff)
       stale = true;
     if (stale)
       throw new Error(

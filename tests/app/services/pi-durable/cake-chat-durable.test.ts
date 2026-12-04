@@ -1952,8 +1952,19 @@ it("forces an idle warm chat through the existing OptMem handoff without generat
   expect(
     (await f.engine.contextInspection("/project")).sources.some((source) => source.id === "memory"),
   ).toBe(true);
+  const active = await f.engine.root.context(BACKGROUND_CONTEXT);
+  expect(active.head?.data).toMatchObject({
+    memoryRanges: expect.arrayContaining([
+      expect.objectContaining({ id: 0, fromEntryId: expect.any(Number) }),
+    ]),
+  });
+  expect(JSON.stringify(active.head?.model)).not.toMatch(/\[originals=\d+\.\.\d+\]/);
   await f.send("Continue after manual compaction", "second");
-  expect(f.requests.at(-1)?.messages.some((message) => message.role === "system")).toBe(true);
+  const request = f.requests.at(-1)!;
+  expect(request.messages.some((message) => message.role === "system")).toBe(true);
+  const wire = JSON.stringify(request.messages);
+  expect(wire).toContain("<chat>\\n0+");
+  expect(wire).not.toMatch(/\[originals=\d+\.\.\d+\]|memoryRanges|fromEntryId/);
 });
 
 it("keeps the active head and cache evidence when manual compaction cannot fit, and rejects an empty chat", async () => {
@@ -2059,7 +2070,10 @@ it("indexes warm committed originals without replacing the active head, then reb
   f.advance(5 * 60_000);
   await f.send("After expiry", "third");
   expect(f.summarize).toHaveBeenCalled();
-  expect(JSON.stringify(f.requests[2])).not.toContain(original);
+  const wire = JSON.stringify(f.requests[2]);
+  expect(wire).not.toContain(original);
+  expect(wire).toContain("<chat>\\n0+");
+  expect(wire).not.toMatch(/\[originals=\d+\.\.\d+\]|memoryRanges/);
   expect((await f.engine.root.context(BACKGROUND_CONTEXT)).head?.id).not.toBe(head);
   const completed = await f.engine.contextStatus(durableModel);
   expect(completed.lastSummary?.reason).toBe("cache-cold");
@@ -2419,10 +2433,24 @@ it("blocks required overflow compaction after its bounded summary retry and resu
 });
 
 /** Six old turns, then a send that cannot fit while every summary fails. */
-async function pausedAtLimit(history: "tools" | "dialogue") {
+async function pausedAtLimit(history: "tools" | "dialogue", carryHandoff = false) {
   const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true, false, {
     strictSummaryFailures: true,
   });
+  if (carryHandoff) {
+    f.summarize.mockResolvedValue("user: summarized opening");
+    await f.engine.root.commit(
+      (tx) =>
+        tx.appendEntry(UserEntry, f.engine.root.id, {
+          model: [{ role: "user", content: "ORIGINAL_OPENING ".repeat(100), timestamp: 0 }],
+        }),
+      BACKGROUND_CONTEXT,
+    );
+    await f.engine.compact(durableModel);
+  }
+  const memoryHead = carryHandoff
+    ? (await f.engine.root.context(BACKGROUND_CONTEXT)).head
+    : undefined;
   f.summarize.mockResolvedValue("");
   await f.engine.root.commit(async (tx) => {
     const id = f.engine.root.id;
@@ -2469,38 +2497,48 @@ async function pausedAtLimit(history: "tools" | "dialogue") {
   });
   expect(f.requests).toHaveLength(0);
   expect(await f.blocker()).toMatchObject({ reason: "empty-summary" });
-  return { f, limit, pending };
+  return { f, limit, pending, memoryHead };
 }
 
-it("pauses only at the limit and offers Tool prune when stripping tool traffic alone fits", async () => {
-  const { f, limit, pending } = await pausedAtLimit("tools");
-  const paused = await f.engine.memoryPause(durableModel);
-  expect(paused).toMatchObject({
-    failure: { reason: "empty-summary" },
-    fit: { limitTokens: limit, recovery: { kind: "prune" } },
-  });
-  expect(paused!.fit!.totalTokens).toBeGreaterThan(limit);
-  const summaries = f.summarize.mock.calls.length;
-  await f.engine.trimContext(durableModel, { dropOldest: false });
-  expect(f.summarize).toHaveBeenCalledTimes(summaries); // Trimming never calls a model.
-  await vi.waitFor(() => expect(f.requests).toHaveLength(1));
-  const request = f.requests[0]!;
-  expect(estimateContextTokens(request.messages).tokens).toBeLessThan(limit);
-  expect(request.messages.some((message) => message.role === "toolResult")).toBe(false);
-  const wire = JSON.stringify(request.messages);
-  expect(wire).not.toContain("TOOL_OUTPUT_");
-  // Prune keeps every dialogue message and the same pending input; nothing is dropped.
-  for (let i = 0; i < 6; i += 1) expect(wire).toContain(`OLDEST_${i} `);
-  expect(wire).toContain(pending);
-  expect(wire).toContain("<context-trimmed>");
-  expect(wire).not.toContain("[originals=");
-  expect(await f.blocker()).toBeUndefined();
-  const parts = (await readDurableOriginalPage(f.engine.root)).parts;
-  expect(parts).toContainEqual(
-    expect.objectContaining({ kind: "notice", title: "Context trimmed: tools pruned" }),
-  );
-  expect(JSON.stringify(parts)).toContain("TOOL_OUTPUT_0");
-});
+it.each([false, true])(
+  "prunes tools while preserving dialogue and any successful handoff (existing handoff: %s)",
+  async (carryHandoff) => {
+    const { f, limit, pending, memoryHead } = await pausedAtLimit("tools", carryHandoff);
+    const paused = await f.engine.memoryPause(durableModel);
+    expect(paused).toMatchObject({
+      failure: { reason: "empty-summary" },
+      fit: { limitTokens: limit, recovery: { kind: "prune" } },
+    });
+    expect(paused!.fit!.totalTokens).toBeGreaterThan(limit);
+    const summaries = f.summarize.mock.calls.length;
+    await f.engine.trimContext(durableModel, { dropOldest: false });
+    expect(f.summarize).toHaveBeenCalledTimes(summaries); // Trimming never calls a model.
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    const request = f.requests[0]!;
+    expect(estimateContextTokens(request.messages).tokens).toBeLessThan(limit);
+    expect(request.messages.some((message) => message.role === "toolResult")).toBe(false);
+    const wire = JSON.stringify(request.messages);
+    expect(wire).not.toContain("TOOL_OUTPUT_");
+    // Prune keeps every dialogue message and the same pending input; nothing is dropped.
+    for (let i = 0; i < 6; i += 1) expect(wire).toContain(`OLDEST_${i} `);
+    expect(wire).toContain(pending);
+    expect(wire).toContain("<context-trimmed>");
+    expect(wire).not.toContain("[originals=");
+    if (carryHandoff) {
+      expect(wire).toContain("<chat>\\n0+1|user: summarized opening");
+      const trimmed = (await f.engine.root.context(BACKGROUND_CONTEXT)).head;
+      expect(trimmed?.id).not.toBe(memoryHead?.id);
+      expect(trimmed?.data).toEqual(memoryHead?.data);
+      expect((await f.zoom(0, 1)).text).toContain("ORIGINAL_OPENING");
+    }
+    expect(await f.blocker()).toBeUndefined();
+    const parts = (await readDurableOriginalPage(f.engine.root)).parts;
+    expect(parts).toContainEqual(
+      expect.objectContaining({ kind: "notice", title: "Context trimmed: tools pruned" }),
+    );
+    expect(JSON.stringify(parts)).toContain("TOOL_OUTPUT_0");
+  },
+);
 
 it("offers prune + drop when pruning alone cannot fit, and rejects a stale prune-only request", async () => {
   const { f, limit } = await pausedAtLimit("dialogue");

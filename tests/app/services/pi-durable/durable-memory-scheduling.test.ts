@@ -23,6 +23,7 @@ import {
   type DurableMemoryOptions,
 } from "../../../../src/services/pi-durable/durable-chat-memory";
 import { durableAnswer, durableModels } from "../../../fixtures/durable-chat";
+import { MemoryHeadEntry } from "../../../../src/services/pi-durable/durable-memory-head";
 import { memoryWork } from "../../../../src/services/opt-memory/memory-work";
 import { defaultCakeChatPreferences } from "../../../../src/contracts/cake-chats/cake-chat-preferences";
 import {
@@ -144,8 +145,9 @@ it("runs eight independent requests, admits a later leaf with seven preceding un
   expect(input(parent.context)).toContain("node-1+1");
   expect(input(parent.context)).not.toContain("RAW_");
   const reference = parent.context.split("\n\nCompaction:")[0]!;
-  expect(reference).toMatch(/0\+1\|\[originals=\d+\.\.\d+\] node-0\+1/);
-  expect(reference).toMatch(/1\+1\|\[originals=\d+\.\.\d+\] node-1\+1/);
+  expect(reference).toContain("0+1|node-0+1");
+  expect(reference).toContain("1+1|node-1+1");
+  expect(reference).not.toContain("[originals=");
   expect(reference).not.toContain("3+1|"); // First unbuilt leaf is 2, despite out-of-order completions.
   automatic = true;
   for (const request of held) request.finish();
@@ -340,21 +342,19 @@ it.each([4_000, 40_000])(
       return `built-${id}+${n}: ${"s".repeat(480)}`;
     });
     const f = await fixture(summarize, new MemoryStorage(), budget);
-    const originals = [];
-    for (let i = 0; i < 96; i += 1) originals.push(await f.append(`RAW_${i} `.repeat(100)));
+    for (let i = 0; i < 96; i += 1) await f.append(`RAW_${i} `.repeat(100));
     const view = await f.memory.synchronize(signal());
     expect(view.sourceCount).toBe(96);
     expect(view.bytes).toBeLessThanOrEqual(budget);
     expect(view.partCount).toBeLessThan(96);
+    expect(view.text).not.toContain("[originals=");
     let through = 0;
-    for (const match of view.text.matchAll(/^(\d+)\+(\d+)\|\[originals=(\d+)\.\.(\d+)\]/gm)) {
+    for (const match of view.text.matchAll(/^(\d+)\+(\d+)\|/gm)) {
       const id = Number(match[1]);
       const n = Number(match[2]);
       expect(id).toBe(through);
       expect(id % n).toBe(0);
       expect(Number.isInteger(Math.log2(n))).toBe(true);
-      expect(Number(match[3])).toBe(originals[id]!.id);
-      expect(Number(match[4])).toBe(originals[id + n - 1]!.id);
       through += n;
       if (n > 1) {
         const zoomed = await f.memory.zoom(id, n, signal());
@@ -494,89 +494,121 @@ it.each([1, 2, 3, 4, 5])(
   },
 );
 
-it("recovers an older completed tree after a partial v4 backfill reused its ranges, without backfilling old tools again", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cake-memory-v4-recovery-"));
-  cleanup.push(() => rm(directory, { recursive: true, force: true }));
-  const database = join(directory, "memory.sqlite");
-  const first = await fixture(async () => "unused", await openNodeSqliteStorage(database), 4_000);
-  const a = await first.append("ORIGINAL_A ".repeat(100));
-  const tool = await appendTool(first.root, "OLD_TOOL_OUTPUT ".repeat(200));
-  const b = await first.append("ORIGINAL_B ".repeat(100));
-  await first.root.commit(async (tx) => {
-    const leaf = async (id: number, original: number, text: string) =>
-      tx.appendEntry(SavedNode, first.root.id, { data: { id, n: 1, original, text } });
-    const left = await leaf(0, a.id, "Saved summary A");
-    const right = await leaf(1, b.id, "Saved summary B");
-    await tx.appendEntry(SavedNode, first.root.id, {
-      data: { id: 0, n: 2, text: "Saved merged summary A and B", children: [left.id, right.id] },
+it.each(["legacy bounds", "private bounds"])(
+  "recovers an older tree without reusing stale handles from a head with %s",
+  async (format) => {
+    const directory = await mkdtemp(join(tmpdir(), "cake-memory-v4-recovery-"));
+    cleanup.push(() => rm(directory, { recursive: true, force: true }));
+    const database = join(directory, "memory.sqlite");
+    const first = await fixture(async () => "unused", await openNodeSqliteStorage(database), 4_000);
+    const a = await first.append("ORIGINAL_A ".repeat(100));
+    const tool = await appendTool(first.root, "OLD_TOOL_OUTPUT ".repeat(200));
+    const b = await first.append("ORIGINAL_B ".repeat(100));
+    await first.root.commit(async (tx) => {
+      const leaf = async (id: number, original: number, text: string) =>
+        tx.appendEntry(SavedNode, first.root.id, { data: { id, n: 1, original, text } });
+      const left = await leaf(0, a.id, "Saved summary A");
+      const right = await leaf(1, b.id, "Saved summary B");
+      await tx.appendEntry(SavedNode, first.root.id, {
+        data: { id: 0, n: 2, text: "Saved merged summary A and B", children: [left.id, right.id] },
+      });
+      // Newer writes cover earlier originals: write order must not choose this tree.
+      const newLeft = await leaf(0, a.id, "Backfill A");
+      const newRight = await leaf(1, tool.id, "Backfill tool");
+      const partial = await tx.appendEntry(SavedNode, first.root.id, {
+        data: { id: 0, n: 2, text: "Backfill A and tool", children: [newLeft.id, newRight.id] },
+      });
+      // A later completed leaf beyond the contiguous prefix must not replace B or duplicate it.
+      await leaf(2, b.id, "Backfill B");
+      Object.assign(await tx.doc(legacyMemory(4), first.root.id), {
+        through: tool.id,
+        count: 2,
+        budget: 4_000,
+        shrinking: false,
+        forest: [{ id: 0, n: 2, entry: partial.id }],
+        parts: [{ id: 0, n: 2, entry: partial.id, ancestors: [] }],
+        pending: { jobs: [{ id: 2, n: 1, original: b.id }], forest: [] },
+      });
+    }, BACKGROUND_CONTEXT);
+    await first.root.commit(async (tx) => {
+      const head = "self" as const;
+      const user = { role: "user" as const, timestamp: 1 };
+      if (format === "legacy bounds") {
+        await tx.appendEntry(ResetEntry, first.root.id, {
+          head,
+          model: [
+            {
+              ...user,
+              content: `<chat>\n0+2|[originals=${a.id}..${tool.id}] Backfill A and tool\n</chat>`,
+            },
+          ],
+        });
+      } else {
+        await tx.appendEntry(MemoryHeadEntry, first.root.id, {
+          head,
+          model: [{ ...user, content: "<chat>\n0+2|Backfill A and tool\n</chat>" }],
+          data: { memoryRanges: [{ id: 0, n: 2, fromEntryId: a.id, throughEntryId: tool.id }] },
+        });
+      }
+    }, BACKGROUND_CONTEXT);
+    const stored = await first.nodes();
+    await first.harness.close(BACKGROUND_CONTEXT);
+    cleanup.pop();
+    const summarize = vi.fn(async () => "New tool summary");
+    const reopened = await fixture(summarize, await openNodeSqliteStorage(database), 4_000);
+    const recovered = await reopened.memory.synchronize(signal(), undefined, undefined, {
+      readyOnly: true,
     });
-    // Newer writes cover earlier originals: write order must not choose this tree.
-    const newLeft = await leaf(0, a.id, "Backfill A");
-    const newRight = await leaf(1, tool.id, "Backfill tool");
-    const partial = await tx.appendEntry(SavedNode, first.root.id, {
-      data: { id: 0, n: 2, text: "Backfill A and tool", children: [newLeft.id, newRight.id] },
+    expect(recovered).toMatchObject({ complete: true, sourceCount: 2 });
+    expect(recovered.text).toContain("Saved summary A");
+    expect(recovered.text).toContain("Saved summary B");
+    expect(recovered.text).not.toContain("Backfill");
+    expect(summarize).not.toHaveBeenCalled();
+    expect(await reopened.nodes()).toEqual(stored);
+    await expect(reopened.memory.zoom(0, 1, signal())).rejects.toThrow("handle is stale");
+    await reopened.root.commit(
+      (tx) =>
+        tx.appendEntry(MemoryHeadEntry, reopened.root.id, {
+          head: "self",
+          model: [{ role: "user", timestamp: 1, content: recovered.text }],
+          data: { memoryRanges: recovered.memoryRanges },
+        }),
+      BACKGROUND_CONTEXT,
+    );
+    expect((await reopened.memory.zoom(0, 1, signal())).text).toContain("ORIGINAL_A ".repeat(100));
+    expect((await reopened.memory.zoom(1, 1, signal())).text).toContain("ORIGINAL_B ".repeat(100));
+    await appendTool(reopened.root, "NEW_TOOL_OUTPUT ".repeat(200));
+    expect(await reopened.memory.synchronize(signal())).toMatchObject({
+      complete: true,
+      sourceCount: 3,
     });
-    // A later completed leaf beyond the contiguous prefix must not replace B or duplicate it.
-    await leaf(2, b.id, "Backfill B");
-    Object.assign(await tx.doc(legacyMemory(4), first.root.id), {
-      through: tool.id,
-      count: 2,
-      budget: 4_000,
-      shrinking: false,
-      forest: [{ id: 0, n: 2, entry: partial.id }],
-      parts: [{ id: 0, n: 2, entry: partial.id, ancestors: [] }],
-      pending: { jobs: [{ id: 2, n: 1, original: b.id }], forest: [] },
-    });
-  }, BACKGROUND_CONTEXT);
-  await first.root.commit(
+    expect(JSON.stringify(summarize.mock.calls)).not.toContain("OLD_TOOL_OUTPUT");
+    expect(JSON.stringify(summarize.mock.calls)).not.toContain("ORIGINAL_B");
+    const after = await reopened.nodes();
+    await reopened.memory.synchronize(signal());
+    expect(await reopened.nodes()).toEqual(after);
+  },
+);
+
+it("rejects newer rebuilt handles from legacy heads with no original bounds", async () => {
+  const f = await fixture(async () => "matching text is not proof of identity");
+  await f.root.commit(
     (tx) =>
-      tx.appendEntry(ResetEntry, first.root.id, {
+      tx.appendEntry(ResetEntry, f.root.id, {
         head: "self",
         model: [
           {
             role: "user",
+            content: "<chat>\n0+1|matching text is not proof of identity\n</chat>",
             timestamp: 1,
-            content: `<chat>\n0+2|[originals=${a.id}..${tool.id}] Backfill A and tool\n</chat>`,
           },
         ],
       }),
     BACKGROUND_CONTEXT,
   );
-  const stored = await first.nodes();
-  await first.harness.close(BACKGROUND_CONTEXT);
-  cleanup.pop();
-  const summarize = vi.fn(async () => "New tool summary");
-  const reopened = await fixture(summarize, await openNodeSqliteStorage(database), 4_000);
-  const recovered = await reopened.memory.synchronize(signal(), undefined, undefined, {
-    readyOnly: true,
-  });
-  expect(recovered).toMatchObject({ complete: true, sourceCount: 2 });
-  expect(recovered.text).toContain("Saved summary A");
-  expect(recovered.text).toContain("Saved summary B");
-  expect(recovered.text).not.toContain("Backfill");
-  expect(summarize).not.toHaveBeenCalled();
-  expect(await reopened.nodes()).toEqual(stored);
-  await expect(reopened.memory.zoom(0, 1, signal())).rejects.toThrow("handle is stale");
-  await reopened.root.commit(
-    (tx) =>
-      tx.appendEntry(ResetEntry, reopened.root.id, {
-        head: "self",
-        model: [{ role: "user", timestamp: 1, content: recovered.text }],
-      }),
-    BACKGROUND_CONTEXT,
-  );
-  expect((await reopened.memory.zoom(0, 1, signal())).text).toContain("ORIGINAL_A ".repeat(100));
-  expect((await reopened.memory.zoom(1, 1, signal())).text).toContain("ORIGINAL_B ".repeat(100));
-  await appendTool(reopened.root, "NEW_TOOL_OUTPUT ".repeat(200));
-  expect(await reopened.memory.synchronize(signal())).toMatchObject({
-    complete: true,
-    sourceCount: 3,
-  });
-  expect(JSON.stringify(summarize.mock.calls)).not.toContain("OLD_TOOL_OUTPUT");
-  expect(JSON.stringify(summarize.mock.calls)).not.toContain("ORIGINAL_B");
-  const after = await reopened.nodes();
-  await reopened.memory.synchronize(signal());
-  expect(await reopened.nodes()).toEqual(after);
+  await f.append("Different original ".repeat(100));
+  await f.memory.synchronize(signal());
+  await expect(f.memory.zoom(0, 1, signal())).rejects.toThrow("handle is stale");
 });
 
 it.each([3, 4, 5])(
@@ -804,13 +836,19 @@ it("reopens nested legacy excerpts, repairs from originals and preserves valid s
   expect(degraded.text).toContain("ORIGINAL_A");
   expect(degraded.text).toContain("ORIGINAL_B");
   expect(degraded.text).toContain("Valid sibling CD");
+  expect(degraded.text).toContain(`0+4|[originals=${a.id}..${d.id}]`);
   expect(degraded.text.match(/Some memory summaries are pending/g)).toHaveLength(1);
+  expect((await f.memory.zoom(0, 4, signal())).text.split("\n")).toEqual([
+    expect.stringContaining(`0+2|[originals=${a.id}..${b.id}] user: ORIGINAL_A`),
+    "2+2|Valid sibling CD",
+  ]);
   expect(summarize).not.toHaveBeenCalled(); // reads never incur historical repair spend
   await f.root.commit(
     (tx) =>
-      tx.appendEntry(ResetEntry, f.root.id, {
+      tx.appendEntry(MemoryHeadEntry, f.root.id, {
         head: "self",
         model: [{ role: "user", content: degraded.text, timestamp: 1 }],
+        data: { memoryRanges: degraded.memoryRanges },
       }),
     BACKGROUND_CONTEXT,
   );
@@ -822,9 +860,12 @@ it("reopens nested legacy excerpts, repairs from originals and preserves valid s
   expect(JSON.stringify(summarize.mock.calls)).not.toContain("[excerpt;");
   expect(JSON.stringify(summarize.mock.calls)).toContain("ORIGINAL_A");
   expect(JSON.stringify(summarize.mock.calls)).toContain("ORIGINAL_B");
-  expect((await f.memory.synchronize(signal())).text).not.toContain("pending");
+  const repaired = await f.memory.synchronize(signal());
+  expect(repaired.text).not.toContain("pending");
+  expect(repaired.text).not.toContain("[originals=");
   const zoom = await f.memory.zoom(0, 4, signal());
-  expect(zoom.text).toContain("Valid sibling CD");
+  expect(zoom.text).toContain("2+2|Valid sibling CD");
+  expect(zoom.text).not.toContain("[originals=");
   const nodes = (await f.nodes()).map((entry) => ({
     entry: entry.id,
     data: Schema.decodeUnknownSync(MemoryNode)(entry.data),

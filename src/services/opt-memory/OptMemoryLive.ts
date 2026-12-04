@@ -113,7 +113,7 @@ export const makeOptMemoryLive = (
               await tree.plan(current, originals, signal);
               await tree.build(current, work, AUTOMATION_MEMORY_VIEW_BYTES);
             }
-            const text = await tree.fitViews(current, signal, AUTOMATION_MEMORY_VIEW_BYTES);
+            const { text } = await tree.fitViews(current, signal, AUTOMATION_MEMORY_VIEW_BYTES);
             await tree.save(current, signal);
             if (memoryBytes(text) > AUTOMATION_MEMORY_VIEW_BYTES)
               throw new Error("Automation memory cannot fit its view budget");
