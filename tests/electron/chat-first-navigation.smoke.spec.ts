@@ -120,7 +120,7 @@ test("project home and native Browser keep conversation drafts and route To-do c
     await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
     await page.getByRole("button", { name: "Open Workspace", exact: true }).click();
     await expect(workerDraft).toHaveValue("Keep the worker conversation draft");
-    await expect(page.getByRole("navigation", { name: "Conversation breadcrumb" })).toContainText(
+    await expect(page.getByRole("navigation", { name: "Conversation identity" })).toContainText(
       "Keyboard Editing & Navigation",
     );
 
@@ -167,7 +167,7 @@ test("project home and native Browser keep conversation drafts and route To-do c
     await expect(discussionDraft).toHaveValue("Keep the discussion draft");
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await page
-      .getByRole("navigation", { name: "Conversation breadcrumb" })
+      .getByRole("navigation", { name: "Conversation identity" })
       .getByRole("button", { name: "Focus restoration", exact: true })
       .click();
     await expect(workerDraft).toHaveValue("Keep the worker conversation draft");
@@ -175,7 +175,7 @@ test("project home and native Browser keep conversation drafts and route To-do c
     await expect(discussionBody).toBeVisible();
     await expect(discussionDraft).toHaveValue("Keep the discussion draft");
     await page
-      .getByRole("navigation", { name: "Conversation breadcrumb" })
+      .getByRole("navigation", { name: "Conversation identity" })
       .getByRole("button", { name: "Focus restoration", exact: true })
       .click();
     await expect(workerDraft).toHaveValue("Keep the worker conversation draft");
@@ -237,7 +237,7 @@ test("Discussion-owned subagent launches through supported controls and its rele
     await tree.getByRole("button", { name: /^Focus restoration(?: |$)/ }).click();
     // Open conversation options for the selected session, not the one being replaced.
     await expect(
-      page.getByRole("navigation", { name: "Conversation breadcrumb" }).getByRole("button").last(),
+      page.getByRole("navigation", { name: "Conversation identity" }).getByRole("button").last(),
     ).toHaveText("Focus restoration");
     await page.getByRole("button", { name: /^Conversation options/ }).click();
     await page
@@ -253,7 +253,7 @@ test("Discussion-owned subagent launches through supported controls and its rele
       .getByRole("link", { name: "Open source", exact: true })
       .click();
     await expect(page.getByText(/Nested review complete\./)).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByRole("navigation", { name: "Conversation breadcrumb" })).toContainText(
+    await expect(page.getByRole("navigation", { name: "Conversation identity" })).toContainText(
       "Selection-path audit",
     );
     const directory = join(paths.cakeHome, "state", "private-workers");

@@ -211,7 +211,7 @@ describe("Terminal workflow", () => {
     await fixture.user.click(screen.getByRole("option", { name: /^Second task / }));
     await waitFor(() =>
       expect(
-        screen.getByRole("navigation", { name: "Conversation breadcrumb" }).textContent,
+        screen.getByRole("navigation", { name: "Conversation identity" }).textContent,
       ).toContain("Second task"),
     );
     expect(screen.getByRole("tab", { name: "zsh 1" }).getAttribute("aria-selected")).toBe("true");
@@ -229,7 +229,7 @@ describe("Terminal workflow", () => {
     await fixture.user.click(screen.getByRole("option", { name: /^Other checkout / }));
     await waitFor(() =>
       expect(
-        screen.getByRole("navigation", { name: "Conversation breadcrumb" }).textContent,
+        screen.getByRole("navigation", { name: "Conversation identity" }).textContent,
       ).toContain("Other checkout"),
     );
     expect(await screen.findByRole("tab", { name: "zsh" })).toBeDefined();
@@ -312,7 +312,7 @@ describe("Terminal workflow", () => {
       await fixture.user.click(screen.getByRole("option", { name: /^Other checkout / }));
       await waitFor(() =>
         expect(
-          screen.getByRole("navigation", { name: "Conversation breadcrumb" }).textContent,
+          screen.getByRole("navigation", { name: "Conversation identity" }).textContent,
         ).toContain("Other checkout"),
       );
       await fixture.user.click(screen.getByRole("button", { name: "Terminal" }));
@@ -363,7 +363,7 @@ describe("Terminal workflow", () => {
     await fixture.user.click(screen.getByRole("option", { name: /^Other checkout / }));
     await waitFor(() =>
       expect(
-        screen.getByRole("navigation", { name: "Conversation breadcrumb" }).textContent,
+        screen.getByRole("navigation", { name: "Conversation identity" }).textContent,
       ).toContain("Other checkout"),
     );
     await fixture.user.click(screen.getByRole("button", { name: "Terminal" }));
@@ -409,7 +409,7 @@ describe("Terminal workflow", () => {
     await fixture.user.click(screen.getByRole("option", { name: /^Other checkout / }));
     await waitFor(() =>
       expect(
-        screen.getByRole("navigation", { name: "Conversation breadcrumb" }).textContent,
+        screen.getByRole("navigation", { name: "Conversation identity" }).textContent,
       ).toContain("Other checkout"),
     );
     await fixture.user.click(screen.getByRole("button", { name: "Terminal" }));

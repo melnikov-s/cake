@@ -120,9 +120,9 @@ for (const theme of ["light", "dark"] as const) {
       await expect(rowTitle).toBeFocused();
       await rowLinks.nth(1).focus();
       await rowLinks.nth(1).press("Enter");
-      await expect(page.locator('[data-slot="workspace-title"] [aria-current="page"]')).toHaveText(
-        "Successful report source",
-      );
+      await expect(
+        page.locator('[data-slot="conversation-identity-tab"] [aria-current="page"]'),
+      ).toHaveText("Successful report source");
 
       await page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();
       await page.getByRole("combobox", { name: "Message Cake Chat", exact: true }).focus();

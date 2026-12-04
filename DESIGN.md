@@ -102,8 +102,10 @@ The shared [app shell](src/renderer/components/app-shell-layout.tsx) owns the ma
 arrangement: traffic-light-safe titlebar drag regions, project rail, central work
 surface, and resizable Workspace accessory. Center the mode switcher above the primary
 pane and the Workspace strip separately within the right pane. Follow the split as it
-resizes or closes. Put the breadcrumb below the native title
-bar at the leading edge of the workspace. Code, Browser, and Canvas remain
+resizes or closes. In desktop project conversations, put the project icon and
+name next to the history controls in the title bar. The project opens Project
+Chat; the conversation identity dock keeps the session title and its ownership
+path below the composer. Code, Browser, and Canvas retain their own headers
 inside the same shell. The shared
 [workspace chat layout](src/renderer/components/workspace-chat-layout.tsx) can keep
 the same focused conversation beside its tool surface; it is not an arbitrary

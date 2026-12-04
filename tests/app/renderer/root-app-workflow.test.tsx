@@ -60,9 +60,9 @@ describe("Root App workflow", () => {
     await createSessionInProject(fixture.user, /^Beta/);
     await waitFor(() => expect(inspect).toHaveBeenCalledOnce());
     expect(input().value).toBe("Current draft");
-    expect(
-      screen.getByRole("navigation", { name: "Conversation breadcrumb" }).textContent,
-    ).toContain("Current conversation");
+    expect(screen.getByRole("navigation", { name: "Conversation identity" }).textContent).toContain(
+      "Current conversation",
+    );
     const request = inspect.mock.calls[0]?.[0];
     if (!request) throw new Error("Expected preparation request");
     await act(async () => preparing.resolve({ ...request }));

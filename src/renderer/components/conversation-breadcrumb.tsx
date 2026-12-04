@@ -10,15 +10,53 @@ import { Button } from "./ui/button";
 import { SessionPurposeIndicator } from "./ui/session-purpose-indicator";
 import { cn } from "../lib/utils";
 
+/** The project artwork and name always link back to Project Chat. */
+export const ProjectConversationLink = observer(function ProjectConversationLink({
+  projectPath,
+  current,
+  className,
+}: {
+  projectPath: string;
+  current?: boolean;
+  className?: string;
+}) {
+  const root = useStore(RootStore);
+  const name = root.projectCatalogStore.nameForPath(projectPath);
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className={cn(
+        "h-6 justify-start gap-2 px-1 text-xs font-normal text-muted-foreground transition-colors [app-region:no-drag]",
+        className,
+      )}
+      title={projectPath}
+      aria-current={current ? "page" : undefined}
+      onClick={() => void root.navigationStore.openProjectChat(projectPath)}
+    >
+      <Avatar
+        kind="project"
+        seed={name}
+        customIcon={root.projectCatalogStore.find(projectPath)?.settings?.icon}
+        className="size-[18px]"
+        aria-hidden="true"
+      />
+      <span className="truncate">{name}</span>
+    </Button>
+  );
+});
+
 /** Persistent, navigable ownership lineage; grouping never claims Session Family ancestry. */
 export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
   sessionId,
   subagentHandleId,
+  owningProjectPath,
   ariaLabel = "Conversation breadcrumb",
   includeChatTitle = false,
 }: {
   sessionId: string;
   subagentHandleId?: string;
+  owningProjectPath?: string;
   ariaLabel?: string;
   /** The dock identifies its displayed primary chat, even while a secondary chat is selected. */
   includeChatTitle?: boolean;
@@ -29,7 +67,8 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
   const chat = isCakeChatSessionId(sessionId)
     ? root.cakeChatCollectionStore.summaries.find((summary) => summary.sessionId === sessionId)
     : undefined;
-  const projectPath = navigator.projectPathForSession(sessionId) ?? chat?.projectPath;
+  const projectPath =
+    owningProjectPath ?? navigator.projectPathForSession(sessionId) ?? chat?.projectPath;
   const lineage = (
     subagentHandleId
       ? navigator.lineageForTarget({ kind: "subagent", sessionId, handleId: subagentHandleId })
@@ -75,31 +114,16 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
             <span className="truncate">Cake Chat</span>
           </Button>
         ) : (
-          <Button
-            variant="ghost"
-            size="sm"
-            className={cn(
-              // With a title after it, the project crumb gives up its name first, down to its
-              // artwork, so the title stays readable in a narrow window.
-              // Only colors animate: the crumb's width changes with the title beside it.
-              "h-6 justify-start gap-2 px-1 text-xs font-normal text-muted-foreground transition-colors [app-region:no-drag]",
+          <ProjectConversationLink
+            projectPath={projectPath}
+            current={lineage.length === 0 && !currentTitle}
+            // Give up the project name before the conversation title, retaining the artwork.
+            className={
               lineage.length > 0 || currentTitle
                 ? "min-w-[26px] max-w-1/2 shrink-[1000]"
-                : "min-w-0 max-w-full shrink-0",
-            )}
-            title={projectPath}
-            aria-current={lineage.length === 0 && !currentTitle ? "page" : undefined}
-            onClick={() => void root.navigationStore.openProjectChat(projectPath)}
-          >
-            <Avatar
-              kind="project"
-              seed={root.projectCatalogStore.nameForPath(projectPath)}
-              customIcon={root.projectCatalogStore.find(projectPath)?.settings?.icon}
-              className="size-[18px]"
-              aria-hidden="true"
-            />
-            <span className="truncate">{root.projectCatalogStore.nameForPath(projectPath)}</span>
-          </Button>
+                : "min-w-0 max-w-full shrink-0"
+            }
+          />
         )}
         {currentTitle && (
           <>

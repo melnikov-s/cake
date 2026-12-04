@@ -226,7 +226,7 @@ describe("Workbench workflow", () => {
         await openSessionFromSearch(fixture.user, new RegExp(`^${id} conversation `));
         await waitFor(() =>
           expect(
-            screen.getByRole("navigation", { name: "Conversation breadcrumb" }).textContent,
+            screen.getByRole("navigation", { name: "Conversation identity" }).textContent,
           ).toContain(`${id} conversation`),
         );
       }
@@ -256,7 +256,7 @@ describe("Workbench workflow", () => {
     await openSessionFromSearch(fixture.user, /^two conversation /);
     await waitFor(() =>
       expect(
-        screen.getByRole("navigation", { name: "Conversation breadcrumb" }).textContent,
+        screen.getByRole("navigation", { name: "Conversation identity" }).textContent,
       ).toContain("two conversation"),
     );
     await act(async () =>
@@ -269,9 +269,9 @@ describe("Workbench workflow", () => {
       }),
     );
     expect(screen.getByRole("combobox", { name: "Message" })).toBeDefined();
-    expect(
-      screen.getByRole("navigation", { name: "Conversation breadcrumb" }).textContent,
-    ).toContain("two conversation");
+    expect(screen.getByRole("navigation", { name: "Conversation identity" }).textContent).toContain(
+      "two conversation",
+    );
   });
 
   it("hides editor and workspace-change actions when navigating to a resolved conversation", async () => {
@@ -289,7 +289,7 @@ describe("Workbench workflow", () => {
     );
     await waitFor(() =>
       expect(
-        screen.getByRole("navigation", { name: "Conversation breadcrumb" }).textContent,
+        screen.getByRole("navigation", { name: "Conversation identity" }).textContent,
       ).toContain("two conversation"),
     );
     expect(screen.queryByRole("button", { name: "VS Code" })).toBeNull();

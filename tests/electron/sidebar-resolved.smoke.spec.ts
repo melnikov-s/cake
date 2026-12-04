@@ -102,7 +102,7 @@ test("resolves and restores the selected session through the project Sessions ac
     await selectedSession.locator(".session-resolve-action").click();
     await expect(
       page
-        .getByRole("navigation", { name: "Conversation breadcrumb" })
+        .getByRole("navigation", { name: "Project identity" })
         .getByRole("button", { name: "project", exact: true }),
     ).toHaveAttribute("aria-current", "page");
     await expect(page.locator('[data-slot="session-pane"]')).toHaveAttribute(

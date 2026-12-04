@@ -84,9 +84,9 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("heading", { name: "Original findings" })).toBeVisible();
       await page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();
       await rows.nth(1).getByRole("link", { name: "Open session" }).press("Enter");
-      await expect(page.locator('[data-slot="workspace-title"] [aria-current="page"]')).toHaveText(
-        "Successful report source",
-      );
+      await expect(
+        page.locator('[data-slot="conversation-identity-tab"] [aria-current="page"]'),
+      ).toHaveText("Successful report source");
       expect(
         await app.evaluate(({ BrowserWindow }) =>
           BrowserWindow.getAllWindows().every((window) => !window.isVisible()),

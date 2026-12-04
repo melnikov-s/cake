@@ -628,7 +628,7 @@ test("shared model and session reference pickers preserve composer input and foc
     await plus.click();
     await expect(
       page
-        .getByRole("navigation", { name: "Conversation breadcrumb" })
+        .getByRole("navigation", { name: "Conversation identity" })
         .getByRole("button", { name: "New session", exact: true }),
     ).toBeVisible();
     await expect(movingInput).toHaveValue("A draft to move, not send and review");

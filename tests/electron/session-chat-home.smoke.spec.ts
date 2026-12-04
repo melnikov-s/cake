@@ -101,7 +101,7 @@ for (const theme of ["light", "dark"] as const) {
         .getByRole("button", { name: /^Session navigation/ })
         .click();
       await expect(back).toBeVisible({ timeout: 20_000 });
-      const breadcrumb = page.getByRole("navigation", { name: "Conversation breadcrumb" });
+      const breadcrumb = page.getByRole("navigation", { name: "Conversation identity" });
       await expect(breadcrumb).toContainText("Session navigation");
       const currentTitle = breadcrumb.locator('[aria-current="page"]');
       await expect(currentTitle).toHaveCSS("font-weight", "700");
@@ -144,28 +144,29 @@ for (const theme of ["light", "dark"] as const) {
       expect(titleContrast.contrast).toBeGreaterThanOrEqual(4.5);
       await expect(page.locator('[data-slot="context-group"]').first()).toBeVisible();
       await mkdir(join(repository, ".visual-captures"), { recursive: true });
-      await page.locator('[data-slot="workspace-header"]').screenshot({
+      const header = page.locator('[data-slot="workspace-native-header"]');
+      await expect(header.getByRole("navigation", { name: "Session home" })).toBeVisible();
+      await header.screenshot({
         path: join(repository, `.visual-captures/session-title-${theme}.png`),
       });
       await page.screenshot({
         path: join(repository, `.visual-captures/session-chat-home-${theme}.png`),
       });
-      const workspace = page.locator('[data-slot="workspace"]');
-      const before = await workspace.boundingBox();
       const button = (await back.boundingBox())!;
-      const breadcrumbBounds = (await breadcrumb.boundingBox())!;
+      const projectBounds = (await header
+        .getByRole("navigation", { name: "Project identity" })
+        .boundingBox())!;
       await expect(back).toHaveCount(1);
-      expect(button.x - before!.x).toBeGreaterThanOrEqual(14);
-      expect(button.x + button.width).toBeLessThan(breadcrumbBounds.x);
+      expect(button.x).toBeGreaterThan(projectBounds.x + projectBounds.width);
       expect(button.y + button.height / 2).toBeCloseTo(
-        breadcrumbBounds.y + breadcrumbBounds.height / 2,
+        projectBounds.y + projectBounds.height / 2,
         0,
       );
       const transcript = page.locator(".transcript").first();
       expect((await transcript.boundingBox())!.y).toBeGreaterThan(button.y + button.height);
       const layoutWithAndWithoutButton = await back.evaluate((element) => {
         const nav = element.closest("nav")!;
-        const workspace = element.closest('[data-slot="workspace"]')!;
+        const workspace = document.querySelector('[data-slot="workspace"]')!;
         const measure = () =>
           [
             workspace,
@@ -192,8 +193,8 @@ for (const theme of ["light", "dark"] as const) {
         page.getByRole("tooltip", { name: "Back to Project Chat for Home fixture", exact: true }),
       ).toBeVisible();
       await page.mouse.move(600, 500);
-      // The direct Home action precedes the breadcrumb in keyboard order.
-      await breadcrumb.getByRole("button").first().focus();
+      // The direct Home action remains in keyboard order alongside the title-bar controls.
+      await header.locator('[data-slot="workspace-actions"] button:enabled').nth(1).focus();
       await page.keyboard.press("Shift+Tab");
       await expect(back).toBeFocused();
       expect(await back.evaluate((element) => getComputedStyle(element).outlineStyle)).not.toBe(
@@ -221,9 +222,10 @@ for (const theme of ["light", "dark"] as const) {
       await expect(back).toHaveCount(1);
       await expect(back).toBeVisible();
       const narrow = (await back.boundingBox())!;
+      const workspace = page.locator('[data-slot="workspace"]');
       const narrowWorkspace = await workspace.boundingBox();
       expect((await transcript.boundingBox())!.y).toBeGreaterThan(narrow.y + narrow.height);
-      expect(narrow.x - narrowWorkspace!.x).toBeGreaterThanOrEqual(14);
+      expect(narrow.x).toBeGreaterThanOrEqual(projectBounds.x);
       expect(narrow.x + narrow.width).toBeLessThan(480);
       expect(
         await back.evaluate((element) => {
@@ -251,10 +253,12 @@ for (const theme of ["light", "dark"] as const) {
       await expect(
         page.getByRole("combobox", { name: "Message Cake Chat", exact: true }),
       ).toBeVisible();
-      await expect(breadcrumb.getByRole("button")).toHaveText(["Cake Chat"]);
-      await expect(
-        breadcrumb.getByRole("button", { name: "Cake Chat", exact: true }),
-      ).toHaveAttribute("aria-current", "page");
+      const global = page.getByRole("navigation", { name: "Conversation breadcrumb" });
+      await expect(global.getByRole("button")).toHaveText(["Cake Chat"]);
+      await expect(global.getByRole("button", { name: "Cake Chat", exact: true })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
       await expect(
         page.getByRole("button", { name: /^Back to (Project Chat|Cake Chat)/ }),
       ).toHaveCount(0);

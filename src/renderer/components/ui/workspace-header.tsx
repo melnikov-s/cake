@@ -7,6 +7,7 @@ export const WorkspaceChromeContext = createContext<
   | {
       mode: HTMLElement | null;
       actions: HTMLElement | null;
+      projectIdentityInTitleBar?: boolean;
       setToolPane?(pane: HTMLElement | null): void;
     }
   | undefined
@@ -17,15 +18,11 @@ export function WorkspaceModeSlot({ children }: { children: ReactNode }) {
   return target === undefined ? children : target ? createPortal(children, target) : null;
 }
 
-/** The conversation's identity lives in the work surface; its tools stay in the title bar. */
-export function WorkspaceHeader({
-  title,
-  titleLeading,
+/** Conversation actions use the shell's title bar independently of the pane's title. */
+export function WorkspaceActions({
   compact = false,
   children,
 }: {
-  title: ReactNode;
-  titleLeading?: ReactNode;
   compact?: boolean;
   children: ReactNode;
 }) {
@@ -41,6 +38,20 @@ export function WorkspaceHeader({
       {children}
     </div>
   );
+  return compact || !chrome ? actions : chrome.actions && createPortal(actions, chrome.actions);
+}
+
+export function WorkspaceHeader({
+  title,
+  titleLeading,
+  compact = false,
+  children,
+}: {
+  title: ReactNode;
+  titleLeading?: ReactNode;
+  compact?: boolean;
+  children: ReactNode;
+}) {
   return (
     <header
       data-slot="workspace-header"
@@ -53,7 +64,7 @@ export function WorkspaceHeader({
       <div data-slot="workspace-title" className="flex h-full min-w-0 flex-1 items-center">
         {title}
       </div>
-      {compact || !chrome ? actions : chrome.actions && createPortal(actions, chrome.actions)}
+      <WorkspaceActions compact={compact}>{children}</WorkspaceActions>
     </header>
   );
 }

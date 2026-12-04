@@ -885,7 +885,7 @@ const conversationEntryScenario: VisualCaptureScenario = {
     await expect(entry).toBeEnabled();
     await expect(
       page
-        .getByRole("navigation", { name: "Conversation breadcrumb" })
+        .getByRole("navigation", { name: "Conversation identity" })
         .getByRole("button", { name: "Let's discuss this project.", exact: true }),
     ).toBeVisible();
     await expect(
@@ -4481,13 +4481,20 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
             getComputedStyle(document.documentElement).getPropertyValue("--title-bar-height"),
           );
           const actions = header.querySelector('[data-slot="workspace-actions"]')!;
-          const title = document.querySelector('[data-slot="workspace-title"]')!;
+          const workspaceTitle = document.querySelector('[data-slot="workspace-title"]');
+          const project = header.querySelector('[data-slot="window-project-identity"]');
+          const projectBounds = project?.getBoundingClientRect();
           const navigator = document.querySelector('[data-slot="workspace-navigator"] > header');
           return {
             titleBarHeight,
             headerHeight: box.height,
             border: getComputedStyle(header).borderBottomWidth,
-            titleBelowBar: title.getBoundingClientRect().top >= box.bottom,
+            titleBelowBar: Boolean(
+              workspaceTitle && workspaceTitle.getBoundingClientRect().top >= box.bottom,
+            ),
+            projectInBar: Boolean(
+              projectBounds && projectBounds.top >= box.top && projectBounds.bottom <= box.bottom,
+            ),
             actionsCenter:
               actions.getBoundingClientRect().y + actions.getBoundingClientRect().height / 2,
             // Only a navigator header sharing the title row must share its bottom rule.
@@ -4547,7 +4554,8 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
         });
       expect(geometry.headerHeight).toBe(geometry.titleBarHeight + 1);
       expect(geometry.border).toBe("1px");
-      expect(geometry.titleBelowBar).toBe(true);
+      if (state.startsWith("project")) expect(geometry.projectInBar).toBe(true);
+      else expect(geometry.titleBelowBar).toBe(true);
       expect(geometry.actionsCenter).toBe(geometry.titleBarHeight / 2);
       expect(geometry.buttonsContained).toBe(true);
       expect(geometry.modeTray.height).toBe(26);
@@ -6632,7 +6640,7 @@ const projectSessionStopScenario: VisualCaptureScenario = {
     const source = notice.getByRole("link", { name: "visual-capture-project / Project Chat" });
     await expect(source).toHaveAttribute("href", /^cake:\/\/session\/project-chat%3A/);
     await source.click();
-    await expect(page.getByRole("navigation", { name: "Conversation breadcrumb" })).toHaveText(
+    await expect(page.getByRole("navigation", { name: "Project identity" })).toHaveText(
       "visual-capture-project",
     );
     await expect(notice).toHaveCount(0);

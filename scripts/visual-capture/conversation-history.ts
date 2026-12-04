@@ -23,7 +23,7 @@ export function createConversationHistoryScenario(
       const back = history.getByRole("button", { name: "Go back in session history" });
       const forward = history.getByRole("button", { name: "Go forward in session history" });
       const composer = page.getByRole("combobox", { name: "Message", exact: true });
-      const breadcrumb = page.getByRole("navigation", { name: "Conversation breadcrumb" });
+      const breadcrumb = page.getByRole("navigation", { name: "Conversation identity" });
       const title = await breadcrumb.textContent();
       await composer.fill("Retained thread draft");
       await expect(back).toBeEnabled();
@@ -57,10 +57,13 @@ export function createConversationHistoryScenario(
       }
       const geometry = await history.evaluate((group) => {
         const bounds = group.getBoundingClientRect();
-        const header = group.closest("header")!.getBoundingClientRect();
-        const title = group.parentElement!.querySelector("nav")!.getBoundingClientRect();
+        const header = group.closest('[data-slot="workspace-native-header"]')!;
+        const headerBounds = header.getBoundingClientRect();
+        const title = header
+          .querySelector('[data-slot="window-project-identity"]')!
+          .getBoundingClientRect();
         return {
-          insideHeader: bounds.top >= header.top && bounds.bottom <= header.bottom,
+          insideHeader: bounds.top >= headerBounds.top && bounds.bottom <= headerBounds.bottom,
           beforeTitle: bounds.right <= title.left,
           buttonSizes: [...group.querySelectorAll("button")].map((button) => {
             const rect = button.getBoundingClientRect();

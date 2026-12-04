@@ -64,7 +64,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.keyboard.press("Enter");
       await expect(dialog).toBeHidden();
       await expect(message).toBeFocused();
-      await expect(page.locator('[data-slot="workspace-header"]')).toContainText(
+      await expect(page.getByRole("navigation", { name: "Conversation identity" })).toContainText(
         "Search dialog keyboard",
       );
       await page.keyboard.type("A retained search-session draft");
@@ -162,7 +162,9 @@ for (const theme of ["light", "dark"] as const) {
       await expect(dialog.getByRole("option")).toHaveCount(1);
       await page.keyboard.press("Enter");
       await expect(dialog).toBeHidden();
-      await expect(page.locator('[data-slot="workspace-header"]')).toContainText("Website search");
+      await expect(page.getByRole("navigation", { name: "Conversation identity" })).toContainText(
+        "Website search",
+      );
       await expect(message).toBeFocused();
       await page.keyboard.type("Draft in destination");
       await expect(message).toHaveValue("Draft in destination");

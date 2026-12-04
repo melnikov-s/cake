@@ -23,6 +23,7 @@ for (const theme of ["dark", "light"] as const) {
       join(paths.userData, "window-state.json"),
       windowState({ project: paths.project, theme }),
     );
+    const name = "Cake with a long project name for checking the title bar at narrow window widths";
     await writeFile(
       join(paths.cakeHome, "state", "application.json"),
       JSON.stringify({
@@ -30,7 +31,7 @@ for (const theme of ["dark", "light"] as const) {
         projects: [
           {
             path: paths.project,
-            name: "cake",
+            name,
             addedAt: new Date(0).toISOString(),
             lastOpenedAt: new Date(0).toISOString(),
           },
@@ -57,31 +58,27 @@ for (const theme of ["dark", "light"] as const) {
         native.setMinimumSize(320, 320);
         native.setContentSize(960, 784);
       });
-      await page.getByRole("button", { name: "Open Project Chat for cake", exact: true }).click();
+      const projectRailButton = page.getByRole("button", {
+        name: `Open Project Chat for ${name}`,
+        exact: true,
+      });
+      await projectRailButton.click();
       await expect(
         page.getByRole("combobox", { name: "Message Project Chat", exact: true }),
       ).toBeVisible();
-      const breadcrumb = page.getByRole("navigation", { name: "Conversation breadcrumb" });
-      await expect(breadcrumb.getByRole("button")).toHaveText(["cake"]);
-      await expect(breadcrumb.getByRole("button", { name: "Cake Chat", exact: true })).toHaveCount(
-        0,
-      );
-      const projectButton = breadcrumb.getByRole("button", { name: "cake", exact: true });
+      const header = page.locator('[data-slot="workspace-native-header"]');
+      const identity = header.getByRole("navigation", { name: "Project identity" });
+      await expect(identity.getByRole("button")).toHaveText([name]);
+      await expect(page.locator('[data-slot="workspace-header"]')).toHaveCount(0);
+      const projectButton = identity.getByRole("button", { name, exact: true });
       const artwork = projectButton.locator('[data-slot="avatar"]');
       await expect(artwork).toHaveAttribute("aria-hidden", "true");
-      const source = await page
-        .getByRole("button", { name: "Open Project Chat for cake", exact: true })
+      const source = await projectRailButton
         .locator('[data-slot="avatar"] img')
         .getAttribute("src");
       await expect(artwork.locator("img")).toHaveAttribute("src", source!);
       await expect(projectButton).toHaveCSS("-webkit-app-region", "no-drag");
-      await expect(breadcrumb.getByRole("button", { name: "cake", exact: true })).toHaveAttribute(
-        "aria-current",
-        "page",
-      );
-      await expect(page.locator('[data-slot="workspace-title"] [aria-current="page"]')).toHaveText(
-        "cake",
-      );
+      await expect(projectButton).toHaveAttribute("aria-current", "page");
       const rail = page.getByRole("navigation", { name: "Projects and global utilities" });
       await expect(rail.getByRole("button", { name: /^(Open|Close) Workspace$/ })).toHaveCount(0);
       const toggle = page.locator('[data-slot="shell-workspace-toggle"]');
@@ -93,6 +90,48 @@ for (const theme of ["dark", "light"] as const) {
         await window.evaluate((native, width) => native.setContentSize(width, 784), width);
         await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
         await expect(workspace).toBeVisible();
+        await expect
+          .poll(() =>
+            projectButton.evaluate((button) => {
+              const header = button.closest('[data-slot="workspace-native-header"]')!;
+              const history = header
+                .querySelector('[aria-label="Conversation history"]')!
+                .getBoundingClientRect();
+              const modes = header
+                .querySelector('[data-slot="workspace-mode"]')!
+                .getBoundingClientRect();
+              const actions = header
+                .querySelector('[data-slot="workspace-actions"]')!
+                .getBoundingClientRect();
+              const controls = document
+                .querySelector('[data-slot="window-controls-drag-region"]')!
+                .getBoundingClientRect();
+              const shell = document
+                .querySelector('[data-slot="shell-workspace-controls"]')!
+                .getBoundingClientRect();
+              const artwork = button.querySelector('[data-slot="avatar"]')!.getBoundingClientRect();
+              const label = button.lastElementChild!;
+              const bounds = button.getBoundingClientRect();
+              return {
+                separated:
+                  controls.right <= history.left &&
+                  history.right <= bounds.left &&
+                  bounds.right <= modes.left &&
+                  modes.right <= actions.left &&
+                  actions.right <= shell.left,
+                avatarFits: artwork.left >= bounds.left && artwork.right <= bounds.right,
+                hasEllipsis:
+                  getComputedStyle(label).textOverflow === "ellipsis" &&
+                  label.scrollWidth > label.clientWidth,
+              };
+            }),
+          )
+          .toMatchObject({
+            separated: true,
+            avatarFits: true,
+            ...(width === 680 && { hasEllipsis: true }),
+          });
+        await projectButton.click({ trial: true });
         const initial = (await toggle.boundingBox())!;
         expect(initial.x + initial.width).toBe(width - 8);
         expect(initial.y).toBeLessThan(40);
@@ -118,7 +157,7 @@ for (const theme of ["dark", "light"] as const) {
       await window.evaluate((native) => native.setContentSize(960, 784));
       await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(960);
       await workspace.getByRole("button", { name: /^(?:Project|All) Sessions / }).click();
-      await expect(workspace.getByRole("button", { name: "cake", exact: true })).toBeVisible();
+      await expect(workspace.getByRole("button", { name, exact: true })).toBeVisible();
       await expect(
         workspace.getByRole("button", { name: "Project Chat", exact: true }),
       ).toHaveCount(0);

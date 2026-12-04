@@ -182,7 +182,14 @@ it.each(["normal", "vscode", "browser"] as const)(
       ).toBe(id);
       expect(await screen.findByText(body)).toBeDefined();
       const breadcrumb = within(
-        screen.getByRole("navigation", { name: "Conversation breadcrumb" }),
+        screen.getByRole("navigation", {
+          name:
+            id === projectChatId
+              ? "Project identity"
+              : id === CAKE_CHAT_SESSION_ID
+                ? "Conversation breadcrumb"
+                : "Conversation identity",
+        }),
       );
       expect(
         breadcrumb

@@ -105,11 +105,9 @@ for (const { mode, chatSidebarVisible, width } of [
           await expect(address).toHaveValue("about:blank");
         }
       }
-      // Chat-first navigation (582d0fc7) replaced the header's project icon link with the
-      // breadcrumb's Project root, which opens the owning Project Chat.
+      // Both the chat title bar and tool breadcrumbs link to the owning Project Chat.
       const breadcrumb = page.getByRole("navigation", {
-        name: "Conversation breadcrumb",
-        exact: true,
+        name: /^(Project identity|Conversation breadcrumb)$/,
       });
       const projectLink = () => breadcrumb.getByRole("button", { name: "Alpha", exact: true });
       await expect(projectLink()).toBeEnabled();
@@ -221,11 +219,8 @@ for (const { mode, chatSidebarVisible, width } of [
       expect(bounds!.x).toBeGreaterThanOrEqual(0);
       expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
       if (mode === "normal") {
-        // Shift+Tab retains native navigation; Enter activates the actual button.
-        const task = breadcrumb.getByRole("button", { name: "Header task", exact: true });
-        await task.focus();
-        await page.keyboard.press("Shift+Tab");
-        await expect(projectLink()).toBeFocused();
+        // Enter activates the real title-bar control.
+        await projectLink().focus();
         await page.keyboard.press("Enter");
       } else {
         // Native workspace content must not intercept the link's pointer target.

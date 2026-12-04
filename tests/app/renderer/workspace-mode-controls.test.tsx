@@ -286,7 +286,7 @@ describe("Workspace mode navigation", () => {
       },
     });
     // jsdom checks shared layout wiring, not pixel geometry (covered by Electron).
-    const layout = () => {
+    const layout = (mode: "chat" | "tool") => {
       const tools = screen.getByRole("group", { name: "Workspace tools" });
       const header = tools.closest<HTMLElement>('[data-slot="workspace-native-header"]')!;
       const history = within(header).getByRole("group", { name: "Conversation history" });
@@ -326,6 +326,7 @@ describe("Workspace mode navigation", () => {
       expect(actions.contains(modes)).toBe(false);
       const utilities = [...actions.querySelectorAll("button")];
       expect(utilities.map((button) => button.getAttribute("aria-label"))).toEqual([
+        ...(mode === "chat" ? ["Back to Project Chat for Project"] : []),
         "Review changes",
         "0 artifacts",
         "Terminal",
@@ -349,19 +350,17 @@ describe("Workspace mode navigation", () => {
       expect(separator.classList.contains("w-px")).toBe(true);
       expect(tools.querySelector('[aria-hidden="true"].w-px')).toBeNull();
       expect(actions.classList.contains("overflow-x-auto")).toBe(true);
-      const title = document.querySelector('[data-slot="workspace-title"]')!;
-      const breadcrumb = screen.getByRole("navigation", { name: "Conversation breadcrumb" });
-      expect(title.contains(breadcrumb)).toBe(true);
-      expect(header.contains(breadcrumb)).toBe(false);
-      expect(breadcrumb.classList.contains("flex-wrap")).toBe(false);
-      expect(breadcrumb.classList.contains("overflow-hidden")).toBe(true);
-      expect(breadcrumb.classList.contains("overflow-x-auto")).toBe(false);
-      for (const button of within(breadcrumb).getAllByRole("button")) {
-        // Every crumb can shrink; a project crumb before a title keeps its artwork (26px).
-        expect(
-          button.classList.contains("min-w-0") || button.classList.contains("min-w-[26px]"),
-        ).toBe(true);
-        expect(button.querySelector("span.truncate")).not.toBeNull();
+      const project = screen.queryByRole("navigation", { name: "Project identity" });
+      const breadcrumb = screen.queryByRole("navigation", { name: "Conversation breadcrumb" });
+      if (mode === "chat") {
+        expect(header.contains(project)).toBe(true);
+        expect(project?.textContent).toBe("Project");
+        expect(document.querySelector('[data-slot="workspace-header"]')).toBeNull();
+        expect(breadcrumb).toBeNull();
+      } else {
+        expect(project).toBeNull();
+        expect(breadcrumb?.closest('[data-slot="workspace-title"]')).not.toBeNull();
+        expect(header.contains(breadcrumb)).toBe(false);
       }
       return {
         header: header.className,
@@ -373,20 +372,20 @@ describe("Workspace mode navigation", () => {
       };
     };
     expect(screen.getByRole("button", { name: "Main" }).getAttribute("aria-pressed")).toBe("true");
-    const chatLayout = layout();
+    const chatLayout = layout("chat");
     await fixture.user.click(screen.getByRole("button", { name: "Browser" }));
     expect(await screen.findByRole("textbox", { name: "Browser address" })).toBeDefined();
-    expect(layout()).toEqual(chatLayout);
+    expect(layout("tool")).toEqual(chatLayout);
     await fixture.user.click(screen.getByRole("button", { name: "Close Workspace" }));
-    expect(layout()).toEqual(chatLayout);
+    expect(layout("tool")).toEqual(chatLayout);
     await fixture.user.click(screen.getByRole("button", { name: "VS Code" }));
     await screen.findByTitle("VS Code workspace");
     fixture.measureWorkspace();
     await waitFor(() => expect(document.documentElement.dataset.titleBar).toBe("vscode"));
-    expect(layout()).toEqual(chatLayout);
+    expect(layout("tool")).toEqual(chatLayout);
     await fixture.user.click(screen.getByRole("button", { name: "Main" }));
     expect(screen.getByRole("button", { name: "Main" }).getAttribute("aria-pressed")).toBe("true");
-    expect(layout()).toEqual(chatLayout);
+    expect(layout("chat")).toEqual(chatLayout);
   });
   it("opens the worker CWD while retaining its owning project and draft across tool companions", async () => {
     const open = vi.fn<Client["vscode"]["open"]>(async () => editorLease("a"));
@@ -405,9 +404,13 @@ describe("Workspace mode navigation", () => {
     );
     await fixture.user.click(screen.getByRole("button", { name: "Search sessions" }));
     await fixture.user.click(screen.getByRole("option", { name: /^Worktree worker / }));
-    await within(screen.getByRole("navigation", { name: "Conversation breadcrumb" })).findByRole(
-      "button",
-      { name: "Worktree worker" },
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("navigation", { name: "Conversation identity" })).getByRole(
+          "button",
+          { name: "Worktree worker" },
+        ),
+      ).toBeDefined(),
     );
     await fixture.user.type(
       screen.getByRole("combobox", { name: "Message" }),

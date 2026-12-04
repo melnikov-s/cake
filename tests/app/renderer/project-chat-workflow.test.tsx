@@ -331,7 +331,9 @@ it.each(
     }
     act(() => f.root.projectWorkbenchStore.projectOpenStore.activate("/finance"));
     const link = within(
-      screen.getByRole("navigation", { name: "Conversation breadcrumb" }),
+      screen.getByRole("navigation", {
+        name: mode === "normal" ? "Project identity" : "Conversation breadcrumb",
+      }),
     ).getByRole("button", { name: "zombies" });
     await f.user.click(link);
     await waitFor(() =>
@@ -932,7 +934,7 @@ it("keeps the destination selected and accepts a draft while its authority has n
   );
 });
 
-it("roots project breadcrumbs in sidebar artwork and name, preserving session and global navigation", async () => {
+it("uses sidebar artwork in the title bar, with only the bottom dock showing the session title", async () => {
   const icon = { mimeType: "image/png", data: "project-artwork" } as const;
   using f = await fixture(undefined, [
     projectRecord({
@@ -944,7 +946,10 @@ it("roots project breadcrumbs in sidebar artwork and name, preserving session an
   ]);
   for (const name of ["Orchard", "Ledger"]) {
     await f.user.click(screen.getByRole("button", { name: `Open Project Chat for ${name}` }));
-    const breadcrumb = within(screen.getByRole("navigation", { name: "Conversation breadcrumb" }));
+    const projectIdentity = screen.getByRole("navigation", { name: "Project identity" });
+    const breadcrumb = within(projectIdentity);
+    expect(projectIdentity.closest('[data-slot="workspace-native-header"]')).not.toBeNull();
+    expect(document.querySelector('[data-slot="workspace-header"]')).toBeNull();
     expect(breadcrumb.getAllByRole("button").map((button) => button.textContent)).toEqual([name]);
     expect(breadcrumb.queryByRole("button", { name: "Cake Chat" })).toBeNull();
     expect(breadcrumb.queryByText("›")).toBeNull();
@@ -963,9 +968,7 @@ it("roots project breadcrumbs in sidebar artwork and name, preserving session an
     );
     expect(breadcrumb.getByRole("button", { name }).getAttribute("aria-current")).toBe("page");
     expect(breadcrumb.queryByRole("button", { name: "Project Chat" })).toBeNull();
-    expect(
-      document.querySelector('[data-slot="workspace-title"] [aria-current="page"]')?.textContent,
-    ).toBe(name);
+    expect(screen.queryByRole("navigation", { name: "Conversation identity" })).toBeNull();
     const open = screen.queryByRole("button", { name: "Open Workspace" });
     if (open) await f.user.click(open);
     const workspace = within(screen.getByRole("complementary", { name: "Workspace" }));
@@ -976,7 +979,10 @@ it("roots project breadcrumbs in sidebar artwork and name, preserving session an
   await act(async () => {
     await f.root.navigationStore.openSession("task");
   });
-  const breadcrumb = within(screen.getByRole("navigation", { name: "Conversation breadcrumb" }));
+  const project = within(screen.getByRole("navigation", { name: "Project identity" }));
+  expect(project.getAllByRole("button").map((button) => button.textContent)).toEqual(["Orchard"]);
+  expect(document.querySelector('[data-slot="workspace-header"]')).toBeNull();
+  const breadcrumb = within(screen.getByRole("navigation", { name: "Conversation identity" }));
   expect(breadcrumb.getAllByRole("button").map((button) => button.textContent)).toEqual([
     "Orchard",
     "task",
@@ -991,9 +997,10 @@ it("roots project breadcrumbs in sidebar artwork and name, preserving session an
   expect(
     breadcrumb.getByRole("button", { name: "Orchard" }).getAttribute("aria-current"),
   ).toBeNull();
-  await f.user.click(breadcrumb.getByRole("button", { name: "Orchard" }));
+  await f.user.click(project.getByRole("button", { name: "Orchard" }));
   expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toBeTruthy();
   await f.user.click(screen.getByRole("button", { name: "Open Cake Chat" }));
+  expect(screen.queryByRole("navigation", { name: "Project identity" })).toBeNull();
   const global = within(screen.getByRole("navigation", { name: "Conversation breadcrumb" }));
   expect(global.getAllByRole("button").map((button) => button.textContent)).toEqual(["Cake Chat"]);
   expect(global.getByRole("button", { name: "Cake Chat" }).getAttribute("aria-current")).toBe(

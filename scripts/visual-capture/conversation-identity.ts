@@ -63,7 +63,8 @@ export function createConversationIdentityScenario(
       await expect
         .poll(async () => (await page.locator('[data-slot="project-rail"]').boundingBox())?.width)
         .toBe(54);
-      const header = page.getByRole("navigation", { name: "Conversation breadcrumb" });
+      const project = page.getByRole("navigation", { name: "Project identity" });
+      const breadcrumb = page.getByRole("navigation", { name: "Conversation breadcrumb" });
       const identity = page.getByRole("navigation", { name: "Conversation identity" });
       if (state === "subagent") {
         await page.getByRole("link", { name: "Inspect header worker", exact: true }).click();
@@ -92,14 +93,14 @@ export function createConversationIdentityScenario(
         await page.getByRole("button", { name: "New session", exact: true }).click();
         await page.getByRole("option", { name: /visual-capture-project/ }).click();
         await expect(page.getByRole("combobox", { name: "Message", exact: true })).toBeVisible();
-        await expect(header).toHaveText("visual-capture-project›New chat");
+        await expect(project).toHaveText("visual-capture-project");
         await expect(identity).toHaveText("visual-capture-project›New chat");
         await expect(
           identity.getByRole("button", { name: "New chat", exact: true }),
         ).toHaveAttribute("aria-current", "page");
         if (state === "staged-browser") {
           await page.getByRole("button", { name: "Browser", exact: true }).click();
-          await expect(header).toHaveText("visual-capture-project›New chat");
+          await expect(breadcrumb).toHaveText("visual-capture-project›New chat");
           await page
             .getByRole("group", { name: "Companion content" })
             .getByRole("button", { name: "Chat", exact: true })
@@ -109,11 +110,9 @@ export function createConversationIdentityScenario(
         await page
           .getByRole("combobox", { name: "Message", exact: true })
           .fill("Unsent project draft");
-        await expect(
-          page
-            .getByRole("navigation", { name: "Conversation breadcrumb" })
-            .getByRole("button", { name: "Cake Chat", exact: true }),
-        ).toHaveCount(0);
+        await expect(identity.getByRole("button", { name: "Cake Chat", exact: true })).toHaveCount(
+          0,
+        );
         return;
       }
       if (state === "resolved") {
@@ -133,7 +132,7 @@ export function createConversationIdentityScenario(
         await expect(
           page.getByRole("combobox", { name: "Message Project Chat", exact: true }),
         ).toBeVisible();
-        await expect(header).toHaveText("visual-capture-project");
+        await expect(project).toHaveText("visual-capture-project");
         await expect(identity).toHaveCount(0);
         await expect(
           page.getByRole("combobox", { name: "Message Cake Chat", exact: true }),
@@ -145,7 +144,7 @@ export function createConversationIdentityScenario(
       }
       if (state === "global-chat") {
         await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
-        await expect(header).toHaveText("Cake Chat");
+        await expect(breadcrumb).toHaveText("Cake Chat");
       } else if (state === "browser") {
         await page.getByRole("button", { name: "Browser", exact: true }).click();
         await expect(
@@ -162,6 +161,7 @@ export function createConversationIdentityScenario(
         await expect(identity).toHaveCount(0);
         await expect(page.locator('[data-slot="conversation-identity-layout"]')).toHaveCount(0);
       }
+      const header = state === "global-chat" || state === "browser" ? breadcrumb : project;
       const beforeHeader = await header.textContent();
       const input = page.getByRole("combobox", { name: /^Message(?: Project Chat| Cake Chat)?$/ });
       await input.fill("Keep this draft");

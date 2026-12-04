@@ -872,7 +872,7 @@ export function createChatFirstNavigationScenario(
               .getByRole("button", { name: /^Focus restoration(?: |$)/ })
               .click();
             await expect(
-              page.getByRole("navigation", { name: "Conversation breadcrumb" }),
+              page.getByRole("navigation", { name: "Conversation identity" }),
             ).toContainText(sessions[1][1]);
           }
           const focusedAssistant = panelBrowser
@@ -1062,7 +1062,7 @@ export function createChatFirstNavigationScenario(
               timeout: 20_000,
             });
             await expect(
-              page.getByRole("navigation", { name: "Conversation breadcrumb" }),
+              page.getByRole("navigation", { name: "Conversation identity" }),
             ).toContainText("Selection-path audit");
           }
           if (state === "nested-subagent") {

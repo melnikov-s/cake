@@ -66,9 +66,11 @@ test("identity floats only in Project Sessions, preserves input/navigation, and 
       .click();
     await expect(
       restored
-        .getByRole("navigation", { name: "Conversation breadcrumb" })
-        .getByRole("button", { name: /^Deep consultant review/ }),
-    ).toHaveAttribute("aria-current", "page");
+        .getByRole("navigation", { name: "Project identity" })
+        .getByRole("button", { name: "visual-capture-project" }),
+    ).toBeVisible();
+    await expect(restored.getByRole("combobox", { name: "Message", exact: true })).toBeVisible();
+    await expect(restored.locator('[data-slot="workspace-header"]')).toHaveCount(0);
     await expect(restored.getByRole("navigation", { name: "Conversation identity" })).toHaveCount(
       0,
     );

@@ -121,6 +121,18 @@ export function createSessionHeaderTitleScenario(
           .getByRole("option", { name: new RegExp(sessionTitle) })
           .first()
           .click();
+        await expect(page.locator('[data-slot="workspace"]')).toHaveAttribute(
+          "data-session-id",
+          sessionTitle === shortTitle
+            ? "visual-short-header-title"
+            : "visual-assistant-markdown-code",
+        );
+        // The caller can reuse this fixture after visiting Browser; begin in Chat every time.
+        await page.getByRole("button", { name: "Main", exact: true }).click();
+        await expect(page.getByRole("button", { name: "Main", exact: true })).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
       };
       await page
         .getByRole("button", { name: "Open Project Chat for visual-capture-project", exact: true })
@@ -130,7 +142,12 @@ export function createSessionHeaderTitleScenario(
         await page.getByRole("link", { name: "Inspect header worker", exact: true }).click();
         await expect(page.locator('[data-slot="focused-secondary-conversation"]')).toBeVisible();
       }
-      const breadcrumb = page.getByRole("navigation", { name: "Conversation breadcrumb" });
+      const project = page.getByRole("navigation", { name: "Project identity" });
+      const breadcrumb = projectChat
+        ? project
+        : page.getByRole("navigation", { name: "Conversation identity" });
+      await expect(project.getByRole("button")).toHaveText(["visual-capture-project"]);
+      await expect(page.locator('[data-slot="workspace-header"]')).toHaveCount(0);
       const current = breadcrumb.getByRole("button", { name: title, exact: true });
       await expect(current).toHaveAttribute("aria-current", "page");
       await expect(current).toHaveAttribute("title", projectChat ? /\/project$/ : title);
@@ -141,7 +158,6 @@ export function createSessionHeaderTitleScenario(
         const nav = button.closest("nav")!;
         const labelStyle = getComputedStyle(label);
         const navStyle = getComputedStyle(nav);
-        const modes = document.querySelector('[data-slot="workspace-mode"]')!;
         const home = nav.querySelector("button")!;
         const avatar = home.querySelector('[data-slot="avatar"]')!;
         const homeBounds = home.getBoundingClientRect();
@@ -162,7 +178,6 @@ export function createSessionHeaderTitleScenario(
           navOverflowY: navStyle.overflowY,
           navExtraWidth: nav.scrollWidth - nav.clientWidth,
           navExtraHeight: nav.scrollHeight - nav.clientHeight,
-          beforeModes: nav.getBoundingClientRect().right <= modes.getBoundingClientRect().left,
         };
       });
       expect(geometry.avatarWidth).toBe(18);
@@ -177,7 +192,6 @@ export function createSessionHeaderTitleScenario(
       expect(geometry.navOverflowY).toBe("hidden");
       expect(geometry.navExtraWidth).toBeLessThanOrEqual(1);
       expect(geometry.navExtraHeight).toBeLessThanOrEqual(1);
-      expect(geometry.beforeModes).toBe(true);
       if (state === "long-title" || subagent)
         expect(geometry.labelScrollWidth).toBeGreaterThan(geometry.labelWidth);
       // In a narrow window the project name is what gives up space (user decision), so a
@@ -187,15 +201,28 @@ export function createSessionHeaderTitleScenario(
 
       // An ellipsis assertion alone misses a logo clipped inside a shrinking home button.
       // Check every breadcrumb and adjacent action's complete bounds and real hit target.
-      const header = page.locator('[data-slot="workspace-header"]');
-      const viewportWidth = await page.evaluate(() => innerWidth);
-      for (const button of await header.getByRole("button").all()) {
-        if (!(await button.isVisible()) || !(await button.isEnabled())) continue;
-        const bounds = await button.boundingBox();
-        expect(bounds!.x).toBeGreaterThanOrEqual(0);
-        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewportWidth);
-        await button.click({ trial: true });
-      }
+      await expect
+        .poll(async () =>
+          project.getByRole("button").evaluate((button) => {
+            const header = button.closest('[data-slot="workspace-native-header"]')!;
+            const modes = header
+              .querySelector('[data-slot="workspace-mode"]')!
+              .getBoundingClientRect();
+            const history = header
+              .querySelector('[aria-label="Conversation history"]')!
+              .getBoundingClientRect();
+            const drag = document
+              .querySelector('[data-slot="window-controls-drag-region"]')!
+              .getBoundingClientRect();
+            const bounds = button.getBoundingClientRect();
+            return Math.min(
+              history.left - drag.right,
+              bounds.left - history.right,
+              modes.left - bounds.right,
+            );
+          }),
+        )
+        .toBeGreaterThanOrEqual(-0.25);
       for (const button of await breadcrumb.getByRole("button").all()) {
         expect(
           await button.evaluate((element) => {
@@ -222,7 +249,7 @@ export function createSessionHeaderTitleScenario(
       await page.getByRole("button", { name: "Main", exact: true }).click();
       await expect(current).toBeVisible();
       // Project navigation still works, and the same session can be reopened.
-      await breadcrumb.getByRole("button", { name: "visual-capture-project", exact: true }).click();
+      await project.getByRole("button", { name: "visual-capture-project", exact: true }).click();
       await expect(
         page.getByRole("combobox", { name: "Message Project Chat", exact: true }),
       ).toBeVisible();
@@ -232,6 +259,6 @@ export function createSessionHeaderTitleScenario(
       await page.mouse.move(1, 100);
       console.log("SESSION_HEADER_TITLE_GEOMETRY", JSON.stringify({ state, ...geometry }));
     },
-    region: (page) => page.locator('[data-slot="workspace-header"]'),
+    region: (page) => page.locator("body"),
   };
 }

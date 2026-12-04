@@ -170,10 +170,9 @@ it("opens actual nested discussion/retained-worker parts, preserving the public 
   expect(await screen.findByText("Actual immediate parent body")).toBeTruthy();
   expect(within(sidePanel).queryByText("Actual immediate parent body")).toBeNull();
   expect(screen.getByRole("separator", { name: "Resize side chat" })).toBeTruthy();
-  const breadcrumb = within(screen.getByRole("navigation", { name: "Conversation breadcrumb" }));
-  expect(
-    breadcrumb.getByRole("button", { name: "alpha conversation" }).getAttribute("aria-current"),
-  ).toBe("page");
+  const project = within(screen.getByRole("navigation", { name: "Project identity" }));
+  expect(project.getByRole("button", { name: /^alpha$/ })).toBeTruthy();
+  expect(project.queryByRole("button", { name: "alpha conversation" })).toBeNull();
   expect(nestedTranscriptBehaviorFor(fixture.root, nested.chatStore)).toMatchObject({
     workspacePath: "/alpha",
     messageReferenceSessionId: "inner-sidecar",
@@ -195,7 +194,8 @@ it("opens actual nested discussion/retained-worker parts, preserving the public 
       },
     },
   });
-  await fixture.user.click(breadcrumb.getByRole("button", { name: "alpha conversation" }));
+  await fixture.user.click(within(sidePanel).getByRole("button", { name: "Close side chat" }));
+  expect(screen.queryByRole("complementary", { name: "Inner discussion" })).toBeNull();
   await act(async () => {
     await fixture.root.navigationStore.openConversationTarget({
       kind: "side-chat",
@@ -293,8 +293,9 @@ it("opens actual nested discussion/retained-worker parts, preserving the public 
     },
   });
   const workerBreadcrumb = within(
-    screen.getByRole("navigation", { name: "Conversation breadcrumb" }),
+    screen.getByRole("navigation", { name: "Conversation identity" }),
   );
+  expect(workerBreadcrumb.getByRole("button", { name: /^alpha$/ })).toBeTruthy();
   expect(workerBreadcrumb.getByRole("button", { name: "Outer discussion" })).toBeTruthy();
   expect(
     workerBreadcrumb

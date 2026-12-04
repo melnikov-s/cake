@@ -172,9 +172,9 @@ test("promotes a staged chat immediately and leaves New Chat free for the next s
     await expect(composer).toHaveValue("First promoted session");
     await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
     await page.getByRole("button", { name: "Send" }).click();
-    await expect(page.locator('[data-slot="workspace-title"] [aria-current="page"]')).toHaveText(
-      "First promoted session",
-    );
+    await expect(
+      page.locator('[data-slot="conversation-identity-tab"] [aria-current="page"]'),
+    ).toHaveText("First promoted session");
     const firstSession = page.locator(".session-item.active");
     await expect(firstSession).toHaveCount(1, { timeout: 20_000 });
 
@@ -187,17 +187,17 @@ test("promotes a staged chat immediately and leaves New Chat free for the next s
     await stop.click();
     await createSessionInProject(page, /^project(?: |$)/i);
     await expect(page.locator(".session-item.active")).toHaveCount(0);
-    await expect(page.locator('[data-slot="workspace-title"] [aria-current="page"]')).toHaveText(
-      "New chat",
-    );
+    await expect(
+      page.locator('[data-slot="conversation-identity-tab"] [aria-current="page"]'),
+    ).toHaveText("New chat");
     await expect(composer).toHaveValue("");
     await expect(composer).toBeFocused();
 
     await composer.fill("Second promoted session");
     await page.getByRole("button", { name: "Send" }).click();
-    await expect(page.locator('[data-slot="workspace-title"] [aria-current="page"]')).toHaveText(
-      "Second promoted session",
-    );
+    await expect(
+      page.locator('[data-slot="conversation-identity-tab"] [aria-current="page"]'),
+    ).toHaveText("Second promoted session");
     await expect(page.locator(".session-item.active")).toHaveCount(1, { timeout: 20_000 });
 
     const firstSessionAfterPromotion = page.locator(

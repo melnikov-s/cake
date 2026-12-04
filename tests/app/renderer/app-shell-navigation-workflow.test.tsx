@@ -325,7 +325,7 @@ describe("App shell navigation workflow", () => {
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
       expect(
-        within(screen.getByRole("navigation", { name: "Conversation breadcrumb" }))
+        within(screen.getByRole("navigation", { name: "Project identity" }))
           .getByRole("button", { name: "beta" })
           .getAttribute("aria-current"),
       ).toBe("page");
@@ -363,7 +363,7 @@ describe("App shell navigation workflow", () => {
         sessionId: "beta",
       });
       expect(
-        screen.getByRole("navigation", { name: "Conversation breadcrumb" }).textContent,
+        screen.getByRole("navigation", { name: "Conversation identity" }).textContent,
       ).toContain("beta conversation");
       expect(screen.getByTestId("resolved-session-notice")).toBeDefined();
       expect(screen.getByRole("combobox", { name: "Message" })).toBeDefined();
@@ -521,9 +521,7 @@ describe("App shell navigation workflow", () => {
       );
       expect(await screen.findByText("Owning project transcript")).toBeDefined();
       expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toBeDefined();
-      expect(screen.getByRole("navigation", { name: "Conversation breadcrumb" }).textContent).toBe(
-        "beta",
-      );
+      expect(screen.getByRole("navigation", { name: "Project identity" }).textContent).toBe("beta");
       expect(screen.queryByRole("navigation", { name: "Conversation identity" })).toBeNull();
       expect(fixture.root.sessionLayoutStore.history).not.toContain("beta");
     },

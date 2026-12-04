@@ -47,7 +47,7 @@ async function expectSession(sessionId: string, draft?: string) {
       document.querySelector('[data-slot="session-pane"]')?.getAttribute("data-session-id"),
     ).toBe(sessionId),
   );
-  expect(screen.getByRole("navigation", { name: "Conversation breadcrumb" }).textContent).toContain(
+  expect(screen.getByRole("navigation", { name: "Conversation identity" }).textContent).toContain(
     `${sessionId} conversation`,
   );
   const composer = await screen.findByPlaceholderText(`Ask Cake to work in ${sessionId}…`);

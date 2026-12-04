@@ -8,7 +8,9 @@ import { openSettings } from "./fixtures/workspace-navigation";
 
 async function headerGeometry(page: Page) {
   return page.locator('[data-slot="workspace-native-header"]').evaluate((header) => {
-    const title = document.querySelector('[data-slot="workspace-title"]')!;
+    const project = header.querySelector('[data-slot="window-project-identity"]');
+    const title = (project?.querySelector("button") ??
+      document.querySelector('[data-slot="workspace-title"]'))!;
     const titleBounds = title.getBoundingClientRect();
     const mode = header
       .querySelector('[role="group"][aria-label="Conversation workspace"]')!
@@ -19,7 +21,7 @@ async function headerGeometry(page: Page) {
     const buttons = [...header.querySelectorAll<HTMLButtonElement>("button")];
     const primary = (
       title.closest('section[aria-label$=" workspace"]') ??
-      title.closest('[data-slot="workspace-surface"]')!
+      document.querySelector('[data-slot="workspace-surface"]')!
     ).getBoundingClientRect();
     const history = header
       .querySelector('[aria-label="Conversation history"]')!
@@ -27,8 +29,13 @@ async function headerGeometry(page: Page) {
     return {
       titleLeft: titleBounds.left,
       titleBelowBar: titleBounds.top >= header.getBoundingClientRect().bottom,
+      projectFits:
+        project !== null && titleBounds.left >= history.right && titleBounds.right <= mode.left,
       modeCenter: (mode.left + mode.right) / 2,
-      paneCenter: Math.max((primary.left + primary.right) / 2, history.right + mode.width / 2),
+      paneCenter: Math.max(
+        (primary.left + primary.right) / 2,
+        history.right + mode.width / 2 + (project ? 72 : 0),
+      ),
       dragRight: drag.right,
       dragWidth: drag.width,
       overflow: document.documentElement.scrollWidth > innerWidth,
@@ -92,7 +99,7 @@ test("VS Code header clears native controls through mode, rail and narrow-window
       .getByRole("button", { name: `Open Project Chat for ${projectName}`, exact: true })
       .click();
     const main = await headerGeometry(page);
-    expect(main.titleBelowBar).toBe(true);
+    expect(main.projectFits).toBe(true);
     expect(main.modeCenter).toBeCloseTo(main.paneCenter, 0);
     // VS Code honors the shared left-toolbar preference rather than hiding the rail itself
     // (fbe27cc8): turn on Auto-hide in Settings → Appearance, as a user would.
@@ -129,7 +136,7 @@ test("VS Code header clears native controls through mode, rail and narrow-window
     const rail = page.locator('[data-slot="project-rail"]');
     await expect(rail).toHaveAttribute("data-auto-hide", "true");
     const nativeMac = process.platform === "darwin";
-    const verify = async () => {
+    const verify = async (tool = true) => {
       await expect
         .poll(async () => {
           const { modeCenter, paneCenter } = await headerGeometry(page);
@@ -137,7 +144,8 @@ test("VS Code header clears native controls through mode, rail and narrow-window
         })
         .toBeLessThan(0.5);
       const geometry = await headerGeometry(page);
-      expect(geometry.titleBelowBar).toBe(true);
+      if (tool) expect(geometry.titleBelowBar).toBe(true);
+      else expect(geometry.projectFits).toBe(true);
       expect(geometry.overflow).toBe(false);
       if (nativeMac) expect(geometry.buttonsSafe).toBe(true);
       return geometry;
@@ -184,7 +192,7 @@ test("VS Code header clears native controls through mode, rail and narrow-window
     // With Auto-hide on, every mode's header clears the native controls the same way.
     await page.getByRole("button", { name: "Main", exact: true }).click();
     await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toBeVisible();
-    await verify();
+    await verify(false);
     await page.getByRole("button", { name: "Browser", exact: true }).click();
     await expect(page.getByRole("region", { name: "Browser workspace" })).toBeVisible();
     await verify();

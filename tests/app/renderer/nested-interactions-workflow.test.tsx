@@ -225,7 +225,7 @@ describe("child-scoped nested interaction routing", () => {
       ),
     );
     await fixture.user.click(
-      within(screen.getByRole("navigation", { name: "Conversation breadcrumb" })).getByRole(
+      within(screen.getByRole("navigation", { name: "Conversation identity" })).getByRole(
         "button",
         { name: parentSessionId },
       ),

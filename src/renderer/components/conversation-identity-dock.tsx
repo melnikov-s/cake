@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { ConversationBreadcrumb } from "./conversation-breadcrumb";
+import { WorkspaceChromeContext } from "./ui/workspace-header";
 
 /** Float the displayed session or private subagent identity below its composer. */
 export const ConversationIdentityDock = observer(function ConversationIdentityDock({
@@ -15,11 +16,22 @@ export const ConversationIdentityDock = observer(function ConversationIdentityDo
 }) {
   const root = useStore(RootStore);
   const active = root.appShellStore.activeConversation;
+  const projectIdentityInTitleBar = useContext(WorkspaceChromeContext)?.projectIdentityInTitleBar;
+  // A worker opened from a nested discussion names that owner, not the active primary
+  // session. In project chat chrome, its lineage belongs to this dock instead of the pane header.
+  const worker =
+    projectIdentityInTitleBar && subagentHandleId
+      ? root.workspaceSession?.conversationSessionStore.sideChatStore.target?.navigationTarget
+      : undefined;
+  const displayedWorker =
+    worker?.kind === "subagent" &&
+    worker.sessionId === sessionId &&
+    worker.handleId === subagentHandleId;
   if (
     !sessionId ||
     !active ||
     (active.kind !== "project-session" && !(subagentHandleId && active.kind === "cake-chat")) ||
-    active.sessionId !== sessionId ||
+    (active.sessionId !== sessionId && !displayedWorker) ||
     !root.settingsStore.appearance.conversationIdentityEnabled
   )
     return children;
@@ -40,6 +52,7 @@ export const ConversationIdentityDock = observer(function ConversationIdentityDo
           <ConversationBreadcrumb
             sessionId={sessionId}
             subagentHandleId={subagentHandleId}
+            owningProjectPath={displayedWorker ? root.workspaceProjectPath : undefined}
             ariaLabel="Conversation identity"
             includeChatTitle
           />

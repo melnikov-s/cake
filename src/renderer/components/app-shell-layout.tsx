@@ -13,6 +13,8 @@ import { AppSurfaceHeader } from "./app-surface-header";
 import { ConversationFocusContext } from "../lib/conversation-focus-context";
 import { FullscreenViewportContext } from "./fullscreen-viewport-context";
 import { ConversationHistoryControls } from "./conversation-history-controls";
+import { ProjectConversationLink } from "./conversation-breadcrumb";
+import { isProjectChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { SessionChatHomeButton } from "./session-chat-home-button";
 import { WorkspaceChromeContext } from "./ui/workspace-header";
 import { isMacPlatform, nativeWindowControlsInset } from "../lib/platform";
@@ -42,7 +44,13 @@ export const AppShellLayout = observer(function AppShellLayout({
   const shell = root.appShellStore;
   const navigator = root.workspaceNavigatorStore;
   const terminal = root.terminalStore;
-  const conversationPaneVisible = Boolean(root.workspaceSession) && !shell.applicationSurface;
+  const session = root.workspaceSession;
+  const conversationPaneVisible = Boolean(session) && !shell.applicationSurface;
+  const titleBarProjectPath =
+    conversationPaneVisible && !workspaceMode && !root.props.browserHost
+      ? root.workspaceProjectPath
+      : undefined;
+  const projectIdentityInTitleBar = Boolean(titleBarProjectPath);
   const navigatorVisible = navigator.visible && !navigator.inCompanion && !shell.applicationSurface;
   const applicationView = shell.surface === "settings" || shell.surface === "automations";
   const shellRef = useRef<HTMLElement>(null);
@@ -62,8 +70,24 @@ export const AppShellLayout = observer(function AppShellLayout({
       const primary = pane.getBoundingClientRect();
       const halfModes = modeTarget.getBoundingClientRect().width / 2;
       const center = (primary.left + primary.right) / 2;
-      // On extremely narrow tool panes, leave the mode switcher usable next to history.
-      const safeCenter = Math.max(center, history.getBoundingClientRect().right + halfModes);
+      const historyEnd = history.getBoundingClientRect().right;
+      // Keep the modes centered over the primary pane when possible. At tight splits,
+      // reserve room for the project icon and an abbreviated name before the modes.
+      const preferredCenter = Math.max(
+        center,
+        historyEnd + halfModes + (projectIdentityInTitleBar ? 72 : 0),
+      );
+      const safeCenter =
+        projectIdentityInTitleBar && actionTarget
+          ? Math.max(
+              historyEnd + halfModes,
+              Math.min(
+                preferredCenter,
+                actionTarget.getBoundingClientRect().right - halfModes - 36,
+              ),
+            )
+          : preferredCenter;
+      header.style.setProperty("--modes-start", `${safeCenter - halfModes - bounds.left}px`);
       header.style.setProperty("--modes-center", `${safeCenter - bounds.left}px`);
       header.style.setProperty("--modes-end", `${safeCenter + halfModes - bounds.left}px`);
     };
@@ -71,7 +95,7 @@ export const AppShellLayout = observer(function AppShellLayout({
     const observer = new ResizeObserver(align);
     for (const element of [pane, history, header, modeTarget]) observer.observe(element);
     return () => observer.disconnect();
-  }, [modeTarget, toolPane, workspaceMode]);
+  }, [actionTarget, modeTarget, projectIdentityInTitleBar, toolPane, workspaceMode]);
   const measureRef = useRef<HTMLDivElement>(null);
   const [fullscreenViewport, setFullscreenViewport] = useState<HTMLDivElement | null>(null);
   const commandVisible = Boolean(store.commandPaneStore.pane) && !shell.applicationSurface;
@@ -101,7 +125,9 @@ export const AppShellLayout = observer(function AppShellLayout({
     "--command-width": commandVisible ? `${Math.min(commandPaneWidth, commandMax)}px` : "0px",
   };
   return (
-    <WorkspaceChromeContext value={{ mode: modeTarget, actions: actionTarget, setToolPane }}>
+    <WorkspaceChromeContext
+      value={{ mode: modeTarget, actions: actionTarget, projectIdentityInTitleBar, setToolPane }}
+    >
       <main
         ref={shellRef}
         className={cn(
@@ -132,11 +158,26 @@ export const AppShellLayout = observer(function AppShellLayout({
             data-slot="workspace-native-header"
             className="relative col-span-full row-start-1 flex h-[calc(var(--title-bar-height)+1px)] items-center border-b border-transparent [app-region:drag]"
           >
-            <div
-              ref={historyRef}
-              className="flex pl-[max(0.5rem,var(--window-controls-width,0px))]"
-            >
-              <ConversationHistoryControls />
+            <div className="flex min-w-0 max-w-[var(--modes-start,50%)] items-center">
+              <div
+                ref={historyRef}
+                className="flex shrink-0 pl-[max(0.5rem,var(--window-controls-width,0px))]"
+              >
+                <ConversationHistoryControls />
+              </div>
+              {titleBarProjectPath && (
+                <nav
+                  aria-label="Project identity"
+                  data-slot="window-project-identity"
+                  className="flex min-w-0 items-center overflow-hidden pr-2"
+                >
+                  <ProjectConversationLink
+                    projectPath={titleBarProjectPath}
+                    current={session && isProjectChatSessionId(session.sessionId)}
+                    className="min-w-0 max-w-full focus-visible:ring-inset focus-visible:ring-offset-0"
+                  />
+                </nav>
+              )}
             </div>
             <div
               ref={setModeTarget}

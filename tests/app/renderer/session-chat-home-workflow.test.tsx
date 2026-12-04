@@ -335,7 +335,7 @@ it.each(
       fixture.root.workspaceSession?.conversationSessionStore.sideChatStore.target
         ?.navigationTarget,
     ).toEqual({ kind: "subagent", sessionId: parent, handleId });
-    const breadcrumb = within(screen.getByRole("navigation", { name: "Conversation breadcrumb" }));
+    const breadcrumb = within(screen.getByRole("navigation", { name: "Conversation identity" }));
     expect(
       breadcrumb.getByRole("button", { name: "Inspect the boundary" }).getAttribute("aria-current"),
     ).toBe("page");
@@ -396,10 +396,9 @@ it.each(["breadcrumb", "rail"] as const)(
     await inspectWorker(fixture, "tool");
     if (entry === "breadcrumb")
       await fixture.user.click(
-        within(screen.getByRole("navigation", { name: "Conversation breadcrumb" })).getByRole(
-          "button",
-          { name: "alpha" },
-        ),
+        within(screen.getByRole("navigation", { name: "Project identity" })).getByRole("button", {
+          name: "alpha",
+        }),
       );
     else
       await fixture.user.click(screen.getByRole("button", { name: "Open Project Chat for alpha" }));

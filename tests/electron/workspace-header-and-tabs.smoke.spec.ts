@@ -71,7 +71,8 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     await page.getByRole("button", { name: "Open Project Chat for Widget workspace" }).click();
     await page.mouse.move(690, 300);
     const modes = page.getByRole("group", { name: "Conversation workspace" });
-    const title = page.locator('[data-slot="workspace-title"]');
+    const paneTitle = page.locator('[data-slot="workspace-title"]');
+    const projectIdentity = page.getByRole("navigation", { name: "Project identity" });
     const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
     const todos = workspace.getByRole("button", { name: /^To-dos/ });
     const widgets = workspace.getByRole("button", { name: "Widgets", exact: true });
@@ -80,19 +81,28 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     const companion = page.getByRole("complementary", { name: "Current conversation companion" });
     const main = page.locator('[data-slot="workspace-surface"]');
     const expectGeometry = async (primary = main, pane?: Locator) => {
-      await expect(title).toContainText("Widget workspace");
+      const inChat = primary === main;
+      await expect(inChat ? projectIdentity : paneTitle).toContainText("Widget workspace");
+      await expect(inChat ? paneTitle : projectIdentity).toHaveCount(0);
       const geometry = await modes.evaluate((element) => {
         const mode = element.getBoundingClientRect();
         const header = element.closest('[data-slot="workspace-native-header"]')!;
-        const title = document.querySelector('[data-slot="workspace-title"]')!;
+        const project = header.querySelector('[data-slot="window-project-identity"]');
+        const title = document.querySelector('[data-slot="workspace-title"]');
+        const history = header
+          .querySelector('[aria-label="Conversation history"]')!
+          .getBoundingClientRect();
         const controls = document.querySelector('[data-slot="window-controls-drag-region"]')!;
         return {
           clearsControls: mode.left >= controls.getBoundingClientRect().right,
-          titleBelowBar: title.getBoundingClientRect().top >= header.getBoundingClientRect().bottom,
+          titleInPlace: project
+            ? project.getBoundingClientRect().left >= history.right &&
+              project.getBoundingClientRect().right <= mode.left
+            : title!.getBoundingClientRect().top >= header.getBoundingClientRect().bottom,
           fits: document.documentElement.scrollWidth === innerWidth,
         };
       });
-      expect(geometry).toMatchObject({ clearsControls: true, titleBelowBar: true, fits: true });
+      expect(geometry).toMatchObject({ clearsControls: true, titleInPlace: true, fits: true });
       const center = async (locator: Locator) => {
         const box = (await locator.boundingBox())!;
         return box.x + box.width / 2;
@@ -106,7 +116,7 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
             .boundingBox())!;
           const expected = Math.max(
             await center(primary),
-            history.x + history.width + mode.width / 2,
+            history.x + history.width + mode.width / 2 + (inChat ? 72 : 0),
           );
           return Math.abs(mode.x + mode.width / 2 - expected);
         })
@@ -283,6 +293,14 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     await expect(composer).toHaveValue("Keep this Project Chat draft");
     await todos.click();
     await expect(workspace.getByRole("button", { name: item.title, exact: true })).toBeVisible();
+    await workspace.getByRole("button", { name: `Focus to-do: ${item.title}` }).press("Enter");
+    const pane = page.locator('[data-slot="session-pane"]');
+    const focusBar = pane.locator('[data-slot="selection-bar"]');
+    await expect(focusBar).toContainText(item.title);
+    expect((await focusBar.boundingBox())!.y).toBe((await pane.boundingBox())!.y);
+    await screenshot("workspace-chat-todo-focus.png");
+    await focusBar.getByRole("button", { name: "Clear to-do focus" }).click();
+    await expect(focusBar).toHaveCount(0);
     const stored = JSON.parse(await readFile(applicationFile, "utf8")).data.projects[0];
     expect(stored.todos.items[0]).toMatchObject(item);
     expect(stored.todoRecommendation).toEqual(project.todoRecommendation);

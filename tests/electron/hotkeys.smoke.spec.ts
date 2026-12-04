@@ -206,7 +206,7 @@ test("remaps application hotkeys from Settings", async () => {
     ).toBeVisible();
     await expect(
       page
-        .getByRole("navigation", { name: "Conversation breadcrumb" })
+        .getByRole("navigation", { name: "Project identity" })
         .getByRole("button", { name: "project", exact: true }),
     ).toBeVisible();
   } finally {

@@ -300,7 +300,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   await openSession(page, "Fixture history");
   await expect(
     page
-      .getByRole("navigation", { name: "Conversation breadcrumb" })
+      .getByRole("navigation", { name: "Conversation identity" })
       .getByRole("button", { name: "Fixture history", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Enter conversation mode" })).toBeVisible({

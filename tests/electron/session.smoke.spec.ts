@@ -205,7 +205,7 @@ test("opens a durable Pi session in the sandboxed desktop and survives a Pi runt
     await modelPicker.click();
     // An explicitly saved draft is the pseudo-session that belongs in the sidebar.
     await expect(page.locator(".session-item")).toHaveCount(sessionCountBeforeNewChat + 1);
-    await expect(page.getByRole("navigation", { name: "Conversation breadcrumb" })).toContainText(
+    await expect(page.getByRole("navigation", { name: "Conversation identity" })).toContainText(
       "New chat",
     );
     await expect(page.getByLabel("Back to chat")).toHaveCount(0);
@@ -261,7 +261,7 @@ test("opens a durable Pi session in the sandboxed desktop and survives a Pi runt
     await longRow.click();
     await expect(
       page
-        .getByRole("navigation", { name: "Conversation breadcrumb" })
+        .getByRole("navigation", { name: "Conversation identity" })
         .locator('[aria-current="page"]'),
     ).toContainText("Investigate-very-long");
     expect(await fitsCentered()).toEqual(fittedAndCentered);

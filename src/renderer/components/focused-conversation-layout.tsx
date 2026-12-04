@@ -1,8 +1,9 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import { LoadingState } from "@/components/ui/loading-state";
 import { SessionChatHomeButton } from "./session-chat-home-button";
-import { WorkspaceHeader } from "./ui/workspace-header";
+import { WorkspaceActions, WorkspaceChromeContext, WorkspaceHeader } from "./ui/workspace-header";
+import { cn } from "@/lib/utils";
 import type { SessionLayoutStore } from "../stores/SessionLayoutStore";
 import {
   FocusedConversationPane,
@@ -40,34 +41,47 @@ export const FocusedConversationLayout = observer(function FocusedConversationLa
   wrapPane,
   onInteract,
 }: FocusedConversationLayoutProps<T>) {
+  const projectIdentityInTitleBar = useContext(WorkspaceChromeContext)?.projectIdentityInTitleBar;
+  const showPaneHeader = compactHeader || !projectIdentityInTitleBar;
   const sessionId = store.focusedSessionId;
   if (!sessionId) return null;
   const session = findSession(sessionId);
+  const actions = session && renderHeader(session);
   return (
     <section
       data-slot="session-pane"
       data-session-id={sessionId}
       data-focused="true"
-      className="group/pane @container/session-pane relative grid h-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-background"
+      className={cn(
+        "group/pane @container/session-pane relative grid h-full min-h-0 min-w-0 overflow-hidden bg-background",
+        showPaneHeader ? "grid-rows-[auto_minmax(0,1fr)]" : "grid-rows-[minmax(0,1fr)]",
+      )}
       onWheelCapture={() => onInteract?.(sessionId)}
       onKeyDownCapture={() => onInteract?.(sessionId)}
       onPointerDownCapture={() => onInteract?.(sessionId)}
     >
-      <WorkspaceHeader
-        compact={compactHeader}
-        titleLeading={compactHeader ? titleLeading?.(sessionId) : <SessionChatHomeButton />}
-        title={
-          renderTitle ? (
-            renderTitle(sessionId)
-          ) : (
-            <strong className="min-w-0 flex-1 truncate text-sm font-semibold">
-              {title(sessionId)}
-            </strong>
-          )
-        }
-      >
-        {session && renderHeader(session)}
-      </WorkspaceHeader>
+      {showPaneHeader ? (
+        <WorkspaceHeader
+          compact={compactHeader}
+          titleLeading={compactHeader ? titleLeading?.(sessionId) : <SessionChatHomeButton />}
+          title={
+            renderTitle ? (
+              renderTitle(sessionId)
+            ) : (
+              <strong className="min-w-0 flex-1 truncate text-sm font-semibold">
+                {title(sessionId)}
+              </strong>
+            )
+          }
+        >
+          {actions}
+        </WorkspaceHeader>
+      ) : (
+        <WorkspaceActions>
+          <SessionChatHomeButton />
+          {actions}
+        </WorkspaceActions>
+      )}
       <div className="h-full min-h-0 min-w-0 overflow-hidden">
         {session ? (
           <FocusedConversationPane

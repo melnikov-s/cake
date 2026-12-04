@@ -246,10 +246,13 @@ for (const global of [false, true])
         await page.setViewportSize({ width, height: 1000 });
         await expect(clear).toBeVisible();
         await expect(async () => {
-          const header = (await page.locator('[data-slot="workspace-header"]').boundingBox())!;
+          const origin = global ? pane.locator('[data-slot="workspace-header"]') : pane;
+          const frame = (await origin.boundingBox())!;
           const bounds = (await bar.boundingBox())!;
           const x = (await clear.boundingBox())!;
-          expect(Math.abs(bounds.y - header.y - header.height)).toBeLessThanOrEqual(1);
+          expect(Math.abs(bounds.y - (frame.y + (global ? frame.height : 0)))).toBeLessThanOrEqual(
+            1,
+          );
           expect(x.x + x.width).toBeLessThanOrEqual(bounds.x + bounds.width);
           expect(await pane.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
             true,

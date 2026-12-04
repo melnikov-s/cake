@@ -102,7 +102,7 @@ for (const theme of ["dark", "light"] as const) {
       const modeSelector = page.getByRole("group", { name: "Conversation workspace", exact: true });
       await expect(modeSelector).toBeVisible();
       const windowHeader = page.locator('[data-slot="workspace-native-header"]');
-      const contentHeader = page.locator('[data-slot="workspace-header"]');
+      await expect(page.locator('[data-slot="workspace-header"]')).toHaveCount(0);
       const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
       const workspaceHeader = workspace.locator("header");
       const workspaceTabs = workspace.getByRole("group", { name: "Workspace content" });
@@ -249,9 +249,9 @@ for (const theme of ["dark", "light"] as const) {
       const checkAlignment = () =>
         expect(async () => {
           const header = await expectAlignedTabs(strip);
-          const title = (await contentHeader.boundingBox())!;
-          expect(header.y).toBe(title.y);
-          expect(header.height).toBe(title.height);
+          const surface = (await page.locator('[data-slot="workspace-surface"]').boundingBox())!;
+          expect(header.y).toBe(surface.y + 1);
+          expect(header.height).toBe(44);
         }).toPass({ timeout: 3000 });
       await checkAlignment();
       await expect(chat).toHaveAttribute("aria-pressed", "true");

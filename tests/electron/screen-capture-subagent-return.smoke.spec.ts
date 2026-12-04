@@ -171,7 +171,7 @@ test("capture completion reveals and focuses the Project Chat attachment destina
       .click();
     const inspection = page.getByRole("region", { name: "Subagent", exact: true });
     await expect(
-      page.getByRole("navigation", { name: "Conversation breadcrumb" }).getByRole("button", {
+      page.getByRole("navigation", { name: "Conversation identity" }).getByRole("button", {
         name: "Inspect capture return navigation",
         exact: true,
       }),
