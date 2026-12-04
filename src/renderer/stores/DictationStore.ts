@@ -937,16 +937,24 @@ export class DictationStore extends Store<{
           ),
         (samples, speech) => {
           if (this.utterance !== run) return;
-          if (run.bounded || run.composerCleanup) return this.voiceAudio(run, samples, speech);
+          if (run.bounded) return this.voiceAudio(run, samples, speech);
           if (run.finishing) return;
           if (speech) {
+            if (run.composerCleanup && this.composerCleanupOffer) this.hideComposerCleanup();
             run.heardSpeech = true;
             run.quietSamples = 0;
             run.cleanupDue = false;
           } else if (run.heardSpeech) {
             const previous = run.quietSamples;
             run.quietSamples += samples.length;
-            if (previous < CLEANUP_SILENCE_SAMPLES && run.quietSamples >= CLEANUP_SILENCE_SAMPLES) {
+            if (run.composerCleanup) {
+              // A thinking pause offers explicit cleanup without closing the rolling window.
+              if (previous < COMPOSER_PAUSE_SAMPLES && run.quietSamples >= COMPOSER_PAUSE_SAMPLES)
+                this.offerComposerCleanup(run);
+            } else if (
+              previous < CLEANUP_SILENCE_SAMPLES &&
+              run.quietSamples >= CLEANUP_SILENCE_SAMPLES
+            ) {
               run.cleanupDue = true;
               this.scheduleCleanup(run);
             }
@@ -982,7 +990,7 @@ export class DictationStore extends Store<{
             }
           }
           // Whole-utterance policies consume only ordered, classified frames, never raw packets.
-          if (run.bounded || run.composerCleanup) return;
+          if (run.bounded) return;
           run.chunks.push(samples);
           run.samples += samples.length;
           if (run.samples > 128_000) {
@@ -1077,8 +1085,14 @@ export class DictationStore extends Store<{
       run.rawText = text;
       const cleaned = this.textProcessingMode !== "raw" && run.cleanedRaw === text;
       const span = run.target.replace(cleaned ? (run.cleanedText ?? text) : text);
-      if (run.composerCleanup) run.composerSpan = span || undefined;
-      else if (!run.target.applyCleanup)
+      if (run.composerCleanup) {
+        run.composerSpan = span || undefined;
+        if (!run.bounded && !run.finishing && run.quietSamples >= COMPOSER_PAUSE_SAMPLES) {
+          // Don't apply cleanup to a hypothesis that local recognition has already revised.
+          this.hideComposerCleanup();
+          this.offerComposerCleanup(run);
+        }
+      } else if (!run.target.applyCleanup)
         this.provisionalText =
           this.textProcessingMode !== "raw" && !cleaned && span ? span : undefined;
     }
@@ -1102,9 +1116,8 @@ export class DictationStore extends Store<{
       run.quietSamples = 0;
     } else run.quietSamples += samples.length;
     if (run.finishing) return;
-    // Voice commands and exact discard filters keep their existing acoustic boundary.
-    const pause = run.bounded ? VOICE_UTTERANCE_SILENCE_SAMPLES : COMPOSER_PAUSE_SAMPLES;
-    if (run.quietSamples >= pause) {
+    // Voice commands and exact discard filters require their own acoustic boundary.
+    if (run.quietSamples >= VOICE_UTTERANCE_SILENCE_SAMPLES) {
       if (run.heardSpeech) {
         await this.transcribe(run, true, true);
         if (this.utterance !== run || run.id !== id) return;
@@ -1156,13 +1169,14 @@ export class DictationStore extends Store<{
     this.composerCleanupOffer = undefined;
   }
   private invalidateComposerRaw(id: string) {
+    if (this.composerRaw?.target.id === id || this.composerCleanupOffer?.targetId === id)
+      this.hideComposerCleanup();
     if (this.composerRaw?.target.id !== id) return;
     this.composerRaw = undefined;
-    this.hideComposerCleanup();
     // A send from a stopped capture has no utterance to invalidate its ticket.
     if (!this.utterance) this.submission = undefined;
   }
-  private sealComposerSpeech(run: Utterance, offer: boolean) {
+  private composerSpeech(run: Utterance) {
     const span = run.composerSpan;
     if (!span || this.textProcessingMode !== "utility") return;
     const previous = this.composerRaw;
@@ -1172,21 +1186,32 @@ export class DictationStore extends Store<{
       previous.span.end === span.start &&
       previous.span.value.slice(0, span.start) === span.value.slice(0, span.start) &&
       previous.span.value.slice(span.start) === span.value.slice(span.end);
-    const combined = adjacent ? { ...span, start: previous.span.start } : span;
-    this.composerRaw = { target: run.target, span: combined };
-    if (offer && !run.finishing)
-      this.composerCleanupOffer = { targetId: run.target.id, span: combined, status: "available" };
+    return adjacent ? { ...span, start: previous.span.start } : span;
+  }
+  private offerComposerCleanup(run: Utterance, span = this.composerSpeech(run)) {
+    if (span && !run.finishing)
+      this.composerCleanupOffer = { targetId: run.target.id, span, status: "available" };
+  }
+  private sealComposerSpeech(run: Utterance, offer: boolean) {
+    const span = this.composerSpeech(run);
+    if (!span) return;
+    this.composerRaw = { target: run.target, span };
+    if (offer) this.offerComposerCleanup(run, span);
   }
   async cleanComposerAtPause(id: string) {
     const offer = this.composerCleanupOffer;
-    const entry = this.composerRaw;
     const run = this.utterance;
-    if (!offer || offer.targetId !== id || offer.status === "cleaning" || !entry || !run) return;
+    if (!offer || offer.targetId !== id || offer.status === "cleaning" || !run) return;
     const cleaning: ComposerCleanupOffer = { ...offer, status: "cleaning" };
     this.composerCleanupOffer = cleaning;
-    const result = await this.requestComposerCleanup(entry, true);
-    if (this.composerCleanupOffer === cleaning)
-      this.composerCleanupOffer = result === "failed" ? { ...offer, status: "failed" } : undefined;
+    const result = await this.requestComposerCleanup(
+      { target: run.target, span: offer.span },
+      cleaning,
+    );
+    if (this.composerCleanupOffer !== cleaning) return;
+    this.composerCleanupOffer = result === "failed" ? { ...offer, status: "failed" } : undefined;
+    // A successful explicit edit, unlike a pause, commits this insertion.
+    if (result === "applied" && !run.bounded) this.restart(id);
   }
   private async cleanComposerForSend(target: DictationTarget) {
     this.hideComposerCleanup();
@@ -1199,8 +1224,9 @@ export class DictationStore extends Store<{
   }
   private async requestComposerCleanup(
     entry: NonNullable<DictationStore["composerRaw"]>,
-    explicit = false,
+    offer?: ComposerCleanupOffer,
   ) {
+    const explicit = offer !== undefined;
     const { target, span } = entry;
     const raw = span.value.slice(span.start, span.end).trim();
     if (!explicit && !meetsDictationCleanupMinimum(raw, this.props.cleanupMinimumCharacters?.()))
@@ -1216,9 +1242,13 @@ export class DictationStore extends Store<{
     } finally {
       if (this.composerCleanupRequest === controller) this.composerCleanupRequest = undefined;
     }
-    if (signal.aborted || this.composerRaw !== entry) return "stale";
+    if (
+      signal.aborted ||
+      (offer ? this.composerCleanupOffer !== offer : this.composerRaw !== entry)
+    )
+      return "stale";
     if (!target.applyCleanup?.(span, text)) return "stale";
-    if (this.composerRaw === entry) this.composerRaw = undefined;
+    this.composerRaw = undefined;
     return "applied";
   }
   private scheduleCleanup(run: Utterance) {

@@ -3425,6 +3425,83 @@ describe("Dictation writing-field workflow", () => {
     expect(fixture.chat.parts).toEqual([]);
   });
 
+  it.each([
+    ["Enter", 20],
+    ["Send", 20],
+    ["Escape then Send", 20],
+    ["Enter", 19],
+  ] as const)(
+    "%s keeps local punctuation revisions across a thinking pause (cleanup minimum: %i)",
+    async (path, minimum) => {
+      const final = "Let's eat, Grandma.";
+      const cleaned = "Let's have dinner, Grandma.";
+      for (const processingMode of ["raw", "utility"]) {
+        const eligible = processingMode === "utility" && minimum === final.length;
+        const postProcessDictation = vi.fn(async () => cleaned);
+        // A stand-in for the native rolling window: later audio revises punctuation only
+        // when the first part wasn't finalized under a different utterance ID.
+        const heardOpening = new Set<string>();
+        const heardContinuation = new Set<string>();
+        const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async (input) => {
+          const pcm = Buffer.from(input.pcm, "base64");
+          for (let i = 0; i < pcm.length; i += 4) {
+            const sample = pcm.readFloatLE(i);
+            if (sample > 0) heardOpening.add(input.utteranceId);
+            if (sample < 0) heardContinuation.add(input.utteranceId);
+          }
+          const opening = heardOpening.has(input.utteranceId);
+          const continuation = heardContinuation.has(input.utteranceId);
+          const text = continuation ? (opening ? final : "Grandma.") : opening ? "Let's eat." : "";
+          if (input.final) {
+            heardOpening.delete(input.utteranceId);
+            heardContinuation.delete(input.utteranceId);
+          }
+          return text;
+        });
+        using f = renderDictation({
+          cleanupMinimum: minimum,
+          client: { dictation: { transcribe }, workspaces: { postProcessDictation } },
+        });
+        await f.user.selectOptions(
+          screen.getByRole("combobox", { name: "Text processing" }),
+          processingMode,
+        );
+        await f.user.click(mode());
+        await f.user.type(message(), "Typed prefix: ");
+        await f.audio.push(new Float32Array(16_384).fill(0.1));
+        expect(message().value).toBe("Typed prefix: Let's eat.");
+        for (let i = 0; i < 4; i++) await f.audio.push(new Float32Array(4096));
+        if (processingMode === "utility")
+          expect(f.root.dictationStore.composerCleanupOffer?.status).toBe("available");
+        await f.audio.push(new Float32Array(16_384).fill(-0.1));
+        const revised = `Typed prefix: ${final}`;
+        expect(message().value).toBe(revised);
+        expect(transcribe.mock.calls.map(([audio]) => audio.final)).not.toContain(true);
+        expect(f.root.dictationStore.composerCleanupOffer).toBeUndefined();
+
+        if (path === "Escape then Send") {
+          await f.user.keyboard("{Escape}");
+          expect(f.root.dictationStore.phase).toBe("paused");
+          expect(message().value).toBe(revised);
+        }
+        if (path === "Enter") await f.user.keyboard("{Enter}");
+        else await f.user.click(screen.getByRole("button", { name: "Send" }));
+        await waitFor(() =>
+          expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ text: `Typed prefix: ${eligible ? cleaned : final}` }),
+            expect.any(Object),
+          ),
+        );
+        if (eligible)
+          expect(postProcessDictation).toHaveBeenCalledExactlyOnceWith(final, {
+            signal: expect.any(AbortSignal),
+          });
+        else expect(postProcessDictation).not.toHaveBeenCalled();
+        expect(new Set(transcribe.mock.calls.map(([audio]) => audio.utteranceId)).size).toBe(1);
+      }
+    },
+  );
+
   it.each([false, true])(
     "quiet speech offers cleanup without a model call (clean manually: %s)",
     async (manual) => {
@@ -3473,6 +3550,33 @@ describe("Dictation writing-field workflow", () => {
       else expect(postProcessDictation).not.toHaveBeenCalled();
     },
   );
+
+  it("cancels pending explicit composer cleanup when rolling dictation resumes", async () => {
+    const result = deferred<string>();
+    const postProcessDictation = vi.fn<Client["workspaces"]["postProcessDictation"]>(
+      () => result.promise,
+    );
+    using f = renderDictation({ client: { workspaces: { postProcessDictation } } });
+    await f.user.selectOptions(
+      screen.getByRole("combobox", { name: "Text processing" }),
+      "utility",
+    );
+    await f.user.click(mode());
+    await f.user.click(message());
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
+    await f.recognize(0, "I saw her.");
+    for (let i = 0; i < 4; i++) await f.audio.push(new Float32Array(4096));
+    await f.recognize(1, "I saw her.");
+    const store = f.root.dictationStore;
+    act(() => void store.cleanComposerAtPause(store.activeTargetId!));
+    expect(postProcessDictation).toHaveBeenCalledOnce();
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
+    expect(postProcessDictation.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    await f.recognize(2, "I saw her duck under the table.");
+    await act(async () => result.resolve("Obsolete cleanup."));
+    expect(message().value).toBe("I saw her duck under the table.");
+    expect(store.composerCleanupOffer).toBeUndefined();
+  });
 
   it("does not clean noise-only input and resets the silence countdown on resumed speech", async () => {
     const postProcessDictation = vi.fn<Client["workspaces"]["postProcessDictation"]>(

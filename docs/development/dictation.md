@@ -243,12 +243,15 @@ The default preserves meaning, uncertainty, negations and technical identifiers 
 cleaning punctuation, filler, stutters and nearby spoken corrections. A model prompt
 cannot guarantee semantic fidelity; review important instructions before submission.
 
-In the chat composer, utility mode shows raw recognition as you speak. A short pause
-offers **Clean up dictation** beside the insertion; the pause alone never calls a model.
+In the chat composer, utility mode shows local recognition as you speak. A short pause
+offers **Clean up dictation** beside the insertion without finalizing recognition or
+calling a model. Later speech can still revise punctuation across the pause, just as
+in Recognition mode. Spoken-send and discard rules keep their own utterance boundaries.
 The button replaces only the dictated text, and a failed request can be retried.
-Enter, Send and the voice submit command finalize recognition and try utility cleanup
-before sending. If cleanup is unavailable, they send the raw words instead. Explicit
-composer requests also work below the automatic-cleanup character minimum.
+Enter, Send and the voice submit command finalize recognition before sending. Cake
+tries utility cleanup if the final dictated span meets the character minimum; otherwise
+it sends local recognition without a utility request. Explicit composer requests still
+work below the minimum.
 Other dictation fields and standalone voice mode retain their automatic cleanup policy.
 Recognition itself can still revise recent text in either mode.
 
