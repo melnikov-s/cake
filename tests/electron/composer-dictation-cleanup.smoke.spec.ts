@@ -35,6 +35,7 @@ for (const references of [false, true]) {
       providerUrl: server.baseUrl,
       modelReferences: references,
       cleanupPrompt,
+      theme: references ? "light" : "dark",
     });
     try {
       await configure({ ready: true, speech: false });
@@ -46,10 +47,10 @@ for (const references of [false, true]) {
         const draft = () => composer.evaluate((element: ComposerInputElement) => element.value);
         const screenshotDir = process.env.CAKE_DICTATION_CLEANUP_SCREENSHOTS;
         const screenshot = async (state: string) => {
-          if (!screenshotDir || references) return;
+          if (!screenshotDir) return;
           await mkdir(screenshotDir, { recursive: true });
-          await page.screenshot({
-            path: join(screenshotDir, `${state}.png`),
+          await page.locator('[data-slot="composer-input"]').screenshot({
+            path: join(screenshotDir, `${references ? "light" : "dark"}-${state}.png`),
             animations: "disabled",
           });
         };
@@ -74,6 +75,7 @@ for (const references of [false, true]) {
         expect(calls).toEqual([]);
         await expect.poll(draft).toBe(prefix + raw + suffix);
         await screenshot("raw-cleanup-offer");
+        const actionPosition = await offer.boundingBox();
         if (references) {
           await offer.focus();
           await expect(offer).toBeFocused();
@@ -81,6 +83,9 @@ for (const references of [false, true]) {
         } else await offer.click();
         const spinner = page.getByRole("status", { name: "Cleaning dictation" });
         await expect(spinner).toBeVisible();
+        expect(
+          await page.getByRole("button", { name: "Cleaning dictation" }).boundingBox(),
+        ).toEqual(actionPosition);
         await expect(composer).toBeFocused();
         await expect.poll(draft).toBe(prefix + raw + suffix);
         await expect.poll(() => calls.length).toBe(1);
@@ -104,7 +109,7 @@ for (const references of [false, true]) {
     } finally {
       reply.resolve(cleanReply(cleaned));
       await server.close();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 3 });
     }
   });
 }
@@ -168,7 +173,7 @@ for (const method of ["Enter", "Send"]) {
     } finally {
       reply.resolve("invalid JSON");
       await server.close();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 3 });
     }
   });
 }
@@ -222,7 +227,7 @@ test("resuming speech cancels manual cleanup; the voice command sends only the d
   } finally {
     obsolete.resolve(cleanReply("Obsolete result"));
     await server.close();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
   }
 });
 
@@ -269,6 +274,6 @@ test("failed manual cleanup can be retried; undo invalidates the in-flight retry
   } finally {
     retry.resolve(cleanReply(cleaned));
     await server.close();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
   }
 });

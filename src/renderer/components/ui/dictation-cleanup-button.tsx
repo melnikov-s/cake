@@ -70,7 +70,8 @@ export function DictationCleanupButton({
       }
       const origin = overlay.getBoundingClientRect();
       const roomAfter = tail.right + 27 <= bounds.left + element.clientWidth;
-      const onTailLine = roomAfter && !span.value.slice(span.end).trim();
+      const suffixOnLine = span.value.slice(span.end).split("\n", 1)[0]?.trim();
+      const onTailLine = roomAfter && !suffixOnLine;
       // Float just below the tail if the last line has no room or typed text follows.
       setPosition({
         left: Math.max(

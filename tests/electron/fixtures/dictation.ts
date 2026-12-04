@@ -18,6 +18,7 @@ export async function dictationFixture(
     modelReferences?: boolean;
     providerUrl?: string;
     cleanupPrompt?: string;
+    theme?: "dark" | "light";
     coldSession?: boolean;
   } = {},
 ) {
@@ -123,7 +124,7 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
       ...windowStateChildren({
         project,
         sessionId: options.coldSession ? undefined : sessionId,
-        theme: "dark",
+        theme: options.theme ?? "dark",
       }),
       ...(options.dictationEnabled
         ? {
