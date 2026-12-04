@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { NestedChat } from "./nested-chat";
+import { WorkspaceChatLayout } from "./workspace-chat-layout";
 import { Textarea } from "./ui/textarea";
 import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
 import { DiffView } from "./ai-elements/diff-view";
@@ -108,11 +109,12 @@ export const SemanticReviewView = observer(function SemanticReviewView({
       edited: false,
     }),
     [notice, setNotice] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [chatWidth, setChatWidth] = useState(320);
   const { output, suggestion } = editor;
   const allFiles = [...doc.files, ...doc.related];
   const file = allFiles[index];
-  const main = useRef<HTMLElement>(null);
+  const main = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!session) return;
     session.captureReviewContext = (): ReviewChatContext => {
@@ -138,6 +140,26 @@ export const SemanticReviewView = observer(function SemanticReviewView({
     setComplete(false);
     setRaw(false);
     setIndex(f ? allFiles.indexOf(f) : -1);
+  }
+  function followReviewLink(e: MouseEvent) {
+    if (!(e.target instanceof Element)) return;
+    const href = e.target.closest("a")?.getAttribute("href");
+    if (!href?.startsWith("#review/")) return;
+    const ref = href.slice(8);
+    const file = allFiles.find((f) => ref === f.key || ref.startsWith(f.key + "#"));
+    if (!file) return;
+    e.preventDefault();
+    e.stopPropagation();
+    go(file);
+    const symbol = ref.slice(file.key.length + 1);
+    if (symbol)
+      requestAnimationFrame(() => {
+        const detail = document.getElementById(`review-symbol-${symbol}`);
+        if (detail instanceof HTMLDetailsElement) {
+          detail.open = true;
+          detail.scrollIntoView({ block: "center" });
+        }
+      });
   }
   const latest = chat?.parts.findLast(
     (p) =>
@@ -186,6 +208,237 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   const contracts = doc.files.filter((f) =>
     f.symbols.some((s) => s.group === "Removed" || s.group === "Modified function signatures"),
   );
+  const workspace = (
+    <div className="flex h-full min-h-0">
+      {!complete && (
+        <nav
+          aria-label="Changed files"
+          className="w-[18vw] max-w-[35%] shrink-0 overflow-auto border-r border-border bg-sidebar/70 p-3 text-xs"
+        >
+          <button
+            className="mb-4 w-full rounded px-2 py-2 text-left font-semibold hover:bg-muted"
+            onClick={() => go(undefined)}
+          >
+            Overview &amp; Diagram
+          </button>
+          <p className="mb-2 text-muted-foreground">Changed files</p>
+          <Tree files={doc.files} select={go} selected={file?.key} />
+        </nav>
+      )}
+      <div ref={main} className="min-w-0 flex-1 overflow-y-auto px-[4%] py-8 text-sm">
+        <div className="mx-auto max-w-3xl space-y-5">
+          {complete ? (
+            <>
+              <h1 className="text-lg font-semibold">
+                What do you want to say to complete this review?
+              </h1>
+              <div className="flex items-center justify-between">
+                <label htmlFor="review-output">Review output prompt</label>
+                <button
+                  className={link}
+                  disabled={!chat || busy}
+                  onClick={() =>
+                    void action(
+                      () =>
+                        root.client.sessionChats.prompt({
+                          sessionId: chat!.id,
+                          text: `Draft the output from this review conversation. Current editable prompt:\n${output}`,
+                          attachments: [],
+                          renderUserMessageAsMarkdown: false,
+                        }),
+                      "Draft requested",
+                    )
+                  }
+                >
+                  Draft from Review Chat
+                </button>
+              </div>
+              <Textarea
+                dictation
+                id="review-output"
+                className="min-h-[45vh] w-full resize-y rounded-md border border-border bg-muted/25 p-4 leading-relaxed"
+                value={output}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setEditor((current) => ({ ...current, output: value, edited: true }));
+                }}
+                placeholder="Write your review prompt…"
+              />
+              {suggestion !== undefined && (
+                <section className="space-y-2 rounded border border-border p-3">
+                  <h2 className="font-medium">Suggested revision</h2>
+                  <p className="whitespace-pre-wrap">{suggestion}</p>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setEditor({ output: suggestion, edited: false })}
+                    >
+                      Use suggested revision
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        setEditor((current) => ({ output: current.output, edited: true }))
+                      }
+                    >
+                      Keep my text
+                    </Button>
+                  </div>
+                </section>
+              )}
+              <div className="flex justify-end gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || !output.trim()}
+                  onClick={() => void action(() => navigator.clipboard.writeText(output), "Copied")}
+                >
+                  Copy prompt
+                </Button>
+                {doc.target === "tree" && (
+                  <Button
+                    size="sm"
+                    disabled={busy || !output.trim()}
+                    onClick={() =>
+                      void action(
+                        () =>
+                          root.client.discussionSessions.sendReviewFeedback({
+                            parentSessionId: doc.parentId,
+                            workingDirectory: doc.workspacePath,
+                            threadId: doc.thread,
+                            text: output,
+                          }),
+                        "Sent to parent session",
+                      )
+                    }
+                  >
+                    Send to Parent session
+                  </Button>
+                )}
+              </div>
+              <p role="status">{notice}</p>
+            </>
+          ) : file ? (
+            <>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="text-xs text-muted-foreground">
+                    {file.key.split("/").slice(0, -1).join(" / ") || "Project root"}
+                  </p>
+                  <h1 className="font-mono text-lg font-semibold">{file.path.split("/").at(-1)}</h1>
+                  <p className="text-xs text-muted-foreground">
+                    {fileStatus[file.status]} · {file.branch}
+                  </p>
+                </div>
+                <div className="flex gap-2 text-xs">
+                  <SegmentedControlGroup size="sm" aria-label="File view">
+                    {["Summary", file.status === "E" ? "Source" : "Diff"].map((label, i) => (
+                      <SegmentedControlButton
+                        key={label}
+                        active={raw === Boolean(i)}
+                        size="sm"
+                        onClick={() => setRaw(Boolean(i))}
+                      >
+                        {label}
+                      </SegmentedControlButton>
+                    ))}
+                  </SegmentedControlGroup>
+                </div>
+              </div>
+              {raw ? (
+                file.status === "E" || !file.diff ? (
+                  <pre className="overflow-auto text-xs">{file.diff || file.note}</pre>
+                ) : (
+                  <DiffView diff={file.diff} filePath={file.path} />
+                )
+              ) : (
+                <>
+                  <p>
+                    {file.rationale && <>{file.rationale}. </>}
+                    {file.note ||
+                      `${fileStatus[file.status]} ${file.symbols.length} named declaration${file.symbols.length === 1 ? "" : "s"} in ${file.path.split("/").at(-1)}.`}
+                  </p>
+                  {Array.from(
+                    Map.groupBy(file.symbols, (s) => s.group),
+                    ([group, symbols]) => (
+                      <section key={group}>
+                        {(group === "Changed implementations" ||
+                          group === "Modified function signatures") && (
+                          <h2 className="text-xs font-medium text-muted-foreground">{group}</h2>
+                        )}
+                        <div className="divide-y divide-hairline">
+                          {symbols.map((s) => (
+                            <details
+                              id={`review-symbol-${s.name}`}
+                              data-review-symbol={s.name}
+                              key={`${file.key}:${s.name}`}
+                              className="py-3"
+                            >
+                              <summary className="cursor-pointer font-mono text-xs">
+                                {s.before ? (s.after ? "~" : "−") : "+"} {s.kind} <b>{s.name}</b>
+                                <span className="mt-1 block pl-4 font-sans text-muted-foreground">
+                                  {s.summary}
+                                </span>
+                              </summary>
+                              <div className="mt-2">
+                                <DiffView
+                                  diff={changedLines(s.before, s.after).join("\n")}
+                                  filePath={file.path}
+                                  label={s.name}
+                                  headerClassName="hidden"
+                                />
+                              </div>
+                            </details>
+                          ))}
+                        </div>
+                      </section>
+                    ),
+                  )}
+                </>
+              )}
+              <footer className="flex justify-between border-t border-border pt-4 text-xs">
+                <button onClick={() => go(doc.files[index - 1])}>
+                  ← {index ? "Previous file" : "Overview"}
+                </button>
+                <button
+                  onClick={() =>
+                    index + 1 < doc.files.length ? go(doc.files[index + 1]) : setComplete(true)
+                  }
+                >
+                  {index + 1 < doc.files.length ? "Next file →" : "Complete review →"}
+                </button>
+              </footer>
+            </>
+          ) : (
+            <>
+              <h1 className="text-xl font-semibold">{doc.subjects[0] ?? "Review overview"}</h1>
+              <p>
+                {doc.files.length} changed files across {groups.size} directories.
+                {doc.subjects[1] && ` Also in this change: ${doc.subjects.slice(1, 4).join("; ")}.`}
+              </p>
+              {doc.notes.map((n) => (
+                <p key={n}>{n}</p>
+              ))}
+              {contracts.length > 0 && (
+                <aside className="border-l-2 border-warning pl-3">
+                  <strong>Worth checking:</strong> signatures or declarations changed in{" "}
+                  {contracts.slice(0, 5).map((f) => (
+                    <button key={f.key} className={link + " mr-2"} onClick={() => go(f)}>
+                      {f.path.split("/").at(-1)}
+                    </button>
+                  ))}
+                </aside>
+              )}
+              <h2 className="font-semibold">Where it slots in</h2>
+              <ReviewArchitecture files={allFiles} select={go} />
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
   return (
     <DialogBackdrop
       ref={dialog}
@@ -224,266 +477,26 @@ export const SemanticReviewView = observer(function SemanticReviewView({
             {complete ? "← Back to review" : "Complete review →"}
           </Button>
         </header>
-        <div className="flex min-h-0 flex-1">
-          {!complete && (
-            <nav
-              aria-label="Changed files"
-              className="w-[18%] shrink-0 overflow-auto border-r border-border bg-sidebar/70 p-3 text-xs"
-            >
-              <button
-                className="mb-4 w-full rounded px-2 py-2 text-left font-semibold hover:bg-muted"
-                onClick={() => go(undefined)}
-              >
-                Overview &amp; Diagram
-              </button>
-              <p className="mb-2 text-muted-foreground">Changed files</p>
-              <Tree files={doc.files} select={go} selected={file?.key} />
-            </nav>
-          )}
-          <main ref={main} className="min-w-0 flex-1 overflow-y-auto px-[4%] py-8 text-sm">
-            <div className="mx-auto max-w-3xl space-y-5">
-              {complete ? (
-                <>
-                  <h1 className="text-lg font-semibold">
-                    What do you want to say to complete this review?
-                  </h1>
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="review-output">Review output prompt</label>
-                    <button
-                      className={link}
-                      disabled={!chat || busy}
-                      onClick={() =>
-                        void action(
-                          () =>
-                            root.client.sessionChats.prompt({
-                              sessionId: chat!.id,
-                              text: `Draft the output from this review conversation. Current editable prompt:\n${output}`,
-                              attachments: [],
-                              renderUserMessageAsMarkdown: false,
-                            }),
-                          "Draft requested",
-                        )
-                      }
-                    >
-                      Draft from Review Chat
-                    </button>
-                  </div>
-                  <Textarea
-                    dictation
-                    id="review-output"
-                    className="min-h-[45vh] w-full resize-y rounded-md border border-border bg-muted/25 p-4 leading-relaxed"
-                    value={output}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      setEditor((current) => ({ ...current, output: value, edited: true }));
-                    }}
-                    placeholder="Write your review prompt…"
-                  />
-                  {suggestion !== undefined && (
-                    <section className="space-y-2 rounded border border-border p-3">
-                      <h2 className="font-medium">Suggested revision</h2>
-                      <p className="whitespace-pre-wrap">{suggestion}</p>
-                      <div className="flex gap-2">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setEditor({ output: suggestion, edited: false })}
-                        >
-                          Use suggested revision
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
-                            setEditor((current) => ({ output: current.output, edited: true }))
-                          }
-                        >
-                          Keep my text
-                        </Button>
-                      </div>
-                    </section>
-                  )}
-                  <div className="flex justify-end gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy || !output.trim()}
-                      onClick={() =>
-                        void action(() => navigator.clipboard.writeText(output), "Copied")
-                      }
-                    >
-                      Copy prompt
-                    </Button>
-                    {doc.target === "tree" && (
-                      <Button
-                        size="sm"
-                        disabled={busy || !output.trim()}
-                        onClick={() =>
-                          void action(
-                            () =>
-                              root.client.discussionSessions.sendReviewFeedback({
-                                parentSessionId: doc.parentId,
-                                workingDirectory: doc.workspacePath,
-                                threadId: doc.thread,
-                                text: output,
-                              }),
-                            "Sent to parent session",
-                          )
-                        }
-                      >
-                        Send to Parent session
-                      </Button>
-                    )}
-                  </div>
-                  <p role="status">{notice}</p>
-                </>
-              ) : file ? (
-                <>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <p className="text-xs text-muted-foreground">
-                        {file.key.split("/").slice(0, -1).join(" / ") || "Project root"}
-                      </p>
-                      <h1 className="font-mono text-lg font-semibold">
-                        {file.path.split("/").at(-1)}
-                      </h1>
-                      <p className="text-xs text-muted-foreground">
-                        {fileStatus[file.status]} · {file.branch}
-                      </p>
-                    </div>
-                    <div className="flex gap-2 text-xs">
-                      <SegmentedControlGroup size="sm" aria-label="File view">
-                        {["Summary", file.status === "E" ? "Source" : "Diff"].map((label, i) => (
-                          <SegmentedControlButton
-                            key={label}
-                            active={raw === Boolean(i)}
-                            size="sm"
-                            onClick={() => setRaw(Boolean(i))}
-                          >
-                            {label}
-                          </SegmentedControlButton>
-                        ))}
-                      </SegmentedControlGroup>
-                    </div>
-                  </div>
-                  {raw ? (
-                    file.status === "E" || !file.diff ? (
-                      <pre className="overflow-auto text-xs">{file.diff || file.note}</pre>
-                    ) : (
-                      <DiffView diff={file.diff} filePath={file.path} />
-                    )
-                  ) : (
-                    <>
-                      <p>
-                        {file.rationale && <>{file.rationale}. </>}
-                        {file.note ||
-                          `${fileStatus[file.status]} ${file.symbols.length} named declaration${file.symbols.length === 1 ? "" : "s"} in ${file.path.split("/").at(-1)}.`}
-                      </p>
-                      {Array.from(
-                        Map.groupBy(file.symbols, (s) => s.group),
-                        ([group, symbols]) => (
-                          <section key={group}>
-                            <h2 className="border-b border-border pb-2 font-medium">{group}</h2>
-                            {symbols.map((s) => (
-                              <details
-                                id={`review-symbol-${s.name}`}
-                                data-review-symbol={s.name}
-                                key={`${file.key}:${s.name}`}
-                                className="border-b border-border py-3"
-                              >
-                                <summary className="cursor-pointer font-mono text-xs">
-                                  {s.before ? (s.after ? "~" : "−") : "+"} {s.kind} <b>{s.name}</b>
-                                  <span className="mt-1 block pl-4 font-sans text-muted-foreground">
-                                    {s.summary}
-                                  </span>
-                                </summary>
-                                <div className="mt-2">
-                                  <DiffView
-                                    diff={changedLines(s.before, s.after).join("\n")}
-                                    filePath={file.path}
-                                    label={s.name}
-                                    headerClassName="hidden"
-                                  />
-                                </div>
-                              </details>
-                            ))}
-                          </section>
-                        ),
-                      )}
-                    </>
-                  )}
-                  <footer className="flex justify-between border-t border-border pt-4 text-xs">
-                    <button onClick={() => go(doc.files[index - 1])}>
-                      ← {index ? "Previous file" : "Overview"}
-                    </button>
-                    <button
-                      onClick={() =>
-                        index + 1 < doc.files.length ? go(doc.files[index + 1]) : setComplete(true)
-                      }
-                    >
-                      {index + 1 < doc.files.length ? "Next file →" : "Complete review →"}
-                    </button>
-                  </footer>
-                </>
-              ) : (
-                <>
-                  <h1 className="text-xl font-semibold">{doc.subjects[0] ?? "Review overview"}</h1>
-                  <p>
-                    {doc.files.length} changed files across {groups.size} directories.
-                    {doc.subjects[1] &&
-                      ` Also in this change: ${doc.subjects.slice(1, 4).join("; ")}.`}
+        <div className="min-h-0 flex-1">
+          <WorkspaceChatLayout
+            workspace={workspace}
+            workspaceLabel="Review changes"
+            chatSidebarVisible
+            dedicatedChatSidebar={{ label: "Review Chat", minWorkspaceWidth: 480 }}
+            chatSidebarWidth={chatWidth}
+            onChatSidebarWidthChange={setChatWidth}
+            chatSidebar={
+              <div className="min-h-0 flex-1" onClickCapture={followReviewLink}>
+                {chat ? (
+                  <NestedChat store={chat} />
+                ) : (
+                  <p role="status" className="p-4">
+                    Opening Review Chat…
                   </p>
-                  {doc.notes.map((n) => (
-                    <p key={n}>{n}</p>
-                  ))}
-                  {contracts.length > 0 && (
-                    <aside className="border-l-2 border-warning pl-3">
-                      <strong>Worth checking:</strong> signatures or declarations changed in{" "}
-                      {contracts.slice(0, 5).map((f) => (
-                        <button key={f.key} className={link + " mr-2"} onClick={() => go(f)}>
-                          {f.path.split("/").at(-1)}
-                        </button>
-                      ))}
-                    </aside>
-                  )}
-                  <h2 className="font-semibold">Where it slots in</h2>
-                  <ReviewArchitecture files={allFiles} select={go} />
-                </>
-              )}
-            </div>
-          </main>
-          <aside
-            className="flex w-[30%] min-w-64 shrink-0 flex-col border-l border-border bg-sidebar/30"
-            onClickCapture={(e) => {
-              if (!(e.target instanceof Element)) return;
-              const href = e.target.closest("a")?.getAttribute("href");
-              if (!href?.startsWith("#review/")) return;
-              const ref = href.slice(8);
-              const f = allFiles.find((f) => ref === f.key || ref.startsWith(f.key + "#"));
-              const symbol = f && ref.slice(f.key.length + 1);
-              if (f) {
-                e.preventDefault();
-                e.stopPropagation();
-                go(f);
-                if (symbol)
-                  requestAnimationFrame(() => {
-                    const detail = document.getElementById(`review-symbol-${symbol}`);
-                    if (detail instanceof HTMLDetailsElement) {
-                      detail.open = true;
-                      detail.scrollIntoView({ block: "center" });
-                    }
-                  });
-              }
-            }}
-          >
-            <header className="flex justify-between border-b border-border p-3 text-xs">
-              <strong>Review Chat</strong>
-              <span className="text-muted-foreground">Read-only</span>
-            </header>
-            <div className="min-h-0 flex-1">
-              {chat ? <NestedChat store={chat} /> : <p className="p-4">Opening Review Chat…</p>}
-            </div>
-          </aside>
+                )}
+              </div>
+            }
+          />
         </div>
       </section>
     </DialogBackdrop>

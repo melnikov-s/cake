@@ -22,6 +22,7 @@ export function WorkspaceChatLayout({
   chatSidebar,
   chatSidebarVisible,
   chatSidebarReplacement,
+  dedicatedChatSidebar,
   chatSidebarWidth,
   onChatSidebarWidthChange,
   terminalDock,
@@ -34,6 +35,8 @@ export function WorkspaceChatLayout({
   chatSidebarVisible: boolean;
   /** Temporarily occupies the companion's layout space without changing its saved visibility. */
   chatSidebarReplacement?: ReactNode;
+  /** A surface-owned conversation, without the workbench's navigation tabs or toggle. */
+  dedicatedChatSidebar?: { label: string; minWorkspaceWidth: number };
   chatSidebarWidth: number;
   onChatSidebarWidthChange(width: number): void;
   terminalDock?: ReactNode;
@@ -52,9 +55,9 @@ export function WorkspaceChatLayout({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  // No tool-side reading-width cap; keep only 5px so the splitter stays inside the workspace.
-  // Clamp only the rendered width, retaining the preference when the window narrows.
-  const chatSidebarMax = Math.max(0, width - 5);
+  // Tool modes allow the conversation to fill all but the splitter's last 5px.
+  // Reading surfaces can reserve more room without altering the preferred width.
+  const chatSidebarMax = Math.max(0, width - (dedicatedChatSidebar?.minWorkspaceWidth ?? 5));
   const visibleChatSidebarWidth = Math.min(chatSidebarWidth, chatSidebarMax);
   const workspaceStyle: CSSProperties & Record<"--workspace-chat-sidebar-width", string> = {
     "--workspace-chat-sidebar-width": `${visibleChatSidebarWidth}px`,
@@ -90,7 +93,11 @@ export function WorkspaceChatLayout({
             <>
               <ResizeHandle
                 className="right-[calc(var(--workspace-chat-sidebar-width)-5px)]"
-                label="Resize current session sidebar"
+                label={
+                  dedicatedChatSidebar
+                    ? `Resize ${dedicatedChatSidebar.label}`
+                    : "Resize current session sidebar"
+                }
                 value={visibleChatSidebarWidth}
                 min={Math.min(MIN_WORKSPACE_PANEL_WIDTH, chatSidebarMax)}
                 max={chatSidebarMax}
@@ -106,13 +113,18 @@ export function WorkspaceChatLayout({
                 onResizeEnd={() => setResizing(false)}
               />
               <aside
-                id="workspace-companion"
+                id={dedicatedChatSidebar ? undefined : "workspace-companion"}
                 ref={companionRef}
                 data-popover-boundary
-                aria-label="Current conversation companion"
+                aria-label={dedicatedChatSidebar?.label ?? "Current conversation companion"}
                 className="@container/session-pane flex w-[var(--workspace-chat-sidebar-width)] min-w-0 shrink-0 flex-col border-l border-hairline bg-background"
               >
-                {chatSidebarReplacement ?? <WorkspaceCompanion>{chatSidebar}</WorkspaceCompanion>}
+                {chatSidebarReplacement ??
+                  (dedicatedChatSidebar ? (
+                    chatSidebar
+                  ) : (
+                    <WorkspaceCompanion>{chatSidebar}</WorkspaceCompanion>
+                  ))}
               </aside>
             </>
           ) : null}

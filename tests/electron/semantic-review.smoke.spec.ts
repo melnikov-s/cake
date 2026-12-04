@@ -54,7 +54,7 @@ for (const theme of ["light", "dark"] as const)
           : fixtureTextReply(
               body.includes("Draft the output")
                 ? "<review-output>Check the removed declaration.</review-output>"
-                : "Inspect the changes in [review-pane.ts](#review/src/review-pane.ts).",
+                : "Inspect the changes in [review-pane.ts](#review/src/review-pane.ts), especially [paneWidth](#review/src/review-pane.ts#paneWidth).",
             ),
     });
     let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
@@ -222,26 +222,74 @@ for (const theme of ["light", "dark"] as const)
         );
       await expect(dialog.getByText(/Inspect the changes in/)).toBeVisible();
       await page.screenshot({ path: info.outputPath(`${theme}-overview.png`) });
-      await dialog.getByRole("link", { name: "review-pane.ts" }).click();
-      await expect(dialog.getByRole("heading", { name: "review-pane.ts" })).toBeVisible();
-      await dialog.getByRole("button", { name: "Overview & Diagram" }).click();
-      await dialog
-        .getByRole("navigation")
-        .getByRole("button", { name: /review-pane.ts/ })
-        .click();
-      await dialog.locator("summary").getByText("paneWidth", { exact: true }).click();
+      const reviewChat = dialog.getByRole("complementary", { name: "Review Chat" });
+      const composer = reviewChat.getByRole("combobox", { name: "Ask Review Chat" });
+      const split = dialog.getByRole("separator", { name: "Resize Review Chat" });
+      await expect(reviewChat.getByText("Review Chat", { exact: true })).toHaveCount(0);
+      await expect(reviewChat.getByText("Read-only", { exact: true })).toHaveCount(0);
+      await expect(split).toHaveAttribute("aria-valuenow", "320");
+      await composer.fill("Keep this draft while resizing");
+      const handle = (await split.boundingBox())!;
+      const x = handle.x + handle.width / 2;
+      const y = handle.y + handle.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x - 200, y, { steps: 5 });
+      await expect(reviewChat).toHaveCSS("width", "520px");
+      await page.mouse.up();
+      await expect(split).toHaveAttribute("aria-valuenow", "520");
+
+      const nav = dialog.getByRole("navigation", { name: "Changed files" });
+      const reviewPane = nav.getByRole("button", { name: /review-pane.ts/ });
+      const fileHeading = dialog.getByRole("heading", { name: "review-pane.ts" });
+      const symbolLink = reviewChat.getByRole("link", { name: "paneWidth" });
+      const symbol = dialog.locator('details[data-review-symbol="paneWidth"]');
+      await reviewChat.getByRole("link", { name: "review-pane.ts" }).click();
+      await expect(fileHeading).toBeVisible();
+      await expect(symbol).not.toHaveAttribute("open", "");
+      await dialog.getByRole("button", { name: "Next file →" }).click();
+      await expect(fileHeading).toHaveCount(0);
+      await dialog.getByRole("button", { name: "← Previous file" }).click();
+      await expect(fileHeading).toBeVisible();
+      await nav.getByRole("button", { name: "Overview & Diagram" }).click();
+      await symbolLink.click();
+      await expect(fileHeading).toBeVisible();
+      await expect(symbol).toHaveAttribute("open", "");
+      await expect(dialog.getByText("Modified declarations", { exact: true })).toHaveCount(0);
+      await expect(symbol).toHaveCSS("border-bottom-width", "0px");
+      await expect(symbol.getByRole("region", { name: /paneWidth to/ })).toHaveCSS(
+        "border-bottom-width",
+        "1px",
+      );
+      await expect(dialog.locator("footer")).toHaveCSS("border-top-width", "1px");
       await expect(
         dialog
           .getByRole("table", { name: "Code changes" })
           .getByRole("row")
           .filter({ hasText: /\+\s*export const paneWidth = 334/ }),
       ).toBeVisible();
-      const composer = dialog.getByRole("combobox", { name: "Ask Review Chat" });
-      const nav = dialog.getByRole("navigation");
-      const reviewPane = nav.getByRole("button", { name: /review-pane.ts/ });
       await expect(dialog.getByRole("button", { name: "Ask in chat" })).toHaveCount(0);
-      await expect(composer).toHaveValue("");
-      await page.screenshot({ path: info.outputPath(`${theme}-file.png`) });
+      await expect(composer).toHaveValue("Keep this draft while resizing");
+      await composer.fill("");
+      await page.mouse.move(0, 0);
+      await page.screenshot({ path: info.outputPath(`${theme}-file.png`), scale: "css" });
+
+      await window.evaluate((native) => native.setContentSize(800, 780));
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(800);
+      await expect(split).toHaveAttribute("aria-valuemax", "320");
+      await expect(reviewChat).toHaveCSS("width", "320px");
+      await dialog.getByRole("button", { name: "Diff", exact: true }).click();
+      await expect(dialog.getByText(/diff --git/)).toBeVisible();
+      await symbolLink.click();
+      await expect(symbol).toHaveAttribute("open", "");
+      await expect(composer).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`${theme}-file-narrow.png`), scale: "css" });
+      await window.evaluate((native) => native.setContentSize(1440, 860));
+      await expect(reviewChat).toHaveCSS("width", "520px");
+      await split.press("Home");
+      await expect(reviewChat).toHaveCSS("width", "240px");
+      await split.press("Shift+ArrowLeft");
+      await expect(reviewChat).toHaveCSS("width", "288px");
       if (!tree) {
         await composer.fill(symbolQuestion);
         await expect(dialog.getByRole("button", { name: "About this ×" })).toHaveCount(0);

@@ -38,6 +38,11 @@ export async function seedSessionChanges(
   await git(paths.project, "config", "user.name", "Cake Review Fixture");
   await writeFile(join(paths.project, "README.md"), "# Review pane\n\nSession branch review.\n");
   await writeFile(join(paths.project, "removed.ts"), "export const obsolete = true;\n");
+  await mkdir(join(paths.project, "src"));
+  await writeFile(
+    join(paths.project, "src/review-pane.ts"),
+    "export const paneWidth = 320;\nexport const title = 'Changes';\nexport const showCommitFiles = true;\n",
+  );
   await git(paths.project, "add", "-A");
   await git(paths.project, "commit", "-m", "Initial fixture");
   const baseCommit = (await git(paths.project, "rev-parse", "HEAD")).stdout.trim();
