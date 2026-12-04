@@ -384,10 +384,14 @@ A worktree record's optional `contributionRef` points into
 `refs/cake/contributions/`. One compare-and-swap ref update atomically publishes a
 versioned checkpoint; synthetic commits retain the origin, source, counterfactual
 and pending objects as parents. Git GC therefore cannot erase provenance after
-rebase or branch retirement. Newly computed review-only counterfactuals are rooted
-separately under `refs/cake/contribution-views/`; their parent chain retains earlier
-exposed diff revisions without mutating pending lifecycle evidence. Concurrent
-observers of the same tree reuse the winning view root. Checkpoints precede target landing mutations and
+rebase or branch retirement. Synthetic commits use a fixed epoch date, so they are
+deterministic and `git fetch` negotiation, which walks local refs newest first, reaches
+them only after all real history. A counterfactual newly computed for the Changes review
+is rooted under `refs/cake/contribution-views/` without mutating pending lifecycle
+evidence. Each view roots only the current and the replaced exposed baseline; stats
+reads and legacy records without a checkpoint root nothing. Every checkpoint save deletes its own view and any view whose
+checkpoint is missing or retired. Concurrent observers of the same baseline reuse the
+winning view root. Checkpoints precede target landing mutations and
 checkout/branch removal; landing never advances the contribution baseline to the
 landing target. Only a recorded retirement permits fallback to a retained source when its branch
 is absent; an unexplained missing branch is unavailable, not stale checkpoint totals.

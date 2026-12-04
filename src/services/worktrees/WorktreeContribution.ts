@@ -1,6 +1,6 @@
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
-import type { GitService } from "../git/Git";
+import type { GitRunOptions, GitService } from "../git/Git";
 
 const revision = Schema.NonEmptyString;
 const PendingImport = Schema.Struct({
@@ -36,6 +36,12 @@ class ContributionUnavailable extends Schema.TaggedError<ContributionUnavailable
   { message: Schema.String },
 ) {}
 const failure = (message: string) => Effect.fail(new ContributionUnavailable({ message }));
+const contributionPrefix = "refs/cake/contributions/";
+const viewPrefix = "refs/cake/contribution-views/";
+const viewOf = (ref: string) => ref.replace(contributionPrefix, viewPrefix);
+// `git fetch` negotiation advertises local commits newest committer date first. A fixed epoch
+// date keeps synthetic commits behind all real history and makes them deterministic.
+const syntheticDate = "@0 +0000";
 
 /**
  * Git-native attribution, independent of the mutable landing range. Local commits change only
@@ -43,7 +49,8 @@ const failure = (message: string) => Effect.fail(new ContributionUnavailable({ m
  * by the SAME import delta. Thus baseline -> source is the worktree's net contribution.
  */
 export const makeContributionRepository = (projectPath: string, git: GitService) => {
-  const run = (args: readonly string[]) => git.run(projectPath, args);
+  const run = (args: readonly string[], options?: GitRunOptions) =>
+    git.run(projectPath, args, options);
   const resolve = (ref: string) =>
     run(["rev-parse", "--verify", `${ref}^{commit}`]).pipe(Effect.map((value) => value.trim()));
   const treeOf = (ref: string) =>
@@ -54,17 +61,22 @@ export const makeContributionRepository = (projectPath: string, git: GitService)
       Effect.catch(() => Effect.succeed(false)),
     );
   const commitTree = (tree: string, parents: readonly string[], message: string) =>
-    run([
-      "-c",
-      "user.name=Cake",
-      "-c",
-      "user.email=contribution@cake.local",
-      "commit-tree",
-      tree,
-      ...[...new Set(parents)].flatMap((parent) => ["-p", parent]),
-      "-m",
-      message,
-    ]).pipe(Effect.map((value) => value.trim()));
+    run(
+      [
+        "-c",
+        "user.name=Cake",
+        "-c",
+        "user.email=contribution@cake.local",
+        "-c",
+        "commit.gpgSign=false",
+        "commit-tree",
+        tree,
+        ...[...new Set(parents)].flatMap((parent) => ["-p", parent]),
+        "-m",
+        message,
+      ],
+      { env: { GIT_AUTHOR_DATE: syntheticDate, GIT_COMMITTER_DATE: syntheticDate } },
+    ).pipe(Effect.map((value) => value.trim()));
   const mergeTree = (left: string, right: string, base?: string) =>
     run([
       "merge-tree",
@@ -89,30 +101,63 @@ export const makeContributionRepository = (projectPath: string, git: GitService)
     );
     return { revision, checkpoint };
   });
+  // Views root review-exposed baselines only between checkpoints. A saved checkpoint roots its own
+  // baseline; retired, removed and legacy worktrees expose nothing a view must keep alive.
+  const pruneViews = Effect.fn("WorktreeContribution.pruneViews")(function* (saved: string) {
+    const rows = yield* run([
+      "for-each-ref",
+      "--format=%(objectname) %(refname) %(contents:subject)",
+      "refs/cake/",
+    ]);
+    const live = new Set<string>();
+    const views = new Map<string, string>();
+    for (const row of rows.split("\n")) {
+      const [oid, name, ...subject] = row.split(" ");
+      if (!oid || !name) continue;
+      if (name.startsWith(viewPrefix)) views.set(name, oid);
+      else if (name.startsWith(contributionPrefix) && name !== saved) {
+        const checkpoint = Schema.decodeUnknownOption(Schema.fromJsonString(Checkpoint))(
+          subject.join(" "),
+        );
+        if (Option.isSome(checkpoint) && checkpoint.value.retiredSource !== checkpoint.value.source)
+          live.add(viewOf(name));
+      }
+    }
+    // One atomic batch; old values make a concurrently re-retained view survive.
+    const stale = [...views].filter(([name]) => !live.has(name));
+    if (stale.length > 0)
+      yield* run(["update-ref", "--stdin"], {
+        stdin: stale.map(([name, oid]) => `delete ${name} ${oid}\n`).join(""),
+      });
+  });
   const save = Effect.fn("WorktreeContribution.save")(function* (
     ref: string,
     checkpoint: Checkpoint,
     previous?: string,
   ) {
-    if (previous) {
-      const current = yield* run(["show", "--no-patch", "--format=%B", previous]);
-      if (current.trim() === JSON.stringify(checkpoint)) return checkpoint;
+    const current = previous
+      ? yield* run(["show", "--no-patch", "--format=%B", previous])
+      : undefined;
+    if (current?.trim() !== JSON.stringify(checkpoint)) {
+      const parents = [
+        checkpoint.origin,
+        checkpoint.source,
+        checkpoint.baseline,
+        ...(previous ? [previous] : []),
+        ...(checkpoint.pending?.baseline ? [checkpoint.pending.baseline] : []),
+        ...(checkpoint.pending ? [checkpoint.pending.target] : []),
+      ];
+      const revision = yield* commitTree(
+        yield* treeOf(checkpoint.source),
+        parents,
+        JSON.stringify(checkpoint),
+      );
+      // Compare-and-swap makes checkpoints atomic. Retrying cannot overwrite newer evidence.
+      yield* run(["update-ref", ref, revision, previous ?? ""]).pipe(Effect.uninterruptible);
     }
-    const parents = [
-      checkpoint.origin,
-      checkpoint.source,
-      checkpoint.baseline,
-      ...(previous ? [previous] : []),
-      ...(checkpoint.pending?.baseline ? [checkpoint.pending.baseline] : []),
-      ...(checkpoint.pending ? [checkpoint.pending.target] : []),
-    ];
-    const revision = yield* commitTree(
-      yield* treeOf(checkpoint.source),
-      parents,
-      JSON.stringify(checkpoint),
+    yield* pruneViews(ref).pipe(
+      Effect.catch((error) => Effect.logWarning("Cake could not prune contribution views", error)),
     );
-    // Compare-and-swap makes checkpoints atomic. Retrying cannot overwrite newer evidence.
-    yield* run(["update-ref", ref, revision, previous ?? ""]).pipe(Effect.uninterruptible);
     return checkpoint;
   });
   const walk = (tip: string, source: string) =>
@@ -236,29 +281,29 @@ export const makeContributionRepository = (projectPath: string, git: GitService)
     }
     return yield* Effect.fail(current.failure);
   });
-  // Exposed diff revisions need their own GC root; observations must not clear pending replay.
+  // Revisions exposed to review need a GC root; observations must not clear pending replay.
+  // One view per checkpoint roots the exposed baseline and the one it replaced, so an open
+  // review survives a later import without accumulating history.
   const retainView = Effect.fn("WorktreeContribution.retainView")(function* (
-    record: WorktreeRecord,
-    checkpoint: Checkpoint,
+    ref: string,
+    baseline: string,
   ) {
-    const ref = record.contributionRef
-      ? record.contributionRef.replace("refs/cake/contributions/", "refs/cake/contribution-views/")
-      : `refs/cake/contribution-views/legacy/${checkpoint.origin}/${record.branch}`;
-    const previous = yield* resolve(ref).pipe(Effect.catch(() => Effect.succeed(undefined)));
-    const tree = yield* treeOf(checkpoint.baseline);
-    if (previous && (yield* treeOf(previous)) === tree) return previous;
+    const view = viewOf(ref);
+    const exposed = (root: string) => resolve(`${root}^1`);
+    const previous = yield* resolve(view).pipe(Effect.catch(() => Effect.succeed(undefined)));
+    const replaced = previous ? yield* exposed(previous) : undefined;
+    if (replaced === baseline) return baseline;
     const retained = yield* commitTree(
-      tree,
-      [checkpoint.baseline, ...(previous ? [previous] : [])],
+      yield* treeOf(baseline),
+      [baseline, ...(replaced ? [replaced] : [])],
       "Cake contribution diff",
     );
     const saved = yield* Effect.result(
-      run(["update-ref", ref, retained, previous ?? ""]).pipe(Effect.uninterruptible),
+      run(["update-ref", view, retained, previous ?? ""]).pipe(Effect.uninterruptible),
     );
-    if (saved._tag === "Success") return retained;
-    // Concurrent observers retaining the same tree share the winning root, never overwrite it.
-    const winner = yield* resolve(ref);
-    if ((yield* treeOf(winner)) === tree) return winner;
+    // Concurrent observers retaining the same baseline share the winning root, never overwrite it.
+    if (saved._tag === "Success" || (yield* exposed(yield* resolve(view))) === baseline)
+      return baseline;
     return yield* failure("The contribution view changed while being retained; refresh changes");
   });
   const inspect = Effect.fn("WorktreeContribution.inspect")(function* (
@@ -266,6 +311,7 @@ export const makeContributionRepository = (projectPath: string, git: GitService)
     source = `refs/heads/${record.branch}`,
     target = `refs/heads/${record.baseBranch}`,
     checkpointRevision?: string,
+    retain = false,
   ) {
     const tip = yield* sourceTip(record, source);
     const result = yield* Effect.result(
@@ -280,12 +326,17 @@ export const makeContributionRepository = (projectPath: string, git: GitService)
         }
         const extended = yield* extend(checkpoint, tip, yield* resolve(target));
         if (
+          !retain ||
+          !record.contributionRef ||
           extended.reason ||
           extended.baseline === checkpoint.baseline ||
           extended.baseline === checkpoint.pending?.baseline
         )
           return extended;
-        return { ...extended, baseline: yield* retainView(record, extended) };
+        return {
+          ...extended,
+          baseline: yield* retainView(record.contributionRef, extended.baseline),
+        };
       }),
     );
     if (result._tag === "Failure")
@@ -401,7 +452,16 @@ export const makeContributionRepository = (projectPath: string, git: GitService)
   const hasPending = (ref: string) =>
     load(ref).pipe(Effect.map(({ checkpoint }) => checkpoint.pending !== undefined));
   return {
-    inspect,
+    /** Read-only evidence for immediate use, such as aggregate stats. Writes no refs. */
+    inspect: (
+      record: WorktreeRecord,
+      source?: string,
+      target?: string,
+      checkpointRevision?: string,
+    ) => inspect(record, source, target, checkpointRevision),
+    /** Evidence whose baseline is handed to a review UI, so a new synthetic baseline is rooted. */
+    inspectRetained: (record: WorktreeRecord, source?: string) =>
+      inspect(record, source, undefined, undefined, true),
     sourceTip,
     retiredEvidence: Effect.fn("WorktreeContribution.retiredEvidence")(function* (
       record: WorktreeRecord,

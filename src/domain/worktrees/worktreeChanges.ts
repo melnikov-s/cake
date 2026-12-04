@@ -50,7 +50,7 @@ export const inspect = Effect.fn("WorktreeChanges.inspect")(
       : null;
     const headRevision = range?.tip ?? (yield* run(["rev-parse", "HEAD"])).trim();
     const contribution = record
-      ? yield* makeContributionRepository(workspacePath, git).inspect(record, headRevision)
+      ? yield* makeContributionRepository(workspacePath, git).inspectRetained(record, headRevision)
       : {
           baseline: null,
           tip: headRevision,

@@ -44,14 +44,16 @@ const record = (): WorktreeRecord => ({
 });
 const gitService = () =>
   Git.of({
-    run: (cwd, args) =>
+    run: (cwd, args, options) =>
       Effect.try({
         try: () => {
           commands.push(args);
           return execFileSync("git", [...args], {
             cwd,
             encoding: "utf8",
-            stdio: ["ignore", "pipe", "pipe"],
+            input: options?.stdin ?? "",
+            env: { ...process.env, ...options?.env },
+            stdio: ["pipe", "pipe", "pipe"],
           });
         },
         catch: (error) =>
@@ -555,5 +557,77 @@ it.effect("binary files stay in contribution files without fabricated line count
     run("commit", "-m", "binary");
     const data = yield* f.expectTotals(0, 0, ["image.png"]);
     expect(data.files[0]?.additions).toBeNull();
+  }),
+);
+
+const viewRefs = () =>
+  run("for-each-ref", "--format=%(refname)", "refs/cake/contribution-views")
+    .split("\n")
+    .filter(Boolean);
+const importUpstream = (path: string) => {
+  run("checkout", "release");
+  commit(path, `${path}\n`);
+  run("checkout", "agent/session");
+  run("merge", "--no-ff", "release", "-m", `import ${path}`);
+};
+
+it.effect("synthetic commits carry the epoch date and are deterministic", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    commit("task.txt", "task\n");
+    importUpstream("upstream.txt");
+    const first = yield* f.review();
+    expect((yield* f.review()).baseRevision).toBe(first.baseRevision);
+    yield* f.repository.checkpoint(f.worktree, "refs/cake/contributions/test");
+    run("checkout", "release");
+    commit("later.txt", "later\n");
+    run("checkout", "agent/session");
+    yield* f.repository.prepareImport("refs/cake/contributions/test", "release");
+    // Every commit only Cake refs reach sorts behind all real history in fetch negotiation.
+    const dates = run("log", "--format=%ct %at", "--glob=refs/cake", "--not", "--branches");
+    expect(dates.split("\n").length).toBeGreaterThanOrEqual(4);
+    expect(new Set(dates.split("\n"))).toEqual(new Set(["0 0"]));
+  }),
+);
+
+it.effect(
+  "stats reads write no view refs, review views stay bounded, and checkpoints prune views",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      commit("task.txt", "task\n");
+      importUpstream("upstream.txt");
+      expect(yield* f.stats(f.worktree)).toMatchObject({ additions: 1, deletions: 0 });
+      expect(viewRefs()).toEqual([]);
+      const exposed = [(yield* f.expectTotals(1, 0, ["task.txt"])).baseRevision];
+      for (const path of ["second.txt", "third.txt"]) {
+        importUpstream(path);
+        exposed.push((yield* f.expectTotals(1, 0, ["task.txt"])).baseRevision);
+      }
+      expect(viewRefs()).toEqual(["refs/cake/contribution-views/test"]);
+      // The view roots the current and the replaced baseline, never an unbounded chain.
+      const parents = run("rev-list", "--parents", "-n1", "refs/cake/contribution-views/test");
+      expect(parents.split(" ").slice(1)).toEqual(exposed.slice(-2).toReversed());
+      const subjects = run("log", "--format=%s", "refs/cake/contribution-views/test").split("\n");
+      expect(subjects.filter((subject) => subject === "Cake contribution diff")).toHaveLength(1);
+      yield* f.repository.checkpoint(f.worktree, "refs/cake/contributions/test");
+      expect(viewRefs()).toEqual([]);
+      yield* f.expectTotals(1, 0, ["task.txt"]);
+      expect(viewRefs()).toEqual([]);
+    }),
+);
+
+it.effect("checkpoint saves prune legacy, orphaned and retired views but keep live ones", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    const head = run("rev-parse", "HEAD");
+    const live = { ...f.worktree, contributionRef: "refs/cake/contributions/live" };
+    const retired = { ...f.worktree, contributionRef: "refs/cake/contributions/retired" };
+    yield* f.repository.initialize(live.contributionRef, baseCommit);
+    yield* f.repository.checkpoint(retired, retired.contributionRef, true);
+    for (const name of ["live", "retired", "orphan", "test", `legacy/${baseCommit}/agent/session`])
+      run("update-ref", `refs/cake/contribution-views/${name}`, head);
+    yield* f.repository.checkpoint(f.worktree, "refs/cake/contributions/test");
+    expect(viewRefs()).toEqual(["refs/cake/contribution-views/live"]);
   }),
 );

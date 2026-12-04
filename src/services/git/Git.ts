@@ -6,10 +6,18 @@ export class GitError extends Schema.TaggedError<GitError>()("GitError", {
   message: Schema.String,
 }) {}
 
+/** Extra process inputs for the few plumbing commands that need them. */
+export interface GitRunOptions {
+  /** Merged over the inherited environment. */
+  readonly env?: Readonly<Record<string, string>>;
+  readonly stdin?: string;
+}
+
 export interface GitService {
   readonly run: (
     workingDirectory: string,
     arguments_: ReadonlyArray<string>,
+    options?: GitRunOptions,
   ) => Effect.Effect<string, GitError>;
 }
 
@@ -20,4 +28,5 @@ export class Git extends Context.Service<Git, GitService>()("cake/services/git/G
 export type GitRunner = (
   workingDirectory: string,
   arguments_: ReadonlyArray<string>,
+  options?: GitRunOptions,
 ) => Promise<string>;
