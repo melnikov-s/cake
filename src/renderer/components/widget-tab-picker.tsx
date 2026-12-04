@@ -8,8 +8,8 @@ import { cn } from "../lib/utils";
 import type { WorkspaceTabPresentation } from "../lib/workspace-tab-stage";
 
 /**
- * The widget tab: once bound to a widget it shows that widget; the chevron rebinds/clears it.
- * Narrow strips show the widget icon (title in tooltip/aria), then only the chevron menu.
+ * Widgets opens the bound widget, or the first applicable attachment until a choice is made.
+ * The independent chevron rebinds or clears that choice, including in narrow strips.
  * `measure` renders the same geometry inertly, for the strip's hidden width rows.
  */
 export const WidgetTabPicker = observer(function WidgetTabPicker({
@@ -30,7 +30,7 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
   const title = selected ? store.title(selected) : undefined;
   const Trigger = measure ? Button : PopoverTrigger;
   const trigger =
-    selected && display !== "menu" ? (
+    display !== "menu" ? (
       <div
         className={cn(
           "flex h-7 min-w-0 shrink-0 items-center rounded-lg border transition-colors",
@@ -43,20 +43,17 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
           size="sm"
           variant="ghost"
           aria-pressed={active}
-          aria-label={`Widget tab: ${title}`}
-          title={title}
+          aria-label="Widgets"
+          aria-description={title}
+          title={title ? `Widgets · ${title}` : "Widgets"}
           className={cn(
             "h-full min-w-0 shrink-0 rounded-l-lg rounded-r-none pr-0.5 text-xs hover:bg-transparent",
             display === "full" ? "pl-2" : "pl-1.5",
             active && "font-semibold text-accent hover:text-accent",
           )}
-          onClick={measure ? undefined : () => navigator.showWidget()}
+          onClick={measure ? undefined : () => navigator.showWidget(selected?.id ?? widgets[0]?.id)}
         >
-          {display === "full" ? (
-            <span className="max-w-40 min-w-0 truncate">{title}</span>
-          ) : (
-            <WidgetIcon />
-          )}
+          {display === "full" ? <span>Widgets</span> : <WidgetIcon />}
         </Button>
         <Trigger
           size="sm"
@@ -76,11 +73,10 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
       <Trigger
         size="sm"
         variant="ghost"
-        data-active={selected && active ? true : undefined}
+        data-active={active || undefined}
         className={cn(
-          "h-7 min-w-0 shrink-0 gap-1 rounded-lg border text-xs",
-          display === "full" ? "px-2" : "px-1",
-          selected && active
+          "h-7 min-w-0 shrink-0 rounded-lg border px-1 text-xs",
+          active
             ? "border-accent/35 bg-accent/15 font-semibold text-accent hover:bg-accent/15 hover:text-accent"
             : "border-transparent hover:bg-foreground/[0.055]",
         )}
@@ -88,12 +84,7 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
         aria-haspopup="menu"
         title={title ? `Widgets · ${title}` : "Widgets"}
       >
-        {display === "full" ? (
-          <span className="min-w-0 truncate">Widgets</span>
-        ) : (
-          display === "icon" && <WidgetIcon />
-        )}
-        <ChevronIcon className="shrink-0" />
+        <ChevronIcon />
       </Trigger>
     );
   if (measure) return trigger;

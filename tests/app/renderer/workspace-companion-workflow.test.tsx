@@ -120,8 +120,18 @@ it.each(["browser", "vscode"] as const)(
     const surface = document.querySelector('[data-slot="workspace-companion-content"]')!;
     expect(surface.classList.contains("bg-inspector")).toBe(false);
     expect(tabs.getByRole("button", { name: "Chat" }).getAttribute("aria-pressed")).toBe("true");
-    await fixture.user.click(tabs.getByRole("button", { name: "Todos" }));
-    // The Latest update shows inline on the shared Project Chat row.
+    expect(tabs.queryByRole("button", { name: /^To-?dos$/ })).toBeNull();
+    const openTodos = () =>
+      act(async () => {
+        expect(
+          await fixture.root.applicationControlStore.invoke({
+            name: "app.workspace",
+            arguments: { mode: "todos", visible: true },
+          }),
+        ).toMatchObject({ ok: true, workspace: { visible: true, mode: "todos" } });
+      });
+    await openTodos();
+    // The explicit To-dos action still opens the owning project's list.
     expect(await companion.findByText("Shared with Project Chat")).toBeDefined();
     expect(surface.classList.contains("bg-inspector")).toBe(true);
     await fixture.user.click(
@@ -156,15 +166,8 @@ it.each(["browser", "vscode"] as const)(
     await fixture.user.click(tabs.getByRole("button", { name: "Chat" }));
     expect(surface.classList.contains("bg-inspector")).toBe(false);
     expect(tabs.getByRole("button", { name: "Chat" }).getAttribute("aria-pressed")).toBe("true");
-    await act(async () => {
-      expect(
-        await fixture.root.applicationControlStore.invoke({
-          name: "app.workspace",
-          arguments: { mode: "todos", visible: true },
-        }),
-      ).toMatchObject({ ok: true, workspace: { visible: true, mode: "todos" } });
-    });
-    expect(tabs.getByRole("button", { name: "Todos" }).getAttribute("aria-pressed")).toBe("true");
+    await openTodos();
+    expect(companion.getByRole("searchbox", { name: "Search to-dos" })).toBeDefined();
     await act(async () => {
       expect(
         await fixture.root.applicationControlStore.invoke({

@@ -144,8 +144,8 @@ test("Sessions selections reveal and focus the selected Chat without leaving its
       await expectChat("target", mode, `${mode} target draft`);
       await page.screenshot({ path: testInfo.outputPath(`sessions-selected-chat-${mode}.png`) });
       // Tab switching itself must not be globally forced back to Chat.
-      await tabs.getByRole("button", { name: "Todos", exact: true }).click();
-      await expect(tabs.getByRole("button", { name: "Todos", exact: true })).toHaveAttribute(
+      await tabs.getByRole("button", { name: "My Sessions", exact: true }).click();
+      await expect(tabs.getByRole("button", { name: "My Sessions", exact: true })).toHaveAttribute(
         "aria-pressed",
         "true",
       );

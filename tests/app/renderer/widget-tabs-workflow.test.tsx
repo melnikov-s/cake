@@ -193,7 +193,7 @@ it("preserves one active view per global tab through keyboard/built-in/context/c
   await user.keyboard("{Home}{ArrowDown}{Enter}");
   expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("second");
   const title = f.records[1]!.revision.snapshot.title!;
-  expect(screen.getByRole("button", { name: `Widget tab: ${title}` }).title).toBe(title);
+  expect(screen.getByRole("button", { name: "Widgets" }).title).toBe(`Widgets · ${title}`);
   const post = vi.spyOn(frames[1]!.contentWindow!, "postMessage");
   act(() => {
     fixture.root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID);
@@ -211,7 +211,9 @@ it("preserves one active view per global tab through keyboard/built-in/context/c
   act(() => fixture.root.workspaceNavigatorStore.close());
   view.rerender(layout(true));
   act(() => fixture.root.workspaceNavigatorStore.showWidget("second"));
-  expect(screen.getByRole("button", { name: `Widget tab: ${title}` })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Widgets" }).getAttribute("aria-description")).toBe(
+    title,
+  );
   await user.click(screen.getByRole("button", { name: "Chat" }));
   expect(fixture.root.workspaceNavigatorStore.showingWidget).toBe(false);
   view.rerender(layout());
@@ -331,40 +333,42 @@ it("keeps the picked widget on its tab across built-in tab switches until Clear"
   const user = userEvent.setup();
   const view = renderNavigator(fixture);
   await waitFor(() => expect(fixture.root.widgetAttachmentStore.artifacts.size).toBe(2));
-  await user.click(screen.getByRole("button", { name: "Widget tabs" }));
-  await user.click(screen.getByRole("menuitemradio", { name: "Activity monitor" }));
-  expect(pressed("Widget tab: Activity monitor")).toBe("true");
+  await user.click(screen.getByRole("button", { name: "Widgets" }));
+  expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("first");
+  expect(pressed("Widgets")).toBe("true");
 
   await user.click(screen.getByRole("button", { name: /To-dos/ }));
   expect(screen.getByRole("searchbox", { name: "Search to-dos" })).toBeDefined();
-  // The tab still names the widget; one click shows it again, without the menu.
-  expect(pressed("Widget tab: Activity monitor")).toBe("false");
-  await user.click(screen.getByRole("button", { name: "Widget tab: Activity monitor" }));
+  // One click shows the bound widget again, without the menu.
+  expect(pressed("Widgets")).toBe("false");
+  await user.click(screen.getByRole("button", { name: "Widgets" }));
   expect(screen.queryByRole("menu")).toBeNull();
   expect(fixture.root.workspaceNavigatorStore.showingWidget).toBe(true);
   expect(pressed(/To-dos/)).toBe("false");
   expect(view.container.querySelector('[data-slot="widget-tab-viewport"]')).not.toBeNull();
 
   await user.click(screen.getByRole("button", { name: /^Sessions ·/ }));
-  await user.click(screen.getByRole("button", { name: "Widget tab: Activity monitor" }));
+  await user.click(screen.getByRole("button", { name: "Widgets" }));
   expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("first");
   await user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
   expect(pressed(/^My Sessions ·/)).toBe("true");
-  await user.click(screen.getByRole("button", { name: "Widget tab: Activity monitor" }));
+  await user.click(screen.getByRole("button", { name: "Widgets" }));
   expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("first");
 
   // The chevron still rebinds the tab.
   const second = f.records[1]!.revision.snapshot.title!;
   await user.click(screen.getByRole("button", { name: "Widget tabs" }));
   await user.click(screen.getByRole("menuitemradio", { name: second }));
-  expect(pressed(`Widget tab: ${second}`)).toBe("true");
+  const widgets = screen.getByRole("button", { name: "Widgets" });
+  expect(widgets.getAttribute("aria-description")).toBe(second);
+  expect(widgets.getAttribute("aria-pressed")).toBe("true");
 
   await user.click(screen.getByRole("button", { name: "Widget tabs" }));
   await user.click(screen.getByRole("menuitem", { name: "Clear" }));
   expect(fixture.root.workspaceNavigatorStore.widgetId).toBeNull();
   expect(fixture.root.workspaceNavigatorStore.showingWidget).toBe(false);
   expect(pressed(/^My Sessions ·/)).toBe("true");
-  expect(screen.queryByRole("button", { name: /^Widget tab:/ })).toBeNull();
+  expect(pressed("Widgets")).toBe("false");
   await user.click(screen.getByRole("button", { name: "Widget tabs" }));
   // Nothing to clear in the default state.
   expect(screen.queryByRole("menuitem", { name: "Clear" })).toBeNull();
@@ -389,9 +393,10 @@ it("restores the picked widget after reload and falls back when it no longer exi
     const view = renderNavigator(fixture);
     const title = f.records[1]!.revision.snapshot.title!;
     // Startup still opens To-dos, with the tab bound to the saved widget.
-    await screen.findByRole("button", { name: `Widget tab: ${title}` });
+    const widgets = await screen.findByRole("button", { name: "Widgets" });
+    await waitFor(() => expect(widgets.getAttribute("aria-description")).toBe(title));
     expect(pressed(/To-dos/)).toBe("true");
-    await user.click(screen.getByRole("button", { name: `Widget tab: ${title}` }));
+    await user.click(widgets);
     expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("second");
     expect(fixture.root.workspaceNavigatorStore.showingWidget).toBe(true);
 
@@ -399,8 +404,7 @@ it("restores the picked widget after reload and falls back when it no longer exi
     act(() => f.publish([f.entries[0]!]));
     expect(fixture.root.workspaceNavigatorStore.showingWidget).toBe(false);
     expect(pressed(/To-dos/)).toBe("true");
-    expect(screen.queryByRole("button", { name: /^Widget tab:/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Widget tabs" }).textContent).toBe("Widgets");
+    expect(screen.getByRole("button", { name: "Widgets" }).title).toBe("Widgets");
     act(() => fixture.root.workspaceNavigatorStore.showWidget());
     expect(fixture.root.workspaceNavigatorStore.showingWidget).toBe(false);
     // A returning widget is not shown again uninvited.
@@ -421,7 +425,7 @@ it("restores the picked widget after reload and falls back when it no longer exi
     using fixture = f.fixture;
     const view = renderNavigator(fixture);
     await screen.findByRole("button", { name: "Widget tabs" });
-    expect(screen.queryByRole("button", { name: /^Widget tab:/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Widgets" }).title).toBe("Widgets");
     expect(fixture.root.workspaceNavigatorStore.selectedWidget).toBeUndefined();
     expect(pressed(/To-dos/)).toBe("true");
     view.unmount();
@@ -437,21 +441,21 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   await waitFor(() => expect(fixture.root.widgetAttachmentStore.artifacts.size).toBe(2));
   act(() => fixture.root.workspaceNavigatorStore.showWidget("first"));
   const strip = () => view.container.querySelector('[data-slot="workspace-tab-strip"]')!;
-  const widgetTab = () => screen.getByRole("button", { name: "Widget tab: Activity monitor" });
+  const widgetTab = () => screen.getByRole("button", { name: "Widgets" });
   const todos = () => screen.getByRole("button", { name: /^To-dos/ });
   const sessions = () => screen.getByRole("button", { name: /^Sessions ·/ });
   const mine = () => screen.getByRole("button", { name: /^My Sessions ·/ });
 
   geometry.resize(500);
   expect(strip().getAttribute("data-stage")).toBe("full");
-  expect(widgetTab().textContent).toBe("Activity monitor");
+  expect(widgetTab().textContent).toBe("Widgets");
   expect(todos().textContent).toMatch(/^To-dos/);
 
-  // Widgets go first: the title moves to the tooltip/accessible name and a widget icon shows.
+  // Widgets go first: the label becomes an icon, keeping the selection in its description.
   geometry.resize(400);
   expect(strip().getAttribute("data-stage")).toBe("widget-icons");
   expect(widgetTab().textContent).toBe("");
-  expect(widgetTab().title).toBe("Activity monitor");
+  expect(widgetTab().title).toBe("Widgets · Activity monitor");
   expect(widgetTab().querySelector("svg")).not.toBeNull();
   expect(widgetTab().getAttribute("aria-pressed")).toBe("true");
   expect(todos().textContent).toMatch(/^To-dos/);
@@ -474,7 +478,7 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   // Only when icons do not fit does the widget tab fold into its chevron menu, still marked selected.
   geometry.resize(200);
   expect(strip().getAttribute("data-stage")).toBe("overflow");
-  expect(screen.queryByRole("button", { name: /^Widget tab:/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Widgets" })).toBeNull();
   const menu = screen.getByRole("button", { name: "Widget tabs" });
   expect(menu.getAttribute("data-active")).toBe("true");
   expect(menu.title).toContain("Activity monitor");

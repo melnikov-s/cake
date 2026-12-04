@@ -124,14 +124,16 @@ test("project home and native Browser keep conversation drafts and route To-do c
       "Keyboard Editing & Navigation",
     );
 
-    // In Browser Mode, To-dos share the tool companion pane with Chat through its tabs.
+    // The tool companion has Chat in place of To-dos; return to Main for the owning list.
     const companionTabs = page.getByRole("group", { name: "Companion content", exact: true });
-    const companion = page.locator("#workspace-companion");
-    await companionTabs.getByRole("button", { name: "Todos", exact: true }).click();
-    await companion
+    await expect(companionTabs.getByRole("button", { name: "Todos", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Main", exact: true }).click();
+    const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
+    await workspace.getByRole("button", { name: /^To-dos/ }).click();
+    await workspace
       .getByRole("button", { name: "Review conversation navigation", exact: true })
       .hover();
-    await companion
+    await workspace
       .getByRole("button", {
         name: "Attach to-do as context: Review conversation navigation",
         exact: true,
@@ -233,13 +235,13 @@ test("Discussion-owned subagent launches through supported controls and its rele
     await scenario.prepare(page, "sessions", application);
     const tree = page.getByRole("region", { name: "Sessions", exact: true });
     await tree.getByRole("button", { name: /^Focus restoration(?: |$)/ }).click();
-    // Open the Side chats menu of the selected Session, not the one being replaced.
+    // Open conversation options for the selected session, not the one being replaced.
     await expect(
       page.getByRole("navigation", { name: "Conversation breadcrumb" }).getByRole("button").last(),
     ).toHaveText("Focus restoration");
-    await page.getByRole("button", { name: /^Side chats/ }).click();
+    await page.getByRole("button", { name: /^Conversation options/ }).click();
     await page
-      .getByRole("dialog", { name: "Open side chats" })
+      .getByRole("dialog", { name: "Conversation options" })
       .getByRole("button", { name: "Selection-path audit", exact: true })
       .click();
     // The released worker's history opens from its delivered report (the Side chats menu

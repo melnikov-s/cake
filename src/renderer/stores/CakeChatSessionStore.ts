@@ -92,11 +92,19 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     });
   }
 
+  private dismissedRecommendationKey: string | undefined;
   private pendingSideChatThreadId: string | undefined;
   private sourceNavigation: { chat: ChatStore; entryId: string } | undefined;
 
   constructor(props: CakeChatSessionStore["props"]) {
     super(props);
+    // Catalog refreshes may recreate the pick object. Only a changed or withdrawn pick resets dismissal.
+    this.reaction(
+      () => this.recommendationKey,
+      () => {
+        this.dismissedRecommendationKey = undefined;
+      },
+    );
     // A new side chat is listed before its sidecar conversation is live; it
     // opens once the thread's own conversation Store exists.
     this.reaction(
@@ -324,12 +332,22 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     return true;
   }
 
+  private get recommendationKey() {
+    const recommendation = this.props.project?.()?.todoRecommendation;
+    return recommendation && JSON.stringify([recommendation.id, recommendation.reason]);
+  }
+
   get composerRecommendation() {
     const project = this.props.project?.();
     const recommendation = project?.todoRecommendation;
-    if (!project || !recommendation) return undefined;
+    if (!project || !recommendation || this.recommendationKey === this.dismissedRecommendationKey)
+      return undefined;
     const item = projectTodoRecommendationItem(project.todos.items, recommendation);
     return item && { item, reason: recommendation.reason };
+  }
+
+  dismissComposerRecommendation() {
+    this.dismissedRecommendationKey = this.recommendationKey;
   }
 
   openRecommendedTodo(id: string) {

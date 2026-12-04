@@ -86,11 +86,11 @@ Cake Chat as a session. Delegated groups start collapsed with total and running
 counts. Resolved disclosure, count, and paging belong to each project's archive.
 Only the selected project shows Auto-merge in Delegated, if eligible. Its
 conversations also show the switch in expanded composer Activity while work is
-running. When applicable tab widgets exist, a widget tab at the right of the
-Workspace strip shows one
-full-pane widget. Its chevron picks which widget the tab holds, or Clear; the pick
-survives tab switches and relaunch, and falls back to Widgets if that widget is
-detached. Unselected applicable tab widgets remain active; scoped tabs are undiscoverable and their views release when leaving scope. As the pane
+running. In Code, Browser, and Canvas, Chat replaces To-dos in the Workspace strip
+and shows the same conversation. Widgets opens the chosen full-pane widget, or the
+first applicable widget if none is chosen. Its chevron changes or clears the choice.
+The choice survives tab switches and relaunch; applicable widgets keep their view
+state across tab switches and release their views when leaving scope. As the pane
 narrows the strip collapses by measured fit, never overlapping: the widget tab shows
 its icon first, then the built-in tabs show icons with compact count badges, and only
 then does the widget tab fold into its chevron menu. Labels stay in tooltips and
@@ -100,8 +100,10 @@ breadcrumbs show the conversation's full ownership path and a direct route home.
 
 The shared [app shell](src/renderer/components/app-shell-layout.tsx) owns the macOS
 arrangement: traffic-light-safe titlebar drag regions, project rail, central work
-surface, and resizable Workspace accessory. Real editor and browser modes remain
-inside that same shell. The shared
+surface, and resizable Workspace accessory. Center the mode switcher on the window
+regardless of rail or accessory widths. Put the breadcrumb below the native title
+bar at the leading edge of the workspace. Code, Browser, and Canvas remain
+inside the same shell. The shared
 [workspace chat layout](src/renderer/components/workspace-chat-layout.tsx) can keep
 the same focused conversation beside its tool surface; it is not an arbitrary
 multi-conversation split. Reuse these layouts rather than imposing a second shell.

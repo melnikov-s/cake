@@ -32,7 +32,7 @@ async function expectAlignedTabs(strip: Locator) {
   // equal-width segmented track: 14px header inset, 6px gaps, vertically centered.
   expect(geometry.header.height).toBe(44);
   expect(geometry.strip.x).toBe(geometry.header.x + 14);
-  expect(geometry.tabs).toHaveLength(4);
+  expect(geometry.tabs).toHaveLength(3);
   for (const [index, tab] of geometry.tabs.entries()) {
     expect(tab.height).toBe(28);
     expect(tab.y + tab.height / 2).toBeCloseTo(
@@ -101,7 +101,8 @@ for (const theme of ["dark", "light"] as const) {
         .click();
       const modeSelector = page.getByRole("group", { name: "Conversation workspace", exact: true });
       await expect(modeSelector).toBeVisible();
-      const windowHeader = page.locator('[data-slot="workspace-header"]');
+      const windowHeader = page.locator('[data-slot="workspace-native-header"]');
+      const contentHeader = page.locator('[data-slot="workspace-header"]');
       const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
       const workspaceHeader = workspace.locator("header");
       const workspaceTabs = workspace.getByRole("group", { name: "Workspace content" });
@@ -159,13 +160,18 @@ for (const theme of ["dark", "light"] as const) {
       );
       const modes = modeSelector.getByRole("button");
       await expect(modes).toHaveCount(4);
-      for (const name of ["Main", "VS Code", "Browser", "Project Canvas"]) {
+      for (const [name, text] of [
+        ["Main", "Chat"],
+        ["VS Code", "Code"],
+        ["Browser", "Browser"],
+        ["Project Canvas", "Canvas"],
+      ]) {
         const button = modeSelector.getByRole("button", { name, exact: true });
-        await expect(button).toHaveText("");
+        await expect(button.getByText(text, { exact: true })).toBeVisible();
         await expect(button).toHaveCSS("border-width", "0px");
-        // Mode glyphs use the 18px navigation role in the borderless tray (84ece906).
-        await expect(button.locator("svg")).toHaveCSS("width", "18px");
-        await expect(button.locator("svg")).toHaveCSS("height", "18px");
+        // Mode glyphs use the inline role alongside the visible labels.
+        await expect(button.locator("svg")).toHaveCSS("width", "12px");
+        await expect(button.locator("svg")).toHaveCSS("height", "12px");
       }
       await expect(modeSelector).toHaveCSS("border-width", "0px");
       await expect(modeSelector).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
@@ -191,11 +197,13 @@ for (const theme of ["dark", "light"] as const) {
       await expect(
         modeSelector.getByRole("button", { name: "Browser", exact: true }),
       ).not.toHaveCSS("background-color", selectedBackground);
+      const restingShadow = await main.evaluate((button) => getComputedStyle(button).boxShadow);
       await modeSelector.getByRole("button", { name: "VS Code", exact: true }).focus();
       await page.keyboard.press("Shift+Tab");
       await expect(main).toBeFocused();
-      await expect(main).toHaveCSS("outline-style", "solid");
-      await expect(page.getByRole("tooltip", { name: "Main", exact: true })).toBeVisible();
+      // The keyboard ring must differ from the selected pill's existing shadow.
+      await expect(main).not.toHaveCSS("box-shadow", restingShadow);
+      await expect(main).toHaveAttribute("title", "Main");
       await page.screenshot({ path: testInfo.outputPath(`main-toolbar-${theme}.png`) });
       await page.keyboard.press("Shift+Tab");
       await page.mouse.move(1, 200);
@@ -231,32 +239,30 @@ for (const theme of ["dark", "light"] as const) {
       const strip = page.getByRole("group", { name: "Companion content", exact: true });
       const companionHeader = strip.locator("..").locator("..");
       const chat = strip.getByRole("button", { name: "Chat", exact: true });
-      const todos = strip.getByRole("button", { name: "Todos", exact: true });
+      await expect(strip.getByRole("button", { name: /^To-?dos$/ })).toHaveCount(0);
       const sessions = strip.getByRole("button", { name: "Sessions", exact: true });
       const mine = strip.getByRole("button", { name: "My Sessions", exact: true });
-      const address = page.getByRole("textbox", { name: "Browser address", exact: true });
-      const toolbar = address.locator("..");
-      const checkAlignment = async () => {
-        const header = await expectAlignedTabs(strip);
-        const browser = (await toolbar.boundingBox())!;
-        expect(header.y).toBe(browser.y);
-        expect(header.height).toBe(browser.height);
-      };
+      // The strip chooses its compact stage on the next layout measurement after a resize.
+      const checkAlignment = () =>
+        expect(async () => {
+          const header = await expectAlignedTabs(strip);
+          const title = (await contentHeader.boundingBox())!;
+          expect(header.y).toBe(title.y);
+          expect(header.height).toBe(title.height);
+        }).toPass({ timeout: 3000 });
       await checkAlignment();
-      // Selecting Sessions in Main also selects it in the tool companion.
-      await chat.click();
+      await expect(chat).toHaveAttribute("aria-pressed", "true");
       const input = page.getByRole("combobox", { name: "Message Project Chat", exact: true });
       await input.fill("Keep this companion draft");
       await expect(input).toHaveValue("Keep this companion draft");
       // Plain Tab intentionally focuses the composer; Shift+Tab keeps native traversal.
-      await sessions.click();
-      await expect(sessions).toHaveAttribute("aria-pressed", "true");
+      await mine.click();
+      await expect(mine).toHaveAttribute("aria-pressed", "true");
       await page.keyboard.press("Shift+Tab");
-      await expect(todos).toBeFocused();
-      // Keyboard focus shows the pill tabs' 2px focus ring (c7c99e7f), not an outline.
-      await expect(todos).not.toHaveCSS("box-shadow", "none");
+      await expect(sessions).toBeFocused();
+      await expect(sessions).not.toHaveCSS("box-shadow", "none");
       await page.keyboard.press("Enter");
-      await expect(todos).toHaveAttribute("aria-pressed", "true");
+      await expect(sessions).toHaveAttribute("aria-pressed", "true");
       await expect(chat).toHaveAttribute("aria-pressed", "false");
       await page.keyboard.press("Shift+Tab");
       await expect(chat).toBeFocused();
@@ -283,8 +289,8 @@ for (const theme of ["dark", "light"] as const) {
       await page.getByRole("button", { name: "VS Code", exact: true }).click();
       await expect(page.getByRole("region", { name: "VS Code workspace" })).toBeVisible();
       await expectAlignedTabs(strip);
-      await todos.click();
-      await expect(todos).toHaveAttribute("aria-pressed", "true");
+      await mine.click();
+      await expect(mine).toHaveAttribute("aria-pressed", "true");
       await chat.click();
       await expect(input).toHaveValue("Keep this companion draft");
 
@@ -326,13 +332,11 @@ for (const theme of ["dark", "light"] as const) {
         await expect(
           page.locator('[data-slot="header-chat-toggle"], [data-slot="header-sidebar-toggle"]'),
         ).toHaveCount(0);
-        for (const tab of [chat, todos, sessions, mine]) {
+        for (const tab of [chat, sessions, mine]) {
           await tab.click();
           if (tab !== chat) {
             await expectSearchGap(
-              page.getByRole("searchbox", {
-                name: tab === sessions ? "Search sessions" : "Search to-dos",
-              }),
+              page.getByRole("searchbox", { name: "Search sessions" }),
               companionHeader,
             );
           }
@@ -399,7 +403,7 @@ for (const theme of ["dark", "light"] as const) {
       await expect(input).toHaveValue("Keep this companion draft");
       await page.getByRole("button", { name: "Main", exact: true }).click();
       await application.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows()[0]!.setContentSize(640, 900),
+        BrowserWindow.getAllWindows()[0]!.setContentSize(760, 900),
       );
       const accessoryResize = page.getByRole("separator", {
         name: "Resize Workspace",

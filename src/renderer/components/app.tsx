@@ -29,12 +29,13 @@ export const App = observer(function App({ browserMode = false }: { browserMode?
   const workbench = root.projectWorkbenchStore;
   const session = root.workspaceSession;
   const presentation = workbench.presentationStore;
+  const cakeChat =
+    session && root.appShellStore.activeConversation?.kind === "cake-chat"
+      ? root.cakeChatCollectionStore.registry.find(session.sessionId)
+      : undefined;
   const canvasSession =
-    session &&
-    root.appShellStore.activeConversation?.kind === "cake-chat" &&
-    isProjectChatSessionId(session.sessionId) &&
-    session.presentationMode === "canvas"
-      ? session
+    cakeChat?.presentationMode === "canvas" && isProjectChatSessionId(cakeChat.sessionId)
+      ? cakeChat
       : undefined;
   const mode =
     !phone &&
@@ -65,16 +66,12 @@ export const App = observer(function App({ browserMode = false }: { browserMode?
         {canvasSession ? (
           <CanvasWorkspace
             key={canvasSession.sessionId}
-            projectChatId={canvasSession.sessionId}
+            session={canvasSession}
             browserMode={browserMode}
           />
         ) : mode && session ? (
-          root.appShellStore.activeConversation?.kind === "cake-chat" ? (
-            <CakeChatWorkspaceSurface
-              session={root.cakeChatCollectionStore.registry.find(session.sessionId)!}
-              mode={mode}
-              browserMode={browserMode}
-            />
+          cakeChat ? (
+            <CakeChatWorkspaceSurface session={cakeChat} mode={mode} browserMode={browserMode} />
           ) : (
             <ProjectWorkspaceSurface
               session={workbench.activeSession!}

@@ -288,7 +288,7 @@ describe("Workspace mode navigation", () => {
     // jsdom checks shared layout wiring, not pixel geometry (covered by Electron).
     const layout = () => {
       const tools = screen.getByRole("group", { name: "Workspace tools" });
-      const header = tools.closest("header")!;
+      const header = tools.closest<HTMLElement>('[data-slot="workspace-native-header"]')!;
       const history = within(header).getByRole("group", { name: "Conversation history" });
       expect(screen.getAllByRole("group", { name: "Conversation history" })).toHaveLength(1);
       expect(
@@ -296,7 +296,7 @@ describe("Workspace mode navigation", () => {
           .getAllByRole("button")
           .map((button) => button.getAttribute("aria-label")),
       ).toEqual(["Go back in session history", "Go forward in session history"]);
-      expect(header.querySelector('[data-slot="workspace-title"]')?.contains(history)).toBe(true);
+      expect(header.querySelector('[data-slot="workspace-title"]')).toBeNull();
       const modes = within(header).getByRole("group", { name: "Conversation workspace" });
       expect(
         within(modes)
@@ -320,7 +320,6 @@ describe("Workspace mode navigation", () => {
         expect(button.classList.contains("aria-pressed:text-foreground")).toBe(true);
         expect(button.classList.contains("aria-pressed:text-accent")).toBe(false);
       }
-      expect(header.parentElement?.getAttribute("data-slot")).toBe("shell-header");
       const actions = header.querySelector('[data-slot="workspace-actions"]')!;
       const center = header.querySelector('[data-slot="workspace-mode"]')!;
       expect(center.contains(modes)).toBe(true);
@@ -350,18 +349,10 @@ describe("Workspace mode navigation", () => {
       expect(separator.classList.contains("w-px")).toBe(true);
       expect(tools.querySelector('[aria-hidden="true"].w-px')).toBeNull();
       expect(actions.classList.contains("overflow-x-auto")).toBe(true);
-      // Actions stop short of the window-centered mode group.
-      expect(actions.classList.contains("max-w-[calc(100%-var(--workspace-mode-clearance))]")).toBe(
-        true,
-      );
-      expect(actions.classList.contains("justify-self-end")).toBe(true);
-      expect(header.classList.contains("h-title-bar")).toBe(true);
-      expect(header.classList.contains("flex-col")).toBe(false);
-      expect(header.classList.contains("border-b")).toBe(true);
-      expect(actions.querySelector("strong")).toBeNull();
-      const breadcrumb = within(header).getByRole("navigation", {
-        name: "Conversation breadcrumb",
-      });
+      const title = document.querySelector('[data-slot="workspace-title"]')!;
+      const breadcrumb = screen.getByRole("navigation", { name: "Conversation breadcrumb" });
+      expect(title.contains(breadcrumb)).toBe(true);
+      expect(header.contains(breadcrumb)).toBe(false);
       expect(breadcrumb.classList.contains("flex-wrap")).toBe(false);
       expect(breadcrumb.classList.contains("overflow-hidden")).toBe(true);
       expect(breadcrumb.classList.contains("overflow-x-auto")).toBe(false);

@@ -1,22 +1,18 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
-/** The shell owns the full-width header, independently of accessory pane widths. */
-export const ShellHeaderContext = createContext<HTMLElement | null | undefined>(undefined);
-const WorkspaceModeContext = createContext<HTMLElement | null | undefined>(undefined);
+/** Native chrome lives in the shell, independently of the work surface's dimensions. */
+export const WorkspaceChromeContext = createContext<
+  { mode: HTMLElement | null; actions: HTMLElement | null } | undefined
+>(undefined);
 
 export function WorkspaceModeSlot({ children }: { children: ReactNode }) {
-  const target = useContext(WorkspaceModeContext);
+  const target = useContext(WorkspaceChromeContext)?.mode;
   return target === undefined ? children : target ? createPortal(children, target) : null;
 }
 
-/**
- * One traffic-light-aligned row for the conversation and its Browser/VS Code surfaces.
- * In the shell, the mode group is centered on the window (`50vw`), independently of
- * rail and accessory widths, so it never shifts horizontally when switching modes or
- * toggling side panes.
- */
+/** The conversation's identity lives in the work surface; its tools stay in the title bar. */
 export function WorkspaceHeader({
   title,
   titleLeading,
@@ -28,61 +24,31 @@ export function WorkspaceHeader({
   compact?: boolean;
   children: ReactNode;
 }) {
-  const shellHeader = useContext(ShellHeaderContext);
-  const [modeTarget, setModeTarget] = useState<HTMLDivElement | null>(null);
-  const windowCentered = !compact && shellHeader !== undefined;
-  const header = (
-    <WorkspaceModeContext value={compact ? undefined : modeTarget}>
-      <header
-        data-slot="workspace-header"
-        className={cn(
-          "relative box-content h-title-bar min-w-0 shrink-0 items-center border-b [app-region:drag]",
-          compact
-            ? "flex gap-3 overflow-hidden border-hairline-subtle px-5"
-            : "grid border-transparent pr-14 pl-(--workspace-header-start) [--workspace-header-start:max(46px,calc(var(--window-controls-width,0px)-var(--project-rail-width,0px)))] [--workspace-mode-clearance:9.5rem] max-[960px]:[--workspace-mode-clearance:4.5rem]",
-          !compact &&
-            (windowCentered
-              ? "grid-cols-[minmax(0,calc(50vw-var(--project-rail-width,0px)-var(--workspace-header-start)))_0px_minmax(0,1fr)]"
-              : "grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-3"),
-        )}
-      >
-        {compact && titleLeading}
-        <div
-          data-slot="workspace-title"
-          className={cn(
-            "flex h-full min-w-0 flex-1 items-center",
-            windowCentered && "pr-(--workspace-mode-clearance)",
-          )}
-        >
-          {!compact && titleLeading}
-          {title}
-        </div>
-        {!compact && (
-          <div
-            ref={setModeTarget}
-            data-slot="workspace-mode"
-            className="flex items-center justify-center [app-region:no-drag]"
-          />
-        )}
-        <div
-          data-slot="workspace-actions"
-          className={cn(
-            "flex h-full min-w-0 items-center gap-1 overflow-x-auto [app-region:no-drag]",
-            compact
-              ? "max-w-[70%] shrink-0"
-              : cn(
-                  "w-max justify-self-end",
-                  windowCentered
-                    ? "max-w-[calc(100%-var(--workspace-mode-clearance))]"
-                    : "max-w-full",
-                ),
-          )}
-        >
-          {children}
-        </div>
-      </header>
-    </WorkspaceModeContext>
+  const chrome = useContext(WorkspaceChromeContext);
+  const actions = (
+    <div
+      data-slot="workspace-actions"
+      className={cn(
+        "flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [app-region:no-drag]",
+        (!chrome || compact) && "max-w-[70%] shrink-0",
+      )}
+    >
+      {children}
+    </div>
   );
-  if (compact || shellHeader === undefined) return header;
-  return shellHeader ? createPortal(header, shellHeader) : null;
+  return (
+    <header
+      data-slot="workspace-header"
+      className={cn(
+        "flex min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-hairline-subtle",
+        compact ? "box-content h-title-bar gap-3 px-5 [app-region:drag]" : "h-11 px-3.5",
+      )}
+    >
+      {titleLeading}
+      <div data-slot="workspace-title" className="flex h-full min-w-0 flex-1 items-center">
+        {title}
+      </div>
+      {compact || !chrome ? actions : chrome.actions && createPortal(actions, chrome.actions)}
+    </header>
+  );
 }

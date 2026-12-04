@@ -67,7 +67,7 @@ export function createSessionChangesToolbarScenario(count: number): VisualCaptur
             getComputedStyle(document.documentElement).getPropertyValue("--background"),
           ),
           neighborsSeparated: [
-            ...button.closest('[data-slot="workspace-header"]')!.querySelectorAll("button"),
+            ...button.closest('[data-slot="workspace-native-header"]')!.querySelectorAll("button"),
           ].every((neighbor) => {
             if (neighbor === button) return true;
             const n = neighbor.getBoundingClientRect();
@@ -123,6 +123,6 @@ export function createSessionChangesToolbarScenario(count: number): VisualCaptur
       }
       await page.mouse.move(1, 1);
     },
-    region: (page) => page.locator('[data-slot="workspace-header"]'),
+    region: (page) => page.locator('[data-slot="workspace-native-header"]'),
   };
 }

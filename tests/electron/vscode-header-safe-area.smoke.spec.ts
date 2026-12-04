@@ -7,30 +7,27 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { openSettings } from "./fixtures/workspace-navigation";
 
 async function headerGeometry(page: Page) {
-  return page.locator('[data-slot="workspace-header"]').evaluate((header) => {
-    const title = header.querySelector('[data-slot="workspace-title"]')!;
+  return page.locator('[data-slot="workspace-native-header"]').evaluate((header) => {
+    const title = document.querySelector('[data-slot="workspace-title"]')!;
     const titleBounds = title.getBoundingClientRect();
-    const mode = header.querySelector('[data-slot="workspace-mode"]')!.getBoundingClientRect();
+    const mode = header
+      .querySelector('[role="group"][aria-label="Conversation workspace"]')!
+      .getBoundingClientRect();
     const drag = document
       .querySelector('[data-slot="window-controls-drag-region"]')!
       .getBoundingClientRect();
     const buttons = [...header.querySelectorAll<HTMLButtonElement>("button")];
     return {
-      left: header.getBoundingClientRect().left,
-      padding: Number.parseFloat(getComputedStyle(header).paddingLeft),
       titleLeft: titleBounds.left,
-      titleRight: titleBounds.right,
-      modeLeft: mode.left,
+      titleBelowBar: titleBounds.top >= header.getBoundingClientRect().bottom,
+      modeCenter: (mode.left + mode.right) / 2,
+      windowCenter: innerWidth / 2,
       dragRight: drag.right,
       dragWidth: drag.width,
       overflow: document.documentElement.scrollWidth > innerWidth,
       buttonsSafe: buttons.every((button) => {
         const rect = button.getBoundingClientRect();
-        // Breadcrumbs scroll inside their clipped title slot at narrow widths.
-        return title.contains(button)
-          ? Math.max(rect.left, titleBounds.left) >= drag.right &&
-              Math.min(rect.right, titleBounds.right) <= innerWidth
-          : rect.left >= drag.right && rect.right <= innerWidth;
+        return rect.left >= drag.right && rect.right <= innerWidth;
       }),
     };
   });
@@ -88,7 +85,8 @@ test("VS Code header clears native controls through mode, rail and narrow-window
       .getByRole("button", { name: `Open Project Chat for ${projectName}`, exact: true })
       .click();
     const main = await headerGeometry(page);
-    expect(main.padding).toBe(46);
+    expect(main.titleBelowBar).toBe(true);
+    expect(main.modeCenter).toBeCloseTo(main.windowCenter, 0);
     // VS Code honors the shared left-toolbar preference rather than hiding the rail itself
     // (fbe27cc8): turn on Auto-hide in Settings → Appearance, as a user would.
     await openSettings(page);
@@ -126,9 +124,8 @@ test("VS Code header clears native controls through mode, rail and narrow-window
     const nativeMac = process.platform === "darwin";
     const verify = async () => {
       const geometry = await headerGeometry(page);
-      expect(geometry.padding).toBe(nativeMac ? 100 : 46);
-      expect(geometry.titleLeft).toBe(nativeMac ? 100 : 46);
-      expect(geometry.titleRight).toBeLessThanOrEqual(geometry.modeLeft);
+      expect(geometry.titleBelowBar).toBe(true);
+      expect(geometry.modeCenter).toBeCloseTo(geometry.windowCenter, 0);
       expect(geometry.overflow).toBe(false);
       if (nativeMac) expect(geometry.buttonsSafe).toBe(true);
       return geometry;
@@ -139,12 +136,14 @@ test("VS Code header clears native controls through mode, rail and narrow-window
         BrowserWindow.getAllWindows()[0]!.getWindowButtonPosition(),
       );
       expect(lights).not.toBeNull();
-      expect(hidden.titleLeft).toBeGreaterThan(lights!.x + 2 * 23 + 14);
+      // The relocated title is below the native controls, even at the auto-hidden rail edge.
+      expect(hidden.titleLeft).toBeLessThan(lights!.x + 2 * 23 + 14);
+      expect(hidden.dragRight).toBeGreaterThan(lights!.x + 2 * 23 + 14);
     }
     const breadcrumb = page.getByRole("navigation", { name: "Conversation breadcrumb" });
     const home = breadcrumb.getByRole("button").first();
     await expect(home).toHaveCSS("-webkit-app-region", "no-drag");
-    await expect(page.locator('[data-slot="workspace-header"]')).toHaveCSS(
+    await expect(page.locator('[data-slot="workspace-native-header"]')).toHaveCSS(
       "-webkit-app-region",
       "drag",
     );
@@ -155,8 +154,9 @@ test("VS Code header clears native controls through mode, rail and narrow-window
     await page.mouse.move(1, 200);
     await expect(rail).toHaveAttribute("data-revealed", "true");
     expect(await verify()).toEqual(hidden);
-    await home.hover();
+    await page.mouse.move(600, 220);
     await expect(rail).toHaveAttribute("data-revealed", "false");
+    await home.hover();
     await verify();
     for (const width of [760, 1100]) {
       await application.evaluate(
@@ -171,12 +171,13 @@ test("VS Code header clears native controls through mode, rail and narrow-window
     await test.info().attach("vscode-header", { path: screenshot, contentType: "image/png" });
     // With Auto-hide on, every mode's header clears the native controls the same way.
     await page.getByRole("button", { name: "Main", exact: true }).click();
-    await expect.poll(async () => (await headerGeometry(page)).left).toBe(0);
+    await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toBeVisible();
     await verify();
     await page.getByRole("button", { name: "Browser", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Browser workspace" })).toBeVisible();
     await verify();
     await page.getByRole("button", { name: "VS Code", exact: true }).click();
-    await expect.poll(async () => (await headerGeometry(page)).left).toBe(0);
+    await expect(page.getByRole("region", { name: "VS Code workspace" })).toBeVisible();
     await verify();
     if (nativeMac) {
       const cdp = await page.context().newCDPSession(page);
@@ -192,7 +193,7 @@ test("VS Code header clears native controls through mode, rail and narrow-window
       });
       if (fullscreenMedia) {
         const fullscreen = await headerGeometry(page);
-        expect(fullscreen.padding).toBe(46);
+        expect(fullscreen.titleBelowBar).toBe(true);
         expect(fullscreen.dragWidth).toBe(0);
       } else {
         test.info().annotations.push({

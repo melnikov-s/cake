@@ -4,7 +4,11 @@ import { IconButton } from "./ui/icon-button";
 import { ArrowLeftIcon } from "./ui/icons";
 
 /** A quiet, direct route out of a session to its owning conversation home. */
-export const SessionChatHomeButton = observer(function SessionChatHomeButton() {
+export const SessionChatHomeButton = observer(function SessionChatHomeButton({
+  floating = false,
+}: {
+  floating?: boolean;
+} = {}) {
   const root = useStore(RootStore);
   const navigation = root.navigationStore;
   const home = navigation.sessionChatHome;
@@ -15,8 +19,12 @@ export const SessionChatHomeButton = observer(function SessionChatHomeButton() {
       ? `Project Chat for ${root.projectCatalogStore.nameForPath(home.projectPath)}`
       : "Cake Chat";
   return (
-    // Float over content, aligned with the rail's pt-2 / h-8 top action row (fc5d8353).
-    <nav aria-label="Session home" className="absolute left-4 top-2 z-20 flex h-8 items-center">
+    <nav
+      aria-label="Session home"
+      className={
+        floating ? "absolute left-4 top-2 z-20 flex h-8 items-center" : "flex shrink-0 items-center"
+      }
+    >
       <IconButton
         data-slot="session-chat-home"
         className="rounded-full bg-sidebar/80 ring-1 ring-border/65"

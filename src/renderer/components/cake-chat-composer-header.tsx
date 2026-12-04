@@ -2,7 +2,8 @@ import { observer } from "r-state-tree/react";
 import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
 import { ConversationActivity } from "./conversation-activity";
 import { ConversationAttention } from "./conversation-attention";
-import { AttentionIcon, TodoIcon } from "./ui/icons";
+import { AttentionIcon, CloseIcon, TodoIcon } from "./ui/icons";
+import { IconButton } from "./ui/icon-button";
 import { Button } from "./ui/button";
 import { textPreview } from "../lib/text-preview";
 
@@ -66,26 +67,37 @@ const RecommendedNext = observer(function RecommendedNext({
   const title = textPreview(item.title);
   const description = textPreview(reason);
   return (
-    <Button
-      variant="ghost"
-      iconSize="inline"
-      className="h-auto min-h-8 w-full min-w-0 justify-start gap-1.5 rounded-sm px-2.5 py-1 text-left"
-      aria-label={`Recommended next: ${title}`}
-      aria-description={description}
-      title={`${title} — ${description}`}
-      onClick={() => session.openRecommendedTodo(item.id)}
-    >
-      <span aria-hidden="true" className="shrink-0">
-        <TodoIcon />
-      </span>
-      <span className="min-w-0">
-        <span className="flex min-w-0 gap-1.5">
-          <span className="shrink-0">Recommended next</span>
-          <span aria-hidden="true">·</span>
-          <span className="truncate text-foreground">{title}</span>
+    <div className="flex min-w-0 items-center gap-0.5 pr-1.5">
+      <Button
+        variant="ghost"
+        iconSize="inline"
+        className="h-auto min-h-8 min-w-0 flex-1 justify-start gap-1.5 rounded-sm px-2.5 py-1 text-left"
+        aria-label={`Recommended next: ${title}`}
+        aria-description={description}
+        title={`${title} — ${description}`}
+        onClick={() => session.openRecommendedTodo(item.id)}
+      >
+        <span aria-hidden="true" className="shrink-0">
+          <TodoIcon />
         </span>
-        <span className="block truncate font-normal text-muted-foreground">{description}</span>
-      </span>
-    </Button>
+        <span className="min-w-0">
+          <span className="flex min-w-0 gap-1.5">
+            <span className="shrink-0">Recommended next</span>
+            <span aria-hidden="true">·</span>
+            <span className="truncate text-foreground">{title}</span>
+          </span>
+          <span className="block truncate font-normal text-muted-foreground">{description}</span>
+        </span>
+      </Button>
+      <IconButton
+        tooltip="Dismiss recommendation"
+        onClick={() => {
+          session.dismissComposerRecommendation();
+          session.conversationSessionStore.composerStore.draftStore.requestFocus();
+        }}
+      >
+        <CloseIcon />
+      </IconButton>
+    </div>
   );
 });

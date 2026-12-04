@@ -3,9 +3,14 @@ import { observer, useStore } from "r-state-tree/react";
 import { parseArtifactRef } from "../../../contracts/artifacts/artifact-lineage";
 import type { CanvasTarget } from "../../../contracts/project-canvas/canvas-link";
 import { RootStore } from "../../stores/RootStore";
+import type { CakeChatSessionStore } from "../../stores/CakeChatSessionStore";
+import { cakeChatPropsFor } from "../../lib/cake-chat-props";
 import { cn } from "../../lib/utils";
 import { ConversationBreadcrumb } from "../conversation-breadcrumb";
-import { WorkspaceModeControls } from "../workspace-mode-controls";
+import { CakeChatWorkspaceControls } from "../cake-chat-workspace-controls";
+import { FocusedConversationPane } from "../focused-conversation-pane";
+import { ProjectTodoSelectionBar } from "../project-todo-selection-bar";
+import { WorkspaceChatLayout } from "../workspace-chat-layout";
 import { WorkspaceHeader } from "../ui/workspace-header";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
@@ -18,15 +23,15 @@ import { fit, useCamera, zoomAt, type Cam } from "./camera";
 import { layoutCanvas } from "./layout";
 
 export const CanvasWorkspace = observer(function CanvasWorkspace({
-  projectChatId,
+  session,
   browserMode,
 }: {
-  projectChatId: string;
+  session: CakeChatSessionStore;
   browserMode: boolean;
 }) {
   const root = useStore(RootStore);
   const store = root.projectCanvasStore;
-  const presentation = root.projectWorkbenchStore.presentationStore;
+  const projectChatId = session.sessionId;
   const title =
     root.cakeChatCollectionStore.summaries.find((item) => item.sessionId === projectChatId)
       ?.title ?? "Project";
@@ -145,25 +150,8 @@ export const CanvasWorkspace = observer(function CanvasWorkspace({
     );
   };
   const modal = searching || Boolean(target && card && revision);
-  return (
-    <div className="flex size-full min-h-0 flex-col" aria-label="Project Canvas workspace">
-      <WorkspaceHeader title={<ConversationBreadcrumb sessionId={projectChatId} />}>
-        <WorkspaceModeControls
-          mode="canvas"
-          browserHost={browserMode}
-          ideAvailable
-          terminalAvailable={root.terminalStore.available}
-          terminalOpen={root.terminalStore.open}
-          onToggleTerminal={() => void root.terminalStore.toggle()}
-          onBackToAgent={() => {
-            close();
-            void presentation.backToAgent();
-          }}
-          onOpenCanvas={() => {}}
-          onOpenBrowser={() => void presentation.openBrowser()}
-          onOpenIde={() => void presentation.openIde()}
-        />
-      </WorkspaceHeader>
+  const board = (
+    <div className="flex size-full min-h-0 flex-col">
       <div
         ref={viewport}
         aria-label="Canvas board"
@@ -391,5 +379,32 @@ export const CanvasWorkspace = observer(function CanvasWorkspace({
         )}
       </div>
     </div>
+  );
+  const workspaceNavigator = root.workspaceNavigatorStore;
+  return (
+    <WorkspaceChatLayout
+      workspace={board}
+      workspaceLabel="Project Canvas workspace"
+      workspaceHeader={
+        <WorkspaceHeader title={<ConversationBreadcrumb sessionId={projectChatId} />}>
+          <CakeChatWorkspaceControls session={session} mode="canvas" browserMode={browserMode} />
+        </WorkspaceHeader>
+      }
+      chatSidebarVisible={session.workspaceChatSidebarVisible}
+      chatSidebarWidth={workspaceNavigator.widthFor("canvas")}
+      onChatSidebarWidthChange={(width) => workspaceNavigator.setWidth("canvas", width)}
+      chatSidebar={
+        <>
+          <ProjectTodoSelectionBar todos={session.todos} />
+          <div className="min-h-0 flex-1">
+            <FocusedConversationPane
+              session={session}
+              identitySessionId={projectChatId}
+              chatProps={(session) => ({ ...cakeChatPropsFor(root, session), className: "h-full" })}
+            />
+          </div>
+        </>
+      }
+    />
   );
 });

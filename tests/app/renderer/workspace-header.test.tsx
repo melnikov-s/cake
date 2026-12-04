@@ -2,7 +2,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  ShellHeaderContext,
+  WorkspaceChromeContext,
   WorkspaceHeader,
 } from "../../../src/renderer/components/ui/workspace-header";
 import { WorkspaceModeControls } from "../../../src/renderer/components/workspace-mode-controls";
@@ -13,77 +13,63 @@ it.each([
   { browserHost: false, ideAvailable: true, names: ["Main", "VS Code", "Browser"] },
   { browserHost: true, ideAvailable: true, names: ["Main", "VS Code"] },
   { browserHost: false, ideAvailable: false, names: ["Main", "Browser"] },
-])("centers only available modes: $names", ({ browserHost, ideAvailable, names }) => {
-  render(
-    <WorkspaceHeader title="Conversation">
-      <button>Artifacts</button>
-      <WorkspaceModeControls
-        mode="normal"
-        browserHost={browserHost}
-        ideAvailable={ideAvailable}
-        terminalAvailable={false}
-        terminalOpen={false}
-        onBackToAgent={vi.fn()}
-        onOpenBrowser={vi.fn()}
-        onOpenIde={vi.fn()}
-        onToggleTerminal={vi.fn()}
-      />
-      <button>Work log</button>
-    </WorkspaceHeader>,
-  );
-  const modes = screen.getByRole("group", { name: "Conversation workspace" });
-  expect(
-    within(modes)
-      .getAllByRole("button")
-      .map((button) => button.getAttribute("aria-label")),
-  ).toEqual(names);
-  expect(modes.parentElement?.getAttribute("data-slot")).toBe("workspace-mode");
-  const actions = document.querySelector('[data-slot="workspace-actions"]')!;
-  expect(
-    within(actions as HTMLElement)
-      .getAllByRole("button")
-      .map((button) => button.getAttribute("aria-label") ?? button.textContent),
-  ).toEqual(["Artifacts", "Terminal", "Work log"]);
-  expect(screen.getByRole("button", { name: "Terminal" }).hasAttribute("disabled")).toBe(true);
-});
+])(
+  "puts only available modes in the shell's separate mode target: $names",
+  ({ browserHost, ideAvailable, names }) => {
+    const mode = document.createElement("div");
+    const actions = document.createElement("div");
+    document.body.append(mode, actions);
+    const view = render(
+      <WorkspaceChromeContext value={{ mode, actions }}>
+        <WorkspaceHeader title="Conversation">
+          <button>Artifacts</button>
+          <WorkspaceModeControls
+            mode="normal"
+            browserHost={browserHost}
+            ideAvailable={ideAvailable}
+            terminalAvailable={false}
+            terminalOpen={false}
+            onBackToAgent={vi.fn()}
+            onOpenBrowser={vi.fn()}
+            onOpenIde={vi.fn()}
+            onToggleTerminal={vi.fn()}
+          />
+          <button>Work log</button>
+        </WorkspaceHeader>
+      </WorkspaceChromeContext>,
+    );
+    try {
+      expect(screen.getByRole("banner").textContent).toBe("Conversation");
+      expect(
+        within(mode)
+          .getAllByRole("button")
+          .map((button) => button.getAttribute("aria-label")),
+      ).toEqual(names);
+      expect(
+        within(actions)
+          .getAllByRole("button")
+          .map((button) => button.getAttribute("aria-label") ?? button.textContent),
+      ).toEqual(["Artifacts", "Terminal", "Work log"]);
+      expect(
+        within(actions).getByRole("button", { name: "Terminal" }).hasAttribute("disabled"),
+      ).toBe(true);
+    } finally {
+      view.unmount();
+      mode.remove();
+      actions.remove();
+    }
+  },
+);
 
-it("keeps the compact drop-down title and actions inline without a mode slot", () => {
+it("keeps the compact drop-down title and actions inline", () => {
   render(
     <WorkspaceHeader compact title="Cake Chat" titleLeading={<button>Destination</button>}>
       <button>Close</button>
     </WorkspaceHeader>,
   );
-  const header = screen.getByRole("banner");
-  expect(header.querySelector('[data-slot="workspace-mode"]')).toBeNull();
-  expect(header.classList.contains("flex")).toBe(true);
   expect(
-    within(header)
+    within(screen.getByRole("banner"))
       .getAllByRole("button")
       .map((button) => button.textContent),
   ).toEqual(["Destination", "Close"]);
-});
-
-it("centers the shell header's mode group on the window so switching modes never shifts it", () => {
-  const target = document.createElement("div");
-  document.body.append(target);
-  try {
-    render(
-      <ShellHeaderContext value={target}>
-        <WorkspaceHeader title="Conversation">
-          <button>Artifacts</button>
-        </WorkspaceHeader>
-      </ShellHeaderContext>,
-    );
-    const header = target.querySelector('[data-slot="workspace-header"]')!;
-    // The first track ends at 50vw independently of accessory/navigator widths so the mode
-    // switcher stays locked in place across Chat, VS Code, Browser, Canvas, and sidebar toggles.
-    expect(header.className).toContain(
-      "grid-cols-[minmax(0,calc(50vw-var(--project-rail-width,0px)-var(--workspace-header-start)))_0px_minmax(0,1fr)]",
-    );
-    expect(header.querySelector('[data-slot="workspace-mode"]')!.className).toContain(
-      "justify-center",
-    );
-  } finally {
-    target.remove();
-  }
 });

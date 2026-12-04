@@ -282,9 +282,10 @@ for (const scope of ["global", "session", "project-sessions", "project-chats"] a
           lineageId: original.lineageId,
           target: original.target,
         });
-        await expect(
-          page.getByRole("button", { name: "Widget tab: Shared dashboard", exact: true }),
-        ).toHaveAttribute("aria-pressed", "true");
+        await expect(page.getByRole("button", { name: "Widgets", exact: true })).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
         await expect(panel).toBeVisible();
         await expect(
           panel.locator("iframe").contentFrame().getByText("Shared count: 1"),
@@ -293,9 +294,7 @@ for (const scope of ["global", "session", "project-sessions", "project-chats"] a
         await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
         if (scope !== "global") {
           await expect(panel).toHaveCount(0);
-          await expect(
-            page.getByRole("button", { name: "Widget tab: Shared dashboard", exact: true }),
-          ).toHaveCount(0);
+          await expect(page.getByRole("button", { name: "Widgets", exact: true })).toHaveCount(0);
         } else await expect(panel).toBeVisible();
         await openOwner();
         await expect(panel).toBeVisible();
@@ -313,9 +312,7 @@ for (const scope of ["global", "session", "project-sessions", "project-chats"] a
             await expect(
               page.getByRole("region", { name: `${mode} workspace`, exact: true }),
             ).toBeVisible();
-            await page
-              .getByRole("button", { name: "Widget tab: Shared dashboard", exact: true })
-              .click();
+            await page.getByRole("button", { name: "Widgets", exact: true }).click();
             await expect(panel).toBeVisible();
             await expect(page.locator("[data-widget-chat]")).not.toBeVisible();
             await beginDrag(page, header);
@@ -358,9 +355,7 @@ for (const scope of ["global", "session", "project-sessions", "project-chats"] a
         const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
         await workspace.getByRole("button", { name: /To-dos/ }).click();
         await expect(page.getByRole("searchbox", { name: "Search to-dos" })).toBeVisible();
-        await page
-          .getByRole("button", { name: "Widget tab: Shared dashboard", exact: true })
-          .click();
+        await page.getByRole("button", { name: "Widgets", exact: true }).click();
         expect(await iframe!.evaluate((element) => element.isConnected)).toBe(true);
         await options.click();
         await page.getByRole("button", { name: "Hide", exact: true }).click();

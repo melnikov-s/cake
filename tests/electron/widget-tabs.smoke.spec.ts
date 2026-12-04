@@ -84,9 +84,12 @@ for (const theme of ["light", "dark"] as const) {
       await expect(panel).not.toBeVisible();
       // The tab keeps its widget: one click shows it again without the menu.
       const secondTab = workspace.getByRole("button", {
-        name: "Widget tab: A second monitor with a long title for overflow inspection",
+        name: "Widgets",
         exact: true,
       });
+      await expect(secondTab).toHaveAccessibleDescription(
+        "A second monitor with a long title for overflow inspection",
+      );
       await expect(secondTab).toHaveAttribute("aria-pressed", "false");
       await secondTab.click();
       await expect(page.locator('[data-widget-attachment="second-tab"]')).toBeVisible();

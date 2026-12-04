@@ -118,9 +118,20 @@ it("shows the next-action slot only for a live pick, without changing the attent
   }
 
   publish([recommended], recommendation);
-  publish([recommended]);
-  expect(pick()).toBeNull();
+  const dismiss = screen.getByRole("button", { name: "Dismiss recommendation" });
+  fireEvent.click(dismiss);
   expectNoRow();
+  expect(session.todos.paneOpenCount).toBe(1);
+  publish([recommended], { ...recommendation });
+  expectNoRow();
+  // The next pick is eligible even when it targets the same underlying to-do.
+  publish([recommended], { ...recommendation, reason: "A new release is ready to verify." });
+  expect(pick()).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss recommendation" }));
+  publish([recommended]);
+  expectNoRow();
+  publish([recommended], { ...recommendation, reason: "A new release is ready to verify." });
+  expect(pick()).toBeTruthy();
 });
 
 it.each(["send", "reader", "navigation", "none"])(

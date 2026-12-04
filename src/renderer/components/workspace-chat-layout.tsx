@@ -64,14 +64,17 @@ export function WorkspaceChatLayout({
       style={workspaceStyle}
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <PopoverBoundaryContext.Provider value={companionRef}>
-          {workspaceHeader}
-        </PopoverBoundaryContext.Provider>
         <div className="relative flex min-h-0 min-w-0 flex-1">
           {/* The companion may take all but 5px; clip the tool surface so its toolbar never
               spills over the companion's tabs and intercepts their clicks. */}
-          <section className="min-w-0 flex-1 overflow-hidden" aria-label={workspaceLabel}>
-            {workspace}
+          <section
+            className="flex min-w-0 flex-1 flex-col overflow-hidden"
+            aria-label={workspaceLabel}
+          >
+            <PopoverBoundaryContext.Provider value={companionRef}>
+              {workspaceHeader}
+            </PopoverBoundaryContext.Provider>
+            <div className="min-h-0 flex-1">{workspace}</div>
           </section>
           {chatSidebarVisible || chatSidebarReplacement ? (
             <>

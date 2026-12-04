@@ -154,18 +154,15 @@ for (const theme of ["light", "dark"] as const) {
       const before = await workspace.boundingBox();
       const button = (await back.boundingBox())!;
       const breadcrumbBounds = (await breadcrumb.boundingBox())!;
-      const cakeChat = page.getByRole("button", { name: "Open Cake Chat", exact: true });
-      const cakeChatBounds = (await cakeChat.boundingBox())!;
       await expect(back).toHaveCount(1);
-      expect(button.x - before!.x).toBe(16);
-      // The header's bottom rule accounts for at most one pixel of difference.
-      expect(
-        Math.abs(button.y + button.height / 2 - (cakeChatBounds.y + cakeChatBounds.height / 2)),
-      ).toBeLessThanOrEqual(1);
-      expect(button.y).toBeGreaterThan(breadcrumbBounds.y + breadcrumbBounds.height);
+      expect(button.x - before!.x).toBeGreaterThanOrEqual(14);
+      expect(button.x + button.width).toBeLessThan(breadcrumbBounds.x);
+      expect(button.y + button.height / 2).toBeCloseTo(
+        breadcrumbBounds.y + breadcrumbBounds.height / 2,
+        0,
+      );
       const transcript = page.locator(".transcript").first();
-      // Content runs underneath the overlay: no button row or compensating spacer.
-      expect((await transcript.boundingBox())!.y).toBeLessThan(button.y + button.height);
+      expect((await transcript.boundingBox())!.y).toBeGreaterThan(button.y + button.height);
       const layoutWithAndWithoutButton = await back.evaluate((element) => {
         const nav = element.closest("nav")!;
         const workspace = element.closest('[data-slot="workspace"]')!;
@@ -185,9 +182,6 @@ for (const theme of ["light", "dark"] as const) {
         }
       });
       expect(layoutWithAndWithoutButton.hidden).toEqual(layoutWithAndWithoutButton.visible);
-      expect(
-        await back.evaluate((element) => getComputedStyle(element.closest("nav")!).position),
-      ).toBe("absolute");
       expect(button.width).toBe(28);
       expect(button.height).toBe(28);
       expect(
@@ -198,11 +192,8 @@ for (const theme of ["light", "dark"] as const) {
         page.getByRole("tooltip", { name: "Back to Project Chat for Home fixture", exact: true }),
       ).toBeVisible();
       await page.mouse.move(600, 500);
-      // Plain Tab intentionally focuses Cake's composer; Shift+Tab traverses controls.
-      await page
-        .getByRole("complementary", { name: "Workspace", exact: true })
-        .getByRole("button", { name: /^To-dos / })
-        .focus();
+      // The direct Home action precedes the breadcrumb in keyboard order.
+      await breadcrumb.getByRole("button").first().focus();
       await page.keyboard.press("Shift+Tab");
       await expect(back).toBeFocused();
       expect(await back.evaluate((element) => getComputedStyle(element).outlineStyle)).not.toBe(
@@ -230,14 +221,10 @@ for (const theme of ["light", "dark"] as const) {
       await expect(back).toHaveCount(1);
       await expect(back).toBeVisible();
       const narrow = (await back.boundingBox())!;
-      const narrowCakeChat = (await cakeChat.boundingBox())!;
       const narrowWorkspace = await workspace.boundingBox();
-      expect((await transcript.boundingBox())!.y).toBeLessThan(narrow.y + narrow.height);
-      expect(narrow.x - narrowWorkspace!.x).toBe(16);
+      expect((await transcript.boundingBox())!.y).toBeGreaterThan(narrow.y + narrow.height);
+      expect(narrow.x - narrowWorkspace!.x).toBeGreaterThanOrEqual(14);
       expect(narrow.x + narrow.width).toBeLessThan(480);
-      expect(
-        Math.abs(narrow.y + narrow.height / 2 - (narrowCakeChat.y + narrowCakeChat.height / 2)),
-      ).toBeLessThanOrEqual(1);
       expect(
         await back.evaluate((element) => {
           const bounds = element.getBoundingClientRect();

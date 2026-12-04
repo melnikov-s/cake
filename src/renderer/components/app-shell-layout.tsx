@@ -12,8 +12,9 @@ import { WorkspaceNavigator } from "./workspace-navigator";
 import { AppSurfaceHeader } from "./app-surface-header";
 import { ConversationFocusContext } from "../lib/conversation-focus-context";
 import { FullscreenViewportContext } from "./fullscreen-viewport-context";
+import { ConversationHistoryControls } from "./conversation-history-controls";
 import { SessionChatHomeButton } from "./session-chat-home-button";
-import { ShellHeaderContext } from "./ui/workspace-header";
+import { WorkspaceChromeContext } from "./ui/workspace-header";
 import { isMacPlatform } from "../lib/platform";
 import {
   MIN_WORKSPACE_PANEL_WIDTH,
@@ -36,12 +37,7 @@ export const AppShellLayout = observer(function AppShellLayout({
   const root = useStore(RootStore);
   const toolbar = root.settingsStore.appearance.leftToolbar.preferences;
   const autoHideRail = toolbar.autoHide;
-  const nativeEditorTitlebar =
-    workspaceMode === "vscode" && isMacPlatform && !root.props.browserHost;
-  // Without a rail under the traffic lights (VS Code, or an auto-hidden rail in any mode since
-  // fbe27cc8), headers must clear the native window controls themselves.
-  const clearsWindowControls =
-    (nativeEditorTitlebar || autoHideRail) && isMacPlatform && !root.props.browserHost;
+  const nativeWindowControls = isMacPlatform && !root.props.browserHost;
   const store = root.projectWorkbenchStore;
   const shell = root.appShellStore;
   const navigator = root.workspaceNavigatorStore;
@@ -51,20 +47,23 @@ export const AppShellLayout = observer(function AppShellLayout({
   const applicationView = shell.surface === "settings" || shell.surface === "automations";
   const shellRef = useRef<HTMLElement>(null);
   const [resizingPanel, setResizingPanel] = useState(false);
-  const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
+  const [modeTarget, setModeTarget] = useState<HTMLDivElement | null>(null);
+  const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
+  const measureRef = useRef<HTMLDivElement>(null);
   const [fullscreenViewport, setFullscreenViewport] = useState<HTMLDivElement | null>(null);
   const commandVisible = Boolean(store.commandPaneStore.pane) && !shell.applicationSurface;
   // This row spans the center and accessory, excluding the actual rail width.
   // Protect readable chat with full/slim/hidden rails without changing the saved preference.
   const [workspaceWidth, setWorkspaceWidth] = useState(0);
   useLayoutEffect(() => {
-    if (!headerTarget) return;
-    const measure = () => setWorkspaceWidth(headerTarget.getBoundingClientRect().width);
+    const element = measureRef.current;
+    if (!element) return;
+    const measure = () => setWorkspaceWidth(element.getBoundingClientRect().width);
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(headerTarget);
+    observer.observe(element);
     return () => observer.disconnect();
-  }, [headerTarget]);
+  }, []);
   const commandReserve = commandVisible
     ? Math.min(
         commandPaneWidth,
@@ -78,12 +77,8 @@ export const AppShellLayout = observer(function AppShellLayout({
     "--navigator-width": navigatorVisible ? `${accessoryWidth}px` : "0px",
     "--command-width": commandVisible ? `${Math.min(commandPaneWidth, commandMax)}px` : "0px",
   };
-  const workspaceStyle: CSSProperties & Record<"--session-home-control-inset", string> = {
-    "--session-home-control-inset":
-      !workspaceMode && root.navigationStore.sessionChatHome ? "3.5rem" : "0.5rem",
-  };
   return (
-    <ShellHeaderContext value={headerTarget}>
+    <WorkspaceChromeContext value={{ mode: modeTarget, actions: actionTarget }}>
       <main
         ref={shellRef}
         className={cn(
@@ -96,8 +91,7 @@ export const AppShellLayout = observer(function AppShellLayout({
             toolbar.layout === "full" &&
             "[--project-rail-width:15rem] max-[700px]:[--project-rail-width:15rem]",
           autoHideRail && "[--project-rail-width:0px] max-[700px]:[--project-rail-width:0px]",
-          // Match the existing native-control drag area, not the transient rail overlay.
-          clearsWindowControls &&
+          nativeWindowControls &&
             "[--window-controls-width:100px] [@media(display-mode:fullscreen)]:[--window-controls-width:0px]",
           resizingPanel && "cursor-col-resize select-none",
         )}
@@ -106,18 +100,28 @@ export const AppShellLayout = observer(function AppShellLayout({
         <div
           aria-hidden="true"
           data-slot="window-controls-drag-region"
-          className={cn(
-            "absolute left-0 top-0 z-40 h-title-bar [app-region:drag]",
-            nativeEditorTitlebar ? "w-[var(--window-controls-width)]" : "w-[100px]",
-          )}
+          className="absolute left-0 top-0 z-40 h-title-bar w-[var(--window-controls-width,0px)] [app-region:drag]"
         />
         {!applicationView && <ProjectRail autoHide={autoHideRail} />}
         <ActivityHistoryDialog />
-        <div
-          ref={setHeaderTarget}
-          data-slot="shell-header"
-          className="col-start-2 col-end-5 row-start-1 min-w-0"
-        />
+        <div ref={measureRef} aria-hidden="true" className="col-start-2 col-end-5 row-start-1" />
+        {conversationPaneVisible && (
+          // Equal outer tracks center the modes in the window regardless of the rail or panes.
+          <div
+            data-slot="workspace-native-header"
+            className="col-span-full row-start-1 grid h-[calc(var(--title-bar-height)+1px)] grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center border-b border-transparent [app-region:drag]"
+          >
+            <div className="flex min-w-0 overflow-hidden pl-[max(0.5rem,var(--window-controls-width,0px))]">
+              <ConversationHistoryControls />
+            </div>
+            <div
+              ref={setModeTarget}
+              data-slot="workspace-mode"
+              className="flex items-center justify-center [app-region:no-drag]"
+            />
+            <div ref={setActionTarget} className="flex min-w-0 justify-end pr-14 pl-2" />
+          </div>
+        )}
         <section
           data-slot="workspace"
           data-tool-workspace={workspaceMode ? "" : undefined}
@@ -134,7 +138,6 @@ export const AppShellLayout = observer(function AppShellLayout({
               ),
           )}
           data-session-id={shell.activeConversation?.sessionId}
-          style={workspaceStyle}
         >
           {!conversationPaneVisible && <AppSurfaceHeader />}
           <FullscreenViewportContext value={fullscreenViewport}>
@@ -148,7 +151,7 @@ export const AppShellLayout = observer(function AppShellLayout({
                 )}
               >
                 <div className="min-h-0 min-w-0 flex-1">{children}</div>
-                {!workspaceMode && <SessionChatHomeButton />}
+                {!conversationPaneVisible && <SessionChatHomeButton floating />}
               </div>
             </ConversationFocusContext.Provider>
           </FullscreenViewportContext>
@@ -229,6 +232,6 @@ export const AppShellLayout = observer(function AppShellLayout({
         />
         <FullscreenViewportContext value={fullscreenViewport}>{overlays}</FullscreenViewportContext>
       </main>
-    </ShellHeaderContext>
+    </WorkspaceChromeContext>
   );
 });

@@ -4472,79 +4472,81 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
     // Let layout-driven native view bounds and traffic-light positions settle.
     await page.waitForTimeout(500);
     if (state !== "terminal") {
-      const geometry = await page.locator('[data-slot="workspace-header"]').evaluate((header) => {
-        const box = header.getBoundingClientRect();
-        const titleBarHeight = Number.parseFloat(
-          getComputedStyle(document.documentElement).getPropertyValue("--title-bar-height"),
-        );
-        const actions = header.querySelector('[data-slot="workspace-actions"]')!;
-        const title = header.querySelector('[data-slot="workspace-title"]')!;
-        const navigator = document.querySelector('[data-slot="workspace-navigator"] > header');
-        return {
-          titleBarHeight,
-          headerHeight: box.height,
-          border: getComputedStyle(header).borderBottomWidth,
-          titleCenter: title.getBoundingClientRect().y + title.getBoundingClientRect().height / 2,
-          actionsCenter:
-            actions.getBoundingClientRect().y + actions.getBoundingClientRect().height / 2,
-          // Only a navigator header sharing the title row must share its bottom rule.
-          navigatorBottom:
-            navigator && navigator.getBoundingClientRect().top < box.bottom
-              ? navigator.getBoundingClientRect().bottom
-              : undefined,
-          headerBottom: box.bottom,
-          modeTray: (() => {
-            const group = header.querySelector('[aria-label="Conversation workspace"]')!;
-            const bounds = group.getBoundingClientRect();
-            const buttons = [...group.querySelectorAll("button")].map((button) =>
-              button.getBoundingClientRect(),
-            );
-            return {
-              height: bounds.height,
-              bottom: bounds.bottom,
-              buttons: buttons.map((button) => [button.width, button.height]),
-              gaps: buttons.slice(1).map((b, index) => b.left - buttons[index]!.right),
-            };
-          })(),
-          sessionTools: (() => {
-            const group = header.querySelector('[data-slot="session-tools"]')!;
-            const buttons = [...group.querySelectorAll("button")];
-            const bounds = buttons.map((button) => button.getBoundingClientRect());
-            return {
-              names: buttons.map((button) => button.getAttribute("aria-label")),
-              gaps: bounds.slice(1).map((b, index) => b.left - bounds[index]!.right),
-              height: group.getBoundingClientRect().height,
-              bottom: group.getBoundingClientRect().bottom,
-            };
-          })(),
-          windowCenter: window.innerWidth / 2,
-          vsCodeCenter: (() => {
-            const b = header.querySelector('[aria-label="VS Code"]')?.getBoundingClientRect();
-            return b && b.x + b.width / 2;
-          })(),
-          // Every title-bar control shares one hit-target size and centerline.
-          controls: [
-            ...actions.querySelectorAll("button"),
-            ...document.querySelectorAll('[data-slot="shell-workspace-controls"] button'),
-          ].map((button) => {
-            const b = button.getBoundingClientRect();
-            return {
-              name: button.getAttribute("aria-label"),
-              x: b.x,
-              width: b.width,
-              height: b.height,
-              center: b.y + b.height / 2,
-            };
-          }),
-          buttonsContained: [...actions.querySelectorAll("button")].every((button) => {
-            const b = button.getBoundingClientRect();
-            return b.top >= box.top && b.bottom <= box.bottom;
-          }),
-        };
-      });
+      const geometry = await page
+        .locator('[data-slot="workspace-native-header"]')
+        .evaluate((header) => {
+          const box = header.getBoundingClientRect();
+          const titleBarHeight = Number.parseFloat(
+            getComputedStyle(document.documentElement).getPropertyValue("--title-bar-height"),
+          );
+          const actions = header.querySelector('[data-slot="workspace-actions"]')!;
+          const title = document.querySelector('[data-slot="workspace-title"]')!;
+          const navigator = document.querySelector('[data-slot="workspace-navigator"] > header');
+          return {
+            titleBarHeight,
+            headerHeight: box.height,
+            border: getComputedStyle(header).borderBottomWidth,
+            titleBelowBar: title.getBoundingClientRect().top >= box.bottom,
+            actionsCenter:
+              actions.getBoundingClientRect().y + actions.getBoundingClientRect().height / 2,
+            // Only a navigator header sharing the title row must share its bottom rule.
+            navigatorBottom:
+              navigator && navigator.getBoundingClientRect().top < box.bottom
+                ? navigator.getBoundingClientRect().bottom
+                : undefined,
+            headerBottom: box.bottom,
+            modeTray: (() => {
+              const group = header.querySelector('[aria-label="Conversation workspace"]')!;
+              const bounds = group.getBoundingClientRect();
+              const buttons = [...group.querySelectorAll("button")].map((button) =>
+                button.getBoundingClientRect(),
+              );
+              return {
+                height: bounds.height,
+                bottom: bounds.bottom,
+                buttons: buttons.map((button) => [button.width, button.height]),
+                gaps: buttons.slice(1).map((b, index) => b.left - buttons[index]!.right),
+              };
+            })(),
+            sessionTools: (() => {
+              const group = header.querySelector('[data-slot="session-tools"]')!;
+              const buttons = [...group.querySelectorAll("button")];
+              const bounds = buttons.map((button) => button.getBoundingClientRect());
+              return {
+                names: buttons.map((button) => button.getAttribute("aria-label")),
+                gaps: bounds.slice(1).map((b, index) => b.left - bounds[index]!.right),
+                height: group.getBoundingClientRect().height,
+                bottom: group.getBoundingClientRect().bottom,
+              };
+            })(),
+            windowCenter: window.innerWidth / 2,
+            vsCodeCenter: (() => {
+              const b = header.querySelector('[aria-label="VS Code"]')?.getBoundingClientRect();
+              return b && b.x + b.width / 2;
+            })(),
+            // Every title-bar control shares one hit-target size and centerline.
+            controls: [
+              ...actions.querySelectorAll("button"),
+              ...document.querySelectorAll('[data-slot="shell-workspace-controls"] button'),
+            ].map((button) => {
+              const b = button.getBoundingClientRect();
+              return {
+                name: button.getAttribute("aria-label"),
+                x: b.x,
+                width: b.width,
+                height: b.height,
+                center: b.y + b.height / 2,
+              };
+            }),
+            buttonsContained: [...actions.querySelectorAll("button")].every((button) => {
+              const b = button.getBoundingClientRect();
+              return b.top >= box.top && b.bottom <= box.bottom;
+            }),
+          };
+        });
       expect(geometry.headerHeight).toBe(geometry.titleBarHeight + 1);
       expect(geometry.border).toBe("1px");
-      expect(geometry.titleCenter).toBe(geometry.titleBarHeight / 2);
+      expect(geometry.titleBelowBar).toBe(true);
       expect(geometry.actionsCenter).toBe(geometry.titleBarHeight / 2);
       expect(geometry.buttonsContained).toBe(true);
       expect(geometry.modeTray.height).toBe(26);
@@ -4625,7 +4627,7 @@ const titleBarSideChatsScenario: VisualCaptureScenario = {
         exact: true,
       })
       .click();
-    const header = page.locator('[data-slot="workspace-header"]');
+    const header = page.locator('[data-slot="workspace-native-header"]');
     const trigger = header.getByRole("button", {
       name: state === "empty" ? "Side chats" : "Side chats, 1 open",
       exact: true,
@@ -5564,9 +5566,9 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
     async prepare(page, state) {
       // Startup selects Cake Chat; this chrome fixture does not require a session transcript.
       await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
-      const header = page.locator('[data-slot="workspace-header"]');
+      const header = page.locator('[data-slot="workspace-native-header"]');
       await expect(
-        header.locator('[data-slot="workspace-title"] [aria-current="page"]'),
+        page.locator('[data-slot="workspace-title"] [aria-current="page"]'),
       ).toContainText("Cake Chat");
       const artifact = header.getByRole("button", { name: `${count} artifacts`, exact: true });
       const chats = header.getByRole("button", { name: "Side chats, 1 open", exact: true });
@@ -5588,7 +5590,7 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
           text.selectNodeContents(badge);
           const digits = text.getBoundingClientRect();
           const neighbors = button
-            .closest('[data-slot="workspace-header"]')!
+            .closest('[data-slot="workspace-native-header"]')!
             .querySelectorAll("button");
           return {
             background: getComputedStyle(badge).backgroundColor,
@@ -5713,7 +5715,7 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
       }
       await page.waitForFunction(() => document.fonts.status === "loaded");
     },
-    region: (page) => page.locator('[data-slot="workspace-header"]'),
+    region: (page) => page.locator('[data-slot="workspace-native-header"]'),
   };
 }
 

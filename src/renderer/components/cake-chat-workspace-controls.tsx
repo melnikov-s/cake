@@ -38,7 +38,10 @@ export const CakeChatWorkspaceControls = observer(function CakeChatWorkspaceCont
           terminalOpen={terminal.open}
           browserHost={browserMode}
           ideAvailable={Boolean(root.workspaceProjectPath)}
-          onBackToAgent={() => void presentation.backToAgent()}
+          onBackToAgent={() => {
+            if (mode === "canvas") root.projectCanvasStore.closeReview();
+            void presentation.backToAgent();
+          }}
           onOpenBrowser={() => void presentation.openBrowser()}
           onOpenIde={() => void presentation.openIde()}
           onOpenCanvas={

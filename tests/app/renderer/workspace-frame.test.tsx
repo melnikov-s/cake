@@ -585,7 +585,10 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
       within(screen.getByRole("group", { name: "Companion content" })).getByRole("button", {
         name,
       });
-    const tabName = tab === "todos" ? "Todos" : "Sessions";
+    const selectToolTab = async () => {
+      if (tab === "todos") act(() => f.root.workspaceNavigatorStore.show("todos"));
+      else await f.user.click(companionTab("Sessions"));
+    };
     const modeName = mode === "browser" ? "Browser" : "VS Code";
     const programmaticEntry = async () => {
       await act(async () => {
@@ -618,15 +621,18 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
     else await programmaticEntry();
     expect(companionTab("Chat").getAttribute("aria-pressed")).toBe("true");
 
-    // Manual selection, projection refresh, and repeated same-mode entry keep the chosen tab.
-    await f.user.click(companionTab(tabName));
+    // Manual selection or a direct To-dos action survives a refresh in the same mode.
+    await selectToolTab();
     act(() =>
       applySnapshot(f.models.projects, {
         projects: [projectRecord({ path: "/project", name: "Refreshed project" })],
       }),
     );
     await programmaticEntry();
-    expect(companionTab(tabName).getAttribute("aria-pressed")).toBe("true");
+    expect(f.root.workspaceNavigatorStore.companionTab).toBe(tab);
+    if (tab === "todos")
+      expect(screen.getByRole("searchbox", { name: "Search to-dos" })).toBeDefined();
+    else expect(companionTab("Sessions").getAttribute("aria-pressed")).toBe("true");
 
     await f.user.click(screen.getByRole("button", { name: "Main" }));
     expect(mainTab().getAttribute("aria-pressed")).toBe("true");
@@ -635,7 +641,7 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
     expect(companionTab("Chat").getAttribute("aria-pressed")).toBe("true");
 
     // Switching directly between the two tool modes is also a fresh entry.
-    await f.user.click(companionTab(tabName));
+    await selectToolTab();
     await f.user.click(
       screen.getByRole("button", {
         name: mode === "browser" ? "VS Code" : "Browser",

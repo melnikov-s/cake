@@ -61,11 +61,6 @@ export const WidgetAttachment = observer(function WidgetAttachment({
           )
             placement?.pointer(event, attachment);
         }}
-        style={
-          attachment.slot === "top" || attachment.slot === "left"
-            ? { paddingLeft: "var(--session-home-control-inset, 0.5rem)" }
-            : undefined
-        }
       >
         <button
           type="button"

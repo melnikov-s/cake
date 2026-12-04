@@ -133,7 +133,7 @@ export function createInterfaceIconsScenario(
         page.locator(".workbench-composer").getByRole("button", { name: "Send", exact: true }),
         18,
       );
-      const header = page.locator('[data-slot="workspace-header"]');
+      const header = page.locator('[data-slot="workspace-native-header"]');
       await expectGlyph(header.getByRole("button", { name: /^\d+ artifacts$/ }), 18);
 
       if (state === "terminal") {

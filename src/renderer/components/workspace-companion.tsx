@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { WorkspaceTabStrip } from "./workspace-tab-strip";
-import { ChatIcon, SessionsIcon, TodoIcon, UserIcon } from "./ui/icons";
+import { ChatIcon, SessionsIcon, UserIcon } from "./ui/icons";
 import { RootStore } from "../stores/RootStore";
 import { cn } from "../lib/utils";
 import { WorkspaceNavigatorContent } from "./workspace-navigator-content";
@@ -13,8 +13,7 @@ export const WorkspaceCompanion = observer(function WorkspaceCompanion({
   children: ReactNode;
 }) {
   const navigator = useStore(RootStore).workspaceNavigatorStore;
-  const chat = navigator.companionTab === "chat";
-  const todos = !navigator.showingWidget && navigator.companionTab === "todos";
+  const chat = !navigator.showingWidget && navigator.companionTab === "chat";
   const sessions = !navigator.showingWidget && navigator.companionTab === "sessions";
   return (
     <div
@@ -31,13 +30,6 @@ export const WorkspaceCompanion = observer(function WorkspaceCompanion({
               icon: <ChatIcon />,
               active: chat,
               onSelect: () => navigator.showChat(),
-            },
-            {
-              id: "todos",
-              label: "Todos",
-              icon: <TodoIcon />,
-              active: todos,
-              onSelect: () => navigator.show("todos"),
             },
             {
               id: "sessions",

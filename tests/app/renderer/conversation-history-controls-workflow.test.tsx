@@ -30,7 +30,7 @@ afterEach(() => {
 
 function controls() {
   const group = screen.getByRole("group", { name: "Conversation history" });
-  expect(group.closest('[data-slot="workspace-header"]')).not.toBeNull();
+  expect(group.closest('[data-slot="workspace-native-header"]')).not.toBeNull();
   return {
     back: within(group).getByRole<HTMLButtonElement>("button", {
       name: "Go back in session history",
