@@ -61,8 +61,10 @@ for (const references of [false, true]) {
         await composer.fill(prefix + suffix);
         await composer.evaluate(
           (element: ComposerInputElement, at) => element.setSelectionRange(at, at),
-          prefix.length,
+          prefix.length - 1,
         );
+        // Native selection changes must reach React's selection listener.
+        await composer.press("ArrowRight");
         await configure({ ready: true, speech: true, text: raw });
         await expect.poll(draft).toBe(prefix + raw + suffix);
         const offer = page.getByRole("button", { name: "Clean up dictation", exact: true });
@@ -170,6 +172,59 @@ for (const method of ["Enter", "Send"]) {
     }
   });
 }
+
+test("resuming speech cancels manual cleanup; the voice command sends only the dictated draft", async () => {
+  test.setTimeout(60_000);
+  const obsolete = Promise.withResolvers<string>();
+  const calls: string[] = [];
+  const server = await startFixtureModelServer({
+    assistant: () => fixtureTextReply("Received."),
+    dictationCleanup: (body) => {
+      calls.push(body);
+      return calls.length === 1 ? obsolete.promise : cleanReply(cleaned);
+    },
+  });
+  const { root, configure, launch } = await dictationFixture({
+    dictationEnabled: true,
+    voiceSend: true,
+    providerUrl: server.baseUrl,
+    cleanupPrompt,
+  });
+  try {
+    await configure({ ready: true, speech: false });
+    const application = await launch();
+    try {
+      const page = await application.firstWindow();
+      await openSession(page, "Explain this");
+      const composer = page.getByRole("combobox", { name: "Message", exact: true });
+      await composer.click();
+      await expect(page.locator('[data-slot="dictation-indicator"]')).toHaveText("Listening");
+      await configure({ ready: true, speech: true, text: raw });
+      await expect(composer).toHaveValue(raw);
+      await configure({ ready: true, speech: false, text: raw });
+      await page.getByRole("button", { name: "Clean up dictation", exact: true }).click();
+      await expect.poll(() => calls.length).toBe(1);
+      await configure({ ready: true, speech: true, text: "Send it." });
+      await expect(composer).toHaveValue(raw + " Send it.");
+      await expect(page.locator('[data-slot="dictation-cleanup"]')).toHaveCount(0);
+      obsolete.resolve(cleanReply("Obsolete result"));
+      await configure({ ready: true, speech: false, text: "Send it." });
+      await expect.poll(() => server.assistantRequests.length).toBe(1);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toContain(raw);
+      expect(calls[1]).not.toContain("Send it.");
+      expect(server.assistantRequests[0]).toContain(cleaned);
+      expect(server.assistantRequests[0]).not.toContain("Obsolete result");
+      await expect(composer).toHaveValue("");
+    } finally {
+      await application.close();
+    }
+  } finally {
+    obsolete.resolve(cleanReply("Obsolete result"));
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("failed manual cleanup can be retried; undo invalidates the in-flight retry", async () => {
   test.setTimeout(60_000);

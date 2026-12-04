@@ -2,6 +2,7 @@ import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../../scripts/queued-electron.mjs";
+import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { cakeWorkspaceSessionDirectory } from "../../../src/services/pi/runtime/session-discovery";
 import { store, windowStateChildren, windowStateDocument } from "../../fixtures/window-state";
 
@@ -145,32 +146,38 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
         : {}),
     }),
   );
+  const appData = {
+    projects: [{ path: project, name: "project", addedAt: timestamp, lastOpenedAt: timestamp }],
+    ...(options.modelReferences
+      ? {
+          modelPresets: [
+            {
+              id: "00000000-0000-4000-8000-000000000001",
+              name: "Reference fixture",
+              provider: "anthropic",
+              modelId: "fixture",
+              thinkingLevel: "off",
+              fastMode: false,
+            },
+          ],
+        }
+      : {}),
+  };
   await writeFile(
     join(cakeHome, "state", "application.json"),
-    JSON.stringify({
-      schemaVersion: 1,
-      ...(options.cleanupPrompt
+    JSON.stringify(
+      options.cleanupPrompt
         ? {
-            utilityModel: { provider: "fixture", modelId: "fixture", thinkingLevel: "off" },
-            cakePrompts: { dictationCleanup: options.cleanupPrompt },
+            version: 11,
+            data: {
+              ...defaultApplicationState(),
+              ...appData,
+              utilityModel: { provider: "fixture", modelId: "fixture", thinkingLevel: "off" },
+              cakePrompts: { dictationCleanup: options.cleanupPrompt },
+            },
           }
-        : {}),
-      projects: [{ path: project, name: "project", addedAt: timestamp, lastOpenedAt: timestamp }],
-      ...(options.modelReferences
-        ? {
-            modelPresets: [
-              {
-                id: "00000000-0000-4000-8000-000000000001",
-                name: "Reference fixture",
-                provider: "anthropic",
-                modelId: "fixture",
-                thinkingLevel: "off",
-                fastMode: false,
-              },
-            ],
-          }
-        : {}),
-    }),
+        : { schemaVersion: 1, ...appData },
+    ),
   );
   await writeFile(
     join(sessions, `1970-01-01T00-00-00-000Z_${sessionId}.jsonl`),

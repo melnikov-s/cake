@@ -4,6 +4,7 @@ import { useOptionalStore } from "r-state-tree/react";
 import type { ComposerInputElement } from "../lib/composer-input-element";
 import { DictationStore, type DictationTarget } from "../stores/DictationStore";
 import { applyInputEdit, inputSelection } from "../lib/input-edit";
+import type { ProvisionalTextSpan } from "./provisional-text";
 
 /** DOM-only adapter: the Store owns capture, focus generations, and inference policy. */
 export function useDictationInput(
@@ -54,7 +55,7 @@ export function useDictationInput(
     },
     get applyCleanup() {
       if (!cleanupRef.current) return undefined;
-      return (span, text) => {
+      return (span: ProvisionalTextSpan, text: string) => {
         const element = input.current;
         if (
           !enabledRef.current ||

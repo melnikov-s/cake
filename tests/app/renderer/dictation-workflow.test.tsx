@@ -516,12 +516,15 @@ describe("Dictation writing-field workflow", () => {
     await f.audio.push(new Float32Array(16_384).fill(0.1));
     expect(message().value).toBe("Typed Yeah.");
     await f.audio.push(new Float32Array(24_576));
+    expect(message().value).toBe("Typed Yeah, carry on.");
+    const store = f.root.dictationStore;
+    await act(() => store.cleanComposerAtPause(store.activeTargetId!));
     expect(message().value).toBe("Typed Yeah."); // cleanup output must stay
     interim = "yeah";
     finalText = "yeah";
     await f.audio.push(new Float32Array(16_384).fill(0.1));
     await f.audio.push(new Float32Array(24_576));
-    expect(message().value).toBe("Typed Yeah. Yeah.");
+    expect(message().value).toBe("Typed Yeah. yeah");
   });
 
   it("does not let a stale finalized filter callback erase a subsequent manual edit", async () => {
@@ -926,6 +929,9 @@ describe("Dictation writing-field workflow", () => {
     text = "Some ordinary words";
     await f.audio.push(new Float32Array(16_384).fill(0.1));
     await f.audio.push(new Float32Array(49_152));
+    expect(message().value).toBe("Some ordinary words");
+    const store = f.root.dictationStore;
+    await act(() => store.cleanComposerAtPause(store.activeTargetId!));
     expect(message().value).toBe("send it");
     expect(f.prompt).not.toHaveBeenCalled();
   });
@@ -1076,12 +1082,14 @@ describe("Dictation writing-field workflow", () => {
     expect(f.prompt).toHaveBeenCalledOnce();
   });
 
-  it("preserves prior speech when manual Send overlaps pause-finalization cleanup", async () => {
+  it("preserves prior speech when Enter supersedes pending explicit pause cleanup", async () => {
     let text = "";
+    const obsolete = deferred<string>();
     const cleaned = deferred<string>();
-    const postProcessDictation = vi.fn<Client["workspaces"]["postProcessDictation"]>(
-      () => cleaned.promise,
-    );
+    const postProcessDictation = vi
+      .fn<Client["workspaces"]["postProcessDictation"]>()
+      .mockImplementationOnce(() => obsolete.promise)
+      .mockImplementationOnce(() => cleaned.promise);
     const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async (input) => {
       const result = text;
       if (input.final) text = ""; // native final releases the rolling transcript
@@ -1098,8 +1106,17 @@ describe("Dictation writing-field workflow", () => {
     text = "previous words";
     await f.audio.push(new Float32Array(16_384).fill(0.1));
     await f.audio.push(new Float32Array(49_152));
+    const store = f.root.dictationStore;
+    expect(postProcessDictation).not.toHaveBeenCalled();
+    act(() => {
+      void store.cleanComposerAtPause(store.activeTargetId!);
+    });
     await waitFor(() => expect(postProcessDictation).toHaveBeenCalledOnce());
     await f.user.keyboard("{Enter}");
+    expect(postProcessDictation.mock.calls[0]![1]?.signal?.aborted).toBe(true);
+    expect(postProcessDictation).toHaveBeenCalledTimes(2);
+    await act(async () => obsolete.resolve("Stale result"));
+    expect(f.prompt).not.toHaveBeenCalled();
     await act(async () => cleaned.resolve("Previous words."));
     await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
     expect(f.prompt).toHaveBeenCalledWith(
@@ -3165,13 +3182,13 @@ describe("Dictation writing-field workflow", () => {
   });
 
   for (const [mode, minimum, length, cleaned] of [
-    ["utility", 280, 279, false],
+    ["utility", 280, 279, true],
     ["utility", 280, 280, true],
     ["utility", 280, 281, true],
     ["utility", 0, 2, true],
     ["raw", 0, 281, false],
   ] as const) {
-    it(`dictation uses shared cleanup policy: ${mode}, minimum ${minimum}, length ${length}`, async () => {
+    it(`composer submit bypasses the automatic minimum only in utility mode: ${mode}, minimum ${minimum}, length ${length}`, async () => {
       const cleanup = speechCleanupFixture(minimum);
       using f = renderDictation({
         client: { workspaces: { postProcessDictation: cleanup.postProcess } },
@@ -3179,7 +3196,7 @@ describe("Dictation writing-field workflow", () => {
       await f.user.selectOptions(screen.getByRole("combobox", { name: "Text processing" }), mode);
       await f.user.click(screen.getByRole("switch", { name: "Dictation mode" }));
       await f.user.click(message());
-      await f.audio.push(new Float32Array(12_800));
+      await f.audio.push(new Float32Array(16_384).fill(0.1));
       const raw = "x".repeat(length);
       await f.recognize(0, raw);
       await f.user.keyboard("{Enter}");
@@ -3207,18 +3224,16 @@ describe("Dictation writing-field workflow", () => {
     await fixture.user.type(message(), "Typed prefix: ");
     await fixture.user.click(mode());
     await fixture.user.click(message());
-    await fixture.audio.push(new Float32Array(12_800));
+    await fixture.audio.push(new Float32Array(16_384).fill(0.1));
     await fixture.recognize(0, "Um, use Redis. Never mind, scratch that. Use SQLite.");
     await fixture.user.keyboard("{Enter}");
     await fixture.recognize(1, "Um, use Redis. Never mind, scratch that. Use SQLite.");
     expect(postProcessDictation).toHaveBeenCalledWith(
       "Um, use Redis. Never mind, scratch that. Use SQLite.",
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      { signal: expect.any(AbortSignal), explicit: true },
     );
     expect(fixture.prompt).not.toHaveBeenCalled();
-    const pending = document.querySelector('[data-slot="provisional-text"]');
-    expect(pending?.textContent).toBe("Um, use Redis. Never mind, scratch that. Use SQLite.");
-    expect(pending?.className).toContain("text-muted-foreground");
+    expect(document.querySelector('[data-slot="provisional-text"]')).toBeNull();
     expect(message().value).toBe(
       "Typed prefix: Um, use Redis. Never mind, scratch that. Use SQLite.",
     );
@@ -3244,6 +3259,7 @@ describe("Dictation writing-field workflow", () => {
     await fixture.user.type(message(), "Typed prefix: ");
     await fixture.user.click(mode());
     await fixture.user.click(message());
+    await fixture.audio.push(new Float32Array(4096).fill(0.1));
     await fixture.user.keyboard("{Enter}");
     await fixture.recognize(0, "Use Redis. Never mind, scratch that.");
     await act(async () => result.resolve(""));
@@ -3301,20 +3317,14 @@ describe("Dictation writing-field workflow", () => {
     expect(fixture.prompt).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { changed: false, pending: false },
-    { changed: true, pending: false },
-    { changed: false, pending: true },
-    { changed: true, pending: true },
-  ])(
-    "after a three-second pause Enter reuses cleanup unless text changed ($changed, pending $pending)",
-    async ({ changed, pending }) => {
-      let raw = "We need to. Do that.";
-      const result = deferred<string>();
+  it.each([false, true])(
+    "quiet speech offers cleanup without a model call (clean manually: %s)",
+    async (manual) => {
+      const raw = "We need to. Do that.";
+      const cleaned = "We need to do that.";
       const postProcessDictation = vi
         .fn<Client["workspaces"]["postProcessDictation"]>()
-        .mockImplementationOnce(() => result.promise)
-        .mockResolvedValue("We need to do that. Next question?");
+        .mockResolvedValue(cleaned);
       using fixture = renderDictation({
         client: {
           dictation: { transcribe: async () => raw },
@@ -3327,36 +3337,30 @@ describe("Dictation writing-field workflow", () => {
       );
       await fixture.user.click(mode());
       await fixture.user.click(message());
+      const store = fixture.root.dictationStore;
       await fixture.audio.push(new Float32Array(16_384).fill(0.1));
-      expect(postProcessDictation).not.toHaveBeenCalled();
-      // Eleven detector frames are 2.816 seconds: not yet a cleanup trigger.
-      for (let i = 0; i < 11; i++) await fixture.audio.push(new Float32Array(4096));
-      expect(postProcessDictation).not.toHaveBeenCalled();
+      expect(message().value).toBe(raw);
+      for (let i = 0; i < 3; i++) await fixture.audio.push(new Float32Array(4096));
+      expect(store.composerCleanupOffer).toBeUndefined();
       await fixture.audio.push(new Float32Array(4096));
-      await waitFor(() => expect(postProcessDictation).toHaveBeenCalledOnce());
-      // More silence does not cause another call.
-      for (let i = 0; i < 4; i++) await fixture.audio.push(new Float32Array(4096));
-      expect(postProcessDictation).toHaveBeenCalledOnce();
-      if (!pending) {
-        await act(async () => result.resolve("We need to do that."));
-        expect(message().value).toBe("We need to do that.");
-        expect(document.querySelector('[data-slot="provisional-text"]')).toBeNull();
+      expect(store.composerCleanupOffer?.status).toBe("available");
+      expect(message().value).toBe(raw);
+      expect(postProcessDictation).not.toHaveBeenCalled();
+      if (manual) {
+        await act(() => store.cleanComposerAtPause(store.activeTargetId!));
+        expect(message().value).toBe(cleaned);
       }
-      if (changed) raw = "We need to. Do that. Next question?";
       await fixture.user.keyboard("{Enter}");
-      if (pending) {
-        expect(fixture.prompt).not.toHaveBeenCalled();
-        await act(async () => result.resolve("We need to do that."));
-      }
       await waitFor(() =>
-        expect(fixture.prompt).toHaveBeenCalledWith(
-          expect.objectContaining({
-            text: changed ? "We need to do that. Next question?" : "We need to do that.",
-          }),
+        expect(fixture.prompt).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ text: cleaned }),
           expect.any(Object),
         ),
       );
-      expect(postProcessDictation).toHaveBeenCalledTimes(changed ? 2 : 1);
+      expect(postProcessDictation).toHaveBeenCalledExactlyOnceWith(raw, {
+        explicit: true,
+        signal: expect.any(AbortSignal),
+      });
     },
   );
 

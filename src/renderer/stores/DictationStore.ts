@@ -300,6 +300,8 @@ export class DictationStore extends Store<{
     if (!this.enabled) return;
     if (muted) {
       this.engaged = false;
+      if (this.utterance && !this.utterance.finishing)
+        this.sealComposerSpeech(this.utterance, false);
       this.endUtterance(false, "muted");
       this.phase = "paused";
     } else {
@@ -499,6 +501,7 @@ export class DictationStore extends Store<{
   async setEnabled(enabled: boolean) {
     const revision = ++this.modeRevision;
     this.enabled = enabled;
+    if (!enabled) this.composerRaw = undefined;
     this.recoveryAttempt = 0;
     this.submission = undefined;
     this.engaged = false;
@@ -702,6 +705,7 @@ export class DictationStore extends Store<{
   stop(id: string) {
     if (this.target?.id !== id) return;
     this.stoppedTargetId = id;
+    if (this.utterance && !this.utterance.finishing) this.sealComposerSpeech(this.utterance, false);
     this.pauseCapture("stopped");
   }
   async prepareSubmission(owner: string): Promise<DictationSubmission | undefined> {
@@ -1156,16 +1160,11 @@ export class DictationStore extends Store<{
     const entry = this.composerRaw;
     const run = this.utterance;
     if (!offer || offer.targetId !== id || offer.status === "cleaning" || !entry || !run) return;
-    this.composerCleanupOffer = { ...offer, status: "cleaning" };
+    const cleaning: ComposerCleanupOffer = { ...offer, status: "cleaning" };
+    this.composerCleanupOffer = cleaning;
     const result = await this.requestComposerCleanup(entry);
-    if (result === "stale" || this.utterance !== run) return;
-    if (result === "failed") {
-      this.composerCleanupOffer = { ...offer, status: "failed" };
-      return;
-    }
-    this.composerCleanupOffer = undefined;
-    this.composerRaw = undefined;
-    run.target.begin();
+    if (this.composerCleanupOffer === cleaning)
+      this.composerCleanupOffer = result === "failed" ? { ...offer, status: "failed" } : undefined;
   }
   private async cleanComposerForSend(target: DictationTarget) {
     this.hideComposerCleanup();
@@ -1193,7 +1192,9 @@ export class DictationStore extends Store<{
       if (this.composerCleanupRequest === controller) this.composerCleanupRequest = undefined;
     }
     if (signal.aborted || this.composerRaw !== entry) return "stale";
-    return target.applyCleanup?.(span, text) ? "applied" : "stale";
+    if (!target.applyCleanup?.(span, text)) return "stale";
+    if (this.composerRaw === entry) this.composerRaw = undefined;
+    return "applied";
   }
   private scheduleCleanup(run: Utterance) {
     if (

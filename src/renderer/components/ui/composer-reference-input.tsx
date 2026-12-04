@@ -100,7 +100,7 @@ function referenceTail(element: ComposerInputElement, offset: number) {
   const range = document.createRange();
   range.setStart(...point(element, offset));
   range.collapse(true);
-  return range.getBoundingClientRect();
+  return range.getBoundingClientRect?.();
 }
 
 /** Small atomic-token editor. The authoritative value remains ordinary message text. */

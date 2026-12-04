@@ -5,7 +5,7 @@ import { IconButton } from "./icon-button";
 import { SparkleIcon } from "./icons";
 import { LoadingSpinner } from "./loading-state";
 
-function textareaTail(element: HTMLTextAreaElement, end: number): DOMRect {
+function textareaTail(element: HTMLTextAreaElement, end: number): DOMRect | undefined {
   const style = getComputedStyle(element);
   const bounds = element.getBoundingClientRect();
   // Measure a real Range in a wrapping mirror, without mutating the editor or its selection.
@@ -33,7 +33,7 @@ function textareaTail(element: HTMLTextAreaElement, end: number): DOMRect {
     const range = document.createRange();
     range.setStart(text, end);
     range.collapse(true);
-    return range.getBoundingClientRect();
+    return range.getBoundingClientRect?.();
   } finally {
     mirror.remove();
   }
@@ -48,7 +48,7 @@ export function DictationCleanupButton({
   anchor: RefObject<ComposerInputElement | null>;
   offer: ComposerCleanupOffer;
   onCleanup(): void;
-  referenceTail?(element: ComposerInputElement, end: number): DOMRect;
+  referenceTail?(element: ComposerInputElement, end: number): DOMRect | undefined;
 }) {
   const frame = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number }>();
@@ -104,6 +104,7 @@ export function DictationCleanupButton({
           tooltip={label}
           aria-disabled={cleaning || undefined}
           aria-busy={cleaning || undefined}
+          tabIndex={cleaning ? -1 : undefined}
           style={position}
           className="pointer-events-auto absolute size-5 border border-border bg-card shadow-2xs"
           onMouseDown={(event) => event.preventDefault()}
