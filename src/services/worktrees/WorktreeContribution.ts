@@ -176,15 +176,15 @@ export const makeContributionRepository = (projectPath: string, git: GitService)
       const [commit, parent, ...imports] = row;
       if (!commit || !parent)
         return { ...checkpoint, reason: "The contribution history is incomplete" };
-      if (imports.length === 0) {
-        if ((yield* ancestor(commit, target)) && (yield* onFirstParent(commit, target)))
-          return {
-            ...checkpoint,
-            reason:
-              "History contains upstream or landed commits without a recorded import boundary",
-          };
-        continue;
-      }
+      // Target mainline commits, merges included, are upstream or landed history, never imports
+      // into this branch. Stop at the first one: replaying an external rebase onto a busy target
+      // would otherwise transform the baseline through every upstream merge.
+      if ((yield* ancestor(commit, target)) && (yield* onFirstParent(commit, target)))
+        return {
+          ...checkpoint,
+          reason: "History contains upstream or landed commits without a recorded import boundary",
+        };
+      if (imports.length === 0) continue;
       const imported = imports[0];
       if (imports.length !== 1 || !imported || !(yield* ancestor(imported, target)))
         return {
