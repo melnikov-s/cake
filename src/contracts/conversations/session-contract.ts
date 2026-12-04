@@ -333,6 +333,8 @@ export const uiPartSchema = Schema.Union([
     kind: Schema.Literal("context"),
     title: ipcProjectionString(512),
     text: boundedText,
+    /** An explicit application-admitted task discussion, not a human message. */
+    taskTodoId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
   }),
   Schema.Struct({
     ...partBase,

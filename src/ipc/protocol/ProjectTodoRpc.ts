@@ -21,7 +21,7 @@ export const ProjectTodoRpc = RpcGroup.make(
       scope: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
       expected: ProjectTodoRecommendation,
     }),
-    success: Schema.NullOr(Schema.Struct({ turnId: Schema.String, todoRevision: Schema.Int })),
+    success: Schema.NullOr(Schema.Struct({ turnId: Schema.String })),
     error: ProjectError,
   }),
   Rpc.make("projectTodos.activateAttention", {

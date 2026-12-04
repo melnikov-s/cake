@@ -159,19 +159,32 @@ async function fixture(database?: string, attach?: AttachTodoResponse) {
       context,
     );
   };
-  const openAttention = (todoId: string) =>
+  const openDiscussion = (
+    tag: "AttentionItem" | "RecommendedTodo",
+    todoId: string,
+    legacy = false,
+  ) =>
     engine.root.submit(
       {
         type: "input",
-        content: durableInputText("Open attention", [], false, false, undefined, undefined, {
-          _tag: "AttentionItem",
-          todoId,
-          title: todo(todoId).title,
-        }),
+        content: durableInputText(
+          "Discuss the selected task",
+          [],
+          false,
+          false,
+          undefined,
+          undefined,
+          { _tag: tag, todoId, title: todo(todoId).title },
+          undefined,
+          false,
+          undefined,
+          legacy ? undefined : { todoId, first: true },
+        ),
         whenBusy: "followUp",
       },
       context,
     );
+  const openAttention = (todoId: string) => openDiscussion("AttentionItem", todoId);
   const send = async (text: string, conversation = engine.root) => {
     const s = await submit(text, conversation);
     const result = await s.wait(context);
@@ -216,6 +229,7 @@ async function fixture(database?: string, attach?: AttachTodoResponse) {
     classify,
     submit,
     openAttention,
+    openDiscussion,
     send,
     doc,
     page,
@@ -235,6 +249,57 @@ async function fixture(database?: string, attach?: AttachTodoResponse) {
     },
   };
 }
+
+it.each(["AttentionItem", "RecommendedTodo"] as const)(
+  "projects the %s trigger and live and settled replies by ID without backfilling old triggers",
+  async (tag) => {
+    const f = await fixture();
+    f.setResponse(() => durableAnswer("Legacy reply"));
+    await (await f.openDiscussion(tag, A, true)).wait(context);
+    const held = f.hold();
+    const clicked = await f.openDiscussion(tag, B);
+    await held.started;
+    const readLive = () =>
+      readDurableOriginalPage(
+        f.engine.root,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        {
+          id: "live",
+          message: durableAnswer("New reply"),
+        },
+      );
+    const { parts, live } = await readLive();
+    const marker = { kind: "context", title: "Discussing", taskTodoId: B, text: todo(B).title };
+    expect(parts.filter((part) => part.kind === "context" && part.taskTodoId)).toEqual([
+      expect.objectContaining(marker),
+    ]);
+    expect(
+      parts.find((part) => part.kind === "text" && part.text === "Legacy reply"),
+    ).not.toHaveProperty("taskTodoId");
+    expect(live?.project({ id: "live", message: durableAnswer("New reply") })).toEqual([
+      expect.objectContaining({
+        kind: "text",
+        text: "New reply",
+        status: "streaming",
+        taskTodoId: B,
+      }),
+    ]);
+    held.stream.push({ type: "done", reason: "stop", message: durableAnswer("New reply") });
+    await clicked.wait(context);
+    expect(
+      (await f.page()).parts.find((part) => part.kind === "text" && part.text === "New reply"),
+    ).toMatchObject({ taskTodoId: B });
+    f.setResponse(undefined);
+    const followUp = await f.send("Keep going");
+    expect((await f.doc())?.inputs[String(followUp.entry)]?.todoId).toBe(B);
+    expect(f.classify).not.toHaveBeenCalled();
+  },
+);
 
 it("makes attention selection authoritative for the next human message and coherent follow-ups without inference or task creation", async () => {
   const f = await fixture();

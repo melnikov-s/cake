@@ -33,6 +33,21 @@ export const DurableTaskContext = Schema.Struct({
 });
 export interface DurableTaskContext extends Schema.Schema.Type<typeof DurableTaskContext> {}
 
+/** The application supplies the exact ID for these explicit task switches. */
+export function openedTodo(origin?: InternalInput) {
+  return origin?._tag === "AttentionItem" || origin?._tag === "RecommendedTodo"
+    ? origin
+    : undefined;
+}
+
+export function admittedTaskDiscussion(input: ReturnType<typeof durableInputPresentation>) {
+  const opened = openedTodo(input.internal);
+  // Older triggers did not record an explicit attribution; leave their discussion unchanged.
+  return opened && input.taskContext?.first && input.taskContext.todoId === opened.todoId
+    ? opened
+    : undefined;
+}
+
 const Presentation = Schema.Struct({
   textLength: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** Start of the original user text, after any injected presentation reminder. */
@@ -291,13 +306,14 @@ export function durableQueuedParts(
   item: Extract<InboxItem, { content: unknown }>,
   id: string,
 ): UiPart[] {
-  const internal = durableQueuedPresentation(item.content).internal;
-  const notices = admittedIncomingParts(internal, durableQueuedPresentation(item.content).text);
+  const input = durableQueuedPresentation(item.content);
+  const { internal, subagentReport } = input;
+  const opened = admittedTaskDiscussion(input);
+  const notices = admittedIncomingParts(internal, input.text);
   const display = queuedUserMessageDisplay(
     durableQueuedDisplayText(item.content),
     internal?._tag === "UserWithReminders" && internal.userText !== undefined,
   );
-  const { subagentReport } = durableQueuedPresentation(item.content);
   const row: Extract<UiPart, { kind: "text" }> = {
     id: `queued-${id}`,
     kind: "text",
@@ -306,6 +322,7 @@ export function durableQueuedParts(
     status: "complete",
     deliveryState: item.mode === "steer" ? "steering" : "queued",
     ...(subagentReport ? { subagentReport } : null),
+    ...(opened ? { taskTodoId: opened.todoId } : null),
     queuedInput: {
       ...durableQueuedInput(item, id),
       ...(subagentReport ? { internal: "SubagentCompletion" as const } : null),

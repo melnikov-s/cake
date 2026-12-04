@@ -10,7 +10,11 @@ import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { isAutomaticInput } from "../pi/runtime/internal-input-projection";
-import { durableInputPresentation, type DurableTaskContext } from "./durable-input-presentation";
+import {
+  durableInputPresentation,
+  openedTodo,
+  type DurableTaskContext,
+} from "./durable-input-presentation";
 import { TaskAttributionDoc } from "./durable-task-attribution";
 
 async function* placedInputs(conversation: Conversation, harness: Harness, storage: Storage) {
@@ -86,11 +90,10 @@ export async function previousDurableTaskContext(
       );
       const active = (id: string) =>
         todos.some((todo) => todo.id === id && todo.state === "open" && !todo.snoozedUntil);
-      if (input.internal?._tag === "AttentionItem" || input.internal?._tag === "RecommendedTodo")
+      const opened = openedTodo(input.internal);
+      if (opened)
         return {
-          context: active(input.internal.todoId)
-            ? { todoId: input.internal.todoId, first: true }
-            : undefined,
+          context: active(opened.todoId) ? { todoId: opened.todoId, first: true } : undefined,
         };
       // Reports and other automatic inputs neither consume nor replace selection.
       if (

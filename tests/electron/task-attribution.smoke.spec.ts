@@ -1,5 +1,5 @@
 import { createServer, type ServerResponse } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -15,7 +15,7 @@ const C = "00000000-0000-4000-8000-000000000013";
 const chunk = (content: string, finish_reason: string | null = null) =>
   `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, delta: { content }, finish_reason }] })}\n\n`;
 
-test("Project Chat preserves explicit attention context without overriding normal task transitions", async () => {
+test("Project Chat preserves explicit attention context without overriding normal task transitions", async ({}, testInfo) => {
   test.setTimeout(90_000);
   const root = await mkdtemp(join(tmpdir(), "cake-task-attribution-"));
   const project = join(root, "project");
@@ -260,10 +260,21 @@ test("Project Chat preserves explicit attention context without overriding norma
       }
     }
     // Reproduce A -> open B -> reply: even stale A metadata cannot undo explicit selection.
+    await composer.fill("Keep this draft while reviewing");
     await openAttention("Navigation improvements");
+    await expectTask("Review the selected task's recommendation", "Navigation improvements");
+    await expect(transcript.locator('[data-slot="task-discussion"]')).toHaveText(
+      "Discussing · Navigation improvements",
+    );
+    await expect(composer).toHaveValue("Keep this draft while reviewing");
     await expect(
-      transcript.getByText("Review the selected task's recommendation", { exact: true }),
-    ).toBeVisible();
+      page.getByRole("button", { name: "Open attention: Navigation improvements" }),
+    ).toHaveCount(0);
+    const saved = JSON.parse(await readFile(join(cakeHome, "state", "application.json"), "utf8"));
+    expect(
+      saved.data.projects[0].todos.items.find((todo: { id: string }) => todo.id === B),
+    ).toMatchObject({ state: "open", needsAttention: false });
+    await page.screenshot({ path: testInfo.outputPath("needs-attention-discussion.png") });
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
     for (const [index, topic] of [
       "Use that navigation recommendation",

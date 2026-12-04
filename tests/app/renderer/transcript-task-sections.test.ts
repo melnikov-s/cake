@@ -18,7 +18,7 @@ function user(id: string, todoId?: string | null): Extract<UiPart, { kind: "text
     ...(todoId === undefined ? null : { taskTodoId: todoId }),
   };
 }
-function answer(id: string): UiPart {
+function answer(id: string): Extract<UiPart, { kind: "text" }> {
   return { kind: "text", id, role: "assistant", text: id, status: "complete" };
 }
 
@@ -62,6 +62,46 @@ it("starts one section at each A → B → A transition, not on follow-ups or st
   expect(items.map((item) => item.id)).toEqual(before);
   // Latest task state/title are deliberately not inputs to section boundaries.
   expect(transcriptTaskSections(items).sections).toEqual(sections);
+});
+
+it("uses the opened discussion and exact reply identity without carrying it into unrelated chat", () => {
+  const opening = (id: string, taskTodoId: string): UiPart => ({
+    kind: "context",
+    id,
+    title: "Discussing",
+    text: "Same title",
+    taskTodoId,
+  });
+  const items = groupTranscriptParts([
+    user("earlier", "A"),
+    answer("earlier-answer"),
+    opening("open-b", "B"),
+    { ...answer("b-discussion"), taskTodoId: "B" },
+    answer("unrelated-automatic-reply"),
+    opening("open-a", "A"),
+    { ...answer("a-discussion"), taskTodoId: "A" },
+    user("follow-up", "A"),
+    { ...answer("follow-up-answer"), taskTodoId: "A" },
+    user("new-topic", null),
+    answer("unrelated-human-reply"),
+  ]);
+  expect(transcriptTaskSections(items).sections.map((section) => section.todoId)).toEqual([
+    "A",
+    "A",
+    "B",
+    "B",
+    undefined,
+    "A",
+    "A",
+    "A",
+    "A",
+    undefined,
+    undefined,
+  ]);
+  expect(transcriptTaskSections(items.slice(3)).sections[0]).toMatchObject({
+    start: true,
+    todoId: "B",
+  });
 });
 
 it("keeps composed attachments in their own turn across switches, repeats and unresolved inputs", () => {

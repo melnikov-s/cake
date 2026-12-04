@@ -98,9 +98,6 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
 
   private dismissedRecommendationKey: string | undefined;
   openingRecommendation = false;
-  private openedRecommendation:
-    | { key: string; todoId: string; todoRevision: number; turnId: string }
-    | undefined;
   private pendingSideChatThreadId: string | undefined;
   private sourceNavigation: { chat: ChatStore; entryId: string } | undefined;
 
@@ -381,27 +378,6 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     else if (navigator && workspaceAccessoryOverlays()) navigator.close();
 
     const interaction = this.conversationSessionStore.chatStore.transcriptInteraction;
-    const opened = this.openedRecommendation;
-    const settled = this.model.settledTurns.find((turn) => turn.turnId === opened?.turnId);
-    if (
-      opened?.todoId === expected.id &&
-      (!settled ||
-        (settled.outcome === "complete" &&
-          opened.key === key &&
-          // Admission can be ahead of the window's task projection.
-          opened.todoRevision >= pick.item.revision))
-    ) {
-      this.todos.clearFocus();
-      if (interaction.resultReveal?.responseTurnId === opened.turnId) return;
-      interaction.completeResultReveal(
-        interaction.beginResultReveal(),
-        [],
-        opened.turnId,
-        settled?.outcome === "complete" ? "history" : "incoming",
-      );
-      return;
-    }
-
     this.openingRecommendation = true;
     const revision = interaction.beginResultReveal();
     try {
@@ -414,7 +390,8 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
         interaction.cancelResultReveal(revision);
         return;
       }
-      this.openedRecommendation = { key, todoId: expected.id, ...receipt };
+      // The catalog update may arrive after the admission receipt.
+      if (this.recommendationKey === key) this.dismissedRecommendationKey = key;
       if (interaction.resultReveal?.revision !== revision) return;
       this.todos.clearFocus();
       interaction.completeResultReveal(revision, [], receipt.turnId);

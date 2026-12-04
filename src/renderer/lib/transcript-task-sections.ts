@@ -7,6 +7,7 @@ export function transcriptTaskSections(
 ) {
   let discussion: string | undefined;
   let current: string | undefined;
+  let exactReplies = false;
   const attributions: (string | undefined)[] = [];
   items.forEach((item) => {
     const linked = linkedTodo?.(item);
@@ -22,8 +23,24 @@ export function transcriptTaskSections(
         item.deliveryState || item.taskAttributionPending
           ? undefined
           : (item.taskTodoId ?? undefined);
+      exactReplies = false;
+    } else if (item.kind === "context" && item.taskTodoId) {
+      discussion = item.taskTodoId;
+      exactReplies = true;
+    } else if (item.kind === "skill") {
+      discussion = undefined;
+      exactReplies = false;
+    } else if (
+      item.kind === "text" &&
+      item.role === "assistant" &&
+      !incoming &&
+      (exactReplies || item.taskTodoId !== undefined || item.taskAttributionPending)
+    ) {
+      // Durable replies supply their own identity, even when a marker is off-page.
+      // An unattributed response must not borrow that reply's task.
+      discussion = item.taskAttributionPending ? undefined : (item.taskTodoId ?? undefined);
+      exactReplies = true;
     }
-    if (item.kind === "skill") discussion = undefined;
     // A source card owns only its row, not the next conversational response.
     // Unknown/ambiguous sources interrupt the rail rather than borrowing its identity.
     attributions.push(!human && (incoming || linked) ? linked : discussion);

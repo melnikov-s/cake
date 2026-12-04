@@ -75,6 +75,7 @@ export function messageSnapshots(
         queuedInput: part.queuedInput as Snapshot<Message>["queuedInput"],
       };
     }
+    if (part.kind === "context") return { ...part, ...identity, taskTodoId: part.taskTodoId };
     if (part.kind === "skill") {
       const { entryId, ...fields } = part;
       return { ...fields, ...identity, piId: entryId };

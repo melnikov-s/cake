@@ -203,7 +203,7 @@ function groupTranscriptDialogue(parts: UiPart[]): TranscriptItem[] {
       continue;
     }
     flushImported();
-    if (part.kind === "context") {
+    if (part.kind === "context" && !part.taskTodoId) {
       flushActivity();
       context.push(part);
       continue;

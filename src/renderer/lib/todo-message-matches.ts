@@ -4,6 +4,7 @@ import type { ProjectTodo } from "../../contracts/projects/project-todos";
 
 /** Focus matches explicit message identity, never surrounding turns or source sessions. */
 export function todoMessageMatches(part: UiPart, sessionId: string, todo: ProjectTodo): boolean {
+  if (part.kind === "context") return part.taskTodoId === todo.id;
   if (part.kind !== "text") return false;
   if (!part.deliveryState && !part.taskAttributionPending && part.taskTodoId === todo.id)
     return true;

@@ -57,7 +57,10 @@ export function reviewRunPart(run: ReviewRunEntry): Extract<UiPart, { kind: "rev
 export function projectSessionEntries(
   entries: readonly SessionEntry[],
   branchEntries: readonly SessionEntry[] = entries,
-  options: { live?: boolean } = {},
+  options: {
+    live?: boolean;
+    taskDiscussions?: ReadonlyMap<string, Extract<UiPart, { kind: "context" }>>;
+  } = {},
 ) {
   const projected: UiPart[] = [];
   const indexes = new Map<string, number>();
@@ -243,6 +246,8 @@ export function projectSessionEntries(
         internal,
       ))
         append(part);
+      const discussion = options.taskDiscussions?.get(entry.id);
+      if (discussion) append(discussion);
       continue;
     }
     if (entry.type === "branch_summary") {

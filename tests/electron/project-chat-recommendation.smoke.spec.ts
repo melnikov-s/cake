@@ -33,6 +33,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
   const finishPlanning = Promise.withResolvers<void>();
   const discussion =
     "The release build is not verified yet. I recommend a packaged-app smoke test. Would you like me to arrange it?";
+  const refreshedPick = { ...pick, reason: "Verify the new release candidate." };
   const browserDiscussion =
     "The release build still needs verification. I recommend running the packaged-app smoke test. Shall I queue it?";
   const server = createServer(async (request, response) => {
@@ -42,37 +43,37 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     if (!summary) requests.push(body);
     const index = requests.length;
     if (!summary && index === 2) await finishPlanning.promise;
-    const toolCall = !summary && (index === 1 || index === 3);
+    const operations =
+      index === 1 || index === 5
+        ? [{ command: "todos.recommend", input: index === 1 ? pick : refreshedPick }]
+        : index === 3
+          ? [
+              { command: "todos.recommend", input: pick },
+              {
+                command: "todos.update",
+                input: { id: todo.id, expectedRevision: 0, state: "done" },
+              },
+            ]
+          : [];
+    const toolCall = !summary && operations.length > 0;
     const delta = toolCall
       ? {
-          tool_calls: [
-            {
-              index: 0,
-              id: "recommend-todo",
-              type: "function",
-              function: {
-                name: "cake",
-                arguments: JSON.stringify(
-                  index === 1
-                    ? { command: "todos.recommend", input: pick }
-                    : {
-                        command: "todos.update",
-                        input: { id: todo.id, expectedRevision: 0, state: "done" },
-                      },
-                ),
-              },
-            },
-          ],
+          tool_calls: operations.map((operation, toolIndex) => ({
+            index: toolIndex,
+            id: `tool-${index}-${toolIndex}`,
+            type: "function",
+            function: { name: "cake", arguments: JSON.stringify(operation) },
+          })),
         }
       : {
           role: "assistant",
           content: summary
             ? "talk: release planning"
-            : index === 2
+            : index === 2 || index === 6
               ? "I picked release verification."
               : index === 4
                 ? discussion
-                : index === 5
+                : index === 7
                   ? browserDiscussion
                   : "I’ll leave the task open.",
         };
@@ -193,8 +194,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     await expect(workspace).toBeHidden();
     await composer.fill("Keep this draft");
     await recommended.press("Enter");
-    await expect(recommended).toBeEnabled();
-    await recommended.press("Enter");
+    await expect(recommended).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: `View queued message: ${pickLabel}`, exact: true }),
     ).toHaveCount(1);
@@ -207,24 +207,42 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     expect(requests).toHaveLength(4); // one discussion and its blocked tool continuation
     expect(requests[2]).toContain(todo.description);
     expect(requests[2]).not.toContain("Keep this draft");
-    expect(requests[3]).toContain("Recommended next opens a read-only discussion.");
+    expect(requests[3]?.match(/Recommended next opens a read-only discussion\./g)).toHaveLength(2);
+    expect(await saved()).not.toHaveProperty("todoRecommendation");
     expect((await saved()).todos).toEqual(todos);
+    const indicator = (scope: typeof page | ReturnType<typeof page.locator>) =>
+      scope.locator('[data-slot="task-discussion"]').filter({ hasText: todo.title });
+    await expect(indicator(page)).toBeVisible();
+    await expect(
+      page
+        .getByText(discussion, { exact: true })
+        .locator('xpath=ancestor::*[@data-slot="transcript-item"]')
+        .locator('[data-slot="margin-rail"]'),
+    ).toHaveCount(1);
     await page.screenshot({ path: testInfo.outputPath("recommended-next-discussion.png") });
     await app?.close();
     app = undefined;
     page = await openChat();
-    await expect(page.getByRole("button", { name: pickLabel, exact: true })).toContainText(
-      pick.reason,
-    );
+    await expect(page.getByRole("button", { name: pickLabel, exact: true })).toHaveCount(0);
+    await expect(indicator(page)).toBeVisible();
     await page.getByRole("button", { name: "Browser", exact: true }).click();
     const companion = page.getByRole("complementary", { name: "Current conversation companion" });
     await expect(companion.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    await companion.getByRole("button", { name: pickLabel, exact: true }).click();
+    // A later ordinary turn can make a genuinely new recommendation.
+    await companion
+      .getByRole("combobox", { name: "Message Project Chat" })
+      .fill("What should we do for the new candidate?");
+    await companion.getByRole("button", { name: "Send", exact: true }).click();
+    const browserPick = companion.getByRole("button", { name: pickLabel, exact: true });
+    await expect(browserPick).toContainText(refreshedPick.reason);
+    await browserPick.click();
+    await expect(browserPick).toHaveCount(0);
     const browserReply = companion.getByText(browserDiscussion, { exact: true });
     await expect(browserReply).toBeVisible();
+    await expect(indicator(companion).last()).toBeVisible();
     const browserComposer = companion.locator(".workbench-composer");
     await expect
       .poll(async () => {
@@ -240,21 +258,26 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
       "true",
     );
     await expect(page.getByRole("searchbox", { name: "Search to-dos" })).toHaveCount(0);
-    expect((await saved()).todos).toEqual(todos);
+    expect(await saved()).not.toHaveProperty("todoRecommendation");
+    // The ordinary planning turn can link response evidence. Opening the new pick
+    // still does not change the task's fields.
+    const taskFields = async () => {
+      const { responses: _responseEvidence, ...fields } = (await saved()).todos.items[0];
+      return fields;
+    };
+    expect(await taskFields()).toEqual(todo);
     await page.screenshot({ path: testInfo.outputPath("recommended-next-browser-discussion.png") });
     await page.getByRole("combobox", { name: "Message Project Chat" }).fill("Not yet, thanks.");
     await companion.getByRole("button", { name: "Send", exact: true }).click();
     await expect(companion.getByText("I’ll leave the task open.", { exact: true })).toBeVisible();
-    expect(requests[5]).toContain(
+    expect(requests[7]).toContain(
       `<cake-task-context todoId=\\"${todo.id}\\" mode=\\"selected\\"/>`,
     );
-    // The human's later message uses normal evidence attribution; it is not part of the click.
-    const { responses: _responseEvidence, ...taskFields } = (await saved()).todos.items[0];
-    expect(taskFields).toEqual(todo);
+    expect(await taskFields()).toEqual(todo);
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     await expect(page.getByRole("combobox", { name: "Message Cake Chat" })).toBeVisible();
     await expect(page.getByText("Recommended next", { exact: true })).toHaveCount(0);
-    expect(requests).toHaveLength(6);
+    expect(requests).toHaveLength(8);
   } finally {
     finishPlanning.resolve();
     await app?.close();

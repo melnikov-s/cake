@@ -22,7 +22,7 @@ const pick = { id: item.id, reason: "Release blocker" };
 const label = `Recommended next: ${item.title}`;
 
 it("dismisses without sending, honors attention and stale picks, and keeps the draft during one chat handoff", async () => {
-  const receipt = Promise.withResolvers<{ turnId: string; todoRevision: number }>();
+  const receipt = Promise.withResolvers<{ turnId: string }>();
   const discussRecommendation = vi.fn(() => receipt.promise);
   const project = (reason: string, needsAttention = false, revision = item.revision) => ({
     ...projectRecord({ path: "/project" }),
@@ -88,16 +88,16 @@ it("dismisses without sending, honors attention and stale picks, and keeps the d
     { scope: "/project", expected: { ...pick, reason } },
     expect.anything(),
   );
-  // Admission saw an update the window hasn't projected yet. Repeat still reveals the same turn.
-  await act(async () => receipt.resolve({ turnId: "discussion", todoRevision: item.revision + 1 }));
-  fireEvent.click(screen.getByRole("button", { name: label }));
+  // Receipt may arrive before the catalog publishes consumption.
+  await act(async () => receipt.resolve({ turnId: "discussion" }));
+  expect(screen.queryByRole("button", { name: label })).toBeNull();
   await act(async () =>
     applySnapshot(fixture.models.projects, {
       projects: [project(reason, false, item.revision + 2)],
     }),
   );
-  fireEvent.click(screen.getByRole("button", { name: label }));
-  expect(discussRecommendation).toHaveBeenCalledTimes(1); // still waiting for the same task's reply
+  expect(screen.queryByRole("button", { name: label })).toBeNull();
+  expect(discussRecommendation).toHaveBeenCalledTimes(1);
   expect(conversation.chatStore.transcriptInteraction.resultReveal?.responseTurnId).toBe(
     "discussion",
   );

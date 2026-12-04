@@ -22,14 +22,15 @@ const deadline = withDeliveryDeadline(
 export const discussRecommendation = Effect.fn("ProjectTodos.discussRecommendation")(
   function* (scope: string, expected: ProjectTodoRecommendation) {
     const application = yield* ApplicationState;
+    const matches = (pick: ProjectTodoRecommendation | undefined) =>
+      pick?.id === expected.id && pick.reason === expected.reason;
     const current = () => {
       const project = application.snapshot().projects.find((entry) => entry.path === scope);
       const pick = project?.todoRecommendation;
       const items = project?.todos?.items ?? [];
       if (
         !pick ||
-        pick.id !== expected.id ||
-        pick.reason !== expected.reason ||
+        !matches(pick) ||
         items.some((item) => projectTodoCategory(item) === "attention")
       )
         return undefined;
@@ -70,7 +71,18 @@ export const discussRecommendation = Effect.fn("ProjectTodos.discussRecommendati
         internal: { _tag: "RecommendedTodo", todoId: item.id, title: item.title },
       })
       .pipe(deadline);
-    return { turnId, todoRevision: item.revision };
+    // Admission opens the discussion even when it has to wait in Pi's queue.
+    // Withdraw only the clicked pick, not a newer recommendation or the task itself.
+    yield* application.transact((state) =>
+      Effect.succeed({
+        ...state,
+        projects: state.projects.map((project) => {
+          const { todoRecommendation, ...rest } = project;
+          return project.path === scope && matches(todoRecommendation) ? rest : project;
+        }),
+      }),
+    );
+    return { turnId };
   },
   (effect) =>
     effect.pipe(

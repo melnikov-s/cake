@@ -124,7 +124,7 @@ import {
 import { SubagentResult, SubagentReportOrigin } from "../../contracts/subagents/subagent-data";
 import { Option } from "effect";
 import type { InternalInput } from "../../contracts/conversations/internal-input";
-import { durableInputText, durableQueuedParts } from "./durable-input-presentation";
+import { durableInputText, durableQueuedParts, openedTodo } from "./durable-input-presentation";
 import {
   setDurableUserMessageMarkdown,
   UserMessagePresentationDoc,
@@ -808,9 +808,12 @@ export async function createDurableCakeChatRuntime(
       !subagentReport &&
       !isAutomaticInput(internal) &&
       !parseCrossSessionMessage(text);
-    const taskContext = attributable
-      ? await previousDurableTaskContext(engine.root, queued, todoItems ?? [])
-      : undefined;
+    const opened = projectChat ? openedTodo(internal) : undefined;
+    const taskContext = opened
+      ? { todoId: opened.todoId, first: true }
+      : attributable
+        ? await previousDurableTaskContext(engine.root, queued, todoItems ?? [])
+        : undefined;
     const content = [
       {
         type: "text" as const,

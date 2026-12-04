@@ -21,6 +21,7 @@ import {
   userMessagePresentationEntryType,
 } from "../pi/runtime/session-projection";
 import {
+  admittedTaskDiscussion,
   durableInputPresentation,
   withoutDurableInputPresentation,
 } from "./durable-input-presentation";
@@ -229,7 +230,8 @@ export async function readDurableOriginalPage(
     // not new inputs; their entry IDs cannot address the original attribution document.
     // Attribute replies from originals, not neighboring UI rows or model-context copies.
     // Look beyond a page edge without projecting or retaining the preceding history.
-    const identityForInput = (message: UserMessage, entryId: string) => {
+    const discussions = new Map<string, Extract<UiPart, { kind: "context" }>>();
+    const identityForInput = (message: UserMessage, entryId: string): ResponseIdentity => {
       const input = durableInputPresentation(
         typeof message.content === "string"
           ? message.content
@@ -237,6 +239,17 @@ export async function readDurableOriginalPage(
               .flatMap((block) => (block.type === "text" ? [block.text] : []))
               .join("\n"),
       );
+      const opened = admittedTaskDiscussion(input);
+      if (opened) {
+        discussions.set(entryId, {
+          kind: "context",
+          id: `discussing-${entryId}`,
+          title: "Discussing",
+          text: opened.title,
+          taskTodoId: opened.todoId,
+        });
+        return { taskTodoId: opened.todoId };
+      }
       if (
         isAutomaticInput(input.internal) ||
         input.subagentReport ||
@@ -337,7 +350,9 @@ export async function readDurableOriginalPage(
     const mark = (parts: ReturnType<typeof projectSessionEntries>) =>
       parts.map((part) => (inherited ? { ...part, originalHistory: true } : part));
     const flush = () => {
-      projected.push(...mark(projectSessionEntries(chunk)));
+      projected.push(
+        ...mark(projectSessionEntries(chunk, undefined, { taskDiscussions: discussions })),
+      );
       chunk = [];
     };
     for (const entry of entries) {
@@ -370,6 +385,8 @@ export async function readDurableOriginalPage(
           interviews.get(part.id),
         );
       if (part.kind !== "text" || !part.entryId) return part;
+      // Held reports and source cards retain their own provenance, not the opened task's.
+      if (discussions.has(part.entryId)) return part;
       if (part.role !== "user") return { ...part, ...identities.get(part.entryId) };
       const origin = origins.get(part.entryId);
       const markdown = presentationOverrides[part.entryId];

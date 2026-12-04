@@ -101,6 +101,7 @@ export class Message extends Model {
       case "context":
         this.title = part.title;
         this.text = part.text;
+        this.taskTodoId = part.taskTodoId;
         return true;
       case "text":
         this.role = part.role;
@@ -222,6 +223,7 @@ export class Message extends Model {
           kind: this.kind,
           title: this.title!,
           text: this.text!,
+          ...(this.taskTodoId ? { taskTodoId: this.taskTodoId } : null),
         };
       case "text":
         // SAFETY: snapshots and update() keep status aligned with the part discriminant.
