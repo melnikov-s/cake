@@ -32,7 +32,7 @@ async function expectAlignedTabs(strip: Locator) {
   // equal-width segmented track: 14px header inset, 6px gaps, vertically centered.
   expect(geometry.header.height).toBe(44);
   expect(geometry.strip.x).toBe(geometry.header.x + 14);
-  expect(geometry.tabs).toHaveLength(3);
+  expect(geometry.tabs).toHaveLength(4);
   for (const [index, tab] of geometry.tabs.entries()) {
     expect(tab.height).toBe(28);
     expect(tab.y + tab.height / 2).toBeCloseTo(
@@ -233,6 +233,7 @@ for (const theme of ["dark", "light"] as const) {
       const chat = strip.getByRole("button", { name: "Chat", exact: true });
       const todos = strip.getByRole("button", { name: "Todos", exact: true });
       const sessions = strip.getByRole("button", { name: "Sessions", exact: true });
+      const mine = strip.getByRole("button", { name: "My Sessions", exact: true });
       const address = page.getByRole("textbox", { name: "Browser address", exact: true });
       const toolbar = address.locator("..");
       const checkAlignment = async () => {
@@ -325,7 +326,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(
           page.locator('[data-slot="header-chat-toggle"], [data-slot="header-sidebar-toggle"]'),
         ).toHaveCount(0);
-        for (const tab of [chat, todos, sessions]) {
+        for (const tab of [chat, todos, sessions, mine]) {
           await tab.click();
           if (tab !== chat) {
             await expectSearchGap(

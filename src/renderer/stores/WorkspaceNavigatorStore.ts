@@ -5,7 +5,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-ident
 import type { WidgetAttachmentStore } from "./WidgetAttachmentStore";
 import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
 
-export type WorkspaceNavigatorMode = "todos" | "sessions";
+import type { WorkspaceNavigatorMode } from "../../contracts/application/workspace-navigator-mode";
 
 /** Owns the one right-hand navigation accessory across chat and real tool surfaces. */
 export class WorkspaceNavigatorStore extends Store<{
@@ -26,7 +26,7 @@ export class WorkspaceNavigatorStore extends Store<{
   @snapshot accessoryVisible = true;
   @snapshot companionTab: "chat" | WorkspaceNavigatorMode = "chat";
   @snapshot mode: WorkspaceNavigatorMode = "todos";
-  /** The widget the tab is bound to; it outlives switches to To-dos/Sessions/Chat. */
+  /** The widget the tab is bound to; it outlives switches to other tabs. */
   @snapshot widgetId: string | null = null;
   /** Whether the widget tab, rather than `mode`, fills the pane. */
   private widgetActive = false;
@@ -97,6 +97,11 @@ export class WorkspaceNavigatorStore extends Store<{
     return session
       ? session.workspaceChatSidebarVisible && this.companionTab !== "chat"
       : this.accessoryVisible;
+  }
+
+  /** Only a visible built-in session tab demands list data. */
+  get sessionListMode() {
+    return this.visible && !this.showingWidget && this.mode !== "todos" ? this.mode : undefined;
   }
 
   /** The shell toggle owns the whole companion in tool modes, only the accessory in Main. */

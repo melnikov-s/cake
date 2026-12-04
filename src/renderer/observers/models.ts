@@ -858,12 +858,16 @@ export const observeModels = (runtime: Runtime, projection: RootProjection, root
   observer.observe({
     projection,
     observeSessionSignals: true,
-    navigationTargets: () =>
-      root.workspaceNavigatorStore.visible &&
-      !root.workspaceNavigatorStore.showingWidget &&
-      root.workspaceNavigatorStore.mode === "sessions"
-        ? root.conversationNavigatorStore.metadataTargets()
-        : [],
+    navigationTargets: () => {
+      const navigator = root.workspaceNavigatorStore;
+      const mode = navigator.sessionListMode;
+      return mode
+        ? root.conversationNavigatorStore.metadataTargets(
+            navigator.projectPath,
+            mode === "my-sessions",
+          )
+        : [];
+    },
     focusedDiscussionOwners: () => root.discussionNavigationStore.ownerTargets,
     focusedDiscussionTargets: () => root.discussionNavigationStore.discussionTargets,
     selectedConversationId: () => root.appShellStore.activeConversation?.sessionId,

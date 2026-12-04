@@ -20,6 +20,7 @@ const alphaChat = `project-chat:${"a".repeat(64)}`;
 const betaChat = `project-chat:${"b".repeat(64)}`;
 const delegatedPath = "/delegated";
 const archivePath = "/history";
+const emptyPath = "/empty";
 const delegatedChat = `project-chat:${"d".repeat(64)}`;
 const archiveChat = `project-chat:${"c".repeat(64)}`;
 
@@ -33,6 +34,7 @@ function renderSessions(projectPath?: string, many = false, mixed = false) {
         ? [
             projectRecord({ path: delegatedPath, name: "Delegated project" }),
             projectRecord({ path: archivePath, name: "History only" }),
+            projectRecord({ path: emptyPath, name: "Empty project" }),
           ]
         : []),
     ],
@@ -43,6 +45,7 @@ function renderSessions(projectPath?: string, many = false, mixed = false) {
         title: "Shared title",
         projectPath: alpha,
         familyChildSessionIds: ["child"],
+        purpose: "delegated",
       }),
       sessionSummary({
         sessionId: "beta-session",
@@ -81,6 +84,8 @@ function renderSessions(projectPath?: string, many = false, mixed = false) {
               title: "Worker lead",
               projectPath: delegatedPath,
               purpose: "delegated",
+              running: true,
+              unread: true,
               familyChildSessionIds: ["delegated-child"],
               cakeChatLaunch: { requesterSessionId: CAKE_CHAT_SESSION_ID },
             }),
@@ -165,7 +170,100 @@ function renderSessions(projectPath?: string, many = false, mixed = false) {
 
 afterEach(cleanup);
 
-describe("All-project Sessions scope", () => {
+describe("Workspace session scopes", () => {
+  it("switches between the project list and My Sessions from both project and global chat", async () => {
+    using fixture = renderSessions(alpha, false, true);
+    const { root, user, navigator } = fixture;
+    const ids = () => fixture.ids("[data-session-id]");
+    act(() =>
+      applySessionSignalsUpdate(fixture.models.sessionCatalog, {
+        _tag: "Snapshot",
+        sessions: fixture.models.sessionCatalog.sessions
+          .filter(({ resolved }) => !resolved)
+          .map(
+            ({
+              sessionId,
+              projectPath,
+              workingDirectory,
+              purpose,
+              familyParentSessionId,
+              running,
+              unread,
+            }) => ({
+              sessionId,
+              projectPath,
+              workingDirectory,
+              purpose,
+              familyParentSessionId,
+              running,
+              unread,
+            }),
+          ),
+      }),
+    );
+    expect(ids()).toEqual([alphaChat, "alpha-session", "child"]);
+    expect(screen.queryByRole("region", { name: "Beta" })).toBeNull();
+    expect(
+      screen
+        .getByRole("button", { name: /^Sessions · 0 running · 0 unread/ })
+        .getAttribute("title"),
+    ).toContain("3 total in this project");
+
+    // A delegated parent still belongs to the My sessions lane with its user child.
+    act(() => root.sidebarStore.sessionListStore.setArchiveExpanded(alpha, true));
+    expect(ids()).toContain("alpha-resolved");
+    const mine = screen.getByRole("button", { name: /^My Sessions · 1 running · 1 unread/ });
+    expect(mine.getAttribute("title")).toContain("3 total in all projects");
+    await user.click(mine);
+    expect(ids()).toEqual([
+      alphaChat,
+      "alpha-session",
+      "child",
+      betaChat,
+      "beta-session",
+      delegatedChat,
+      archiveChat,
+    ]);
+    expect(fixture.row("child").dataset.depth).toBe("2");
+    expect(screen.getByRole("region", { name: "Empty project" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delegated" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Resolved sessions" })).toBeNull();
+    expect(
+      new Set(navigator.metadataTargets(alpha, true).map(({ sessionId }) => sessionId)),
+    ).toEqual(new Set(["alpha-session", "child", "beta-session"]));
+    expect(root.sidebarStore.sessionListStore.projectSessionCatalogQueries).toEqual(
+      expect.arrayContaining([
+        { projectPath: emptyPath, resolved: false },
+        { projectPath: beta, resolved: false },
+      ]),
+    );
+    expect(
+      root.sidebarStore.sessionListStore.projectSessionCatalogQueries.some(
+        ({ resolved }) => resolved,
+      ),
+    ).toBe(false);
+    act(() => navigator.setQuery(alpha, "Worker child", true));
+    expect(screen.getByText("No matching conversations")).toBeTruthy();
+    act(() => {
+      navigator.setQuery(alpha, "", true);
+      root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID);
+    });
+    expect(screen.getByRole("region", { name: "My Sessions" })).toBeTruthy();
+    expect(ids()).toContain("beta-session");
+    await user.click(screen.getByRole("button", { name: /^Sessions · 2 running · 2 unread/ }));
+    const delegatedProject = within(screen.getByRole("region", { name: "Delegated project" }));
+    await user.click(delegatedProject.getByRole("button", { name: "Expand Delegated project" }));
+    await user.click(delegatedProject.getByRole("button", { name: "Delegated" }));
+    expect(ids()).toEqual(
+      expect.arrayContaining([
+        "alpha-resolved",
+        "beta-session",
+        "delegated-lead",
+        "delegated-child",
+      ]),
+    );
+    expect(ids()).not.toContain(CAKE_CHAT_SESSION_ID);
+  });
   it("shows project identity once under headings, retaining badges for ungrouped projects and aggregate counts", () => {
     using fixture = renderSessions();
     expect(screen.queryByText("Cake Chat", { exact: true })).toBeNull();
@@ -200,8 +298,10 @@ describe("All-project Sessions scope", () => {
       act(() => fixture.navigator.setQuery(projectPath, "Cake Chat"));
       expect(screen.getByText("No matching conversations")).toBeTruthy();
       act(() => fixture.navigator.setQuery(projectPath, "Worker child"));
-      expect(fixture.row("delegated-child")).toBeTruthy();
-      expect(fixture.row("delegated-lead")).toBeTruthy();
+      if (projectPath === undefined) {
+        expect(fixture.row("delegated-child")).toBeTruthy();
+        expect(fixture.row("delegated-lead")).toBeTruthy();
+      } else expect(screen.getByText("No matching conversations")).toBeTruthy();
       act(() => fixture.navigator.setQuery(projectPath, ""));
       expect(screen.queryByText("Worker child")).toBeNull();
     },
@@ -239,7 +339,7 @@ describe("All-project Sessions scope", () => {
   });
 
   it("keeps project and kind disclosures independent and reveals a selected delegated descendant", async () => {
-    using fixture = renderSessions(alpha, false, true);
+    using fixture = renderSessions(undefined, false, true);
     const project = within(screen.getByRole("region", { name: "Delegated project" }));
     const betaRegion = within(screen.getByRole("region", { name: "Beta" }));
     expect(betaRegion.getByRole("button", { name: "Collapse Beta" })).toBeTruthy();
@@ -254,7 +354,7 @@ describe("All-project Sessions scope", () => {
     act(() => fixture.root.navigationStore.selectProjectSession("delegated-child"));
     expect(fixture.row("delegated-child").dataset.navigationActive).toBe("true");
     expect(fixture.root.workspaceNavigatorStore.projectPath).toBe(delegatedPath);
-    act(() => fixture.root.navigationStore.selectCakeChat(alphaChat));
+    act(() => fixture.root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID));
     expect(project.getByRole("button", { name: "Expand Delegated project" })).toBeTruthy();
     await fixture.user.click(project.getByRole("button", { name: "Expand Delegated project" }));
     expect(project.getByRole("button", { name: "Delegated" }).getAttribute("aria-expanded")).toBe(
@@ -263,12 +363,12 @@ describe("All-project Sessions scope", () => {
   });
 
   it("nests and pages archives independently, including an archive-only project", async () => {
-    using fixture = renderSessions(alpha, false, true);
-    const alphaRegion = within(screen.getByRole("region", { name: "Alpha" }));
-    const history = within(screen.getByRole("region", { name: "History only" }));
+    using fixture = renderSessions(undefined, false, true);
+    const alphaRegion = () => within(screen.getByRole("region", { name: "Alpha" }));
+    const history = () => within(screen.getByRole("region", { name: "History only" }));
     const archiveButton = (project: ReturnType<typeof within>) =>
       project.getByRole("button", { name: "Resolved sessions" });
-    expect(history.queryByRole("button", { name: "Resolved sessions" })).toBeNull();
+    expect(history().queryByRole("button", { name: "Resolved sessions" })).toBeNull();
     act(() => {
       fixture.models.sessionCatalog.resolvedTotalByProject[archivePath] = 14;
       fixture.models.sessionCatalog.resolvedTotalByProject[alpha] = 1;
@@ -276,22 +376,26 @@ describe("All-project Sessions scope", () => {
     // Selecting an archive-only project's paged-out row reveals that project and archive.
     act(() => fixture.root.navigationStore.selectProjectSession("history-13"));
     expect(fixture.row("history-13").dataset.navigationActive).toBe("true");
+    act(() => fixture.root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID));
+    await fixture.user.click(history().getByRole("button", { name: "Expand History only" }));
     expect(
-      alphaRegion.getAllByRole("heading").map((heading) => heading.getAttribute("aria-label")),
+      alphaRegion()
+        .getAllByRole("heading")
+        .map((heading) => heading.getAttribute("aria-label")),
     ).toEqual(["My sessions", "Delegated", "Resolved sessions"]);
-    expect(archiveButton(alphaRegion).getAttribute("aria-expanded")).toBe("false");
-    expect(archiveButton(alphaRegion).querySelector('[data-slot="group-count"]')?.textContent).toBe(
-      "1",
-    );
-    expect(archiveButton(history).getAttribute("aria-expanded")).toBe("true");
-    expect(archiveButton(history).querySelector('[data-slot="group-count"]')?.textContent).toBe(
+    expect(archiveButton(alphaRegion()).getAttribute("aria-expanded")).toBe("false");
+    expect(
+      archiveButton(alphaRegion()).querySelector('[data-slot="group-count"]')?.textContent,
+    ).toBe("1");
+    expect(archiveButton(history()).getAttribute("aria-expanded")).toBe("true");
+    expect(archiveButton(history()).querySelector('[data-slot="group-count"]')?.textContent).toBe(
       "14",
     );
-    expect(history.queryByRole("heading", { name: "My sessions" })).toBeNull();
-    expect(history.queryByText("history-12")).toBeNull();
-    await fixture.user.click(archiveButton(alphaRegion));
-    await fixture.user.click(history.getByRole("button", { name: "Show more" }));
-    expect(history.getByText("history-12")).toBeTruthy();
+    expect(history().queryByRole("heading", { name: "My sessions" })).toBeNull();
+    expect(history().queryByText("history-12")).toBeNull();
+    await fixture.user.click(archiveButton(alphaRegion()));
+    await fixture.user.click(history().getByRole("button", { name: "Show more" }));
+    expect(history().getByText("history-12")).toBeTruthy();
     const list = fixture.root.sidebarStore.sessionListStore;
     expect(list.projectSessionCatalogQueries.filter(({ resolved }) => resolved)).toEqual(
       expect.arrayContaining([
@@ -300,13 +404,13 @@ describe("All-project Sessions scope", () => {
       ]),
     );
     expect(list.projectSessionCatalogQueries.filter(({ resolved }) => resolved)).toHaveLength(2);
-    act(() => fixture.navigator.setQuery(archivePath, "history-12"));
-    expect(history.getByText("history-12")).toBeTruthy();
+    act(() => fixture.navigator.setQuery(undefined, "history-12"));
+    expect(history().getByText("history-12")).toBeTruthy();
     expect(screen.queryByText("Archived Alpha")).toBeNull();
-    act(() => fixture.navigator.setQuery(archivePath, ""));
-    await fixture.user.click(archiveButton(history));
-    expect(archiveButton(alphaRegion).getAttribute("aria-expanded")).toBe("true");
-    expect(history.queryByText("history-13")).toBeNull();
+    act(() => fixture.navigator.setQuery(undefined, ""));
+    await fixture.user.click(archiveButton(history()));
+    expect(archiveButton(alphaRegion()).getAttribute("aria-expanded")).toBe("true");
+    expect(history().queryByText("history-13")).toBeNull();
   });
 
   it("updates row identity when a containing project heading appears or disappears", () => {
@@ -336,7 +440,7 @@ describe("All-project Sessions scope", () => {
     expect(fixture.row("beta-session").dataset.depth).toBe("0");
   });
 
-  it("pins and prioritizes the focused project, switches focus to a collapsed project, and opens a cross-project session", async () => {
+  it("pins the focused project and opens a cross-project session from My Sessions", async () => {
     using fixture = renderSessions(alpha);
     const { root, models, user } = fixture;
     act(() => {
@@ -360,6 +464,8 @@ describe("All-project Sessions scope", () => {
       });
     });
     const homes = () => fixture.ids('[data-relationship="home"]');
+    expect(homes()).toEqual([alphaChat]);
+    await user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
     expect(homes()).toEqual([alphaChat, betaChat]);
     expect(screen.queryByRole("button", { name: "Collapse Alpha" })).toBeNull();
     act(() => fixture.navigator.toggleExpanded(alpha, conversationNavigationKey(alphaChat)));
@@ -369,8 +475,9 @@ describe("All-project Sessions scope", () => {
     expect(fixture.ids('[data-session-id="beta-session"]')).toEqual([]);
 
     // Change workspace context before selection reveal so the pin itself is exercised.
-    act(() => root.workspaceNavigatorStore.show("sessions"));
-    expect(fixture.navigator.isExpanded(beta, conversationNavigationKey(betaChat))).toBe(true);
+    expect(fixture.navigator.isExpanded(beta, conversationNavigationKey(betaChat), true)).toBe(
+      true,
+    );
     act(() => root.navigationStore.selectCakeChat(betaChat));
     expect(homes()).toEqual([betaChat, alphaChat]);
     expect(screen.queryByRole("button", { name: "Collapse Beta" })).toBeNull();
@@ -456,19 +563,11 @@ describe("All-project Sessions scope", () => {
     expect(list.sessionLimit(alpha, true)).toBe(10);
   });
 
-  it("demands all-project active metadata and only the expanded project's archive without loading transcripts", () => {
+  it("demands only the focused project's metadata and expanded archive without loading transcripts", () => {
     using fixture = renderSessions(alpha);
     const load = vi.spyOn(fixture.root.sessionRegistry, "load");
-    const ids = () => fixture.navigator.metadataTargets().map((target) => target.sessionId);
-    expect(ids()).toEqual(
-      expect.arrayContaining([
-        CAKE_CHAT_SESSION_ID,
-        alphaChat,
-        "alpha-session",
-        "child",
-        "beta-session",
-      ]),
-    );
+    const ids = () => fixture.navigator.metadataTargets(alpha).map((target) => target.sessionId);
+    expect(new Set(ids())).toEqual(new Set([alphaChat, "alpha-session", "child"]));
     expect(ids()).not.toContain("beta-resolved");
     act(() => fixture.root.sidebarStore.sessionListStore.setArchiveExpanded(alpha, true));
     expect(ids()).toContain("alpha-resolved");

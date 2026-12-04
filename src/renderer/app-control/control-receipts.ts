@@ -107,7 +107,7 @@ export function agentActionReceipt(
   if (result.command === "app.workspace")
     return {
       message: result.workspace.visible
-        ? `Opened Workspace · ${result.workspace.mode === "todos" ? "To-dos" : "Sessions"}`
+        ? `Opened Workspace · ${{ todos: "To-dos", sessions: "Sessions", "my-sessions": "My Sessions" }[result.workspace.mode]}`
         : "Closed Workspace",
       coalesceKey: "app-workspace",
     };

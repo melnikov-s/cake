@@ -12,7 +12,8 @@ import {
   editorSessionId,
   renderEmbeddedEditor,
 } from "./embedded-editor-workflow-fixture";
-import { projectRecord } from "./fixtures/catalog-fixtures";
+import { SessionSummary } from "../../../src/renderer/models/SessionSummary";
+import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 
 beforeEach(() => {
   vi.stubGlobal("PointerEvent", MouseEvent);
@@ -53,6 +54,7 @@ it.each(["browser", "vscode"] as const)(
       ],
     };
     const project = () => ({ ...projectRecord({ path: "/project", name: "Project" }), todos });
+    const other = projectRecord({ path: "/other", name: "Other" });
     const browserState = {
       sessionId: editorSessionId,
       url: "https://example.com/current-page",
@@ -75,7 +77,7 @@ it.each(["browser", "vscode"] as const)(
             revision: item.revision + 1,
           })),
         };
-        applySnapshot(fixture.models.projects, { projects: [project()] });
+        applySnapshot(fixture.models.projects, { projects: [project(), other] });
       }
       return todos;
     });
@@ -85,7 +87,16 @@ it.each(["browser", "vscode"] as const)(
       projectTodos: { mutateUser: mutate },
     });
     act(() => {
-      applySnapshot(fixture.models.projects, { projects: [project()] });
+      applySnapshot(fixture.models.projects, { projects: [project(), other] });
+      fixture.models.sessionCatalog.sessions.push(
+        SessionSummary.create(
+          sessionSummary({
+            sessionId: "other-user",
+            projectPath: "/other",
+            title: "Cross-project conversation",
+          }),
+        ),
+      );
       applySnapshot(fixture.models.cakeChatCatalog, {
         loaded: true,
         sessions: [
@@ -130,6 +141,18 @@ it.each(["browser", "vscode"] as const)(
     expect(
       within(companion.getByRole("region", { name: "Sessions" })).getByText("Editor conversation"),
     ).toBeDefined();
+    expect(companion.queryByText("Cross-project conversation")).toBeNull();
+    await act(async () => {
+      expect(
+        await fixture.root.applicationControlStore.invoke({
+          name: "app.workspace",
+          arguments: { mode: "my-sessions", visible: true },
+        }),
+      ).toMatchObject({ ok: true, workspace: { visible: true, mode: "my-sessions" } });
+    });
+    const mine = tabs.getByRole("button", { name: "My Sessions" });
+    expect(mine.getAttribute("aria-pressed")).toBe("true");
+    expect(companion.getByText("Cross-project conversation")).toBeTruthy();
     await fixture.user.click(tabs.getByRole("button", { name: "Chat" }));
     expect(surface.classList.contains("bg-inspector")).toBe(false);
     expect(tabs.getByRole("button", { name: "Chat" }).getAttribute("aria-pressed")).toBe("true");

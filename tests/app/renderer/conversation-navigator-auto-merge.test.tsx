@@ -105,7 +105,11 @@ it("shows the switch only in the selected project's Delegated header, never in s
   const disclosure = delegated(cake).getByRole("button", { name: "Delegated" });
   const toggle = delegated(cake).getByRole("switch", { name: "Auto-merge: on" });
   expect(screen.getAllByRole("switch")).toEqual([toggle]);
-  expect(delegated(other).getByText("0 delegated · 0 running")).toBeTruthy();
+  expect(
+    screen
+      .getByRole("region", { name: "Sessions" })
+      .querySelector(`[data-project-path="${other}"]`),
+  ).toBeNull();
   expect(toggle.parentElement?.closest("button, [role=button]")).toBeNull();
 
   await fixture.user.click(delegated(cake).getByText("Auto-merge", { exact: true }));
@@ -117,7 +121,9 @@ it("shows the switch only in the selected project's Delegated header, never in s
   expect(screen.getAllByRole("switch")).toEqual([toggle]);
 
   fixture.select(otherChat);
-  expect(delegated(cake).queryByRole("switch")).toBeNull();
+  expect(
+    screen.getByRole("region", { name: "Sessions" }).querySelector(`[data-project-path="${cake}"]`),
+  ).toBeNull();
   const peer = delegated(other).getByRole("switch", { name: "Auto-merge: off" });
   expect(screen.getAllByRole("switch")).toEqual([peer]);
   await fixture.user.click(peer);

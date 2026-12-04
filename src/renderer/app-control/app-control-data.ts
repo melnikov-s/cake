@@ -1,3 +1,4 @@
+import type { WorkspaceNavigatorMode } from "../../contracts/application/workspace-navigator-mode";
 import type { AutomationSessionIdentity } from "../../contracts/automations/automation-data";
 import type {
   SessionReviewInput,
@@ -147,7 +148,7 @@ export interface AppControlHost {
       workspace: string;
       sessionId?: string;
       target?: ConversationNavigationTarget & { readonly key: string; readonly title: string };
-      workspaceAccessory: { visible: boolean; mode: "todos" | "sessions" };
+      workspaceAccessory: { visible: boolean; mode: WorkspaceNavigatorMode };
     };
     projects(): readonly ProjectRecord[];
     sessions(): readonly SessionSummaryView[];
@@ -234,9 +235,9 @@ export interface AppControlHost {
   };
   presentation: {
     goUpOneLevel(): Promise<boolean>;
-    workspace(input: { visible?: boolean; mode?: "todos" | "sessions" }): {
+    workspace(input: { visible?: boolean; mode?: WorkspaceNavigatorMode }): {
       visible: boolean;
-      mode: "todos" | "sessions";
+      mode: WorkspaceNavigatorMode;
     };
     showNotification(input: {
       title: string;
@@ -341,7 +342,7 @@ type AppControlSuccess =
   | {
       ok: true;
       command: "app.workspace";
-      workspace: { visible: boolean; mode: "todos" | "sessions" };
+      workspace: { visible: boolean; mode: WorkspaceNavigatorMode };
     }
   | {
       ok: true;

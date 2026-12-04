@@ -132,8 +132,8 @@ describe("Workspace Sessions running count", () => {
         models.sessionCatalog.find("elsewhere")!.running = false;
         publishSignals();
       });
-      expectCounts(0, 1);
-      expect(tab().getAttribute("title")).toBe("0 running · 1 unread · 7 total in all projects");
+      expectCounts(0, 0);
+      expect(tab().getAttribute("title")).toBe("0 running · 0 unread · 5 total in this project");
       await userEvent.setup().click(tab());
       const homeRow = () =>
         document.querySelector<HTMLElement>(
@@ -150,19 +150,19 @@ describe("Workspace Sessions running count", () => {
         models.projectConversation("layout", navigatorProjectPath).streaming = true;
         publishSignals();
       });
-      expectCounts(1, 2);
+      expectCounts(1, 1);
       act(() => {
         setHomeRunning(false);
         home.unread = true;
       });
-      expectCounts(1, 3);
+      expectCounts(1, 2);
       expect(homeRow().dataset.working).toBe("true");
       expect(within(homeRow()).getByRole("img", { name: "Ready, unread" })).toBeTruthy();
       act(() => {
         for (const id of ["keyboard", "deep-child"]) models.sessionCatalog.find(id)!.running = true;
         publishSignals();
       });
-      expectCounts(3, 3);
+      expectCounts(3, 2);
 
       act(() => {
         setHomeRunning(true);
@@ -199,7 +199,7 @@ describe("Workspace Sessions unread count", () => {
     });
     expectCounts(Number(running), Number(unread));
     expect(tab().getAttribute("aria-pressed")).toBe("false");
-    expect(tab().getAttribute("title")).toContain("6 total in all projects");
+    expect(tab().getAttribute("title")).toContain("5 total in this project");
   });
 
   it("reacts to catalog read/new-message events without transcript reads or new session materialization", () => {
@@ -234,7 +234,7 @@ describe("Workspace Sessions unread count", () => {
     expect(fixture.models.projectConversations).toHaveLength(0);
   });
 
-  it("keeps all-project counts independent of filtering, focus, collapse and pagination", () => {
+  it("keeps scoped counts independent of filtering, collapse and pagination", () => {
     using fixture = renderWorkspace(true);
     const navigator = fixture.root.conversationNavigatorStore;
     act(() => {
@@ -246,18 +246,18 @@ describe("Workspace Sessions unread count", () => {
       navigator.collapseAll(navigatorProjectPath);
     });
     expect(navigator.rowGroups(navigatorProjectPath, () => true)).toHaveLength(0);
-    expectCounts(101, 101);
+    expectCounts(100, 100);
     expect(fixture.models.cakeChatCatalog.find(navigatorHomeId)!.unread).toBe(false);
     expect(fixture.models.sessionCatalog.find("layout")!.unread).toBe(false);
     act(() => {
       fixture.models.cakeChatCatalog.find(navigatorHomeId)!.unread = true;
     });
-    expectCounts(101, 102);
+    expectCounts(100, 101);
     act(() => {
       fixture.models.cakeChatCatalog.find(navigatorHomeId)!.unread = false;
       fixture.root.sidebarStore.sessionListStore.showMoreSessions(navigatorProjectPath);
     });
-    expectCounts(101, 101);
+    expectCounts(100, 100);
     act(() => fixture.root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID));
     expectCounts(101, 101);
     expect(tab().getAttribute("title")).toContain("106 total in all projects");
@@ -282,18 +282,20 @@ describe("Workspace Sessions unread count", () => {
     expect(fixture.models.cakeChatCatalog.find(navigatorHomeId)!.unread).toBe(false);
   });
 
-  it("counts exactly the parents' own unread across projects and excludes resolved rows", () => {
+  it("separates project and global counts, excluding child-only unread and resolved rows", () => {
     using fixture = renderWorkspace();
     act(() => {
       for (const id of ["layout", "icons", "keyboard", "deep-child", "resolved", "elsewhere"])
         fixture.models.sessionCatalog.find(id)!.unread = true;
     });
-    expectCounts(0, 3);
+    expectCounts(0, 2);
     act(() => {
       fixture.models.sessionCatalog.find("layout")!.unread = false;
       fixture.models.sessionCatalog.find("icons")!.resolved = true;
       fixture.root.sidebarStore.sessionListStore.setArchiveExpanded(navigatorProjectPath, true);
     });
+    expectCounts(0, 0);
+    act(() => fixture.root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID));
     expectCounts(0, 1);
   });
 

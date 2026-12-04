@@ -1,6 +1,6 @@
 /**
  * How the Workspace tab strip narrows: widget tabs give up their titles first,
- * then To-dos/Sessions collapse to icons, and only then does the widget tab fold
+ * then built-in tabs collapse to icons, and only then does the widget tab fold
  * into its chevron menu.
  */
 export const workspaceTabStages = ["full", "widget-icons", "icons", "overflow"] as const;

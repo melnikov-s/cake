@@ -6,18 +6,21 @@ import { SearchInput } from "./ui/search-input";
 /** Keep urgent input renders separate from the observable query's recursive list work. */
 export const ConversationNavigatorSearch = observer(function ConversationNavigatorSearch({
   projectPath,
+  mine,
 }: {
   projectPath: string | undefined;
+  mine: boolean;
 }) {
   const store = useStore(RootStore).conversationNavigatorStore;
-  const [query, setQuery] = useState(() => store.query(projectPath));
+  const [query, setQuery] = useState(() => store.query(projectPath, mine));
   const deferredQuery = useDeferredValue(query);
 
   useEffect(() => {
     // External signal updates are synchronous, even inside startTransition.
     // Publish only after the deferred input render commits, not during typing.
-    if (store.query(projectPath) !== deferredQuery) store.setQuery(projectPath, deferredQuery);
-  }, [store, projectPath, deferredQuery]);
+    if (store.query(projectPath, mine) !== deferredQuery)
+      store.setQuery(projectPath, deferredQuery, mine);
+  }, [store, projectPath, deferredQuery, mine]);
 
   return (
     <SearchInput

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { WorkspaceTabStrip } from "./workspace-tab-strip";
-import { ChatIcon, SessionsIcon, TodoIcon } from "./ui/icons";
+import { ChatIcon, SessionsIcon, TodoIcon, UserIcon } from "./ui/icons";
 import { RootStore } from "../stores/RootStore";
 import { cn } from "../lib/utils";
 import { WorkspaceNavigatorContent } from "./workspace-navigator-content";
@@ -45,6 +45,13 @@ export const WorkspaceCompanion = observer(function WorkspaceCompanion({
               icon: <SessionsIcon />,
               active: sessions,
               onSelect: () => navigator.show("sessions"),
+            },
+            {
+              id: "my-sessions",
+              label: "My Sessions",
+              icon: <UserIcon />,
+              active: !navigator.showingWidget && navigator.companionTab === "my-sessions",
+              onSelect: () => navigator.show("my-sessions"),
             },
           ]}
         />

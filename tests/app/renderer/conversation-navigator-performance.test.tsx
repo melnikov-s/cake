@@ -59,7 +59,7 @@ it("echoes Sessions search input before recursive filtering and only publishes t
       expect(publish).not.toHaveBeenCalled();
     }
   });
-  expect(publish.mock.calls).toEqual([["/project", "session-999"]]);
+  expect(publish.mock.calls).toEqual([["/project", "session-999", false]]);
   expect(screen.getByRole("button", { name: /^session-999/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^session-998/ })).toBeNull();
 
@@ -73,7 +73,7 @@ it("echoes Sessions search input before recursive filtering and only publishes t
     expect(rows).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
   });
-  expect(publish.mock.calls).toEqual([["/project", ""]]);
+  expect(publish.mock.calls).toEqual([["/project", "", false]]);
   expect(store.query("/project")).toBe("");
   expect(
     store

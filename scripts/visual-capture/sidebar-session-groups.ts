@@ -70,7 +70,10 @@ function createScenario(
           {
             path: `${project}-workers`,
             name: "Build tools",
-            sessions: [{ ...delegatedSessions[0]!, id: id(200), title: "Review build output" }],
+            sessions: [
+              { ...delegatedSessions[0]!, id: id(200), title: "Review build output" },
+              { ...userSessions[0]!, id: id(202), title: "Plan build improvements", unread: true },
+            ],
           },
           {
             path: `${project}-history`,
@@ -79,6 +82,7 @@ function createScenario(
               { ...resolvedSessions[0]!, id: id(201), title: "Publish the previous release" },
             ],
           },
+          { path: `${project}-empty`, name: "Empty project", sessions: [] },
         ]
       : [];
   return {
@@ -173,11 +177,59 @@ function createScenario(
       ]);
     },
     async prepare(page, state) {
+      const list = page.getByLabel("Session conversations", { exact: true });
+      const workspaceTab = (name: RegExp) =>
+        page.getByRole("group", { name: "Workspace content" }).getByRole("button", { name });
+      const projectChat = page.getByRole("button", {
+        name: "Open Project Chat for visual-capture-project",
+        exact: true,
+      });
+      if (variant === "mixed" && state !== "my-sessions-narrow")
+        await page.getByRole("separator", { name: "Resize Workspace", exact: true }).press("End");
+      if (state === "global-sessions") {
+        await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
+        await workspaceTab(/^Sessions ·/).click();
+        const build = list.getByRole("region", { name: "Build tools" });
+        await expect(build.getByText("Plan build improvements")).toBeVisible();
+        await build.getByRole("button", { name: "Delegated", exact: true }).click();
+        await expect(build.getByText("Review build output")).toBeVisible();
+        const history = list.getByRole("region", { name: "Release archive" });
+        await history.getByRole("button", { name: "Expand Release archive" }).click();
+        await history.getByRole("button", { name: "Resolved sessions" }).click();
+        await expect(history.getByText("Publish the previous release")).toBeVisible();
+        await expect(list.getByRole("region", { name: "Empty project" })).toBeVisible();
+        await page.mouse.move(1, 1);
+        return;
+      }
+      if (state.startsWith("my-sessions")) {
+        if (state === "my-sessions-global")
+          await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
+        else await projectChat.click();
+        if (state === "my-sessions-narrow") {
+          await page.getByRole("button", { name: "Browser", exact: true }).click();
+          await page
+            .getByRole("separator", { name: "Resize current session sidebar" })
+            .press("Home");
+          const companion = page.getByRole("group", { name: "Companion content" });
+          for (const name of ["Chat", "Todos", "Sessions", "My Sessions"])
+            await expect(companion.getByRole("button", { name, exact: true })).toBeVisible();
+          await companion.getByRole("button", { name: "My Sessions", exact: true }).click();
+          await expect(companion.locator("..")).toHaveAttribute("data-stage", "icons");
+        } else await workspaceTab(/^My Sessions ·/).click();
+        await expect(list.getByText("Design the sidebar groups", { exact: true })).toBeVisible();
+        await expect(list.getByText("Plan build improvements", { exact: true })).toBeVisible();
+        await expect(list.getByRole("region", { name: "Empty project" })).toBeVisible();
+        await expect(list.getByRole("button", { name: "Delegated", exact: true })).toHaveCount(0);
+        await expect(
+          list.getByRole("button", { name: "Resolved sessions", exact: true }),
+        ).toHaveCount(0);
+        await page.mouse.move(1, 1);
+        return;
+      }
       await page
         .getByRole("button", { name: "Open Project Chat for visual-capture-project", exact: true })
         .click();
       await page.getByRole("button", { name: /^Sessions ·/ }).click();
-      const list = page.getByLabel("Session conversations", { exact: true });
       await expect(
         list.locator('[data-slot="conversation-navigator-row"][data-session-id]'),
       ).not.toHaveCount(0);
@@ -194,8 +246,8 @@ function createScenario(
         await expect(mine.getByRole("switch")).toHaveCount(0);
       } else await expect(mine).toHaveCount(0);
       if (variant === "mixed") {
-        await expect(list.getByRole("button", { name: "Expand Build tools" })).toBeVisible();
-        await expect(list.getByRole("button", { name: "Expand Release archive" })).toBeVisible();
+        await expect(list.getByRole("region", { name: "Build tools" })).toHaveCount(0);
+        await expect(list.getByRole("region", { name: "Release archive" })).toHaveCount(0);
       }
       if (state === "expanded") {
         await disclosure.click();
@@ -212,19 +264,26 @@ function createScenario(
         await expect(rows.nth(2)).toContainText("Tidy release notes");
         await expect(history.getByRole("heading")).toHaveCount(0);
         await expect(history.getByRole("region")).toHaveCount(0);
-        const peer = list.getByRole("region", { name: "Release archive", exact: true });
-        await peer.getByRole("button", { name: "Expand Release archive" }).click();
-        await peer.getByRole("button", { name: "Resolved sessions" }).click();
-        await expect(peer.getByText("Publish the previous release", { exact: true })).toBeVisible();
       }
       await page.mouse.move(1, 1);
     },
-    region: (page) => page.locator('[data-slot="workspace-navigator"]'),
+    region: (page, state) =>
+      state === "my-sessions-narrow"
+        ? page.getByRole("complementary", { name: "Current conversation companion" })
+        : page.locator('[data-slot="workspace-navigator"]'),
   };
 }
 
 export const sidebarSessionGroupsScenarios: VisualCaptureScenario[] = [
   createScenario("delegated", ["default"]),
   createScenario("user", ["default"]),
-  createScenario("mixed", ["default", "expanded", "resolved-expanded"]),
+  createScenario("mixed", [
+    "default",
+    "expanded",
+    "resolved-expanded",
+    "global-sessions",
+    "my-sessions",
+    "my-sessions-global",
+    "my-sessions-narrow",
+  ]),
 ];

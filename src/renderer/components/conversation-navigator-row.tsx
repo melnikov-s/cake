@@ -20,17 +20,19 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
   depth,
   projectPath,
   containingProjectPath,
+  mine = false,
 }: {
   node: ConversationNavigationNode;
   depth: number;
   projectPath: string | undefined;
+  mine?: boolean;
   /** Project identity already supplied by a containing Project Chat heading. */
   containingProjectPath?: string;
 }) {
   const root = useStore(RootStore);
   const store = root.conversationNavigatorStore;
   const selected = store.selectedKey === node.key;
-  const expanded = store.isExpanded(projectPath, node.key);
+  const expanded = store.isExpanded(projectPath, node.key, mine);
   const avatarsEnabled = root.settingsStore.appearance.sessionAvatarsEnabled;
   const session =
     node.target.kind === "project-session"
@@ -121,7 +123,7 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
               tooltip={`${expanded ? "Collapse" : "Expand"} ${node.title}`}
               ariaLabel={`${expanded ? "Collapse" : "Expand"} ${node.title}`}
               aria-expanded={expanded}
-              onClick={() => store.toggleExpanded(projectPath, node.key)}
+              onClick={() => store.toggleExpanded(projectPath, node.key, mine)}
             >
               <ChevronIcon />
             </IconButton>

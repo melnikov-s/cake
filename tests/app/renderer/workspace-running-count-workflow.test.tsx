@@ -106,19 +106,20 @@ describe("Workspace Sessions running count", () => {
     },
   );
 
-  it("counts all-project work once, independently of search, and keeps totals separate", async () => {
+  it("keeps other projects' work out of the scoped Sessions count, independently of search", async () => {
     using fixture = renderWorkspace({ otherRunning: true });
-    expectCount(1);
+    expectCount(0);
+    expect(screen.getByRole("button", { name: /^My Sessions · 1 running/ })).toBeTruthy();
     const tree = fixture.root.conversationNavigatorStore.tree(navigatorProjectPath);
     expect(fixture.root.conversationNavigatorStore.effectiveWorking(tree.roots[0]!)).toBe(true);
     expect(sessionsTab().getAttribute("aria-pressed")).toBe("false");
-    expect(sessionsTab().getAttribute("title")).toContain("6 total in all projects");
+    expect(sessionsTab().getAttribute("title")).toContain("5 total in this project");
     await fixture.user.click(sessionsTab());
     expect(screen.queryByText("6 total")).toBeNull();
     expect(screen.queryByRole("button", { name: "Collapse cake" })).toBeNull();
     await fixture.user.type(screen.getByRole("searchbox", { name: "Search sessions" }), "no match");
     expect(screen.getByText("No matching conversations")).toBeTruthy();
-    expectCount(1);
+    expectCount(0);
   });
 
   it("reacts to own activity, inherited worker activity, release and idle without counting parents twice", () => {
@@ -196,6 +197,6 @@ describe("Workspace Sessions running count", () => {
   it("caps large visible counts without losing the exact tooltip or accessible count", () => {
     using fixture = renderWorkspace({ large: true });
     expectCount(100, "99+");
-    expect(sessionsTab().getAttribute("title")).toContain("106 total in all projects");
+    expect(sessionsTab().getAttribute("title")).toContain("105 total in this project");
   });
 });

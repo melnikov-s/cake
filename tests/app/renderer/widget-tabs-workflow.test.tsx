@@ -325,7 +325,7 @@ it("keeps scoped tabs alive while unselected, releases them outside applicabilit
   view.unmount();
 });
 
-it("keeps the picked widget on its tab across To-dos/Sessions switches until Clear", async () => {
+it("keeps the picked widget on its tab across built-in tab switches until Clear", async () => {
   const f = setup();
   using fixture = f.fixture;
   const user = userEvent.setup();
@@ -348,6 +348,10 @@ it("keeps the picked widget on its tab across To-dos/Sessions switches until Cle
   await user.click(screen.getByRole("button", { name: /^Sessions ·/ }));
   await user.click(screen.getByRole("button", { name: "Widget tab: Activity monitor" }));
   expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("first");
+  await user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
+  expect(pressed(/^My Sessions ·/)).toBe("true");
+  await user.click(screen.getByRole("button", { name: "Widget tab: Activity monitor" }));
+  expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("first");
 
   // The chevron still rebinds the tab.
   const second = f.records[1]!.revision.snapshot.title!;
@@ -359,7 +363,7 @@ it("keeps the picked widget on its tab across To-dos/Sessions switches until Cle
   await user.click(screen.getByRole("menuitem", { name: "Clear" }));
   expect(fixture.root.workspaceNavigatorStore.widgetId).toBeNull();
   expect(fixture.root.workspaceNavigatorStore.showingWidget).toBe(false);
-  expect(pressed(/^Sessions ·/)).toBe("true");
+  expect(pressed(/^My Sessions ·/)).toBe("true");
   expect(screen.queryByRole("button", { name: /^Widget tab:/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Widget tabs" }));
   // Nothing to clear in the default state.
@@ -436,6 +440,7 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   const widgetTab = () => screen.getByRole("button", { name: "Widget tab: Activity monitor" });
   const todos = () => screen.getByRole("button", { name: /^To-dos/ });
   const sessions = () => screen.getByRole("button", { name: /^Sessions ·/ });
+  const mine = () => screen.getByRole("button", { name: /^My Sessions ·/ });
 
   geometry.resize(500);
   expect(strip().getAttribute("data-stage")).toBe("full");
@@ -452,10 +457,10 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   expect(todos().textContent).toMatch(/^To-dos/);
   expect(sessions().textContent).toMatch(/^Sessions/);
 
-  // Then To-dos and Sessions collapse to their icons, with labels kept in tooltip/aria.
+  // Then the built-in tabs collapse to their icons, with accessible names retained.
   geometry.resize(300);
   expect(strip().getAttribute("data-stage")).toBe("icons");
-  for (const tab of [todos(), sessions()]) {
+  for (const tab of [todos(), sessions(), mine()]) {
     expect(tab.textContent).not.toMatch(/To-dos|Sessions/);
     expect(tab.querySelector("svg")).not.toBeNull();
     expect(tab.title).toMatch(/To-dos|running/);

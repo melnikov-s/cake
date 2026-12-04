@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import { WorkspaceNavigatorInput } from "../../contracts/application/workspace-navigator-mode";
 import { compactDiscoveryGuidance } from "../../contracts/agent/discovery-result-text";
 
 import { type JsonObject } from "../../contracts/serialization/json-contract";
@@ -77,10 +78,7 @@ export function createSessionApplicationOperations(
       requires: "invokeAppControl",
       topic: "app",
       summary: "Inspect/change Workspace pane",
-      inputSchema: Schema.Struct({
-        visible: Schema.optionalKey(Schema.Boolean),
-        mode: Schema.optionalKey(Schema.Literals(["todos", "sessions"])),
-      }),
+      inputSchema: WorkspaceNavigatorInput,
       examples: [{}, { input: { mode: "sessions", visible: true } }, { input: { visible: false } }],
       result: "The canonical Workspace visibility and mode after the operation.",
       execute: invokeAppControl("app.workspace"),

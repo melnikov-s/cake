@@ -8,6 +8,7 @@ import { themeOperationDefinitions } from "../themes/theme-operations";
 import { PresetContext } from "../model-presets/preset-context";
 import { ResultDelivery, resultDeliveryGuidance } from "../conversations/result-delivery";
 import { Effect, Schema } from "effect";
+import { WorkspaceNavigatorInput } from "./workspace-navigator-mode";
 import { CakeControlTool } from "../cake-chats/cake-chat-data";
 import { AgentSessionAbortInput } from "./backend-agent-control";
 import { backendAgentTools } from "./backend-agent-tools";
@@ -122,10 +123,7 @@ export const windowControlDefinitions = {
   },
   "app.workspace": {
     command: "app.workspace",
-    args: Schema.Struct({
-      visible: Schema.optionalKey(Schema.Boolean),
-      mode: Schema.optionalKey(Schema.Literals(["todos", "sessions"])),
-    }),
+    args: WorkspaceNavigatorInput,
     scope: "global",
     discovery: {
       topic: "app",

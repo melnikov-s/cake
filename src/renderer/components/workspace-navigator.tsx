@@ -1,10 +1,10 @@
 import { observer, useStore } from "r-state-tree/react";
-import { WorkspaceTabStrip } from "./workspace-tab-strip";
+import { WorkspaceTabStrip, type WorkspaceTab } from "./workspace-tab-strip";
 import { RootStore } from "../stores/RootStore";
 import { WorkspaceNavigatorContent } from "./workspace-navigator-content";
 import { ActivityCount } from "./ui/activity-count";
 import { CountBadge } from "./ui/count-badge";
-import { SessionsIcon, TodoIcon } from "./ui/icons";
+import { SessionsIcon, TodoIcon, UserIcon } from "./ui/icons";
 import { cn } from "../lib/utils";
 
 /** One mutually-exclusive source-list accessory, independent of the focused work surface. */
@@ -12,12 +12,41 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator() {
   const root = useStore(RootStore);
   const navigator = root.workspaceNavigatorStore;
   const todoCount = navigator.todos?.paneOpenCount ?? 0;
-  const sessions = root.conversationNavigatorStore.summaryCounts();
+  const sessionTab = (mine: boolean): WorkspaceTab => {
+    const id = mine ? "my-sessions" : "sessions";
+    const label = mine ? "My Sessions" : "Sessions";
+    const { running, unread, total } = root.conversationNavigatorStore.summaryCounts(
+      navigator.projectPath,
+      mine,
+    );
+    const activity = `${running} running · ${unread} unread`;
+    return {
+      id,
+      label,
+      icon: mine ? <UserIcon /> : <SessionsIcon />,
+      active: !navigator.showingWidget && navigator.mode === id,
+      onSelect: () => navigator.show(id),
+      ariaLabel: `${label} · ${activity}`,
+      title: `${mine ? "My Sessions · " : ""}${activity} · ${total} total in ${!mine && navigator.projectPath !== undefined ? "this project" : "all projects"}`,
+      counts:
+        running > 0 || unread > 0 ? (
+          <span className="inline-flex items-center gap-1.5">
+            <ActivityCount count={running} />
+            <ActivityCount kind="unread" count={unread} />
+          </span>
+        ) : undefined,
+      badges: (
+        <>
+          <ActivityCount compact count={running} />
+          <ActivityCount compact kind="unread" count={unread} />
+        </>
+      ),
+    };
+  };
   const commandVisible =
     Boolean(root.projectWorkbenchStore.commandPaneStore.pane) &&
     !root.appShellStore.applicationSurface;
   const todosActive = !navigator.showingWidget && navigator.mode === "todos";
-  const sessionsActive = !navigator.showingWidget && navigator.mode === "sessions";
   return (
     <aside
       id="workspace-navigator"
@@ -56,28 +85,8 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator() {
                 ),
                 badges: <CountBadge count={todoCount} tone={todosActive ? "accent" : "neutral"} />,
               },
-              {
-                id: "sessions",
-                label: "Sessions",
-                icon: <SessionsIcon />,
-                active: sessionsActive,
-                onSelect: () => navigator.show("sessions"),
-                ariaLabel: `Sessions · ${sessions.running} running · ${sessions.unread} unread`,
-                title: `${sessions.running} running · ${sessions.unread} unread · ${sessions.total} total in all projects`,
-                counts:
-                  sessions.running > 0 || sessions.unread > 0 ? (
-                    <span className="inline-flex items-center gap-1.5">
-                      <ActivityCount count={sessions.running} />
-                      <ActivityCount kind="unread" count={sessions.unread} />
-                    </span>
-                  ) : undefined,
-                badges: (
-                  <>
-                    <ActivityCount compact count={sessions.running} />
-                    <ActivityCount compact kind="unread" count={sessions.unread} />
-                  </>
-                ),
-              },
+              sessionTab(false),
+              sessionTab(true),
             ]}
           />
         </header>

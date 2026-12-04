@@ -18,7 +18,7 @@ import {
   mostUrgentSessionActivity,
   sessionActivityWithInheritedWorking,
 } from "../lib/session-activity";
-import { sessionKind, type SessionKind } from "../lib/session-kind";
+import { activeFamilySessionKinds, sessionKind, type SessionKind } from "../lib/session-kind";
 import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
@@ -55,7 +55,7 @@ export class SidebarSessionListStore extends Store<{
   /** Per-project disclosure, shared across Sessions entry points. */
   private readonly expandedSessionKindGroups: Record<string, boolean> = observable({});
   private readonly activeSessionKinds = observable(
-    new Map<string, ReadonlySignal<Map<string, SessionKind>>>(),
+    new Map<string, ReadonlySignal<ReadonlyMap<string, SessionKind>>>(),
   );
   private readonly sessionLimits: Record<string, number> = observable({});
   @snapshot private readonly collapsedFamilies: Record<string, boolean> = observable({});
@@ -138,9 +138,9 @@ export class SidebarSessionListStore extends Store<{
     return this.flattenProjectSessionRoots(byId, roots, includeCollapsed);
   }
 
-  visibleProjectSessions(projectPath: string, resolved = false) {
+  visibleProjectSessions(projectPath: string, resolved = false, mine = false) {
     const { byId } = this.sortedProjectSessionRoots(projectPath, resolved);
-    const roots = this.pagedProjectSessionRoots(projectPath, resolved);
+    const roots = this.pagedProjectSessionRoots(projectPath, resolved, mine);
     const limit = this.sessionLimit(projectPath, resolved);
     // External navigation can select a loaded family outside the visible page.
     const selectedRoot = this.selectedRootId(projectPath, resolved);
@@ -150,19 +150,20 @@ export class SidebarSessionListStore extends Store<{
     return this.flattenProjectSessionRoots(byId, visibleRoots);
   }
 
-  hasMoreActiveProjectSessions(projectPath: string) {
+  hasMoreActiveProjectSessions(projectPath: string, mine = false) {
     return (
-      this.pagedProjectSessionRoots(projectPath, false).length > this.sessionLimit(projectPath)
+      this.pagedProjectSessionRoots(projectPath, false, mine).length >
+      this.sessionLimit(projectPath)
     );
   }
 
-  /** Collapsed kind groups do not spend the shared page on hidden rows. */
-  private pagedProjectSessionRoots(projectPath: string, resolved: boolean) {
+  /** Hidden kind groups do not spend the shared page on rows from another lane. */
+  private pagedProjectSessionRoots(projectPath: string, resolved: boolean, mine: boolean) {
     const { roots } = this.sortedProjectSessionRoots(projectPath, resolved);
     if (resolved) return roots;
     const expanded = {
       user: this.isSessionKindGroupExpanded(projectPath, "user"),
-      delegated: this.isSessionKindGroupExpanded(projectPath, "delegated"),
+      delegated: !mine && this.isSessionKindGroupExpanded(projectPath, "delegated"),
     };
     return roots.filter((root) => expanded[this.sessionKindForDisplay(root.sessionId)]);
   }
@@ -171,21 +172,9 @@ export class SidebarSessionListStore extends Store<{
   private projectSessionKinds(projectPath: string) {
     let kinds = untracked(() => this.activeSessionKinds.get(projectPath));
     if (!kinds) {
-      kinds = computed(() => {
-        const sessions = this.props.catalog.projectSessions(projectPath, false);
-        const roots = sessions.map(
-          ({ sessionId }) => this.sidebarAncestorIds(sessionId).at(-1) ?? sessionId,
-        );
-        const userRoots = new Set(
-          roots.filter((_, index) => sessionKind(sessions[index]) === "user"),
-        );
-        return new Map<string, SessionKind>(
-          sessions.map(({ sessionId }, index) => [
-            sessionId,
-            userRoots.has(roots[index]!) ? "user" : "delegated",
-          ]),
-        );
-      });
+      kinds = computed(() =>
+        activeFamilySessionKinds(this.props.catalog.projectSessions(projectPath, false)),
+      );
       this.activeSessionKinds.set(projectPath, kinds);
     }
     return kinds.value;
@@ -483,14 +472,18 @@ export class SidebarSessionListStore extends Store<{
   get projectSessionCatalogQueries(): ReadonlyArray<ProjectSessionCatalogQuery> {
     const navigator = WorkspaceNavigatorContext.consume(this);
     const searchDemand = this.props.additionalCatalogDemand?.() ?? false;
-    const showsSessions =
-      !navigator ||
-      (navigator.visible && !navigator.showingWidget && navigator.mode === "sessions");
-    if (!searchDemand && !showsSessions) return [];
-    // Sessions always lists every active project. Keep archives lazy in every context.
-    return this.projects.orderedProjectPaths.flatMap((projectPath) => [
+    const mode = navigator ? navigator.sessionListMode : "sessions";
+    if (!searchDemand && !mode) return [];
+    const scopedProject = mode === "sessions" ? navigator?.projectPath : undefined;
+    const paths =
+      scopedProject !== undefined && !searchDemand
+        ? [scopedProject]
+        : this.projects.orderedProjectPaths;
+    return paths.flatMap((projectPath) => [
       { projectPath, resolved: false },
-      ...(showsSessions && this.isArchiveExpanded(projectPath)
+      ...(mode === "sessions" &&
+      (scopedProject === undefined || projectPath === scopedProject) &&
+      this.isArchiveExpanded(projectPath)
         ? [{ projectPath, resolved: true, limit: this.sessionLimit(projectPath, true) }]
         : []),
     ]);

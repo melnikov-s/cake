@@ -10,10 +10,15 @@ import { SearchInput } from "./ui/search-input";
 export const WorkspaceNavigatorContent = observer(function WorkspaceNavigatorContent() {
   const navigator = useStore(RootStore).workspaceNavigatorStore;
   if (navigator.showingWidget) return <WidgetTabViewport />;
+  if (navigator.mode !== "todos")
+    return (
+      <ConversationNavigator
+        projectPath={navigator.projectPath}
+        mine={navigator.mode === "my-sessions"}
+      />
+    );
   const todos = navigator.todos;
-  return navigator.mode === "sessions" ? (
-    <ConversationNavigator projectPath={navigator.projectPath} />
-  ) : todos ? (
+  return todos ? (
     <>
       <div className="px-3.5 pt-3 pb-2 [&_svg]:size-3">
         <SearchInput

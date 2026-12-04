@@ -353,12 +353,13 @@ describe("Project Session composition observer", () => {
       expect(catalogs).toHaveBeenCalledTimes(4);
       expect(signalStream).toHaveBeenCalledOnce();
       fixture.root.workspaceNavigatorStore.show("sessions");
-      await vi.waitFor(() => expect(catalogs).toHaveBeenCalledTimes(6));
-      // The same all-project active lanes are observed when opened in a project.
+      await vi.waitFor(() => expect(catalogs).toHaveBeenCalledTimes(5));
       expect(catalogs.mock.calls.slice(4).map(([query]) => query)).toEqual([
         { projectPath: "/project", resolved: false },
-        { projectPath: "/other", resolved: false },
       ]);
+      fixture.root.workspaceNavigatorStore.show("my-sessions");
+      await vi.waitFor(() => expect(catalogs).toHaveBeenCalledTimes(6));
+      expect(catalogs.mock.calls[5]?.[0]).toEqual({ projectPath: "/other", resolved: false });
       fixture.root.workspaceNavigatorStore.close();
       await vi.waitFor(() => expect(ended).toHaveLength(6));
       fixture.root.sidebarStore.sessionSearchStore.show();

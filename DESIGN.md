@@ -74,22 +74,25 @@ value remains accessible.
 Project Chat is each project's home. Keep one focused conversation primary, with
 generous room for explanations and diffs and a stable, clearly framed composer.
 The left project rail exposes project artwork and global utilities below the native titlebar. It ranks three levels: content rows (Cake Chat and projects) in full-strength regular text, with medium weight only when selected; quieter grey actions (New session, Search sessions) at the top; and compact grey utilities at the bottom, where Browser sharing is a status dot. A small grey Projects heading with a folder-plus glyph separates the list; the whole heading invokes Add project in either rail width; project artwork retains its historical thumbnail size. Appearance → Left toolbar offers Full (persistent names), Slim (icons only), or the default Dynamic (compact, expanding on hover or keyboard focus). Auto-hide releases the layout track and reveals Full or Slim at the left edge; an explicit reveal button supports keyboard and touch (the native editor also accepts a left-edge tap). Dynamic requires Auto-hide off. Enabling Auto-hide remembers the prior layout, using Full for Dynamic; disabling it restores that prior layout, even if the auto-hidden form was changed. Reveals overlay the conversation without shifting it; focus, active interactions and owned popovers retain the rail until safe dismissal. These preferences are shared application data, not hover state or OS fullscreen. Center the Projects heading and rows in the space between the top actions and bottom utilities. If the group is too tall, start it at the top of that space and let it scroll independently of the actions and utilities. A small activity dot remains visible on project artwork in either rail width and aggregates lightweight running summaries across its conversations and descendants. Settings and Automations are dedicated full-window application views with the same Back navigation, not side panes or OS fullscreen.
-The right Workspace accessory shows To-dos, the recursive Sessions source list,
-or one selected applicable tab widget, never alongside one another. Sessions
-lists all projects, not the permanent global Cake Chat. The focused project stays
-first and open; other projects open by default when they have active My sessions
-or contain the selection. Each project groups My sessions, Delegated, and
-Resolved in that order. Delegated groups start collapsed with total and running
+The right Workspace accessory shows To-dos, Sessions, My Sessions, or one
+selected applicable tab widget, never alongside one another. Sessions shows only
+the focused project, or all registered projects from Global Cake Chat. Each
+project groups My sessions, Delegated, and Resolved in that order. My Sessions
+shows every registered project from any conversation, with only unresolved
+families containing a User Session. The focused project stays first and open in
+the cross-project list; other projects open by default when they have active
+My sessions or contain the selection. Neither list includes the permanent global
+Cake Chat as a session. Delegated groups start collapsed with total and running
 counts. Resolved disclosure, count, and paging belong to each project's archive.
 Only the selected project shows Auto-merge in Delegated, if eligible. Its
 conversations also show the switch in expanded composer Activity while work is
 running. When applicable tab widgets exist, a widget tab at the right of the
-To-dos/Sessions strip shows one
+Workspace strip shows one
 full-pane widget. Its chevron picks which widget the tab holds, or Clear; the pick
 survives tab switches and relaunch, and falls back to Widgets if that widget is
 detached. Unselected applicable tab widgets remain active; scoped tabs are undiscoverable and their views release when leaving scope. As the pane
 narrows the strip collapses by measured fit, never overlapping: the widget tab shows
-its icon first, then To-dos/Sessions show icons with compact count badges, and only
+its icon first, then the built-in tabs show icons with compact count badges, and only
 then does the widget tab fold into its chevron menu. Labels stay in tooltips and
 accessible names. The accessory
 can close without hiding global actions. Persistent clickable

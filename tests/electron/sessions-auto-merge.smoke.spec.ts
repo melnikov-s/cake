@@ -36,7 +36,7 @@ const openTodos = async (page: Page) => {
   await expect(switches(page)).toHaveCount(0);
 };
 
-test("All-project Sessions shows Auto-merge only for the selected project on desktop and browser", async ({}, testInfo) => {
+test("Sessions shows Auto-merge only in the scoped project on desktop and browser", async ({}, testInfo) => {
   test.setTimeout(90_000);
   const root = await realpath(await mkdtemp(join(tmpdir(), "cake-sessions-auto-merge-")));
   const home = join(root, "cake-home");
@@ -146,7 +146,10 @@ test("All-project Sessions shows Auto-merge only for the selected project on des
       await expect(header(page, "cake").getByRole("switch")).toHaveCount(0);
       await expect(disclosure).toHaveAttribute("aria-expanded", "false");
       await expect(disclosure).toHaveText("1 delegated · 0 running");
-      await expect(delegated(page, other)).toContainText("0 delegated · 0 running");
+      await expect(sessions(page).getByText(otherTitle, { exact: true })).toHaveCount(0);
+      await expect(sessions(page).getByRole("region", { name: "other", exact: true })).toHaveCount(
+        0,
+      );
       await expect(group.getByText(workerTitle, { exact: true })).toHaveCount(0);
       await expect(switches(page)).toHaveCount(1);
       await expect(toggle).toBeChecked();
@@ -202,9 +205,7 @@ test("All-project Sessions shows Auto-merge only for the selected project on des
         path: screenshot,
         contentType: "image/png",
       });
-      await header(page, "other").getByRole("button", { name: "Collapse other" }).click();
-      await expect(peer).toHaveCount(0);
-      await expect(sessions(page).getByText(otherTitle, { exact: true })).toHaveCount(0);
+
       await page.getByRole("button", { name: "Open Project Chat for other", exact: true }).click();
       await openSessions(page);
       await expect(peer).toBeVisible();
@@ -224,7 +225,11 @@ test("All-project Sessions shows Auto-merge only for the selected project on des
         path: projectScreenshot,
         contentType: "image/png",
       });
-      await child.getByText(title, { exact: true }).click();
+      await workspace(page)
+        .getByRole("button", { name: /^My Sessions ·/ })
+        .click();
+      await expect(switches(page)).toHaveCount(0);
+      await workspace(page).getByText(title, { exact: true }).click();
       await expect(
         page.locator(`[data-slot="session-pane"][data-session-id="${id}"]`),
       ).toBeVisible();

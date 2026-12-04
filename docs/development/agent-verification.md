@@ -413,6 +413,8 @@ mount remain authoritative. VS Code/Browser entry still selects Chat.
 
 Project Session list details (`projectSessions.observeCatalog`) are observed while
 Sessions is visible, for the current project or all registered projects in Global Chat.
+My Sessions also observes every registered project's active catalog, but does not
+observe archives or demand navigation metadata for delegated-only families.
 The explicit Search sessions dialog also demands the active catalog across projects,
 independently of the tab. Leaving both consumers releases those streams; re-entry takes
 a fresh snapshot. Active rows may remain
