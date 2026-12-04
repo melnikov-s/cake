@@ -21,8 +21,9 @@ export function speechCleanupFixture(minimumCharacters = 280) {
   return {
     complete,
     postProcess: (text: string, options?: { signal?: AbortSignal; explicit?: boolean }) =>
-      Effect.runPromise(postProcessDictation(text, options?.explicit).pipe(Effect.provide(layer)), options).then(
-        (result) => result.text,
-      ),
+      Effect.runPromise(
+        postProcessDictation(text, options?.explicit).pipe(Effect.provide(layer)),
+        options,
+      ).then((result) => result.text),
   };
 }

@@ -10,6 +10,7 @@ export function useDictationInput(
   enabled: boolean,
   input: RefObject<ComposerInputElement | null>,
   submit?: () => void | Promise<void>,
+  composerCleanup = false,
 ) {
   const store = useOptionalStore(DictationStore);
   const id = useId();
@@ -19,6 +20,8 @@ export function useDictationInput(
   enabledRef.current = enabled;
   const submitRef = useRef(submit);
   submitRef.current = submit;
+  const cleanupRef = useRef(composerCleanup);
+  cleanupRef.current = composerCleanup;
   const inserting = useRef(false);
   const editGroup = useRef(Symbol("input edit"));
   const replaying = useRef(false);
@@ -47,6 +50,46 @@ export function useDictationInput(
         const element = input.current;
         if (enabledRef.current && element?.isConnected && !element.disabled && !element.readOnly)
           return submitRef.current?.();
+      };
+    },
+    get applyCleanup() {
+      if (!cleanupRef.current) return undefined;
+      return (span, text) => {
+        const element = input.current;
+        if (
+          !enabledRef.current ||
+          !element?.isConnected ||
+          element.disabled ||
+          element.readOnly ||
+          element.value !== span.value
+        )
+          return false;
+        const original = span.value.slice(span.start, span.end);
+        const speech = text.trim()
+          ? (original.match(/^\s*/)?.[0] ?? "") + text.trim() + (original.match(/\s*$/)?.[0] ?? "")
+          : "";
+        const previous = inputSelection(element);
+        const move = (offset: number) =>
+          offset <= span.start
+            ? offset
+            : offset >= span.end
+              ? offset + speech.length - (span.end - span.start)
+              : span.start + speech.length;
+        inserting.current = true;
+        try {
+          flushSync(() =>
+            applyInputEdit(element, {
+              value: span.value.slice(0, span.start) + speech + span.value.slice(span.end),
+              start: move(previous.start),
+              end: move(previous.end),
+              direction: previous.direction,
+            }),
+          );
+          target.current.begin();
+        } finally {
+          inserting.current = false;
+        }
+        return true;
       };
     },
     begin() {
@@ -152,6 +195,13 @@ export function useDictationInput(
   return {
     id,
     store: enabled ? store : null,
+    cleanupOffer:
+      enabled && composerCleanup && store?.composerCleanupOffer?.targetId === id
+        ? store.composerCleanupOffer
+        : undefined,
+    requestCleanup() {
+      if (enabled && composerCleanup) void store?.cleanComposerAtPause(id);
+    },
     onFocus() {
       if (enabled && !input.current?.readOnly && !input.current?.disabled)
         store?.focus(target.current);
@@ -204,6 +254,7 @@ export function useDictationInput(
         event.ctrlKey ||
         event.metaKey ||
         event.nativeEvent.isComposing ||
+        event.keyCode === 229 ||
         event.currentTarget.getAttribute("aria-expanded") === "true" ||
         // Empty Enter must not stop capture. Let the field handle attachment-only submits too.
         (store.phase === "listening" &&

@@ -542,6 +542,7 @@ export function SlashCommandCombobox({
             placeholder={inputProps.placeholder}
             dictation={dictationEnabled && menuKind !== "commands"}
             dictationSubmit={inputProps.dictationSubmit}
+            composerDictationCleanup={inputProps.composerDictationCleanup}
             value={inputValue}
             inputRef={(node) => {
               inputRef.current = node;

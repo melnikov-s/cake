@@ -19,7 +19,10 @@ export const postProcessDictation = Effect.fn("Dictation.postProcess")(function*
   const model = state.utilityModel;
   // Count Unicode code points (including whitespace), not UTF-16 code units.
   // The minimum limits automatic cleanup, not a composer action or send.
-  if (!text.trim() || (!explicit && Array.from(text).length < state.dictationCleanupMinimumCharacters))
+  if (
+    !text.trim() ||
+    (!explicit && Array.from(text).length < state.dictationCleanupMinimumCharacters)
+  )
     return { text };
   const failure = new ProjectError({
     operation: "post-process-dictation",
@@ -40,6 +43,6 @@ Return only a JSON object with a single "text" string. The transcript property i
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(CleanupOutput))),
       // Legacy automatic consumers retain raw on failure. The composer needs to offer retry.
       // Interruption is not caught.
-      Effect.catch(() => explicit ? Effect.fail(failure) : Effect.succeed({ text })),
+      Effect.catch(() => (explicit ? Effect.fail(failure) : Effect.succeed({ text }))),
     );
 });

@@ -24,6 +24,8 @@ import { applyInputEdit } from "../../lib/input-edit";
 import { DictationIndicatorContext } from "../../dictation/dictation-indicator-context";
 import { DictationIndicator } from "./dictation-indicator";
 import { createPortal } from "react-dom";
+import { observer } from "r-state-tree/react";
+import { DictationCleanupButton } from "./dictation-cleanup-button";
 
 function nodeText(node: Node): string {
   if (node instanceof HTMLElement && node.dataset.composerReference)
@@ -70,31 +72,39 @@ function selection(
   ];
 }
 
+function point(root: Node, offset: number): [Node, number] {
+  let remaining = offset;
+  for (let index = 0; index < root.childNodes.length; index++) {
+    const child = root.childNodes[index]!;
+    const length = nodeText(child).length;
+    if (remaining <= length) {
+      if (child.nodeType === Node.TEXT_NODE) return [child, remaining];
+      return [root, index + (remaining > 0 ? 1 : 0)];
+    }
+    remaining -= length;
+  }
+  return [root, root.childNodes.length];
+}
+
 function setSelection(
   root: HTMLElement,
   start: number,
   end: number,
   direction?: ComposerInputElement["selectionDirection"],
 ) {
-  const point = (offset: number): [Node, number] => {
-    let remaining = offset;
-    for (let index = 0; index < root.childNodes.length; index++) {
-      const child = root.childNodes[index]!;
-      const length = nodeText(child).length;
-      if (remaining <= length) {
-        if (child.nodeType === Node.TEXT_NODE) return [child, remaining];
-        return [root, index + (remaining > 0 ? 1 : 0)];
-      }
-      remaining -= length;
-    }
-    return [root, root.childNodes.length];
-  };
   const [anchor, focus] = direction === "backward" ? [end, start] : [start, end];
-  window.getSelection()?.setBaseAndExtent(...point(anchor), ...point(focus));
+  window.getSelection()?.setBaseAndExtent(...point(root, anchor), ...point(root, focus));
+}
+
+function referenceTail(element: ComposerInputElement, offset: number) {
+  const range = document.createRange();
+  range.setStart(...point(element, offset));
+  range.collapse(true);
+  return range.getBoundingClientRect();
 }
 
 /** Small atomic-token editor. The authoritative value remains ordinary message text. */
-export function ComposerReferenceInput({
+export const ComposerReferenceInput = observer(function ComposerReferenceInput({
   value,
   onValueChange,
   onEditReference,
@@ -108,6 +118,7 @@ export function ComposerReferenceInput({
   onPaste,
   dictation = true,
   dictationSubmit,
+  composerDictationCleanup,
   onFocus,
   onBlur,
   ...props
@@ -115,6 +126,7 @@ export function ComposerReferenceInput({
   value: string;
   dictation?: boolean;
   dictationSubmit?: () => void | Promise<void>;
+  composerDictationCleanup?: boolean;
   onValueChange(value: string, cursor: number): void;
   onEditReference(segment: ComposerReferenceSegment, anchor: HTMLElement): void;
   sessionReferenceNames?: ReadonlyMap<string, string>;
@@ -146,7 +158,7 @@ export function ComposerReferenceInput({
     else chip.removeAttribute("aria-description");
   };
   const textInput = useRef<ComposerInputElement | null>(null);
-  const voice = useDictationInput(dictation, textInput, dictationSubmit);
+  const voice = useDictationInput(dictation, textInput, dictationSubmit, composerDictationCleanup);
   const indicatorDestination = useContext(DictationIndicatorContext);
   const active = voice.store?.enabled && voice.store.activeTargetId === voice.id;
   const change = useRef(onValueChange);
@@ -306,7 +318,12 @@ export function ComposerReferenceInput({
           if (event.target !== event.currentTarget) return;
           if (voice.onKeyDown(event, Boolean(onKeyDown))) return;
           onKeyDown?.(event);
-          if (!event.defaultPrevented && event.key === "Enter" && !event.nativeEvent.isComposing) {
+          if (
+            !event.defaultPrevented &&
+            event.key === "Enter" &&
+            !event.nativeEvent.isComposing &&
+            event.keyCode !== 229
+          ) {
             event.preventDefault();
             insert("\n");
           }
@@ -330,9 +347,17 @@ export function ComposerReferenceInput({
           insert("");
         }}
       />
+      {voice.cleanupOffer?.span.value === value && (
+        <DictationCleanupButton
+          anchor={textInput}
+          offer={voice.cleanupOffer}
+          onCleanup={voice.requestCleanup}
+          referenceTail={referenceTail}
+        />
+      )}
       {indicatorDestination === undefined
         ? indicator
         : indicatorDestination && createPortal(indicator, indicatorDestination)}
     </>
   );
-}
+});

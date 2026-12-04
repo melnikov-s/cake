@@ -16,6 +16,7 @@ export async function dictationFixture(
     preventAutomaticRefocus?: boolean;
     modelReferences?: boolean;
     providerUrl?: string;
+    cleanupPrompt?: string;
     coldSession?: boolean;
   } = {},
 ) {
@@ -127,6 +128,7 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
         ? {
             dictationStore: store({
               enabled: true,
+              ...(options.cleanupPrompt ? { textProcessingMode: "utility" } : {}),
               preventAutomaticRefocus: options.preventAutomaticRefocus ?? true,
             }),
           }
@@ -147,6 +149,12 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
     join(cakeHome, "state", "application.json"),
     JSON.stringify({
       schemaVersion: 1,
+      ...(options.cleanupPrompt
+        ? {
+            utilityModel: { provider: "fixture", modelId: "fixture", thinkingLevel: "off" },
+            cakePrompts: { dictationCleanup: options.cleanupPrompt },
+          }
+        : {}),
       projects: [{ path: project, name: "project", addedAt: timestamp, lastOpenedAt: timestamp }],
       ...(options.modelReferences
         ? {

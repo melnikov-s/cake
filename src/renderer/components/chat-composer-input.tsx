@@ -255,6 +255,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
       )}
       <SlashCommandCombobox
         dictation={!voiceOwnsInput && !referenceInteraction}
+        composerDictationCleanup
         dictationSubmit={
           !store.editingMessage && !store.submitsAsDraft && !store.isDraftSession
             ? () => onSubmit(inputRef.current?.value ?? store.draft)

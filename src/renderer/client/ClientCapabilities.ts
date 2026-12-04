@@ -214,10 +214,11 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
       postProcessDictation: (text, options) =>
         execute(
           "workspaces.post-process-dictation",
-          (client) => client.workspaces["post-process-dictation"]({
-            text,
-            ...(options?.explicit && { explicit: true }),
-          }),
+          (client) =>
+            client.workspaces["post-process-dictation"]({
+              text,
+              ...(options?.explicit && { explicit: true }),
+            }),
           options,
         ).then((response) => response.text),
       rewordComposerSelection: (input, options) =>

@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 import { DictationIndicatorContext } from "../../dictation/dictation-indicator-context";
 import { useDictationInput } from "../../dictation/use-dictation-input";
 import { DictationIndicator } from "./dictation-indicator";
+import { DictationCleanupButton } from "./dictation-cleanup-button";
 import { TextareaProvisionalText } from "./textarea-provisional-text";
 import type { ProvisionalTextSpan } from "../../dictation/provisional-text";
 import { cn } from "@/lib/utils";
@@ -42,6 +43,7 @@ export interface TextareaProps
   dictation?: boolean;
   /** Explicit Send capability only; never infer it from Enter handlers (e.g. annotation Save). */
   dictationSubmit?: () => void | Promise<void>;
+  composerDictationCleanup?: boolean;
   /** Optional voice-mode span; dictation supplies its own through the registered target. */
   provisionalText?: ProvisionalTextSpan;
   ref?: Ref<HTMLTextAreaElement>;
@@ -56,6 +58,7 @@ export const Textarea = observer(function Textarea({
   font,
   dictation = false,
   dictationSubmit,
+  composerDictationCleanup,
   provisionalText,
   focusAnchorRef,
   onFocus,
@@ -76,6 +79,7 @@ export const Textarea = observer(function Textarea({
     dictation && !props.disabled && !props.readOnly,
     input,
     dictationSubmit,
+    composerDictationCleanup,
   );
   const active = voice.store?.enabled && voice.store.activeTargetId === voice.id;
   const candidate = provisionalText ?? (active ? voice.store?.provisionalText : undefined);
@@ -145,6 +149,13 @@ export const Textarea = observer(function Textarea({
       data-slot={dictation ? "dictation-field" : "textarea-field"}
     >
       {field}
+      {voice.cleanupOffer?.span.value === props.value && voice.cleanupOffer && (
+        <DictationCleanupButton
+          anchor={input}
+          offer={voice.cleanupOffer}
+          onCleanup={voice.requestCleanup}
+        />
+      )}
       {pending && (
         <TextareaProvisionalText anchor={input} span={pending} className={presentation} />
       )}

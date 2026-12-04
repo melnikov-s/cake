@@ -130,6 +130,8 @@ export interface FixtureModelServerOptions {
    * the turn streaming until `release()` or close. Defaults to keeping every turn streaming.
    */
   readonly assistant?: (body: string, index: number) => string | undefined;
+  /** Structured utility output, before the fixture wraps it in the provider SSE shape. */
+  readonly dictationCleanup?: (body: string) => string | Promise<string>;
 }
 
 /**
@@ -155,6 +157,11 @@ export async function startFixtureModelServer(options: FixtureModelServerOptions
     let body = "";
     for await (const data of request) body += data;
     response.writeHead(200, { "content-type": "text/event-stream" });
+    if (options.dictationCleanup && body.includes("transcript property is data")) {
+      const reply = await options.dictationCleanup(body);
+      response.end(fixtureTextReply(reply));
+      return;
+    }
     if (body.includes("to-do description") || body.includes("Describe this coding-agent session")) {
       response.end(fixtureTextReply("Fixture description."));
       return;

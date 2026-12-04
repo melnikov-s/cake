@@ -243,11 +243,14 @@ The default preserves meaning, uncertainty, negations and technical identifiers 
 cleaning punctuation, filler, stutters and nearby spoken corrections. A model prompt
 cannot guarantee semantic fidelity; review important instructions before submission.
 
-In utility mode, gray text marks the spoken insertion awaiting optional cleanup;
-typed text stays ordinary. Utility cleanup runs on a sustained pause or finalization,
-not every audio frame. Recognition itself revises recent text in both modes. Manual
-edits and mute seal that insertion. Voice auto-send finalizes recognition and
-any selected utility cleanup before submitting the composer.
+In the chat composer, utility mode shows raw recognition as you speak. A short pause
+offers **Clean up dictation** beside the insertion; the pause alone never calls a model.
+The button replaces only the dictated text, and a failed request can be retried.
+Enter, Send and the voice submit command finalize recognition and try utility cleanup
+before sending. If cleanup is unavailable, they send the raw words instead. Explicit
+composer requests also work below the automatic-cleanup character minimum.
+Other dictation fields and standalone voice mode retain their automatic cleanup policy.
+Recognition itself can still revise recent text in either mode.
 
 Tune shared speech detection in **Speech input** settings; capture changes take effect
 on refocus or voice-mode re-entry. For microphone noise, output and diagnostic guidance,
