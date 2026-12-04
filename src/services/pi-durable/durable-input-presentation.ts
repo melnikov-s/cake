@@ -30,6 +30,8 @@ import {
 export const DurableTaskContext = Schema.Struct({
   todoId: Schema.String.check(Schema.isUUID(4)),
   first: Schema.Boolean,
+  /** Only a clicked task handoff carries the SDK submission's request ID. */
+  openedTurnId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
 });
 export interface DurableTaskContext extends Schema.Schema.Type<typeof DurableTaskContext> {}
 

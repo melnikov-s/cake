@@ -238,7 +238,7 @@ export const ChatTranscript = observer(function ChatTranscript({
   const resultMessage = store.transcriptInteraction.resultMessage;
   const resultPartId = resultMessage?.id;
   useLayoutEffect(() => {
-    if (resultReveal && resultMessage)
+    if (resultReveal && resultReveal.position !== "bottom" && resultMessage)
       store.transcriptInteraction.bindResultMessage(resultReveal.revision, resultMessage);
   }, [resultReveal, resultMessage, store]);
   const selectedMessageId = store.transcriptInteraction.selectedMessageId;
@@ -490,10 +490,17 @@ export const ChatTranscript = observer(function ChatTranscript({
     });
     return () => onBottomNavigationChange?.(undefined);
   }, [jumpVisible, onBottomNavigationChange, scroller, store]);
-  // An explicit chat handoff waits for its exact result, then shows its start.
+  // Project task clicks rejoin the live end once their handoff is present.
+  // This uses the same one-shot bottom intent as the reader's jump control.
+  useLayoutEffect(() => {
+    if (resultReveal?.position !== "bottom" || resultItemKey === undefined || !scroller || covered)
+      return;
+    store.transcriptInteraction.returnToBottom();
+  }, [resultReveal, resultItemKey, scroller, covered, store]);
+  // Other explicit reveals (such as global Cake Chat attention) still show the result's start.
   const revealedResult = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!resultReveal) return;
+    if (!resultReveal || resultReveal.position === "bottom") return;
     const revision = resultReveal.revision;
     const target = `${revision}:${resultItemKey}`;
     if (revealedResult.current === target) return;

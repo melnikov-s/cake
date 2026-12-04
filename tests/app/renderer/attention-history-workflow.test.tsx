@@ -116,7 +116,8 @@ it.each([false, true])(
       ]),
     );
     expect(screen.getByText("Exact result")).toBeDefined();
-    expect(store.transcriptInteraction.resultReveal?.source).toBe("history");
+    expect(store.transcriptInteraction.resultReveal).toBeUndefined();
+    expect(store.transcriptInteraction.transcriptScrollPosition).toEqual({ kind: "bottom" });
     expect(history).not.toHaveBeenCalled();
     await act(async () => {
       publish([existing, automatic]);

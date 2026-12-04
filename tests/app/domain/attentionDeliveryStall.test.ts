@@ -10,6 +10,46 @@ import { heldAttentionHarness, producer } from "../helpers/heldAttentionHarness"
 
 // Recurrence: clicking a "Needs attention" item while Pi admission stalled held the single
 // app-wide delivery lock, so every later send in every chat waited forever ("Churning").
+it.effect.each(["description", "new request"] as const)(
+  "settles the clicked attention occurrence after a concurrent %s change",
+  (change) => {
+    const f = heldAttentionHarness();
+    return Effect.gen(function* () {
+      const item = yield* todos.create("/project", {
+        title: "Release review",
+        description: "Waiting on a decision",
+        needsAttention: true,
+        attentionReason: "Choose the release target",
+      });
+      const entered = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      f.state.beforeSubmit = Deferred.succeed(entered, undefined).pipe(
+        Effect.andThen(Deferred.await(resume)),
+      );
+      const click = yield* projectTodoAttention
+        .activate("/project", item.id, item.revision)
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      yield* todos.update("/project", {
+        id: item.id,
+        expectedRevision: item.revision,
+        description: "Updated notes",
+        ...(change === "new request"
+          ? { needsAttention: true, attentionRequestId: "new-decision" }
+          : null),
+      });
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(click);
+      expect(yield* todos.read("/project", item.id)).toMatchObject({
+        description: "Updated notes",
+        state: "open",
+        needsAttention: change === "new request",
+      });
+      expect(f.submissions).toHaveLength(1);
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
 describe("attention admission that never answers", () => {
   it.effect("cannot block another chat's send, and fails the click with a clear error", () => {
     const f = heldAttentionHarness();

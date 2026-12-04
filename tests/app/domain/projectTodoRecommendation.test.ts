@@ -4,7 +4,10 @@ import { expect } from "vitest";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { discussRecommendation } from "../../../src/domain/projects/projectTodoRecommendation";
 import * as todos from "../../../src/domain/projects/projectTodos";
-import type { CakeSessionHandle } from "../../../src/services/pi/CakeSessionRuntimes";
+import {
+  PiSessionError,
+  type CakeSessionHandle,
+} from "../../../src/services/pi/CakeSessionRuntimes";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { projectTodoLayer } from "../helpers/projectTodoHarness";
@@ -20,6 +23,7 @@ it.effect.each([
   "new attention",
   "completed task",
   "newer pick during submit",
+  "rejected admission",
 ] as const)("rechecks the Project Chat pick after runtime acquisition: %s", (change) =>
   Effect.gen(function* () {
     const application = yield* ApplicationState;
@@ -46,6 +50,11 @@ it.effect.each([
           submit: (input) =>
             Effect.gen(function* () {
               submits.push(input);
+              if (change === "rejected admission")
+                return yield* new PiSessionError({
+                  operation: "submit",
+                  message: "Admission rejected",
+                });
               if (change === "newer pick during submit")
                 yield* todos
                   .recommend(scope, { ...pick, reason: "Newer priority" })
@@ -57,6 +66,7 @@ it.effect.each([
     );
     const click = yield* discussRecommendation(scope, pick).pipe(
       Effect.provide(sessions),
+      Effect.result,
       Effect.forkChild,
     );
     expect(yield* Deferred.await(acquired)).toBe(projectChatSessionId(scope));
@@ -84,9 +94,17 @@ it.effect.each([
       });
     const before = yield* todos.list(scope);
     yield* Deferred.succeed(resume, undefined);
-    const receipt = yield* Fiber.join(click);
+    const result = yield* Fiber.join(click);
     const currentPick = () =>
       application.snapshot().projects.find((project) => project.path === scope)?.todoRecommendation;
+    if (change === "rejected admission") {
+      expect(result).toMatchObject({ _tag: "Failure", failure: { message: "Admission rejected" } });
+      expect(currentPick()).toEqual(pick);
+      expect(yield* todos.list(scope)).toEqual(before);
+      return;
+    }
+    if (result._tag === "Failure") return yield* result.failure;
+    const receipt = result.success;
     if (change === "newer pick during submit") {
       expect(receipt?.turnId).toBe(submits[0]?.turnId);
       expect(currentPick()).toEqual({ ...pick, reason: "Newer priority" });

@@ -810,7 +810,7 @@ export async function createDurableCakeChatRuntime(
       !parseCrossSessionMessage(text);
     const opened = projectChat ? openedTodo(internal) : undefined;
     const taskContext = opened
-      ? { todoId: opened.todoId, first: true }
+      ? { todoId: opened.todoId, first: true, ...(id ? { openedTurnId: id } : null) }
       : attributable
         ? await previousDurableTaskContext(engine.root, queued, todoItems ?? [])
         : undefined;

@@ -15,6 +15,9 @@ export const isCakeChatSessionId = (sessionId: string) =>
   sessionId === SESSION_ASSISTANT_ID ||
   isProjectChatSessionId(sessionId);
 
+/** The Project Chat row for an intentional task handoff, addressed by its admission receipt. */
+export const taskDiscussionPartId = (turnId: string) => `task-discussion-${turnId}`;
+
 const SIDE_CHAT_SEPARATOR = ":side-chat:";
 export const cakeChatSideChatParentId = (sessionId: string | undefined) => {
   const parent = sessionId?.split(SIDE_CHAT_SEPARATOR)[0];

@@ -31,18 +31,33 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
   const prompt = "What should we do next?";
   const requests: string[] = [];
   const finishPlanning = Promise.withResolvers<void>();
+  const planningNotes = Array.from(
+    { length: 22 },
+    (_, index) =>
+      `Planning note ${index + 1}: keep each release verification step independently reproducible.`,
+  ).join("\n\n");
+  const planningStarted = Promise.withResolvers<void>();
   const discussion =
     "The release build is not verified yet. I recommend a packaged-app smoke test. Would you like me to arrange it?";
   const refreshedPick = { ...pick, reason: "Verify the new release candidate." };
   const browserDiscussion =
     "The release build still needs verification. I recommend running the packaged-app smoke test. Shall I queue it?";
+  const chunk = (part: object, finish_reason: string | null = null) =>
+    `data: ${JSON.stringify({ id: "pick", object: "chat.completion.chunk", model: "fixture", choices: [{ index: 0, delta: part, finish_reason }] })}\n\n`;
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
     const summary = /Compaction: (?:compress message|merge lines)/.test(body);
     if (!summary) requests.push(body);
     const index = requests.length;
-    if (!summary && index === 2) await finishPlanning.promise;
+    if (!summary && index === 2) {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(chunk({ role: "assistant", content: planningNotes }));
+      planningStarted.resolve();
+      await finishPlanning.promise;
+      response.end(chunk({}, "stop") + "data: [DONE]\n\n");
+      return;
+    }
     const operations =
       index === 1 || index === 5
         ? [{ command: "todos.recommend", input: index === 1 ? pick : refreshedPick }]
@@ -77,8 +92,6 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
                   ? browserDiscussion
                   : "I’ll leave the task open.",
         };
-    const chunk = (part: object, finish_reason: string | null = null) =>
-      `data: ${JSON.stringify({ id: "pick", object: "chat.completion.chunk", model: "fixture", choices: [{ index: 0, delta: part, finish_reason }] })}\n\n`;
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.end(chunk(delta) + chunk({}, toolCall ? "tool_calls" : "stop") + "data: [DONE]\n\n");
   });
@@ -193,6 +206,20 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
     await expect(workspace).toBeHidden();
     await composer.fill("Keep this draft");
+    await planningStarted.promise;
+    const transcript = page.locator('[data-slot="content-transition-live"] .transcript').last();
+    const endGap = () =>
+      transcript.evaluate(
+        (element) => element.scrollHeight - element.clientHeight - element.scrollTop,
+      );
+    await expect
+      .poll(() => transcript.evaluate((element) => element.scrollTop))
+      .toBeGreaterThan(400);
+    const bounds = await transcript.boundingBox();
+    if (!bounds) throw new Error("Missing Project Chat transcript");
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 3);
+    await page.mouse.wheel(0, -900);
+    await expect.poll(endGap).toBeGreaterThan(300);
     await recommended.press("Enter");
     await expect(recommended).toHaveCount(0);
     await expect(
@@ -200,8 +227,10 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     ).toHaveCount(1);
     await expect(workspace).toBeHidden();
     expect(requests).toHaveLength(2); // still behind the planning turn; not steering it
+    expect(await endGap()).toBeGreaterThan(300); // queued, not yet mounted in the transcript
     finishPlanning.resolve();
-    await expect(page.getByText(discussion, { exact: true })).toBeVisible();
+    await expect(transcript.getByText(discussion, { exact: true })).toBeInViewport();
+    await expect.poll(endGap).toBeLessThanOrEqual(2);
     await expect(composer).toHaveValue("Keep this draft");
     await expect(page.getByRole("button", { name: /^Needs attention ·/ })).toHaveCount(0);
     expect(requests).toHaveLength(4); // one discussion and its blocked tool continuation

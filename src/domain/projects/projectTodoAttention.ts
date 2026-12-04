@@ -314,12 +314,24 @@ export const activate = Effect.fn("ProjectTodoAttention.activate")(
       sessionId,
       "attention.settle",
       Effect.gen(function* () {
-        // Re-read after admission so advisory description updates don't lose a successful click.
         const current = yield* todos.read(scope, id);
+        // A to-do edit need not be a new attention request. Recheck the occurrence
+        // as well as the revision used to commit the dismissal.
+        const sameRequest =
+          current.attentionSequence === item.attentionSequence &&
+          (current.attentionRequestId || item.attentionRequestId
+            ? current.attentionRequestId === item.attentionRequestId
+            : current.attentionReason === item.attentionReason);
         const laterReports = ((yield* storage.state()).deferredReferences ?? []).some(
           (report) => report.recipientSessionId === sessionId && report.attentionTodoId === id,
         );
-        if (current.needsAttention && current.revision === item.revision && !laterReports)
+        if (
+          current.state === "open" &&
+          !current.snoozedUntil &&
+          current.needsAttention &&
+          sameRequest &&
+          !laterReports
+        )
           yield* todos.mutateUser(scope, {
             _tag: "SetAttention",
             id,

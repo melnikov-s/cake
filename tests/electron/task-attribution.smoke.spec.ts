@@ -155,11 +155,6 @@ test("Project Chat preserves explicit attention context without overriding norma
         .getByText(text, { exact: true })
         .locator('xpath=ancestor::*[@data-slot="transcript-item"]');
     const expectTask = async (text: string, title: string) => {
-      // Attention reveal preserves the reader's position. Explicitly scroll the
-      // isolated test transcript before inspecting newly virtualized follow-ups.
-      await transcript.evaluate((element) => {
-        element.scrollTop = element.scrollHeight;
-      });
       try {
         await expect(row(text).locator('[data-slot="margin-rail"]')).toHaveCount(1);
       } catch (error) {
@@ -261,7 +256,21 @@ test("Project Chat preserves explicit attention context without overriding norma
     }
     // Reproduce A -> open B -> reply: even stale A metadata cannot undo explicit selection.
     await composer.fill("Keep this draft while reviewing");
+    const endGap = () =>
+      transcript.evaluate(
+        (element) => element.scrollHeight - element.clientHeight - element.scrollTop,
+      );
+    const bounds = await transcript.boundingBox();
+    if (!bounds) throw new Error("Missing Project Chat transcript");
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 3);
+    await page.mouse.wheel(0, -3000);
+    await expect.poll(endGap).toBeGreaterThan(300);
     await openAttention("Navigation improvements");
+    const discussion = transcript.getByText("Review the selected task's recommendation", {
+      exact: true,
+    });
+    await expect(discussion).toBeInViewport();
+    await expect.poll(endGap).toBeLessThanOrEqual(2);
     await expectTask("Review the selected task's recommendation", "Navigation improvements");
     await expect(transcript.locator('[data-slot="task-discussion"]')).toHaveText(
       "Discussing · Navigation improvements",
@@ -270,6 +279,9 @@ test("Project Chat preserves explicit attention context without overriding norma
     await expect(
       page.getByRole("button", { name: "Open attention: Navigation improvements" }),
     ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Open attention: Renderer review" }),
+    ).toBeVisible();
     const saved = JSON.parse(await readFile(join(cakeHome, "state", "application.json"), "utf8"));
     expect(
       saved.data.projects[0].todos.items.find((todo: { id: string }) => todo.id === B),

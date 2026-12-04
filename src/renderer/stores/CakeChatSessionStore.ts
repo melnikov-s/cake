@@ -379,7 +379,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
 
     const interaction = this.conversationSessionStore.chatStore.transcriptInteraction;
     this.openingRecommendation = true;
-    const revision = interaction.beginResultReveal();
+    const revision = interaction.beginResultReveal("bottom");
     try {
       const receipt = await this.client.projectTodos.discussRecommendation(
         { scope: project.path, expected },
@@ -411,7 +411,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
   async activateAttention(item: ProjectTodo) {
     if (this.todos.busy) return;
     const interaction = this.conversationSessionStore.chatStore.transcriptInteraction;
-    const revision = interaction.beginResultReveal();
+    const revision = interaction.beginResultReveal(this.isProjectChat ? "bottom" : undefined);
     // Result navigation must not remain hidden behind an unrelated view-only filter.
     this.todos.clearFocus();
     const receipt = await this.todos.activateAttention(item);

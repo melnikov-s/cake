@@ -1,3 +1,4 @@
+import { taskDiscussionPartId } from "../../contracts/cake-chats/cake-chat-identity";
 import { ASSISTANT_CONTEXT_ENTRY } from "./durable-assistant-context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -241,9 +242,10 @@ export async function readDurableOriginalPage(
       );
       const opened = admittedTaskDiscussion(input);
       if (opened) {
+        const turnId = input.taskContext?.openedTurnId;
         discussions.set(entryId, {
           kind: "context",
-          id: `discussing-${entryId}`,
+          id: turnId ? taskDiscussionPartId(turnId) : `discussing-${entryId}`,
           title: "Discussing",
           text: opened.title,
           taskTodoId: opened.todoId,

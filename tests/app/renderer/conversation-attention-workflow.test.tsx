@@ -180,6 +180,7 @@ it.each(["send", "reader", "navigation", "none"])(
       superseding === "none"
         ? {
             revision,
+            position: "bottom",
             source: "incoming",
             partIds: ["passive-exact-report"],
             responseTurnId: "attention-turn",

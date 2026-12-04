@@ -1,6 +1,7 @@
 import { Store, computed, observable } from "r-state-tree";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { sessionNotificationEntries } from "../../contracts/cake-chats/session-digest-reminder";
+import { taskDiscussionPartId } from "../../contracts/cake-chats/cake-chat-identity";
 
 export interface UserMessagePresentationCapabilities {
   setMarkdown(entryId: string, renderAsMarkdown: boolean): Promise<void>;
@@ -91,6 +92,7 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
   resultReveal:
     | {
         revision: number;
+        position?: "bottom";
         source?: "incoming" | "history";
         partIds?: readonly string[];
         responseTurnId?: string;
@@ -100,10 +102,10 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
     | undefined;
   private resultRevealRevision = 0;
 
-  beginResultReveal() {
+  beginResultReveal(position?: "bottom") {
     this.clearMessageSelection();
     const revision = ++this.resultRevealRevision;
-    this.resultReveal = { revision };
+    this.resultReveal = { revision, ...(position ? { position } : null) };
     return revision;
   }
 
@@ -115,7 +117,9 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
   ) {
     if (this.resultReveal?.revision !== revision) return;
     this.resultReveal =
-      partIds.length || responseTurnId ? { revision, source, partIds, responseTurnId } : undefined;
+      partIds.length || responseTurnId
+        ? { ...this.resultReveal, source, partIds, responseTurnId }
+        : undefined;
   }
 
   @computed
@@ -123,6 +127,11 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
     const reveal = this.resultReveal;
     if (!reveal) return undefined;
     const parts = this.props.parts();
+    if (reveal.position === "bottom" && reveal.responseTurnId) {
+      const id = taskDiscussionPartId(reveal.responseTurnId);
+      const discussion = parts.find((part) => part.id === id);
+      if (discussion) return discussion;
+    }
     if (reveal.partIds?.length) return parts.find((part) => part.id === reveal.partIds?.[0]);
     if (reveal.messageId)
       return parts.find(
