@@ -625,9 +625,40 @@ it.effect("checkpoint saves prune legacy, orphaned and retired views but keep li
     const retired = { ...f.worktree, contributionRef: "refs/cake/contributions/retired" };
     yield* f.repository.initialize(live.contributionRef, baseCommit);
     yield* f.repository.checkpoint(retired, retired.contributionRef, true);
-    for (const name of ["live", "retired", "orphan", "test", `legacy/${baseCommit}/agent/session`])
+    const stale = [
+      "retired",
+      "orphan",
+      "test",
+      'quoted"name',
+      `legacy/${baseCommit}/agent/session`,
+    ];
+    for (const name of ["live", ...stale])
       run("update-ref", `refs/cake/contribution-views/${name}`, head);
     yield* f.repository.checkpoint(f.worktree, "refs/cake/contributions/test");
     expect(viewRefs()).toEqual(["refs/cake/contribution-views/live"]);
+  }),
+);
+
+it.effect("a view pruned during retention asks the reader to refresh instead of a Git error", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    commit("task.txt", "task\n");
+    importUpstream("upstream.txt");
+    yield* f.expectTotals(1, 0, ["task.txt"]);
+    importUpstream("second.txt");
+    const racing = makeContributionRepository(
+      directory,
+      Git.of({
+        run: (cwd, args, options) => {
+          if (args[0] === "update-ref" && args[1] === "refs/cake/contribution-views/test")
+            run("update-ref", "-d", "refs/cake/contribution-views/test");
+          return f.git.run(cwd, args, options);
+        },
+      }),
+    );
+    expect((yield* racing.inspectRetained(f.worktree, "HEAD")).unavailableReason).toBe(
+      "The contribution view changed while being retained; refresh changes",
+    );
+    yield* f.expectTotals(1, 0, ["task.txt"]);
   }),
 );

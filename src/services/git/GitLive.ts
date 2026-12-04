@@ -14,10 +14,19 @@ export const makeGitLive = (runner?: GitRunner): Layer.Layer<Git> => {
       const pending = execFileAsync("git", [...arguments_], {
         cwd: workingDirectory,
         maxBuffer,
-        env: { ...process.env, ...options?.env },
+        env: options?.env ? { ...process.env, ...options.env } : undefined,
       });
-      if (options?.stdin !== undefined) pending.child.stdin?.end(options.stdin);
+      // Git may exit before draining stdin. The resulting EPIPE has no other listener and
+      // would crash the process instead of failing this command.
+      let stdinError: unknown;
+      if (options?.stdin !== undefined)
+        pending.child.stdin
+          ?.on("error", (error) => {
+            stdinError = error;
+          })
+          .end(options.stdin);
       const { stdout } = await pending;
+      if (stdinError !== undefined) throw stdinError;
       return stdout;
     });
 

@@ -126,8 +126,9 @@ export const makeContributionRepository = (projectPath: string, git: GitService)
     // One atomic batch; old values make a concurrently re-retained view survive.
     const stale = [...views].filter(([name]) => !live.has(name));
     if (stale.length > 0)
-      yield* run(["update-ref", "--stdin"], {
-        stdin: stale.map(([name, oid]) => `delete ${name} ${oid}\n`).join(""),
+      // NUL-terminated input needs no quoting, so any legal ref name is deletable.
+      yield* run(["update-ref", "--stdin", "-z"], {
+        stdin: stale.map(([name, oid]) => `delete ${name}\0${oid}\0`).join(""),
       });
   });
   const save = Effect.fn("WorktreeContribution.save")(function* (
@@ -301,9 +302,11 @@ export const makeContributionRepository = (projectPath: string, git: GitService)
     const saved = yield* Effect.result(
       run(["update-ref", view, retained, previous ?? ""]).pipe(Effect.uninterruptible),
     );
+    if (saved._tag === "Success") return baseline;
     // Concurrent observers retaining the same baseline share the winning root, never overwrite it.
-    if (saved._tag === "Success" || (yield* exposed(yield* resolve(view))) === baseline)
-      return baseline;
+    // A concurrent checkpoint may instead have pruned the view; the reader must refresh.
+    const winner = yield* resolve(view).pipe(Effect.flatMap(exposed), Effect.option);
+    if (Option.isSome(winner) && winner.value === baseline) return baseline;
     return yield* failure("The contribution view changed while being retained; refresh changes");
   });
   const inspect = Effect.fn("WorktreeContribution.inspect")(function* (
