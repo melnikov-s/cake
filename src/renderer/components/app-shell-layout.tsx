@@ -15,7 +15,7 @@ import { FullscreenViewportContext } from "./fullscreen-viewport-context";
 import { ConversationHistoryControls } from "./conversation-history-controls";
 import { SessionChatHomeButton } from "./session-chat-home-button";
 import { WorkspaceChromeContext } from "./ui/workspace-header";
-import { isMacPlatform } from "../lib/platform";
+import { isMacPlatform, nativeWindowControlsInset } from "../lib/platform";
 import {
   MIN_WORKSPACE_PANEL_WIDTH,
   mainWorkspacePanelMaxWidth,
@@ -114,8 +114,7 @@ export const AppShellLayout = observer(function AppShellLayout({
             toolbar.layout === "full" &&
             "[--project-rail-width:15rem] max-[700px]:[--project-rail-width:15rem]",
           autoHideRail && "[--project-rail-width:0px] max-[700px]:[--project-rail-width:0px]",
-          nativeWindowControls &&
-            "[--window-controls-width:100px] [@media(display-mode:fullscreen)]:[--window-controls-width:0px]",
+          nativeWindowControls && nativeWindowControlsInset,
           resizingPanel && "cursor-col-resize select-none",
         )}
         style={shellStyle}

@@ -12,12 +12,17 @@ import {
 const changesSessionId = "session-changes-review";
 export const sessionChangesComparisonBranch =
   "feature/a-long-comparison-branch-that-must-not-stretch-the-header";
+export const longReviewBranch =
+  "agent/semantic-review-keeps-the-native-window-controls-and-the-review-close-button-separate-while-file-counts-and-the-completion-action-stay-accessible-at-narrow-window-widths";
 
 /** Real Git facts behind the production review pane, shared by smoke and visual checks. */
 export async function seedSessionChanges(
   paths: { project: string; cakeHome: string; userData: string },
   theme: "light" | "dark" = "dark",
-  { managed = true }: { readonly managed?: boolean } = {},
+  {
+    managed = true,
+    branch = "agent/changes-review",
+  }: { readonly managed?: boolean; readonly branch?: string } = {},
 ) {
   // Unmanaged review happens in the Project checkout itself, on its own feature branch.
   const worktree = managed ? resolve(paths.project, "../review-worktree") : paths.project;
@@ -37,8 +42,8 @@ export async function seedSessionChanges(
   await git(paths.project, "commit", "-m", "Initial fixture");
   const baseCommit = (await git(paths.project, "rev-parse", "HEAD")).stdout.trim();
   await git(paths.project, "branch", sessionChangesComparisonBranch);
-  if (managed) await git(paths.project, "worktree", "add", "-b", "agent/changes-review", worktree);
-  else await git(paths.project, "checkout", "-b", "agent/changes-review");
+  if (managed) await git(paths.project, "worktree", "add", "-b", branch, worktree);
+  else await git(paths.project, "checkout", "-b", branch);
   await mkdir(join(worktree, "src"), { recursive: true });
   await writeFile(
     join(worktree, "src", "review-pane.ts"),
@@ -184,7 +189,7 @@ export async function seedSessionChanges(
           {
             projectPath: paths.project,
             worktreePath: worktree,
-            branch: "agent/changes-review",
+            branch,
             baseBranch: "main",
             baseCommit,
             state: "active",

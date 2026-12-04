@@ -6,6 +6,10 @@ import { Textarea } from "./ui/textarea";
 import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
 import { DiffView } from "./ai-elements/diff-view";
 import { Button } from "./ui/button";
+import { IconButton } from "./ui/icon-button";
+import { CloseIcon } from "./ui/icons";
+import { cn } from "../lib/utils";
+import { isMacPlatform, nativeWindowControlsInset } from "../lib/platform";
 import { DialogBackdrop } from "./ui/dialog";
 import { ReviewArchitecture } from "./review-architecture";
 import type { ReviewFile, ReviewDocument } from "../lib/semantic-review";
@@ -79,6 +83,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   onClose(): void;
 }) {
   const root = useStore(RootStore);
+  const nativeWindowControls = isMacPlatform && !root.props.browserHost;
   const dialog = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const fullscreen = root.fullscreenSurfaceStore;
@@ -182,20 +187,40 @@ export const SemanticReviewView = observer(function SemanticReviewView({
     f.symbols.some((s) => s.group === "Removed" || s.group === "Modified function signatures"),
   );
   return (
-    <DialogBackdrop ref={dialog} aria-label="Semantic review" className="p-0" onClose={onClose}>
+    <DialogBackdrop
+      ref={dialog}
+      aria-label="Semantic review"
+      // The default dialog grid can size its column to the review's intrinsic width.
+      className="block p-0"
+      onClose={onClose}
+    >
       <section className="flex h-full min-h-0 w-full flex-col bg-background text-foreground">
-        <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-sidebar px-4 text-xs">
-          <button ref={closeButton} aria-label="Close review" onClick={onClose}>
-            ×
-          </button>
-          <strong>Review</strong>
-          <span>/</span>
-          <span className="min-w-0 flex-1 truncate">{doc.title}</span>
-          <span>
+        <header
+          className={cn(
+            "flex h-12 shrink-0 items-center gap-3 border-b border-border bg-sidebar px-4 text-xs max-[480px]:gap-1.5 max-[480px]:px-2",
+            nativeWindowControls && [
+              nativeWindowControlsInset,
+              "box-content h-title-bar pl-[max(1rem,var(--window-controls-width))] [app-region:drag]",
+            ],
+          )}
+        >
+          <IconButton ref={closeButton} ariaLabel="Close review" onClick={onClose}>
+            <CloseIcon size={16} />
+          </IconButton>
+          <strong className="shrink-0">Review</strong>
+          <span aria-hidden="true">/</span>
+          <span className="min-w-0 flex-1 truncate" title={doc.title}>
+            {doc.title}
+          </span>
+          <span className="shrink-0 whitespace-nowrap">
             {doc.files.length} files · <span className="text-success">+{stats[0]}</span>{" "}
             <span className="text-destructive">−{stats[1]}</span>
           </span>
-          <Button size="sm" onClick={() => setComplete(!complete)}>
+          <Button
+            size="sm"
+            className="shrink-0 [app-region:no-drag]"
+            onClick={() => setComplete(!complete)}
+          >
             {complete ? "← Back to review" : "Complete review →"}
           </Button>
         </header>

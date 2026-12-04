@@ -27,6 +27,7 @@ import {
 import { bundledColorThemes } from "../../src/utils/bundled-color-themes.ts";
 import { cakeColorPalettes } from "../../src/utils/cake-color-palettes.ts";
 import { sessionChangesScenario } from "./session-changes";
+import { semanticReviewHeaderScenario } from "./semantic-review-header";
 import { createSessionChangesToolbarScenario } from "./session-changes-toolbar";
 import { openAutomations, seedAutomationVisualFixture } from "../../tests/fixtures/automations";
 import { chooseNextNativeMenuItem } from "../../tests/electron/fixtures/native-menu";
@@ -10661,6 +10662,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
     createChatFirstNavigationScenario(assistantMarkdownCode.seed, seedDurableChat),
   ),
   sessionChangesScenario,
+  semanticReviewHeaderScenario,
   createSessionChangesToolbarScenario(10),
   createSessionChangesToolbarScenario(100),
   sideChatActions,

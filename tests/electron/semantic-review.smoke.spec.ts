@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
-import { seedSessionChanges } from "../fixtures/session-changes";
+import { longReviewBranch, seedSessionChanges } from "../fixtures/session-changes";
 import { openSession } from "./fixtures/workspace-navigation";
 import {
   startFixtureModelServer,
@@ -59,7 +59,7 @@ for (const theme of ["light", "dark"] as const)
     });
     let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
     try {
-      const { worktree } = await seedSessionChanges(paths, theme);
+      const { worktree } = await seedSessionChanges(paths, theme, { branch: longReviewBranch });
       const module = "src/chrome/layout.ts";
       await mkdir(join(worktree, "src/chrome"));
       await writeFile(
@@ -191,7 +191,9 @@ for (const theme of ["light", "dark"] as const)
         },
       });
       const page = await app.firstWindow();
-      await page.setViewportSize({ width: 1440, height: 860 });
+      const window = await app.browserWindow(page);
+      await window.evaluate((native) => native.setContentSize(1440, 860));
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1440);
       await openSession(page, "Review changes");
       await page.getByRole("button", { name: "Review changes · 4 commits", exact: true }).click();
       const tree = theme === "dark";
@@ -380,6 +382,43 @@ for (const theme of ["light", "dark"] as const)
         expect(parentRequest).not.toContain("Review workspace at submission");
       } else {
         await expect(dialog.getByRole("button", { name: "Send to Parent session" })).toHaveCount(0);
+        await dialog.getByRole("button", { name: "← Back to review" }).click();
+        await window.evaluate((native) => native.setContentSize(760, 640));
+        await expect.poll(() => page.evaluate(() => innerWidth)).toBe(760);
+
+        const close = dialog.getByRole("button", { name: "Close review" });
+        const header = dialog.locator("header").filter({
+          has: page.getByRole("button", { name: "Close review" }),
+        });
+        const title = header.getByText(`${longReviewBranch} → main`, { exact: true });
+        const counts = header.getByText(/^4 files ·/);
+        const complete = header.getByRole("button", { name: "Complete review →" });
+        expect(await title.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
+          true,
+        );
+        for (const item of [title, counts, close, complete])
+          await expect(item).toBeInViewport({ ratio: 1 });
+        expect(await counts.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+          true,
+        );
+        if (process.platform === "darwin") {
+          const lights = await window.evaluate((native) => native.getWindowButtonPosition());
+          const bounds = (await close.boundingBox())!;
+          // Native buttons are 23pt apart and about 14pt wide.
+          expect(bounds.x).toBeGreaterThanOrEqual(lights!.x + 2 * 23 + 14);
+          expect(bounds.y + bounds.height / 2).toBe(lights!.y + 7);
+          await expect(header).toHaveCSS("-webkit-app-region", "drag");
+        }
+        await expect(close).toHaveCSS("-webkit-app-region", "no-drag");
+        await expect(complete).toHaveCSS("-webkit-app-region", "no-drag");
+        await complete.click();
+        await expect(output).toBeVisible();
+        await close.click();
+        await expect(dialog).toHaveCount(0);
+        await expect(
+          page.getByRole("button", { name: "Review changes · 4 commits", exact: true }),
+        ).toBeVisible();
+        expect(await window.evaluate((native) => native.isMinimized())).toBe(false);
       }
     } finally {
       await app?.close();
