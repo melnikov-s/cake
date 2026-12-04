@@ -114,7 +114,8 @@ describe("New session destination workflow", () => {
           projectPath === "/work/alpha" ? "/work/beta" : "/work/alpha",
         ),
       );
-      const sessions = () => within(screen.getByRole("region", { name: "Sessions" }));
+      const sessions = () =>
+        within(screen.getByRole("region", { name: /^(?:Project|All) Sessions$/ }));
       await fixture.user.click(
         sessions().getByRole("button", { name: "New session in this project" }),
       );
@@ -162,7 +163,7 @@ describe("New session destination workflow", () => {
 
   it("retains the chooser fallback when the Sessions panel has no project context", async () => {
     using fixture = renderPicker();
-    const sessions = within(screen.getByRole("region", { name: "Sessions" }));
+    const sessions = within(screen.getByRole("region", { name: /^(?:Project|All) Sessions$/ }));
     await fixture.user.click(
       sessions.getByRole("button", { name: "Choose destination for new session" }),
     );

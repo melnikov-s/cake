@@ -66,13 +66,13 @@ function renderWorkspace({
 
 const sessionsTab = () =>
   within(screen.getByRole("group", { name: "Workspace content" })).getByRole("button", {
-    name: /^Sessions /,
+    name: /^(?:Project|All) Sessions /,
   });
 
-function expectCount(count: number, visible = String(count)) {
+function expectCount(count: number, visible = String(count), label = "Project Sessions") {
   const tab = sessionsTab();
-  expect(tab.getAttribute("aria-label")).toBe(`Sessions · ${count} running · 0 unread`);
-  expect(tab.textContent).toBe(count > 0 ? `Sessions ${visible}` : "Sessions");
+  expect(tab.getAttribute("aria-label")).toBe(`${label} · ${count} running · 0 unread`);
+  expect(tab.textContent).toBe(count > 0 ? `${label} ${visible}` : label);
   expect(tab.getAttribute("title")).toContain(`${count} running ·`);
   if (count > 0) expect(within(tab).getByRole("img", { name: `${count} running` })).toBeTruthy();
   else expect(within(tab).queryByRole("img", { name: "0 running" })).toBeNull();
@@ -86,7 +86,7 @@ describe("Workspace Sessions running count", () => {
       const runningLabel = sessionsTab().getAttribute("aria-label");
       const runningTitle = sessionsTab().getAttribute("title");
       await fixture.user.click(sessionsTab());
-      const panel = screen.getByRole("region", { name: "Sessions" });
+      const panel = screen.getByRole("region", { name: /^(?:Project|All) Sessions$/ });
       const search = within(panel).getByRole("searchbox", { name: "Search sessions" });
       const list = within(panel).getByLabelText("Session conversations");
       expect(within(panel).queryByText(/^\d+ (total|running)$/)).toBeNull();
@@ -187,7 +187,7 @@ describe("Workspace Sessions running count", () => {
 
   it("aggregates registered projects in Global Cake Chat", () => {
     using fixture = renderWorkspace({ global: true });
-    expectCount(1);
+    expectCount(1, "1", "All Sessions");
     const navigator = fixture.root.conversationNavigatorStore;
     const tree = navigator.tree(undefined);
     expect(tree.roots.some((node) => navigator.effectiveWorking(node))).toBe(true);

@@ -129,7 +129,7 @@ it.each([320, 360, 384, 390, 412])(
             await toggle.tap();
             await browserExpect(workspace).toBeVisible();
             await browserExpect(
-              workspace.getByRole("region", { name: "Sessions", exact: true }),
+              workspace.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true }),
             ).toBeVisible();
             await toggle.tap();
             await browserExpect(workspace).toHaveCount(0);

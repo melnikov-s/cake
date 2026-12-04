@@ -109,7 +109,7 @@ it.each(
 
       const user = userEvent.setup();
       const workspace = within(screen.getByRole("complementary", { name: "Workspace" }));
-      await user.click(workspace.getByRole("button", { name: /^Sessions / }));
+      await user.click(workspace.getByRole("button", { name: /^(?:Project|All) Sessions / }));
       const todosTab = workspace.getByRole("button", { name: "To-dos 1" });
       await user.click(todosTab);
       expect(todosTab.getAttribute("aria-pressed")).toBe("true");

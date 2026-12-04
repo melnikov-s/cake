@@ -41,7 +41,9 @@ export const sessionChangesScenario = {
       if (!(await workspace.isVisible()))
         await page.getByRole("button", { name: "To-do", exact: true }).click();
       await workspace
-        .getByRole("button", { name: state === "todos" ? /^To-dos / : /^Sessions / })
+        .getByRole("button", {
+          name: state === "todos" ? /^To-dos / : /^(?:Project|All) Sessions /,
+        })
         .click();
       await expect(
         workspace.getByRole("img", { name: "Contribution: +4 −1", exact: true }),

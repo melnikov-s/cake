@@ -14,6 +14,7 @@ export class SessionSummary extends Model {
   workingStartedAt: number | undefined;
   recoveryIssue: string | undefined;
   latestTurnOutcome: ProjectSessionSummary["latestTurnOutcome"];
+  lastCompletedAt: number | undefined;
   projectPath = "";
   projectName = "";
   workingDirectory = "";

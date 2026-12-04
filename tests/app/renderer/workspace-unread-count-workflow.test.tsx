@@ -66,10 +66,10 @@ function renderWorkspace(large = false) {
   };
 }
 
-const tab = () => screen.getByRole("button", { name: /^Sessions ·/ });
+const tab = () => screen.getByRole("button", { name: /^(?:Project|All) Sessions ·/ });
 
-function expectCounts(running: number, unread: number) {
-  expect(tab().getAttribute("aria-label")).toBe(`Sessions · ${running} running · ${unread} unread`);
+function expectCounts(running: number, unread: number, label = "Project Sessions") {
+  expect(tab().getAttribute("aria-label")).toBe(`${label} · ${running} running · ${unread} unread`);
   expect(tab().getAttribute("title")).toContain(`${running} running · ${unread} unread ·`);
   const runningBadge = within(tab()).queryByRole("img", { name: `${running} running` });
   if (running) expect(runningBadge).toBeTruthy();
@@ -168,13 +168,13 @@ describe("Workspace Sessions running count", () => {
         setHomeRunning(true);
         root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID);
       });
-      expectCounts(3, 3);
+      expectCounts(3, 3, "All Sessions");
       expect(tab().getAttribute("title")).toBe("3 running · 3 unread · 7 total in all projects");
       act(() => {
         models.sessionCatalog.find("elsewhere")!.running = true;
         publishSignals();
       });
-      expectCounts(4, 3);
+      expectCounts(4, 3, "All Sessions");
       // Ordinary work-session badges still show their own status.
       const workRow = document.querySelector<HTMLElement>(
         '[data-slot="conversation-navigator-row"][data-session-id="layout"]',
@@ -245,7 +245,11 @@ describe("Workspace Sessions unread count", () => {
       navigator.setQuery(navigatorProjectPath, "no match");
       navigator.collapseAll(navigatorProjectPath);
     });
-    expect(navigator.rowGroups(navigatorProjectPath, () => true)).toHaveLength(0);
+    expect(
+      navigator
+        .rowGroups(navigatorProjectPath, () => true)
+        .flatMap((group) => group.active.flatMap((section) => section.rows)),
+    ).toHaveLength(0);
     expectCounts(100, 100);
     expect(fixture.models.cakeChatCatalog.find(navigatorHomeId)!.unread).toBe(false);
     expect(fixture.models.sessionCatalog.find("layout")!.unread).toBe(false);
@@ -259,7 +263,7 @@ describe("Workspace Sessions unread count", () => {
     });
     expectCounts(100, 100);
     act(() => fixture.root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID));
-    expectCounts(101, 101);
+    expectCounts(101, 101, "All Sessions");
     expect(tab().getAttribute("title")).toContain("106 total in all projects");
   });
 
@@ -296,7 +300,7 @@ describe("Workspace Sessions unread count", () => {
     });
     expectCounts(0, 0);
     act(() => fixture.root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID));
-    expectCounts(0, 1);
+    expectCounts(0, 1, "All Sessions");
   });
 
   it("caps both large indicators but keeps exact accessible values", () => {

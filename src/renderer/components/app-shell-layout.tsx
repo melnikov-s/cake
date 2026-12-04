@@ -49,6 +49,29 @@ export const AppShellLayout = observer(function AppShellLayout({
   const [resizingPanel, setResizingPanel] = useState(false);
   const [modeTarget, setModeTarget] = useState<HTMLDivElement | null>(null);
   const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
+  const [toolPane, setToolPane] = useState<HTMLElement | null>(null);
+  const mainPane = useRef<HTMLDivElement>(null);
+  const historyRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const pane = (workspaceMode && toolPane) || mainPane.current;
+    const history = historyRef.current;
+    const header = modeTarget?.parentElement;
+    if (!pane || !history || !header || !modeTarget) return;
+    const align = () => {
+      const bounds = header.getBoundingClientRect();
+      const primary = pane.getBoundingClientRect();
+      const halfModes = modeTarget.getBoundingClientRect().width / 2;
+      const center = (primary.left + primary.right) / 2;
+      // On extremely narrow tool panes, leave the mode switcher usable next to history.
+      const safeCenter = Math.max(center, history.getBoundingClientRect().right + halfModes);
+      header.style.setProperty("--modes-center", `${safeCenter - bounds.left}px`);
+      header.style.setProperty("--modes-end", `${safeCenter + halfModes - bounds.left}px`);
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    for (const element of [pane, history, header, modeTarget]) observer.observe(element);
+    return () => observer.disconnect();
+  }, [modeTarget, toolPane, workspaceMode]);
   const measureRef = useRef<HTMLDivElement>(null);
   const [fullscreenViewport, setFullscreenViewport] = useState<HTMLDivElement | null>(null);
   const commandVisible = Boolean(store.commandPaneStore.pane) && !shell.applicationSurface;
@@ -78,7 +101,7 @@ export const AppShellLayout = observer(function AppShellLayout({
     "--command-width": commandVisible ? `${Math.min(commandPaneWidth, commandMax)}px` : "0px",
   };
   return (
-    <WorkspaceChromeContext value={{ mode: modeTarget, actions: actionTarget }}>
+    <WorkspaceChromeContext value={{ mode: modeTarget, actions: actionTarget, setToolPane }}>
       <main
         ref={shellRef}
         className={cn(
@@ -106,20 +129,25 @@ export const AppShellLayout = observer(function AppShellLayout({
         <ActivityHistoryDialog />
         <div ref={measureRef} aria-hidden="true" className="col-start-2 col-end-5 row-start-1" />
         {conversationPaneVisible && (
-          // Equal outer tracks center the modes in the window regardless of the rail or panes.
           <div
             data-slot="workspace-native-header"
-            className="col-span-full row-start-1 grid h-[calc(var(--title-bar-height)+1px)] grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center border-b border-transparent [app-region:drag]"
+            className="relative col-span-full row-start-1 flex h-[calc(var(--title-bar-height)+1px)] items-center border-b border-transparent [app-region:drag]"
           >
-            <div className="flex min-w-0 overflow-hidden pl-[max(0.5rem,var(--window-controls-width,0px))]">
+            <div
+              ref={historyRef}
+              className="flex pl-[max(0.5rem,var(--window-controls-width,0px))]"
+            >
               <ConversationHistoryControls />
             </div>
             <div
               ref={setModeTarget}
               data-slot="workspace-mode"
-              className="flex items-center justify-center [app-region:no-drag]"
+              className="absolute left-[var(--modes-center,50%)] flex w-max -translate-x-1/2 items-center [app-region:no-drag]"
             />
-            <div ref={setActionTarget} className="flex min-w-0 justify-end pr-14 pl-2" />
+            <div
+              ref={setActionTarget}
+              className="absolute inset-y-0 right-14 left-[var(--modes-end,50%)] flex min-w-0 items-center justify-end pl-2"
+            />
           </div>
         )}
         <section
@@ -143,6 +171,7 @@ export const AppShellLayout = observer(function AppShellLayout({
           <FullscreenViewportContext value={fullscreenViewport}>
             <ConversationFocusContext.Provider value={true}>
               <div
+                ref={mainPane}
                 data-slot="workspace-surface"
                 className={cn(
                   "flex h-full min-h-0 min-w-0 flex-col",

@@ -117,7 +117,7 @@ for (const theme of ["dark", "light"] as const) {
       // The narrow layout removes Workspace's grid track; restore it before interaction.
       await window.evaluate((native) => native.setContentSize(960, 784));
       await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(960);
-      await workspace.getByRole("button", { name: /^Sessions / }).click();
+      await workspace.getByRole("button", { name: /^(?:Project|All) Sessions / }).click();
       await expect(workspace.getByRole("button", { name: "cake", exact: true })).toBeVisible();
       await expect(
         workspace.getByRole("button", { name: "Project Chat", exact: true }),

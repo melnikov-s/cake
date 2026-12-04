@@ -26,9 +26,27 @@ export function ConversationNavigatorGroupHeader({
   hiddenActivity?: SessionActivity;
   collapsedSummary?: string;
   actions?: ReactNode;
-  onToggle(): void;
+  onToggle?(): void;
 }) {
   const descriptionId = useId();
+  if (!onToggle)
+    return (
+      <div className="mt-2 flex min-h-7 items-center">
+        <h3
+          aria-label={label}
+          className="flex min-w-0 flex-1 items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground"
+        >
+          {label}
+          <span
+            data-slot="group-count"
+            className="font-normal tabular-nums text-muted-foreground/70"
+          >
+            {count}
+          </span>
+        </h3>
+        {actions && <div className="shrink-0">{actions}</div>}
+      </div>
+    );
   const activity = expanded ? undefined : hiddenActivity;
   const summary = expanded ? undefined : collapsedSummary;
   return (

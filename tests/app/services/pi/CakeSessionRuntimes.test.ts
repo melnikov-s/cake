@@ -821,9 +821,12 @@ describe("CakeSessionRuntimes", () => {
           sessionDirectory: "/sessions",
           sessionId: "session-1",
         };
+        const failedAt = yield* Clock.currentTimeMillis;
         yield* handle.prompt("fail");
         yield* Deferred.await(failedReporting);
         assert.equal((yield* sessions.currentStatus(target))?.latestTurnOutcome, "failed");
+        assert.equal((yield* sessions.currentStatus(target))?.lastCompletedAt, failedAt);
+        yield* TestClock.adjust("2 seconds");
         yield* handle.prompt("continue");
         yield* Deferred.await(successReturned);
         assert.equal((yield* sessions.currentStatus(target))?.latestTurnOutcome, "complete");
@@ -832,6 +835,7 @@ describe("CakeSessionRuntimes", () => {
         // A fresh service has no runtime or in-memory turn metadata: only the journal.
         const restored = Context.get(yield* Layer.build(Layer.fresh(layer)), CakeSessionRuntimes);
         assert.equal((yield* restored.currentStatus(target))?.latestTurnOutcome, "complete");
+        assert.equal((yield* restored.currentStatus(target))?.lastCompletedAt, failedAt + 2_000);
         assert.equal((yield* storage.get("session-1"))?.state, "complete");
       }),
   );

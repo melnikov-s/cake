@@ -5,6 +5,7 @@ import { ChatIcon, SessionsIcon, UserIcon } from "./ui/icons";
 import { RootStore } from "../stores/RootStore";
 import { cn } from "../lib/utils";
 import { WorkspaceNavigatorContent } from "./workspace-navigator-content";
+import { projectSessionListLabel } from "./conversation-navigator";
 
 /** Switch supporting surfaces without replacing the active browser/editor workspace. */
 export const WorkspaceCompanion = observer(function WorkspaceCompanion({
@@ -33,7 +34,7 @@ export const WorkspaceCompanion = observer(function WorkspaceCompanion({
             },
             {
               id: "sessions",
-              label: "Sessions",
+              label: projectSessionListLabel(navigator.projectPath),
               icon: <SessionsIcon />,
               active: sessions,
               onSelect: () => navigator.show("sessions"),

@@ -183,7 +183,7 @@ it("preserves one active view per global tab through keyboard/built-in/context/c
   await waitFor(() => expect(screen.getAllByRole("menuitemradio")).toHaveLength(2));
   await user.keyboard("{Home}{Enter}");
   expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("first");
-  await user.click(screen.getByRole("button", { name: /^Sessions ·/ }));
+  await user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions ·/ }));
   expect(fixture.root.workspaceNavigatorStore.showingWidget).toBe(false);
   expect(fixture.root.workspaceNavigatorStore.mode).toBe("sessions");
   await user.click(screen.getByRole("button", { name: /To-dos/ }));
@@ -347,7 +347,7 @@ it("keeps the picked widget on its tab across built-in tab switches until Clear"
   expect(pressed(/To-dos/)).toBe("false");
   expect(view.container.querySelector('[data-slot="widget-tab-viewport"]')).not.toBeNull();
 
-  await user.click(screen.getByRole("button", { name: /^Sessions ·/ }));
+  await user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions ·/ }));
   await user.click(screen.getByRole("button", { name: "Widgets" }));
   expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("first");
   await user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
@@ -443,7 +443,7 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   const strip = () => view.container.querySelector('[data-slot="workspace-tab-strip"]')!;
   const widgetTab = () => screen.getByRole("button", { name: "Widgets" });
   const todos = () => screen.getByRole("button", { name: /^To-dos/ });
-  const sessions = () => screen.getByRole("button", { name: /^Sessions ·/ });
+  const sessions = () => screen.getByRole("button", { name: /^(?:Project|All) Sessions ·/ });
   const mine = () => screen.getByRole("button", { name: /^My Sessions ·/ });
 
   geometry.resize(500);
@@ -459,7 +459,7 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   expect(widgetTab().querySelector("svg")).not.toBeNull();
   expect(widgetTab().getAttribute("aria-pressed")).toBe("true");
   expect(todos().textContent).toMatch(/^To-dos/);
-  expect(sessions().textContent).toMatch(/^Sessions/);
+  expect(sessions().textContent).toMatch(/^(?:Project|All) Sessions/);
 
   // Then the built-in tabs collapse to their icons, with accessible names retained.
   geometry.resize(300);

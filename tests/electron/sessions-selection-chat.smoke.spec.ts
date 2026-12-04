@@ -91,8 +91,10 @@ test("Sessions selections reveal and focus the selected Chat without leaving its
       await expect(input).toBeFocused();
     };
     const sessions = async () => {
-      await tabs.getByRole("button", { name: "Sessions", exact: true }).click();
-      await expect(page.getByRole("region", { name: "Sessions", exact: true })).toBeVisible();
+      await tabs.getByRole("button", { name: /^(?:Project|All) Sessions$/, exact: true }).click();
+      await expect(
+        page.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true }),
+      ).toBeVisible();
     };
     const moveToDraftEnd = process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End";
     const expectChat = async (id: string, mode: "Main" | "Browser" | "VS Code", draft: string) => {
@@ -153,7 +155,7 @@ test("Sessions selections reveal and focus the selected Chat without leaving its
       const homeInput = page.getByRole("combobox", { name: "Message Project Chat", exact: true });
       const selectHome = async () => {
         await page
-          .getByRole("region", { name: "Sessions", exact: true })
+          .getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true })
           .getByRole("button", { name: "Selection focus", exact: true })
           .click();
         await expect(homeInput).toBeFocused();

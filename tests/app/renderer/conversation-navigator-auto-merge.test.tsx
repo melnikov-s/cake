@@ -85,7 +85,7 @@ function setup() {
 }
 
 function delegated(path: string) {
-  const navigator = within(screen.getByRole("region", { name: "Sessions" }));
+  const navigator = within(screen.getByRole("region", { name: /^(?:Project|All) Sessions$/ }));
   return within(
     navigator
       .getAllByRole("region", { name: "Delegated" })
@@ -102,27 +102,27 @@ it("shows the switch only in the selected project's Delegated header, never in s
       <WorkspaceNavigatorContent />
     </StoreProvider>,
   );
-  const disclosure = delegated(cake).getByRole("button", { name: "Delegated" });
+  expect(delegated(cake).queryByRole("button", { name: "Delegated" })).toBeNull();
   const toggle = delegated(cake).getByRole("switch", { name: "Auto-merge: on" });
   expect(screen.getAllByRole("switch")).toEqual([toggle]);
   expect(
     screen
-      .getByRole("region", { name: "Sessions" })
+      .getByRole("region", { name: /^(?:Project|All) Sessions$/ })
       .querySelector(`[data-project-path="${other}"]`),
   ).toBeNull();
   expect(toggle.parentElement?.closest("button, [role=button]")).toBeNull();
 
   await fixture.user.click(delegated(cake).getByText("Auto-merge", { exact: true }));
   await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
-  expect(disclosure.getAttribute("aria-expanded")).toBe("false");
   expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe(cakeChat);
-  await fixture.user.click(disclosure);
   expect(delegated(cake).getByText("worker", { exact: true })).toBeTruthy();
   expect(screen.getAllByRole("switch")).toEqual([toggle]);
 
   fixture.select(otherChat);
   expect(
-    screen.getByRole("region", { name: "Sessions" }).querySelector(`[data-project-path="${cake}"]`),
+    screen
+      .getByRole("region", { name: /^(?:Project|All) Sessions$/ })
+      .querySelector(`[data-project-path="${cake}"]`),
   ).toBeNull();
   const peer = delegated(other).getByRole("switch", { name: "Auto-merge: off" });
   expect(screen.getAllByRole("switch")).toEqual([peer]);

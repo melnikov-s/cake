@@ -162,8 +162,6 @@ describe("Session management workflow", () => {
         history: ["focused"],
       });
       const selection = fixture.root.appShellStore.activeConversation;
-      if (from === "delegated")
-        await fixture.user.click(region().getByRole("button", { name: "Delegated" }));
       await fixture.user.pointer({
         target: region().getByRole("button", { name: /^Assigned work/ }),
         keys: "[MouseRight]",

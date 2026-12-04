@@ -998,6 +998,7 @@ export class RootStore extends Store<{
       catalog: this.sessionCatalogStore,
       registry: this.sessionRegistry,
       sessionList: this.sidebarStore.sessionListStore,
+      metadata: this.sessionMetadataStore,
       selected: () => {
         const owner = this.appShellStore.activeConversation;
         if (!owner || owner.kind === "automation-session") return undefined;

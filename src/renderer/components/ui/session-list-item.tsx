@@ -62,6 +62,7 @@ export interface SessionListItemProps {
         avatarSeed: string;
         customIcon?: ProjectIcon;
         showAvatar: boolean;
+        placement?: "title";
       }
     | { kind: "cake-chat"; name: string };
   focusMode?: boolean;
@@ -196,7 +197,9 @@ export const SessionListItem = observer(function SessionListItem({
       contributionStats.additions ||
       contributionStats.deletions),
   );
-  const hasDescription = Boolean(source || hasActivityTime || branch || hasStats);
+  const titleSource =
+    source?.kind === "project" && source.placement === "title" ? source : undefined;
+  const hasDescription = Boolean((source && !titleSource) || hasActivityTime || branch || hasStats);
   return (
     <div
       ref={rowRef}
@@ -304,7 +307,24 @@ export const SessionListItem = observer(function SessionListItem({
               className="session-title flex min-w-0 items-center gap-1 truncate"
               title={session.title}
             >
+              {titleSource && (
+                <span
+                  data-slot="session-source"
+                  title={titleSource.name}
+                  aria-hidden="true"
+                  className="shrink-0"
+                >
+                  <Avatar
+                    kind="project"
+                    seed={titleSource.avatarSeed}
+                    customIcon={titleSource.customIcon}
+                    className="size-[18px]"
+                    aria-hidden="true"
+                  />
+                </span>
+              )}
               <span className="truncate">{session.title}</span>
+              {titleSource && <span className="sr-only"> {titleSource.name}</span>}
               {session.purpose && <SessionPurposeIndicator purpose={session.purpose} />}
             </span>
           }
@@ -366,7 +386,7 @@ export const SessionListItem = observer(function SessionListItem({
                     </span>
                   </>
                 )}
-                {source && (
+                {source && !titleSource && (
                   <>
                     {(hasActivityTime || hasStats || branch) && <span aria-hidden="true">·</span>}
                     <span

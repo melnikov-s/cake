@@ -188,7 +188,7 @@ function createScenario(
         await page.getByRole("separator", { name: "Resize Workspace", exact: true }).press("End");
       if (state === "global-sessions") {
         await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
-        await workspaceTab(/^Sessions ·/).click();
+        await workspaceTab(/^All Sessions ·/).click();
         const build = list.getByRole("region", { name: "Build tools" });
         await expect(build.getByText("Plan build improvements")).toBeVisible();
         await build.getByRole("button", { name: "Delegated", exact: true }).click();
@@ -211,14 +211,14 @@ function createScenario(
             .getByRole("separator", { name: "Resize current session sidebar" })
             .press("Home");
           const companion = page.getByRole("group", { name: "Companion content" });
-          for (const name of ["Chat", "Todos", "Sessions", "My Sessions"])
+          for (const name of ["Chat", "Project Sessions", "My Sessions"])
             await expect(companion.getByRole("button", { name, exact: true })).toBeVisible();
           await companion.getByRole("button", { name: "My Sessions", exact: true }).click();
           await expect(companion.locator("..")).toHaveAttribute("data-stage", "icons");
         } else await workspaceTab(/^My Sessions ·/).click();
         await expect(list.getByText("Design the sidebar groups", { exact: true })).toBeVisible();
         await expect(list.getByText("Plan build improvements", { exact: true })).toBeVisible();
-        await expect(list.getByRole("region", { name: "Empty project" })).toBeVisible();
+        await expect(list.getByRole("region", { name: "Empty project" })).toHaveCount(0);
         await expect(list.getByRole("button", { name: "Delegated", exact: true })).toHaveCount(0);
         await expect(
           list.getByRole("button", { name: "Resolved sessions", exact: true }),
@@ -229,28 +229,23 @@ function createScenario(
       await page
         .getByRole("button", { name: "Open Project Chat for visual-capture-project", exact: true })
         .click();
-      await page.getByRole("button", { name: /^Sessions ·/ }).click();
+      await page.getByRole("button", { name: /^(?:Project|All) Sessions ·/ }).click();
       await expect(
         list.locator('[data-slot="conversation-navigator-row"][data-session-id]'),
       ).not.toHaveCount(0);
       const project = list.getByRole("region", { name: "visual-capture-project", exact: true });
       const resolved = project.getByRole("button", { name: "Resolved sessions", exact: true });
       const group = project.getByRole("region", { name: "Delegated", exact: true });
-      const disclosure = group.getByRole("button", { name: "Delegated", exact: true });
       await expect(group.getByRole("switch")).toBeVisible();
-      await expect(disclosure).toHaveText(`${variant === "user" ? 0 : 3} delegated · 0 running`);
-      await expect(disclosure).toHaveAttribute("aria-expanded", "false");
-      const mine = project.getByRole("region", { name: "My sessions", exact: true });
-      if (variant !== "delegated") {
-        await expect(mine).toBeVisible();
-        await expect(mine.getByRole("switch")).toHaveCount(0);
-      } else await expect(mine).toHaveCount(0);
+      await expect(group.getByRole("heading", { name: "Delegated", exact: true })).toBeVisible();
+      const mine = project.getByRole("region", { name: "My Sessions", exact: true });
+      await expect(mine).toBeVisible();
+      await expect(mine.getByRole("switch")).toHaveCount(0);
       if (variant === "mixed") {
         await expect(list.getByRole("region", { name: "Build tools" })).toHaveCount(0);
         await expect(list.getByRole("region", { name: "Release archive" })).toHaveCount(0);
       }
       if (state === "expanded") {
-        await disclosure.click();
         await expect(group.getByText("Review catalog paging", { exact: true })).toBeVisible();
       }
       if (state === "resolved-expanded") {

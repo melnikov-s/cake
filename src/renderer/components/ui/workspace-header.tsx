@@ -2,9 +2,14 @@ import { createContext, useContext, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
-/** Native chrome lives in the shell, independently of the work surface's dimensions. */
+/** Native chrome lives in the shell; tool layouts report their primary pane for alignment. */
 export const WorkspaceChromeContext = createContext<
-  { mode: HTMLElement | null; actions: HTMLElement | null } | undefined
+  | {
+      mode: HTMLElement | null;
+      actions: HTMLElement | null;
+      setToolPane?(pane: HTMLElement | null): void;
+    }
+  | undefined
 >(undefined);
 
 export function WorkspaceModeSlot({ children }: { children: ReactNode }) {

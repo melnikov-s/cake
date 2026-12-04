@@ -12,6 +12,7 @@ import type { RootProjection } from "../models/RootProjection";
 import { conversationOwnedNavigation } from "../lib/conversation-owned-navigation";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
 import type { SessionRegistryStore } from "./SessionRegistryStore";
+import type { SessionMetadataStore } from "./SessionMetadataStore";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import type { SidebarSessionListStore } from "./SidebarSessionListStore";
 import {
@@ -42,6 +43,7 @@ export class ConversationNavigatorStore extends Store<{
   catalog: SessionCatalogStore;
   registry: SessionRegistryStore;
   sessionList: SidebarSessionListStore;
+  metadata: SessionMetadataStore;
   selected(): ConversationNavigationTarget | undefined;
   interact(target: ConversationNavigationTarget): void;
   open(target: ConversationNavigationTarget): void | Promise<void>;
@@ -117,11 +119,8 @@ export class ConversationNavigatorStore extends Store<{
   }
 
   private viewScopes(projectPath: string | undefined, mine: boolean): readonly string[] {
-    if (projectPath === undefined || !this.projectPaths.includes(projectPath))
-      return projectPath === undefined || mine ? this.projectPaths : [];
-    return mine
-      ? [projectPath, ...this.projectPaths.filter((path) => path !== projectPath)]
-      : [projectPath];
+    if (mine || projectPath === undefined) return this.projectPaths;
+    return this.projectPaths.includes(projectPath) ? [projectPath] : [];
   }
 
   private scopeTree(
@@ -654,11 +653,11 @@ export class ConversationNavigatorStore extends Store<{
     return projectPath !== undefined && this.projectHeadingPath(key) === projectPath;
   }
 
-  isExpanded(projectPath: string | undefined, key: string, mine = false) {
+  isExpanded(projectPath: string | undefined, key: string) {
     if (this.isPinnedOpen(projectPath, key)) return true;
     const path = this.projectHeadingPath(key);
     const disclosureKey = path === undefined ? key : this.projectHeadingKey(path);
-    if (this.query(projectPath, mine).trim()) return !this.searchCollapsed[disclosureKey];
+    if (this.query(projectPath).trim()) return !this.searchCollapsed[disclosureKey];
     const collapsed = this.collapsed[disclosureKey] ?? this.collapsed[key];
     if (collapsed !== undefined) return !collapsed;
     return (
@@ -668,14 +667,13 @@ export class ConversationNavigatorStore extends Store<{
     );
   }
 
-  toggleExpanded(projectPath: string | undefined, key: string, mine = false) {
+  toggleExpanded(projectPath: string | undefined, key: string) {
     if (this.isPinnedOpen(projectPath, key)) return;
-    const collapsed = this.query(projectPath, mine).trim() ? this.searchCollapsed : this.collapsed;
+    const collapsed = this.query(projectPath).trim() ? this.searchCollapsed : this.collapsed;
     const path = this.projectHeadingPath(key);
     collapsed[path === undefined ? key : this.projectHeadingKey(path)] = this.isExpanded(
       projectPath,
       key,
-      mine,
     );
   }
 
@@ -694,23 +692,68 @@ export class ConversationNavigatorStore extends Store<{
     }
   }
 
-  private moreSessionScopes(projectPath: string | undefined, mine: boolean) {
-    return this.viewScopes(projectPath, mine).filter((path) => {
+  @computed
+  private get rankedMySessions() {
+    return this.projectPaths
+      .flatMap((path) => {
+        const tree = this.scopeTree(path, false, true);
+        const query = this.query(undefined, true);
+        const matching = query.trim() ? matchingConversationNavigationKeys(tree, query) : undefined;
+        return [...tree.byKey.values()].flatMap((node) => {
+          if (node.target.kind !== "project-session" || (matching && !matching.has(node.key)))
+            return [];
+          const id = node.target.sessionId;
+          const session = this.props.catalog.find(id);
+          if (!session) return [];
+          const unread = this.props.catalog.backgroundSession(id)?.unread ?? session.unread;
+          const working =
+            isActiveSessionActivity(this.props.metadata.sessionActivity(id)) ||
+            this.effectiveWorking(node);
+          const rank = working ? 2 : unread ? 0 : 1;
+          // Older Pi sessions have no recorded completion; retain existing activity-time semantics.
+          const modifiedAt = Date.parse(session.modifiedAt);
+          const time =
+            (!working && "lastCompletedAt" in session ? session.lastCompletedAt : undefined) ??
+            (Number.isFinite(modifiedAt) ? modifiedAt : -Infinity);
+          return [{ node, rank, time }];
+        });
+      })
+      .sort((a, b) => a.rank - b.rank || b.time - a.time || a.node.key.localeCompare(b.node.key));
+  }
+
+  get mySessionsPage() {
+    const list = this.props.sessionList;
+    const rows = this.rankedMySessions;
+    if (this.query(undefined, true).trim()) return { rows, hasMore: false };
+    const limit = list.sessionLimit("my-sessions");
+    const selected = this.selectedKey;
+    return {
+      rows: rows.filter(({ node }, index) => index < limit || node.key === selected),
+      hasMore: rows.length > limit,
+    };
+  }
+
+  showMoreMySessions() {
+    this.props.sessionList.showMoreSessions("my-sessions");
+  }
+
+  private moreSessionScopes(projectPath: string | undefined) {
+    return this.viewScopes(projectPath, false).filter((path) => {
       const key =
-        this.homeRow(this.scopeTree(path, false, mine))?.node.key ?? this.projectHeadingKey(path);
+        this.homeRow(this.scopeTree(path, false))?.node.key ?? this.projectHeadingKey(path);
       return (
-        this.isExpanded(projectPath, key, mine) &&
-        this.props.sessionList.hasMoreActiveProjectSessions(path, mine)
+        this.isExpanded(projectPath, key) &&
+        this.props.sessionList.hasMoreActiveProjectSessions(path, projectPath !== undefined)
       );
     });
   }
 
-  hasMoreSessions(projectPath: string | undefined, mine = false) {
-    return this.moreSessionScopes(projectPath, mine).length > 0;
+  hasMoreSessions(projectPath: string | undefined) {
+    return this.moreSessionScopes(projectPath).length > 0;
   }
 
-  showMoreSessions(projectPath?: string, mine = false) {
-    for (const path of this.moreSessionScopes(projectPath, mine))
+  showMoreSessions(projectPath?: string) {
+    for (const path of this.moreSessionScopes(projectPath))
       this.props.sessionList.showMoreSessions(path);
   }
 
@@ -723,15 +766,14 @@ export class ConversationNavigatorStore extends Store<{
     scope: string,
     projectPath: string | undefined,
     resolved: boolean,
-    mine = false,
   ): ConversationRow[] {
-    const tree = this.scopeTree(scope, resolved, mine);
-    const query = this.query(projectPath, mine);
+    const tree = this.scopeTree(scope, resolved);
+    const query = this.query(projectPath);
     const matching = query.trim() ? matchingConversationNavigationKeys(tree, query) : undefined;
     const visible = !matching
       ? new Set(
           this.props.sessionList
-            .visibleProjectSessions(scope, resolved, mine)
+            .visibleProjectSessions(scope, resolved, projectPath !== undefined)
             .map(({ sessionId }) => sessionId),
         )
       : undefined;
@@ -741,22 +783,15 @@ export class ConversationNavigatorStore extends Store<{
       if (visible && node.target.kind === "project-session" && !visible.has(node.target.sessionId))
         return;
       rows.push({ node, depth });
-      if (this.isExpanded(projectPath, node.key, mine))
+      if (this.isExpanded(projectPath, node.key))
         for (const child of node.children) visit(child, depth + 1);
     };
     for (const root of tree.roots) visit(root, 0);
     return rows;
   }
 
-  toggleKind(
-    projectPath: string | undefined,
-    path: string,
-    kind: SessionKind,
-    expanded: boolean,
-    mine = false,
-  ) {
-    if (this.query(projectPath, mine).trim())
-      this.searchCollapsed[this.kindKey(path, kind)] = expanded;
+  toggleKind(projectPath: string | undefined, path: string, kind: SessionKind, expanded: boolean) {
+    if (this.query(projectPath).trim()) this.searchCollapsed[this.kindKey(path, kind)] = expanded;
     else this.props.sessionList.setSessionKindGroupExpanded(path, kind, !expanded);
   }
 
@@ -768,33 +803,33 @@ export class ConversationNavigatorStore extends Store<{
   rowGroups(
     projectPath: string | undefined,
     canAutoMerge: (path: string) => boolean,
-    mine = false,
   ): readonly ConversationProjectGroup[] {
     const projects: ConversationProjectGroup[] = [];
     const list = this.props.sessionList;
-    const searching = Boolean(this.query(projectPath, mine).trim());
-    for (const path of this.viewScopes(projectPath, mine)) {
-      const tree = this.scopeTree(path, false, mine);
+    const searching = Boolean(this.query(projectPath).trim());
+    const scoped = projectPath !== undefined;
+    for (const path of this.viewScopes(projectPath, false)) {
+      const tree = this.scopeTree(path, false);
       const home = this.homeRow(tree);
       const headingKey = home?.node.key ?? this.projectHeadingKey(path);
-      const expanded = this.isExpanded(projectPath, headingKey, mine);
-      const rows = expanded || searching ? this.scopeRows(path, projectPath, false, mine) : [];
-      const archiveExpanded = !mine && (expanded || searching) && list.isArchiveExpanded(path);
+      const expanded = this.isExpanded(projectPath, headingKey);
+      const rows = expanded || searching ? this.scopeRows(path, projectPath, false) : [];
+      const archiveExpanded = (expanded || searching) && list.isArchiveExpanded(path);
       const archiveRows = archiveExpanded ? this.scopeRows(path, projectPath, true) : [];
-      if (searching && !rows.length && !archiveRows.length) continue;
+      const hasMatches = rows.length > 0 || archiveRows.length > 0;
+      if (!scoped && searching && !hasMatches) continue;
       const archiveCount = expanded ? this.archiveCount(path) : undefined;
       const showArchive =
-        !mine &&
-        expanded &&
-        (searching ? archiveRows.length > 0 : archiveExpanded || archiveCount !== 0);
+        expanded && (searching ? archiveRows.length > 0 : archiveExpanded || archiveCount !== 0);
       projects.push({
         path,
         name: this.projectName(path),
         home,
+        hasMatches,
         headingKey,
         expanded,
         active: expanded
-          ? this.activeGroups(path, rows, searching, !mine && canAutoMerge(path), mine)
+          ? this.activeGroups(path, rows, searching, canAutoMerge(path), scoped)
           : [],
         archive: showArchive
           ? {
@@ -814,23 +849,25 @@ export class ConversationNavigatorStore extends Store<{
     rows: readonly ConversationRow[],
     searching: boolean,
     autoMerge: boolean,
-    mine: boolean,
+    scoped: boolean,
   ): ConversationRowGroup[] {
     const list = this.props.sessionList;
     const counts = list.activeSessionKindCounts(path);
-    const kinds = mine ? (["user"] as const) : sessionKinds;
-    return kinds.flatMap((kind) => {
+    return sessionKinds.flatMap((kind) => {
       const key = this.kindKey(path, kind);
       const matches = rows.filter(
         ({ node }) =>
           node.target.kind === "project-session" &&
           list.sessionKindForDisplay(node.target.sessionId) === kind,
       );
-      if (searching ? !matches.length : !counts[kind] && !(kind === "delegated" && autoMerge))
+      if (
+        !scoped &&
+        (searching ? !matches.length : !counts[kind] && !(kind === "delegated" && autoMerge))
+      )
         return [];
-      const expanded = searching
-        ? !this.searchCollapsed[key]
-        : list.isSessionKindGroupExpanded(path, kind);
+      const expanded =
+        scoped ||
+        (searching ? !this.searchCollapsed[key] : list.isSessionKindGroupExpanded(path, kind));
       const running =
         kind === "delegated" && !expanded
           ? [...this.tree(path).byKey.values()].filter(
@@ -878,7 +915,7 @@ export class ConversationNavigatorStore extends Store<{
 }
 
 const sessionKindLabels = {
-  user: "My sessions",
+  user: "My Sessions",
   delegated: "Delegated",
 } satisfies Record<SessionKind, string>;
 
@@ -898,6 +935,7 @@ interface ConversationProjectGroup {
   readonly path: string;
   readonly name: string;
   readonly home?: ConversationRow;
+  readonly hasMatches: boolean;
   readonly headingKey: string;
   readonly expanded: boolean;
   readonly active: readonly ConversationRowGroup[];

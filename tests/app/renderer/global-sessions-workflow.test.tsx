@@ -203,9 +203,17 @@ describe("Workspace session scopes", () => {
     );
     expect(ids()).toEqual([alphaChat, "alpha-session", "child"]);
     expect(screen.queryByRole("region", { name: "Beta" })).toBeNull();
+    const scoped = within(screen.getByRole("region", { name: "Project Sessions" }));
+    for (const name of ["My Sessions", "Delegated"]) {
+      expect(scoped.getByRole("heading", { name })).toBeTruthy();
+      expect(scoped.queryByRole("button", { name })).toBeNull();
+    }
+    act(() => navigator.setQuery(alpha, "no such session"));
+    expect(scoped.getByRole("heading", { name: "Delegated" })).toBeTruthy();
+    act(() => navigator.setQuery(alpha, ""));
     expect(
       screen
-        .getByRole("button", { name: /^Sessions · 0 running · 0 unread/ })
+        .getByRole("button", { name: /^Project Sessions · 0 running · 0 unread/ })
         .getAttribute("title"),
     ).toContain("3 total in this project");
 
@@ -215,17 +223,9 @@ describe("Workspace session scopes", () => {
     const mine = screen.getByRole("button", { name: /^My Sessions · 1 running · 1 unread/ });
     expect(mine.getAttribute("title")).toContain("3 total in all projects");
     await user.click(mine);
-    expect(ids()).toEqual([
-      alphaChat,
-      "alpha-session",
-      "child",
-      betaChat,
-      "beta-session",
-      delegatedChat,
-      archiveChat,
-    ]);
-    expect(fixture.row("child").dataset.depth).toBe("2");
-    expect(screen.getByRole("region", { name: "Empty project" })).toBeTruthy();
+    expect(ids()).toEqual(["alpha-session", "child", "beta-session"]);
+    expect(fixture.row("child").dataset.depth).toBe("0");
+    expect(screen.queryByRole("region", { name: "Empty project" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delegated" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Resolved sessions" })).toBeNull();
     expect(
@@ -250,7 +250,9 @@ describe("Workspace session scopes", () => {
     });
     expect(screen.getByRole("region", { name: "My Sessions" })).toBeTruthy();
     expect(ids()).toContain("beta-session");
-    await user.click(screen.getByRole("button", { name: /^Sessions · 2 running · 2 unread/ }));
+    await user.click(screen.getByRole("button", { name: /^All Sessions · 2 running · 2 unread/ }));
+    expect(screen.queryByRole("region", { name: "Project Sessions" })).toBeNull();
+    expect(screen.getByRole("region", { name: "All Sessions" })).toBeTruthy();
     const delegatedProject = within(screen.getByRole("region", { name: "Delegated project" }));
     await user.click(delegatedProject.getByRole("button", { name: "Expand Delegated project" }));
     await user.click(delegatedProject.getByRole("button", { name: "Delegated" }));
@@ -285,9 +287,10 @@ describe("Workspace session scopes", () => {
     );
     expect(screen.queryByText("Unregistered project")).toBeNull();
     expect(screen.queryByText("Archived Alpha")).toBeNull();
-    expect(screen.getByRole("button", { name: "Sessions · 1 running · 1 unread" }).title).toContain(
-      "4 total in all projects",
-    );
+    expect(
+      screen.getByRole("button", { name: /^(?:Project|All) Sessions · 1 running · 1 unread$/ })
+        .title,
+    ).toContain("4 total in all projects");
   });
 
   it.each([undefined, alpha])(
@@ -382,7 +385,7 @@ describe("Workspace session scopes", () => {
       alphaRegion()
         .getAllByRole("heading")
         .map((heading) => heading.getAttribute("aria-label")),
-    ).toEqual(["My sessions", "Delegated", "Resolved sessions"]);
+    ).toEqual(["My Sessions", "Delegated", "Resolved sessions"]);
     expect(archiveButton(alphaRegion()).getAttribute("aria-expanded")).toBe("false");
     expect(
       archiveButton(alphaRegion()).querySelector('[data-slot="group-count"]')?.textContent,
@@ -391,7 +394,7 @@ describe("Workspace session scopes", () => {
     expect(archiveButton(history()).querySelector('[data-slot="group-count"]')?.textContent).toBe(
       "14",
     );
-    expect(history().queryByRole("heading", { name: "My sessions" })).toBeNull();
+    expect(history().queryByRole("heading", { name: "My Sessions" })).toBeNull();
     expect(history().queryByText("history-12")).toBeNull();
     await fixture.user.click(archiveButton(alphaRegion()));
     await fixture.user.click(history().getByRole("button", { name: "Show more" }));
@@ -440,14 +443,75 @@ describe("Workspace session scopes", () => {
     expect(fixture.row("beta-session").dataset.depth).toBe("0");
   });
 
-  it("pins the focused project and opens a cross-project session from My Sessions", async () => {
-    using fixture = renderSessions(alpha);
+  it("ranks actual My Sessions before cross-project paging, with a project icon per session", async () => {
+    using fixture = renderSessions(alpha, true);
     const { root, models, user } = fixture;
+    const ids = () => fixture.ids("[data-session-id]");
+    const time = (day: number) => Date.UTC(2026, 0, day);
     act(() => {
-      models.cakeChatCatalog.sessions.push(
-        CakeChatSummary.create({ sessionId: betaChat, title: "Beta", projectPath: beta }),
-      );
-      const model = root.sessionRegistry.load("alpha-session", alpha).model;
+      const update = (
+        id: string,
+        patch: Partial<NonNullable<ReturnType<typeof models.sessionCatalog.find>>>,
+      ) => Object.assign(models.sessionCatalog.find(id)!, patch);
+      update("alpha-session", {
+        unread: true,
+        lastCompletedAt: time(8),
+        modifiedAt: new Date(time(18)).toISOString(),
+      });
+      update("child", {
+        lastCompletedAt: time(7),
+      });
+      update("extra-0", { unread: true, lastCompletedAt: time(10), latestTurnOutcome: "failed" });
+      update("extra-1", { lastCompletedAt: time(9) });
+      for (let index = 2; index <= 20; index++)
+        update(`extra-${index}`, { modifiedAt: new Date(time(1)).toISOString() });
+      update("extra-20", { modifiedAt: "" });
+      // Actual live activity wins even before the catalog running bit catches up.
+      const model = models.projectConversation("extra-19", beta);
+      model.streaming = true;
+    });
+    await user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
+    const mine = within(screen.getByRole("region", { name: "My Sessions" }));
+    expect(mine.queryAllByRole("heading")).toEqual([]);
+    expect(mine.queryAllByRole("button", { expanded: true })).toEqual([]);
+    const first = ["extra-0", "alpha-session", "extra-1", "child"];
+    expect(ids().slice(0, 4)).toEqual(first);
+    act(() => {
+      models.sessionCatalog.find("alpha-session")!.unread = false;
+    });
+    expect(ids().slice(0, 4)).toEqual(["extra-0", "extra-1", "alpha-session", "child"]);
+    act(() => {
+      models.sessionCatalog.find("alpha-session")!.unread = true;
+    });
+    expect(ids()).toHaveLength(10);
+    expect(ids()).not.toContain("beta-session"); // running and unread, not a completion
+    for (const [id, project] of [
+      ["alpha-session", "Alpha"],
+      ["extra-0", "Beta"],
+      ["child", "Alpha"],
+    ]) {
+      const icon = within(fixture.row(id!)).getByTitle(project!);
+      expect(icon.querySelector('[data-slot="avatar"]')).not.toBeNull();
+      expect(fixture.row(id!).dataset.depth).toBe("0");
+    }
+
+    const before = ids();
+    await user.click(mine.getByRole("button", { name: "Show more" }));
+    expect(ids()).toHaveLength(20);
+    expect(ids().slice(0, 10)).toEqual(before);
+    await user.click(mine.getByRole("button", { name: "Show more" }));
+    expect(ids()).toHaveLength(24);
+    expect(ids().slice(-3)).toEqual(["extra-20", "beta-session", "extra-19"]);
+    expect(mine.queryByRole("button", { name: "Show more" })).toBeNull();
+
+    act(() => root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID));
+    expect(ids().slice(0, 4)).toEqual(first);
+    act(() => fixture.navigator.setQuery(undefined, "Nested task", true));
+    expect(ids()).toEqual(["alpha-session", "child"]); // search retains family context, not headings
+    act(() => fixture.navigator.setQuery(undefined, "", true));
+
+    const model = root.sessionRegistry.load("alpha-session", alpha).model;
+    act(() =>
       applyConversationSnapshot(model, {
         sessionId: "alpha-session",
         sessionFile: "/alpha/session.jsonl",
@@ -461,30 +525,10 @@ describe("Workspace session scopes", () => {
         compatibility: { resources: [], diagnostics: [] },
         extensionUi: { statuses: [] },
         tree: [],
-      });
-    });
-    const homes = () => fixture.ids('[data-relationship="home"]');
-    expect(homes()).toEqual([alphaChat]);
-    await user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
-    expect(homes()).toEqual([alphaChat, betaChat]);
-    expect(screen.queryByRole("button", { name: "Collapse Alpha" })).toBeNull();
-    act(() => fixture.navigator.toggleExpanded(alpha, conversationNavigationKey(alphaChat)));
-    expect(fixture.row("alpha-session").querySelector('[data-slot="session-source"]')).toBeNull();
-    expect(fixture.row("beta-session").querySelector('[data-slot="session-source"]')).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Collapse Beta" }));
-    expect(fixture.ids('[data-session-id="beta-session"]')).toEqual([]);
-
-    // Change workspace context before selection reveal so the pin itself is exercised.
-    expect(fixture.navigator.isExpanded(beta, conversationNavigationKey(betaChat), true)).toBe(
-      true,
+      }),
     );
-    act(() => root.navigationStore.selectCakeChat(betaChat));
-    expect(homes()).toEqual([betaChat, alphaChat]);
-    expect(screen.queryByRole("button", { name: "Collapse Beta" })).toBeNull();
-    expect(fixture.row("beta-session")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Collapse Alpha" })).toBeTruthy();
     await user.click(
-      within(fixture.row("alpha-session")).getByRole("button", { name: /^Shared title/ }),
+      within(fixture.row("alpha-session")).getByRole("button", { name: /^Shared title Alpha/ }),
     );
     await waitFor(() =>
       expect(root.appShellStore.activeConversation?.sessionId).toBe("alpha-session"),

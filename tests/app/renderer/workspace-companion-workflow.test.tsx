@@ -146,10 +146,12 @@ it.each(["browser", "vscode"] as const)(
         expect.anything(),
       ),
     );
-    await fixture.user.click(tabs.getByRole("button", { name: "Sessions" }));
+    await fixture.user.click(tabs.getByRole("button", { name: /^(?:Project|All) Sessions$/ }));
     expect(surface.classList.contains("bg-inspector")).toBe(true);
     expect(
-      within(companion.getByRole("region", { name: "Sessions" })).getByText("Editor conversation"),
+      within(companion.getByRole("region", { name: /^(?:Project|All) Sessions$/ })).getByText(
+        "Editor conversation",
+      ),
     ).toBeDefined();
     expect(companion.queryByText("Cross-project conversation")).toBeNull();
     await act(async () => {

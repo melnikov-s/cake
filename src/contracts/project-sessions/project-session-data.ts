@@ -42,6 +42,8 @@ export const ProjectSessionSummary = Schema.Struct({
   /** Recovery paused safely; this session needs fresh user input, not automatic replay. */
   recoveryIssue: Schema.optionalKey(boundedText),
   latestTurnOutcome: Schema.optionalKey(Schema.Literals(["complete", "failed", "aborted"])),
+  /** Runtime-owned completion time in epoch milliseconds; absent for legacy sessions. */
+  lastCompletedAt: Schema.optionalKey(Schema.Number),
   projectPath: boundedPath,
   projectName: Schema.String,
   workingDirectory: boundedPath,

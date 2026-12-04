@@ -153,7 +153,7 @@ for (const theme of ["dark", "light"] as const) {
         page.getByRole("searchbox", { name: "Search to-dos" }),
         workspaceHeader,
       );
-      await workspaceTabs.getByRole("button", { name: /^Sessions/ }).click();
+      await workspaceTabs.getByRole("button", { name: /^(?:Project|All) Sessions/ }).click();
       await expectSearchGap(
         page.getByRole("searchbox", { name: "Search sessions" }),
         workspaceHeader,
@@ -240,7 +240,10 @@ for (const theme of ["dark", "light"] as const) {
       const companionHeader = strip.locator("..").locator("..");
       const chat = strip.getByRole("button", { name: "Chat", exact: true });
       await expect(strip.getByRole("button", { name: /^To-?dos$/ })).toHaveCount(0);
-      const sessions = strip.getByRole("button", { name: "Sessions", exact: true });
+      const sessions = strip.getByRole("button", {
+        name: /^(?:Project|All) Sessions$/,
+        exact: true,
+      });
       const mine = strip.getByRole("button", { name: "My Sessions", exact: true });
       // The strip chooses its compact stage on the next layout measurement after a resize.
       const checkAlignment = () =>
@@ -368,7 +371,7 @@ for (const theme of ["dark", "light"] as const) {
       const accessory = page.getByRole("complementary", { name: "Workspace", exact: true });
       await expect(accessory).toBeVisible();
       await expectTopBarGeometry();
-      await workspaceTabs.getByRole("button", { name: /^Sessions/ }).click();
+      await workspaceTabs.getByRole("button", { name: /^(?:Project|All) Sessions/ }).click();
       await expectSearchGap(
         page.getByRole("searchbox", { name: "Search sessions" }),
         workspaceHeader,

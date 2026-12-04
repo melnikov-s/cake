@@ -43,7 +43,7 @@ const myFamily = [
   }),
 ];
 
-function renderGroups(sessions: SessionSummaryFixture[], resolvedTotal?: number, global = false) {
+function renderGroups(sessions: SessionSummaryFixture[], resolvedTotal?: number, global = true) {
   const fixture = createRendererStoreFixture({
     projects: [
       projectRecord({ path: projectPath }),
@@ -103,6 +103,7 @@ function renderGroups(sessions: SessionSummaryFixture[], resolvedTotal?: number,
       { _tag: "Snapshot", revision: 1, sessions: [], hasMore: true, total: resolvedTotal },
     );
   }
+  if (global) fixture.root.navigationStore.selectCakeChat("project-chat");
   const mount = () =>
     render(
       <StoreProvider store={fixture.root}>
@@ -117,8 +118,9 @@ function renderGroups(sessions: SessionSummaryFixture[], resolvedTotal?: number,
     active,
     header: (name: string) => active().getByRole("button", { name }),
     count: (name: string) =>
-      active().getByRole("button", { name }).querySelector('[data-slot="group-count"]')
-        ?.textContent,
+      (
+        active().queryByRole("button", { name }) ?? active().getByRole("heading", { name })
+      ).querySelector('[data-slot="group-count"]')?.textContent,
     sessionIds: () =>
       [
         ...view.container.querySelectorAll(
@@ -175,48 +177,57 @@ describe("Conversation navigator session groups", () => {
             .getByRole("region", { name })
             .querySelectorAll('[data-slot="conversation-navigator-row"][data-session-id]'),
         ].map((row) => row.getAttribute("data-session-id"));
-      expect(ids("My sessions")).toEqual(["mine", "child", "grandchild"]);
-      expect(ids("Delegated")).toEqual([]);
-      await view.user.click(view.header("Delegated"));
+      expect(ids("My Sessions")).toEqual(["mine", "child", "grandchild"]);
+      if (global) {
+        expect(ids("Delegated")).toEqual([]);
+        await view.user.click(view.header("Delegated"));
+      } else {
+        expect(view.active().getByRole("heading", { name: "Delegated" })).toBeDefined();
+        expect(view.active().queryByRole("button", { name: "Delegated" })).toBeNull();
+        expect(view.active().queryByRole("button", { name: "My Sessions" })).toBeNull();
+      }
       expect(ids("Delegated")).toEqual(["global-assignment", "lead", "helper"]);
-      expect(view.count("My sessions")).toBe("3");
+      expect(view.count("My Sessions")).toBe("3");
       expect(view.count("Delegated")).toBe("3");
       // Grouping is presentation only: children retain their delegated purpose/relationship cues.
       expect(view.fixture.root.sessionCatalogStore.find("child")?.purpose).toBe("delegated");
       expect(
-        within(screen.getByRole("region", { name: "My sessions" })).getAllByRole("img", {
+        within(screen.getByRole("region", { name: "My Sessions" })).getAllByRole("img", {
           name: "Delegated Session",
         }),
       ).toHaveLength(2);
 
-      await view.user.click(view.header("Delegated"));
-      expect(view.sessionIds()).toEqual(["mine", "child", "grandchild"]);
-      await view.user.click(view.header("My sessions"));
-      expect(view.sessionIds()).toEqual([]);
-      expect(
-        within(view.header("My sessions")).getByRole("img", {
-          name: "Ready, unread",
-          hidden: true,
-        }),
-      ).toBeDefined();
-      expect(within(view.header("Delegated")).queryByRole("img", { hidden: true })).toBeNull();
+      if (global) {
+        await view.user.click(view.header("Delegated"));
+        expect(view.sessionIds()).toEqual(["mine", "child", "grandchild"]);
+        await view.user.click(view.header("My Sessions"));
+        expect(view.sessionIds()).toEqual([]);
+        expect(
+          within(view.header("My Sessions")).getByRole("img", {
+            name: "Ready, unread",
+            hidden: true,
+          }),
+        ).toBeDefined();
+        expect(within(view.header("Delegated")).queryByRole("img", { hidden: true })).toBeNull();
 
-      // An external selection must reveal the inherited kind, not the child's own purpose.
-      act(() => view.fixture.root.navigationStore.selectProjectSession("grandchild"));
-      await waitFor(() => expect(view.selected()).toBe("grandchild"));
-      expect(view.header("My sessions").getAttribute("aria-expanded")).toBe("true");
-      expect(view.header("Delegated").getAttribute("aria-expanded")).toBe("false");
-      expect(view.sessionIds()).toEqual(["mine", "child", "grandchild"]);
+        // An external selection must reveal the inherited kind, not the child's own purpose.
+        act(() => view.fixture.root.navigationStore.selectProjectSession("grandchild"));
+        await waitFor(() => expect(view.selected()).toBe("grandchild"));
+        expect(view.header("My Sessions").getAttribute("aria-expanded")).toBe("true");
+        expect(view.header("Delegated").getAttribute("aria-expanded")).toBe("false");
+        expect(view.sessionIds()).toEqual(["mine", "child", "grandchild"]);
 
-      await view.user.click(view.header("Delegated"));
+        await view.user.click(view.header("Delegated"));
+      }
       act(() =>
         view.fixture.root.conversationNavigatorStore.setQuery(
           global ? undefined : projectPath,
           "grandchild",
         ),
       );
-      expect(ids("My sessions")).toEqual(["mine", "child", "grandchild"]);
-      expect(view.active().queryByRole("region", { name: "Delegated" })).toBeNull();
+      expect(ids("My Sessions")).toEqual(["mine", "child", "grandchild"]);
+      if (global) expect(view.active().queryByRole("region", { name: "Delegated" })).toBeNull();
+      else expect(ids("Delegated")).toEqual([]);
     },
   );
 
@@ -225,7 +236,7 @@ describe("Conversation navigator session groups", () => {
     expect(view.sessionIds()).toEqual([]);
     view.publish({ ...delegatedFamily[1]!, purpose: "user" });
     expect(view.sessionIds()).toEqual(["lead", "helper"]);
-    expect(view.count("My sessions")).toBe("2");
+    expect(view.count("My Sessions")).toBe("2");
     expect(view.count("Delegated")).toBe("0 delegated · 0 running");
   });
 
@@ -247,14 +258,14 @@ describe("Conversation navigator session groups", () => {
     expect(
       within(screen.getByRole("region", { name: "Delegated" })).getByText("child"),
     ).toBeDefined();
-    expect(view.count("My sessions")).toBe("1");
+    expect(view.count("My Sessions")).toBe("1");
     expect(view.count("Delegated")).toBe("1");
   });
 
   it("moves descendant counts and rows with their root's purpose changes", () => {
     using view = renderGroups([...myFamily, ...delegatedFamily]);
     view.publish(delegated("mine", { familyId: "mine", familyChildSessionIds: ["child"] }));
-    expect(view.active().queryByRole("heading", { name: "My sessions" })).toBeNull();
+    expect(view.active().queryByRole("heading", { name: "My Sessions" })).toBeNull();
     expect(
       view.fixture.root.sidebarStore.sessionListStore.activeSessionKindCounts(projectPath),
     ).toEqual({
@@ -262,7 +273,7 @@ describe("Conversation navigator session groups", () => {
       delegated: 5,
     });
     view.publish(myFamily[0]!);
-    expect(view.count("My sessions")).toBe("3");
+    expect(view.count("My Sessions")).toBe("3");
     expect(view.count("Delegated")).toBe("2 delegated · 0 running");
   });
   it("counts only actually running delegated sessions, not their idle parents or a user's title", async () => {
@@ -279,13 +290,13 @@ describe("Conversation navigator session groups", () => {
       ],
       7,
     );
-    expect(view.active().getByRole("heading", { name: "My sessions" })).toBeDefined();
+    expect(view.active().getByRole("heading", { name: "My Sessions" })).toBeDefined();
     expect(view.active().getByRole("heading", { name: "Delegated" })).toBeDefined();
-    expect(view.count("My sessions")).toBe("2");
+    expect(view.count("My Sessions")).toBe("2");
     expect(view.count("Delegated")).toBe("5 delegated · 2 running");
     expect(view.count("Resolved sessions")).toBe("7");
     expect(view.header("Delegated").getAttribute("aria-expanded")).toBe("false");
-    expect(view.header("My sessions").getAttribute("aria-expanded")).toBe("true");
+    expect(view.header("My Sessions").getAttribute("aria-expanded")).toBe("true");
     expect(view.header("Delegated").getAttribute("aria-describedby")).toBeTruthy();
     expect(within(view.header("Delegated")).queryByRole("img", { hidden: true })).toBeNull();
     expect(view.sessionIds()).toEqual(["mine-a", "mine-b"]);
@@ -325,16 +336,16 @@ describe("Conversation navigator session groups", () => {
     expect(within(view.header("Delegated")).queryByRole("img", { hidden: true })).toBeNull();
     expect(list.isSessionKindGroupExpanded("/other", "delegated")).toBe(false);
 
-    await view.user.click(view.header("My sessions"));
+    await view.user.click(view.header("My Sessions"));
     expect(view.sessionIds()).toEqual([]);
-    expect(view.header("My sessions").getAttribute("aria-expanded")).toBe("false");
-    expect(within(view.header("My sessions")).queryByRole("img", { hidden: true })).toBeNull();
+    expect(view.header("My Sessions").getAttribute("aria-expanded")).toBe("false");
+    expect(within(view.header("My Sessions")).queryByRole("img", { hidden: true })).toBeNull();
 
     view.remount();
     expect(view.header("Delegated").getAttribute("aria-expanded")).toBe("false");
-    expect(view.header("My sessions").getAttribute("aria-expanded")).toBe("false");
+    expect(view.header("My Sessions").getAttribute("aria-expanded")).toBe("false");
 
-    await view.user.click(view.header("My sessions"));
+    await view.user.click(view.header("My Sessions"));
     expect(view.sessionIds()).toEqual(["mine-a"]);
     await view.user.click(view.header("Delegated"));
     expect(view.sessionIds()).toEqual(["mine-a", "unread-work", "quiet-work"]);
@@ -350,7 +361,7 @@ describe("Conversation navigator session groups", () => {
     expect(view.count("Delegated")).toBe("1 delegated · 0 running");
     expect(screen.getByRole("button", { name: "Show more" })).toBeDefined();
     await view.user.click(view.header("Delegated"));
-    await view.user.click(view.header("My sessions"));
+    await view.user.click(view.header("My Sessions"));
     expect(view.sessionIds()).toEqual(["work-a"]);
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
@@ -362,7 +373,7 @@ describe("Conversation navigator session groups", () => {
     await waitFor(() => expect(view.selected()).toBe("work-b"));
     const row = document.querySelector('[data-session-id="work-b"]');
     view.publish(mine("mine-new"));
-    expect(view.active().getByRole("heading", { name: "My sessions" })).toBeDefined();
+    expect(view.active().getByRole("heading", { name: "My Sessions" })).toBeDefined();
     expect(view.header("Delegated").getAttribute("aria-expanded")).toBe("true");
     expect(view.selected()).toBe("work-b");
     // Stable group keys keep the existing row mounted rather than rebuilding it.
@@ -410,10 +421,15 @@ describe("Conversation navigator session groups", () => {
       expect(archivedIds()).toEqual(["archive-newest", "archive-middle", "archive-a", "archive-z"]);
       expect(within(resolved).queryAllByRole("heading")).toEqual([]);
       expect(within(resolved).queryAllByRole("region")).toEqual([]);
-      expect(view.active().getByRole("heading", { name: "My sessions" })).toBeDefined();
+      expect(view.active().getByRole("heading", { name: "My Sessions" })).toBeDefined();
       expect(view.active().getByRole("heading", { name: "Delegated" })).toBeDefined();
-      expect(view.header("Delegated").getAttribute("aria-expanded")).toBe("false");
-      expect(view.sessionIds()).not.toContain("work-active");
+      if (global) {
+        expect(view.header("Delegated").getAttribute("aria-expanded")).toBe("false");
+        expect(view.sessionIds()).not.toContain("work-active");
+      } else {
+        expect(view.active().queryByRole("button", { name: "Delegated" })).toBeNull();
+        expect(view.sessionIds()).toContain("work-active");
+      }
 
       await view.user.type(screen.getByRole("searchbox", { name: "Search sessions" }), "archive-a");
       expect(archivedIds()).toEqual(["archive-a"]);

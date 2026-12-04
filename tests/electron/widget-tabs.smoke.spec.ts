@@ -93,7 +93,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(secondTab).toHaveAttribute("aria-pressed", "false");
       await secondTab.click();
       await expect(page.locator('[data-widget-attachment="second-tab"]')).toBeVisible();
-      await workspace.getByRole("button", { name: /^Sessions ·/ }).click();
+      await workspace.getByRole("button", { name: /^(?:Project|All) Sessions ·/ }).click();
       await expect(page.getByRole("button", { name: "Widget tabs", exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Widget tabs", exact: true }).click();
       await page.getByRole("menuitemradio", { name: "Activity monitor", exact: true }).click();
@@ -154,10 +154,9 @@ for (const theme of ["light", "dark"] as const) {
         .click();
       await page.getByRole("button", { name: "Close Activity monitor", exact: true }).click();
       await expect(panel).toHaveCount(0);
-      await expect(workspace.getByRole("button", { name: /^Sessions ·/ })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
+      await expect(
+        workspace.getByRole("button", { name: /^(?:Project|All) Sessions ·/ }),
+      ).toHaveAttribute("aria-pressed", "true");
       await page.getByRole("button", { name: "Widget tabs", exact: true }).click();
       await page.getByRole("menuitemradio").click();
       const secondTitle = "A second monitor with a long title for overflow inspection";

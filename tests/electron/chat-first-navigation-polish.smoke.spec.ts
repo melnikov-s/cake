@@ -178,7 +178,7 @@ test("narrow navigation overlays labels, keeps overflowing projects reachable an
       rail.locator('[aria-label^="Open Project Chat for"][aria-current="page"]'),
     ).toHaveCount(1);
     const accessory = page.getByRole("complementary", { name: "Workspace", exact: true });
-    await accessory.getByRole("button", { name: /^Sessions / }).click();
+    await accessory.getByRole("button", { name: /^(?:Project|All) Sessions / }).click();
     await expect(
       accessory.getByRole("button", { name: "New session in this project", exact: true }),
     ).toBeVisible();

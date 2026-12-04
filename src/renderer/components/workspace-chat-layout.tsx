@@ -1,9 +1,17 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { cn } from "../lib/utils";
 import { MIN_WORKSPACE_PANEL_WIDTH } from "../lib/workspace-panel-geometry";
 import { ResizeHandle } from "./ui/resize-handle";
 import { WorkspaceCompanion } from "./workspace-companion";
 import { PopoverBoundaryContext } from "./ui/popover";
+import { WorkspaceChromeContext } from "./ui/workspace-header";
 
 /** Primary tool surface and its authoritative same-conversation companion. */
 export function WorkspaceChatLayout({
@@ -30,6 +38,7 @@ export function WorkspaceChatLayout({
   onChatSidebarWidthChange(width: number): void;
   terminalDock?: ReactNode;
 }) {
+  const chrome = useContext(WorkspaceChromeContext);
   const workspaceRef = useRef<HTMLElement>(null);
   const companionRef = useRef<HTMLElement>(null);
   const [resizing, setResizing] = useState(false);
@@ -68,6 +77,7 @@ export function WorkspaceChatLayout({
           {/* The companion may take all but 5px; clip the tool surface so its toolbar never
               spills over the companion's tabs and intercepts their clicks. */}
           <section
+            ref={workspaceHeader ? chrome?.setToolPane : undefined}
             className="flex min-w-0 flex-1 flex-col overflow-hidden"
             aria-label={workspaceLabel}
           >

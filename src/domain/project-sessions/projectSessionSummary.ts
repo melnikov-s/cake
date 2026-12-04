@@ -28,6 +28,7 @@ export const summary = (
   latestTurnOutcome?: ProjectSessionSummary["latestTurnOutcome"],
   workingStartedAt?: number,
   purpose: SessionPurpose = "user",
+  lastCompletedAt?: number,
 ): ProjectSessionSummary => {
   const projected: ProjectSessionSummary = {
     sessionId: item.id,
@@ -52,6 +53,7 @@ export const summary = (
   if (workingStartedAt !== undefined && running) Object.assign(projected, { workingStartedAt });
   if (recoveryIssue !== undefined) Object.assign(projected, { recoveryIssue });
   if (latestTurnOutcome !== undefined) Object.assign(projected, { latestTurnOutcome });
+  if (lastCompletedAt !== undefined) Object.assign(projected, { lastCompletedAt });
   applyFamilySummary(projected, family);
   if (spawn?.requester.kind === "cake-chat")
     Object.assign(projected, {

@@ -138,9 +138,9 @@ export class SidebarSessionListStore extends Store<{
     return this.flattenProjectSessionRoots(byId, roots, includeCollapsed);
   }
 
-  visibleProjectSessions(projectPath: string, resolved = false, mine = false) {
+  visibleProjectSessions(projectPath: string, resolved = false, showAllKinds = false) {
     const { byId } = this.sortedProjectSessionRoots(projectPath, resolved);
-    const roots = this.pagedProjectSessionRoots(projectPath, resolved, mine);
+    const roots = this.pagedProjectSessionRoots(projectPath, resolved, showAllKinds);
     const limit = this.sessionLimit(projectPath, resolved);
     // External navigation can select a loaded family outside the visible page.
     const selectedRoot = this.selectedRootId(projectPath, resolved);
@@ -150,20 +150,20 @@ export class SidebarSessionListStore extends Store<{
     return this.flattenProjectSessionRoots(byId, visibleRoots);
   }
 
-  hasMoreActiveProjectSessions(projectPath: string, mine = false) {
+  hasMoreActiveProjectSessions(projectPath: string, showAllKinds = false) {
     return (
-      this.pagedProjectSessionRoots(projectPath, false, mine).length >
+      this.pagedProjectSessionRoots(projectPath, false, showAllKinds).length >
       this.sessionLimit(projectPath)
     );
   }
 
   /** Hidden kind groups do not spend the shared page on rows from another lane. */
-  private pagedProjectSessionRoots(projectPath: string, resolved: boolean, mine: boolean) {
+  private pagedProjectSessionRoots(projectPath: string, resolved: boolean, showAllKinds: boolean) {
     const { roots } = this.sortedProjectSessionRoots(projectPath, resolved);
-    if (resolved) return roots;
+    if (resolved || showAllKinds) return roots;
     const expanded = {
       user: this.isSessionKindGroupExpanded(projectPath, "user"),
-      delegated: !mine && this.isSessionKindGroupExpanded(projectPath, "delegated"),
+      delegated: this.isSessionKindGroupExpanded(projectPath, "delegated"),
     };
     return roots.filter((root) => expanded[this.sessionKindForDisplay(root.sessionId)]);
   }

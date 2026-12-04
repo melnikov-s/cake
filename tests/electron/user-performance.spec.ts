@@ -220,7 +220,7 @@ test("user-visible performance collection @performance", async ({ browserName },
     const row = (i: number) => `.session-item[data-session-id="${sessionId(i)}"] .session-row`;
     const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
     // Startup opens global Cake Chat. Start from the seeded source outside the measured interval.
-    await workspace.getByRole("button", { name: /^Sessions / }).click();
+    await workspace.getByRole("button", { name: /^(?:Project|All) Sessions / }).click();
     const expand = workspace.getByRole("button", {
       name: "Expand Performance project",
       exact: true,

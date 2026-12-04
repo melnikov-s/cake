@@ -303,7 +303,7 @@ function renderTodos(
     async associated() {
       const closed = Boolean(screen.queryByRole("button", { name: "Open Workspace" }));
       if (closed) await user.click(screen.getByRole("button", { name: "Open Workspace" }));
-      await user.click(screen.getByRole("button", { name: /^Sessions / }));
+      await user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions / }));
       const ids = Array.from(
         view.container.querySelectorAll("[data-session-id][data-associated=true]"),
         (row) => row.getAttribute("data-session-id"),

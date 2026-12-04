@@ -140,7 +140,7 @@ export async function showSessions(page: Page) {
   if (!(await workspace.isVisible())) {
     await page.getByRole("button", { name: "Open Workspace", exact: true }).click();
   }
-  await workspace.getByRole("button", { name: /^Sessions / }).click();
+  await workspace.getByRole("button", { name: /^(?:Project|All) Sessions / }).click();
   return workspace;
 }
 
@@ -164,6 +164,6 @@ export async function showTodos(page: Page) {
 /** In Browser and VS Code modes, To-dos/Sessions share the tool companion pane with Chat. */
 export async function showCompanionSessions(page: Page) {
   const strip = page.getByRole("group", { name: "Companion content", exact: true });
-  await strip.getByRole("button", { name: "Sessions", exact: true }).click();
+  await strip.getByRole("button", { name: /^(?:Project|All) Sessions$/, exact: true }).click();
   return strip;
 }

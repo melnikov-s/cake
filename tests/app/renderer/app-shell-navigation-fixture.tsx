@@ -147,7 +147,7 @@ export function renderAppShellNavigation(
       const reopen = screen.queryByRole("button", { name: "Open Workspace" });
       if (reopen) await user.click(reopen);
       const workspace = within(screen.getByRole("complementary", { name: "Workspace" }));
-      await user.click(workspace.getByRole("button", { name: /^Sessions/ }));
+      await user.click(workspace.getByRole("button", { name: /^(?:Project|All) Sessions/ }));
       if (archiveProject) {
         const project = within(
           workspace.getByRole("region", {

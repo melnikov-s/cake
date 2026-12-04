@@ -395,10 +395,10 @@ async function prepareSessionMenu(page: Page) {
     .getByRole("button", { name: "Open Project Chat for Browser experience", exact: true })
     .click();
   await page
-    .getByRole("button", { name: /^Sessions / })
+    .getByRole("button", { name: /^(?:Project|All) Sessions / })
     .first()
     .click();
-  const tree = page.getByRole("region", { name: "Sessions", exact: true });
+  const tree = page.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true });
   const expand = tree.getByRole("button", { name: "Expand Browser experience", exact: true });
   if (await expand.count()) await expand.click();
   await tree.locator(`[data-session-id="${linkSessionId}"]`).first().click({ button: "right" });
@@ -421,9 +421,9 @@ async function showSessions(page: Page) {
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   await page
     .getByRole("complementary", { name: "Workspace", exact: true })
-    .getByRole("button", { name: /^Sessions / })
+    .getByRole("button", { name: /^(?:Project|All) Sessions / })
     .click();
-  const sessions = page.getByRole("region", { name: "Sessions", exact: true });
+  const sessions = page.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true });
   await expect(sessions).toBeVisible();
   return sessions;
 }

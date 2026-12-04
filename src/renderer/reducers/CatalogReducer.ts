@@ -185,6 +185,7 @@ export function applySessionCatalogGroupUpdate(
           existing.recoveryIssue = event.recoveryIssue ?? undefined;
         if (event.latestTurnOutcome !== undefined)
           existing.latestTurnOutcome = event.latestTurnOutcome ?? undefined;
+        if (event.lastCompletedAt !== undefined) existing.lastCompletedAt = event.lastCompletedAt;
         if (event.unread !== undefined) existing.unread = event.unread;
         if (event.modifiedAt && event.modifiedAt > existing.modifiedAt)
           existing.modifiedAt = event.modifiedAt;

@@ -128,7 +128,7 @@ export function createSidebarSurfacesScenario(
       }
       await checkSurfaces(page, state === "expanded");
       const panel = page.getByRole("complementary", { name: "Workspace", exact: true });
-      await panel.getByRole("button", { name: /^Sessions / }).click();
+      await panel.getByRole("button", { name: /^(?:Project|All) Sessions / }).click();
       await expect(panel.getByRole("button", { name: "cake", exact: true })).toBeVisible();
       await page.mouse.move(500, 200);
       await expect

@@ -99,7 +99,7 @@ for (const theme of ["light", "dark"] as const) {
         const width = (await bounds(workspace)).width;
         const tabs = workspace.getByRole("group", { name: "Workspace content" });
         const todos = tabs.getByRole("button", { name: /^To-dos / });
-        const sessions = tabs.getByRole("button", { name: /^Sessions ·/ });
+        const sessions = tabs.getByRole("button", { name: /^(?:Project|All) Sessions ·/ });
         const todoBox = await bounds(todos);
         const sessionBox = await bounds(sessions);
         // Workspace tabs are content-sized pills of one height, not equal grid cells (c7c99e7f).

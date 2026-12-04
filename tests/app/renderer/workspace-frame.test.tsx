@@ -579,15 +579,15 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
     using f = renderWorkspace(kind, mode, true);
     const mainTab = () =>
       within(screen.getByRole("group", { name: "Workspace content" })).getByRole("button", {
-        name: tab === "todos" ? /^To-dos/ : /^Sessions/,
+        name: tab === "todos" ? /^To-dos/ : /^(?:Project|All) Sessions/,
       });
-    const companionTab = (name: string) =>
+    const companionTab = (name: string | RegExp) =>
       within(screen.getByRole("group", { name: "Companion content" })).getByRole("button", {
         name,
       });
     const selectToolTab = async () => {
       if (tab === "todos") act(() => f.root.workspaceNavigatorStore.show("todos"));
-      else await f.user.click(companionTab("Sessions"));
+      else await f.user.click(companionTab(/^(?:Project|All) Sessions$/));
     };
     const modeName = mode === "browser" ? "Browser" : "VS Code";
     const programmaticEntry = async () => {
@@ -632,7 +632,8 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
     expect(f.root.workspaceNavigatorStore.companionTab).toBe(tab);
     if (tab === "todos")
       expect(screen.getByRole("searchbox", { name: "Search to-dos" })).toBeDefined();
-    else expect(companionTab("Sessions").getAttribute("aria-pressed")).toBe("true");
+    else
+      expect(companionTab(/^(?:Project|All) Sessions$/).getAttribute("aria-pressed")).toBe("true");
 
     await f.user.click(screen.getByRole("button", { name: "Main" }));
     expect(mainTab().getAttribute("aria-pressed")).toBe("true");

@@ -127,7 +127,7 @@ export function createConversationIdentityScenario(
         if (await openWorkspace.isVisible()) await openWorkspace.click();
         await page
           .getByRole("complementary", { name: "Workspace", exact: true })
-          .getByRole("button", { name: /^Sessions/ })
+          .getByRole("button", { name: /^(?:Project|All) Sessions/ })
           .click();
         await page.getByRole("button", { name: `Resolve ${title}`, exact: true }).click();
         await expect(

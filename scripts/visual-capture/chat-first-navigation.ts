@@ -617,7 +617,7 @@ export function createChatFirstNavigationScenario(
       // Project homes arrive in the catalog independently of the global transcript.
       // Wait for the real Sessions row before invoking its rail action.
       const globalWorkspace = page.getByRole("complementary", { name: "Workspace", exact: true });
-      await globalWorkspace.getByRole("button", { name: /^Sessions / }).click();
+      await globalWorkspace.getByRole("button", { name: /^(?:Project|All) Sessions / }).click();
       await expect(globalWorkspace.getByRole("button", { name: "cake", exact: true })).toBeVisible({
         timeout: 20_000,
       });
@@ -693,8 +693,8 @@ export function createChatFirstNavigationScenario(
           dialog.getByRole("button", { name: "Choose icon…", exact: true }),
         ).toBeVisible();
       } else if (state !== "project-todos") {
-        await workspace.getByRole("button", { name: /^Sessions / }).click();
-        const tree = page.getByRole("region", { name: "Sessions", exact: true });
+        await workspace.getByRole("button", { name: /^(?:Project|All) Sessions / }).click();
+        const tree = page.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true });
         if (
           !runningStarted &&
           ![

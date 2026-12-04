@@ -233,7 +233,7 @@ test("Discussion-owned subagent launches through supported controls and its rele
     application = await launchNavigation(paths);
     page = await application.firstWindow();
     await scenario.prepare(page, "sessions", application);
-    const tree = page.getByRole("region", { name: "Sessions", exact: true });
+    const tree = page.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true });
     await tree.getByRole("button", { name: /^Focus restoration(?: |$)/ }).click();
     // Open conversation options for the selected session, not the one being replaced.
     await expect(

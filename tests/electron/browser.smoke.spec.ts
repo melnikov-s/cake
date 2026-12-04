@@ -229,7 +229,7 @@ test("Browser Mode embeds persistent Chromium, navigates, and attaches inspected
     await page.getByRole("button", { name: "Open Workspace", exact: true }).click();
     await page
       .getByRole("group", { name: "Companion content", exact: true })
-      .getByRole("button", { name: "Sessions", exact: true })
+      .getByRole("button", { name: /^(?:Project|All) Sessions$/, exact: true })
       .click();
     await expect(page.locator(`.session-item[data-session-id="${sessionId}"]`)).toBeVisible();
 

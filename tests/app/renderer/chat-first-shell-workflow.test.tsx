@@ -47,7 +47,7 @@ it("keeps utilities reachable after closing Workspace and returns from dedicated
   expect(breadcrumb.getByRole("button", { name: "Cake Chat" })).toBeTruthy();
   await fixture.user.click(screen.getByRole("button", { name: "Open Workspace" }));
   const workspace = within(screen.getByRole("complementary", { name: "Workspace" }));
-  await fixture.user.click(workspace.getByRole("button", { name: /^Sessions/ }));
+  await fixture.user.click(workspace.getByRole("button", { name: /^(?:Project|All) Sessions/ }));
   expect(
     workspace.getByRole("button", { name: "Choose destination for new session" }),
   ).toBeTruthy();

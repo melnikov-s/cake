@@ -2,6 +2,7 @@ import { observer, useStore } from "r-state-tree/react";
 import { WorkspaceTabStrip, type WorkspaceTab } from "./workspace-tab-strip";
 import { RootStore } from "../stores/RootStore";
 import { WorkspaceNavigatorContent } from "./workspace-navigator-content";
+import { projectSessionListLabel } from "./conversation-navigator";
 import { ActivityCount } from "./ui/activity-count";
 import { CountBadge } from "./ui/count-badge";
 import { SessionsIcon, TodoIcon, UserIcon } from "./ui/icons";
@@ -14,7 +15,7 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator() {
   const todoCount = navigator.todos?.paneOpenCount ?? 0;
   const sessionTab = (mine: boolean): WorkspaceTab => {
     const id = mine ? "my-sessions" : "sessions";
-    const label = mine ? "My Sessions" : "Sessions";
+    const label = mine ? "My Sessions" : projectSessionListLabel(navigator.projectPath);
     const { running, unread, total } = root.conversationNavigatorStore.summaryCounts(
       navigator.projectPath,
       mine,

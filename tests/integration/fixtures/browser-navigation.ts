@@ -9,10 +9,10 @@ export async function showBrowserSessions(page: Page, options?: { tap?: boolean 
     else await toggle.click();
   }
   const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
-  const tab = workspace.getByRole("button", { name: /^Sessions / });
+  const tab = workspace.getByRole("button", { name: /^(?:Project|All) Sessions / });
   if (options?.tap) await tab.tap();
   else await tab.click();
-  return page.getByRole("region", { name: "Sessions", exact: true });
+  return page.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true });
 }
 
 /** Chooses a Project Session from the Sessions source list and waits for it to own the workspace. */

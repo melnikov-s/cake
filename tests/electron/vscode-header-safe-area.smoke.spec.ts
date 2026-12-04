@@ -17,11 +17,18 @@ async function headerGeometry(page: Page) {
       .querySelector('[data-slot="window-controls-drag-region"]')!
       .getBoundingClientRect();
     const buttons = [...header.querySelectorAll<HTMLButtonElement>("button")];
+    const primary = (
+      title.closest('section[aria-label$=" workspace"]') ??
+      title.closest('[data-slot="workspace-surface"]')!
+    ).getBoundingClientRect();
+    const history = header
+      .querySelector('[aria-label="Conversation history"]')!
+      .parentElement!.getBoundingClientRect();
     return {
       titleLeft: titleBounds.left,
       titleBelowBar: titleBounds.top >= header.getBoundingClientRect().bottom,
       modeCenter: (mode.left + mode.right) / 2,
-      windowCenter: innerWidth / 2,
+      paneCenter: Math.max((primary.left + primary.right) / 2, history.right + mode.width / 2),
       dragRight: drag.right,
       dragWidth: drag.width,
       overflow: document.documentElement.scrollWidth > innerWidth,
@@ -86,7 +93,7 @@ test("VS Code header clears native controls through mode, rail and narrow-window
       .click();
     const main = await headerGeometry(page);
     expect(main.titleBelowBar).toBe(true);
-    expect(main.modeCenter).toBeCloseTo(main.windowCenter, 0);
+    expect(main.modeCenter).toBeCloseTo(main.paneCenter, 0);
     // VS Code honors the shared left-toolbar preference rather than hiding the rail itself
     // (fbe27cc8): turn on Auto-hide in Settings → Appearance, as a user would.
     await openSettings(page);
@@ -123,9 +130,14 @@ test("VS Code header clears native controls through mode, rail and narrow-window
     await expect(rail).toHaveAttribute("data-auto-hide", "true");
     const nativeMac = process.platform === "darwin";
     const verify = async () => {
+      await expect
+        .poll(async () => {
+          const { modeCenter, paneCenter } = await headerGeometry(page);
+          return Math.abs(modeCenter - paneCenter);
+        })
+        .toBeLessThan(0.5);
       const geometry = await headerGeometry(page);
       expect(geometry.titleBelowBar).toBe(true);
-      expect(geometry.modeCenter).toBeCloseTo(geometry.windowCenter, 0);
       expect(geometry.overflow).toBe(false);
       if (nativeMac) expect(geometry.buttonsSafe).toBe(true);
       return geometry;

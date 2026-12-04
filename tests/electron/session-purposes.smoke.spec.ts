@@ -181,16 +181,16 @@ test("My session descendants stay together and mixed to-do session links retain 
   try {
     const page = await app.firstWindow();
     await page.getByRole("button", { name: "Open Project Chat for project", exact: true }).click();
-    await page.getByRole("button", { name: /^Sessions ·/ }).click();
+    await page.getByRole("button", { name: /^(?:Project|All) Sessions ·/ }).click();
     const conversations = page.getByLabel("Session conversations", { exact: true });
-    await expect(conversations.getByRole("heading", { name: "My sessions" })).toBeVisible();
+    await expect(conversations.getByRole("heading", { name: "My Sessions" })).toBeVisible();
     await expect(conversations.getByRole("heading", { name: "Delegated" })).toBeVisible();
     const rows = conversations.locator('[data-slot="conversation-navigator-row"][data-session-id]');
-    await expect(rows).toHaveCount(4); // Project Chat and three rows in My sessions
+    await expect(rows).toHaveCount(5); // Project Chat, three My Sessions rows, and one delegated session
     await expect(conversations.getByRole("button", { name: "Cake Chat", exact: true })).toHaveCount(
       0,
     );
-    const myGroup = conversations.getByRole("region", { name: "My sessions", exact: true });
+    const myGroup = conversations.getByRole("region", { name: "My Sessions", exact: true });
     const delegatedGroup = conversations.getByRole("region", { name: "Delegated", exact: true });
     await expect(
       myGroup.locator(`[data-slot="conversation-navigator-row"][data-session-id="${child}"]`),
@@ -198,11 +198,10 @@ test("My session descendants stay together and mixed to-do session links retain 
     await expect(
       myGroup.locator(`[data-slot="conversation-navigator-row"][data-session-id="${grandchild}"]`),
     ).toBeVisible();
-    const disclosure = delegatedGroup.getByRole("button", { name: "Delegated" });
-    await expect(disclosure).toHaveAttribute("aria-expanded", "false");
-    await expect(disclosure).toHaveText("1 delegated · 0 running");
+    await expect(
+      delegatedGroup.getByRole("button", { name: "Delegated", exact: true }),
+    ).toHaveCount(0);
     await expect(delegatedGroup.getByRole("switch")).toBeVisible();
-    await disclosure.click();
     await expect(
       delegatedGroup.locator('[data-slot="conversation-navigator-row"][data-session-id]'),
     ).toHaveCount(1);

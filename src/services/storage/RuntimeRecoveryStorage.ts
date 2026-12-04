@@ -33,6 +33,7 @@ export const RuntimeRecoveryRecord = Schema.Struct({
   inputs: Schema.Array(RuntimeRecoveryInput),
   state: Schema.Literals(["active", "blocked", "complete", "failed", "stopped"]),
   issue: Schema.optionalKey(Schema.String),
+  lastCompletedAt: Schema.optionalKey(Schema.Number),
   deliveredDigestIds: Schema.optionalKey(Schema.Array(Schema.String)),
   canceledInputIds: Schema.optionalKey(Schema.Array(Schema.String)),
 });

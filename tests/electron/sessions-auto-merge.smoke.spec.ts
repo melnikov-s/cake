@@ -12,7 +12,7 @@ const workspace = (page: Page) =>
   page.getByRole("complementary", { name: "Workspace", exact: true });
 const switches = (page: Page) => page.getByRole("switch", { name: /^Auto-merge:/ });
 const sessions = (page: Page) =>
-  workspace(page).getByRole("region", { name: "Sessions", exact: true });
+  workspace(page).getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true });
 const header = (page: Page, name: string) =>
   sessions(page)
     .locator('[data-slot="conversation-navigator-row"][data-relationship="home"]')
@@ -25,7 +25,7 @@ const openSessions = async (page: Page) => {
   const open = page.getByRole("button", { name: "Open Workspace", exact: true });
   if (await open.isVisible()) await open.click();
   await workspace(page)
-    .getByRole("button", { name: /^Sessions/ })
+    .getByRole("button", { name: /^(?:Project|All) Sessions/ })
     .click();
 };
 const openTodos = async (page: Page) => {
@@ -142,15 +142,15 @@ test("Sessions shows Auto-merge only in the scoped project on desktop and browse
       const group = delegated(page, cake);
       const toggle = group.getByRole("switch");
       const peer = delegated(page, other).getByRole("switch");
-      const disclosure = group.getByRole("button", { name: "Delegated", exact: true });
+      const label = group.getByRole("heading", { name: "Delegated", exact: true });
       await expect(header(page, "cake").getByRole("switch")).toHaveCount(0);
-      await expect(disclosure).toHaveAttribute("aria-expanded", "false");
-      await expect(disclosure).toHaveText("1 delegated · 0 running");
+      await expect(group.getByRole("button", { name: "Delegated", exact: true })).toHaveCount(0);
+      await expect(label).toBeVisible();
       await expect(sessions(page).getByText(otherTitle, { exact: true })).toHaveCount(0);
       await expect(sessions(page).getByRole("region", { name: "other", exact: true })).toHaveCount(
         0,
       );
-      await expect(group.getByText(workerTitle, { exact: true })).toHaveCount(0);
+      await expect(group.getByText(workerTitle, { exact: true })).toBeVisible();
       await expect(switches(page)).toHaveCount(1);
       await expect(toggle).toBeChecked();
       await expect(peer).toHaveCount(0);
@@ -162,21 +162,18 @@ test("Sessions shows Auto-merge only in the scoped project on desktop and browse
       await expect(toggle).toHaveCSS("height", "20px");
       const bounds = (await group.boundingBox())!;
       const control = (await toggle.boundingBox())!;
-      const button = (await disclosure.boundingBox())!;
+      const heading = (await label.boundingBox())!;
       expect(control.x + control.width).toBeLessThanOrEqual(bounds.x + bounds.width);
-      expect(button.x + button.width).toBeLessThan(control.x);
+      expect(heading.x + heading.width).toBeLessThanOrEqual(control.x);
       expect(
         await toggle.evaluate((el) => el.parentElement!.closest("button, [role=button]") === null),
       ).toBe(true);
 
       await group.getByText("Auto-merge", { exact: true }).click();
       await expect(toggle).not.toBeChecked();
-      await expect(disclosure).toHaveAttribute("aria-expanded", "false");
       await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toBeVisible();
       await expect(peer).toHaveCount(0);
       await toggle.focus();
-      await toggle.press("Shift+Tab");
-      await expect(disclosure).toBeFocused();
       await app.evaluate(async () => Reflect.get(globalThis, "cakeSmokeHoldApplicationCommit")());
       try {
         await toggle.press("Space");
@@ -190,13 +187,9 @@ test("Sessions shows Auto-merge only in the scoped project on desktop and browse
       }
       await expect(toggle).toBeChecked();
       await expect(toggle).toBeEnabled();
-      await expect(disclosure).toHaveAttribute("aria-expanded", "false");
       await expect(peer).toHaveCount(0);
       await expect(child.getByText(title, { exact: true })).toBeVisible();
-      await disclosure.click();
       await expect(group.getByText(workerTitle, { exact: true })).toBeVisible();
-      await disclosure.click();
-      await expect(group.getByText(workerTitle, { exact: true })).toHaveCount(0);
       await page.mouse.move(1, 1);
       await page.waitForFunction(() => document.fonts.status === "loaded");
       const screenshot = testInfo.outputPath("cake-selected-sessions.png");

@@ -338,7 +338,7 @@ describe("Sessions navigator workflow", () => {
   it("shows metadata without type prefixes for home, session, child and grandchild rows", () => {
     using fixture = renderNavigator();
     settleFixtureWorkers(fixture);
-    const region = screen.getByRole("region", { name: "Sessions" });
+    const region = screen.getByRole("region", { name: /^(?:Project|All) Sessions$/ });
     for (const label of ["Project Chat", "Session", "Child session"])
       expect(within(region).queryByText(label, { exact: true })).toBeNull();
     for (const [title, depth, relationship] of [
@@ -557,7 +557,9 @@ describe("Sessions navigator workflow", () => {
     expect(rowFor("Keyboard Editing & Navigation").dataset.relationship).toBe("family-child");
     expect(rowFor("Nested child implementation").dataset.depth).toBe("3");
     expect(
-      within(screen.getByRole("region", { name: "Sessions" })).queryByText("Pane widths"),
+      within(screen.getByRole("region", { name: /^(?:Project|All) Sessions$/ })).queryByText(
+        "Pane widths",
+      ),
     ).toBeNull();
     await fixture.user.click(screen.getByRole("button", { name: "Side chats, 1 open" }));
     const menu = within(screen.getByRole("dialog", { name: "Open side chats" }));

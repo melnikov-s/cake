@@ -73,7 +73,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const sessions = () => within(screen.getByRole("region", { name: "Sessions" }));
+const sessions = () => within(screen.getByRole("region", { name: /^(?:Project|All) Sessions$/ }));
 
 describe("Remaining Store catalog workflow", () => {
   it("moves a submitted row to its authoritative Project while start is pending, without duplicating or resurrecting it", async () => {

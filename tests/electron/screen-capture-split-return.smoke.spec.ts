@@ -127,7 +127,7 @@ test("capture focuses its composer without collapsing a visible human Side Chat 
     // Revealing a hidden companion must measure its newly mounted split, not dismiss it blindly.
     await page
       .getByRole("group", { name: "Companion content", exact: true })
-      .getByRole("button", { name: "Sessions", exact: true })
+      .getByRole("button", { name: /^(?:Project|All) Sessions$/, exact: true })
       .click();
     await expect(composer).toHaveCount(0);
     await capture();

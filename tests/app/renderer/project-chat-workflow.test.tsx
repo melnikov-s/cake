@@ -825,7 +825,7 @@ it("keeps own Project Chat and Session running/error states distinct while switc
   using f = await fixture();
   await f.user.click(screen.getByRole("button", { name: "Open Project Chat for zombies" }));
   await f.user.click(screen.getByRole("button", { name: "Open Workspace" }));
-  await f.user.click(screen.getByRole("button", { name: /^Sessions / }));
+  await f.user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions / }));
   const row = (id: string) =>
     document.querySelector<HTMLElement>(
       `[data-slot="conversation-navigator-row"][data-session-id="${id}"]`,
@@ -969,7 +969,7 @@ it("roots project breadcrumbs in sidebar artwork and name, preserving session an
     const open = screen.queryByRole("button", { name: "Open Workspace" });
     if (open) await f.user.click(open);
     const workspace = within(screen.getByRole("complementary", { name: "Workspace" }));
-    await f.user.click(workspace.getByRole("button", { name: /^Sessions/ }));
+    await f.user.click(workspace.getByRole("button", { name: /^(?:Project|All) Sessions/ }));
     expect(workspace.getByRole("button", { name })).toBeTruthy();
     expect(workspace.queryByRole("button", { name: "Project Chat" })).toBeNull();
   }

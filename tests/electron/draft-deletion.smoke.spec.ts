@@ -79,7 +79,7 @@ test("Delete removes a saved draft, while historical resolved drafts stay stored
   try {
     const page = await application.firstWindow();
     await page.getByRole("button", { name: "Open Project Chat for project", exact: true }).click();
-    await page.getByRole("button", { name: /^Sessions ·/ }).click();
+    await page.getByRole("button", { name: /^(?:Project|All) Sessions ·/ }).click();
     await page
       .locator(`[data-session-id="${sessionId}"]`)
       .getByText("Planned work", { exact: true })

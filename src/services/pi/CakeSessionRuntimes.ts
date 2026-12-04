@@ -355,6 +355,7 @@ export interface CakeSessionRuntimeStatus {
   readonly workingStartedAt?: number;
   readonly recoveryIssue?: string;
   readonly latestTurnOutcome?: "complete" | "failed" | "aborted";
+  readonly lastCompletedAt?: number;
   readonly streaming: boolean;
   readonly pending: boolean;
   readonly persisted: boolean;
@@ -500,6 +501,9 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
               profile,
               transcriptPersisted: previous?.transcriptPersisted || persisted,
               canceledInputIds: previous?.canceledInputIds ?? [],
+              ...(previous?.lastCompletedAt !== undefined
+                ? { lastCompletedAt: previous.lastCompletedAt }
+                : null),
               deliveredDigestIds: [
                 ...new Set([
                   ...(previous?.deliveredDigestIds ?? []),
@@ -535,6 +539,10 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
             yield* recoveryStorage.update({
               ...record,
               inputs,
+              // A canceled queued input is not a completed turn.
+              ...(outcome === "aborted"
+                ? null
+                : { lastCompletedAt: clock.currentTimeMillisUnsafe() }),
               ...(canceledInputIds ? { canceledInputIds } : null),
               // Withdrawing an input does not stop the session. Only an explicit
               // stop pauses remaining recovery work, including later settlements.
@@ -883,6 +891,8 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
             : recovery?.state === "stopped"
               ? ("aborted" as const)
               : undefined;
+        const lastCompletedAt = recovery?.lastCompletedAt;
+        const completion = lastCompletedAt === undefined ? {} : { lastCompletedAt };
         if (!shared)
           return recovery || recoveryIssue
             ? {
@@ -891,6 +901,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
                 persisted: true,
                 recoveryIssue,
                 latestTurnOutcome,
+                ...completion,
               }
             : undefined;
         const queued = yield* runtimeOperation("currentStatus", () =>
@@ -906,6 +917,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         return {
           recoveryIssue,
           latestTurnOutcome,
+          ...completion,
           streaming,
           ...(streaming && shared.activityTiming.startedAt !== undefined
             ? { workingStartedAt: shared.activityTiming.startedAt }

@@ -31,6 +31,6 @@ export async function showSessions(user: User) {
   if (back) await user.click(back);
   const open = screen.queryByRole("button", { name: "Open Workspace" });
   if (open) await user.click(open);
-  await user.click(screen.getByRole("button", { name: /^Sessions / }));
-  return within(screen.getByRole("region", { name: "Sessions" }));
+  await user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions / }));
+  return within(screen.getByRole("region", { name: /^(?:Project|All) Sessions$/ }));
 }

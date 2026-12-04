@@ -2548,7 +2548,7 @@ const stackedAttentionPrototype: VisualCaptureScenario = {
       .click();
     await page
       .getByRole("complementary", { name: "Workspace", exact: true })
-      .getByRole("button", { name: /^Sessions / })
+      .getByRole("button", { name: /^(?:Project|All) Sessions / })
       .click();
     await page
       .locator('.session-item[data-session-id="stacked-attention-prototype"] .session-row')
@@ -3126,7 +3126,7 @@ const sessionLabelTooltipScenario: VisualCaptureScenario = {
     if (!(await workspace.isVisible())) {
       await page.getByRole("button", { name: "Open Workspace", exact: true }).click();
     }
-    await workspace.getByRole("button", { name: /^Sessions / }).click();
+    await workspace.getByRole("button", { name: /^(?:Project|All) Sessions / }).click();
     const session = workspace.locator('[data-session-id="visual-assistant-markdown-code"]');
     const trigger = session.getByRole("button", { name: /Current labels: Feature$/ });
     await trigger.hover();
@@ -6379,11 +6379,11 @@ const compactReportSourcesScenario: VisualCaptureScenario = {
     if (await openWorkspace.isVisible()) await openWorkspace.click();
     await page
       .getByRole("complementary", { name: "Workspace", exact: true })
-      .getByRole("button", { name: /^Sessions / })
+      .getByRole("button", { name: /^(?:Project|All) Sessions / })
       .click();
     await expect(
       page
-        .getByRole("region", { name: "Sessions", exact: true })
+        .getByRole("region", { name: /^(?:Project|All) Sessions$/ })
         .getByRole("button", { name: /^Add and globally install manual post-mortem skill/ }),
     ).toBeVisible();
     await expect(
@@ -10117,7 +10117,7 @@ const emptyAssistantScenario: VisualCaptureScenario = {
   async prepare(page) {
     await page
       .getByRole("complementary", { name: "Workspace", exact: true })
-      .getByRole("button", { name: /^Sessions / })
+      .getByRole("button", { name: /^(?:Project|All) Sessions / })
       .click();
     await page.locator('[data-session-id="visual-assistant-markdown-code"] .session-row').click();
     await expect(

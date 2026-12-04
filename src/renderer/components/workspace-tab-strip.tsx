@@ -133,7 +133,7 @@ export function WorkspaceTabStrip({
       ref={stripRef}
       data-slot="workspace-tab-strip"
       data-stage={stage}
-      className="relative flex h-full min-w-0 flex-1 items-center justify-between gap-1.5 overflow-clip [overflow-clip-margin:4px]"
+      className="relative flex h-full min-w-0 flex-1 items-center justify-center gap-1.5 overflow-clip [overflow-clip-margin:4px]"
     >
       <TabRow label={label} tabs={tabs} stage={stage} />
       <div
