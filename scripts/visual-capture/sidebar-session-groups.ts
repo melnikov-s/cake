@@ -215,7 +215,16 @@ function createScenario(
             await expect(companion.getByRole("button", { name, exact: true })).toBeVisible();
           await companion.getByRole("button", { name: "My Sessions", exact: true }).click();
           await expect(companion.locator("..")).toHaveAttribute("data-stage", "icons");
-        } else await workspaceTab(/^My Sessions ·/).click();
+        } else {
+          const compact = state === "my-sessions-compact";
+          if (compact)
+            await page
+              .getByRole("separator", { name: "Resize Workspace", exact: true })
+              .press("Home");
+          const tab = workspaceTab(/^My Sessions · 3 total across all projects$/);
+          await expect(tab).toHaveText(compact ? "3" : "My Sessions 3");
+          await tab.click();
+        }
         await expect(list.getByText("Design the sidebar groups", { exact: true })).toBeVisible();
         await expect(list.getByText("Plan build improvements", { exact: true })).toBeVisible();
         await expect(list.getByRole("region", { name: "Empty project" })).toHaveCount(0);
@@ -278,6 +287,7 @@ export const sidebarSessionGroupsScenarios: VisualCaptureScenario[] = [
     "resolved-expanded",
     "global-sessions",
     "my-sessions",
+    "my-sessions-compact",
     "my-sessions-global",
     "my-sessions-narrow",
   ]),

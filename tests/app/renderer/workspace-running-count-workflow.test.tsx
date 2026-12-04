@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { stubWorkspaceTabGeometry } from "../helpers/workspace-tab-geometry";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { WorkspaceNavigator } from "../../../src/renderer/components/workspace-navigator";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
@@ -109,7 +110,9 @@ describe("Workspace Sessions running count", () => {
   it("keeps other projects' work out of the scoped Sessions count, independently of search", async () => {
     using fixture = renderWorkspace({ otherRunning: true });
     expectCount(0);
-    expect(screen.getByRole("button", { name: /^My Sessions · 1 running/ })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "My Sessions · 5 total across all projects" }).textContent,
+    ).toBe("My Sessions 5");
     const tree = fixture.root.conversationNavigatorStore.tree(navigatorProjectPath);
     expect(fixture.root.conversationNavigatorStore.effectiveWorking(tree.roots[0]!)).toBe(true);
     expect(sessionsTab().getAttribute("aria-pressed")).toBe("false");
@@ -194,9 +197,18 @@ describe("Workspace Sessions running count", () => {
     expect(sessionsTab().getAttribute("title")).toContain("6 total in all projects");
   });
 
-  it("caps large visible counts without losing the exact tooltip or accessible count", () => {
+  it("caps large activity and compact total counts without losing their exact accessible values", () => {
+    using geometry = stubWorkspaceTabGeometry({ full: 400, "widget-icons": 400, icons: 200 });
     using fixture = renderWorkspace({ large: true });
     expectCount(100, "99+");
     expect(sessionsTab().getAttribute("title")).toContain("105 total in this project");
+    const totalLabel = "My Sessions · 105 total across all projects";
+    const mine = () => screen.getByRole("button", { name: totalLabel });
+    expect(mine().textContent).toBe("My Sessions 105");
+
+    geometry.resize(300);
+    expect(mine().textContent).toBe("99+");
+    expect(mine().title).toBe(totalLabel);
+    expect(mine().querySelector("svg")).not.toBeNull();
   });
 });

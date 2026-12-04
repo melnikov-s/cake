@@ -11,7 +11,7 @@ import { applyConversationSnapshot } from "../../../src/renderer/reducers/Conver
 import { applySessionSignalsUpdate } from "../../../src/renderer/reducers/SessionSignalsReducer";
 import { CakeChatSummary } from "../../../src/renderer/models/CakeChatSummary";
 import { Project } from "../../../src/renderer/models/Project";
-import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-fixture";
 import { fixtureTimestamp, projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 
 const alpha = "/alpha";
@@ -220,8 +220,8 @@ describe("Workspace session scopes", () => {
     // A delegated parent still belongs to the My sessions lane with its user child.
     act(() => root.sidebarStore.sessionListStore.setArchiveExpanded(alpha, true));
     expect(ids()).toContain("alpha-resolved");
-    const mine = screen.getByRole("button", { name: /^My Sessions · 1 running · 1 unread/ });
-    expect(mine.getAttribute("title")).toContain("3 total in all projects");
+    const mine = screen.getByRole("button", { name: "My Sessions · 3 total across all projects" });
+    expect(mine.textContent).toBe("My Sessions 3");
     await user.click(mine);
     expect(ids()).toEqual(["alpha-session", "child", "beta-session"]);
     expect(fixture.row("child").dataset.depth).toBe("0");
@@ -309,6 +309,54 @@ describe("Workspace session scopes", () => {
       expect(screen.queryByText("Worker child")).toBeNull();
     },
   );
+
+  it("counts cold membership but not activity-only identities before they become listable", () => {
+    using fixture = createRendererStoreFixture({
+      projects: [projectRecord({ path: alpha }), projectRecord({ path: beta })],
+    });
+    const { root, models } = fixture;
+    using view = unmountOnDispose(
+      render(
+        <StoreProvider store={root}>
+          <WorkspaceNavigator />
+        </StoreProvider>,
+      ),
+    );
+    const betaSession = {
+      sessionId: "cold-beta",
+      projectPath: beta,
+      workingDirectory: beta,
+      purpose: "user" as const,
+      running: false,
+      unread: false,
+    };
+    const starting = { ...betaSession, sessionId: "starting", running: true };
+    act(() =>
+      applySessionSignalsUpdate(models.sessionCatalog, {
+        _tag: "Snapshot",
+        sessions: [betaSession, { ...starting, awaitingTranscript: true }],
+      }),
+    );
+    const expectTotal = (count: number) =>
+      expect(
+        screen.getByRole("button", { name: `My Sessions · ${count} total across all projects` })
+          .textContent,
+      ).toBe(`My Sessions ${count}`);
+    expectTotal(1);
+    expect(models.sessionCatalog.find(betaSession.sessionId)).toBeUndefined();
+    expect(root.sidebarStore.sessionListStore.projectSessionCatalogQueries).toEqual([]);
+    act(() =>
+      applySessionSignalsUpdate(models.sessionCatalog, { _tag: "Upserted", session: starting }),
+    );
+    expectTotal(2);
+    act(() =>
+      applySessionSignalsUpdate(models.sessionCatalog, {
+        _tag: "Resolved",
+        sessionId: betaSession.sessionId,
+      }),
+    );
+    expectTotal(1);
+  });
 
   it("uses background user ownership even if the user-owned row is not loaded", () => {
     using fixture = renderSessions(undefined, false, true);
@@ -444,9 +492,16 @@ describe("Workspace session scopes", () => {
   });
 
   it("ranks actual My Sessions before cross-project paging, with a project icon per session", async () => {
-    using fixture = renderSessions(alpha, true);
+    using fixture = renderSessions(alpha, true, true);
     const { root, models, user } = fixture;
     const ids = () => fixture.ids("[data-session-id]");
+    const expectTotal = () => {
+      const name = "My Sessions · 24 total across all projects";
+      const tab = screen.getByRole("button", { name });
+      expect(tab.textContent).toBe("My Sessions 24");
+      expect(tab.title).toBe(name);
+      return tab;
+    };
     const time = (day: number) => Date.UTC(2026, 0, day);
     act(() => {
       const update = (
@@ -470,7 +525,7 @@ describe("Workspace session scopes", () => {
       const model = models.projectConversation("extra-19", beta);
       model.streaming = true;
     });
-    await user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
+    await user.click(expectTotal());
     const mine = within(screen.getByRole("region", { name: "My Sessions" }));
     expect(mine.queryAllByRole("heading")).toEqual([]);
     expect(mine.queryAllByRole("button", { expanded: true })).toEqual([]);
@@ -484,6 +539,7 @@ describe("Workspace session scopes", () => {
       models.sessionCatalog.find("alpha-session")!.unread = true;
     });
     expect(ids()).toHaveLength(10);
+    expectTotal();
     expect(ids()).not.toContain("beta-session"); // running and unread, not a completion
     for (const [id, project] of [
       ["alpha-session", "Alpha"],
@@ -498,17 +554,22 @@ describe("Workspace session scopes", () => {
     const before = ids();
     await user.click(mine.getByRole("button", { name: "Show more" }));
     expect(ids()).toHaveLength(20);
+    expectTotal();
     expect(ids().slice(0, 10)).toEqual(before);
     await user.click(mine.getByRole("button", { name: "Show more" }));
     expect(ids()).toHaveLength(24);
     expect(ids().slice(-3)).toEqual(["extra-20", "beta-session", "extra-19"]);
     expect(mine.queryByRole("button", { name: "Show more" })).toBeNull();
 
-    act(() => root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID));
+    act(() => root.navigationStore.selectCakeChat(betaChat));
+    expect(root.workspaceNavigatorStore.projectPath).toBe(beta);
     expect(ids().slice(0, 4)).toEqual(first);
-    act(() => fixture.navigator.setQuery(undefined, "Nested task", true));
+    expectTotal();
+    const search = mine.getByRole("searchbox", { name: "Search sessions" });
+    await user.type(search, "Nested task");
     expect(ids()).toEqual(["alpha-session", "child"]); // search retains family context, not headings
-    act(() => fixture.navigator.setQuery(undefined, "", true));
+    expectTotal();
+    await user.click(mine.getByRole("button", { name: "Clear search sessions" }));
 
     const model = root.sessionRegistry.load("alpha-session", alpha).model;
     act(() =>

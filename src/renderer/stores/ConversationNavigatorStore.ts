@@ -323,28 +323,39 @@ export class ConversationNavigatorStore extends Store<{
     );
   }
 
-  /** Tab/rail summaries do not demand the Sessions tree or list details. */
-  summaryCounts(projectPath?: string, mine = false) {
+  /** The full My Sessions collection, before catalog demand, search, or pagination. */
+  @computed
+  get mySessionsTotal() {
+    const catalog = this.props.catalog;
+    const projects = new Set(this.projectPaths);
+    const sessions = catalog.backgroundSessions.filter((session) => {
+      if (!projects.has(session.projectPath) || session.resolved) return false;
+      // A turn can be running before there is a row, unless a pending submission
+      // (or an already listed summary) represents it in the catalog.
+      if ("awaitingTranscript" in session && session.awaitingTranscript)
+        return catalog.find(session.sessionId)?.resolved === false;
+      return true;
+    });
+    let total = 0;
+    for (const group of Map.groupBy(sessions, (session) => session.projectPath).values())
+      for (const kind of activeFamilySessionKinds(group).values()) if (kind === "user") total++;
+    return total;
+  }
+
+  /** Project Sessions tab summaries do not demand the tree or list details. */
+  summaryCounts(projectPath?: string) {
     const model = this.props.projection;
-    const projects = new Set(this.viewScopes(projectPath, mine));
-    const active = this.props.catalog.backgroundSessions.filter(
+    const projects = new Set(this.viewScopes(projectPath, false));
+    const sessions = this.props.catalog.backgroundSessions.filter(
       (session) => projects.has(session.projectPath) && !session.resolved,
     );
-    const sessions = mine
-      ? [...Map.groupBy(active, (session) => session.projectPath).values()].flatMap((group) => {
-          const kinds = activeFamilySessionKinds(group);
-          return group.filter(({ sessionId }) => kinds.get(sessionId) === "user");
-        })
-      : active;
-    const chats = mine
-      ? []
-      : model.cakeChatCatalog.sessions.filter(
-          (chat) =>
-            chat.sessionId !== CAKE_CHAT_SESSION_ID &&
-            !chat.resolved &&
-            chat.projectPath !== undefined &&
-            projects.has(chat.projectPath),
-        );
+    const chats = model.cakeChatCatalog.sessions.filter(
+      (chat) =>
+        chat.sessionId !== CAKE_CHAT_SESSION_ID &&
+        !chat.resolved &&
+        chat.projectPath !== undefined &&
+        projects.has(chat.projectPath),
+    );
     const live = this.liveProjectSessionIds;
     return {
       total: sessions.length + chats.length,

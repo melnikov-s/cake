@@ -1,5 +1,5 @@
 import { observer, useStore } from "r-state-tree/react";
-import { WorkspaceTabStrip, type WorkspaceTab } from "./workspace-tab-strip";
+import { WorkspaceTabStrip } from "./workspace-tab-strip";
 import { RootStore } from "../stores/RootStore";
 import { WorkspaceNavigatorContent } from "./workspace-navigator-content";
 import { projectSessionListLabel } from "./conversation-navigator";
@@ -13,37 +13,13 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator() {
   const root = useStore(RootStore);
   const navigator = root.workspaceNavigatorStore;
   const todoCount = navigator.todos?.paneOpenCount ?? 0;
-  const sessionTab = (mine: boolean): WorkspaceTab => {
-    const id = mine ? "my-sessions" : "sessions";
-    const label = mine ? "My Sessions" : projectSessionListLabel(navigator.projectPath);
-    const { running, unread, total } = root.conversationNavigatorStore.summaryCounts(
-      navigator.projectPath,
-      mine,
-    );
-    const activity = `${running} running · ${unread} unread`;
-    return {
-      id,
-      label,
-      icon: mine ? <UserIcon /> : <SessionsIcon />,
-      active: !navigator.showingWidget && navigator.mode === id,
-      onSelect: () => navigator.show(id),
-      ariaLabel: `${label} · ${activity}`,
-      title: `${mine ? "My Sessions · " : ""}${activity} · ${total} total in ${!mine && navigator.projectPath !== undefined ? "this project" : "all projects"}`,
-      counts:
-        running > 0 || unread > 0 ? (
-          <span className="inline-flex items-center gap-1.5">
-            <ActivityCount count={running} />
-            <ActivityCount kind="unread" count={unread} />
-          </span>
-        ) : undefined,
-      badges: (
-        <>
-          <ActivityCount compact count={running} />
-          <ActivityCount compact kind="unread" count={unread} />
-        </>
-      ),
-    };
-  };
+  const sessions = root.conversationNavigatorStore;
+  const { projectPath } = navigator;
+  const projectLabel = projectSessionListLabel(projectPath);
+  const { running, unread, total } = sessions.summaryCounts(projectPath);
+  const activity = `${running} running · ${unread} unread`;
+  const myTotal = sessions.mySessionsTotal;
+  const myLabel = `My Sessions · ${myTotal} total across all projects`;
   const commandVisible =
     Boolean(root.projectWorkbenchStore.commandPaneStore.pane) &&
     !root.appShellStore.applicationSurface;
@@ -86,8 +62,43 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator() {
                 ),
                 badges: <CountBadge count={todoCount} tone={todosActive ? "accent" : "neutral"} />,
               },
-              sessionTab(false),
-              sessionTab(true),
+              {
+                id: "sessions",
+                label: projectLabel,
+                icon: <SessionsIcon />,
+                active: !navigator.showingWidget && navigator.mode === "sessions",
+                onSelect: () => navigator.show("sessions"),
+                ariaLabel: `${projectLabel} · ${activity}`,
+                title: `${activity} · ${total} total in ${projectPath !== undefined ? "this project" : "all projects"}`,
+                counts:
+                  running > 0 || unread > 0 ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <ActivityCount count={running} />
+                      <ActivityCount kind="unread" count={unread} />
+                    </span>
+                  ) : undefined,
+                badges: (
+                  <>
+                    <ActivityCount compact count={running} />
+                    <ActivityCount compact kind="unread" count={unread} />
+                  </>
+                ),
+              },
+              {
+                id: "my-sessions",
+                label: "My Sessions",
+                icon: <UserIcon />,
+                active: !navigator.showingWidget && navigator.mode === "my-sessions",
+                onSelect: () => navigator.show("my-sessions"),
+                ariaLabel: myLabel,
+                title: myLabel,
+                counts: (
+                  <span className="tabular-nums" aria-hidden="true">
+                    {myTotal}
+                  </span>
+                ),
+                badges: <CountBadge count={myTotal} aria-hidden="true" />,
+              },
             ]}
           />
         </header>

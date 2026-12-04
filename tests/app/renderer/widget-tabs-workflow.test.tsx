@@ -467,7 +467,7 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   for (const tab of [todos(), sessions(), mine()]) {
     expect(tab.textContent).not.toMatch(/To-dos|Sessions/);
     expect(tab.querySelector("svg")).not.toBeNull();
-    expect(tab.title).toMatch(/To-dos|running/);
+    expect(tab.title).toMatch(/To-dos|running|total across all projects/);
   }
   expect(widgetTab().getAttribute("aria-pressed")).toBe("true");
   await user.click(todos());
