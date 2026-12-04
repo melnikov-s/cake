@@ -150,15 +150,25 @@ import {
 } from "./antigravity-transcript";
 import type { ReviewParentContext } from "./sidecar-runtime";
 
-/** Internal capture watermark used by Durable observations, not an RPC revision. */
-export type RuntimeConversationSnapshot = ConversationSnapshot & { projectionRevision?: number };
+/** Internal capture watermarks used by Durable observations, not RPC revisions. */
+export type RuntimeConversationSnapshot = ConversationSnapshot & {
+  projectionRevision?: number;
+  /** Advisory usage is read before the transcript transaction. */
+  usageProjectionRevision?: number;
+};
 
 export type CakeSessionRuntimeEvent =
   | { type: "snapshot"; requestId?: string; snapshot: RuntimeConversationSnapshot }
   | { type: "part-updated"; sessionId: string; part: UiPart; projectionRevision?: number }
   | { type: "part-removed"; sessionId: string; partId: string }
   | { type: "streaming"; sessionId: string; streaming: boolean }
-  | { type: "usage-updated"; sessionId: string; usage: SessionUsage }
+  | {
+      type: "usage-updated";
+      sessionId: string;
+      usage: SessionUsage;
+      diagnostics?: readonly string[];
+      projectionRevision?: number;
+    }
   | { type: "extension-ui"; sessionId: string; event: ExtensionUiEvent };
 
 export interface CakeSessionRuntimeOptions {

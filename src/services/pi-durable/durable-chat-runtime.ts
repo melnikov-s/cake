@@ -15,6 +15,7 @@ import {
   LiveDoc,
   UsageDoc,
   type HarnessSettings,
+  type Tx,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { Type } from "typebox";
@@ -521,7 +522,8 @@ export async function createDurableCakeChatRuntime(
     }),
   );
   let publishing: Promise<void> | undefined;
-  let publishAgain = false;
+  let transcriptPending: "snapshot" | "generation" | undefined;
+  let contextPending = false;
   let publicationReady = false;
   let snapshotInvalidation = 0;
   let projectionRevision = 0;
@@ -531,21 +533,25 @@ export async function createDurableCakeChatRuntime(
         turnIds: readonly string[];
       })
     | undefined;
-  const publish = (change?: "generation") => {
-    if (disposed) return;
-    if (change !== "generation") snapshotInvalidation += 1;
-    publishAgain = true;
-    if (!publicationReady || publishing) return;
+  const drainPublications = () => {
+    if (!publicationReady || publishing || disposed) return;
     // Commit listeners invalidate synchronously, but never reenter the SDK.
     publishing = Promise.resolve()
       .then(async () => {
-        while (publishAgain && !disposed) {
-          publishAgain = false;
-          if (await publishGeneration()) continue;
-          const { snapshot, live } = await captureSnapshot();
-          if (disposed) return;
-          publishedLive = live;
-          options.onEvent({ type: "snapshot", snapshot });
+        while ((transcriptPending || contextPending) && !disposed) {
+          const transcript = transcriptPending;
+          transcriptPending = undefined;
+          if (transcript && (transcript === "snapshot" || !(await publishGeneration()))) {
+            if (disposed) return;
+            contextPending = false; // A full snapshot also carries context and usage.
+            const { snapshot, live } = await captureSnapshot();
+            if (disposed) return;
+            publishedLive = live;
+            options.onEvent({ type: "snapshot", snapshot });
+          } else if (contextPending && !disposed) {
+            contextPending = false;
+            await publishContext();
+          }
         }
       })
       .catch((error: unknown) => {
@@ -558,8 +564,18 @@ export async function createDurableCakeChatRuntime(
       })
       .finally(() => {
         publishing = undefined;
-        if (publishAgain && !disposed) publish();
+        if (transcriptPending || contextPending) drainPublications();
       });
+  };
+  const publish = (change?: "generation" | "context") => {
+    if (disposed) return;
+    if (change === "context") contextPending = true;
+    else if (change === "generation") transcriptPending ??= change;
+    else {
+      snapshotInvalidation += 1;
+      transcriptPending = "snapshot";
+    }
+    drainPublications();
   };
   const sdkSettings: HarnessSettings = {
     contextRetentionMs: 0,
@@ -903,6 +919,53 @@ export async function createDurableCakeChatRuntime(
     return true;
   }
 
+  async function readContextAccounting() {
+    const selected = selectedModel(selection);
+    const cakeChatContext = selected && (await engine.contextStatus(selected));
+    const cakeChatMemoryPause = await engine.memoryPause(selected);
+    return { cakeChatContext, cakeChatMemoryPause };
+  }
+
+  async function readUsage(tx: Tx) {
+    const usage = await tx.doc(UsageDoc, engine.root.id);
+    const sums = Object.values(usage?.models ?? {}).concat(Object.values(usage?.tools ?? {}));
+    return {
+      cakeChatMemoryNotice: await engine.memoryNotice(tx),
+      tokens: sums.reduce(
+        (sum, use) => ({
+          input: sum.input + use.input,
+          output: sum.output + use.output,
+          cacheRead: sum.cacheRead + use.cacheRead,
+          cacheWrite: sum.cacheWrite + use.cacheWrite,
+          total: sum.total + use.totalTokens,
+        }),
+        { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      ),
+      cost: sums.reduce((sum, use) => sum + use.cost.total, 0),
+    };
+  }
+
+  async function publishContext() {
+    const accounting = await readContextAccounting();
+    const { usage, projectionRevision: revision } = await engine.root.commit(
+      async (tx) => ({
+        usage: { ...(await readUsage(tx)), ...accounting },
+        projectionRevision: ++projectionRevision,
+      }),
+      BACKGROUND_CONTEXT,
+    );
+    if (disposed) return;
+    const notices = [...diagnostics, ...mcpErrors];
+    turnStop.updateUsage(usage, notices, revision);
+    options.onEvent({
+      type: "usage-updated",
+      sessionId,
+      usage,
+      diagnostics: notices,
+      projectionRevision: revision,
+    });
+  }
+
   async function captureSnapshot() {
     const measureInitial = initialProjection;
     initialProjection = false;
@@ -910,9 +973,8 @@ export async function createDurableCakeChatRuntime(
     // capturing live state so a delayed read cannot publish a running snapshot after
     // a later snapshot has already seen the reply settle.
     const accountingStartedAt = performance.now();
-    const selected = selectedModel(selection);
-    const cakeChatContext = selected && (await engine.contextStatus(selected));
-    const cakeChatMemoryPause = await engine.memoryPause(selected);
+    const usageProjectionRevision = projectionRevision;
+    const accounting = await readContextAccounting();
     const startedAt = performance.now();
     // One Session-line read prevents a completed original and its stale live
     // preview from appearing together, or model/inbox facts from different commits.
@@ -936,7 +998,6 @@ export async function createDurableCakeChatRuntime(
             : undefined,
         );
         const agent = await tx.doc(AgentDoc, engine.root.id);
-        const usage = await tx.doc(UsageDoc, engine.root.id);
         const { paused: queuePaused, items } = await queuedState(tx);
         streaming = live?.run !== undefined;
         activeTurnIds = await Promise.all(
@@ -952,17 +1013,6 @@ export async function createDurableCakeChatRuntime(
             const id = await requestId(item);
             parts.push(...durableQueuedParts(item, id));
           }
-        const sums = Object.values(usage?.models ?? {}).concat(Object.values(usage?.tools ?? {}));
-        const tokens = sums.reduce(
-          (sum, use) => ({
-            input: sum.input + use.input,
-            output: sum.output + use.output,
-            cacheRead: sum.cacheRead + use.cacheRead,
-            cacheWrite: sum.cacheWrite + use.cacheWrite,
-            total: sum.total + use.totalTokens,
-          }),
-          { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-        );
         const snapshot = {
           workspacePath: options.cwd,
           sessionId,
@@ -1003,11 +1053,7 @@ export async function createDurableCakeChatRuntime(
           piSettings: projectPiSettings(settings),
           diagnostics: [...diagnostics, ...mcpErrors],
           commands: commands.catalog(),
-          usage: {
-            cakeChatMemoryNotice: await engine.memoryNotice(tx),
-            tokens,
-            cost: sums.reduce((sum, use) => sum + use.cost.total, 0),
-          },
+          usage: { ...(await readUsage(tx)), ...accounting },
           compatibility: commands.compatibility(),
           extensionUi: { statuses: [] },
           tree: [],
@@ -1031,8 +1077,8 @@ export async function createDurableCakeChatRuntime(
       );
     const projected = turnStop.project({
       ...snapshot,
-      usage: { ...snapshot.usage, cakeChatContext, cakeChatMemoryPause },
       projectionRevision: revision,
+      usageProjectionRevision,
     });
     return {
       snapshot: agy?.activeId() ? { ...projected, streaming: true } : projected,
@@ -1207,13 +1253,10 @@ export async function createDurableCakeChatRuntime(
       agy?.requireIdle();
       if (disposed) throw new Error("The Cake runtime has been disposed");
       await engine.retryMemory();
-      publish();
     },
-    async memoryHeal(request) {
+    memoryHeal(request) {
       if (disposed) throw new Error("The Cake runtime has been disposed");
-      const result = await engine.memoryHeal(request);
-      publish();
-      return result;
+      return engine.memoryHeal(request);
     },
     async trimMemoryContext(dropOldest) {
       agy?.requireIdle();
@@ -1225,7 +1268,6 @@ export async function createDurableCakeChatRuntime(
       agy?.requireIdle();
       if (disposed) throw new Error("The Cake runtime has been disposed");
       await engine.compact(requireSelection());
-      publish();
     },
     abort: () => (agy?.activeId() ? agy.abort() : turnStop.abort()),
     waitForStop: async () => {
@@ -1391,7 +1433,7 @@ export async function createDurableCakeChatRuntime(
   const stopObservingQueue = observeQueue();
   engine.harness.resume();
   publicationReady = true;
-  if (publishAgain) publish();
+  if (transcriptPending || contextPending) drainPublications();
   Effect.runSync(
     startupDiagnostics.mark("durable-chat-runtime-created", {
       durationMs: performance.now() - acquisitionStartedAt,

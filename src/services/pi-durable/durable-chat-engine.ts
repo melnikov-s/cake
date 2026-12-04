@@ -36,6 +36,7 @@ import { shutdownDiagnostics } from "../diagnostics/shutdown-diagnostics";
 import { isContextOverflow } from "@earendil-works/pi-durable-ai/utils/overflow";
 import { anthropicCacheEstimate, durableCacheEvidence } from "./durable-cache-evidence";
 import { ChatMetadataDoc } from "./durable-chat-metadata";
+import { isDurableTranscriptEntry } from "./durable-chat-history";
 import { prepareTaskAttribution } from "./durable-task-attribution";
 import { observeTodoResponses, type AttachTodoResponse } from "./durable-todo-responses";
 import { durableInputPresentation } from "./durable-input-presentation";
@@ -212,7 +213,7 @@ export async function openDurableChatEngine(options: {
   now?: () => number;
   settings?: HarnessSettings;
   env?: HarnessOptions["env"];
-  onChanged(change?: "generation"): void;
+  onChanged(change?: "generation" | "context"): void;
   onReport(error: unknown): void;
   onInputConsumed?(text: string, signal: AbortSignal): Promise<void>;
   todos?(): readonly ProjectTodo[];
@@ -638,7 +639,7 @@ export async function openDurableChatEngine(options: {
             }, context);
           } else {
             activity = "summarizing";
-            options.onChanged();
+            options.onChanged("context");
             try {
               // Publish a replacement head only after its complete view is persisted.
               // Failed preparation leaves the existing head (and cache evidence) intact.
@@ -691,7 +692,7 @@ export async function openDurableChatEngine(options: {
               );
             } finally {
               activity = undefined;
-              options.onChanged();
+              options.onChanged("context");
             }
           }
         };
@@ -887,12 +888,12 @@ export async function openDurableChatEngine(options: {
       onConsolidating: () => {
         if (activity) {
           activity = "consolidating";
-          options.onChanged();
+          options.onChanged("context");
         }
       },
       onProgress: (progress) => {
         memoryProgress = progress;
-        options.onChanged();
+        options.onChanged("context");
       },
       now,
       // Provider text never enters reports (it may hold private bodies or retry wording).
@@ -917,7 +918,7 @@ export async function openDurableChatEngine(options: {
       memory,
       closing: closing.signal,
       now,
-      onChanged: () => options.onChanged(),
+      onChanged: () => options.onChanged("context"),
       onReport: options.onReport,
       // Attaching rebuilt nodes rewrites the tree state: serialize it with indexing.
       exclusive: (run) => {
@@ -943,6 +944,7 @@ export async function openDurableChatEngine(options: {
     const advance = (publication: CommitPublication) => {
       if (closing.signal.aborted) return;
       let visible = false;
+      let memoryStatusChanged = false;
       let originals = 0;
       let contextChanged = false;
       let liveChanged = false;
@@ -993,8 +995,9 @@ export async function openDurableChatEngine(options: {
             pendingCutoff = change.value.id;
         }
         if (change.type === "document" && change.record.kind === "pi.live") liveChanged = true;
-        if (change.type === "entry" && !change.value.kind.startsWith("cake.chat-memory"))
-          visible = true;
+        if (change.type === "entry" && isDurableTranscriptEntry(change.value)) visible = true;
+        if (change.type === "document" && change.record.kind === memoryBlockerDocumentKind)
+          memoryStatusChanged = true;
         if (
           change.type === "document" &&
           [
@@ -1005,7 +1008,6 @@ export async function openDurableChatEngine(options: {
             "cake.task-attribution",
             "cake.user-message-presentation",
             "cake.held-queue",
-            memoryBlockerDocumentKind,
           ].includes(change.record.kind)
         )
           visible = true;
@@ -1035,6 +1037,7 @@ export async function openDurableChatEngine(options: {
       // Invalidate the publication base at adoption, before an in-flight
       // projection can observe a newer commit. The runtime schedules the read.
       if (visible) options.onChanged(generationOnly ? "generation" : undefined);
+      else if (contextChanged || memoryStatusChanged) options.onChanged("context");
       if (originals > 0 || liveChanged) queueMicrotask(maintain);
     };
     const commits = harness.observeCommits({ advance, end() {} });
@@ -1120,7 +1123,7 @@ export async function openDurableChatEngine(options: {
           const blocked = await readBlocker(signal);
           if (!blocked) return;
           activity = "summarizing";
-          options.onChanged();
+          options.onChanged("context");
           // SAFETY: cutoff is a persisted SDK EntryId, not a user-supplied coordinate.
           const cutoff = blocked.cutoff as EntryId | undefined;
           try {
@@ -1136,7 +1139,7 @@ export async function openDurableChatEngine(options: {
           compacting = false;
           foreground -= 1;
           activity = undefined;
-          options.onChanged();
+          options.onChanged("context");
           maintain();
         }
       },
@@ -1245,7 +1248,7 @@ export async function openDurableChatEngine(options: {
           if (remaining < 128)
             throw new Error("Instructions cannot fit the Cake Chat context limit.");
           activity = "summarizing";
-          options.onChanged();
+          options.onChanged("context");
           const view = await index(
             signal,
             undefined,
@@ -1286,7 +1289,7 @@ export async function openDurableChatEngine(options: {
           compacting = false;
           foreground -= 1;
           activity = undefined;
-          options.onChanged();
+          options.onChanged("context");
           maintain();
         }
       },

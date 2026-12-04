@@ -1566,22 +1566,10 @@ it.each([A, null])(
     await f.close();
     const reopened = await fixture(database);
     const newest = await reopened.page();
-    expect(newest.parts.find((part) => part.kind === "text")).toMatchObject({
-      text: "Later original final",
-      taskTodoId: decision,
-    });
-    expect(newest.cursor).toBeDefined();
-    const earlier = await readDurableOriginalPage(
-      reopened.engine.root,
-      newest.cursor,
-      undefined,
-      undefined,
-      undefined,
-      (await reopened.doc())?.inputs,
-    );
-    const parts = earlier.parts;
-    for (const text of ["Current human question", "Held answer"]) {
-      const part = parts.find((part) => part.kind === "text" && part.text === text);
+    // Invisible bookkeeping does not split one page of originals on reopen.
+    expect(newest.cursor).toBeUndefined();
+    for (const text of ["Current human question", "Held answer", "Later original final"]) {
+      const part = newest.parts.find((part) => part.kind === "text" && part.text === text);
       expect(part).toMatchObject({ taskTodoId: decision });
       expect(part).not.toHaveProperty("taskAttributionPending");
     }
@@ -1615,18 +1603,22 @@ it.each([
         kind: "cake.control",
         model: [{ role: "user", content: "Control-only model input", timestamp: 2000 }],
       });
-      await tx.appendEntry(AssistantEntry, f.engine.root.id, {
-        model: [durableAnswer("Answer after reset-only page")],
-      });
+      // Force a boundary in original history, with the resets between pages.
+      for (let i = 0; i < 200; i++)
+        await tx.appendEntry(AssistantEntry, f.engine.root.id, {
+          model: [durableAnswer(`Answer after resets ${i}`)],
+        });
     }, context);
     const expected = identity.pending
       ? { taskAttributionPending: true }
       : { taskTodoId: identity.todoId };
     const newest = await f.page();
     expect(newest.parts.find((part) => part.kind === "text")).toMatchObject({
-      text: "Answer after reset-only page",
+      text: "Answer after resets 0",
       ...expected,
     });
+    expect(newest.parts).toHaveLength(200);
+    expect(newest.cursor).toBeDefined();
     const earlier = await readDurableOriginalPage(
       f.engine.root,
       newest.cursor,

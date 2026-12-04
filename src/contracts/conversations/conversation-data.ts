@@ -116,7 +116,11 @@ export const ConversationEvent = Schema.TaggedUnion({
   IncomingUpdated: { sessionId: boundedId, parts: Schema.Array(Schema.Json) },
   PartRemoved: { sessionId: boundedId, partId: boundedId },
   StreamingChanged: { sessionId: boundedId, streaming: Schema.Boolean },
-  UsageUpdated: { sessionId: boundedId, usage: Schema.Json },
+  UsageUpdated: {
+    sessionId: boundedId,
+    usage: Schema.Json,
+    diagnostics: Schema.optionalKey(Schema.Array(Schema.String)),
+  },
   ExtensionUi: { sessionId: boundedId, event: Schema.Json },
   TurnAccepted: { sessionId: boundedId, turnId: TurnId, delivery: Schema.String },
   TurnSettled: {

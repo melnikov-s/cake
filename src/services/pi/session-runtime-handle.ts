@@ -203,15 +203,18 @@ export function createSessionRuntimeHandle(input: {
         Stream.concat(
           Stream.fromEffect(PubSub.take(subscription)).pipe(
             Stream.repeat(Schedule.forever),
-            // Durable captures and publications can overlap reconnect. Don't
-            // replay a generation or snapshot already covered by the first read.
-            Stream.filter(
-              (event) =>
-                !("projectionRevision" in event) ||
-                event.projectionRevision === undefined ||
-                initial.projectionRevision === undefined ||
-                event.projectionRevision > initial.projectionRevision,
-            ),
+            // Durable captures and publications can overlap reconnect. Skip events
+            // already covered by the initial read, with separate watermarks for
+            // advisory accounting and the later transcript transaction.
+            Stream.filter((event) => {
+              if (!("projectionRevision" in event) || event.projectionRevision === undefined)
+                return true;
+              const covered =
+                event.type === "usage-updated"
+                  ? initial.usageProjectionRevision
+                  : initial.projectionRevision;
+              return covered === undefined || event.projectionRevision > covered;
+            }),
             Stream.map((event): PiSessionUpdate => ({ _tag: "Event", event })),
           ),
         ),

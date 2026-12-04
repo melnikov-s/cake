@@ -1,3 +1,4 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { antigravityModel } from "../../src/contracts/model-presets/antigravity-model";
 import { MEMORY_SUMMARY_ATTEMPTS } from "../../src/contracts/cake-chats/memory-blocker";
 import { durableArchiveRecallInstructions } from "../../src/services/pi-durable/durable-archive-recall";
@@ -67,7 +68,11 @@ import type {
   CakeSessionRuntime,
   CakeSessionRuntimeEvent,
 } from "../../src/services/pi/runtime/cake-session-runtime";
-import type { ConversationSnapshot } from "../../src/contracts/conversations/session-contract";
+import type {
+  ConversationSnapshot,
+  SessionUsage,
+} from "../../src/contracts/conversations/session-contract";
+import { MemorySummaryError } from "../../src/services/opt-memory/memory-work";
 import { durableAnswer, durableModel } from "../fixtures/durable-chat";
 import { TurnDetachedError } from "../../src/services/pi/runtime/RuntimeTurnCompletion";
 import * as pendingReports from "../../src/domain/conversations/pendingReports";
@@ -874,6 +879,24 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
   const snapshots: ConversationSnapshot[] = [];
   const results: PiTurnResult[] = [];
   const watchers = new Set<(snapshot: ConversationSnapshot) => void>();
+  const usageWatchers = new Set<(usage: SessionUsage) => void>();
+  const waitUsage = async (
+    runtime: CakeSessionRuntime,
+    predicate: (usage: SessionUsage) => boolean,
+  ) => {
+    const found = Promise.withResolvers<SessionUsage>();
+    const listener = (usage: SessionUsage) => {
+      if (predicate(usage)) found.resolve(usage);
+    };
+    usageWatchers.add(listener);
+    try {
+      const initial = (await runtime.snapshot()).usage;
+      if (initial) listener(initial);
+      return await found.promise;
+    } finally {
+      usageWatchers.delete(listener);
+    }
+  };
   const waitSnapshot = async (
     runtime: CakeSessionRuntime,
     predicate: (snapshot: ConversationSnapshot) => boolean,
@@ -950,6 +973,13 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
             snapshots.push(event.snapshot);
             for (const listener of watchers) listener(event.snapshot);
           }
+          const usage =
+            event.type === "snapshot"
+              ? event.snapshot.usage
+              : event.type === "usage-updated"
+                ? event.usage
+                : undefined;
+          if (usage) for (const listener of usageWatchers) listener(usage);
         },
       }),
     );
@@ -1011,6 +1041,7 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
     snapshots,
     results,
     waitSnapshot,
+    waitUsage,
     started,
     finishes,
     open,
@@ -1216,13 +1247,7 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/formatting-project")])(
         expect.objectContaining({ entryId: secondId, renderAs: "markdown" }),
       ]),
     );
-    expect(
-      (
-        await chat.runtime.history?.(
-          JSON.stringify({ after: Number(secondId), order: "descending" }),
-        )
-      )?.parts,
-    ).toEqual(
+    expect((await chat.runtime.history?.(String(Number(secondId) - 1)))?.parts).toEqual(
       expect.arrayContaining([expect.objectContaining({ entryId: firstId, renderAs: undefined })]),
     );
     expect(f.requests).toEqual(requests);
@@ -1240,13 +1265,7 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/formatting-project")])(
     expect(sideParts).toEqual(
       expect.arrayContaining([expect.objectContaining({ entryId: sideId, renderAs: undefined })]),
     );
-    expect(
-      (
-        await side.runtime.history?.(
-          JSON.stringify({ after: Number(sideId) + 1, order: "descending" }),
-        )
-      )?.parts,
-    ).toEqual(
+    expect((await side.runtime.history?.(sideId))?.parts).toEqual(
       expect.arrayContaining([expect.objectContaining({ entryId: sideId, renderAs: undefined })]),
     );
     const preview = await f.serviceRuntime.runPromise(f.service.inspectSideChat(fork.sessionId));
@@ -2491,6 +2510,119 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/catalog-project")])(
   },
 );
 
+it("publishes repair and ordinary compaction status without rereading a completed 13-call transcript", async () => {
+  const f = await fixture();
+  const openEngine = durableChatEngine.openDurableChatEngine;
+  let legacyEngine: Awaited<ReturnType<typeof openEngine>> | undefined;
+  vi.spyOn(durableChatEngine, "openDurableChatEngine").mockImplementationOnce(async (options) => {
+    legacyEngine = await openEngine({
+      ...options,
+      memory: {
+        ...options.memory,
+        strictSummaryFailures: false,
+        healGenerations: [],
+      },
+    });
+    return legacyEngine;
+  });
+  const control: NonNullable<CakeSessionRuntimeSetup["globalControl"]> = {
+    tools: [
+      {
+        command: "sessions.list",
+        topic: "sessions",
+        summary: "List sessions",
+        parameters: { type: "object", properties: {} },
+      },
+    ],
+    invoke: async () => ({ sessions: [] }),
+  };
+  f.answer((index) =>
+    index === 1
+      ? durableAnswer(
+          "",
+          Array.from({ length: 13 }, (_, i) => ({
+            type: "toolCall",
+            id: `work-${i}`,
+            name: "cake",
+            arguments: { command: "sessions.list" },
+          })),
+        )
+      : durableAnswer("All 13 calls finished."),
+  );
+  f.summarize.mockRejectedValue(new MemorySummaryError({ reason: "configuration" }));
+  const legacy = await f.open(control);
+  await legacy.runtime.prompt("REPAIR_ORIGINAL ".repeat(110), "prompt", []);
+  await legacy.runtime.compactMemory?.();
+  const original = await legacy.runtime.snapshot();
+  expect(original.parts.filter((part) => part.kind === "tool").map((part) => part.state)).toEqual(
+    Array(13).fill("success"),
+  );
+  if (!legacyEngine) throw new Error("Missing legacy engine");
+  const root = legacyEngine.root;
+  await root.commit(async (tx) => {
+    // Orphaned derived nodes need not be reachable from the memory tree to
+    // reproduce the storage scan boundary on a fresh runtime.
+    for (let i = 0; i < 398; i++)
+      await tx.appendEntry(root.id, {
+        kind: "cake.chat-memory-node/v1",
+        data: { text: "Derived" },
+      });
+  }, BACKGROUND_CONTEXT);
+  await legacy.close();
+
+  const events: CakeSessionRuntimeEvent[] = [];
+  const firstPublication = Promise.withResolvers<void>();
+  const running = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  const summaryTime = original.usage?.cakeChatContext?.lastSummary?.completedAt;
+  const summarized = Promise.withResolvers<void>();
+  const summary = Promise.withResolvers<string>();
+  f.summarize.mockImplementation(() => summary.promise);
+  const { runtime } = await f.open(control, undefined, undefined, (event) => {
+    events.push(event);
+    if (event.type === "snapshot" && event.snapshot.thinkingLevel === "low")
+      firstPublication.resolve();
+    if (event.type !== "usage-updated") return;
+    const status = event.usage.cakeChatContext;
+    if (status?.memoryHeal?.running) running.resolve();
+    if (status?.memoryHeal?.state === "done") finished.resolve();
+    if (
+      status?.lastSummary?.reason === "manual" &&
+      status.lastSummary.completedAt !== summaryTime &&
+      !status.activity
+    )
+      summarized.resolve();
+  });
+  await runtime.setThinkingLevel("low");
+  await firstPublication.promise;
+  const reconnected = await runtime.snapshot();
+  expect(reconnected.parts).toEqual(original.parts);
+  expect(reconnected.historyCursor).toBe(original.historyCursor);
+  const readHistory = vi.spyOn(durableChatHistory, "readDurableOriginalPage");
+  events.length = 0;
+  if (!runtime.memoryHeal || !runtime.compactMemory) throw new Error("Missing memory operations");
+  const preview = await runtime.memoryHeal({ action: "preview" });
+  expect(preview.preview?.broken).toBeGreaterThan(0);
+  await runtime.memoryHeal({ action: "start", concurrency: 1 });
+  await running.promise;
+  summary.resolve("Rebuilt context only.");
+  await finished.promise;
+  await runtime.compactMemory();
+  await summarized.promise;
+  expect(readHistory).not.toHaveBeenCalled();
+  expect(events.every((event) => event.type === "usage-updated")).toBe(true);
+  const after = await runtime.snapshot();
+  expect(after.parts).toEqual(original.parts);
+  expect(after.historyCursor).toBe(original.historyCursor);
+  expect(after.usage?.cakeChatContext?.memoryHeal).toMatchObject({
+    state: "done",
+    failed: 0,
+    remaining: 0,
+  });
+  await runtime.prompt("Read the rebuilt context", "prompt", []);
+  expect(JSON.stringify(f.requests.at(-1)?.messages)).toContain("Rebuilt context only.");
+});
+
 it("executes the production memory_repair tool for a degraded range written by an older runtime", async () => {
   const f = await fixture();
   const openEngine = durableChatEngine.openDurableChatEngine;
@@ -2567,10 +2699,8 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/blocked-project")])(
     const original = "IDLE_FAILURE_ORIGINAL ".repeat(100);
     await first.runtime.prompt(original, "prompt", [], false, ids.first);
     const notice = (
-      await f.waitSnapshot(first.runtime, (snapshot) =>
-        Boolean(snapshot.usage?.cakeChatMemoryNotice),
-      )
-    ).usage?.cakeChatMemoryNotice;
+      await f.waitUsage(first.runtime, (usage) => Boolean(usage.cakeChatMemoryNotice))
+    ).cakeChatMemoryNotice;
     expect(notice).toEqual({ id: 0, n: 1, reason: "completion-failed", model });
     expect((await first.runtime.snapshot()).usage?.cakeChatMemoryPause).toBeUndefined();
     await first.close();
@@ -2587,7 +2717,7 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/blocked-project")])(
     expect(JSON.stringify(f.requests[1]?.messages)).toContain(original);
     model = "fixture/available";
     await reopened.runtime.prompt("Backfill now", "prompt", [], false, ids.third);
-    await f.waitSnapshot(reopened.runtime, (next) => !next.usage?.cakeChatMemoryNotice);
+    await f.waitUsage(reopened.runtime, (usage) => !usage.cakeChatMemoryNotice);
     expect(summarize.mock.calls.length).toBeGreaterThan(1);
   },
 );

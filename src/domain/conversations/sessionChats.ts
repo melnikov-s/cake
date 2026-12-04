@@ -674,9 +674,7 @@ export const memoryHeal = Effect.fn("SessionChats.memoryHeal")(function* (
   input: SessionChatTarget & { readonly request: CakeChatMemoryHealRequest },
 ) {
   const handle = yield* acquire(input.sessionId);
-  const result = yield* handle.memoryHeal(input.request).pipe(asError("memoryHeal"));
-  yield* handle.publishSessionChanged().pipe(asError("memoryHeal"));
-  return result;
+  return yield* handle.memoryHeal(input.request).pipe(asError("memoryHeal"));
 });
 
 export const trimMemoryContext = Effect.fn("SessionChats.trimMemoryContext")(function* (

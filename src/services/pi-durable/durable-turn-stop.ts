@@ -61,6 +61,13 @@ export function createDurableTurnStop(options: {
         latestRevision = revision;
       }
     },
+    updateUsage(
+      usage: NonNullable<RuntimeConversationSnapshot["usage"]>,
+      diagnostics: RuntimeConversationSnapshot["diagnostics"],
+      usageProjectionRevision: number,
+    ) {
+      if (latest) latest = { ...latest, usage, diagnostics, usageProjectionRevision };
+    },
     stopped: () => stopped,
     waitForStop: async () => {
       await cleanup;

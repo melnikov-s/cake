@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { StoreProvider } from "r-state-tree/react";
@@ -9,7 +9,12 @@ import type { CakeChatMemoryStatus } from "../../../src/contracts/cake-chats/mem
 import type { CakeChatMemoryHealProgress } from "../../../src/contracts/cake-chats/memory-heal";
 import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
-import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
+import type { UiPart } from "../../../src/contracts/conversations/session-contract";
+import {
+  applyConversationSnapshot,
+  applyConversationUpdate,
+} from "../../../src/renderer/reducers/ConversationReducer";
+import { toJsonValue } from "../../../src/utils/to-json-value";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { renderTranscriptContent as render } from "./render-transcript-content";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
@@ -131,7 +136,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function fixture(status: CakeChatMemoryStatus, initial: CakeChatContextStatus = context) {
+function fixture(
+  status: CakeChatMemoryStatus,
+  initial: CakeChatContextStatus = context,
+  parts: UiPart[] = [],
+) {
   let current = status;
   const inspect = vi.fn<Client["sessionChats"]["inspect"]>(async () => outline);
   const memoryHeal = vi.fn<Client["sessionChats"]["memoryHeal"]>(async ({ request }) =>
@@ -147,12 +156,17 @@ function fixture(status: CakeChatMemoryStatus, initial: CakeChatContextStatus = 
   f.root.settingsStore.applyApplicationState(0, defaultApplicationState());
   const owner = f.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID);
   f.root.cakeChatCollectionStore.pendingSessions.markMaterialized(CAKE_CHAT_SESSION_ID);
+  const usage = (value: CakeChatContextStatus) => ({
+    tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    cost: 0,
+    cakeChatContext: value,
+  });
   const publish = (value: CakeChatContextStatus) =>
     act(() =>
       applyConversationSnapshot(owner.model, {
         sessionId: CAKE_CHAT_SESSION_ID,
         sessionFile: "/chat.sqlite",
-        parts: [],
+        parts: parts.map(toJsonValue),
         models: [],
         thinkingLevel: "off",
         availableThinkingLevels: ["off"],
@@ -162,11 +176,7 @@ function fixture(status: CakeChatMemoryStatus, initial: CakeChatContextStatus = 
         compatibility: { resources: [], diagnostics: [] },
         extensionUi: { statuses: [] },
         tree: [],
-        usage: {
-          tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          cost: 0,
-          cakeChatContext: value,
-        },
+        usage: usage(value),
       }),
     );
   publish(initial);
@@ -183,6 +193,18 @@ function fixture(status: CakeChatMemoryStatus, initial: CakeChatContextStatus = 
   return {
     memoryHeal,
     publish,
+    publishUsage: (value: CakeChatContextStatus) =>
+      act(() =>
+        applyConversationUpdate(owner.model, {
+          _tag: "Event",
+          revision: 1,
+          event: {
+            _tag: "UsageUpdated",
+            sessionId: CAKE_CHAT_SESSION_ID,
+            usage: toJsonValue(usage(value)),
+          },
+        }),
+      ),
     setStatus: (next: CakeChatMemoryStatus) => (current = next),
     [Symbol.dispose]() {
       view.unmount();
@@ -343,6 +365,41 @@ it("shows what is summarizing now, its model, start time and what is queued next
   expect(live.textContent).toContain("Next: 5+1, 4+2");
   const node = await screen.findByRole("button", { name: "[originals=42..42] user: ok" });
   expect(node.textContent).toContain("Summarizing");
+});
+
+it("keeps the completed 13-call Work log open while repair progress updates", async () => {
+  using f = fixture(brokenStatus, context, [
+    { kind: "text", role: "user", id: "question", text: "Run the checks", status: "complete" },
+    ...Array.from({ length: 13 }, (_, i): UiPart => ({
+      kind: "tool",
+      id: `tool-${i}`,
+      name: "read",
+      filePath: `/project/check-${i}.ts`,
+      input: "",
+      output: `Output ${i}`,
+      state: "success",
+    })),
+    { kind: "text", role: "assistant", id: "answer", text: "Checks finished", status: "complete" },
+  ]);
+  const summary = screen.getByText("Work log", { exact: true }).closest("summary");
+  const log = summary?.closest("details");
+  if (!summary || !log) throw new Error("Missing Work log disclosure");
+  // The virtual list waits for layout before enabling pointer events; jsdom has no layout.
+  fireEvent.click(summary);
+  expect(within(log).getByText("13 tool calls")).toBeTruthy();
+  expect(log.open).toBe(true);
+  const content = log.querySelector('[data-slot="work-log-content"]');
+  expect(content).not.toBeNull();
+  const { section } = await openDialog();
+  f.publishUsage({ ...context, memoryHeal: heal({ done: 1, remaining: 2 }) });
+  const progress = within(section).getByRole("status", { name: "Fixing summaries" });
+  expect(progress.textContent).toContain("1fixed");
+  f.publishUsage({ ...context, memoryHeal: heal({ done: 2, remaining: 1 }) });
+  expect(progress.textContent).toContain("2fixed");
+  expect(screen.getByText("Work log", { exact: true }).closest("details")).toBe(log);
+  expect(log.open).toBe(true);
+  expect(within(log).getByText("13 tool calls")).toBeTruthy();
+  expect(log.querySelector('[data-slot="work-log-content"]')).toBe(content);
 });
 
 it("estimates before fixing, starts with the chosen parallelism, shows live progress and cancels", async () => {

@@ -205,9 +205,11 @@ function applyConversationEvent(model: Conversation, event: ConversationEvent) {
       model.streaming = event.streaming;
       // Pi's settled run ends activity even if correlation bookkeeping follows later.
       if (!event.streaming) model.activeTurnIds.splice(0);
-    } else if (event._tag === "UsageUpdated")
+    } else if (event._tag === "UsageUpdated") {
       model.usage = Schema.decodeUnknownSync(sessionUsageSchema)(event.usage);
-    else if (event._tag === "TurnAccepted") {
+      if (event.diagnostics)
+        model.diagnostics.splice(0, model.diagnostics.length, ...event.diagnostics);
+    } else if (event._tag === "TurnAccepted") {
       // Follow-ups are queued input, not active work. Pi's streaming projection
       // becomes authoritative if and when it starts processing one.
       if (event.delivery !== "follow-up" && !model.activeTurnIds.includes(event.turnId))

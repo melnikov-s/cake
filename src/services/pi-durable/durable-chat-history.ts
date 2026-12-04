@@ -5,6 +5,8 @@ import {
   LiveDoc,
   type Conversation,
   type ConversationId,
+  type EntryId,
+  type EntryRecord,
   type Tx,
 } from "@earendil-works/pi-durable";
 import { Schema } from "effect";
@@ -107,8 +109,55 @@ function liveResponseProjector(identity: ResponseIdentity) {
     );
 }
 
-/** Original-only GUI projection. Keep each disk scan bounded, including pages containing
- * only derived nodes. No lifetime SessionManager or original-message cache is constructed. */
+export function isDurableTranscriptEntry(entry: EntryRecord): boolean {
+  return (
+    entry.kind === ASSISTANT_CONTEXT_ENTRY ||
+    entry.kind === DURABLE_SIDE_CHAT_IMPORT ||
+    isAntigravityOriginal(entry) ||
+    ContextTrimEntry.is(entry) ||
+    (["pi.user", "pi.assistant", "pi.tool-result"].includes(entry.kind) &&
+      (entry.model?.some((message) => message.role !== "system") ?? false))
+  );
+}
+
+const historyBatchSize = 200;
+const decodeHistoryCursor = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Int.check(Schema.isGreaterThan(0))),
+);
+
+async function* scanHistory(root: Pick<Conversation, "entries">, maxEntryId?: EntryId) {
+  const visited = new Set<string>();
+  let cursor;
+  do {
+    const page = await root.entries({ maxEntryId }, historyBatchSize, cursor, BACKGROUND_CONTEXT);
+    if (page.next !== undefined) {
+      const key = JSON.stringify(page.next);
+      if (visited.has(key))
+        throw new Error("Earlier history did not advance. Retry loading earlier messages.");
+      visited.add(key);
+    }
+    yield page.items;
+    cursor = page.next;
+  } while (cursor !== undefined);
+}
+
+async function readOriginalRecords(root: Pick<Conversation, "entries">, maxEntryId?: EntryId) {
+  const items: EntryRecord[] = [];
+  for await (const batch of scanHistory(root, maxEntryId)) {
+    for (const entry of batch) {
+      if (!isDurableTranscriptEntry(entry)) continue;
+      // A batch's results belong on the page with their originating assistant. If
+      // the edge lands in the results, include the rest of that batch and its call.
+      if (items.length >= historyBatchSize && items.at(-1)?.kind !== "pi.tool-result")
+        return { items, earlier: entry.id };
+      items.push(entry);
+    }
+  }
+  return { items, earlier: undefined };
+}
+
+/** Page over original projection inputs, not raw storage chunks or model context.
+ * Keep disk reads bounded; only one GUI page (including an edge tool batch) is retained. */
 export async function readDurableOriginalPage(
   root: Pick<Conversation, "entries">,
   cursor?: string,
@@ -119,20 +168,11 @@ export async function readDurableOriginalPage(
   originalHistoryThrough?: number,
   liveResponse?: DurableLiveResponse,
 ): Promise<{ parts: UiPart[]; cursor?: string; live?: DurableLiveProjection }> {
-  let next = cursor;
-  const visited = new Set<string>();
+  // SAFETY: the cursor holds a validated entry ID; Pi enforces the conversation's fork bounds.
+  let next = cursor === undefined ? undefined : (decodeHistoryCursor(cursor) as EntryId);
   do {
-    if (next !== undefined) visited.add(next);
-    const decoded =
-      next === undefined
-        ? undefined
-        : Schema.decodeUnknownSync(
-            Schema.fromJsonString(Schema.Record(Schema.String, Schema.MutableJson)),
-          )(next);
-    const page = await root.entries({}, 200, decoded, BACKGROUND_CONTEXT);
-    next = page.next === undefined ? undefined : JSON.stringify(page.next);
-    if (next !== undefined && visited.has(next))
-      throw new Error("Earlier history did not advance. Retry loading earlier messages.");
+    const page = await readOriginalRecords(root, next);
+    next = page.earlier;
     const entries: SessionEntry[] = page.items
       .slice()
       .reverse()
@@ -273,18 +313,13 @@ export async function readDurableOriginalPage(
         (entry.kind === "pi.assistant" &&
           entry.model?.some((message) => message.role === "assistant")),
     );
-    if (firstInputOrReply?.kind !== "pi.user" && (firstInputOrReply || liveResponse)) {
-      let before = page.next;
-      const visited = new Set<string>();
-      while (before !== undefined) {
-        const key = JSON.stringify(before);
-        if (visited.has(key))
-          throw new Error(
-            "Earlier history attribution did not advance. Retry loading earlier messages.",
-          );
-        visited.add(key);
-        const earlier = await root.entries({}, 200, before, BACKGROUND_CONTEXT);
-        const input = earlier.items.find(
+    if (
+      page.earlier !== undefined &&
+      firstInputOrReply?.kind !== "pi.user" &&
+      (firstInputOrReply || liveResponse)
+    ) {
+      for await (const earlier of scanHistory(root, page.earlier)) {
+        const input = earlier.find(
           (entry) =>
             entry.kind === "pi.user" && entry.model?.some((message) => message.role === "user"),
         );
@@ -293,7 +328,6 @@ export async function readDurableOriginalPage(
           responseIdentity = identityForInput(message, String(input.id));
           break;
         }
-        before = earlier.next;
       }
     }
     const identities = new Map<string, typeof responseIdentity>();
@@ -415,7 +449,11 @@ export async function readDurableOriginalPage(
     }
     // optionalKey(String) requires absence at exhaustion, not an own undefined key.
     if (parts.length || next === undefined)
-      return { parts, ...(next === undefined ? null : { cursor: next }), ...(live && { live }) };
+      return {
+        parts,
+        ...(next === undefined ? null : { cursor: String(next) }),
+        ...(live && { live }),
+      };
   } while (next !== undefined);
   return { parts: [] };
 }

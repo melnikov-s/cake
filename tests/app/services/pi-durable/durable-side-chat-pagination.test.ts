@@ -111,7 +111,111 @@ it.each(["memory", "sqlite"] as const)(
   },
 );
 
-it("rejects repeated cursors while skipping invisible originals or looking up attribution instead of hanging", async () => {
+it("keeps all 13 completed calls across mixed, hidden and original page boundaries", async () => {
+  const { models } = durableModels();
+  const harness = await Harness.open(
+    new MemoryStorage(),
+    { models, registry: createRegistry() },
+    context,
+  );
+  try {
+    const root = await harness.root(context);
+    const appendDerived = (count: number) =>
+      root.commit(async (tx) => {
+        for (let i = 0; i < count; i++)
+          await tx.appendEntry(root.id, {
+            kind: "cake.chat-memory-node/v1",
+            data: { text: "DERIVED summary" },
+          });
+      }, context);
+    const entries = vi.fn<Conversation["entries"]>((...args) => root.entries(...args));
+    const snapshot = () => readDurableOriginalPage({ entries });
+    const tools = Array.from({ length: 13 }, (_, i) => ({
+      type: "toolCall" as const,
+      id: `call-${i}`,
+      name: "fixture",
+      arguments: { i },
+    }));
+    const appendUsers = (count: number, prefix: string) =>
+      root.commit(async (tx) => {
+        for (let i = 0; i < count; i++)
+          await tx.appendEntry(root.id, {
+            kind: "pi.user",
+            model: [{ role: "user", content: `${prefix} ${i}`, timestamp: i + 1 }],
+          });
+      }, context);
+    await appendUsers(401, "older");
+    await appendUsers(1, "run these tools");
+    await root.commit(async (tx) => {
+      await tx.appendEntry(root.id, { kind: "pi.assistant", model: [durableAnswer("", tools)] });
+      for (const call of tools)
+        await tx.appendEntry(root.id, {
+          kind: "pi.tool-result",
+          model: [
+            {
+              role: "toolResult",
+              toolCallId: call.id,
+              toolName: call.name,
+              content: [{ type: "text", text: `Result ${call.id}` }],
+              isError: false,
+              timestamp: 2,
+            },
+          ],
+        });
+    }, context);
+    const beforeSummaries = await snapshot();
+    expect(beforeSummaries.parts.filter((part) => part.kind === "tool")).toHaveLength(13);
+    expect(beforeSummaries.parts).toContainEqual(
+      expect.objectContaining({ text: "run these tools 0" }),
+    );
+    await appendDerived(398); // one fully hidden raw chunk, then one mixed with originals
+    expect(await snapshot()).toEqual(beforeSummaries);
+    await root.commit(
+      (tx) =>
+        tx.appendEntry(root.id, {
+          kind: "pi.assistant",
+          model: [durableAnswer("Final answer")],
+        }),
+      context,
+    );
+    const complete = await snapshot();
+    await appendDerived(198); // first raw chunk contains the answer but none of the tool batch
+    expect(await snapshot()).toEqual(complete);
+    await appendUsers(197, "newer"); // the 200-original edge lands within the result batch
+    const latest = await snapshot();
+    expect(latest.parts.filter((part) => part.kind === "tool")).toEqual(
+      tools.map((call) =>
+        expect.objectContaining({
+          id: `tool-${call.id}`,
+          input: expect.stringContaining(`"i": ${call.arguments.i}`),
+          output: `Result ${call.id}`,
+          state: "success",
+        }),
+      ),
+    );
+    let cursor = latest.cursor;
+    let all = latest.parts;
+    while (cursor !== undefined) {
+      const earlier = await readDurableOriginalPage({ entries }, cursor);
+      expect(earlier.cursor).not.toBe(cursor);
+      all = [...earlier.parts, ...all];
+      cursor = earlier.cursor;
+    }
+    expect(entries.mock.calls.every(([, limit]) => limit <= 200)).toBe(true);
+    expect(new Set(all.map((part) => part.id)).size).toBe(all.length);
+    expect(all.flatMap((p) => (p.kind === "text" ? [p.text] : []))).toEqual([
+      ...Array.from({ length: 401 }, (_, i) => `older ${i}`),
+      "run these tools 0",
+      "Final answer",
+      ...Array.from({ length: 197 }, (_, i) => `newer ${i}`),
+    ]);
+    expect(all.filter((part) => part.kind === "tool")).toHaveLength(13);
+  } finally {
+    await harness.close(context);
+  }
+});
+
+it("rejects repeated storage cursors instead of hanging in invisible history", async () => {
   const { models } = durableModels();
   const harness = await Harness.open(
     new MemoryStorage(),
@@ -131,29 +235,14 @@ it("rejects repeated cursors while skipping invisible originals or looking up at
     expect(page.next).toBeDefined();
     const first = page.items[0];
     if (!first) throw new Error("Missing original");
-    // Attribution lookback is needed for replies, not empty/invisible-only pages.
     const entries = vi.fn<Conversation["entries"]>().mockResolvedValue({
-      items: [{ ...first, kind: "pi.assistant", model: [durableAnswer("Reply")] }],
-      next: page.next,
-    });
-    await expect(readDurableOriginalPage({ entries })).rejects.toThrow(
-      "attribution did not advance",
-    );
-    expect(entries).toHaveBeenCalledTimes(2);
-    entries.mockResolvedValue({
       items: [{ ...first, kind: "invisible.metadata" }],
       next: page.next,
     });
-    entries.mockClear();
     await expect(readDurableOriginalPage({ entries })).rejects.toThrow(
       "Earlier history did not advance",
     );
     expect(entries).toHaveBeenCalledTimes(2);
-    entries.mockClear();
-    await expect(readDurableOriginalPage({ entries }, JSON.stringify(page.next))).rejects.toThrow(
-      "Earlier history did not advance",
-    );
-    expect(entries).toHaveBeenCalledOnce();
   } finally {
     await harness.close(context);
   }
