@@ -1,3 +1,4 @@
+import { reviewChatReminder } from "../../contracts/reviews/review-chat-context";
 import type { CakeChatMemoryHealRequest } from "../../contracts/cake-chats/memory-heal";
 import * as artifactPresentationContext from "../artifacts/artifactPresentationContext";
 import { prepareForChat } from "../projects/projectTodos";
@@ -199,6 +200,10 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
   }
   const handle = yield* acquire(input.sessionId);
   const primary = handle.profile === "CakeChatSession" || handle.profile === "ProjectSession";
+  const reviewContext =
+    handle.reviewChat && origin === "human" && !input.crossSession
+      ? input.reviewContext
+      : undefined;
   const storage = handle.profile !== "SubagentSession" ? yield* SessionFamilyStorage : undefined;
   // Only lock holders carry the report batch. FYIs have a single consumer (human sends,
   // serialized separately) and still ride along if an automated delivery holds that lock.
@@ -273,7 +278,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
         : yield* prepareForChat(input.sessionId, userMessage?.text ?? message.text).pipe(
             asError("deliver"),
           );
-      const text = yield* artifactPresentationContext
+      const transportText = yield* artifactPresentationContext
         .prepareInput(
           input,
           message.crossSession
@@ -281,6 +286,9 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
             : addReferenceNotifications(prepared.text, reportPage, references.length),
         )
         .pipe(asError("deliver"));
+      const text = reviewContext
+        ? reviewChatReminder(reviewContext) + transportText
+        : transportText;
       if (shared && storage && !message.crossSession)
         yield* resumeAfterUserInput(input.sessionId).pipe(asError("deliver"));
       const carriesUpdates = Boolean(
@@ -305,6 +313,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
       const admissionId =
         passive.length ||
         reportPage.length ||
+        reviewContext ||
         (human && (text !== message.text || input.clientId !== undefined))
           ? (input.clientId ?? crypto.randomUUID())
           : undefined;
@@ -338,6 +347,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
                   reportNotices: reportPresentation.notices,
                   updates: reportPresentation.updates,
                   userText: message.text,
+                  ...(reviewContext === undefined ? null : { reviewContext }),
                 },
                 ...(input.presentationMode ? { presentationMode: input.presentationMode } : null),
                 ...(input.responseMode ? { responseMode: input.responseMode } : null),

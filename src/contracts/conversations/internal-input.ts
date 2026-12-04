@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { AgentUpdate } from "./agent-update";
+import { ReviewChatContext } from "../reviews/review-chat-context";
 import { PassiveNotice, passiveNoticeContext } from "./passive-notice";
 
 /** Application provenance, supplied by admission code, never inferred from message text. */
@@ -12,6 +13,7 @@ export const InternalInput = Schema.TaggedUnion({
     reportNotices: Schema.optionalKey(Schema.Array(PassiveNotice)),
     /** Exact human input before application reminders were added. */
     userText: Schema.optionalKey(Schema.String),
+    reviewContext: Schema.optionalKey(ReviewChatContext),
   },
   /** Timer-delivered batch of deferred updates; carries no user text. */
   UpdateBatch: {

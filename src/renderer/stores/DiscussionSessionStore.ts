@@ -1,6 +1,7 @@
 import { Store, child, createStore } from "r-state-tree";
 import type { ModelPreset, UiPart } from "../../contracts/conversations/session-contract";
 import type { ReviewThread } from "../models/ReviewThread";
+import type { ReviewChatContext } from "../../contracts/reviews/review-chat-context";
 import type { Conversation } from "../models/Conversation";
 import { ConversationSessionStore } from "./ConversationSessionStore";
 import { ConversationHistoryStore } from "./ConversationHistoryStore";
@@ -28,7 +29,8 @@ export interface DiscussionSessionStoreProps {
  */
 export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
   private transcriptConsumers = 0;
-  reviewOutputContext: string | undefined;
+  /** Bound only while this thread’s Review workspace is mounted. Read once at send. */
+  captureReviewContext?: () => ReviewChatContext;
 
   get transcriptDemanded() {
     return this.transcriptConsumers > 0 || this.conversationSessionStore.interviewStore.waiting;
@@ -121,9 +123,7 @@ export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
           this.model.tree.find((entry) => entry.piId === entryId)?.editorText,
       },
       composerContext: () =>
-        this.thread.anchor.view === "semantic-review" && this.reviewOutputContext !== undefined
-          ? `Current editable review output:\n${this.reviewOutputContext}`
-          : undefined,
+        this.thread.anchor.view === "semantic-review" ? this.captureReviewContext?.() : undefined,
       configuration: {},
       chat: {
         retainTranscript: () => this.retainTranscript(),

@@ -6,6 +6,7 @@ import type {
   UiPart,
 } from "../../contracts/conversations/session-contract";
 import type { ComposerDeliveryInput } from "./ConversationComposerStore";
+import type { ReviewChatContext } from "../../contracts/reviews/review-chat-context";
 import {
   cakeChatSideChatConversationId,
   isCakeChatSessionId,
@@ -88,7 +89,7 @@ export interface ConversationSessionStoreProps {
   /** Restores and assembles an existing runtime before a shared conversation command. */
   ensureSessionActive(): boolean | Promise<boolean>;
   composer: ComposerCapabilities;
-  composerContext?(): string | undefined;
+  composerContext?(): ReviewChatContext | undefined;
   configuration: ConfigurationCapabilities;
   chat: ConversationChatCapabilities;
   sideChatTabs?: SideChatTabNavigation;
@@ -157,7 +158,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       sessionId: () => this.sessionId,
       deliver: (input) => {
         const context = this.props.composerContext?.();
-        return this.deliver(context ? { ...input, text: `${input.text}\n\n${context}` } : input);
+        return this.deliver(input, context);
       },
       editMessage: (input) =>
         this.withActiveSession(async () => {
@@ -412,7 +413,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     });
   }
 
-  private async deliver(input: ComposerDeliveryInput) {
+  private async deliver(input: ComposerDeliveryInput, reviewContext?: ReviewChatContext) {
     if (this.props.configuration.deferredNewSession?.() && this.props.startSession)
       return this.props.startSession(input);
     return this.withTranscript(async () => {
@@ -431,6 +432,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           responseMode: input.responseMode ?? "text",
           ...(input.clientId === undefined ? null : { clientId: input.clientId }),
           ...(input.resumeQueue ? { resumeQueue: true } : null),
+          ...(reviewContext === undefined ? null : { reviewContext }),
           ...(input.artifactPresentation === undefined
             ? null
             : { artifactPresentation: input.artifactPresentation }),

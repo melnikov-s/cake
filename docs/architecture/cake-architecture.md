@@ -116,7 +116,7 @@ projections needed by a surface. References do not transfer ownership.
 - Never silently hide current model-facing system reminders or custom messages,
   including Cake/extension messages, regardless of Pi's `display` flag, except the
   hidden `cake.restart-recovery` execution trigger and typed `UpdateBatch`,
-  `AgentUpdate` and user-carried report routing/reminder instructions. Keep these in Pi and Browse context, not ordinary
+  `AgentUpdate`, user-carried report routing/reminder instructions, and the Review Chat composer’s typed submission-time view context. Keep these in Pi and Browse context, not ordinary
   conversation. Project sender-authored passive notices as individual Markdown messages
   with their structured cross-session provenance and stable notice identity, never as
   generic context pills or user-authored words. Worker progress and deferred reports

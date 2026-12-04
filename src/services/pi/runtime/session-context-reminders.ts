@@ -14,12 +14,23 @@ import {
 } from "../../../contracts/cake-chats/session-digest-reminder";
 import { splitReferenceNotifications } from "../../../contracts/conversations/reference-notification";
 import { splitUpdateBatchReminder } from "../../../contracts/conversations/update-batch";
+import { reviewChatReminder } from "../../../contracts/reviews/review-chat-context";
+import type { InternalInput } from "../../../contracts/conversations/internal-input";
 
 /** Only remove Cake-owned blocks at their injection boundaries, never user-authored tags. */
-export function splitContextReminders(text: string) {
+export function splitContextReminders(text: string, origin?: InternalInput) {
   const withoutResponse = stripResponseModeReminder(text);
   const withoutPresentation = stripPresentationModeReminder(withoutResponse);
-  const artifact = splitArtifactPresentationReminder(withoutPresentation);
+  const review =
+    origin?._tag === "UserWithReminders" && origin.reviewContext
+      ? reviewChatReminder(origin.reviewContext)
+      : undefined;
+  // Review workspace context is hidden metadata, not a transcript context pill.
+  const bodyWithContext =
+    review && withoutPresentation.startsWith(review)
+      ? withoutPresentation.slice(review.length)
+      : withoutPresentation;
+  const artifact = splitArtifactPresentationReminder(bodyWithContext);
   const references = splitReferenceNotifications(artifact.text);
   const digest = splitSessionDigestReminder(references.text);
   const todos = splitProjectTodoReminder(digest.text);

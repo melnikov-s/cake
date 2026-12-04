@@ -32,6 +32,7 @@ export interface CakeSessionRuntimeSnapshotInput {
   readonly sessionId: string;
   readonly sessionListed: boolean;
   readonly auxiliary: boolean;
+  readonly reportOnly?: boolean;
   readonly session: AgentSession;
   readonly settingsManager: SettingsManager;
   readonly models: ModelOption[];
@@ -115,7 +116,7 @@ export function projectCakeSessionRuntimeSnapshot(
       statuses: input.extensionUi.statuses.map((status) => ({ ...status })),
       companions: input.extensionUi.companions?.map((companion) => ({ ...companion })) ?? [],
     },
-    tree: input.auxiliary ? [] : projectTree(session.sessionManager),
+    tree: input.auxiliary ? [] : projectTree(session.sessionManager, input.reportOnly),
   };
 }
 

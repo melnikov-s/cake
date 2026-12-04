@@ -213,6 +213,7 @@ export interface CakeSessionHandle {
   ) => Effect.Effect<"consumed" | "canceled" | "pending" | undefined, PiSessionError>;
   readonly hasAdmittedInput?: (turnId: string) => Effect.Effect<boolean, PiSessionError>;
   readonly profile: CakeSessionRuntimeAcquireOptions["profile"]["_tag"];
+  readonly reviewChat?: boolean;
   readonly antigravitySelected?: () => boolean;
   readonly antigravity?: (
     text: string,

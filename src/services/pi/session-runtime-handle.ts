@@ -885,6 +885,8 @@ export function createSessionRuntimeHandle(input: {
     currentTurnIds: () =>
       Ref.get(shared.activeTurns).pipe(Effect.map((turns) => [...turns.keys()])),
     profile: shared.profile,
+    reviewChat:
+      shared.profile === "DiscussionSession" && shared.acquireOptions.runtime.reportOnly === true,
     updates,
     snapshot,
     cancelScheduledInput: (turnId) =>

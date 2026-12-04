@@ -1,6 +1,7 @@
 import { ArtifactPresentationContext } from "../artifacts/artifact-presentation-context";
 import { PresetContext } from "../model-presets/preset-context";
 import { Schema } from "effect";
+import { ReviewChatContext } from "../reviews/review-chat-context";
 import { attachmentSchema, uiPartSchema } from "./session-contract";
 import { ThinkingLevel } from "../pi/model-data";
 import { CrossSessionMessageMetadata } from "./cross-session-message";
@@ -46,6 +47,7 @@ export const SessionChatPromptInput = Schema.Struct({
   /** Submission-time response style; omitted inputs use text, never inherited voice mode. */
   responseMode: Schema.optionalKey(ConversationResponseMode),
   artifactPresentation: Schema.optionalKey(Schema.NullOr(ArtifactPresentationContext)),
+  reviewContext: Schema.optionalKey(ReviewChatContext),
   crossSession: Schema.optionalKey(CrossSessionMessageMetadata),
   /** An application-generated continuation, not a message composed by the user. */
   applicationGenerated: Schema.optionalKey(Schema.Boolean),

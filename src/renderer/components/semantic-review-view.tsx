@@ -10,6 +10,12 @@ import { DialogBackdrop } from "./ui/dialog";
 import { ReviewArchitecture } from "./review-architecture";
 import type { ReviewFile, ReviewDocument } from "../lib/semantic-review";
 import { describeError } from "../lib/error-details";
+import {
+  reviewOutputLimit,
+  reviewPathLimit,
+  reviewSymbolLimit,
+  type ReviewChatContext,
+} from "../../contracts/reviews/review-chat-context";
 
 const link = "text-left text-primary hover:underline";
 function Tree({
@@ -99,15 +105,30 @@ export const SemanticReviewView = observer(function SemanticReviewView({
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false);
   const { output, suggestion } = editor;
-  useEffect(() => {
-    if (!session || !complete) return;
-    session.reviewOutputContext = output;
-    return () => {
-      session.reviewOutputContext = undefined;
-    };
-  }, [session, complete, output]);
   const allFiles = [...doc.files, ...doc.related];
   const file = allFiles[index];
+  const main = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!session) return;
+    session.captureReviewContext = (): ReviewChatContext => {
+      if (complete) return { _tag: "Complete", output: output.slice(0, reviewOutputLimit) };
+      if (!file) return { _tag: "Overview" };
+      // Read native disclosure state at submission, including link-opened symbols.
+      // A diff view, closed detail, or several open details selects no one symbol.
+      const open = raw
+        ? undefined
+        : main.current?.querySelectorAll("details[data-review-symbol][open]");
+      const name = open?.length === 1 ? open[0]?.getAttribute("data-review-symbol") : undefined;
+      return {
+        _tag: "File",
+        path: file.key.slice(0, reviewPathLimit),
+        ...(name ? { symbol: name.slice(0, reviewSymbolLimit) } : null),
+      };
+    };
+    return () => {
+      session.captureReviewContext = undefined;
+    };
+  }, [session, complete, output, file, raw]);
   function go(f: ReviewFile | undefined) {
     setComplete(false);
     setRaw(false);
@@ -160,7 +181,6 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   const contracts = doc.files.filter((f) =>
     f.symbols.some((s) => s.group === "Removed" || s.group === "Modified function signatures"),
   );
-  const ask = (f: ReviewFile) => chat?.setDraft(`About ${f.key}: ${chat.draft}`);
   return (
     <DialogBackdrop ref={dialog} aria-label="Semantic review" className="p-0" onClose={onClose}>
       <section className="flex h-full min-h-0 w-full flex-col bg-background text-foreground">
@@ -195,7 +215,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
               <Tree files={doc.files} select={go} selected={file?.key} />
             </nav>
           )}
-          <main className="min-w-0 flex-1 overflow-y-auto px-[4%] py-8 text-sm">
+          <main ref={main} className="min-w-0 flex-1 overflow-y-auto px-[4%] py-8 text-sm">
             <div className="mx-auto max-w-3xl space-y-5">
               {complete ? (
                 <>
@@ -319,9 +339,6 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                           </SegmentedControlButton>
                         ))}
                       </SegmentedControlGroup>
-                      <button className={link} disabled={!chat} onClick={() => ask(file)}>
-                        Ask in chat
-                      </button>
                     </div>
                   </div>
                   {raw ? (
@@ -345,6 +362,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                             {symbols.map((s) => (
                               <details
                                 id={`review-symbol-${s.name}`}
+                                data-review-symbol={s.name}
                                 key={`${file.key}:${s.name}`}
                                 className="border-b border-border py-3"
                               >
@@ -438,25 +456,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
               <span className="text-muted-foreground">Read-only</span>
             </header>
             <div className="min-h-0 flex-1">
-              {chat ? (
-                <NestedChat
-                  store={chat}
-                  composerHeader={
-                    chat.draft.startsWith("About ") && chat.draft.includes(": ") ? (
-                      <button
-                        className="px-3 text-xs text-muted-foreground"
-                        onClick={() =>
-                          chat.setDraft(chat.draft.slice(chat.draft.indexOf(": ") + 2))
-                        }
-                      >
-                        {chat.draft.split(": ")[0]} ×
-                      </button>
-                    ) : undefined
-                  }
-                />
-              ) : (
-                <p className="p-4">Opening Review Chat…</p>
-              )}
+              {chat ? <NestedChat store={chat} /> : <p className="p-4">Opening Review Chat…</p>}
             </div>
           </aside>
         </div>

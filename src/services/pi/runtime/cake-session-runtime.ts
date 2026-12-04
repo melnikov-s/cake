@@ -654,6 +654,7 @@ export async function createCakeSessionRuntime(
       sessionId: cakeSessionId,
       sessionListed,
       auxiliary: Boolean(options.auxiliary),
+      reportOnly: options.reportOnly === true,
       session,
       settingsManager,
       models: [...models],

@@ -90,6 +90,7 @@ export function partsFromMessage(
     if (internal?._tag === "AgentUpdate") return [{ ...agentUpdatePart(internal.update), entryId }];
     const rawContext = splitContextReminders(
       withoutPassiveNotices(textFromContent(content), internal),
+      internal,
     );
     const context = {
       ...rawContext,

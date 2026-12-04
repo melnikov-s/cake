@@ -397,14 +397,14 @@ export function projectSessionEntries(
   ];
 }
 
-function entryPreview(entry: SessionEntry) {
+function entryPreview(entry: SessionEntry, userText?: string) {
   if (entry.type === "message") {
     const message = entry.message;
     const role = message.role;
     const rawText = splitContextReminders(
       "content" in message ? textFromContent(message.content) : "",
     ).text;
-    const displayText = role === "user" ? visibleUserMessageText(rawText) : rawText;
+    const displayText = role === "user" ? (userText ?? visibleUserMessageText(rawText)) : rawText;
     const text = displayText.replace(/[\n\t]+/g, " ").trim();
     if (role === "user") return text.slice(0, 2_048);
     if (message.role === "assistant") {
@@ -433,12 +433,19 @@ function entryPreview(entry: SessionEntry) {
   return entry.type.replaceAll("_", " ");
 }
 
-export function projectTree(sessionManager: SessionManager): SessionTreeEntry[] {
+export function projectTree(
+  sessionManager: SessionManager,
+  reportOnly = false,
+): SessionTreeEntry[] {
   const activeIds = new Set(sessionManager.getBranch().map((entry) => entry.id));
+  const origins = reportOnly ? internalInputOrigins(sessionManager.getEntries()) : undefined;
   const entries: SessionTreeEntry[] = [];
   const stack = [...sessionManager.getTree()].reverse();
   while (stack.length > 0) {
     const node = stack.pop()!;
+    const origin = origins?.get(node.entry.id);
+    const userText =
+      origin?._tag === "UserWithReminders" && origin.reviewContext ? origin.userText : undefined;
     entries.push({
       id: node.entry.id,
       parentId: node.entry.parentId ?? undefined,
@@ -446,10 +453,10 @@ export function projectTree(sessionManager: SessionManager): SessionTreeEntry[] 
       messageRole: node.entry.type === "message" ? node.entry.message.role : undefined,
       editorText:
         node.entry.type === "message" && node.entry.message.role === "user"
-          ? visibleUserMessageText(textFromContent(node.entry.message.content))
+          ? (userText ?? visibleUserMessageText(textFromContent(node.entry.message.content)))
           : undefined,
       label: node.label,
-      preview: entryPreview(node.entry),
+      preview: entryPreview(node.entry, userText),
       active: activeIds.has(node.entry.id),
     });
     for (let index = node.children.length - 1; index >= 0; index -= 1)

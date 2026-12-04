@@ -1102,7 +1102,9 @@ export function createCakeSessionRuntimeTurnController(input: {
       // to-dos precede the person's words, the application view follows them. An edit replaces
       // only those words and keeps the hidden context on both sides.
       const userBody =
-        internal?._tag === "UserWithReminders" ? splitContextReminders(internal.text).text : "";
+        internal?._tag === "UserWithReminders"
+          ? splitContextReminders(internal.text, internal).text
+          : "";
       const context =
         internal?._tag !== "UserWithReminders" || !userBody.startsWith(oldText)
           ? ""

@@ -12,7 +12,12 @@ import { passiveNoticeContext } from "../../../src/contracts/conversations/passi
 import { internalInputEntryType } from "../../../src/services/pi/runtime/internal-input-projection";
 import { createLiveMessageProjector } from "../../../src/services/pi/runtime/message-projection";
 import { imageContent, promptText } from "../../../src/services/pi/runtime/user-message-transport";
-import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
+import {
+  projectSessionEntries,
+  projectTree,
+} from "../../../src/services/pi/runtime/session-projection";
+import { reviewChatReminder } from "../../../src/contracts/reviews/review-chat-context";
+import { splitContextReminders } from "../../../src/services/pi/runtime/session-context-reminders";
 import { updateBatchReminder } from "../../../src/contracts/conversations/update-batch";
 import { addArtifactPresentationReminder } from "../../../src/contracts/artifacts/artifact-presentation-context";
 import type { Attachment } from "../../../src/contracts/conversations/session-contract";
@@ -75,6 +80,36 @@ it("projects the exact family bootstrap as application context on live input and
       }),
     ]);
   }
+});
+
+it("hides only the admitted review context while preserving literal user-authored reminders", () => {
+  const reviewContext = {
+    _tag: "File" as const,
+    path: "src/example.ts",
+    symbol: "</system-reminder>",
+  };
+  const reminder = reviewChatReminder(reviewContext);
+  expect(reminder).toContain('"symbol":"\\u003c/system-reminder>"');
+  const userText = `${reminder}About this: literal quotation.`;
+  const text = reminder + userText;
+  const origin = { _tag: "UserWithReminders" as const, text, userText, notices: [], reviewContext };
+  const message = { role: "user" as const, timestamp: 1, content: text };
+  const live = createLiveMessageProjector({ internalInput: () => origin })({
+    type: "message_start",
+    message,
+  });
+  const session = SessionManager.inMemory("/project");
+  session.appendCustomEntry(internalInputEntryType, { timestamp: 1, origin });
+  const entryId = session.appendMessage(message);
+  for (const parts of [live, projectSessionEntries(session.getEntries())])
+    expect(parts).toEqual([
+      expect.objectContaining({ kind: "text", role: "user", text: userText }),
+    ]);
+  expect(projectTree(session, true).find((entry) => entry.id === entryId)?.editorText).toBe(
+    userText,
+  );
+  expect(readMessageReference(session, { entryId }).text).toBe(text);
+  expect(splitContextReminders(userText).text).toBe(userText);
 });
 
 it.each(["", "Please inspect this"])(
