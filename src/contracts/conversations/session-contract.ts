@@ -373,6 +373,7 @@ export const uiPartSchema = Schema.Union([
             "SubagentCompletion",
             "UpdateBatch",
             "AttentionItem",
+            "RecommendedTodo",
             "WorkboardDelivery",
             "AgentUpdate",
           ]),

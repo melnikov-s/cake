@@ -490,7 +490,7 @@ export const ChatTranscript = observer(function ChatTranscript({
     });
     return () => onBottomNavigationChange?.(undefined);
   }, [jumpVisible, onBottomNavigationChange, scroller, store]);
-  // An explicit attention click waits for its exact result, then shows its start.
+  // An explicit chat handoff waits for its exact result, then shows its start.
   const revealedResult = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (!resultReveal) return;
@@ -506,6 +506,8 @@ export const ChatTranscript = observer(function ChatTranscript({
       void list.scrollToKey({
         key: resultItemKey,
         animated: false,
+        // Legend List otherwise bottom-aligns the last row, behind the composer dock.
+        viewPosition: 0,
         viewOffset: revealMargin(list, resultItemKey),
       });
   }, [resultReveal, resultItemKey, stopFollowing]);

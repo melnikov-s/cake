@@ -9,11 +9,15 @@ import {
   CAKE_CHAT_TODO_SCOPE,
   projectTodoRecommendationItem,
   type ProjectTodo,
+  type ProjectTodoRecommendation,
 } from "../../contracts/projects/project-todos";
 import { parseScheduledMessage } from "../../utils/scheduled-message-time";
 import { ProjectTodosStore } from "./ProjectTodosStore";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
+import { ToastContext } from "./context/ToastContext";
+import { describeError } from "../lib/error-details";
+import { workspaceAccessoryOverlays } from "../lib/phone-layout";
 import { Store, child, createStore, snapshot } from "r-state-tree";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import { EditorSelectionsStore } from "./EditorSelectionsStore";
@@ -93,6 +97,10 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
   }
 
   private dismissedRecommendationKey: string | undefined;
+  openingRecommendation = false;
+  private openedRecommendation:
+    | { key: string; todoId: string; todoRevision: number; turnId: string }
+    | undefined;
   private pendingSideChatThreadId: string | undefined;
   private sourceNavigation: { chat: ChatStore; entryId: string } | undefined;
 
@@ -350,9 +358,77 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     this.dismissedRecommendationKey = this.recommendationKey;
   }
 
-  openRecommendedTodo(id: string) {
-    const item = this.composerRecommendation?.item;
-    if (item?.id === id && this.todos.attentionItems.length === 0) this.todos.reveal(item);
+  async openRecommendedTodo(expected: ProjectTodoRecommendation) {
+    const project = this.props.project?.();
+    const pick = this.composerRecommendation;
+    const key = this.recommendationKey;
+    if (
+      !this.isProjectChat ||
+      !project ||
+      !key ||
+      this.signal.aborted ||
+      this.openingRecommendation ||
+      this.todos.attentionItems.length ||
+      pick?.item.id !== expected.id ||
+      pick.reason !== expected.reason
+    )
+      return;
+
+    // Reveal the owner where the click happened. Don't navigate after the RPC:
+    // the user may have changed tabs or conversations while admission was pending.
+    const navigator = WorkspaceNavigatorContext.consume(this);
+    if (navigator?.inCompanion) navigator.showChat();
+    else if (navigator && workspaceAccessoryOverlays()) navigator.close();
+
+    const interaction = this.conversationSessionStore.chatStore.transcriptInteraction;
+    const opened = this.openedRecommendation;
+    const settled = this.model.settledTurns.find((turn) => turn.turnId === opened?.turnId);
+    if (
+      opened?.todoId === expected.id &&
+      (!settled ||
+        (settled.outcome === "complete" &&
+          opened.key === key &&
+          // Admission can be ahead of the window's task projection.
+          opened.todoRevision >= pick.item.revision))
+    ) {
+      this.todos.clearFocus();
+      if (interaction.resultReveal?.responseTurnId === opened.turnId) return;
+      interaction.completeResultReveal(
+        interaction.beginResultReveal(),
+        [],
+        opened.turnId,
+        settled?.outcome === "complete" ? "history" : "incoming",
+      );
+      return;
+    }
+
+    this.openingRecommendation = true;
+    const revision = interaction.beginResultReveal();
+    try {
+      const receipt = await this.client.projectTodos.discussRecommendation(
+        { scope: project.path, expected },
+        { signal: this.signal },
+      );
+      if (this.signal.aborted) return;
+      if (!receipt) {
+        interaction.cancelResultReveal(revision);
+        return;
+      }
+      this.openedRecommendation = { key, todoId: expected.id, ...receipt };
+      if (interaction.resultReveal?.revision !== revision) return;
+      this.todos.clearFocus();
+      interaction.completeResultReveal(revision, [], receipt.turnId);
+    } catch (error) {
+      if (this.signal.aborted) return;
+      interaction.cancelResultReveal(revision);
+      ToastContext.consume(this)?.show({
+        title: "Could not open recommendation",
+        message: describeError(error).message,
+        tone: "error",
+      });
+    } finally {
+      if (!this.signal.aborted) this.openingRecommendation = false;
+    }
   }
 
   async activateAttention(item: ProjectTodo) {

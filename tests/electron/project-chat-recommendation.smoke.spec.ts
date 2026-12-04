@@ -10,7 +10,7 @@ import { installLocalModelHttpGuard } from "./main-harness";
 
 const repository = resolve(import.meta.dirname, "../..");
 
-test("Project Chat projects a model pick live, opens the real to-do and restores the pick on restart", async ({}, testInfo) => {
+test("Recommended next queues one read-only discussion and keeps it reachable in Main and Browser", async ({}, testInfo) => {
   test.setTimeout(65_000);
   const root = await mkdtemp(join(tmpdir(), "cake-next-todo-"));
   const project = join(root, "project");
@@ -30,13 +30,20 @@ test("Project Chat projects a model pick live, opens the real to-do and restores
   const pick = { id: todo.id, reason: "A clean build unblocks the release." };
   const prompt = "What should we do next?";
   const requests: string[] = [];
+  const finishPlanning = Promise.withResolvers<void>();
+  const discussion =
+    "The release build is not verified yet. I recommend a packaged-app smoke test. Would you like me to arrange it?";
+  const browserDiscussion =
+    "The release build still needs verification. I recommend running the packaged-app smoke test. Shall I queue it?";
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
     const summary = /Compaction: (?:compress message|merge lines)/.test(body);
     if (!summary) requests.push(body);
-    const call = !summary && requests.length === 1;
-    const delta = call
+    const index = requests.length;
+    if (!summary && index === 2) await finishPlanning.promise;
+    const toolCall = !summary && (index === 1 || index === 3);
+    const delta = toolCall
       ? {
           tool_calls: [
             {
@@ -45,19 +52,34 @@ test("Project Chat projects a model pick live, opens the real to-do and restores
               type: "function",
               function: {
                 name: "cake",
-                arguments: JSON.stringify({ command: "todos.recommend", input: pick }),
+                arguments: JSON.stringify(
+                  index === 1
+                    ? { command: "todos.recommend", input: pick }
+                    : {
+                        command: "todos.update",
+                        input: { id: todo.id, expectedRevision: 0, state: "done" },
+                      },
+                ),
               },
             },
           ],
         }
       : {
           role: "assistant",
-          content: summary ? "talk: release planning" : "I picked release verification.",
+          content: summary
+            ? "talk: release planning"
+            : index === 2
+              ? "I picked release verification."
+              : index === 4
+                ? discussion
+                : index === 5
+                  ? browserDiscussion
+                  : "I’ll leave the task open.",
         };
     const chunk = (part: object, finish_reason: string | null = null) =>
       `data: ${JSON.stringify({ id: "pick", object: "chat.completion.chunk", model: "fixture", choices: [{ index: 0, delta: part, finish_reason }] })}\n\n`;
     response.writeHead(200, { "content-type": "text/event-stream" });
-    response.end(chunk(delta) + chunk({}, call ? "tool_calls" : "stop") + "data: [DONE]\n\n");
+    response.end(chunk(delta) + chunk({}, toolCall ? "tool_calls" : "stop") + "data: [DONE]\n\n");
   });
   let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
   try {
@@ -155,10 +177,10 @@ test("Project Chat projects a model pick live, opens the real to-do and restores
       .screenshot({ path: testInfo.outputPath("recommended-next-empty.png") });
     await composer.fill(prompt);
     await page.getByRole("button", { name: "Send", exact: true }).click();
-    const recommended = page.getByRole("button", { name: pickLabel });
+    const recommended = page.getByRole("button", { name: pickLabel, exact: true });
     await expect(recommended).toBeVisible();
     await expect(recommended).toContainText(pick.reason);
-    await expect(page.getByText("I picked release verification.", { exact: true })).toBeVisible();
+    await expect.poll(() => requests.length).toBe(2);
     expect(requests[0]).toContain("todos.recommend");
     expect(requests[0]).toContain("Current pick: none.");
     const saved = async () => JSON.parse(await readFile(applicationFile, "utf8")).data.projects[0];
@@ -171,23 +193,70 @@ test("Project Chat projects a model pick live, opens the real to-do and restores
     await expect(workspace).toBeHidden();
     await composer.fill("Keep this draft");
     await recommended.press("Enter");
-    await expect(workspace).toBeVisible();
-    const row = workspace.locator(`[data-todo-id="${todo.id}"]`);
-    await expect(row.getByRole("button", { name: todo.title, exact: true })).toBeVisible();
-    await expect(row.locator('[data-associated="true"]')).toBeVisible();
+    await expect(recommended).toBeEnabled();
+    await recommended.press("Enter");
+    await expect(
+      page.getByRole("button", { name: `View queued message: ${pickLabel}`, exact: true }),
+    ).toHaveCount(1);
+    await expect(workspace).toBeHidden();
+    expect(requests).toHaveLength(2); // still behind the planning turn; not steering it
+    finishPlanning.resolve();
+    await expect(page.getByText(discussion, { exact: true })).toBeVisible();
     await expect(composer).toHaveValue("Keep this draft");
     await expect(page.getByRole("button", { name: /^Needs attention ·/ })).toHaveCount(0);
-    expect(requests).toHaveLength(2); // one user turn and its tool continuation only
+    expect(requests).toHaveLength(4); // one discussion and its blocked tool continuation
+    expect(requests[2]).toContain(todo.description);
+    expect(requests[2]).not.toContain("Keep this draft");
+    expect(requests[3]).toContain("Recommended next opens a read-only discussion.");
     expect((await saved()).todos).toEqual(todos);
+    await page.screenshot({ path: testInfo.outputPath("recommended-next-discussion.png") });
     await app?.close();
     app = undefined;
     page = await openChat();
-    await expect(page.getByRole("button", { name: pickLabel })).toContainText(pick.reason);
+    await expect(page.getByRole("button", { name: pickLabel, exact: true })).toContainText(
+      pick.reason,
+    );
+    await page.getByRole("button", { name: "Browser", exact: true }).click();
+    const companion = page.getByRole("complementary", { name: "Current conversation companion" });
+    await expect(companion.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await companion.getByRole("button", { name: pickLabel, exact: true }).click();
+    const browserReply = companion.getByText(browserDiscussion, { exact: true });
+    await expect(browserReply).toBeVisible();
+    const browserComposer = companion.locator(".workbench-composer");
+    await expect
+      .poll(async () => {
+        const [reply, dock] = await Promise.all([
+          browserReply.boundingBox(),
+          browserComposer.boundingBox(),
+        ]);
+        return Boolean(reply && dock && reply.y + reply.height <= dock.y);
+      })
+      .toBe(true);
+    await expect(companion.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByRole("searchbox", { name: "Search to-dos" })).toHaveCount(0);
+    expect((await saved()).todos).toEqual(todos);
+    await page.screenshot({ path: testInfo.outputPath("recommended-next-browser-discussion.png") });
+    await page.getByRole("combobox", { name: "Message Project Chat" }).fill("Not yet, thanks.");
+    await companion.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(companion.getByText("I’ll leave the task open.", { exact: true })).toBeVisible();
+    expect(requests[5]).toContain(
+      `<cake-task-context todoId=\\"${todo.id}\\" mode=\\"selected\\"/>`,
+    );
+    // The human's later message uses normal evidence attribution; it is not part of the click.
+    const { responses: _responseEvidence, ...taskFields } = (await saved()).todos.items[0];
+    expect(taskFields).toEqual(todo);
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     await expect(page.getByRole("combobox", { name: "Message Cake Chat" })).toBeVisible();
     await expect(page.getByText("Recommended next", { exact: true })).toHaveCount(0);
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(6);
   } finally {
+    finishPlanning.resolve();
     await app?.close();
     server.closeAllConnections();
     await new Promise<void>((done) => server.close(() => done()));

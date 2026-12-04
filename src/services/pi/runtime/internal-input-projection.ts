@@ -121,7 +121,9 @@ export function queuedAutomaticInputPart(
             ].join("\n\n") || "Batched updates"
           : origin._tag === "AttentionItem"
             ? attentionItemLabel(origin)
-            : row.text;
+            : origin._tag === "RecommendedTodo"
+              ? `Recommended next: ${origin.title}`
+              : row.text;
   return {
     ...row,
     text,

@@ -21,6 +21,11 @@ export const InternalInput = Schema.TaggedUnion({
     updates: Schema.optionalKey(Schema.Array(AgentUpdate)),
     reportNotices: Schema.optionalKey(Schema.Array(PassiveNotice)),
   },
+  /** The user asked to discuss the composer pick; there are no held reports. */
+  RecommendedTodo: {
+    todoId: Schema.String,
+    title: Schema.String,
+  },
   /** The user opened one to-do's attention; carries that to-do's held reports. */
   AttentionItem: {
     todoId: Schema.String,

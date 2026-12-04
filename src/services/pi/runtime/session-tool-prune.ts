@@ -48,7 +48,8 @@ export function toolPruneDialogue(
     internal?._tag === "SubagentCompletion" ||
     internal?._tag === "AgentUpdate" ||
     internal?._tag === "UpdateBatch" ||
-    internal?._tag === "AttentionItem"
+    internal?._tag === "AttentionItem" ||
+    internal?._tag === "RecommendedTodo"
   )
     return undefined;
   if (message.role === "user") {

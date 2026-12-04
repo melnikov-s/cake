@@ -87,7 +87,7 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
   /** Counts accepted submissions carrying keyboard provenance, never generic sends. */
   composerEnterRequestRevision = 0;
   private messageSelectionRevision = 0;
-  /** Explicit attention navigation only; late receipts cannot revive a superseded request. */
+  /** Explicit chat handoff navigation; late receipts cannot revive a superseded request. */
   resultReveal:
     | {
         revision: number;

@@ -75,7 +75,8 @@ const RecommendedNext = observer(function RecommendedNext({
         aria-label={`Recommended next: ${title}`}
         aria-description={description}
         title={`${title} — ${description}`}
-        onClick={() => session.openRecommendedTodo(item.id)}
+        disabled={session.openingRecommendation}
+        onClick={() => void session.openRecommendedTodo({ id: item.id, reason })}
       >
         <span aria-hidden="true" className="shrink-0">
           <TodoIcon />

@@ -62,7 +62,11 @@ import { durableModels } from "./durable-models";
 import type { RequestInspection } from "./request-inspection";
 import { openDurableChatEngine } from "./durable-chat-engine";
 import { TaskAttributionDoc, TASK_ATTRIBUTION_INSTRUCTIONS } from "./durable-task-attribution";
-import { assertTaskCreationAllowed, previousDurableTaskContext } from "./durable-task-context";
+import {
+  assertRecommendationReadOnly,
+  assertTaskCreationAllowed,
+  previousDurableTaskContext,
+} from "./durable-task-context";
 import { isAutomaticInput } from "../pi/runtime/internal-input-projection";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { taskAttributionOperations } from "./durable-task-attribution-operations";
@@ -163,6 +167,7 @@ export async function createDurableCakeChatRuntime(
     throw new Error("Durable Cake Chat requires the coordinator capability profile");
   const preferences = options.cakeChatMemory;
   const sessionId = options.sessionId;
+  const projectChat = isProjectChatSessionId(sessionId);
   const companion = sessionId === SESSION_ASSISTANT_ID;
   const defaultConfiguration = () =>
     cakeDefaultModelConfiguration(
@@ -341,6 +346,12 @@ export async function createDurableCakeChatRuntime(
               return sideChats.executeInterview(input, api, context);
             return sideChats.executeCake(input, api, context);
           }
+          if (
+            projectChat &&
+            envelope.command !== "todos.read" &&
+            envelope.command !== "messages.read"
+          )
+            await assertRecommendationReadOnly(engine.root, engine.harness, storage);
           const result = await operations.invoke(input, {
             signal,
             toolCallId: api.callId,
@@ -494,7 +505,16 @@ export async function createDurableCakeChatRuntime(
           shutdownDiagnostics.promise(
             `durable.tool.${tool.name}`,
             shutdownResource(sessionId),
-            () => tool.execute(args, api, context),
+            async () => {
+              if (
+                projectChat &&
+                api.conversationId === engine.root.id &&
+                tool.replay === "unsafe" &&
+                tool.name !== "cake"
+              )
+                await assertRecommendationReadOnly(engine.root, engine.harness, storage);
+              return tool.execute(args, api, context);
+            },
           ),
       })),
       sections: [presetContextSection(options.modelPresets)],
@@ -618,7 +638,6 @@ export async function createDurableCakeChatRuntime(
     publish,
     isDisposed: () => disposed,
   });
-  const projectChat = isProjectChatSessionId(sessionId);
   const antigravityDirectory = projectChat
     ? options.cwd
     : join(options.sessionDir, "antigravity-scratch");

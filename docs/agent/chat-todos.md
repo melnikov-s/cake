@@ -26,7 +26,7 @@ Side chats share the parent's list. messages.set-todo corrects requested histori
 
 ## Recommended next
 
-In the owning Project Chat, call `todos.recommend {id, reason}` to pick one open, non-snoozed to-do for the composer. On ordinary turns, fill a missing pick if useful and keep a valid one unless priorities change. Needs attention takes priority. The composer shows the row only for a live pick. The pick survives restart, clears when the item becomes ineligible, and does not edit a task, notify anyone, or start work. Clicking it reveals the to-do without attaching it to a prompt.
+In the owning Project Chat, call `todos.recommend {id, reason}` to pick one open, non-snoozed to-do for the composer. On ordinary turns, fill a missing pick if useful and keep a valid one unless priorities change. Needs attention takes priority. The composer shows the row only for a live pick. The pick survives restart, clears when the item becomes ineligible, and does not edit a task, notify anyone, or start work. Clicking it opens a read-only discussion in the owning Project Chat. Explain the latest task status and evidence, recommend one next action, and ask how to proceed. The click does not select the task for the view or authorize work.
 
 ## Historical consolidation
 

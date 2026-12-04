@@ -1,0 +1,100 @@
+import { it } from "@effect/vitest";
+import { Context, Deferred, Effect, Fiber, Layer } from "effect";
+import { expect } from "vitest";
+import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
+import { discussRecommendation } from "../../../src/domain/projects/projectTodoRecommendation";
+import * as todos from "../../../src/domain/projects/projectTodos";
+import type { CakeSessionHandle } from "../../../src/services/pi/CakeSessionRuntimes";
+import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
+import { projectTodoLayer } from "../helpers/projectTodoHarness";
+
+const scope = "/project";
+class TestHandle extends Context.Service<TestHandle, CakeSessionHandle>()(
+  "test/RecommendationHandle",
+) {}
+
+it.effect.each(["latest update", "changed pick", "new attention", "completed task"] as const)(
+  "rechecks the Project Chat pick after runtime acquisition: %s",
+  (change) =>
+    Effect.gen(function* () {
+      const item = yield* todos.create(scope, { title: "Ship", description: "Old status" });
+      const pick = yield* todos.recommend(scope, { id: item.id, reason: "Unblocks release" });
+      const acquired = yield* Deferred.make<string>();
+      const resume = yield* Deferred.make<void>();
+      const submits: Parameters<CakeSessionHandle["submit"]>[0][] = [];
+      const sessions = Layer.unwrap(
+        Effect.gen(function* () {
+          const handle = yield* TestHandle;
+          return fakeCakeSessionRuntimes({
+            acquireSession: (sessionId) =>
+              Deferred.succeed(acquired, sessionId).pipe(
+                Effect.andThen(Deferred.await(resume)),
+                Effect.as(handle),
+              ),
+          });
+        }),
+      ).pipe(
+        Layer.provide(
+          Layer.mock(TestHandle, {
+            profile: "CakeChatSession",
+            submit: (input) =>
+              Effect.sync(() => {
+                submits.push(input);
+                return input.turnId;
+              }),
+          }),
+        ),
+      );
+      const click = yield* discussRecommendation(scope, pick).pipe(
+        Effect.provide(sessions),
+        Effect.forkChild,
+      );
+      expect(yield* Deferred.await(acquired)).toBe(projectChatSessionId(scope));
+      if (change === "changed pick")
+        yield* todos.recommend(scope, { ...pick, reason: "New reason" });
+      if (change === "new attention")
+        yield* todos.create(scope, {
+          title: "Unrelated decision",
+          description: "Needs a decision",
+          needsAttention: true,
+          attentionReason: "Choose an option",
+        });
+      if (change === "completed task")
+        yield* todos.mutateUser(scope, {
+          _tag: "SetState",
+          id: item.id,
+          expectedRevision: item.revision,
+          state: "done",
+        });
+      if (change === "latest update")
+        yield* todos.update(scope, {
+          id: item.id,
+          expectedRevision: item.revision,
+          description: "A release candidate is available",
+          status: "Packaged, not verified",
+        });
+      const before = yield* todos.list(scope);
+      yield* Deferred.succeed(resume, undefined);
+      const receipt = yield* Fiber.join(click);
+      if (change === "latest update") {
+        expect(submits).toHaveLength(1);
+        expect(submits[0]).toMatchObject({
+          turnId: receipt?.turnId,
+          delivery: "follow-up",
+          attachments: [],
+          internal: { _tag: "RecommendedTodo", todoId: item.id, title: item.title },
+        });
+        expect(submits[0]?.text).toContain("Packaged, not verified");
+        expect(submits[0]?.text).toContain("A release candidate is available");
+        expect(submits[0]?.text).not.toContain("Old status");
+        expect(submits[0]?.text).toContain(
+          "recommend one concrete next action, and ask how they want to proceed",
+        );
+        expect(receipt?.todoRevision).toBe(before.items[0]?.revision);
+      } else {
+        expect(receipt).toBeNull();
+        expect(submits).toEqual([]);
+      }
+      expect(yield* todos.list(scope)).toEqual(before);
+    }).pipe(Effect.provide(projectTodoLayer())),
+);

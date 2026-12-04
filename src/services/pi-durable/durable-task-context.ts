@@ -8,9 +8,29 @@ import {
 } from "@earendil-works/pi-durable";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { isAutomaticInput } from "../pi/runtime/internal-input-projection";
 import { durableInputPresentation, type DurableTaskContext } from "./durable-input-presentation";
 import { TaskAttributionDoc } from "./durable-task-attribution";
+
+async function* placedInputs(conversation: Conversation, harness: Harness, storage: Storage) {
+  const live = await harness.snapshot(LiveDoc, conversation.id, BACKGROUND_CONTEXT);
+  for (const id of (live?.run?.inputs ?? []).toReversed()) {
+    const submission = await storage.submission(id, BACKGROUND_CONTEXT);
+    if (submission?.type !== "input" || submission.status !== "placed") continue;
+    const entry = await storage.entry(conversation.id, submission.entry, BACKGROUND_CONTEXT);
+    for (const message of (entry?.entry.model ?? []).toReversed()) {
+      if (message.role !== "user") continue;
+      yield durableInputPresentation(
+        typeof message.content === "string"
+          ? message.content
+          : message.content
+              .flatMap((block) => (block.type === "text" ? [block.text] : []))
+              .join("\n"),
+      );
+    }
+  }
+}
 
 /** The selected follow-up reuses a known task: reject model-requested creation
  * before it can reach any task naming/creation work. Other turns remain unchanged. */
@@ -19,27 +39,26 @@ export async function assertTaskCreationAllowed(
   harness: Harness,
   storage: Storage,
 ): Promise<void> {
-  const live = await harness.snapshot(LiveDoc, conversation.id, BACKGROUND_CONTEXT);
-  for (const id of (live?.run?.inputs ?? []).toReversed()) {
-    const submission = await storage.submission(id, BACKGROUND_CONTEXT);
-    if (submission?.type !== "input" || submission.status !== "placed") continue;
-    const entry = await storage.entry(conversation.id, submission.entry, BACKGROUND_CONTEXT);
-    for (const message of (entry?.entry.model ?? []).toReversed()) {
-      if (message.role !== "user") continue;
-      const input = durableInputPresentation(
-        typeof message.content === "string"
-          ? message.content
-          : message.content
-              .flatMap((block) => (block.type === "text" ? [block.text] : []))
-              .join("\n"),
+  for await (const input of placedInputs(conversation, harness, storage)) {
+    if (!input.attribution) continue;
+    if (input.taskContext?.first)
+      throw new Error(
+        `This message explicitly continues existing to-do ${input.taskContext.todoId}; do not create or title another to-do.`,
       );
-      if (!input.attribution) continue;
-      if (input.taskContext?.first)
-        throw new Error(
-          `This message explicitly continues existing to-do ${input.taskContext.todoId}; do not create or title another to-do.`,
-        );
-      return;
-    }
+    return;
+  }
+}
+
+/** Only later human input can supply new authority in the same run. */
+export async function assertRecommendationReadOnly(
+  conversation: Conversation,
+  harness: Harness,
+  storage: Storage,
+): Promise<void> {
+  for await (const input of placedInputs(conversation, harness, storage)) {
+    if (input.internal?._tag === "RecommendedTodo")
+      throw new Error("Recommended next opens a read-only discussion. Ask the user before acting.");
+    if (input.attribution && !parseScheduledMessage(input.text)) return;
   }
 }
 
@@ -67,7 +86,7 @@ export async function previousDurableTaskContext(
       );
       const active = (id: string) =>
         todos.some((todo) => todo.id === id && todo.state === "open" && !todo.snoozedUntil);
-      if (input.internal?._tag === "AttentionItem")
+      if (input.internal?._tag === "AttentionItem" || input.internal?._tag === "RecommendedTodo")
         return {
           context: active(input.internal.todoId)
             ? { todoId: input.internal.todoId, first: true }

@@ -1,6 +1,10 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { ProjectTodoUserMutation, ProjectTodos } from "../../contracts/projects/project-todos";
+import {
+  ProjectTodoRecommendation,
+  ProjectTodoUserMutation,
+  ProjectTodos,
+} from "../../contracts/projects/project-todos";
 import { ProjectError } from "../../contracts/projects/project-error";
 import { AttentionActivation } from "../../contracts/projects/attention-activation";
 
@@ -10,6 +14,14 @@ export const ProjectTodoRpc = RpcGroup.make(
       scope: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
     }),
     success: Schema.Void,
+    error: ProjectError,
+  }),
+  Rpc.make("projectTodos.discussRecommendation", {
+    payload: Schema.Struct({
+      scope: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
+      expected: ProjectTodoRecommendation,
+    }),
+    success: Schema.NullOr(Schema.Struct({ turnId: Schema.String, todoRevision: Schema.Int })),
     error: ProjectError,
   }),
   Rpc.make("projectTodos.activateAttention", {

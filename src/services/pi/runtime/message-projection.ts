@@ -97,7 +97,9 @@ export function partsFromMessage(
       text:
         internal?._tag === "UserWithReminders" && internal.userText !== undefined
           ? internal.userText
-          : internal?._tag === "UpdateBatch" || internal?._tag === "AttentionItem"
+          : internal?._tag === "UpdateBatch" ||
+              internal?._tag === "AttentionItem" ||
+              internal?._tag === "RecommendedTodo"
             ? ""
             : rawContext.text,
     };
