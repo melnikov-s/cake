@@ -19,6 +19,10 @@ function parts(body: string, file: boolean, annotation: boolean): UiPart[] {
     ...(annotation ? [{ kind: "annotation" as const, annotations: [orderingAnnotation] }] : []),
     ...(file ? [orderingFile] : []),
   ];
+  return replayUserMessage(body, attachments);
+}
+
+function replayUserMessage(body: string, attachments: Attachment[]) {
   return projectSessionEntries([
     {
       type: "message",
@@ -36,14 +40,13 @@ function assertOrder(container: HTMLElement, file: boolean, annotation: boolean,
   expect(within(message as HTMLElement).getAllByText("You", { exact: true })).toHaveLength(1);
   const actual = Array.from(
     message.querySelectorAll(
-      '[data-slot="message-label"], [data-part-id], [data-slot="message-content"]',
+      ':scope > [data-slot="message-label"], :scope > [data-part-id], :scope > [data-slot="sent-annotations"], :scope > [data-slot="message-content"]',
     ),
     (element) => {
       if (element.getAttribute("data-slot") === "message-label") return "author";
       if (element.getAttribute("data-slot") === "message-content") return "body";
-      return element.querySelector('[aria-label="View 1 annotation"]')
-        ? "annotations"
-        : "attachments";
+      if (element.getAttribute("data-slot") === "sent-annotations") return "annotations";
+      return "attachments";
     },
   );
   expect(actual).toEqual([
@@ -73,18 +76,95 @@ describe("shared human message content order", () => {
     ["whitespace body", true, true, "   "],
   ] as const)(
     "%s: author, attachments, annotations, optional body, once",
-    async (_name, file, annotation, body) => {
+    (_name, file, annotation, body) => {
       using fixture = renderTranscriptRendering(parts(body, file, annotation));
       assertOrder(fixture.container, file, annotation, body);
       expect(screen.queryAllByRole("button", { name: "Copy message" })).toHaveLength(
         body.trim() ? 1 : 0,
       );
       if (annotation) {
-        await fixture.user.click(screen.getByRole("button", { name: "View 1 annotation" }));
-        expect(screen.getByText(orderingAnnotation.comment!)).toBeDefined();
+        const section = screen.getByRole("region", { name: "Annotations" });
+        expect(within(section).getByText(orderingAnnotation.comment!)).toBeDefined();
       }
     },
   );
+
+  it("renders every excerpt and full comment in order and discloses only the chosen excerpt", async () => {
+    const short = "A short excerpt.\n\nIts second paragraph.";
+    const long = `Start of the selection.\n\n${"Continue the selected passage. ".repeat(24)}End of the selection.`;
+    const multiline = Array.from({ length: 8 }, (_, index) => `Line ${index + 1}`).join("\n");
+    const comment = `First paragraph.\n\n${"Keep all of these notes. ".repeat(100)}Last paragraph.`;
+    const body = `Typed message.\n\n${"Keep the entire typed message. ".repeat(100)}Message end.`;
+    using fixture = renderTranscriptRendering(
+      replayUserMessage(body, [
+        {
+          kind: "annotation",
+          annotations: [
+            { ...orderingAnnotation, selectedText: short },
+            {
+              ...orderingAnnotation,
+              id: "00000000-0000-4000-8000-000000000003",
+              selectedText: long,
+              comment,
+            },
+          ],
+        },
+        {
+          kind: "annotation",
+          annotations: [
+            {
+              ...orderingAnnotation,
+              id: "00000000-0000-4000-8000-000000000004",
+              selectedText: multiline,
+              comment: undefined,
+            },
+          ],
+        },
+      ]),
+    );
+
+    assertOrder(fixture.container, false, true, body);
+    const annotationItems = within(
+      screen.getByRole("region", { name: "Annotations" }),
+    ).getAllByRole("listitem");
+    expect(annotationItems).toHaveLength(3);
+    expect(annotationItems[0]?.querySelector("blockquote")?.textContent).toBe(short);
+    expect(annotationItems[0]?.querySelector("p")?.textContent).toBe(orderingAnnotation.comment);
+    expect(within(annotationItems[0]!).queryByRole("button")).toBeNull();
+    expect(annotationItems[2]?.querySelector("p")).toBeNull();
+
+    const firstLongQuote = annotationItems[1]!.querySelector("blockquote")!;
+    const secondLongQuote = annotationItems[2]!.querySelector("blockquote")!;
+    const firstPreview = firstLongQuote.textContent;
+    const secondPreview = secondLongQuote.textContent;
+    expect(firstPreview).toMatch(/^Start of the selection\.\n\n.+…$/);
+    expect(firstPreview).not.toContain("End of the selection.");
+    expect(secondPreview).toBe("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6…");
+
+    const disclosure = within(annotationItems[1]!).getByRole("button", {
+      name: "Show more",
+      expanded: false,
+    });
+    expect(disclosure.getAttribute("aria-controls")).toBe(firstLongQuote.id);
+    expect(annotationItems[1]?.querySelector("p")?.textContent).toBe(comment);
+    expect(fixture.container.querySelector('[data-slot="message-content"]')?.textContent).toBe(
+      body,
+    );
+
+    await fixture.user.click(disclosure);
+    expect(
+      within(annotationItems[1]!).getByRole("button", { name: "Show less", expanded: true }),
+    ).toBe(disclosure);
+    expect(firstLongQuote.textContent).toBe(long);
+    expect(secondLongQuote.textContent).toBe(secondPreview);
+    expect(annotationItems[1]?.querySelector("p")?.textContent).toBe(comment);
+    expect(fixture.container.querySelector('[data-slot="message-content"]')?.textContent).toBe(
+      body,
+    );
+
+    await fixture.user.click(disclosure);
+    expect(firstLongQuote.textContent).toBe(firstPreview);
+  });
 
   it.each(["original", "imported"] as const)(
     "uses the same composition in %s history",

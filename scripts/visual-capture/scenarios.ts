@@ -10513,10 +10513,17 @@ const assistantStandaloneDiagram: VisualCaptureScenario = {
       : page.locator('[data-slot="message"]').filter({ has: page.locator("svg.pele") }),
 };
 
+const annotatedMessageBody = "Review the attached notes and the annotation together.";
+
+const combinedAnnotatedMessage = (page: Page) =>
+  page.locator('.transcript [data-slot="message"]').filter({
+    has: page.getByText(annotatedMessageBody, { exact: true }),
+  });
+
 const userMessageContentOrderScenario: VisualCaptureScenario = {
   name: "user-message-content-order",
-  description: "Attributed annotation-only and combined human messages, with no blank body",
-  states: ["default"],
+  description: "Inline sent annotations with an optional typed message and excerpt disclosure",
+  states: ["default", "expanded"],
   async seed(paths, theme) {
     await assistantMarkdownCode.seed(paths, theme);
     const directory = workspaceSessionDirectory(
@@ -10542,8 +10549,24 @@ const userMessageContentOrderScenario: VisualCaptureScenario = {
         content: [
           {
             type: "text",
-            text: promptText("Review the attached notes and the annotation together.", [
-              annotations,
+            text: promptText(annotatedMessageBody, [
+              {
+                kind: "annotation",
+                annotations: [
+                  orderingAnnotation,
+                  {
+                    ...orderingAnnotation,
+                    id: "00000000-0000-4000-8000-000000000003",
+                    selectedText: [
+                      "The release starts with a dry run against the staging database. Compare the migration results with the baseline before moving on.",
+                      "Record the expected downtime in the release notes and ask the on-call engineer to confirm the maintenance window before announcing it to customers.",
+                      "If either check fails, stop the release and leave the previous version running. See docs/operations/releases/postgresql-migration-rollback-and-recovery-checklist.md.",
+                    ].join("\n\n"),
+                    comment:
+                      "Could we include the rollback decision here? I want the person running the release to know when to pause instead of improvising.\n\nPlease add the on-call contact to the handoff as well.",
+                  },
+                ],
+              },
               orderingFile,
             ]),
           },
@@ -10553,7 +10576,7 @@ const userMessageContentOrderScenario: VisualCaptureScenario = {
     });
     await writeFile(file, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
   },
-  async prepare(page) {
+  async prepare(page, state) {
     // Startup opens Cake Chat; select the seeded session through the real picker.
     await page.getByRole("button", { name: "Search sessions", exact: true }).click();
     await page
@@ -10563,37 +10586,61 @@ const userMessageContentOrderScenario: VisualCaptureScenario = {
     await expect(page.getByRole("combobox", { name: "Message", exact: true })).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.getByRole("button", { name: "View 1 annotation" })).toHaveCount(2);
+    await expect(page.getByRole("region", { name: "Annotations" })).toHaveCount(2);
     await page.waitForFunction(() => document.fonts.status === "loaded");
     const messages = page
       .locator('.transcript [data-slot="message"]')
       .filter({ has: page.locator('[data-slot="message-label"]') });
     await expect(messages).toHaveCount(2);
-    for (const [index, expected] of [
-      ["author", "annotations"],
-      ["author", "attachments", "annotations", "body"],
-    ].entries()) {
-      const message = messages.nth(index);
+    const typedBody = page.getByText(annotatedMessageBody, { exact: true });
+    const annotationOnly = messages.filter({ hasNot: typedBody });
+    const combined = combinedAnnotatedMessage(page);
+    for (const [message, expected] of [
+      [annotationOnly, ["author", "annotations"]],
+      [combined, ["author", "attachments", "annotations", "body"]],
+    ] as const) {
       await expect(message.locator('[data-slot="message-label"]')).toHaveText("You");
-      const order = await message
-        .locator('[data-slot="message-label"], [data-part-id], [data-slot="message-content"]')
-        .evaluateAll((elements) =>
-          elements.map((element) =>
-            element.getAttribute("data-slot") === "message-label"
-              ? "author"
-              : element.getAttribute("data-slot") === "message-content"
-                ? "body"
-                : element.querySelector('[aria-label="View 1 annotation"]')
-                  ? "annotations"
-                  : "attachments",
-          ),
-        );
+      const order = await message.evaluate((message) =>
+        Array.from(message.children).flatMap((element) => {
+          switch (element.getAttribute("data-slot")) {
+            case "message-label":
+              return ["author"];
+            case "message-content":
+              return ["body"];
+            case "sent-annotations":
+              return ["annotations"];
+            default:
+              return element.hasAttribute("data-part-id") ? ["attachments"] : [];
+          }
+        }),
+      );
       expect(order).toEqual(expected);
     }
-    await expect(messages.first().locator('[data-slot="message-content"]')).toHaveCount(0);
+    await expect(annotationOnly.locator('[data-slot="message-content"]')).toHaveCount(0);
+    const annotations = combined.getByRole("region", { name: "Annotations" });
+    await expect(annotations.locator("blockquote")).toHaveCount(2);
+    const longExcerpt = annotations.locator("blockquote").last();
+    const more = annotations.getByRole("button", { name: "Show more", expanded: false });
+    await expect(longExcerpt).toHaveText(/…$/);
+    await expect(annotations.getByText(/Please add the on-call contact/)).toBeVisible();
+    if (state === "expanded") {
+      await more.press("Enter");
+      await expect(longExcerpt).toContainText("leave the previous version running.");
+      await expect(
+        annotations.getByRole("button", { name: "Show less", expanded: true }),
+      ).toBeVisible();
+    }
+    expect(
+      await annotations
+        .locator("blockquote, p")
+        .evaluateAll((elements) =>
+          elements.every((element) => element.scrollWidth <= element.clientWidth),
+        ),
+    ).toBe(true);
+    await combined.evaluate((message) => message.scrollIntoView({ block: "center" }));
     await page.mouse.move(1, 1);
   },
-  region: (page) => page.locator(".transcript").first(),
+  region: combinedAnnotatedMessage,
 };
 
 const chatFirstNavigation = createChatFirstNavigationScenario(

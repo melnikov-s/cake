@@ -398,7 +398,9 @@ describe("Projected transcript rendering workflows", () => {
         data: "aW1hZ2U=",
       },
     ]);
-    expect(screen.getByRole("button", { name: "View 1 annotation" })).toBeDefined();
+    const annotations = screen.getByRole("region", { name: "Annotations" });
+    expect(annotations.querySelector("blockquote")?.textContent).toBe("Earlier answer");
+    expect(annotations.querySelector("p")).toBeNull();
     expect(
       Array.from(
         fixture.container.querySelectorAll('[data-slot="message-content"]'),

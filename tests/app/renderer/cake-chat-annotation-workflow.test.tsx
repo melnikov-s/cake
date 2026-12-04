@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
+import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
+import { promptText } from "../../../src/services/pi/runtime/user-message-transport";
 import type { Client } from "../../../src/renderer/client/Client";
 import { CakeChatSurface } from "../../../src/renderer/components/cake-chat-surface";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
@@ -163,30 +165,43 @@ it("adds a selected Cake Chat passage as a composer annotation sent with the nex
   // The composer is cleared once the annotation is consumed by the sent message.
   expect(chat.conversationSessionStore.chatStore.annotations).toEqual([]);
 
-  // Cake Chat's canonical entry carries the same annotation part as a Project
-  // Session, so it renders the shared AnnotationSummary and the optimistic copy
-  // reconciles instead of staying pinned above the composer.
-  const sent = prompt.mock.calls[0]![0].attachments![0] as Extract<
-    NonNullable<Parameters<Client["sessionChats"]["prompt"]>[0]["attachments"]>[number],
-    { kind: "annotation" }
-  >;
-  expect(screen.getAllByRole("button", { name: "View 1 annotation" })).toHaveLength(1);
+  const expectAnnotationOnlyMessage = () => {
+    const annotations = screen.getByRole("region", { name: "Annotations" });
+    expect(annotations.querySelector("blockquote")?.textContent).toBe("database migration");
+    expect(within(annotations).getByText("Confirm the window with ops")).toBeDefined();
+    const message = annotations.closest('[data-slot="message"]');
+    expect(message).not.toBeNull();
+    expect(message?.querySelector('[data-slot="message-content"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: "View 1 annotation" })).toBeNull();
+  };
+  expectAnnotationOnlyMessage();
+  expect(view.container.querySelector('[data-part-id^="optimistic-user-"]')).not.toBeNull();
+
+  const persisted = projectSessionEntries([
+    {
+      type: "message",
+      id: "8",
+      parentId: null,
+      timestamp: new Date(0).toISOString(),
+      message: {
+        role: "user",
+        timestamp: 0,
+        content: promptText("", [...(prompt.mock.calls[0]![0].attachments ?? [])]),
+      },
+    },
+  ]);
   act(() =>
     applyConversationUpdate(chat.model, {
       _tag: "Snapshot",
       revision: 2,
       snapshot: {
         ...snapshot,
-        parts: [
-          ...parts,
-          { id: "entry-8-annotation-0", kind: "annotation", annotations: sent.annotations },
-        ],
+        parts: [...parts, ...persisted],
       },
     }),
   );
   await waitFor(() =>
     expect(view.container.querySelector('[data-part-id^="optimistic-user-"]')).toBeNull(),
   );
-  expect(screen.getAllByRole("button", { name: "View 1 annotation" })).toHaveLength(1);
-  expect(screen.queryByRole("link", { name: "Annotations" })).toBeNull();
+  expectAnnotationOnlyMessage();
 });

@@ -6,7 +6,7 @@ import { Reasoning } from "@/components/ai-elements/reasoning";
 import { ShellCommand } from "@/components/ai-elements/shell-command";
 import { Tool } from "@/components/ai-elements/tool";
 import { WorkLogRunTimer } from "./work-log-run-timer";
-import { AnnotationSummary } from "@/components/annotation-summary";
+import { SentAnnotations } from "./sent-annotations";
 import { Badge } from "@/components/ui/badge";
 import { AttachmentReference } from "./ui/attachment-reference";
 import { IconButton } from "@/components/ui/icon-button";
@@ -67,7 +67,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
   omitToolDiff,
   userContent,
 }: {
-  part: UiPart;
+  part: Exclude<UiPart, { kind: "annotation" }>;
   userContent?: readonly UserContentPart[];
   behavior: CanonicalTranscriptBehavior;
   /** True when rendered inside a work log, so item expansion follows the global mode. */
@@ -451,8 +451,6 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
         {part.name}
       </Badge>
     );
-  if (part.kind === "annotation")
-    return <AnnotationSummary annotations={part.annotations} className="ml-auto" />;
   if (part.kind === "review-run")
     return <ReviewRunMessage run={part} onOpen={behavior.onOpenReviewRun} />;
   if (part.kind === "compaction")
@@ -474,7 +472,16 @@ export function UserMessageContent({
   parts: readonly UserContentPart[];
   behavior: CanonicalTranscriptBehavior;
 }) {
-  return parts.map((part) => <TranscriptPart key={part.id} part={part} behavior={behavior} />);
+  return (
+    <>
+      {parts
+        .filter((part) => part.kind === "attachment")
+        .map((part) => (
+          <TranscriptPart key={part.id} part={part} behavior={behavior} />
+        ))}
+      <SentAnnotations parts={parts.filter((part) => part.kind === "annotation")} />
+    </>
+  );
 }
 
 /** Marks every rendered transcript part in the DOM so right-click selection
@@ -491,6 +498,8 @@ export const TranscriptPart = observer(function TranscriptPart(props: {
   omitToolDiff?: boolean;
 }) {
   const { part, behavior } = props;
+  if (part.kind === "annotation")
+    return <SentAnnotations parts={[part]} className="ml-auto w-fit max-w-[min(85%,40rem)]" />;
   const attachedSources =
     part.kind === "text" && !part.crossSession && !part.subagentReport && !part.agentSource
       ? behavior.store.messageSources.filter((source) => source.props.partId === part.id)
@@ -509,7 +518,7 @@ export const TranscriptPart = observer(function TranscriptPart(props: {
         data-pending-incoming={props.part.pendingIncoming || undefined}
         aria-label={props.part.pendingIncoming ? "Pending incoming update" : undefined}
       >
-        <TranscriptPartContent {...props} />
+        <TranscriptPartContent {...props} part={part} />
         {attachedSources.length > 0 && (
           <div className="grid min-w-0 gap-2">
             {attachedSources.map((source) => (

@@ -76,11 +76,11 @@ describe("Annotation-only selection comment workflow", () => {
       ),
     );
     expect(fixture.comments.annotationDraft.annotations).toHaveLength(0);
-    expect(
-      within(screen.getByLabelText("Conversation")).getByRole("button", {
-        name: "View 1 annotation",
-      }),
-    ).toBeDefined();
+    const sent = within(screen.getByLabelText("Conversation")).getByRole("region", {
+      name: "Annotations",
+    });
+    expect(within(sent).getByText("Go deeper")).toBeDefined();
+    expect(within(sent).queryByText("Remove this note")).toBeNull();
     await act(async () => {
       accept(accepted);
       await admission;
@@ -124,11 +124,11 @@ describe("Annotation-only selection comment workflow", () => {
     expect(input.value).toBe("");
     expect(screen.getAllByText("First comment", { exact: true })).toHaveLength(1);
     expect(fixture.comments.annotationDraft.annotations).toHaveLength(0);
-    expect(
-      within(screen.getByLabelText("Conversation")).getByRole("button", {
-        name: "View 2 annotations",
-      }),
-    ).toBeDefined();
+    const sent = within(screen.getByLabelText("Conversation")).getByRole("region", {
+      name: "Annotations",
+    });
+    expect(within(sent).getByText("Go deeper")).toBeDefined();
+    expect(within(sent).getByText("Remove this note")).toBeDefined();
     await fixture.user.type(input, "Newer comment");
     await act(async () => {
       reject(new Error("Creation rejected"));
