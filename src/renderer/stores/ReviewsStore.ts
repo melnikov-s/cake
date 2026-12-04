@@ -291,6 +291,40 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
     );
   }
 
+  /** Look up the durable comparison, without depending on this window's catalog lifecycle. */
+  async findSemanticReview(
+    context: { sessionId: string; workingDirectory: string },
+    scope: "branch" | "tree",
+    revision: string,
+  ) {
+    const threads = await this.client.discussionSessions.list(
+      {
+        parentSessionId: context.sessionId,
+        workingDirectory: context.workingDirectory,
+        semanticRevision: revision,
+      },
+      { signal: this.signal },
+    );
+    this.signal.throwIfAborted();
+    // Legacy anchors without a revision remain saved, but cannot prove a match.
+    const match = threads.find(
+      (thread) =>
+        thread.sidecarSessionId &&
+        thread.anchor.view === "semantic-review" &&
+        thread.anchor.semanticTarget === scope &&
+        thread.anchor.semanticRevision === revision,
+    );
+    if (!match) return undefined;
+    const catalog = this.props.sessionRegistry.findSession(context.sessionId)?.props
+      .discussionCatalog;
+    if (
+      catalog &&
+      !catalog.threads.some((thread) => thread.id === match.id && thread.sidecarSessionId)
+    )
+      applyDiscussionThread(catalog, match);
+    return match.id;
+  }
+
   /** Starts a thread on the parent's current model; it then moves on its own. */
   async createThreadForSession(
     context: { sessionId: string; workingDirectory: string },

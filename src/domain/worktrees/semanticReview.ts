@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { createHash } from "node:crypto";
 import { Effect, FileSystem } from "effect";
 import { Git } from "../../services/git/Git";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
@@ -9,6 +10,10 @@ import type {
   SemanticReviewFile,
   SemanticReviewSnapshot,
 } from "../../contracts/reviews/semantic-review";
+
+export function reviewRevision(inputs: readonly unknown[]): string {
+  return "v1:" + createHash("sha256").update(JSON.stringify(inputs)).digest("hex");
+}
 
 /** Inspect immutable commits only. Restrict paths to the selected project, including subdirectory projects. */
 export const inspect = Effect.fn("SemanticReview.inspect")(function* (input: {
@@ -214,5 +219,12 @@ export const inspect = Effect.fn("SemanticReview.inspect")(function* (input: {
       });
     }
   }
-  return { base, tip, subjects, files, related } satisfies SemanticReviewSnapshot;
+  // Use the ordered, real contribution ranges, not the synthetic merge commit
+  // (its timestamp can differ each time). Working-tree edits aren't reviewed.
+  const revision = reviewRevision([
+    input.workspacePath,
+    input.branchBase ? input.base : null,
+    sources,
+  ]);
+  return { revision, base, tip, subjects, files, related } satisfies SemanticReviewSnapshot;
 }, Effect.scoped);

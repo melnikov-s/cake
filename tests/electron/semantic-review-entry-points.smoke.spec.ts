@@ -1,10 +1,12 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
-import { seedSessionChanges } from "../fixtures/session-changes";
+import { longReviewBranch, seedSessionChanges } from "../fixtures/session-changes";
 import {
   fixtureCakeCall,
   fixtureDefaultPreset,
@@ -18,7 +20,11 @@ import { openProjectChat, openSessionById, showSessions } from "./fixtures/works
 const targetId = "session-changes-review";
 const elsewhereId = "elsewhere";
 
-test("opens Semantic Review for an unselected row and from Project Chat's Cake tool", async ({}, info) => {
+test("returns to the reviewed session and reuses only matching saved review discussions", async ({}, info) => {
+  test.setTimeout(120_000);
+  const followup = "Remember this discussion when I reopen the review.";
+  const followupReply = "This answer belongs to the original review.";
+  const reviewReply = (index: number) => `Inspect the committed changes in review ${index}.`;
   const dir = await mkdtemp(join(tmpdir(), "cake-semantic-review-entry-points-"));
   const paths = {
     project: join(dir, "project"),
@@ -33,9 +39,11 @@ test("opens Semantic Review for an unselected row and from Project Chat's Cake t
         messages: Array<{ role: string; content: string }>;
         tools?: unknown[];
       };
-      if (body.includes("Summarize the change and identify the most important tradeoffs")) {
+      const latestUser = JSON.stringify(messages.findLast(({ role }) => role === "user")) ?? "";
+      if (latestUser.includes(followup)) return fixtureTextReply(followupReply);
+      if (latestUser.includes("Summarize the change and identify the most important tradeoffs")) {
         reviews.push({ body, tools });
-        return fixtureTextReply("Inspect the committed changes in the review pane.");
+        return fixtureTextReply(reviewReply(reviews.length));
       }
       const latest = messages.at(-1);
       if (latest?.role === "tool") coordinatorReceipts.push(latest.content);
@@ -51,7 +59,9 @@ test("opens Semantic Review for an unselected row and from Project Chat's Cake t
   });
   let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
   try {
-    const { worktree } = await seedSessionChanges(paths);
+    const { worktree } = await seedSessionChanges(paths, "dark", { branch: longReviewBranch });
+    const git = (...args: string[]) => promisify(execFile)("git", args, { cwd: worktree });
+    const originalTip = (await git("rev-parse", "HEAD")).stdout.trim();
     // A real, different Project Session on the main checkout: reviewing the selected
     // conversation instead of the clicked row cannot produce the target branch or files.
     const timestamp = new Date(0).toISOString();
@@ -86,20 +96,24 @@ test("opens Semantic Review for an unselected row and from Project Chat's Cake t
     Object.assign(state.data, fixtureDefaultPreset(model));
     await writeFile(statePath, JSON.stringify(state));
     const cwd = resolve(import.meta.dirname, "../..");
-    app = await electron.launch({
-      args: [cwd],
-      cwd,
-      env: {
-        ...process.env,
-        CAKE_ELECTRON_SMOKE: "1",
-        CAKE_HOME: paths.cakeHome,
-        CAKE_ELECTRON_USER_DATA: paths.userData,
-        PI_CODING_AGENT_DIR: join(paths.cakeHome, "pi"),
-        PI_CODING_AGENT_SESSION_DIR: "",
-      },
-    });
+    const launch = () =>
+      electron.launch({
+        args: [cwd],
+        cwd,
+        env: {
+          ...process.env,
+          CAKE_ELECTRON_SMOKE: "1",
+          CAKE_HOME: paths.cakeHome,
+          CAKE_ELECTRON_USER_DATA: paths.userData,
+          PI_CODING_AGENT_DIR: join(paths.cakeHome, "pi"),
+          PI_CODING_AGENT_SESSION_DIR: "",
+        },
+      });
+    app = await launch();
     const page = await app.firstWindow();
-    await page.setViewportSize({ width: 1440, height: 860 });
+    const window = await app.browserWindow(page);
+    await window.evaluate((native) => native.setContentSize(760, 640));
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(760);
     await openSessionById(page, elsewhereId);
     const workspace = await showSessions(page);
     const dialog = page.getByRole("dialog", { name: "Semantic review" });
@@ -108,34 +122,71 @@ test("opens Semantic Review for an unselected row and from Project Chat's Cake t
     );
     await chooseNextNativeMenuItem(app, "Review branch");
     await targetRow.click({ button: "right" });
-    await expect(dialog.getByText("agent/changes-review → main", { exact: true })).toBeVisible();
+    const header = dialog.locator("header").first();
+    const title = header.getByText(`${longReviewBranch} → main`, { exact: true });
+    const counts = header.getByText(/^3 files ·/);
+    const complete = header.getByRole("button", { name: "Complete review →" });
+    const back = dialog.getByRole("button", { name: "Back to Project Session" });
+    await expect(back).toBeFocused();
+    await expect(header.getByRole("button")).toHaveCount(1);
+    for (const control of [title, counts, back, complete])
+      await expect(control).toBeInViewport({ ratio: 1 });
+    expect(await title.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+    if (process.platform === "darwin") {
+      const lights = await window.evaluate((native) => native.getWindowButtonPosition());
+      const bounds = (await back.boundingBox())!;
+      const bar = (await header.boundingBox())!;
+      expect(bar.y + bar.height).toBeGreaterThanOrEqual(lights!.y + 14);
+      expect(bounds.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+      expect(bounds.x).toBeLessThan(lights!.x + 14);
+      await expect(header).toHaveCSS("-webkit-app-region", "drag");
+    }
+    await expect(back).toHaveCSS("-webkit-app-region", "no-drag");
+    await expect(complete).toHaveCSS("-webkit-app-region", "no-drag");
+    await complete.click();
+    await expect(dialog.getByRole("textbox", { name: "Review output prompt" })).toBeVisible();
+    await header.getByRole("button", { name: "← Back to review" }).click();
     await expect(
       dialog
         .getByRole("navigation", { name: "Changed files" })
         .getByRole("button", { name: /review-pane\.ts/ }),
     ).toBeVisible();
-    await expect(
-      dialog.getByText("Inspect the committed changes in the review pane."),
-    ).toBeVisible();
+    await expect(dialog.getByText(reviewReply(1))).toBeVisible();
     expect(await chosenNativeMenuLabels(app)).toEqual(
       expect.arrayContaining(["Review branch", "Review session tree"]),
     );
     await page.screenshot({ path: info.outputPath("row-branch-review.png") });
-    await dialog.getByRole("button", { name: "Close review" }).click();
-    await expect(
-      page.locator(`[data-slot="session-pane"][data-session-id="${elsewhereId}"]`),
-    ).toBeVisible();
+    await back.click();
+    const reviewedSession = page.locator(
+      `[data-slot="session-pane"][data-session-id="${targetId}"]`,
+    );
+    await expect(reviewedSession).toBeVisible();
+    await expect(reviewedSession.getByRole("combobox")).toBeFocused();
+    expect(await window.evaluate((native) => native.isMinimized())).toBe(false);
+
+    await window.evaluate((native) => native.setContentSize(1440, 860));
+    await page.getByRole("button", { name: "Review changes · 3 commits", exact: true }).click();
+    const openBranch = page.getByRole("button", { name: "Review branch", exact: true });
+    await openBranch.click();
+    await expect(dialog.getByText(reviewReply(1))).toBeVisible();
+    expect(reviews).toHaveLength(1);
+    const chat = dialog.getByRole("combobox", { name: "Ask Review Chat" });
+    await chat.fill(followup);
+    await chat.press("Enter");
+    await expect(dialog.getByText(followupReply)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(openBranch).toBeFocused();
 
     await openProjectChat(page, "Cake");
     const projectChat = page.getByRole("combobox", { name: "Message Project Chat" });
     await projectChat.fill("Open Semantic Review for the fixture Project Session.");
     await projectChat.press("Enter");
     await expect(
-      dialog.getByText("agent/changes-review · Parent + 0 child sessions", { exact: true }),
+      dialog.getByText(`${longReviewBranch} · Parent + 0 child sessions`, { exact: true }),
     ).toBeVisible();
-    await expect(
-      dialog.getByText("Inspect the committed changes in the review pane."),
-    ).toBeVisible();
+    await expect(dialog.getByText(reviewReply(2))).toBeVisible();
+    await expect(dialog.getByText(followupReply)).toHaveCount(0);
     await expect.poll(() => coordinatorReceipts.length).toBe(2);
     expect(coordinatorReceipts[0]).toContain("tool-free Review Chat");
     expect(JSON.parse(coordinatorReceipts[1]!)).toEqual({
@@ -149,8 +200,47 @@ test("opens Semantic Review for an unselected row and from Project Chat's Cake t
     expect(reviews[1]?.body).toContain("Show me what’s ready to merge.");
     expect(coordinatorReceipts[1]).not.toContain("Show me what’s ready to merge.");
     await page.screenshot({ path: info.outputPath("project-chat-tree-review.png") });
-    await dialog.getByRole("button", { name: "Close review" }).click();
-    await expect(projectChat).toBeVisible();
+    await back.click();
+    await expect(reviewedSession).toBeVisible();
+    await expect(reviewedSession.getByRole("combobox")).toBeFocused();
+
+    // Relaunch without a live renderer catalog and reopen from a different session.
+    await app.close();
+    app = await launch();
+    const reopened = await app.firstWindow();
+    await openSessionById(reopened, elsewhereId);
+    const reopenedDialog = reopened.getByRole("dialog", { name: "Semantic review" });
+    const reopenedRow = (await showSessions(reopened)).locator(
+      `.session-item[data-session-id="${targetId}"] .session-row`,
+    );
+    const openSavedBranch = async () => {
+      await chooseNextNativeMenuItem(app!, "Review branch");
+      await reopenedRow.click({ button: "right" });
+    };
+    const dismiss = async () => {
+      await reopened.keyboard.press("Escape");
+      await expect(reopenedDialog).toHaveCount(0);
+    };
+
+    await openSavedBranch();
+    await expect(reopenedDialog.getByText(followupReply)).toBeVisible();
+    expect(reviews).toHaveLength(2);
+    await dismiss();
+
+    await writeFile(join(worktree, "fresh.ts"), "export const fresh = true;\n");
+    await git("add", "fresh.ts");
+    await git("commit", "--only", "fresh.ts", "-m", "Change committed review inputs");
+    await openSavedBranch();
+    await expect(reopenedDialog.getByText(reviewReply(3))).toBeVisible();
+    await expect(reopenedDialog.getByText(followupReply)).toHaveCount(0);
+    expect(reviews).toHaveLength(3);
+    await dismiss();
+
+    // Restore only HEAD in this isolated fixture (not its index or working tree).
+    await git("reset", "--soft", originalTip);
+    await openSavedBranch();
+    await expect(reopenedDialog.getByText(followupReply)).toBeVisible();
+    expect(reviews).toHaveLength(3);
   } finally {
     await app?.close();
     await server.close();

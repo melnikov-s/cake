@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { SemanticReviewRevision } from "../reviews/semantic-review";
 import { ThinkingLevel } from "../pi/model-data";
 import { attachmentSchema } from "../conversations/session-contract";
 import {
@@ -21,6 +22,7 @@ const DiscussionPoint = Schema.Struct({
 export const DiscussionAnchor = Schema.Struct({
   path: boundedPath,
   semanticTarget: Schema.optionalKey(Schema.Literals(["branch", "tree"])),
+  semanticRevision: Schema.optionalKey(SemanticReviewRevision),
   view: Schema.optionalKey(
     Schema.Literals(["file", "message", "session", "artifact", "semantic-review"]),
   ),

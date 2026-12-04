@@ -434,34 +434,30 @@ for (const theme of ["light", "dark"] as const)
         await window.evaluate((native) => native.setContentSize(760, 640));
         await expect.poll(() => page.evaluate(() => innerWidth)).toBe(760);
 
-        const close = dialog.getByRole("button", { name: "Close review" });
-        const header = dialog.locator("header").filter({
-          has: page.getByRole("button", { name: "Close review" }),
-        });
+        const back = dialog.getByRole("button", { name: "Back to Project Session" });
+        const header = dialog.locator("header").first();
         const title = header.getByText(`${longReviewBranch} → main`, { exact: true });
         const counts = header.getByText(/^4 files ·/);
         const complete = header.getByRole("button", { name: "Complete review →" });
         expect(await title.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
           true,
         );
-        for (const item of [title, counts, close, complete])
+        for (const item of [title, counts, back, complete])
           await expect(item).toBeInViewport({ ratio: 1 });
         expect(await counts.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
           true,
         );
         if (process.platform === "darwin") {
           const lights = await window.evaluate((native) => native.getWindowButtonPosition());
-          const bounds = (await close.boundingBox())!;
-          // Native buttons are 23pt apart and about 14pt wide.
-          expect(bounds.x).toBeGreaterThanOrEqual(lights!.x + 2 * 23 + 14);
-          expect(bounds.y + bounds.height / 2).toBe(lights!.y + 7);
+          const bounds = (await back.boundingBox())!;
+          expect(bounds.y).toBeGreaterThanOrEqual(lights!.y + 14);
           await expect(header).toHaveCSS("-webkit-app-region", "drag");
         }
-        await expect(close).toHaveCSS("-webkit-app-region", "no-drag");
+        await expect(back).toHaveCSS("-webkit-app-region", "no-drag");
         await expect(complete).toHaveCSS("-webkit-app-region", "no-drag");
         await complete.click();
         await expect(output).toBeVisible();
-        await close.click();
+        await back.click();
         await expect(dialog).toHaveCount(0);
         await expect(
           page.getByRole("button", { name: "Review changes · 4 commits", exact: true }),

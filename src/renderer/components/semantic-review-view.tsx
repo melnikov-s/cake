@@ -7,11 +7,10 @@ import { Textarea } from "./ui/textarea";
 import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
 import { DiffView } from "./ai-elements/diff-view";
 import { Button } from "./ui/button";
-import { IconButton } from "./ui/icon-button";
-import { CloseIcon } from "./ui/icons";
+import { DialogBackdrop } from "./ui/dialog";
+import { SessionBackButton } from "./session-chat-home-button";
 import { cn } from "../lib/utils";
 import { isMacPlatform, nativeWindowControlsInset } from "../lib/platform";
-import { DialogBackdrop } from "./ui/dialog";
 import { ReviewArchitecture } from "./review-architecture";
 import type { ReviewFile, ReviewDocument } from "../lib/semantic-review";
 import { describeError } from "../lib/error-details";
@@ -84,21 +83,57 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   onClose(): void;
 }) {
   const root = useStore(RootStore);
-  const nativeWindowControls = isMacPlatform && !root.props.browserHost;
   const dialog = useRef<HTMLDivElement>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  // A hydrated Review Chat can autofocus during mount, before our layout effect.
+  const [opener] = useState(() => document.activeElement);
+  const navigated = useRef(false);
+  const [returning, setReturning] = useState(false);
+  const [backError, setBackError] = useState("");
   const fullscreen = root.fullscreenSurfaceStore;
+  const nativeWindowControls = isMacPlatform && !root.props.browserHost;
   useLayoutEffect(() => {
     if (!dialog.current) return;
-    const opener = document.activeElement;
     const release = fullscreen.open(doc.thread, dialog.current, onClose);
-    closeButton.current?.focus({ preventScroll: true });
+    // The dialog and its popovers portal outside the workspace root.
+    const app = document.getElementById("root");
+    const wasInert = app?.inert ?? false;
+    if (app) app.inert = true;
+    backButton.current?.focus({ preventScroll: true });
     return () => {
       release();
-      if (opener instanceof HTMLElement && opener.isConnected)
+      if (app) app.inert = wasInert;
+      if (!navigated.current && opener instanceof HTMLElement && opener.isConnected)
         opener.focus({ preventScroll: true });
+      if (navigated.current || document.activeElement !== opener || opener === document.body)
+        root.workspaceSession?.conversationSessionStore.composerStore.draftStore.requestFocus();
     };
-  }, [fullscreen, doc.thread, onClose]);
+  }, [fullscreen, root, doc.thread, onClose, opener]);
+
+  async function back() {
+    if (returning) return;
+    if (
+      root.appShellStore.surface === "workbench" &&
+      root.appShellStore.activeConversation?.sessionId === doc.parentId
+    ) {
+      onClose();
+      return;
+    }
+
+    setReturning(true);
+    setBackError("");
+    try {
+      if (!(await root.navigationStore.openSession(doc.parentId)))
+        throw new Error("Could not return to the Project Session.");
+      if (!dialog.current) return;
+      navigated.current = true;
+      onClose();
+    } catch (error) {
+      setBackError(describeError(error).message);
+    } finally {
+      setReturning(false);
+    }
+  }
   const session = root.reviewsStore.discussionSession(doc.thread);
   const chat = session?.chatStore;
   const [index, setIndex] = useState(-1),
@@ -444,7 +479,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
       ref={dialog}
       aria-label="Semantic review"
       // The default dialog grid can size its column to the review's intrinsic width.
-      className="block p-0"
+      className="block p-0 phone:p-0"
       onClose={onClose}
     >
       <section className="flex h-full min-h-0 w-full flex-col bg-background text-foreground">
@@ -457,9 +492,6 @@ export const SemanticReviewView = observer(function SemanticReviewView({
             ],
           )}
         >
-          <IconButton ref={closeButton} ariaLabel="Close review" onClick={onClose}>
-            <CloseIcon size={16} />
-          </IconButton>
           <strong className="shrink-0">Review</strong>
           <span aria-hidden="true">/</span>
           <span className="min-w-0 flex-1 truncate" title={doc.title}>
@@ -477,6 +509,22 @@ export const SemanticReviewView = observer(function SemanticReviewView({
             {complete ? "← Back to review" : "Complete review →"}
           </Button>
         </header>
+        <nav
+          aria-label="Project Session"
+          className="flex shrink-0 items-center gap-3 bg-sidebar/70 px-4 py-2"
+        >
+          <SessionBackButton
+            ref={backButton}
+            destination="Project Session"
+            pending={returning}
+            onClick={() => void back()}
+          />
+          {backError && (
+            <span role="alert" className="text-xs text-destructive">
+              {backError}
+            </span>
+          )}
+        </nav>
         <div className="min-h-0 flex-1">
           <WorkspaceChatLayout
             workspace={workspace}

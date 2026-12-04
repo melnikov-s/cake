@@ -25,7 +25,7 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
   const [reviewError, setReviewError] = useState("");
   const sessionId = store.props.sessionId?.();
   async function open(scope: SessionReviewScope) {
-    if (!sessionId) return;
+    if (!sessionId || review.opening) return;
     setReviewError("");
     try {
       await review.open(sessionId, scope);
@@ -92,7 +92,10 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
             <Button
               variant="outline"
               size="sm"
-              disabled={!sessionId || review.opening || !data.branchPointRevision}
+              disabled={!sessionId || !data.branchPointRevision}
+              // Keep focus on the opener until the dialog can take and later restore it.
+              aria-disabled={review.opening || undefined}
+              className="aria-disabled:opacity-45"
               onClick={() => void open("branch")}
             >
               Review branch
@@ -100,7 +103,9 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
             <Button
               variant="outline"
               size="sm"
-              disabled={!sessionId || review.opening}
+              disabled={!sessionId}
+              aria-disabled={review.opening || undefined}
+              className="aria-disabled:opacity-45"
               onClick={() => void open("tree")}
             >
               Review session tree

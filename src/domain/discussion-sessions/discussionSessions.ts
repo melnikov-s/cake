@@ -362,6 +362,7 @@ export const acquireBySessionId = Effect.fn("DiscussionSessions.acquireBySession
 export const list = Effect.fn("DiscussionSessions.list")(function* (input: {
   readonly workingDirectory: string;
   readonly parentSessionId: string;
+  readonly semanticRevision?: string;
 }) {
   const environment = yield* DiscussionSessionEnvironment;
   const sessions = yield* CakeSessionRuntimes;
@@ -369,7 +370,12 @@ export const list = Effect.fn("DiscussionSessions.list")(function* (input: {
     .list(input.workingDirectory, input.parentSessionId)
     .pipe(asError("list"));
   return yield* Effect.forEach(
-    records,
+    input.semanticRevision === undefined
+      ? records
+      : records.filter(
+          ({ anchor }) =>
+            anchor.view === "semantic-review" && anchor.semanticRevision === input.semanticRevision,
+        ),
     (record) =>
       Effect.gen(function* () {
         if (!record.sidecarSessionId) return projectThread(record);

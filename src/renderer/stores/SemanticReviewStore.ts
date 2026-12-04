@@ -2,6 +2,7 @@ import { Store } from "r-state-tree";
 import type { SessionReviewScope } from "../../contracts/application/session-review";
 import {
   reviewTranscriptText,
+  type SemanticReviewResult,
   type SemanticReviewTarget,
 } from "../../contracts/reviews/semantic-review";
 import type { WorktreeChanges } from "../../contracts/worktrees/worktree-changes";
@@ -65,24 +66,59 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
       } else {
         reviewTarget = { kind: "tree", workspacePath: owner, parentSessionId: sessionId };
       }
-      this.document = await this.startReview(sessionId, initial, reviewTarget);
+      registry.load(sessionId, owner);
+      this.document = await this.openReview(sessionId, initial, reviewTarget);
       return { sessionId, workspacePath: owner, scope };
     } finally {
       this.opening = false;
     }
   }
 
-  private async startReview(
+  private async openReview(
     parentId: string,
     initial: WorktreeChanges,
     reviewTarget: SemanticReviewTarget,
   ): Promise<ReviewDocument> {
     const { kind: target, workspacePath: owner } = reviewTarget;
     const client = ClientContext.consume(this)!;
-    const options = { signal: this.signal };
-    const snap = await client.managedWorktrees.semanticReview(reviewTarget, options);
-    const context: string[] = [];
+    const snap = await client.managedWorktrees.semanticReview(reviewTarget, {
+      signal: this.signal,
+    });
+    const title =
+      target === "tree"
+        ? `${initial.branch} · Parent + ${snap.members.length - 1} child session${snap.members.length === 2 ? "" : "s"}`
+        : `${initial.branch} → ${reviewTarget.base}`;
     const notes: string[] = [];
+    const parent = { sessionId: parentId, workingDirectory: owner };
+    const reviews = this.props.reviews;
+    const thread =
+      (await reviews.findSemanticReview(parent, target, snap.revision)) ??
+      (await this.startReview(parent, target, title, snap, notes));
+    if (!thread || !reviews.discussionSession(thread))
+      throw new Error("Review Chat did not start.");
+    return {
+      title,
+      target,
+      parentId,
+      workspacePath: owner,
+      files: snap.files.map((f) => ({ ...f, key: f.path, branch: initial.branch })),
+      related: snap.related.map((f) => ({ ...f, key: f.path, branch: initial.branch })),
+      subjects: [...snap.subjects],
+      notes,
+      thread,
+    };
+  }
+
+  private async startReview(
+    parent: { sessionId: string; workingDirectory: string },
+    target: SessionReviewScope,
+    title: string,
+    snap: SemanticReviewResult,
+    notes: string[],
+  ) {
+    const client = ClientContext.consume(this)!;
+    const options = { signal: this.signal };
+    const context: string[] = [];
     if (target === "tree")
       for (const { sessionId: id, workingDirectory } of snap.members) {
         const summary = this.props.catalog.find(id);
@@ -112,29 +148,24 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
               .join("\n"),
         );
       }
-    const files = snap.files.map((f) => ({ ...f, key: f.path, branch: initial.branch }));
-    const related = snap.related.map((f) => ({ ...f, key: f.path, branch: initial.branch }));
-    const subjects = [...snap.subjects];
-    const title =
-      target === "tree"
-        ? `${initial.branch} · Parent + ${snap.members.length - 1} child session${snap.members.length === 2 ? "" : "s"}`
-        : `${initial.branch} → ${reviewTarget.base}`;
-    const index = files
+    const index = snap.files
       .map(
-        (f) => `${f.status} ${f.key}: ${f.symbols.map((s) => `${s.name} (${s.group})`).join(", ")}`,
+        (f) =>
+          `${f.status} ${f.path}: ${f.symbols.map((s) => `${s.name} (${s.group})`).join(", ")}`,
       )
       .join("\n");
-    const material = `${title}\n${subjects.join("\n")}\n${notes.join("\n")}\nChanged files:\n${index.slice(0, 60000)}\nSession context:\n${context.join("\n").slice(0, 30000)}\nPatches (bounded):\n${files
-      .map((f) => `${f.key}\n${f.diff}`)
+    const material = `${title}\n${snap.subjects.join("\n")}\n${notes.join("\n")}\nChanged files:\n${index.slice(0, 60000)}\nSession context:\n${context.join("\n").slice(0, 30000)}\nPatches (bounded):\n${snap.files
+      .map((f) => `${f.path}\n${f.diff}`)
       .join("\n")
       .slice(0, 150000)}`;
     this.signal.throwIfAborted();
-    const thread = await this.props.reviews.createThreadForSession(
-      { sessionId: parentId, workingDirectory: owner },
+    return this.props.reviews.createThreadForSession(
+      parent,
       {
         view: "semantic-review",
         path: title,
         semanticTarget: target,
+        semanticRevision: snap.revision,
         start: { diffLine: 0 },
         end: { diffLine: 0 },
         contextBefore: "",
@@ -146,18 +177,5 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
       [],
       true,
     );
-    if (!thread || !this.props.reviews.discussionSession(thread))
-      throw new Error("Review Chat did not start.");
-    return {
-      title,
-      target,
-      parentId,
-      workspacePath: owner,
-      files,
-      related,
-      subjects,
-      notes,
-      thread,
-    };
   }
 }

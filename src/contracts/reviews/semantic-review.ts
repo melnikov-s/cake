@@ -45,7 +45,11 @@ export const SemanticReviewFile = Schema.Struct({
   rationale: Schema.String,
 });
 export interface SemanticReviewFile extends Schema.Schema.Type<typeof SemanticReviewFile> {}
+/** Versioned digest of the immutable Git inputs and comparison scope. */
+export const SemanticReviewRevision = Schema.String.check(Schema.isPattern(/^v1:[a-f0-9]{64}$/));
+
 export const SemanticReviewSnapshot = Schema.Struct({
+  revision: SemanticReviewRevision,
   base: Schema.String,
   tip: Schema.String,
   related: Schema.Array(SemanticReviewFile),

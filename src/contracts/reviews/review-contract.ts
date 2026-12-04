@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { SemanticReviewRevision } from "./semantic-review";
 import {
   sessionUsageSchema,
   uiPartSchema,
@@ -19,6 +20,7 @@ const reviewPointSchema = Schema.Struct({
 const reviewAnchorSchema = Schema.Struct({
   path: bounded(1, 8_192),
   semanticTarget: Schema.optionalKey(Schema.Literals(["branch", "tree"])),
+  semanticRevision: Schema.optionalKey(SemanticReviewRevision),
   view: Schema.optional(
     Schema.Literals(["file", "message", "session", "artifact", "semantic-review"]),
   ),

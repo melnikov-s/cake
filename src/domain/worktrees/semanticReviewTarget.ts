@@ -11,7 +11,7 @@ import { Git } from "../../services/git/Git";
 import { makeContributionRepository } from "../../services/worktrees/WorktreeContribution";
 import { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
 import type { SemanticReviewTarget } from "../../contracts/reviews/semantic-review";
-import { inspect } from "./semanticReview";
+import { inspect, reviewRevision } from "./semanticReview";
 
 const unavailable = (reason: string) =>
   new ManagedWorktreeError({
@@ -114,13 +114,20 @@ export const inspectTarget = Effect.fn("SemanticReview.inspectTarget")(function*
     }
     children.push({ base: acknowledged ?? child.base, tip: child.tip });
   }
+  const snapshot = yield* inspect({
+    workspacePath: parent.record.projectPath,
+    base: parent.base,
+    tip: parent.tip,
+    children,
+  });
+  const locations = members.map(({ sessionId, workingDirectory }) => ({
+    sessionId,
+    workingDirectory,
+  }));
   return {
-    ...(yield* inspect({
-      workspacePath: parent.record.projectPath,
-      base: parent.base,
-      tip: parent.tip,
-      children,
-    })),
-    members: members.map(({ sessionId, workingDirectory }) => ({ sessionId, workingDirectory })),
+    ...snapshot,
+    // Membership also determines whose transcript context was included.
+    revision: reviewRevision([target.kind, snapshot.revision, locations]),
+    members: locations,
   };
 });

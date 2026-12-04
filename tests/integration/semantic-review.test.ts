@@ -48,6 +48,19 @@ it("reviews committed TypeScript declarations and raw patches, never dirty sourc
     const doc = await Effect.runPromise(
       inspect({ workspacePath: cwd, base: "main", tip: "HEAD" }).pipe(Effect.provide(layer)),
     );
+    const branch = (selected: string) =>
+      Effect.runPromise(
+        inspect({ workspacePath: cwd, base: selected, tip: "HEAD", branchBase: true }).pipe(
+          Effect.provide(layer),
+        ),
+      );
+    const main = await branch("main");
+    await git("branch", "other-base", "main");
+    const other = await branch("other-base");
+    expect(other.base).toBe(main.base);
+    expect(other.tip).toBe(main.tip);
+    expect(other.revision).not.toBe(main.revision);
+
     expect(doc.files).toHaveLength(1);
     expect(doc.related).toEqual([
       expect.objectContaining({

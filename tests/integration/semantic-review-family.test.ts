@@ -103,6 +103,27 @@ function review() {
     ),
   );
 }
+it("uses the real contribution ranges for identity, not the parent's HEAD or dirty files alone", async () => {
+  const original = await review();
+  await writeFile(join(child, "child.ts"), "export const child=false;");
+  await git(child, "add", ".");
+  expect((await review()).revision).toBe(original.revision);
+
+  const parentTip = await git(parent, "rev-parse", "HEAD");
+  await git(child, "commit", "-m", "Change child contribution");
+  const updated = await review();
+  expect(await git(parent, "rev-parse", "HEAD")).toBe(parentTip);
+  expect(updated.revision).not.toBe(original.revision);
+  expect(updated.files[0]?.diff).toContain("+export const child=false;");
+
+  // A landing acknowledgement removes the child's range from the inputs.
+  // It can do so even when the parent's HEAD hasn't moved since the last open.
+  records[1] = { ...records[1]!, landedSourceCommit: await git(child, "rev-parse", "HEAD") };
+  const acknowledged = await review();
+  expect(acknowledged.revision).not.toBe(updated.revision);
+  expect(acknowledged.files).toHaveLength(0);
+});
+
 it("does not promote a child if its parent lacks contribution evidence", async () => {
   records[0] = { ...records[0]!, baseCommit: undefined };
   await expect(review()).rejects.toThrow(/parent.*no recorded creation baseline/i);

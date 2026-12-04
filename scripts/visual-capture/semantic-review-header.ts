@@ -45,5 +45,5 @@ export const semanticReviewHeaderScenario: VisualCaptureScenario = {
     ).toBeVisible();
     await page.mouse.move(400, 180);
   },
-  region: (page) => page.getByRole("dialog", { name: "Semantic review" }).locator("header").first(),
+  region: (page) => page.getByRole("dialog", { name: "Semantic review" }),
 };

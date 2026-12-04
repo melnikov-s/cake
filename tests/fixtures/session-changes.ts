@@ -13,7 +13,7 @@ const changesSessionId = "session-changes-review";
 export const sessionChangesComparisonBranch =
   "feature/a-long-comparison-branch-that-must-not-stretch-the-header";
 export const longReviewBranch =
-  "agent/semantic-review-keeps-the-native-window-controls-and-the-review-close-button-separate-while-file-counts-and-the-completion-action-stay-accessible-at-narrow-window-widths";
+  "agent/semantic-review-keeps-the-native-window-controls-clear-while-file-counts-and-the-review-completion-action-stay-accessible-at-narrow-window-widths";
 
 /** Real Git facts behind the production review pane, shared by smoke and visual checks. */
 export async function seedSessionChanges(

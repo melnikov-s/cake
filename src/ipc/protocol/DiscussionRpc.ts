@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { DiscussionCatalogUpdate } from "../../contracts/application/catalog-data";
 import {
+  DiscussionAnchor,
   DiscussionSessionAcceptedTurn,
   DiscussionSessionError,
   DiscussionSessionMergeResult,
@@ -42,7 +43,7 @@ export const DiscussionRpc = RpcGroup.make(
     stream: true,
   }),
   Rpc.make("discussionSessions.list", {
-    payload: catalogTarget,
+    payload: { ...catalogTarget, semanticRevision: DiscussionAnchor.fields.semanticRevision },
     success: Schema.Array(DiscussionThread),
     error: DiscussionSessionError,
   }),
