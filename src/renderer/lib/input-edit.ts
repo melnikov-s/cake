@@ -4,13 +4,12 @@ import type { InputSelection } from "./input-edit-history";
 const edits = new WeakMap<Event, { before: InputSelection; group?: symbol }>();
 
 export function inputSelection(element: ComposerInputElement): InputSelection {
-  const selection: InputSelection = {
+  return {
     value: element.value,
     start: element.selectionStart,
     end: element.selectionEnd,
+    direction: element.selectionDirection,
   };
-  if (element instanceof HTMLTextAreaElement) selection.direction = element.selectionDirection;
-  return selection;
 }
 
 export function inputEditDetails(event: Event) {
@@ -31,9 +30,7 @@ export function applyInputEdit(
       next.value,
     );
   else element.value = next.value;
-  element.setSelectionRange(next.start, next.end);
-  if (element instanceof HTMLTextAreaElement && next.direction)
-    element.setSelectionRange(next.start, next.end, next.direction);
+  element.setSelectionRange(next.start, next.end, next.direction);
   const event = new InputEvent("input", { bubbles: true, inputType: "insertReplacementText" });
   edits.set(event, { before, group });
   element.dispatchEvent(event);

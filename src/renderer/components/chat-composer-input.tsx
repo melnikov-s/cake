@@ -115,9 +115,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
               if (!target.isConnected) return;
               target.focus({ preventScroll: true });
               if (target !== input || input.value !== selection.value) return;
-              if (input instanceof HTMLTextAreaElement)
-                input.setSelectionRange(selection.start, selection.end, selection.direction);
-              else input.setSelectionRange(selection.start, selection.end);
+              input.setSelectionRange(selection.start, selection.end, selection.direction);
             },
           });
         },

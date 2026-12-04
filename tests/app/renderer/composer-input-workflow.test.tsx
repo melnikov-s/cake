@@ -21,6 +21,7 @@ describe("Composer input projection workflow", () => {
     await fixture.user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
     await waitFor(() => expect(input.value).toBe(""));
+    act(() => input.focus());
     fireEvent.keyDown(input, { key: "z", metaKey: true });
     expect(input.value).toBe("");
     await fixture.user.type(input, "Next draft");

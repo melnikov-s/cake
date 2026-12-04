@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { useOptionalStore } from "r-state-tree/react";
 import type { ComposerInputElement } from "../lib/composer-input-element";
 import { DictationStore, type DictationTarget } from "../stores/DictationStore";
-import { applyInputEdit } from "../lib/input-edit";
+import { applyInputEdit, inputSelection } from "../lib/input-edit";
 
 /** DOM-only adapter: the Store owns capture, focus generations, and inference policy. */
 export function useDictationInput(
@@ -26,9 +26,7 @@ export function useDictationInput(
     before: "",
     after: "",
     value: "",
-    original: "",
-    selectionStart: -1,
-    selectionEnd: -1,
+    original: { value: "", start: 0, end: 0 },
     start: -1,
     caret: -1,
   });
@@ -55,15 +53,14 @@ export function useDictationInput(
       const element = input.current;
       if (!enabledRef.current || !element) return;
       editGroup.current = Symbol("input edit");
+      const original = inputSelection(element);
       insertion.current = {
-        before: element.value.slice(0, element.selectionStart),
-        after: element.value.slice(element.selectionEnd),
-        value: element.value,
-        original: element.value,
-        selectionStart: element.selectionStart,
-        selectionEnd: element.selectionEnd,
-        start: element.selectionStart,
-        caret: element.selectionEnd,
+        before: original.value.slice(0, original.start),
+        after: original.value.slice(original.end),
+        value: original.value,
+        original,
+        start: original.start,
+        caret: original.end,
       };
     },
     replace(text, discard = false) {
@@ -84,20 +81,23 @@ export function useDictationInput(
       const prefix = range.before && !/\s$/.test(range.before) ? " " : "";
       const suffix = range.after && !/^\s/.test(range.after) ? " " : "";
       const speech = text.trim() ? prefix + text.trim() + suffix : "";
-      const value = discard ? range.original : range.before + speech + range.after;
-      const start = discard ? range.selectionStart : range.before.length + speech.length;
-      const caret = discard ? range.selectionEnd : start;
+      const caret = range.before.length + speech.length;
+      const next = discard
+        ? range.original
+        : { value: range.before + speech + range.after, start: caret, end: caret };
       inserting.current = true;
       try {
-        insertion.current = { ...range, value, start, caret };
-        flushSync(() => applyInputEdit(element, { value, start, end: caret }, editGroup.current));
+        insertion.current = { ...range, value: next.value, start: next.start, caret: next.end };
+        flushSync(() => applyInputEdit(element, next, editGroup.current));
         // Programmatic value/selection updates do not reveal the tail like native typing.
         // Measure after React commits so content-sized inputs have their final height.
         element.scrollTop = element.scrollHeight;
       } finally {
         inserting.current = false;
       }
-      return speech ? { value, start: range.before.length, end: caret } : undefined;
+      return !discard && speech
+        ? { value: next.value, start: range.before.length, end: caret }
+        : undefined;
     },
   });
 

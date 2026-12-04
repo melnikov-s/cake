@@ -1,8 +1,10 @@
+import type { ComposerInputElement } from "./composer-input-element";
+
 export interface InputSelection {
   value: string;
   start: number;
   end: number;
-  direction?: "forward" | "backward" | "none";
+  direction?: ComposerInputElement["selectionDirection"];
 }
 
 interface Edit {

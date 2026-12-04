@@ -85,13 +85,16 @@ it("groups application revisions, then ordinary typing/deletion, without sharing
     applyInputEdit(input, { value: "Partial", start: 7, end: 7 }, group);
     applyInputEdit(input, { value: "Final", start: 5, end: 5 }, group);
   });
-  fireEvent.keyDown(other, { key: "z", metaKey: true });
+  const user = userEvent.setup();
+  await user.click(other);
+  expect(fireEvent.keyDown(input, { key: "z", metaKey: true })).toBe(true);
+  expect(input.value).toBe("Final");
   expect(other.value).toBe("Independent");
+  act(() => input.focus());
   fireEvent.keyDown(input, { key: "z", metaKey: true });
   expect(input.value).toBe("Original draft");
   fireEvent.keyDown(input, { key: "z", shiftKey: true, metaKey: true });
   expect(input.value).toBe("Final");
-  const user = userEvent.setup();
   await user.type(input, " text{Backspace}");
   expect(input.value).toBe("Final tex");
   fireEvent.keyDown(input, { key: "z", metaKey: true });

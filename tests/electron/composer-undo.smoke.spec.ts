@@ -1,6 +1,9 @@
 import { rm } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { dictationFixture } from "./fixtures/dictation";
+import { fixtureTextReply, startFixtureModelServer } from "./fixtures/fixture-model";
+import { openSession } from "./fixtures/workspace-navigation";
+import type { ComposerInputElement } from "../../src/renderer/lib/composer-input-element";
 import { serializeModelReference } from "../../src/contracts/model-presets/model-reference";
 
 const modelToken = serializeModelReference({
@@ -120,18 +123,32 @@ test("model-reference input undo covers cut, paste, replacement and redo", async
     const page = await application.firstWindow();
     const composer = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
     await expect(composer).toBeVisible({ timeout: 20_000 });
-    await composer.fill(modelToken + " Original");
-    await expect(composer.getByRole("button", { name: /Edit model reference/ })).toBeVisible();
+    const original = modelToken + " Original";
+    await composer.fill(original);
+    const chip = composer.getByRole("button", { name: /Edit model reference/ });
+    await expect(chip).toBeVisible();
+    await chip.focus();
+    await page.keyboard.press("ControlOrMeta+z");
+    // The shortcut bubbles through the composer but the chip, not the editor, has focus.
+    await expect(chip).toBeFocused();
+    await expect(composer).toContainText("Original");
+
     await composer.focus();
-    await composer.press("ControlOrMeta+a");
+    await composer.evaluate((element: ComposerInputElement, end) => {
+      element.setSelectionRange(0, end, "backward");
+    }, original.length);
     await composer.press("ControlOrMeta+x");
     await expect(composer).toHaveText("");
     await composer.press("ControlOrMeta+z");
-    await expect(composer.getByRole("button", { name: /Edit model reference/ })).toBeVisible();
-    await expect(composer).toContainText("Original");
-    expect(await composer.evaluate((element) => Reflect.get(element, "value"))).toBe(
-      modelToken + " Original",
-    );
+    await expect(chip).toBeVisible();
+    expect(
+      await composer.evaluate((element: ComposerInputElement) => [
+        element.value,
+        element.selectionStart,
+        element.selectionEnd,
+        element.selectionDirection,
+      ]),
+    ).toEqual([original, 0, original.length, "backward"]);
     await composer.press("ControlOrMeta+Shift+z");
     await expect(composer).toHaveText("");
     await composer.press("ControlOrMeta+v");
@@ -156,35 +173,92 @@ test("model-reference input undo covers cut, paste, replacement and redo", async
   }
 });
 
-test("composer replacement undo restores the selected draft and groups streaming updates", async () => {
-  const { root, configure, launch } = await dictationFixture({ dictationEnabled: true });
-  await configure({ ready: true, speech: false, text: "" });
-  const application = await launch();
+test("committed dictation undoes as one edit and cannot be recovered after Send", async () => {
+  test.setTimeout(60_000);
+  const server = await startFixtureModelServer({
+    assistant: () => fixtureTextReply("Received the draft."),
+  });
   try {
-    const page = await application.firstWindow();
-    const composer = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
-    await expect(composer).toBeVisible({ timeout: 20_000 });
-    await composer.click();
-    await composer.pressSequentially("Important original draft");
-    await composer.press("ControlOrMeta+a");
-    await configure({ ready: true, speech: true, text: "Replacement" });
-    await expect(composer).toHaveValue("Replacement");
-    await configure({ ready: true, speech: true, text: "Replacement complete" });
-    await expect(composer).toHaveValue("Replacement complete");
-    await composer.press("Escape");
-    await composer.press("ControlOrMeta+z");
-    await expect(composer).toHaveValue("Important original draft");
-    await expect(composer).toBeFocused();
-    expect(
-      await composer.evaluate((element: HTMLTextAreaElement) => [
-        element.selectionStart,
-        element.selectionEnd,
-      ]),
-    ).toEqual([0, "Important original draft".length]);
-    await composer.press("ControlOrMeta+Shift+z");
-    await expect(composer).toHaveValue("Replacement complete");
+    // Voice Send opts into pause-delimited utterances. We never speak its send phrase.
+    const { root, configure, launch } = await dictationFixture({
+      dictationEnabled: true,
+      voiceSend: true,
+      providerUrl: server.baseUrl,
+    });
+    try {
+      await configure({ ready: true, speech: false, text: "" });
+      const application = await launch();
+      try {
+        const page = await application.firstWindow();
+        await openSession(page, "Explain this");
+        const composer = page.getByRole("combobox", { name: "Message", exact: true });
+        await expect(composer).toBeVisible({ timeout: 20_000 });
+        await composer.click();
+        await expect(page.locator('[data-slot="dictation-indicator"]')).toHaveText("Listening");
+        const original = "Important original draft";
+        await composer.pressSequentially(original);
+        await composer.press(process.platform === "darwin" ? "Meta+Shift+ArrowLeft" : "Shift+Home");
+        const selection = () =>
+          composer.evaluate((element: HTMLTextAreaElement) => [
+            element.selectionStart,
+            element.selectionEnd,
+            element.selectionDirection,
+          ]);
+        expect(await selection()).toEqual([0, original.length, "backward"]);
+
+        await configure({ ready: true, speech: true, text: "Replacement" });
+        await expect(composer).toHaveValue("Replacement");
+        await configure({ ready: true, speech: true, text: "Replacement almost" });
+        await expect(composer).toHaveValue("Replacement almost");
+        const final = "Replacement complete.";
+        await configure({
+          ready: true,
+          speech: false,
+          text: "Replacement almost",
+          finalText: final,
+        });
+        await expect(composer).toHaveValue(final);
+        await configure({ ready: true, speech: false, text: "" });
+
+        await composer.press("ControlOrMeta+z");
+        await expect(composer).toHaveValue(original);
+        await expect(composer).toBeFocused();
+        expect(await selection()).toEqual([0, original.length, "backward"]);
+        await composer.press("ControlOrMeta+z");
+        await expect(composer).toHaveValue("");
+        await composer.press("ControlOrMeta+Shift+z");
+        await expect(composer).toHaveValue(original);
+        await composer.press("ControlOrMeta+Shift+z");
+        await expect(composer).toHaveValue(final);
+        expect((await selection()).slice(0, 2)).toEqual([final.length, final.length]);
+
+        // Keep a redo entry at submission as well, then prove both stacks were cleared.
+        await composer.pressSequentially(" Not sent.");
+        await composer.press("ControlOrMeta+z");
+        await expect(composer).toHaveValue(final);
+        await page.getByRole("button", { name: "Send", exact: true }).click();
+        await expect(page.getByText("Received the draft.", { exact: true })).toBeVisible();
+        expect(server.assistantRequests).toHaveLength(1);
+        expect(server.assistantRequests[0]).toContain(final);
+        expect(server.assistantRequests[0]).not.toContain("Not sent.");
+        await expect(composer).toHaveValue("");
+        await composer.focus();
+        await page.keyboard.press("ControlOrMeta+z");
+        await expect(composer).toHaveValue("");
+        await page.keyboard.press("ControlOrMeta+Shift+z");
+        await expect(composer).toHaveValue("");
+        await composer.pressSequentially("Next draft");
+        await composer.press("ControlOrMeta+z");
+        await expect(composer).toHaveValue("");
+        await composer.press("ControlOrMeta+Shift+z");
+        await expect(composer).toHaveValue("Next draft");
+      } finally {
+        await application.close();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   } finally {
-    await application.close();
-    await rm(root, { recursive: true, force: true });
+    await server.close();
   }
 });

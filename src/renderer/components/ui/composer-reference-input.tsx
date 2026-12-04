@@ -48,22 +48,34 @@ function offsetAt(root: Node, node: Node, offset: number): number {
   return result;
 }
 
-function selection(root: HTMLElement): [number, number] {
+function selection(
+  root: HTMLElement,
+): [number, number, ComposerInputElement["selectionDirection"]] {
   const current = window.getSelection();
   if (
     !current?.rangeCount ||
     !root.contains(current.anchorNode) ||
     !root.contains(current.focusNode)
   )
-    return [nodeText(root).length, nodeText(root).length];
+    return [nodeText(root).length, nodeText(root).length, "none"];
   const range = current.getRangeAt(0);
   return [
     offsetAt(root, range.startContainer, range.startOffset),
     offsetAt(root, range.endContainer, range.endOffset),
+    current.isCollapsed
+      ? "none"
+      : current.anchorNode === range.startContainer && current.anchorOffset === range.startOffset
+        ? "forward"
+        : "backward",
   ];
 }
 
-function setSelection(root: HTMLElement, start: number, end: number) {
+function setSelection(
+  root: HTMLElement,
+  start: number,
+  end: number,
+  direction?: ComposerInputElement["selectionDirection"],
+) {
   const point = (offset: number): [Node, number] => {
     let remaining = offset;
     for (let index = 0; index < root.childNodes.length; index++) {
@@ -77,12 +89,8 @@ function setSelection(root: HTMLElement, start: number, end: number) {
     }
     return [root, root.childNodes.length];
   };
-  const range = document.createRange();
-  range.setStart(...point(start));
-  range.setEnd(...point(end));
-  const current = window.getSelection();
-  current?.removeAllRanges();
-  current?.addRange(range);
+  const [anchor, focus] = direction === "backward" ? [end, start] : [start, end];
+  window.getSelection()?.setBaseAndExtent(...point(anchor), ...point(focus));
 }
 
 /** Small atomic-token editor. The authoritative value remains ordinary message text. */
@@ -188,11 +196,16 @@ export function ComposerReferenceInput({
       },
       selectionStart: { configurable: true, get: () => selection(root)[0] },
       selectionEnd: { configurable: true, get: () => selection(root)[1] },
+      selectionDirection: { configurable: true, get: () => selection(root)[2] },
       disabled: { configurable: true, get: () => false },
       readOnly: { configurable: true, get: () => false },
       setSelectionRange: {
         configurable: true,
-        value: (start: number, end: number) => setSelection(root, start, end),
+        value: (
+          start: number,
+          end: number,
+          direction?: ComposerInputElement["selectionDirection"],
+        ) => setSelection(root, start, end, direction),
       },
     });
     textInput.current = root;
@@ -202,9 +215,10 @@ export function ComposerReferenceInput({
     const root = element.current!;
     if (nodeText(root) === value) return;
     const focused = document.activeElement === root;
-    const [start, end] = selection(root);
+    const [start, end, direction] = selection(root);
     render(root, value);
-    if (focused) setSelection(root, Math.min(start, value.length), Math.min(end, value.length));
+    if (focused)
+      setSelection(root, Math.min(start, value.length), Math.min(end, value.length), direction);
   }, [value]);
   useLayoutEffect(() => {
     element.current

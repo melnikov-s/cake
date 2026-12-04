@@ -31,8 +31,12 @@ export function useInputEditHistory(
     if (renderedValue === authoritativeValue && state.current.value !== renderedValue) {
       state.record(state.current, inputSelection(element), "replacement", performance.now());
     }
+    const ownsShortcut = (event: Event) =>
+      event.target === element &&
+      element.ownerDocument.activeElement === element &&
+      !element.disabled &&
+      !element.readOnly;
     const restore = (redo: boolean) => {
-      if (element.disabled || element.readOnly) return;
       const next = redo ? state.redo() : state.undo();
       pending.current = undefined;
       if (!next) return;
@@ -44,15 +48,18 @@ export function useInputEditHistory(
       }
     };
     const beforeInput = (event: InputEvent) => {
+      if (event.target !== element) return;
       if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
-        event.preventDefault();
-        restore(event.inputType === "historyRedo");
+        if (ownsShortcut(event) && event.cancelable && !event.defaultPrevented) {
+          event.preventDefault();
+          restore(event.inputType === "historyRedo");
+        }
         return;
       }
       pending.current = inputSelection(element);
     };
     const changed = (event: Event) => {
-      if (replaying.current) return;
+      if (replaying.current || event.target !== element) return;
       const next = inputSelection(element);
       const kind = event instanceof InputEvent ? event.inputType : "replacement";
       const edit = inputEditDetails(event);
@@ -67,7 +74,14 @@ export function useInputEditHistory(
     };
     const selected = () => state.select(inputSelection(element));
     const keyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.altKey) return;
+      if (
+        !ownsShortcut(event) ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.altKey
+      )
+        return;
       const key = event.key.toLowerCase();
       const undo = (event.metaKey || event.ctrlKey) && key === "z";
       const redo = event.ctrlKey && !event.metaKey && key === "y";

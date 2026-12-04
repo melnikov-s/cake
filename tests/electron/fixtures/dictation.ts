@@ -12,6 +12,7 @@ export async function dictationFixture(
   options: {
     dictationEnabled?: boolean;
     firstSpeaker?: boolean;
+    voiceSend?: boolean;
     preventAutomaticRefocus?: boolean;
     modelReferences?: boolean;
     providerUrl?: string;
@@ -130,8 +131,15 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
             }),
           }
         : {}),
-      ...(options.firstSpeaker
-        ? { speechInputSettingsStore: store({ preferences: { dictationFirstSpeaker: true } }) }
+      ...(options.firstSpeaker || options.voiceSend
+        ? {
+            speechInputSettingsStore: store({
+              preferences: {
+                dictationFirstSpeaker: options.firstSpeaker ?? false,
+                dictationVoiceSend: options.voiceSend ?? false,
+              },
+            }),
+          }
         : {}),
     }),
   );
