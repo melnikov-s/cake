@@ -8,16 +8,21 @@ import { ComposerDraftStore } from "./ComposerDraftStore";
 import {
   ConversationDeliveryStore,
   type ConversationDeliveryInput,
+  type ConversationDeliveryStoreProps,
 } from "./ConversationDeliveryStore";
 import { PendingSessionDraftStore, type PendingSessionPrompt } from "./PendingSessionDraftStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import type { WorktreeDraftChoice } from "./WorktreeCreationStore";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
+import type { SubmittedDictationCleanup } from "./DictationStore";
 
 export type ComposerDeliveryInput = ConversationDeliveryInput;
 
-export interface ConversationComposerStoreProps {
+export interface ConversationComposerStoreProps extends Pick<
+  ConversationDeliveryStoreProps,
+  "retainTranscript" | "captureReviewContext"
+> {
   projectPath?(): string | undefined;
   sessionId(): string | undefined;
   canonicalParts(): UiPart[];
@@ -73,6 +78,8 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     return createStore(ConversationDeliveryStore, {
       sessionId: this.props.sessionId,
       canonicalParts: this.props.canonicalParts,
+      retainTranscript: this.props.retainTranscript,
+      captureReviewContext: this.props.captureReviewContext,
       isStreaming: this.props.isStreaming,
       deliver: this.props.deliver,
       editMessage: this.props.editMessage,
@@ -127,6 +134,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     renderUserMessageAsMarkdown = false,
     onSubmitted?: () => void,
     resumeQueue?: boolean,
+    dictationCleanup?: SubmittedDictationCleanup,
   ) {
     if (!this.props.canSubmit()) return;
     this.clearError();
@@ -180,6 +188,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
         true,
         renderUserMessageAsMarkdown,
         resumeQueue,
+        dictationCleanup,
       );
       onSubmitted?.();
       return delivery;

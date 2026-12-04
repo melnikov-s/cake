@@ -168,13 +168,16 @@ export const ChatTextMessage = forwardRef<
   const workerTitle = worker ? subagentTaskTitle(workerTask ?? recordedTask) : undefined;
   const assistant = part.role === "assistant";
   const scheduled = part.scheduled ? describeScheduledOrigin(part.scheduled) : undefined;
+  const processing = part.deliveryState === "processing";
   const userLabel = scheduled
     ? `You · ${scheduled.summary}`
-    : part.deliveryState === "sending"
-      ? "You · sending"
-      : part.draft
-        ? "You · draft"
-        : "You";
+    : processing
+      ? "You · processing"
+      : part.deliveryState === "sending"
+        ? "You · sending"
+        : part.draft
+          ? "You · draft"
+          : "You";
   if (!agentMessage && !text.trim() && !beforeContent) return null;
   const BodyMarkdown = report || part.crossSession || agentSource ? ReportMessageBody : Markdown;
   const content = (agentMessage ? text : text.trim()) ? (
@@ -229,6 +232,7 @@ export const ChatTextMessage = forwardRef<
       ref={ref}
       data-slot={report ? "subagent-report" : "message"}
       aria-label={report ? subagentReportHeading(report) : undefined}
+      aria-busy={processing || undefined}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       // A session message owns its action bar, including its own fullscreen reader.
@@ -239,6 +243,7 @@ export const ChatTextMessage = forwardRef<
         assistant || report || part.crossSession || agentSource
           ? "mr-auto w-full"
           : "ml-auto w-fit max-w-[min(85%,40rem)]",
+        processing && "opacity-50",
       )}
     >
       {!assistant &&

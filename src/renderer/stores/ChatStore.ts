@@ -9,7 +9,7 @@ import type { SessionPurpose } from "../../contracts/project-sessions/session-pu
 import { child, computed, createStore, snapshot, Store } from "r-state-tree";
 import { ChatPresentationContext } from "./context/ChatPresentationContext";
 import { DictationContext } from "./context/DictationContext";
-import type { DictationSubmission } from "./DictationStore";
+import type { DictationSubmission, SubmittedDictationCleanup } from "./DictationStore";
 import { MessageReferencePreviewStore } from "./MessageReferencePreviewStore";
 import { incomingMessageReferences } from "../lib/incoming-message-references";
 import { messageReplyContext, messageReplyQuote } from "../lib/message-reply-context";
@@ -101,6 +101,8 @@ export interface ChatStoreProps {
   draft?(): string;
   setDraft?(value: string): void;
   canSubmit(draft: string): boolean;
+  /** This input port can accept and project a message before cleanup finishes. */
+  deferredDictationCleanup?: boolean;
   submit(
     draft: string,
     options?: {
@@ -108,6 +110,7 @@ export interface ChatStoreProps {
       /** The Store consumed and projected this input, before asynchronous delivery. */
       onSubmitted?(): void;
       resumeQueue?: boolean;
+      dictationCleanup?: SubmittedDictationCleanup;
     },
   ): Promise<boolean | void | { turnId: string }>;
   sendQueuedToSideChat?(id: string): Promise<void>;
@@ -843,7 +846,10 @@ export class ChatStore extends Store<ChatStoreProps> {
     let submission: DictationSubmission | undefined;
     let accepted = false;
     try {
-      if (!this.editingMessage && !empty) submission = await dictation?.prepareSubmission(this.id);
+      const deferCleanup =
+        this.props.deferredDictationCleanup && !this.submitsAsDraft && !this.isDraftSession;
+      if (!this.editingMessage && !empty)
+        submission = await dictation?.prepareSubmission(this.id, deferCleanup);
       if (submission) {
         if (!submission.ready) return false;
         // Final recognition updates the bound draft before admission takes its snapshot.
@@ -885,6 +891,10 @@ export class ChatStore extends Store<ChatStoreProps> {
         renderUserMessageAsMarkdown:
           options?.renderUserMessageAsMarkdown ?? shouldRenderMarkdown(value),
         onSubmitted: revealSubmission,
+        dictationCleanup:
+          deferCleanup && submission
+            ? dictation?.takeSubmittedCleanup(submission, value)
+            : undefined,
         ...(composerSubmission ? { resumeQueue: true } : null),
       });
       accepted = submitted !== false;

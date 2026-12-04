@@ -11,6 +11,8 @@ import { TranscriptAttachmentImagesStore } from "./TranscriptAttachmentImagesSto
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
+import type { SubmittedDictationCleanup } from "./DictationStore";
+import type { ReviewChatContext } from "../../contracts/reviews/review-chat-context";
 
 export interface ConversationDeliveryInput {
   sessionId: string;
@@ -20,6 +22,7 @@ export interface ConversationDeliveryInput {
   renderUserMessageAsMarkdown: boolean;
   presentationMode?: ProjectSessionPresentationMode;
   artifactPresentation?: ViewContext | null;
+  reviewContext?: ReviewChatContext;
   /** Captured once per input; implementation carries it through existing delivery, not a new queue. */
   responseMode?: ConversationResponseMode;
   /** Aborted when the person cancels a send that is taking too long. */
@@ -35,6 +38,8 @@ export const DELIVERY_STALL_MS = 10_000;
 export interface ConversationDeliveryStoreProps {
   sessionId(): string | undefined;
   canonicalParts(): UiPart[];
+  retainTranscript?(): () => void;
+  captureReviewContext?(): ReviewChatContext | undefined;
   isStreaming(): boolean;
   deliver(input: ConversationDeliveryInput): Promise<boolean | void | { turnId: string }>;
   editMessage(
@@ -59,6 +64,8 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
   /** The send that has waited past DELIVERY_STALL_MS; the composer offers Cancel for it. */
   stalledOperationId: string | undefined;
   private stalledController: AbortController | undefined;
+  /** Composer admissions behind dictation cleanup cannot overtake it. */
+  private preparingAdmission: Promise<unknown> | undefined;
 
   @child
   get optimisticUserMessages(): OptimisticUserMessagesStore {
@@ -87,6 +94,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     restoreOnError: boolean,
     renderUserMessageAsMarkdown: boolean,
     resumeQueue?: boolean,
+    dictationCleanup?: SubmittedDictationCleanup,
   ): Promise<boolean | { turnId: string }> {
     const sessionId = this.props.sessionId();
     if (!sessionId || (!text && attachments.length === 0)) return false;
@@ -97,31 +105,90 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
 
     const operationId = this.props.operations.start(this.props.operationOwner);
     const controller = new AbortController();
-    const stallTimer = setTimeout(() => {
-      this.stalledOperationId = operationId;
-      this.stalledController = controller;
-    }, DELIVERY_STALL_MS);
+    const previous = this.preparingAdmission;
+    const preparing = Boolean(dictationCleanup || previous);
     // Slash input can complete without creating any Pi transcript message.
-    // Let Pi project a user entry only if the command actually produces one.
-    if (!text.startsWith("/"))
-      this.addPending(operationId, text, attachments, delivery, renderUserMessageAsMarkdown);
+    if (!text.startsWith("/")) {
+      const state = dictationCleanup ? "processing" : this.deliveryState(delivery);
+      this.optimisticUserMessages.add(
+        operationId,
+        text,
+        attachments,
+        state,
+        renderUserMessageAsMarkdown,
+        undefined,
+        preparing,
+      );
+    }
+    const input: ConversationDeliveryInput = {
+      sessionId,
+      text,
+      attachments,
+      delivery,
+      renderUserMessageAsMarkdown,
+      responseMode: this.props.responseMode?.() ?? "text",
+      artifactPresentation: ArtifactPresentationContext.consume(this)?.capture(sessionId),
+      reviewContext: this.props.captureReviewContext?.(),
+      signal: controller.signal,
+      clientId: operationId,
+      ...(resumeQueue ? { resumeQueue: true } : null),
+      presentationMode: this.props.presentationMode?.(),
+    };
+    if (!preparing) return this.admit(operationId, input, controller, restoreOnError);
+    const release = this.props.retainTranscript?.();
+    const pending = this.admit(
+      operationId,
+      input,
+      controller,
+      restoreOnError,
+      previous,
+      dictationCleanup,
+    ).finally(() => {
+      if (this.preparingAdmission === pending) this.preparingAdmission = undefined;
+      release?.();
+    });
+    this.preparingAdmission = pending;
+    // The preview and its reserved admission ID already exist. The agent will only
+    // receive the finalized input, after all earlier composer admissions settle.
+    return dictationCleanup ? { turnId: operationId } : pending;
+  }
+
+  private async admit(
+    operationId: string,
+    input: ConversationDeliveryInput,
+    controller: AbortController,
+    restoreOnError: boolean,
+    previous?: Promise<unknown>,
+    dictationCleanup?: SubmittedDictationCleanup,
+  ): Promise<boolean | { turnId: string }> {
+    let text = input.text;
+    const { attachments } = input;
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const presentationMode = this.props.presentationMode?.();
-      const responseMode = this.props.responseMode?.() ?? "text";
-      const delivered = await untilAborted(
-        this.props.deliver({
-          sessionId,
+      if (previous) await previous;
+      if (this.signal.aborted) return false;
+      if (dictationCleanup) {
+        try {
+          const cleaned = (await dictationCleanup(this.signal)).trim();
+          // Cleanup cannot turn a message into a command or erase a text-only send.
+          if ((cleaned || attachments.length) && !/^[!/]/.test(cleaned)) text = cleaned;
+        } catch {
+          // Use the accepted raw draft if optional cleanup failed.
+        }
+      }
+      if (this.signal.aborted) return false;
+      if (previous || dictationCleanup)
+        this.optimisticUserMessages.finalize(
+          operationId,
           text,
-          attachments,
-          delivery,
-          renderUserMessageAsMarkdown,
-          responseMode,
-          artifactPresentation: ArtifactPresentationContext.consume(this)?.capture(sessionId),
-          signal: controller.signal,
-          clientId: operationId,
-          ...(resumeQueue ? { resumeQueue: true } : null),
-          ...(presentationMode === undefined ? null : { presentationMode }),
-        }),
+          dictationCleanup ? "sending" : this.deliveryState(input.delivery),
+        );
+      stallTimer = setTimeout(() => {
+        this.stalledOperationId = operationId;
+        this.stalledController = controller;
+      }, DELIVERY_STALL_MS);
+      const delivered = await untilAborted(
+        this.props.deliver({ ...input, text }),
         controller.signal,
       );
       if (delivered === false) {
@@ -300,10 +367,14 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       operationId,
       text,
       attachments,
-      delivery === "steer" ? "steering" : this.props.isStreaming() ? "queued" : "sending",
+      this.deliveryState(delivery),
       renderUserMessageAsMarkdown,
       replacingEntryId,
     );
+  }
+
+  private deliveryState(delivery: "prompt" | "steer") {
+    return delivery === "steer" ? "steering" : this.props.isStreaming() ? "queued" : "sending";
   }
 
   private finish(operationId: string) {

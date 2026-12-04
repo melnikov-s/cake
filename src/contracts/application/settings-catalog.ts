@@ -333,7 +333,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     category: "Instructions & prompts",
     label: "Minimum characters for post-processing",
     description:
-      "Dictation and voice mode: shorter transcripts bypass utility cleanup unchanged. Counts Unicode code points, including whitespace; cleanup starts at this minimum. 0 always cleans up. Does not affect recognition or raw mode.",
+      "Automatic dictation and voice mode cleanup skips shorter transcripts. Counts Unicode code points, including whitespace. 0 removes the minimum. Manual cleanup and raw mode are unchanged.",
     value: DictationCleanupMinimumCharacters,
   }),
   setting({

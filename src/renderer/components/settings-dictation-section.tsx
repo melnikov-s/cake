@@ -100,8 +100,9 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
               Minimum characters for post-processing
             </label>
             <small id="cleanup-minimum-description" className="text-xs text-muted-foreground">
-              Dictation and voice mode skip utility cleanup for shorter transcripts. Counts Unicode
-              code points, including spaces. 0 always cleans up; raw mode is unchanged.
+              Automatic cleanup skips shorter transcripts, including when you send dictation. Counts
+              Unicode code points, including spaces. 0 removes the minimum. Manual cleanup and raw
+              mode are unchanged.
             </small>
             {invalidMinimum && (
               <small role="alert" className="text-xs text-destructive">

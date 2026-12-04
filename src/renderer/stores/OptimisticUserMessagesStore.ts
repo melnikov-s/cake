@@ -12,6 +12,7 @@ interface PendingUserMessage {
   turnId?: string;
   canonicalPartCount: number;
   expectedOccurrence: number;
+  awaitingPreparation?: boolean;
   replacingEntryId?: string;
   text: string;
   attachments: Attachment[];
@@ -113,9 +114,10 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
     id: string,
     text: string,
     attachments: Attachment[],
-    deliveryState: "sending" | "steering" | "queued",
+    deliveryState: NonNullable<Extract<UiPart, { kind: "text" }>["deliveryState"]>,
     renderUserMessageAsMarkdown: boolean,
     replacingEntryId?: string,
+    awaitingPreparation = false,
   ) {
     const attachmentParts = attachments.flatMap((attachment, index): UiPart[] => {
       if (attachment.kind === "text" || attachment.kind === "input" || attachment.kind === "file")
@@ -221,11 +223,34 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
         earlierPendingCount +
         1,
       replacingEntryId,
+      awaitingPreparation,
       text,
       attachments: attachments.map((attachment) => ({ ...attachment })),
       parts,
     });
     return id;
+  }
+
+  /** Reconcile the existing preview before sending its final text to the runtime. */
+  finalize(id: string, text: string, deliveryState: "sending" | "steering" | "queued") {
+    const index = this.pending.findIndex((message) => message.id === id);
+    const message = this.pending[index];
+    if (!message) return;
+    const parts = message.parts.map((part) =>
+      part.kind === "text" ? { ...part, text, deliveryState } : part,
+    );
+    const ahead = this.pending
+      .slice(0, index)
+      .filter(
+        (entry) => entry.text === text && this.sameNonTextIdentity(entry.parts, parts),
+      ).length;
+    this.pending.splice(index, 1, {
+      ...message,
+      awaitingPreparation: false,
+      text,
+      parts,
+      expectedOccurrence: this.occurrenceCount(text, parts) + ahead + 1,
+    });
   }
 
   remove(id: string) {
@@ -281,6 +306,7 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
   }
 
   private isReconciled(message: PendingUserMessage) {
+    if (message.awaitingPreparation) return false;
     const canonical = this.props.canonicalParts();
     // A queue row carries its stored input's turn id: the sender's id, or the id admission
     // returned. Text matching only remains for consumed transcript messages.

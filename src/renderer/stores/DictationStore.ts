@@ -19,7 +19,8 @@ import { openSpeechCapture, SpeechCaptureBacklogError } from "../dictation/speec
 import { recordVoiceDiagnostic } from "../speech/diagnostics";
 import { createReusableMicrophone } from "../dictation/reusable-microphone";
 import { DictationVocabularyStore } from "./DictationVocabularyStore";
-import type { ProvisionalTextSpan } from "../dictation/provisional-text";
+import { replaceProvisionalText, type ProvisionalTextSpan } from "../dictation/provisional-text";
+import { meetsDictationCleanupMinimum } from "../../contracts/dictation/cleanup-minimum";
 
 export interface DictationTarget {
   readonly id: string;
@@ -36,6 +37,7 @@ export interface DictationSubmission {
   readonly target: DictationTarget;
   ready: boolean;
 }
+export type SubmittedDictationCleanup = (signal: AbortSignal) => Promise<string>;
 interface Utterance {
   /** Short desktop-log correlation ID for this startup attempt; never content. */
   attempt: string;
@@ -150,6 +152,7 @@ export class DictationStore extends Store<{
   client: Client["dictation"];
   microphone: Microphone;
   postProcess: Client["workspaces"]["postProcessDictation"];
+  cleanupMinimumCharacters?(): number;
   beforeCapture?(): Promise<void>;
   canReleaseRecognition?(): boolean;
 }> {
@@ -708,22 +711,41 @@ export class DictationStore extends Store<{
     if (this.utterance && !this.utterance.finishing) this.sealComposerSpeech(this.utterance, false);
     this.pauseCapture("stopped");
   }
-  async prepareSubmission(owner: string): Promise<DictationSubmission | undefined> {
+  async prepareSubmission(
+    owner: string,
+    deferComposerCleanup = false,
+  ): Promise<DictationSubmission | undefined> {
     const target = this.target ?? this.composerRaw?.target;
     if (!target || target.submissionOwner?.() !== owner) return;
     const ticket: DictationSubmission = { target, ready: true };
     this.submission = ticket;
-    if (this.phase === "listening") ticket.ready = await this.finish(target.id);
+    if (this.phase === "listening") ticket.ready = await this.finish(target.id, false);
     else if (this.phase === "finishing") ticket.ready = (await this.utterance?.completion) ?? false;
-    else {
-      if (this.phase === "preparing") {
-        this.endUtterance(true, "submitted");
-        this.phase = "paused";
-      }
-      await this.cleanComposerForSend(target);
+    else if (this.phase === "preparing") {
+      this.endUtterance(true, "submitted");
+      this.phase = "paused";
     }
+    if (ticket.ready && this.submission === ticket && !deferComposerCleanup)
+      await this.cleanComposerForSend(target);
     if (this.submission !== ticket) ticket.ready = false;
     return ticket;
+  }
+
+  /** Transfer the validated span to delivery; edits and focus cannot change the accepted input. */
+  takeSubmittedCleanup(
+    ticket: DictationSubmission,
+    draft: string,
+  ): SubmittedDictationCleanup | undefined {
+    const entry = this.composerRaw;
+    if (this.submission !== ticket || entry?.target !== ticket.target) return;
+    this.hideComposerCleanup();
+    this.composerRaw = undefined;
+    const { span } = entry;
+    if (span.value !== draft || /^[!/]/.test(draft.trimStart())) return;
+    const raw = draft.slice(span.start, span.end).trim();
+    if (!meetsDictationCleanupMinimum(raw, this.props.cleanupMinimumCharacters?.())) return;
+    const postProcess = this.props.postProcess;
+    return async (signal) => replaceProvisionalText(span, await postProcess(raw, { signal }));
   }
   completeSubmission(ticket: DictationSubmission | undefined, submitted: boolean) {
     if (!ticket || this.submission !== ticket) return;
@@ -1162,7 +1184,7 @@ export class DictationStore extends Store<{
     if (!offer || offer.targetId !== id || offer.status === "cleaning" || !entry || !run) return;
     const cleaning: ComposerCleanupOffer = { ...offer, status: "cleaning" };
     this.composerCleanupOffer = cleaning;
-    const result = await this.requestComposerCleanup(entry);
+    const result = await this.requestComposerCleanup(entry, true);
     if (this.composerCleanupOffer === cleaning)
       this.composerCleanupOffer = result === "failed" ? { ...offer, status: "failed" } : undefined;
   }
@@ -1175,17 +1197,20 @@ export class DictationStore extends Store<{
     // Enter's replay through the normal Send path must not make a second attempt.
     if (this.composerRaw === entry) this.composerRaw = undefined;
   }
-  private async requestComposerCleanup(entry: NonNullable<DictationStore["composerRaw"]>) {
+  private async requestComposerCleanup(
+    entry: NonNullable<DictationStore["composerRaw"]>,
+    explicit = false,
+  ) {
     const { target, span } = entry;
+    const raw = span.value.slice(span.start, span.end).trim();
+    if (!explicit && !meetsDictationCleanupMinimum(raw, this.props.cleanupMinimumCharacters?.()))
+      return "skipped";
     const controller = new AbortController();
     this.composerCleanupRequest = controller;
     const signal = AbortSignal.any([this.signal, controller.signal]);
     let text: string;
     try {
-      text = await this.props.postProcess(span.value.slice(span.start, span.end).trim(), {
-        signal,
-        explicit: true,
-      });
+      text = await this.props.postProcess(raw, { signal, explicit });
     } catch {
       return signal.aborted ? "stale" : "failed";
     } finally {

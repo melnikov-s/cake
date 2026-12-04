@@ -6,14 +6,16 @@ import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakePiModels } from "../../helpers/fakes/piModels";
 
 /** Real shared cleanup policy; only application storage and model I/O are faked. */
-export function speechCleanupFixture(minimumCharacters = 280) {
+export function speechCleanupFixture(minimumCharacters?: number) {
   const complete = vi.fn(() => Effect.succeed('{"text":"Cleaned speech."}'));
   const layer = Layer.merge(
     fakeApplicationState({
       snapshot: () => ({
         ...defaultApplicationState(),
         utilityModel: { provider: "fixture", modelId: "utility", thinkingLevel: "off" },
-        dictationCleanupMinimumCharacters: minimumCharacters,
+        ...(minimumCharacters === undefined
+          ? null
+          : { dictationCleanupMinimumCharacters: minimumCharacters }),
       }),
     }),
     fakePiModels({ complete }),

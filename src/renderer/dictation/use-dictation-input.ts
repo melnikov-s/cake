@@ -4,7 +4,7 @@ import { useOptionalStore } from "r-state-tree/react";
 import type { ComposerInputElement } from "../lib/composer-input-element";
 import { DictationStore, type DictationTarget } from "../stores/DictationStore";
 import { applyInputEdit, inputSelection } from "../lib/input-edit";
-import type { ProvisionalTextSpan } from "./provisional-text";
+import { replaceProvisionalText, type ProvisionalTextSpan } from "./provisional-text";
 
 /** DOM-only adapter: the Store owns capture, focus generations, and inference policy. */
 export function useDictationInput(
@@ -65,22 +65,16 @@ export function useDictationInput(
           element.value !== span.value
         )
           return false;
-        const original = span.value.slice(span.start, span.end);
-        const speech = text.trim()
-          ? (original.match(/^\s*/)?.[0] ?? "") + text.trim() + (original.match(/\s*$/)?.[0] ?? "")
-          : "";
+        const value = replaceProvisionalText(span, text);
+        const delta = value.length - span.value.length;
         const previous = inputSelection(element);
         const move = (offset: number) =>
-          offset <= span.start
-            ? offset
-            : offset >= span.end
-              ? offset + speech.length - (span.end - span.start)
-              : span.start + speech.length;
+          offset <= span.start ? offset : offset >= span.end ? offset + delta : span.end + delta;
         inserting.current = true;
         try {
           flushSync(() =>
             applyInputEdit(element, {
-              value: span.value.slice(0, span.start) + speech + span.value.slice(span.end),
+              value,
               start: move(previous.start),
               end: move(previous.end),
               direction: previous.direction,
@@ -266,7 +260,8 @@ export function useDictationInput(
       event.preventDefault();
       event.stopPropagation();
       const element = event.currentTarget;
-      void store.finish(id).then((finished) => {
+      // The chat's Send owner will take the sealed span along with the admitted draft.
+      void store.finish(id, !target.current.submit).then((finished) => {
         if (
           !enabledRef.current ||
           !finished ||

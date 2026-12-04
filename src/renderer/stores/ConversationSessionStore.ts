@@ -156,10 +156,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return createStore(ConversationComposerStore, {
       ...this.props.composer,
       sessionId: () => this.sessionId,
-      deliver: (input) => {
-        const context = this.props.composerContext?.();
-        return this.deliver(input, context);
-      },
+      deliver: (input) => this.deliver(input),
+      captureReviewContext: this.props.composerContext,
       editMessage: (input) =>
         this.withActiveSession(async () => {
           await this.client.sessionChats.editMessage(input, { signal: this.signal });
@@ -172,6 +170,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           );
         }),
       canonicalParts: () => this.model.uiParts,
+      retainTranscript: this.props.chat.retainTranscript,
       canSubmit: () => this.canSubmit,
       isStreaming: () => this.streaming,
       selectModel: async (value) => {
@@ -285,12 +284,14 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       placeholder: capabilities.placeholder,
       inputLabel: capabilities.inputLabel,
       canSubmit: () => this.canSubmit,
+      deferredDictationCleanup: true,
       submit: (_draft, options) =>
         this.composerStore.submit(
           undefined,
           options?.renderUserMessageAsMarkdown ?? false,
           options?.onSubmitted,
           options?.resumeQueue,
+          options?.dictationCleanup,
         ),
       userMessagePresentation: {
         setMarkdown: (entryId, renderAsMarkdown) =>
@@ -413,7 +414,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     });
   }
 
-  private async deliver(input: ComposerDeliveryInput, reviewContext?: ReviewChatContext) {
+  private async deliver(input: ComposerDeliveryInput) {
     if (this.props.configuration.deferredNewSession?.() && this.props.startSession)
       return this.props.startSession(input);
     return this.withTranscript(async () => {
@@ -432,7 +433,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           responseMode: input.responseMode ?? "text",
           ...(input.clientId === undefined ? null : { clientId: input.clientId }),
           ...(input.resumeQueue ? { resumeQueue: true } : null),
-          ...(reviewContext === undefined ? null : { reviewContext }),
+          ...(input.reviewContext === undefined ? null : { reviewContext: input.reviewContext }),
           ...(input.artifactPresentation === undefined
             ? null
             : { artifactPresentation: input.artifactPresentation }),

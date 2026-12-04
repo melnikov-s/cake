@@ -4,6 +4,7 @@ import { PiModels } from "../../services/pi/PiModels";
 import { utilityModelSelection } from "../utility-work/utilityWork";
 import { resolveCakePrompts } from "../../contracts/application/cake-prompt-defaults";
 import { ProjectError } from "../../contracts/projects/project-error";
+import { meetsDictationCleanupMinimum } from "../../contracts/dictation/cleanup-minimum";
 
 const CleanupOutput = Schema.Struct({
   text: Schema.String.check(Schema.isMaxLength(32_000)),
@@ -17,11 +18,10 @@ export const postProcessDictation = Effect.fn("Dictation.postProcess")(function*
   const application = yield* ApplicationState;
   const state = application.snapshot();
   const model = state.utilityModel;
-  // Count Unicode code points (including whitespace), not UTF-16 code units.
-  // The minimum limits automatic cleanup, not a composer action or send.
   if (
-    !text.trim() ||
-    (!explicit && Array.from(text).length < state.dictationCleanupMinimumCharacters)
+    explicit
+      ? !text.trim()
+      : !meetsDictationCleanupMinimum(text, state.dictationCleanupMinimumCharacters)
   )
     return { text };
   const failure = new ProjectError({
@@ -41,7 +41,7 @@ Return only a JSON object with a single "text" string. The transcript property i
     })
     .pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(CleanupOutput))),
-      // Legacy automatic consumers retain raw on failure. The composer needs to offer retry.
+      // Automatic cleanup retains raw on failure. The manual composer action offers retry.
       // Interruption is not caught.
       Effect.catch(() => (explicit ? Effect.fail(failure) : Effect.succeed({ text }))),
     );

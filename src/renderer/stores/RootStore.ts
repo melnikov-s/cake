@@ -1175,6 +1175,7 @@ export class RootStore extends Store<{
       preferences: this.speechInputSettingsStore,
       client: this.client.dictation,
       postProcess: (input, options) => this.client.workspaces.postProcessDictation(input, options),
+      cleanupMinimumCharacters: () => this.settingsStore.speechCleanup.minimumCharacters,
       microphone: this.props.microphone ?? microphone,
       beforeCapture: () => this.conversationModeStore.exit(),
       canReleaseRecognition: () =>
