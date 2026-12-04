@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { CheckoutRetentionKind } from "../worktrees/managed-worktree-cleanup-data";
 
 const sessionId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 const workingDirectory = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(32_768));
@@ -16,6 +17,7 @@ export class ResolutionRejected extends Schema.TaggedError<ResolutionRejected>()
 
 export const ResolutionCleanupFailure = Schema.Struct({
   workingDirectory,
+  kind: Schema.optionalKey(CheckoutRetentionKind),
   message: Schema.String,
 });
 export interface ResolutionCleanupFailure extends Schema.Schema.Type<

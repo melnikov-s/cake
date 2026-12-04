@@ -71,6 +71,7 @@ export interface ManagedWorktreesService {
       Git | FileSystem.FileSystem | Path.Path
     >,
     backgroundSetup: boolean,
+    baseWorktreePath?: string,
   ) => Effect.Effect<WorktreeRecord, ManagedWorktreeError>;
   /** Blocks runtime acquisition and turns until deferred setup has completed. */
   readonly awaitSetup: (worktreePath: string) => Effect.Effect<void, ManagedWorktreeError>;
@@ -122,9 +123,19 @@ export interface ManagedWorktreesService {
    * With `retireActive`, an unlanded checkout without uncommitted work is removed too and its
    * branch is kept when it has commits. Returns whether the checkout was retired.
    */
-  readonly cleanupResolved: (
+  readonly cleanupResolved: <R = never>(
     worktreePath: string,
-    options: { readonly lifecycle: WorktreeLifecycle; readonly retireActive: boolean },
+    options: {
+      readonly lifecycle: WorktreeLifecycle;
+      readonly retireActive: boolean;
+      /** Final owner/process admission, run under the same checkout lock as removal. */
+      readonly admit?: Effect.Effect<void, ManagedWorktreeError, R>;
+    },
+  ) => Effect.Effect<boolean, ManagedWorktreeError, R>;
+  /** Same Git and dependency checks as retirement, without writing metadata or removing anything. */
+  readonly inspectResolvedCleanup: (
+    worktreePath: string,
+    retireActive: boolean,
   ) => Effect.Effect<boolean, ManagedWorktreeError>;
   readonly restoreResolved: (
     worktreePath: string,

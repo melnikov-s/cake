@@ -139,7 +139,7 @@ describe("Workbench workflow", () => {
   it("cleans up main-selected worktrees rather than stale renderer candidates", async () => {
     const inspectResolvedForProject = vi.fn<
       Client["managedWorktrees"]["inspectResolvedForProject"]
-    >(async () => ({ projectPath: "/project", workingDirectories: ["/eligible"] }));
+    >(async () => ({ projectPath: "/project", workingDirectories: ["/eligible"], retained: [] }));
     const discardResolvedForProject = vi.fn<
       Client["managedWorktrees"]["discardResolvedForProject"]
     >(async () => ({
@@ -160,7 +160,7 @@ describe("Workbench workflow", () => {
     );
     fireEvent.contextMenu(screen.getByRole("button", { name: "Open Project Chat for Project" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Delete resolved worktrees?" });
-    expect(within(dialog).getByText(/1 landed worktree/)).toBeDefined();
+    expect(within(dialog).getByText(/Cake will check 1 worktree/)).toBeDefined();
     await fixture.user.click(within(dialog).getByRole("button", { name: "Delete worktrees" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(inspectResolvedForProject).toHaveBeenCalledWith(

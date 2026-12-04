@@ -918,7 +918,7 @@ const makeLayer = (
         );
       },
       awaitSetup: () => hooks.deferredWorktreeSetup ?? Effect.void,
-      cleanupResolved: () =>
+      cleanupResolved: (_cwd, { admit }) =>
         hooks.cleanupFailure
           ? Effect.fail(
               new ManagedWorktreeError({
@@ -926,10 +926,14 @@ const makeLayer = (
                 message: "Checkout cleanup failed",
               }),
             )
-          : Effect.sync(() => {
-              hooks.onCleanupResolved?.();
-              return true;
-            }),
+          : (admit ?? Effect.void).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  hooks.onCleanupResolved?.();
+                  return true;
+                }),
+              ),
+            ),
       restoreResolved: () =>
         Effect.sync(() => {
           hooks.onRestoreResolved?.();
@@ -942,7 +946,7 @@ const makeLayer = (
         open: () => Effect.die("Unexpected terminal open"),
         write: () => Effect.die("Unexpected terminal write"),
         resize: () => Effect.die("Unexpected terminal resize"),
-        runningProgramCount: () => Effect.die("Unexpected terminal status"),
+        runningProgramCount: () => Effect.succeed(0),
         close: () => Effect.die("Unexpected terminal close"),
         closeWorkingDirectory: () =>
           Effect.sync(() => {
@@ -1350,7 +1354,11 @@ describe("Project Sessions domain", () => {
         assert.equal(result.cleanupFailures.length, 1);
         assert.deepEqual(result.cleanupFailures[0]?.resolvedSessionIds, nestedFamilyIds);
         assert.deepEqual(result.cleanupFailures[0]?.cleanupFailures, [
-          { workingDirectory: "/grandchild-tree", message: "Checkout cleanup failed" },
+          {
+            workingDirectory: "/grandchild-tree",
+            kind: "retryable",
+            message: "Checkout cleanup failed",
+          },
         ]);
         assert.deepEqual(changes, [
           {
@@ -1589,7 +1597,13 @@ describe("Project Sessions domain", () => {
               sessionId: "parent",
               resolved: true,
               resolveOnSettle: false,
-              cleanupFailures: [{ workingDirectory: "/tree", message: "Checkout cleanup failed" }],
+              cleanupFailures: [
+                {
+                  workingDirectory: "/tree",
+                  kind: "retryable",
+                  message: "Checkout cleanup failed",
+                },
+              ],
             });
         }
       }).pipe(
@@ -2030,16 +2044,24 @@ describe("Project Sessions domain", () => {
             ...worktrees,
             cleanupResolved: (cwd, options) =>
               Effect.sync(() => cleanupAttempts.push(cwd)).pipe(
-                Effect.andThen(worktrees.cleanupResolved(cwd, options)),
+                Effect.andThen(
+                  cwd === "/grandchild-tree"
+                    ? worktrees.cleanupResolved(cwd, options)
+                    : Effect.succeed(true),
+                ),
               ),
           }),
           Effect.flip,
         );
-        assert.deepEqual(cleanupAttempts, ["/grandchild-tree"]);
+        assert.deepEqual(cleanupAttempts, ["/grandchild-tree", "/child-tree"]);
         assert.ok(failure instanceof ResolutionCleanupFailed);
         assert.deepEqual(failure.resolvedSessionIds, nestedFamilyIds);
         assert.deepEqual(failure.cleanupFailures, [
-          { workingDirectory: "/grandchild-tree", message: "Checkout cleanup failed" },
+          {
+            workingDirectory: "/grandchild-tree",
+            kind: "retryable",
+            message: "Checkout cleanup failed",
+          },
         ]);
         assert.match(failure.message, /Checkout cleanup failed/);
         assert.deepEqual(changes, [
@@ -2068,7 +2090,16 @@ describe("Project Sessions domain", () => {
             worktreeRecords: [
               {
                 projectPath: "/project",
+                worktreePath: "/child-tree",
+                branch: "agent/child",
+                baseBranch: "main",
+                state: "landed",
+                createdAt: "2026-01-01",
+              },
+              {
+                projectPath: "/project",
                 worktreePath: "/grandchild-tree",
+                parentWorktreePath: "/child-tree",
                 branch: "agent/grandchild",
                 baseBranch: "main",
                 state: "landed",

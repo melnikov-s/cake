@@ -105,7 +105,10 @@ describe("Configured worktree lifecycle", { timeout: 30_000 }, () => {
     expect(await git(repo, "log", "-1", "--format=%s", clean.branch)).toBe("change");
     await expect(
       worktrees.cleanupResolved(dirty.worktreePath, { retireActive: true }),
-    ).resolves.toBe(false);
+    ).rejects.toMatchObject({
+      retentionKind: "protected",
+      message: expect.stringMatching(/untracked/),
+    });
     expect(await readFile(join(dirty.worktreePath, "draft.txt"), "utf8")).toBe("unsaved\n");
     expect((await worktrees.records()).map((record) => [record.branch, record.state])).toEqual([
       [clean.branch, "resolved"],

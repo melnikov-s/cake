@@ -153,7 +153,7 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
         ...(reason === "resolve" ? [] : ["--force"]),
         facts.checkoutPath,
       );
-      yield* gitMutation(facts.projectPath, "worktree", "prune");
+      if (reason !== "resolve") yield* gitMutation(facts.projectPath, "worktree", "prune");
     }
     // Configured tools may report success without removing anything.
     if (yield* exists(facts.checkoutPath))
@@ -281,7 +281,8 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
     ): Effect.fn.Return<WorktreeRecord | undefined, unknown> {
       const record = (yield* Ref.get(recordsRef)).find(
         (entry) =>
-          entry.state === "resolved" && resolveNormalized(entry.worktreePath) === normalized,
+          (entry.state === "resolved" || entry.retiringSourceCommit !== undefined) &&
+          resolveNormalized(entry.worktreePath) === normalized,
       );
       if (!record) return undefined;
       let recreatedSourceCommit: string | undefined;
@@ -314,7 +315,7 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
               "branch",
               "--no-track",
               record.branch,
-              record.baseBranch,
+              record.retiringSourceCommit ?? record.baseBranch,
             );
             if (record.contributionRef) {
               const contribution = makeContributionRepository(
@@ -376,9 +377,10 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
       }
       const restored = {
         ...record,
-        state: record.resolvedFrom === "landed" ? "landed" : "active",
+        state: record.state === "landed" || record.resolvedFrom === "landed" ? "landed" : "active",
         resolvedFrom: undefined,
       } satisfies WorktreeRecord;
+      Reflect.deleteProperty(restored, "retiringSourceCommit");
       if (recreatedSourceCommit) restored.landedSourceCommit = recreatedSourceCommit;
       if (record.contributionRef)
         yield* withRepositoryLock(

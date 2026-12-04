@@ -313,9 +313,11 @@ export const makeContributionRepository = (projectPath: string, git: GitService)
   const checkpoint = Effect.fn("WorktreeContribution.checkpoint")(function* (
     record: WorktreeRecord,
     ref: string,
-    retirement = false,
+    retirement?: { readonly expectedSource?: string },
   ) {
     const tip = yield* resolve(`refs/heads/${record.branch}`);
+    if (retirement?.expectedSource && retirement.expectedSource !== tip)
+      return yield* failure("The source branch moved while Cake was preparing checkout cleanup");
     const existing = yield* Effect.result(load(ref));
     const recovered =
       existing._tag === "Success"
@@ -334,7 +336,9 @@ export const makeContributionRepository = (projectPath: string, git: GitService)
     );
     const extended = yield* extend(initial, tip, yield* resolve(`refs/heads/${record.baseBranch}`));
     const { retiredSource: _retiredSource, ...active } = extended;
-    const next = retirement ? { ...active, retiredSource: active.source } : active;
+    // Retirement must root the exact tip even when contribution attribution is
+    // unavailable. A reason is not permission to retain only an older checkpoint.
+    const next = retirement ? { ...active, source: tip, retiredSource: tip } : active;
     const previous =
       existing._tag === "Success"
         ? existing.success.revision
@@ -427,7 +431,7 @@ export const retainContribution = Effect.fn("WorktreeContribution.retain")(funct
   record: WorktreeRecord,
   persist: (record: WorktreeRecord) => Effect.Effect<void, unknown>,
   git: GitService,
-  retirement = false,
+  retirement?: { readonly expectedSource?: string },
 ) {
   const repository = makeContributionRepository(record.projectPath, git);
   const contributionRef =

@@ -55,7 +55,7 @@ export function ProjectActionDialog({
           <DialogDescription id={descriptionId}>
             {removing
               ? `Removing this project hides it and its ${sessionCount} session${sessionCount === 1 ? "" : "s"} from Cake. Adding the folder again restores them. You can instead permanently delete every session now.`
-              : `${resolvedWorktreeCount} landed worktree${resolvedWorktreeCount === 1 ? "" : "s"} with only resolved sessions will be deleted. Their sessions will remain in project history.`}
+              : `Cake will check ${resolvedWorktreeCount} worktree${resolvedWorktreeCount === 1 ? "" : "s"} for safe removal and report any it keeps. Sessions stay in project history.`}
           </DialogDescription>
         </DialogHeader>
         {error && <Callout variant="error">{error}</Callout>}

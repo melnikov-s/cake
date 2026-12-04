@@ -21,6 +21,7 @@ const neutralManagedWorktrees = (): Service => ({
   rebase: () => unstubbed("ManagedWorktrees.rebase"),
   discard: () => unstubbed("ManagedWorktrees.discard"),
   cleanupResolved: () => Effect.succeed(false),
+  inspectResolvedCleanup: () => Effect.succeed(false),
   restoreResolved: () => Effect.succeed(undefined),
   proposeSquashMessage: () => Effect.void,
 });

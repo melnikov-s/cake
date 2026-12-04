@@ -347,6 +347,7 @@ describe("Workspace Sessions navigation workflow", () => {
           inspectResolvedForProject: async () => ({
             projectPath: "/cake",
             workingDirectories: ["/worktree"],
+            retained: [],
           }),
           discardResolvedForProject: discard,
         },
@@ -361,7 +362,7 @@ describe("Workspace Sessions navigation workflow", () => {
       keys: "[MouseRight]",
     });
     const dialog = await screen.findByRole("alertdialog", { name: "Delete resolved worktrees?" });
-    expect(within(dialog).getByText(/1 landed worktree/)).toBeDefined();
+    expect(within(dialog).getByText(/Cake will check 1 worktree/)).toBeDefined();
     await fixture.user.click(within(dialog).getByRole("button", { name: "Delete worktrees" }));
     await waitFor(() => expect(discard).toHaveBeenCalled());
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveProperty("disabled", true);

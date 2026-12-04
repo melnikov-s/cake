@@ -24,6 +24,7 @@ import * as worktreeCreation from "./worktreeCreation";
 import * as worktreeLifecycle from "./worktreeLifecycle";
 import type { ResolvedManagedWorktreeCleanupFailure } from "../../contracts/worktrees/managed-worktree-cleanup-data";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
+import { childCheckoutsFirst } from "./worktreeRetirementOrder";
 
 const policyError = (operation: string, cause: unknown) =>
   new ManagedWorktreeError({
@@ -178,6 +179,8 @@ const resolvedEntriesForProject = Effect.fn("ManagedWorktrees.resolvedEntriesFor
 const activeSessionInWorkingDirectory = Effect.fn(
   "ManagedWorktrees.activeSessionInWorkingDirectory",
 )(function* (workingDirectory: string, sessionDirectory: string) {
+  const runtimes = yield* CakeSessionRuntimes;
+  if ((yield* runtimes.activeWorkingDirectories()).includes(workingDirectory)) return true;
   const families = yield* (yield* SessionFamilyStorage)
     .list()
     .pipe(
@@ -220,7 +223,7 @@ const activeSessionInWorkingDirectory = Effect.fn(
         policyError("ManagedWorktrees.activeSessionInWorkingDirectory", cause),
       ),
     );
-  return yield* (yield* CakeSessionRuntimes)
+  return yield* runtimes
     .catalog({ workingDirectory, sessionDirectory, excludedSessionIds: [...resolvedIds] })
     .pipe(
       Stream.filter((session) => !familyIds.has(session.id)),
@@ -267,142 +270,195 @@ const discoverResolvedForProject = Effect.fn("ManagedWorktrees.discoverResolvedF
     const familyMembers = resolvedFamilies.flatMap((family) =>
       familyMemberIds(family).flatMap((id) => {
         const member = familyMember(family, id);
-        return member ? [member] : [];
+        return member ? [{ ...member, rootSessionId: family.parentSessionId }] : [];
       }),
     );
     const resolvedWorkingDirectories = new Set(
       [...entries, ...familyMembers].map((entry) => entry.workingDirectory),
     );
     const { landsThroughPullRequests } = yield* worktreeLifecycle.forProject(projectPath);
-    const candidates = (yield* worktrees.records()).filter(
+    const records = yield* worktrees.records();
+    const candidates = records.filter(
       (record) =>
         record.projectPath === projectPath &&
         retirable(record, landsThroughPullRequests) &&
         resolvedWorkingDirectories.has(record.worktreePath),
     );
-    const eligible = yield* Effect.forEach(candidates, (record) =>
-      Effect.gen(function* () {
-        const location = locations.find(
-          (candidate) =>
-            candidate.projectPath === projectPath &&
-            candidate.workingDirectory === record.worktreePath,
-        );
-        if (!location)
-          return yield* new ManagedWorktreeError({
-            operation: "ManagedWorktrees.discoverResolvedForProject",
-            message: `Cake could not locate Working Directory ${record.worktreePath}`,
-          });
-        return (yield* activeSessionInWorkingDirectory(
-          location.workingDirectory,
-          location.sessionDirectory,
-        ))
-          ? undefined
-          : record.worktreePath;
-      }),
-    );
     return {
       entries,
       familyMembers,
       locations,
-      workingDirectories: eligible.filter(
-        (workingDirectory): workingDirectory is string => workingDirectory !== undefined,
+      workingDirectories: childCheckoutsFirst(
+        candidates.map((record) => record.worktreePath),
+        records,
       ),
     };
   },
 );
 
-/** Authoritatively previews landed Managed Worktrees containing only resolved sessions. */
+const retained = (
+  workingDirectory: string,
+  cause: unknown,
+): ResolvedManagedWorktreeCleanupFailure => ({
+  workingDirectory,
+  kind: cause instanceof ManagedWorktreeError ? (cause.retentionKind ?? "retryable") : "retryable",
+  message: cause instanceof Error ? cause.message : String(cause),
+});
+
+const refuse = (message: string) =>
+  new ManagedWorktreeError({
+    operation: "ManagedWorktrees.cleanupResolved",
+    retentionKind: "protected",
+    message,
+  });
+
+const checkOwnership = Effect.fn("ManagedWorktrees.checkResolvedOwners")(
+  function* (workingDirectory: string, sessionDirectory: string) {
+    if (yield* activeSessionInWorkingDirectory(workingDirectory, sessionDirectory))
+      return yield* refuse(
+        "An active Project Session still uses this checkout. Resolve it before retrying cleanup.",
+      );
+    if ((yield* (yield* Terminal).runningProgramCount(workingDirectory)) > 0)
+      return yield* refuse("Stop the running terminal programs before retrying cleanup.");
+  },
+  (effect) =>
+    effect.pipe(
+      Effect.mapError((cause) =>
+        cause instanceof ManagedWorktreeError
+          ? cause
+          : policyError("ManagedWorktrees.checkResolvedOwners", cause),
+      ),
+    ),
+);
+
+const admitCleanup = Effect.fn("ManagedWorktrees.admitCleanup")(function* (
+  workingDirectory: string,
+  sessionDirectory: string,
+) {
+  yield* checkOwnership(workingDirectory, sessionDirectory);
+  yield* (yield* Terminal)
+    .closeWorkingDirectory(workingDirectory)
+    .pipe(Effect.mapError((cause) => policyError("ManagedWorktrees.cleanupResolved", cause)));
+});
+
+const directoryLocation = (
+  projectPath: string,
+  workingDirectory: string,
+  locations: Effect.Success<ReturnType<typeof projectSessionLocations.locations>>,
+) => {
+  const location = locations.find(
+    (candidate) =>
+      candidate.projectPath === projectPath && candidate.workingDirectory === workingDirectory,
+  );
+  return location
+    ? Effect.succeed(location)
+    : Effect.fail(
+        new ManagedWorktreeError({
+          operation: "ManagedWorktrees.discoverResolvedForProject",
+          message: `Cake could not locate Working Directory ${workingDirectory}`,
+        }),
+      );
+};
+
+/** A read-only preview: ownership, programs and the same Git checks as retirement. */
 export const inspectResolvedForProject = Effect.fn("ManagedWorktrees.inspectResolvedForProject")(
   function* (projectPath: string) {
     const discovered = yield* discoverResolvedForProject(projectPath);
-    return { projectPath, workingDirectories: discovered.workingDirectories };
+    const worktrees = yield* ManagedWorktrees;
+    const { landsThroughPullRequests } = yield* worktreeLifecycle.forProject(projectPath);
+    const workingDirectories: string[] = [];
+    const blocked: ResolvedManagedWorktreeCleanupFailure[] = [];
+    for (const directory of discovered.workingDirectories) {
+      const result = yield* Effect.gen(function* () {
+        const location = yield* directoryLocation(projectPath, directory, discovered.locations);
+        yield* checkOwnership(directory, location.sessionDirectory);
+        return yield* worktrees.inspectResolvedCleanup(directory, landsThroughPullRequests);
+      }).pipe(Effect.result);
+      if (result._tag === "Failure") blocked.push(retained(directory, result.failure));
+      else if (result.success) workingDirectories.push(directory);
+    }
+    return { projectPath, workingDirectories, retained: blocked };
   },
 );
 
-/**
- * Rediscovers and discards eligible Managed Worktrees sequentially. Per-worktree
- * failures are returned so successful cleanup remains visible and retryable.
- */
+/** Project-scoped retry. Rediscover from archive authority after a restart; do not
+ * resolve sessions again. Check children first even if the registry is unordered. */
 export const discardResolvedForProject = Effect.fn("ManagedWorktrees.discardResolvedForProject")(
   function* (projectPath: string) {
     const discovered = yield* discoverResolvedForProject(projectPath);
-    const worktrees = yield* ManagedWorktrees;
     const { lifecycle, landsThroughPullRequests } =
       yield* worktreeLifecycle.forProject(projectPath);
-    const terminals = yield* Terminal;
+    const worktrees = yield* ManagedWorktrees;
+    const families = yield* SessionFamilyStorage;
     const catalogs = yield* SessionCatalogChanges;
     const discardedWorkingDirectories: string[] = [];
     const failures: ResolvedManagedWorktreeCleanupFailure[] = [];
     for (const workingDirectory of discovered.workingDirectories) {
-      const outcome = yield* Effect.gen(function* () {
-        const currentRecord = (yield* worktrees.records()).find(
-          (record) =>
-            record.projectPath === projectPath &&
-            record.worktreePath === workingDirectory &&
-            retirable(record, landsThroughPullRequests),
-        );
-        const location = discovered.locations.find(
-          (candidate) =>
-            candidate.projectPath === projectPath &&
-            candidate.workingDirectory === workingDirectory,
-        );
-        if (
-          !currentRecord ||
-          !location ||
-          (yield* activeSessionInWorkingDirectory(
-            location.workingDirectory,
-            location.sessionDirectory,
-          ))
-        )
-          return yield* new ManagedWorktreeError({
-            operation: "ManagedWorktrees.discardResolvedForProject",
-            message: "Working Directory is no longer eligible for resolved worktree cleanup",
-          });
-        const runningProgramCount = yield* terminals.runningProgramCount(workingDirectory);
-        if (runningProgramCount > 0)
-          return yield* new ManagedWorktreeError({
-            operation: "ManagedWorktrees.discardResolvedForProject",
-            message: "Running terminal programs require confirmation before cleanup",
-          });
-        yield* terminals.closeWorkingDirectory(workingDirectory);
-        // Resolved-session cleanup is not approval to destroy work added after landing.
-        // Use the same safe, restorable retirement path as ordinary resolution.
-        const retired = yield* worktrees.cleanupResolved(workingDirectory, {
-          lifecycle,
-          retireActive: landsThroughPullRequests,
-        });
-        if (!retired)
-          return yield* new ManagedWorktreeError({
-            operation: "ManagedWorktrees.discardResolvedForProject",
-            message: "Cake kept this worktree because it has uncommitted changes",
-          });
-      }).pipe(
-        Effect.mapError((cause) =>
-          policyError("ManagedWorktrees.discardResolvedForProject", cause),
-        ),
-        Effect.match({
-          onFailure: (error) => ({ _tag: "Failure" as const, error }),
-          onSuccess: () => ({ _tag: "Success" as const }),
-        }),
-      );
-      if (outcome._tag === "Failure") {
-        failures.push({ workingDirectory, message: outcome.error.message });
-        continue;
-      }
-      discardedWorkingDirectories.push(workingDirectory);
       const entries = new Map(
         [...discovered.entries, ...discovered.familyMembers]
           .filter((entry) => entry.workingDirectory === workingDirectory)
           .map((entry) => [entry.sessionId, entry]),
       );
-      for (const entry of entries.values())
-        yield* catalogs.publish({
-          _tag: "ProjectSessionChanged",
-          sessionId: entry.sessionId,
+      // Serialize against restore for the resolved owners of this directory.
+      // A family root may live on another checkout, and all its members share one lock.
+      const ownerIds = [
+        ...new Set(
+          [...entries.values()].map((entry) =>
+            "rootSessionId" in entry ? entry.rootSessionId : entry.sessionId,
+          ),
+        ),
+      ].sort();
+      const cleanup = Effect.gen(function* () {
+        const location = yield* directoryLocation(
           projectPath,
           workingDirectory,
-          resolved: true,
+          discovered.locations,
+        );
+        yield* checkOwnership(workingDirectory, location.sessionDirectory);
+        return yield* worktrees.cleanupResolved(workingDirectory, {
+          lifecycle,
+          retireActive: landsThroughPullRequests,
+          admit: admitCleanup(workingDirectory, location.sessionDirectory),
         });
+      });
+      const withOwnersLocked = ownerIds.reduceRight(
+        (inner, id) =>
+          families
+            .withMemberLock(id, inner)
+            .pipe(
+              Effect.mapError((cause) =>
+                cause instanceof ManagedWorktreeError
+                  ? cause
+                  : policyError("ManagedWorktrees.cleanupResolved", cause),
+              ),
+            ),
+        cleanup,
+      );
+      const outcome = yield* withOwnersLocked.pipe(Effect.result);
+      if (outcome._tag === "Failure") {
+        failures.push(retained(workingDirectory, outcome.failure));
+        continue;
+      }
+      if (!outcome.success) continue;
+      discardedWorkingDirectories.push(workingDirectory);
+      for (const entry of entries.values()) {
+        yield* catalogs
+          .publish({
+            _tag: "ProjectSessionChanged",
+            sessionId: entry.sessionId,
+            projectPath,
+            workingDirectory,
+            resolved: true,
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning(
+                "Worktree retired, but Cake could not publish the session update",
+                cause,
+              ),
+            ),
+          );
+      }
     }
     return { projectPath, discardedWorkingDirectories, failures };
   },
@@ -422,16 +478,12 @@ export const cleanupResolved = Effect.fn("ManagedWorktrees.cleanupResolved")(fun
     record.projectPath,
   );
   if (!retirable(record, landsThroughPullRequests)) return;
-
   if (yield* activeSessionInWorkingDirectory(workingDirectory, sessionDirectory)) return;
 
-  yield* (yield* Terminal)
-    .closeWorkingDirectory(workingDirectory)
-    .pipe(Effect.mapError((cause) => policyError("ManagedWorktrees.cleanupResolved", cause)));
-  // An unlanded checkout with uncommitted work stays; the user still owns that work.
   yield* worktrees.cleanupResolved(workingDirectory, {
     lifecycle,
     retireActive: landsThroughPullRequests,
+    admit: admitCleanup(workingDirectory, sessionDirectory),
   });
 });
 
@@ -441,7 +493,9 @@ export const restoreResolved = Effect.fn("ManagedWorktrees.restoreResolved")(fun
 ) {
   const worktrees = yield* ManagedWorktrees;
   const record = (yield* worktrees.records()).find(
-    (candidate) => candidate.worktreePath === workingDirectory && candidate.state === "resolved",
+    (candidate) =>
+      candidate.worktreePath === workingDirectory &&
+      (candidate.state === "resolved" || candidate.retiringSourceCommit),
   );
   if (!record) return;
   const { lifecycle } = yield* worktreeLifecycle.forProject(record.projectPath);

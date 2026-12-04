@@ -5,11 +5,14 @@ import { completeLinkedForProject, recordLifecycle } from "../projects/projectTo
 import {
   ResolutionRejected,
   ResolutionCleanupFailed,
+  type ResolutionCleanupFailure,
   type ProjectSessionResolutionDomainFailure,
   type WorkingDirectoryResolutionFailure,
 } from "../../contracts/project-sessions/project-session-resolution";
 import * as artifacts from "../artifacts/artifacts";
 import * as managedWorktrees from "../worktrees/managedWorktrees";
+import { childCheckoutsFirst } from "../worktrees/worktreeRetirementOrder";
+import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import * as projectSessionLocations from "./projectSessionLocations";
 import { resolutionNamespace } from "./projectSessionResolution";
 import * as reviews from "../reviews/reviews";
@@ -64,25 +67,35 @@ const asLifecycleError = (operation: string) =>
   );
 
 const cleanupResolved = Effect.fn("ProjectSessions.cleanupResolved")(function* (
-  location: ProjectSessionLocation,
+  locations: readonly ProjectSessionLocation[],
   resolvedSessionIds: readonly string[],
   operation: string,
 ) {
-  yield* managedWorktrees
-    .cleanupResolved(location.workingDirectory, location.sessionDirectory)
-    .pipe(
-      Effect.mapError(
-        (cause) =>
-          new ResolutionCleanupFailed({
-            operation,
-            resolvedSessionIds,
-            cleanupFailures: [
-              { workingDirectory: location.workingDirectory, message: cause.message },
-            ],
-            message: `Sessions resolved, but Working Directory cleanup failed: ${location.workingDirectory}: ${cause.message}`,
-          }),
-      ),
-    );
+  const byDirectory = new Map(locations.map((location) => [location.workingDirectory, location]));
+  const records = yield* (yield* ManagedWorktrees).records();
+  const cleanupFailures: ResolutionCleanupFailure[] = [];
+  for (const directory of childCheckoutsFirst([...byDirectory.keys()], records)) {
+    const location = byDirectory.get(directory);
+    if (!location) continue;
+    const outcome = yield* managedWorktrees
+      .cleanupResolved(directory, location.sessionDirectory)
+      .pipe(Effect.result);
+    if (outcome._tag === "Failure") {
+      const cause = outcome.failure;
+      cleanupFailures.push({
+        workingDirectory: directory,
+        kind: cause.retentionKind ?? "retryable",
+        message: cause.message,
+      });
+    }
+  }
+  if (cleanupFailures.length)
+    return yield* new ResolutionCleanupFailed({
+      operation,
+      resolvedSessionIds,
+      cleanupFailures,
+      message: `Sessions resolved, but checkout cleanup needs attention: ${cleanupFailures.map((failure) => `${failure.workingDirectory}: ${failure.message}`).join("; ")} Retry with Delete Resolved Worktrees in the project menu.`,
+    });
 });
 
 const familyMemberLocation = Effect.fn("ProjectSessions.familyMemberLocation")(function* (
@@ -276,18 +289,9 @@ const transitionFamily = Effect.fn("ProjectSessions.transitionFamily")(function*
             publishResolution,
             members.map(({ sessionId }) => sessionId),
           );
-          if (preserveWork) return;
-          for (const location of [...members]
-            .reverse()
-            .filter(
-              ({ location }, index, all) =>
-                all.findIndex(
-                  (candidate) => candidate.location.workingDirectory === location.workingDirectory,
-                ) === index,
-            )
-            .map(({ location }) => location))
+          if (!preserveWork)
             yield* cleanupResolved(
-              location,
+              members.map(({ location }) => location),
               members.map(({ sessionId }) => sessionId),
               operation,
             );
@@ -354,7 +358,7 @@ const transitionStandalone = Effect.fn("ProjectSessions.transitionStandalone")(f
               preserveWork,
             );
           yield* archiveAuthority(target.sessionId, location, operation, publish);
-          if (!preserveWork) yield* cleanupResolved(location, [target.sessionId], operation);
+          if (!preserveWork) yield* cleanupResolved([location], [target.sessionId], operation);
         } else {
           if (!namespace)
             return yield* error(operation, "Only a resolved Project Session can be restored");

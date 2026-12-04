@@ -132,5 +132,10 @@ export const createCheckout = Effect.fn("WorktreeCreation.createCheckout")(funct
         }),
     ),
   );
-  return yield* worktrees.createCheckout(projectPath, prepare, backgroundSetup);
+  return yield* worktrees.createCheckout(
+    projectPath,
+    prepare,
+    backgroundSetup,
+    baseWorktreePath && normalize(baseWorktreePath),
+  );
 });

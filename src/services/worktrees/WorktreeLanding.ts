@@ -30,8 +30,11 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
   closeRecord: (
     record: WorktreeRecord,
     state: "landed" | "resolved" | "discarded" | "missing",
-    landedSourceCommit?: string,
-    automaticLandingReceipt?: WorktreeRecord["automaticLandingReceipt"],
+    landing?: {
+      readonly source: string;
+      readonly target: string;
+      readonly automaticReceipt?: WorktreeRecord["automaticLandingReceipt"];
+    },
   ) => Effect.Effect<void, WorktreeStorageError>,
 ) {
   const {
@@ -76,11 +79,19 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
       "--format=%H",
       record.baseBranch,
     ]);
+    // The ordinary fork point is not evidence of a landing. Persisting it would
+    // misclassify replayed legacy history as new work on every later cleanup.
+    const fork = yield* gitOptional(record.worktreePath, ["merge-base", "HEAD", record.baseBranch]);
     let checkpoint: string | undefined;
     if (history._tag === "Some") {
       for (const tip of new Set(history.value.split("\n").filter(Boolean))) {
         const common = yield* gitOptional(record.worktreePath, ["merge-base", "HEAD", tip]);
-        if (common._tag !== "Some" || !common.value) continue;
+        if (
+          common._tag !== "Some" ||
+          !common.value ||
+          (fork._tag === "Some" && common.value === fork.value)
+        )
+          continue;
         if (!checkpoint || (yield* isAncestor(record.worktreePath, checkpoint, common.value)))
           checkpoint = common.value;
       }
@@ -222,12 +233,16 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
   ) {
     const targetPath = record.parentWorktreePath ?? record.projectPath;
     const sourceCommit = (yield* git(record.worktreePath, "rev-parse", "HEAD")).trim();
-    yield* gitMutation(targetPath, "merge", "--squash", sourceCommit)
-      .pipe(Effect.andThen(gitMutation(targetPath, "commit", "-m", message)))
-      .pipe(Effect.tapCause(() => gitMutation(targetPath, "reset", "--merge").pipe(Effect.ignore)));
-    const commit = (yield* git(targetPath, "rev-parse", "HEAD")).trim();
-    yield* closeRecord(record, "landed", sourceCommit);
-    return commit;
+    return yield* Effect.gen(function* () {
+      yield* gitMutation(targetPath, "merge", "--squash", sourceCommit)
+        .pipe(Effect.andThen(gitMutation(targetPath, "commit", "-m", message)))
+        .pipe(
+          Effect.tapCause(() => gitMutation(targetPath, "reset", "--merge").pipe(Effect.ignore)),
+        );
+      const commit = (yield* git(targetPath, "rev-parse", "HEAD")).trim();
+      yield* closeRecord(record, "landed", { source: sourceCommit, target: commit });
+      return commit;
+    }).pipe(Effect.uninterruptible);
   });
   const landSquash = Effect.fn("ManagedWorktrees.landSquash")(function* (
     record: WorktreeRecord,
@@ -397,7 +412,18 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
         : undefined;
     if ((yield* newCommitCount(record, sourceCommit)) === 0) {
       if (prepareOnly) return { outcome: "ready" };
-      yield* closeRecord(record, "landed", sourceCommit, automaticReceipt);
+      const target = (yield* git(targetPath, "rev-parse", "HEAD")).trim();
+      const priorTarget = record.landedTargetCommit ?? record.automaticLandingReceipt?.commit;
+      if (!(yield* isAncestor(targetPath, priorTarget ?? sourceCommit, target))) {
+        // A real nested landing can survive a target rebase, including owner
+        // conflict repairs. A manual no-op stays a no-op; it must not mint a
+        // new receipt for history Cake did not land on this target.
+        if (!expected && record.state === "landed") return { outcome: "landed" };
+        return yield* internalError(
+          "Cake could not confirm the previous landing on the current target.",
+        );
+      }
+      yield* closeRecord(record, "landed", { source: sourceCommit, target, automaticReceipt });
       return expected ? { outcome: "landed", commit: expected } : { outcome: "landed" };
     }
     if (request.strategy === "squash") {
@@ -428,15 +454,21 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
         return { outcome: "revalidation-required", commit: rebasedHead };
       }
       if (prepareOnly) return { outcome: "ready" };
-      const merge = yield* Effect.result(
-        // External Git writers are not bound by Cake's locks.
-        gitMutation(targetPath, "merge", "--ff-only", expected ?? record.branch),
-      );
-      if (merge._tag === "Success") {
-        const commit = expected ?? (yield* git(targetPath, "rev-parse", "HEAD")).trim();
-        yield* closeRecord(record, "landed", commit, automaticReceipt);
-        return { outcome: "landed", commit };
-      }
+      const merge = yield* Effect.gen(function* () {
+        // External Git writers are not bound by Cake's locks. Land and acknowledge
+        // exactly the inspected source, never the mutable source or target ref.
+        const result = yield* Effect.result(
+          gitMutation(targetPath, "merge", "--ff-only", rebasedHead),
+        );
+        if (result._tag === "Success")
+          yield* closeRecord(record, "landed", {
+            source: rebasedHead,
+            target: rebasedHead,
+            automaticReceipt,
+          });
+        return result;
+      }).pipe(Effect.uninterruptible);
+      if (merge._tag === "Success") return { outcome: "landed", commit: rebasedHead };
       lastError = messageOf(merge.failure);
     }
     return yield* internalError(`Cake could not fast-forward the landing target: ${lastError}`);

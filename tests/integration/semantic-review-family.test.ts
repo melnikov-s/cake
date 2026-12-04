@@ -136,7 +136,7 @@ it("reads an unmerged retired child from its frozen checkpoint, not a reused bra
   const record = records[1]!;
   const saved = await Effect.runPromise(
     Effect.gen(function* () {
-      return yield* retainContribution(record, () => Effect.void, yield* Git, true);
+      return yield* retainContribution(record, () => Effect.void, yield* Git, {});
     }).pipe(Effect.provide(makeGitLive())),
   );
   records[1] = { ...saved, state: "resolved", resolvedFrom: "discarded" };

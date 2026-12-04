@@ -346,7 +346,19 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
       if (this.signal.aborted) return false;
       if (result.failures.length > 0) {
         this.setError(
-          new Error(result.failures.map((failure) => failure.message).join("\n")),
+          new Error(
+            result.failures
+              .map(({ kind, workingDirectory, message }) => {
+                const label =
+                  kind === "protected"
+                    ? "Protected"
+                    : kind === "ambiguous"
+                      ? "Needs verification"
+                      : "Retry cleanup";
+                return `${label} — ${workingDirectory}: ${message}`;
+              })
+              .join("\n"),
+          ),
           "Deleting resolved worktrees",
         );
         return false;

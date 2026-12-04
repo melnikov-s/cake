@@ -136,6 +136,7 @@ function services(options: {
     rebase: () => (options.rebase ? Effect.sync(options.rebase) : Effect.fail(failure("rebase"))),
     discard: () => Effect.fail(failure("discard")),
     cleanupResolved: () => Effect.fail(failure("cleanupResolved")),
+    inspectResolvedCleanup: () => Effect.fail(failure("inspectResolvedCleanup")),
     restoreResolved: () => Effect.fail(failure("restoreResolved")),
     proposeSquashMessage: () => Effect.fail(failure("proposeSquashMessage")),
   });

@@ -132,6 +132,7 @@ const makeLayer = (
     ) => Effect.Effect<unknown, WorktreeCommandError>;
     /** Checkout path → branch, shared with fake configured commands. */
     readonly checkouts?: Map<string, string>;
+    readonly provenance?: ReturnType<typeof contributionGit>;
   },
 ) => {
   // A minimal stateful checkout table: `worktree add` creates the directory and `worktree list`
@@ -150,7 +151,7 @@ const makeLayer = (
       });
     }),
   );
-  const provenance = contributionGit();
+  const provenance = options?.provenance ?? contributionGit();
   const git = Layer.succeed(
     Git,
     Git.of({
@@ -229,7 +230,20 @@ const makeLayer = (
             ),
           );
         if (command === "rev-parse" && args[0] === "--git-path")
-          return respond(Effect.succeed("\n"));
+          return respond(
+            Effect.succeed(
+              args
+                .filter((_, index) => index % 2 === 1)
+                .map((marker) => `.git/${marker}\n`)
+                .join(""),
+            ),
+          );
+        if (command === "rev-parse" && args[0] === "--symbolic-full-name")
+          return respond(
+            Effect.succeed(`refs/heads/${checkouts.get(workingDirectory) ?? "main"}\n`),
+          );
+        if (command === "rev-parse" && args[0] === "--verify" && args[1] === "HEAD")
+          return respond(Effect.succeed("head\n"));
         if (command === "rev-parse" && args[0] === "--verify")
           return respond(
             Effect.fail(
@@ -799,7 +813,7 @@ describe("ManagedWorktrees Effect service", () => {
       ).pipe(Effect.provide(BootstrapLive)),
   );
   it.effect.each(["dirty", "ahead", "remove-failure", "branch-failure"] as const)(
-    "preserves the record and reports unsafe or failed resolved cleanup: %s",
+    "reports unsafe cleanup and preserves the branch on a failed deletion: %s",
     (scenario) =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -830,11 +844,16 @@ describe("ManagedWorktrees Effect service", () => {
                     args[3]?.startsWith("refs/heads/")
                   )
                     return Effect.succeed("head");
-                  if ((args[0] === "worktree" && args[1] === "remove") || args[0] === "branch") {
+                  if (args[0] === "merge-base" && args[1] === "--is-ancestor")
+                    return Effect.succeed("");
+                  if (
+                    (args[0] === "worktree" && args[1] === "remove") ||
+                    (args[0] === "update-ref" && args[1] === "-d")
+                  ) {
                     mutations.push(args[0]);
                     if (
                       (scenario === "remove-failure" && args[0] === "worktree") ||
-                      (scenario === "branch-failure" && args[0] === "branch")
+                      (scenario === "branch-failure" && args[0] === "update-ref")
                     )
                       return Effect.fail(
                         new GitError({
@@ -854,7 +873,7 @@ describe("ManagedWorktrees Effect service", () => {
             expect(
               yield* Effect.result(worktrees.cleanupResolved(worktreePath, retireLanded)),
             ).toMatchObject({
-              _tag: "Failure",
+              _tag: scenario === "branch-failure" ? "Success" : "Failure",
             });
             expect(yield* worktrees.records()).toEqual([
               scenario === "dirty" || scenario === "ahead"
@@ -862,10 +881,15 @@ describe("ManagedWorktrees Effect service", () => {
                 : {
                     ...initial,
                     contributionRef: expect.stringMatching(/^refs\/cake\/contributions\//),
+                    ...(scenario === "branch-failure"
+                      ? { state: "resolved", resolvedFrom: "landed" }
+                      : { retiringSourceCommit: "head" }),
                   },
             ]);
             if (scenario === "dirty" || scenario === "ahead") expect(mutations).toEqual([]);
             if (scenario === "remove-failure") expect(mutations).toEqual(["worktree"]);
+            if (scenario === "branch-failure")
+              expect(mutations).toEqual(["worktree", "update-ref"]);
           }).pipe(Effect.provide(layer));
         }),
       ).pipe(Effect.provide(BootstrapLive)),
@@ -1093,9 +1117,9 @@ describe("ManagedWorktrees Effect service", () => {
           });
           expect(mutations).toEqual([
             "rebase original",
-            "merge --ff-only agent/source",
+            "merge --ff-only head",
             "rebase advanced",
-            "merge --ff-only agent/source",
+            "merge --ff-only head",
           ]);
         }).pipe(Effect.provide(layer));
       }),
@@ -1131,6 +1155,8 @@ describe("ManagedWorktrees Effect service", () => {
                   return Effect.succeed(`${head}\n`);
                 if (args[0] === "rev-parse" && args[1] === "main")
                   return Effect.succeed("rewritten-target\n");
+                if (args[0] === "merge-base" && args[1] === "--is-ancestor")
+                  return args[2] === "rebased-source" ? Effect.succeed("") : undefined;
                 if (args[0] === "rebase")
                   return Effect.sync(() => {
                     rebases.push(args);
@@ -1246,12 +1272,19 @@ describe("ManagedWorktrees Effect service", () => {
             state: previousState,
           };
           const persisted = yield* Ref.make<ReadonlyArray<WorktreeRecord>>([initial]);
+          const provenance = contributionGit();
           const live = (records: ReadonlyArray<WorktreeRecord>) =>
             ManagedWorktreesLive.pipe(
               Layer.provide(
                 makeLayer(records, {
+                  provenance,
                   save: (next) => Ref.set(persisted, next),
-                  run: (_cwd, args) => (args[0] === "rev-list" ? Effect.succeed("0\n") : undefined),
+                  run: (_cwd, args) =>
+                    args[0] === "rev-list"
+                      ? Effect.succeed("0\n")
+                      : args[0] === "merge-base" && args[1] === "--is-ancestor"
+                        ? Effect.succeed("")
+                        : undefined,
                   onRun: (_cwd, args) => {
                     if (args[0] === "worktree" && args[1] === "remove")
                       return fileSystem
@@ -1271,7 +1304,14 @@ describe("ManagedWorktrees Effect service", () => {
             const worktrees = yield* ManagedWorktrees;
             yield* worktrees.cleanupResolved(worktreePath, retireLanded);
             expect(yield* worktrees.records()).toEqual([
-              { ...initial, state: "resolved", resolvedFrom: previousState },
+              {
+                ...initial,
+                state: "resolved",
+                resolvedFrom: previousState,
+                ...(previousState === "landed"
+                  ? { contributionRef: expect.stringMatching(/^refs\/cake\/contributions\//) }
+                  : {}),
+              },
             ]);
             expect(yield* fileSystem.exists(worktreePath)).toBe(false);
           }).pipe(Effect.provide(live([initial])));
@@ -1294,7 +1334,8 @@ describe("ManagedWorktrees Effect service", () => {
             const expectedState = previousState === "landed" ? "landed" : "active";
             const restored = yield* worktrees.restoreResolved(worktreePath, builtIn);
             const expectedRecord = {
-              ...initial,
+              ...retired[0],
+              resolvedFrom: undefined,
               state: expectedState,
               ...(previousState === "landed" ? { landedSourceCommit: "head" } : {}),
             };
@@ -1366,8 +1407,12 @@ describe("ManagedWorktrees Effect service", () => {
                       return Effect.succeed(
                         args[2] === "rebase-merge" ? (rebasePaths.get(cwd) ?? "") : "",
                       );
-                    if (args[0] === "rev-parse" && (args[1] === "main" || args[1] === "HEAD"))
+                    if (args[0] === "rev-parse" && args[1] === "main")
                       return Effect.succeed(target);
+                    if (args[0] === "rev-parse" && args[1] === "HEAD")
+                      return Effect.succeed(
+                        cwd === repository ? target : `commit-${cwd.split("/").at(-1)}`,
+                      );
                     if (args[0] === "rebase")
                       return Effect.gen(function* () {
                         rebases.push({ cwd, target: args.at(-1) ?? "" });
@@ -1387,13 +1432,13 @@ describe("ManagedWorktrees Effect service", () => {
                       return Effect.gen(function* () {
                         activeMerges += 1;
                         maxMerges = Math.max(maxMerges, activeMerges);
-                        const branch = args.at(-1) ?? "";
-                        merges.push(branch);
-                        if (branch === "agent/second") {
+                        const revision = args.at(-1) ?? "";
+                        merges.push(revision);
+                        if (revision === "commit-second") {
                           yield* Deferred.succeed(mergeStarted, undefined);
                           yield* Deferred.await(finishMerge);
                         }
-                        target = branch;
+                        target = revision;
                         activeMerges -= 1;
                         return "";
                       });
@@ -1447,13 +1492,13 @@ describe("ManagedWorktrees Effect service", () => {
             expect(yield* Queue.take(waiting)).toBe("first");
             // A standalone rebase can prepare even while another target mutation runs.
             expect(yield* worktrees.rebase(thirdPath)).toEqual({ outcome: "rebased" });
-            expect(merges).toEqual(["agent/second"]);
+            expect(merges).toEqual(["commit-second"]);
             yield* Deferred.succeed(finishMerge, undefined);
             expect(yield* Fiber.join(second)).toMatchObject({ outcome: "landed" });
             expect(yield* Fiber.join(third)).toMatchObject({ outcome: "landed" });
             expect(yield* Fiber.join(first)).toMatchObject({ outcome: "landed" });
-            expect(rebases).toContainEqual({ cwd: firstPath, target: "agent/third" });
-            expect(merges).toEqual(["agent/second", "agent/third", "agent/first"]);
+            expect(rebases).toContainEqual({ cwd: firstPath, target: "commit-third" });
+            expect(merges).toEqual(["commit-second", "commit-third", "commit-first"]);
             expect((yield* worktrees.status(firstPath))?.landingState).toBeUndefined();
             // Late/repeated release must not affect another owner or recreate admission.
             yield* worktrees.releaseLanding(firstPath, "first");

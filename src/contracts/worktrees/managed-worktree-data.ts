@@ -21,6 +21,10 @@ export const WorktreeRecord = Schema.Struct({
   ),
   // Source history already acknowledged by landing (or its new base after Cake rebases it).
   landedSourceCommit: Schema.optionalKey(bounded(1, 256)),
+  /** Target revision confirmed by the landing, not updated by source rebases. */
+  landedTargetCommit: Schema.optionalKey(bounded(1, 256)),
+  /** Set only after retaining the exact source, before invoking checkout removal. */
+  retiringSourceCommit: Schema.optionalKey(bounded(1, 256)),
   // Adopt this replay base only after conflict resolution completes, never after rebase --abort.
   pendingLandedSourceCommit: Schema.optionalKey(bounded(1, 256)),
   /** Proof of one automatic attempt, not its (separate) resolve intent or mutable checkpoint. */

@@ -1,5 +1,9 @@
 import { AgentControlTestLive } from "../helpers/agentControlTestLayer";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { Effect, Layer, Stream } from "effect";
 import { describe } from "vitest";
@@ -20,7 +24,11 @@ import {
   type SessionFamily,
 } from "../../../src/contracts/session-families/session-family-document";
 import { Terminal } from "../../../src/services/terminal/Terminal";
-import { type ManagedWorktreesService } from "../../../src/services/worktrees/ManagedWorktrees";
+import {
+  ManagedWorktrees,
+  type ManagedWorktreesService,
+} from "../../../src/services/worktrees/ManagedWorktrees";
+import { makeTestWorktreeService } from "../../helpers/worktree-service";
 import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-worktree-data";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
@@ -28,6 +36,7 @@ import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakeProjectAccess } from "../../helpers/fakes/projectAccess";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
+import { ManagedWorktreeError } from "../../../src/contracts/worktrees/managed-worktrees-errors";
 
 const record = (
   projectPath: string,
@@ -44,6 +53,7 @@ const record = (
 
 const makeLayer = (options: {
   records: readonly WorktreeRecord[];
+  projectPath?: string;
   family?: SessionFamily;
   familyRootResolved?: boolean;
   unrelatedActiveSession?: boolean;
@@ -65,7 +75,7 @@ const makeLayer = (options: {
     ...defaultApplicationState(),
     projects: [
       {
-        path: "/project",
+        path: options.projectPath ?? "/project",
         name: "Project",
         addedAt: "2026-01-01T00:00:00.000Z",
         lastOpenedAt: "2026-01-01T00:00:00.000Z",
@@ -167,10 +177,26 @@ const makeLayer = (options: {
         Effect.sync(() => {
           options.discarded.push(workingDirectory);
         }),
-      cleanupResolved: (workingDirectory, cleanupOptions) =>
-        Effect.sync(() => {
-          options.cleanupOptions?.push(cleanupOptions);
-          if (options.retained?.includes(workingDirectory)) return false;
+      inspectResolvedCleanup: (workingDirectory) =>
+        options.retained?.includes(workingDirectory)
+          ? Effect.fail(
+              new ManagedWorktreeError({
+                operation: "inspect",
+                retentionKind: "protected",
+                message: "Checkout has uncommitted changes",
+              }),
+            )
+          : Effect.succeed(true),
+      cleanupResolved: (workingDirectory, { admit, lifecycle, retireActive }) =>
+        Effect.gen(function* () {
+          options.cleanupOptions?.push({ lifecycle, retireActive });
+          if (options.retained?.includes(workingDirectory))
+            return yield* new ManagedWorktreeError({
+              operation: "cleanup",
+              retentionKind: "protected",
+              message: "Checkout has uncommitted changes",
+            });
+          yield* admit ?? Effect.void;
           options.cleaned?.push(workingDirectory);
           return true;
         }),
@@ -195,6 +221,102 @@ const makeLayer = (options: {
 };
 
 describe("Managed Worktrees domain cleanup", () => {
+  it(
+    "retries a failed nested retirement after restart without touching an open checkout or re-resolving sessions",
+    { timeout: 20_000 },
+    async () => {
+      const directory = mkdtempSync(join(tmpdir(), "cake-resolution-cleanup-"));
+      const project = join(directory, "project");
+      const storage = join(directory, "worktrees.json");
+      const git = (cwd: string, ...args: string[]) =>
+        execFileSync("git", args, { cwd, encoding: "utf8" });
+      const attempts: string[] = [];
+      let fail: string | undefined;
+      const newEngine = () =>
+        makeTestWorktreeService(storage, undefined, async (cwd, args) => {
+          if (args[0] === "worktree" && args[1] === "remove") {
+            const checkout = args.at(-1) ?? "";
+            attempts.push(checkout);
+            if (checkout === fail) throw new Error("temporary checkout removal failure");
+          }
+          return git(cwd, ...args);
+        });
+      let engine = newEngine();
+      try {
+        git(directory, "init", "-b", "main", project);
+        git(
+          project,
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.com",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "base",
+        );
+        const parent = await engine.create(project, undefined, "target");
+        const child = await engine.create(project, parent.worktreePath, "nested");
+        const sibling = await engine.create(project, undefined, "sibling");
+        const open = await engine.create(project, undefined, "open");
+        const dirs = [parent, child, sibling, open].map(({ worktreePath }) => worktreePath);
+        for (const dir of dirs) await engine.land(dir, { request: { strategy: "preserve" } });
+        const authorities = makeLayer({
+          projectPath: project,
+          records: [],
+          resolvedWorkingDirectories: dirs,
+          activeWorkingDirectories: [open.worktreePath],
+          changes: [],
+          discarded: [],
+        });
+        const retry = () =>
+          engine.run(
+            Effect.gen(function* () {
+              const actual = yield* ManagedWorktrees;
+              return yield* managedWorktrees
+                .discardResolvedForProject(project)
+                .pipe(Effect.provideService(ManagedWorktrees, actual), Effect.provide(authorities));
+            }),
+          );
+        fail = child.worktreePath;
+        const first = await retry();
+        assert.deepEqual(first.discardedWorkingDirectories, [sibling.worktreePath]);
+        assert.deepEqual(
+          first.failures.map(({ workingDirectory, kind }) => [workingDirectory, kind]),
+          [
+            [child.worktreePath, "retryable"],
+            [parent.worktreePath, "protected"],
+            [open.worktreePath, "protected"],
+          ],
+        );
+        assert.deepEqual(attempts, [child.worktreePath, sibling.worktreePath]);
+        await engine.dispose();
+        engine = newEngine();
+        fail = undefined;
+        const retried = await retry();
+        assert.deepEqual(retried.discardedWorkingDirectories, [
+          child.worktreePath,
+          parent.worktreePath,
+        ]);
+        assert.deepEqual(
+          retried.failures.map(({ workingDirectory }) => workingDirectory),
+          [open.worktreePath],
+        );
+        assert.deepEqual(attempts, [
+          child.worktreePath,
+          sibling.worktreePath,
+          child.worktreePath,
+          parent.worktreePath,
+        ]);
+        assert.equal(existsSync(open.worktreePath), true);
+        assert.deepEqual((await retry()).discardedWorkingDirectories, []);
+        assert.equal(attempts.length, 4);
+      } finally {
+        await engine.dispose();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
   for (const rootResolved of [false, true]) {
     for (const unrelatedActiveSession of [false, true]) {
       it.effect(
@@ -320,7 +442,14 @@ describe("Managed Worktrees domain cleanup", () => {
       assert.deepEqual(plan.workingDirectories, ["/eligible"]);
       const result = yield* managedWorktrees.discardResolvedForProject("/project");
       assert.deepEqual(result.discardedWorkingDirectories, ["/eligible"]);
-      assert.deepEqual(result.failures, []);
+      assert.deepEqual(result.failures, [
+        {
+          workingDirectory: "/active",
+          kind: "protected",
+          message:
+            "An active Project Session still uses this checkout. Resolve it before retrying cleanup.",
+        },
+      ]);
       assert.deepEqual(discarded, []);
       assert.deepEqual(cleaned, ["/eligible"]);
       assert.deepEqual(changes, [
@@ -374,14 +503,15 @@ describe("Managed Worktrees domain cleanup", () => {
         yield* Effect.gen(function* () {
           assert.deepEqual(
             (yield* managedWorktrees.inspectResolvedForProject("/project")).workingDirectories,
-            ["/clean", "/dirty"],
+            ["/clean"],
           );
           const result = yield* managedWorktrees.discardResolvedForProject("/project");
           assert.deepEqual(result.discardedWorkingDirectories, ["/clean"]);
           assert.deepEqual(result.failures, [
             {
               workingDirectory: "/dirty",
-              message: "Cake kept this worktree because it has uncommitted changes",
+              kind: "protected",
+              message: "Checkout has uncommitted changes",
             },
           ]);
           assert.deepEqual(cleaned, ["/clean"]);
@@ -409,7 +539,9 @@ describe("Managed Worktrees domain cleanup", () => {
       assert.deepEqual(result.failures, [
         {
           workingDirectory: "/worktree",
-          message: "Working Directory is no longer eligible for resolved worktree cleanup",
+          kind: "protected",
+          message:
+            "An active Project Session still uses this checkout. Resolve it before retrying cleanup.",
         },
       ]);
       assert.deepEqual(discarded, []);
@@ -436,7 +568,8 @@ describe("Managed Worktrees domain cleanup", () => {
       assert.deepEqual(result.failures, [
         {
           workingDirectory: "/first",
-          message: "Running terminal programs require confirmation before cleanup",
+          kind: "protected",
+          message: "Stop the running terminal programs before retrying cleanup.",
         },
       ]);
       assert.deepEqual(discarded, []);
