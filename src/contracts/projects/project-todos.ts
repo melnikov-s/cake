@@ -68,6 +68,29 @@ export const projectTodoAssociationKey = (link: ProjectTodoAssociation) =>
     : link.kind === "subagent"
       ? `subagent:${JSON.stringify([link.parentSessionId, link.handleId])}`
       : `source:${link.ref}`;
+/** Project attribution uses the typed destination, not a title, path prefix or arbitrary URL. */
+export function projectTodoProjectReference(link: ProjectTodoAssociation) {
+  const worker =
+    link.kind === "subagent"
+      ? link
+      : link.kind === "source"
+        ? parseSubagentLink(link.ref)
+        : undefined;
+  if (worker)
+    return {
+      key: JSON.stringify([worker.parentSessionId, worker.handleId]),
+      sessionId: worker.parentSessionId,
+      handleId: worker.handleId,
+    };
+  const sessionId =
+    link.kind === "session"
+      ? link.sessionId
+      : link.kind === "source"
+        ? (parseSessionLink(link.ref)?.sessionId ?? parseCanvasLink(link.ref)?.projectChatId)
+        : undefined;
+  return sessionId ? { key: JSON.stringify([sessionId]), sessionId } : undefined;
+}
+
 const Associations = Schema.Array(ProjectTodoAssociation).check(
   Schema.isMaxLength(20),
   Schema.makeFilter(

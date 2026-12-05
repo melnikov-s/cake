@@ -16,6 +16,7 @@ import {
   type SessionLabelMutation,
   type ProjectWorkflowSessionDetails,
   type UtilityModel,
+  type TodoListLayout,
   type CakeChatPreferences,
 } from "../../contracts/application/application-data";
 import { validateSessionLabelName } from "../../utils/session-label-name";
@@ -119,6 +120,12 @@ export const renameProject = Effect.fn("Application.renameProject")(function* (
       project.path === path && nextName ? { ...project, name: nextName } : project,
     ),
   }));
+});
+
+export const setTodoListLayout = Effect.fn("Application.setTodoListLayout")(function* (
+  todoListLayout: TodoListLayout,
+) {
+  return yield* update((current) => ({ ...current, todoListLayout }));
 });
 
 export const setLeftToolbarPreferences = Effect.fn("Application.setLeftToolbarPreferences")(

@@ -4,6 +4,7 @@ import type {
   WidgetPollRequest,
   WidgetUpdate,
 } from "../../contracts/widgets/widget-updates";
+import type { TodoListLayout } from "../../contracts/application/application-data";
 import type { LeftToolbarChange } from "../../utils/left-toolbar-preferences";
 import type { ProjectIconArtwork } from "../../contracts/projects/project-icon-generation";
 import type { CakeModelChoice } from "../../contracts/model-presets/cake-model-selection";
@@ -325,6 +326,10 @@ interface WorkspaceCommands {
   ): Promise<ApplicationState>;
   setDictationCleanupMinimumCharacters(
     minimumCharacters: number,
+    options?: ClientCommandOptions,
+  ): Promise<ApplicationState>;
+  setTodoListLayout(
+    layout: TodoListLayout,
     options?: ClientCommandOptions,
   ): Promise<ApplicationState>;
   setLeftToolbarPreferences(

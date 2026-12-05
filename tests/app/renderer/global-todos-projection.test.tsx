@@ -1,10 +1,15 @@
 /** @vitest-environment jsdom */
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { applySnapshot, toSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { expect, it, vi } from "vitest";
-import { defaultProjectSettings } from "../../../src/contracts/application/application-data";
+import {
+  defaultApplicationState,
+  defaultProjectSettings,
+  type TodoListLayout,
+} from "../../../src/contracts/application/application-data";
+import { sessionLink } from "../../../src/contracts/conversations/message-reference";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import {
   CAKE_CHAT_TODO_SCOPE,
@@ -28,7 +33,16 @@ const task = (index: number, title: string, extra: Partial<ProjectTodo> = {}): P
   ...extra,
 });
 
-function setup(sessionId = CAKE_CHAT_SESSION_ID) {
+function setup({
+  sessionId = CAKE_CHAT_SESSION_ID,
+  layout,
+  linked = false,
+}: { sessionId?: string; layout?: TodoListLayout; linked?: boolean } = {}) {
+  let applyLayout: (layout: TodoListLayout) => void;
+  const setTodoListLayout = vi.fn<Client["workspaces"]["setTodoListLayout"]>(async (value) => {
+    applyLayout(value);
+    return { ...defaultApplicationState(), todoListLayout: value };
+  });
   const mutateUser = vi.fn<Client["projectTodos"]["mutateUser"]>(async () => emptyProjectTodos());
   const activateAttention = vi.fn<Client["projectTodos"]["activateAttention"]>(async () => ({
     todos: emptyProjectTodos(),
@@ -67,10 +81,58 @@ function setup(sessionId = CAKE_CHAT_SESSION_ID) {
       },
     ],
     sessions: [sessionSummary({ sessionId: "alpha-session", projectPath: "/alpha" })],
-    client: { projectTodos: { mutateUser, activateAttention, reconcile } },
+    client: {
+      workspaces: { setTodoListLayout },
+      projectTodos: {
+        mutateUser,
+        activateAttention,
+        reconcile,
+        globalProjectPaths: async () => ({
+          '["alpha-session"]': "/alpha",
+          '["beta-session"]': "/beta",
+        }),
+      },
+    },
   });
+  let revision = 0;
+  applyLayout = (todoListLayout) =>
+    fixture.root.settingsStore.applyApplicationState(++revision, {
+      ...defaultApplicationState(),
+      todoListLayout,
+    });
+  if (layout) applyLayout(layout);
   applySnapshot(fixture.models.cakeChatTodos, {
-    todos: { ...emptyProjectTodos(), items: [global] },
+    todos: {
+      ...emptyProjectTodos(),
+      items: [
+        global,
+        ...(linked
+          ? [
+              task(6, "Single project from a source", {
+                associations: [
+                  { kind: "source", ref: sessionLink("alpha-session", "entry"), title: "Finding" },
+                ],
+              }),
+              task(7, "Shared work", {
+                associations: [
+                  { kind: "session", sessionId: "beta-session", title: "Beta work" },
+                  { kind: "session", sessionId: "alpha-session", title: "Alpha work" },
+                  {
+                    kind: "source",
+                    ref: sessionLink("alpha-session", "other-entry"),
+                    title: "Alpha finding",
+                  },
+                ],
+              }),
+              task(8, "No project from arbitrary source", {
+                associations: [
+                  { kind: "source", ref: "https://example.com/alpha", title: "Alpha" },
+                ],
+              }),
+            ]
+          : []),
+      ],
+    },
   });
   applySnapshot(fixture.models.cakeChatCatalog, {
     loaded: true,
@@ -95,6 +157,7 @@ function setup(sessionId = CAKE_CHAT_SESSION_ID) {
     mutateUser,
     activateAttention,
     reconcile,
+    setTodoListLayout,
     user: userEvent.setup(),
     [Symbol.dispose]() {
       view.unmount();
@@ -103,11 +166,11 @@ function setup(sessionId = CAKE_CHAT_SESSION_ID) {
   };
 }
 
-it("projects multiple registered lists and global items without copying, omitting empty projects", async () => {
-  using f = setup();
+it("projects multiple registered lists and unassigned items without copying, omitting empty projects", async () => {
+  using f = setup({ layout: "project" });
   expect(
     Array.from(document.querySelectorAll("[data-todo-group]"), (group) => group.textContent),
-  ).toEqual(["Alpha", "Beta", "Global"]);
+  ).toEqual(["Unassigned", "Alpha", "Beta"]);
   expect(screen.queryByText("Empty")).toBeNull();
   for (const title of ["Investigate startup", "Improve navigation", "Plan my week", "Later"])
     expect(screen.getByRole("button", { name: title })).toBeDefined();
@@ -118,8 +181,8 @@ it("projects multiple registered lists and global items without copying, omittin
   expect(screen.getByRole("button", { name: "Shipped" })).toBeDefined();
   const alpha = f.models.projects.find("/alpha")!;
   const beta = f.models.projects.find("/beta")!;
-  expect(f.store.paneGroups[0]!.owner.todos).toBe(alpha.todos);
-  expect(f.store.paneGroups[0]!.owner.todos.items[0]).toBe(alpha.todos.items[0]);
+  expect(f.store.paneSources[0]!.owner.todos).toBe(alpha.todos);
+  expect(f.store.paneSources[0]!.owner.todos.items[0]).toBe(alpha.todos.items[0]);
   expect(f.store.value).toBe(f.models.cakeChatTodos.todos);
   expect(f.store.value!.items).toHaveLength(1);
   expect(f.store.paneOpenCount).toBe(3);
@@ -134,7 +197,7 @@ it("projects multiple registered lists and global items without copying, omittin
   ]);
   act(() => f.store.setQuery("navigation"));
   expect(screen.queryByText("Alpha")).toBeNull();
-  expect(screen.queryByText("Global")).toBeNull();
+  expect(screen.queryByText("Unassigned")).toBeNull();
   expect(screen.getByRole("button", { name: "Improve navigation" })).toBeDefined();
   act(() => f.store.setQuery(""));
   expect(screen.getByRole("button", { name: "Done (1)" }).getAttribute("aria-expanded")).toBe(
@@ -151,7 +214,7 @@ it("projects multiple registered lists and global items without copying, omittin
 });
 
 it("discloses each project independently and retains disclosure across pane switches and snapshots", async () => {
-  using f = setup();
+  using f = setup({ layout: "project" });
   const header = (name: string) => screen.getByRole("button", { name });
   const taskRow = (name: string) => screen.queryByRole("button", { name });
   const alpha = header("Alpha");
@@ -202,12 +265,73 @@ it("discloses each project independently and retains disclosure across pane swit
   expect(taskRow("Shipped")).toBeNull();
 });
 
+it("defaults to flat and toggles without losing lifecycle sections or project associations", async () => {
+  using f = setup({ linked: true });
+  const layout = screen.getByRole<HTMLSelectElement>("combobox", { name: "To-do list layout" });
+  const groups = () =>
+    Array.from(document.querySelectorAll("[data-todo-group]"), (group) => group.textContent);
+  const row = (name: string) => screen.getByRole("button", { name });
+  const projectIcons = (name: string) =>
+    Array.from(row(name).querySelectorAll<HTMLElement>("[data-todo-project-icon]"));
+  expect(layout.value).toBe("flat");
+  expect(groups()).toEqual([]);
+  await waitFor(() => expect(projectIcons("Shared work")).toHaveLength(2));
+  const active = Array.from(document.querySelectorAll('[data-todo-section="Active"]')).sort(
+    (a, b) => Number(a.getAttribute("aria-posinset")) - Number(b.getAttribute("aria-posinset")),
+  );
+  expect(
+    active.map((row) =>
+      row.querySelector('[data-slot="todo-disclosure"]')?.getAttribute("aria-label"),
+    ),
+  ).toEqual([
+    "No project from arbitrary source",
+    "Plan my week",
+    "Shared work",
+    "Single project from a source",
+    "Improve navigation",
+  ]);
+  expect(headingIcon(row("Investigate startup"))).toBe("data:image/png;base64,YWJj");
+  expect(headingIcon(row("Improve navigation"))).toMatch(/^data:image\/svg\+xml/);
+  await f.user.hover(projectIcons("Shared work")[1]!);
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Beta");
+  await f.user.unhover(projectIcons("Shared work")[1]!);
+  act(() => row("Shared work").focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Alpha, Beta");
+  expect(projectIcons("No project from arbitrary source")).toHaveLength(0);
+
+  await f.user.click(screen.getByRole("button", { name: "Done (1)" }));
+  await f.user.selectOptions(layout, "project");
+  expect(f.setTodoListLayout.mock.calls[0]?.[0]).toBe("project");
+  expect(groups()).toEqual(["Unassigned", "Alpha", "Beta", "Multiple projects"]);
+  expect(projectIcons("Single project from a source")[0]?.dataset.todoProjectIcon).toBe("/alpha");
+  expect(projectIcons("Shared work").map((icon) => icon.dataset.todoProjectIcon)).toEqual([
+    "/alpha",
+    "/beta",
+  ]);
+  expect(row("Later").closest('[data-todo-section="Snoozed"]')).not.toBeNull();
+  expect(
+    row("Investigate startup").closest('[data-todo-section="Needs attention"]'),
+  ).not.toBeNull();
+  expect(row("Shipped").closest('[data-todo-section="Done"]')).not.toBeNull();
+  await f.user.hover(projectIcons("Single project from a source")[0]!);
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Alpha");
+
+  await f.user.click(screen.getByRole("button", { name: "Alpha" }));
+  expect(screen.queryByRole("button", { name: "Single project from a source" })).toBeNull();
+  expect(row("Shared work")).toBeDefined();
+
+  await f.user.selectOptions(layout, "flat");
+  expect(f.setTodoListLayout.mock.calls[1]?.[0]).toBe("flat");
+  expect(groups()).toEqual([]);
+  expect(row("Single project from a source")).toBeDefined();
+});
+
 function headingIcon(button: HTMLElement) {
   return button.querySelector('[data-slot="avatar"] img')?.getAttribute("src");
 }
 
 it("searches collapsed projects without overwriting disclosure and reveals only the selected task's project", async () => {
-  using f = setup();
+  using f = setup({ layout: "project" });
   const header = (name: string) => screen.getByRole("button", { name });
   await f.user.click(header("Alpha"));
   await f.user.click(header("Beta"));
@@ -232,7 +356,7 @@ it("searches collapsed projects without overwriting disclosure and reveals only 
 });
 
 it("keeps Project Chat scoped to its original list without aggregate headings", () => {
-  using f = setup(projectChat);
+  using f = setup({ sessionId: projectChat, layout: "project" });
   expect(f.store.value).toBe(f.models.projects.find("/alpha")!.todos);
   expect(f.store.paneOpenCount).toBe(1);
   expect(screen.getByRole("button", { name: "Investigate startup" })).toBeDefined();

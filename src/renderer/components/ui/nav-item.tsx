@@ -50,6 +50,8 @@ export interface NavItemProps extends Omit<HTMLAttributes<HTMLDivElement>, "onCl
     | "aria-disabled"
     | "tabIndex"
     | "onMouseDown"
+    | "onFocus"
+    | "onBlur"
   > & { "data-slot"?: string };
   onClick?: MouseEventHandler<HTMLButtonElement>;
 }

@@ -37,6 +37,8 @@ export const workspaceHandlers = WorkspaceRpc.of({
       "setDictationCleanupMinimumCharacters",
       application.setDictationCleanupMinimumCharacters(minimumCharacters),
     ),
+  "workspaces.set-todo-list-layout": ({ layout }) =>
+    settingsResult("setTodoListLayout", application.setTodoListLayout(layout)),
   "workspaces.set-left-toolbar-preferences": (change) =>
     settingsResult("setLeftToolbarPreferences", application.setLeftToolbarPreferences(change)),
   "workspaces.set-cake-chat-preferences": ({ preferences, companion }) =>

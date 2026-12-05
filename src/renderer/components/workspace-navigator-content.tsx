@@ -4,11 +4,13 @@ import { RootStore } from "../stores/RootStore";
 import { ConversationNavigator } from "./conversation-navigator";
 import { ProjectTodoFilterBar } from "./project-todo-filter-bar";
 import { ProjectTodosPanel } from "./project-todos-panel";
+import { Select } from "./ui/select";
 import { SearchInput } from "./ui/search-input";
 
 /** The same workspace navigation content in chat and tool workspaces. */
 export const WorkspaceNavigatorContent = observer(function WorkspaceNavigatorContent() {
-  const navigator = useStore(RootStore).workspaceNavigatorStore;
+  const root = useStore(RootStore);
+  const navigator = root.workspaceNavigatorStore;
   if (navigator.showingWidget) return <WidgetTabViewport />;
   if (navigator.mode !== "todos")
     return (
@@ -18,16 +20,33 @@ export const WorkspaceNavigatorContent = observer(function WorkspaceNavigatorCon
       />
     );
   const todos = navigator.todos;
+  const layout = root.settingsStore.todoList;
   return todos ? (
     <>
-      <div className="px-3.5 pt-3 pb-2 [&_svg]:size-3">
+      <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3 pb-2 [&_svg]:size-3">
         <SearchInput
           label="Search to-dos"
-          placeholder="Search titles, updates, or reasons…"
+          placeholder={todos.isAggregate ? "Search…" : "Search titles, updates, or reasons…"}
           value={todos.query}
           onValueChange={(query) => todos.setQuery(query)}
+          className="min-w-0 flex-1 basis-28"
           inputClassName="h-[31px] rounded-[9px] border-hairline-subtle bg-recessed shadow-none focus-visible:border-accent/35 focus-visible:ring-accent/15"
         />
+        {todos.isAggregate && (
+          <Select
+            aria-label="To-do list layout"
+            aria-disabled={layout.saving}
+            className="h-[31px] w-auto shrink-0"
+            value={layout.layout}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              if (value === "flat" || value === "project") void layout.setLayout(value);
+            }}
+          >
+            <option value="flat">Flat list</option>
+            <option value="project">Group by project</option>
+          </Select>
+        )}
       </div>
       <ProjectTodoFilterBar store={todos} />
       <div className="min-h-0 flex-1 overflow-hidden">

@@ -6,6 +6,8 @@ import {
 } from "../../utils/left-toolbar-preferences";
 import {
   LeftToolbarLayout,
+  TodoListLayout,
+  DEFAULT_TODO_LIST_LAYOUT,
   DictationCleanupMinimumCharacters,
   DEFAULT_DICTATION_CLEANUP_MINIMUM_CHARACTERS,
 } from "../../contracts/application/application-data";
@@ -96,6 +98,8 @@ function applicationValue(state: ApplicationStateValue, key: string) {
       ([name]) => name === prompt,
     )?.[1];
   switch (key) {
+    case "appearance.todoListLayout":
+      return state.todoListLayout ?? DEFAULT_TODO_LIST_LAYOUT;
     case "appearance.leftToolbar.autoHide":
       return normalizeLeftToolbarPreferences(state.leftToolbar).autoHide;
     case "appearance.leftToolbar.layout":
@@ -137,6 +141,8 @@ function defaultValue(key: string, piDefaults: PiSettingsValue | undefined) {
       ([name]) => name === key.slice("prompts.".length),
     )?.[1];
   switch (key) {
+    case "appearance.todoListLayout":
+      return DEFAULT_TODO_LIST_LAYOUT;
     case "appearance.leftToolbar.autoHide":
       return defaultLeftToolbarPreferences().autoHide;
     case "appearance.leftToolbar.layout":
@@ -284,6 +290,9 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
     return;
   }
   switch (key) {
+    case "appearance.todoListLayout":
+      yield* application.setTodoListLayout(yield* typed(TodoListLayout, key, value));
+      return;
     case "appearance.leftToolbar.autoHide":
       yield* application.setLeftToolbarPreferences({
         autoHide: yield* typed(Schema.Boolean, key, value),

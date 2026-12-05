@@ -4,6 +4,7 @@ import { parseSubagentLink, subagentLink } from "../../contracts/subagents/subag
 import { Effect, Schema } from "effect";
 import { parseSessionLink, sessionLink } from "../../contracts/conversations/message-reference";
 import {
+  projectTodoProjectReference,
   ProjectTodoCreate,
   ProjectTodoUpdate,
   ProjectTodoListInput,
@@ -19,7 +20,8 @@ import {
   cakeChatSideChatConversationId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import * as discussionSessionReferences from "../discussion-sessions/discussionSessionReferences";
-import { lookup } from "../project-sessions/projectSessionMetadata";
+import { findLocation, lookup } from "../project-sessions/projectSessionMetadata";
+import { ApplicationState } from "../../services/storage/ApplicationState";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import * as messageReferences from "../conversations/messageReferences";
 import * as todos from "./projectTodos";
@@ -109,6 +111,54 @@ const validate = Effect.fn("ProjectTodos.validateAssociations")(function* (
   }
   return result;
 });
+
+/** Resolve each distinct destination from global to-dos without loading sessions.
+ * Archived sessions use their retained route. A worker can belong to a different
+ * project than its parent, so use the public handle record, not parent ownership.
+ */
+export const globalProjectPaths = Effect.fn("ProjectTodos.globalProjectPaths")(function* () {
+  const state = (yield* ApplicationState).snapshot();
+  const projects = new Set(state.projects.map((project) => project.path));
+  const chats = new Map(state.projects.map(({ path }) => [projectChatSessionId(path), path]));
+  const references = new Map(
+    (state.cakeChatTodos?.items ?? []).flatMap((item) =>
+      item.associations.flatMap((link) => {
+        const reference = projectTodoProjectReference(link);
+        return reference ? [[reference.key, reference] as const] : [];
+      }),
+    ),
+  );
+  const paths = yield* Effect.forEach(
+    references.values(),
+    ({ key, sessionId, handleId }) =>
+      Effect.gen(function* () {
+        let path: string | undefined;
+        if (handleId !== undefined) {
+          const storage = yield* SubagentStorage;
+          const handle = SubagentHandleId.make(handleId);
+          const worker = (yield* storage.get(handle)) ?? (yield* storage.history.get(handle));
+          if (worker?.parentSessionId === sessionId) {
+            path = worker.projectPath ?? worker.parentWorkingDirectory;
+          }
+        } else if (isCakeChatSessionId(sessionId)) {
+          path = chats.get(sessionId);
+        } else if (cakeChatSideChatConversationId(sessionId) !== undefined) {
+          path = yield* discussionSessionReferences.lookup(sessionId).pipe(
+            Effect.map(({ reference }) => reference.projectPath),
+            Effect.catchTag("DiscussionSessionError", () => Effect.succeed(undefined)),
+          );
+        } else {
+          path = yield* findLocation({ sessionId }).pipe(
+            Effect.map((location) => location.projectPath),
+            Effect.catchTag("ProjectSessionError", () => Effect.succeed(undefined)),
+          );
+        }
+        return path && projects.has(path) ? [[key, path] as const] : [];
+      }),
+    { concurrency: 4 },
+  );
+  return Object.fromEntries(paths.flat());
+}, asError);
 
 export const list = Effect.fn("ProjectTodos.listForAgent")(function* (
   scope: string,

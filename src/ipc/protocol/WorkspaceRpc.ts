@@ -25,6 +25,7 @@ export const WorkspaceRpc = RpcGroup.make(
     "set-dictation-cleanup-minimum-characters",
   ),
   workspaceRpc("workspaces.set-left-toolbar-preferences", "set-left-toolbar-preferences"),
+  workspaceRpc("workspaces.set-todo-list-layout", "set-todo-list-layout"),
   workspaceRpc("workspaces.set-cake-prompts", "set-cake-prompts"),
   workspaceRpc("workspaces.set-cake-chat-preferences", "set-cake-chat-preferences"),
   workspaceRpc("workspaces.set-global-custom-instructions", "set-global-custom-instructions"),

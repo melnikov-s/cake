@@ -251,6 +251,12 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
             client.workspaces["set-dictation-cleanup-minimum-characters"]({ minimumCharacters }),
           options,
         ).then((response) => response.state),
+      setTodoListLayout: (layout, options) =>
+        execute(
+          "workspaces.set-todo-list-layout",
+          (client) => client.workspaces["set-todo-list-layout"]({ layout }),
+          options,
+        ).then((response) => response.state),
       setLeftToolbarPreferences: (change, options) =>
         execute(
           "workspaces.set-left-toolbar-preferences",

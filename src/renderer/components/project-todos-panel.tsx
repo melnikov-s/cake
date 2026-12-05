@@ -9,8 +9,12 @@ import { CloseIcon } from "@/components/ui/icons";
 import { DisclosureTrigger } from "@/components/ui/disclosure-trigger";
 import { cn } from "@/lib/utils";
 import type { ProjectIcon } from "../../contracts/application/application-data";
-import { CAKE_CHAT_TODO_SCOPE, type ProjectTodo } from "../../contracts/projects/project-todos";
-import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
+import type { ProjectTodo } from "../../contracts/projects/project-todos";
+import {
+  MULTI_PROJECT_TODO_GROUP,
+  UNASSIGNED_TODO_GROUP,
+  type ProjectTodosStore,
+} from "../stores/ProjectTodosStore";
 import { ConversationNavigatorGroupHeader } from "./conversation-navigator-group-header";
 import { ProjectTodoItem } from "./project-todo-item";
 
@@ -21,6 +25,7 @@ type Section = {
   open: boolean;
   toggle?: () => void;
 };
+type Entry = ProjectTodosStore["paneEntries"][number];
 type Row =
   | {
       key: string;
@@ -29,7 +34,7 @@ type Row =
       project?: { scope: string; icon?: ProjectIcon; expanded: boolean };
     }
   | { key: string; kind: "header"; section: Section; first: boolean }
-  | { key: string; kind: "todo"; section: Section; item: ProjectTodo; allowsCakeMerge: boolean };
+  | { key: string; kind: "todo"; section: Section; entry: Entry };
 
 /** The row a pointer press focused, retained once the press completes. */
 interface PointerPress {
@@ -59,16 +64,42 @@ export const ProjectTodosPanel = observer(function ProjectTodosPanel({
   useEffect(() => {
     void store.reconcile();
   }, [store]);
-  const rows: Row[] = store.paneGroups.flatMap((group) => {
-    const project = root.projectCatalogStore.find(group.scope);
-    const allowsCakeMerge = project?.settings.worktreeLanding !== "pull-request";
-    const classified = store.classifyItems(group.owner.todos.items);
+  const referencesKey = store.globalProjectReferencesKey;
+  useEffect(() => {
+    const controller = new AbortController();
+    void store.refreshGlobalProjectPaths(controller.signal);
+    return () => controller.abort();
+  }, [store, referencesKey]);
+
+  const entries = store.paneEntries;
+  const byGroup = new Map<string, Entry[]>();
+  if (store.grouped)
+    for (const entry of entries) {
+      const group = byGroup.get(entry.groupKey);
+      if (group) group.push(entry);
+      else byGroup.set(entry.groupKey, [entry]);
+    }
+  const groups = store.grouped
+    ? [
+        UNASSIGNED_TODO_GROUP,
+        ...root.projectCatalogStore.orderedProjectPaths,
+        MULTI_PROJECT_TODO_GROUP,
+      ].flatMap((key) => {
+        const items = byGroup.get(key);
+        return items ? [{ key, entries: items }] : [];
+      })
+    : [{ key: "flat", entries }];
+  const rows = groups.flatMap((group): Row[] => {
+    const entryByItem = new Map(group.entries.map((entry) => [entry.item, entry]));
+    const classified = store.classifyItems(group.entries.map(({ item }) => item));
     const sections: Section[] = [
       { key: "focus", title: "Focus", items: classified.focused, open: true },
       { key: "attention", title: "Needs attention", items: classified.attention, open: true },
       {
         key: "ready",
-        title: allowsCakeMerge ? "Ready to Merge" : "Ready",
+        title: classified.ready.every((item) => entryByItem.get(item)?.allowsCakeMerge)
+          ? "Ready to Merge"
+          : "Ready",
         items: classified.ready,
         open: store.readyExpanded,
         toggle: () => store.toggleReady(),
@@ -99,38 +130,47 @@ export const ProjectTodosPanel = observer(function ProjectTodosPanel({
     if (!sections.length) return [];
     const headers: Row[] = [];
     if (store.grouped) {
-      const disclosure =
-        group.scope === CAKE_CHAT_TODO_SCOPE
-          ? undefined
-          : {
-              scope: group.scope,
-              icon: project?.settings.icon,
-              expanded: store.isProjectExpanded(group.scope),
-            };
+      const project = root.projectCatalogStore.find(group.key);
+      const disclosure = project && {
+        scope: group.key,
+        icon: project.settings.icon,
+        expanded: store.isProjectExpanded(group.key),
+      };
       headers.push({
-        key: `group:${group.scope}`,
+        key: `group:${group.key}`,
         kind: "group",
-        title: group.title,
+        title:
+          project?.name ??
+          (group.key === UNASSIGNED_TODO_GROUP ? "Unassigned" : "Multiple projects"),
         project: disclosure,
       });
       if (disclosure?.expanded === false) return headers;
+    }
+    function visibleItems(section: Section) {
+      if (store.grouped || !store.isAggregate || section.key !== "active") return section.items;
+      // Keep projectless ideas at the top of Active without changing lifecycle priority.
+      const unassigned = (item: ProjectTodo) =>
+        entryByItem.get(item)?.groupKey === UNASSIGNED_TODO_GROUP;
+      return [
+        ...section.items.filter(unassigned),
+        ...section.items.filter((item) => !unassigned(item)),
+      ];
     }
     return [
       ...headers,
       ...sections.flatMap((section, index): Row[] => [
         {
-          key: `section:${group.scope}:${section.key}`,
+          key: `section:${group.key}:${section.key}`,
           kind: "header",
           section,
           first: index === 0,
         },
         ...(section.open
-          ? section.items.map((item): Row => ({
+          ? visibleItems(section).map((item): Row => ({
               key: item.id,
               kind: "todo",
               section,
-              item,
-              allowsCakeMerge,
+              entry: entryByItem.get(item)!,
             }))
           : []),
       ]),
@@ -200,7 +240,9 @@ export const ProjectTodosPanel = observer(function ProjectTodosPanel({
       aria-label="To-dos"
       className="h-full overflow-y-auto [overflow-anchor:none]"
       contentContainerClassName={cn("px-3.5 pb-4", !store.grouped && "pt-2")}
-      dataKey={projectPath}
+      // A layout switch starts at the top of the new list, rather than anchoring to a row
+      // now below Unassigned. Live updates inside a layout still keep their scroll anchor.
+      dataKey={JSON.stringify([projectPath, store.grouped])}
       data={rows}
       keyExtractor={(row) => row.key}
       getItemType={(row) => row.kind}
@@ -347,7 +389,7 @@ export const ProjectTodosPanel = observer(function ProjectTodosPanel({
                 />
               </div>
             ) : (
-              <h2 className="border-b border-hairline-subtle pb-2 pt-3 text-sm font-semibold">
+              <h2 className="mb-2 border-b border-hairline-subtle pb-2 pt-3 text-sm font-semibold">
                 {row.title}
               </h2>
             )}
@@ -390,10 +432,11 @@ export const ProjectTodosPanel = observer(function ProjectTodosPanel({
             className="pb-1"
           >
             <ProjectTodoItem
-              item={row.item}
+              item={row.entry.item}
               store={store}
               section={row.section.title}
-              allowsCakeMerge={row.allowsCakeMerge}
+              projects={row.entry.projects}
+              allowsCakeMerge={row.entry.allowsCakeMerge}
               position={index + 1}
               count={rows.length}
             />

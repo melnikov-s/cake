@@ -94,6 +94,8 @@ async function fixture() {
   const root = createRendererStoreFixture({
     client: {
       workspaces: {
+        setTodoListLayout: (layout, options) =>
+          runtime.runPromise(application.setTodoListLayout(layout), options),
         setDictationCleanupMinimumCharacters: (minimum, options) =>
           runtime.runPromise(application.setDictationCleanupMinimumCharacters(minimum), options),
         setCakeChatPreferences: (preferences, options) =>
@@ -170,6 +172,23 @@ const Rows = Schema.Struct({
 });
 
 describe("settings catalog through the cake tool", () => {
+  it("persists the to-do layout, defaults old state to flat, and projects tool edits live", async () => {
+    await using h = await fixture();
+    const key = "appearance.todoListLayout";
+    expect(h.saved().todoListLayout).toBeUndefined();
+    expect(await h.call("settings.get", { key })).toMatchObject({ value: "flat", default: "flat" });
+    expect(h.settings.todoList.layout).toBe("flat");
+
+    await h.settings.todoList.setLayout("project");
+    expect(h.saved().todoListLayout).toBe("project");
+    await waitFor(() => expect(h.settings.todoList.layout).toBe("project"));
+    expect(await h.call("settings.get", { key })).toMatchObject({ value: "project" });
+
+    await h.call("settings.update", { key, value: "flat" });
+    expect(h.saved().todoListLayout).toBe("flat");
+    await waitFor(() => expect(h.settings.todoList.layout).toBe("flat"));
+  });
+
   it("shares the cleanup minimum between tools, UI and persistence without changing the prompt", async () => {
     await using h = await fixture();
     expect(

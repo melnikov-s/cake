@@ -28,6 +28,7 @@ import { GlobalLabelSettingsStore } from "./GlobalLabelSettingsStore";
 import { CakeChatSettingsStore } from "./CakeChatSettingsStore";
 import { CakeChatOverlaySettingsStore } from "./CakeChatOverlaySettingsStore";
 import { CakePromptSettingsStore } from "./CakePromptSettingsStore";
+import { TodoListLayoutSettingsStore } from "./TodoListLayoutSettingsStore";
 import { SpeechCleanupSettingsStore } from "./SpeechCleanupSettingsStore";
 import { GlobalInstructionsStore } from "./GlobalInstructionsStore";
 import { NonChatModelSettingsStore } from "./NonChatModelSettingsStore";
@@ -92,6 +93,9 @@ export class SettingsStore extends Store<SettingsStoreProps> {
   }
   @child get appearance(): AppearanceSettingsStore {
     return createStore(AppearanceSettingsStore);
+  }
+  @child get todoList(): TodoListLayoutSettingsStore {
+    return createStore(TodoListLayoutSettingsStore);
   }
   @child get nonChatModels(): NonChatModelSettingsStore {
     return createStore(NonChatModelSettingsStore);
@@ -283,6 +287,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
 
   applyApplicationState(revision: number, state: ApplicationState) {
     this.appearance.leftToolbar.applyApplicationState(revision, state);
+    this.todoList.applyApplicationState(state);
     this.utilityModel.applyApplicationState(revision, state);
     this.nonChatModels.applyApplicationState(revision, state);
     this.modelPresets.applyApplicationState(revision, state);

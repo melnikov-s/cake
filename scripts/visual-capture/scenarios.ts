@@ -3638,8 +3638,9 @@ const projectChatDelegatedCompletion: VisualCaptureScenario = {
 
 const globalChatTodos: VisualCaptureScenario = {
   name: "global-chat-todos",
-  description: "Global Cake Chat shows collapsible project to-do groups and a separate global list",
-  states: ["open", "project-collapsed"],
+  description:
+    "Global Cake Chat shows flat and grouped to-dos, unassigned ideas, and project icons",
+  states: ["open", "flat", "project-collapsed"],
   async seed(paths, theme) {
     await projectChatTodos.seed(paths, theme);
     const file = join(paths.cakeHome, "state", "application.json");
@@ -3678,9 +3679,28 @@ const globalChatTodos: VisualCaptureScenario = {
           ...first.todos.items[1],
           id: "00000000-0000-4000-8000-000000000031",
           title: "Plan the next milestone",
-          description: "Set priorities across projects.",
+          description: "Capture ideas before choosing a project.",
           status: "",
           associations: [],
+        },
+        {
+          ...first.todos.items[1],
+          id: "00000000-0000-4000-8000-000000000032",
+          title: "Coordinate the release",
+          description: "Check the release notes and the documentation rollout.",
+          status: "",
+          associations: [
+            {
+              kind: "source",
+              ref: sessionLink(projectChatSessionId(first.path)),
+              title: "Cake release",
+            },
+            {
+              kind: "source",
+              ref: sessionLink(projectChatSessionId(secondPath)),
+              title: "Website rollout",
+            },
+          ],
         },
       ],
     };
@@ -3694,8 +3714,25 @@ const globalChatTodos: VisualCaptureScenario = {
     const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
     if (!(await workspace.isVisible()))
       await page.locator('[data-slot="shell-workspace-toggle"]').click();
-    await workspace.getByRole("button", { name: "To-dos 4", exact: true }).click();
+    await workspace.getByRole("button", { name: "To-dos 5", exact: true }).click();
     const button = (name: string) => workspace.getByRole("button", { name, exact: true });
+    const layout = workspace.getByRole("combobox", { name: "To-do list layout" });
+    const release = button("Coordinate the release");
+    await expect(layout).toHaveValue("flat");
+    await expect(release.locator("[data-todo-project-icon]")).toHaveCount(2);
+    if (state === "flat") {
+      await expect(workspace.locator("[data-todo-group]")).toHaveCount(0);
+      await expect(button("Plan the next milestone")).toBeVisible();
+      await page.waitForFunction(() => document.fonts.status === "loaded");
+      await button("Startup investigation").locator("[data-todo-project-icon]").hover();
+      await expect(page.getByRole("tooltip", { name: "Cake", exact: true })).toBeVisible();
+      return;
+    }
+    await layout.selectOption("project");
+    await expect(layout).toHaveValue("project");
+    await expect(
+      workspace.getByRole("heading", { name: "Multiple projects", exact: true }),
+    ).toBeVisible();
     const cake = button("Cake");
     const website = button("Website");
     const documentation = button("Review the documentation layout");
@@ -3723,7 +3760,7 @@ const globalChatTodos: VisualCaptureScenario = {
       await website.blur();
     }
     await expect(cake).toHaveAttribute("aria-expanded", "true");
-    await expect(workspace.getByRole("heading", { name: "Global", exact: true })).toBeVisible();
+    await expect(workspace.getByRole("heading", { name: "Unassigned", exact: true })).toBeVisible();
     await expect(startup).toBeVisible();
     await expect(button("Plan the next milestone")).toBeVisible();
     await page.waitForFunction(() => document.fonts.status === "loaded");

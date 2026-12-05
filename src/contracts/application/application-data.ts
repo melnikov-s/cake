@@ -16,6 +16,10 @@ const nonEmptyBoundedString = (maximum: number) =>
 const boundedArray = <S extends Schema.Top>(item: S, maximum: number) =>
   Schema.Array(item).check(Schema.isMaxLength(maximum));
 
+export const TodoListLayout = Schema.Literals(["flat", "project"]);
+export type TodoListLayout = typeof TodoListLayout.Type;
+export const DEFAULT_TODO_LIST_LAYOUT: TodoListLayout = "flat";
+
 export const LeftToolbarLayout = Schema.Literals(["full", "slim", "dynamic"]);
 const LeftToolbarPreferences = Schema.Struct({
   autoHide: Schema.Boolean,
@@ -272,6 +276,7 @@ const RendererApplicationFields = {
   utilityModel: Schema.optionalKey(UtilityModel),
   nonChatModelPreferences: Schema.optionalKey(NonChatModelPreferences),
   leftToolbar: Schema.optionalKey(LeftToolbarPreferences),
+  todoListLayout: Schema.optionalKey(TodoListLayout),
   vscodeServerPath: Schema.optionalKey(boundedString(4_096)),
   modelPresets: boundedArray(ModelPreset, 100),
   defaultModelPresetId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),

@@ -9,6 +9,11 @@ import { ProjectError } from "../../contracts/projects/project-error";
 import { AttentionActivation } from "../../contracts/projects/attention-activation";
 
 export const ProjectTodoRpc = RpcGroup.make(
+  Rpc.make("projectTodos.globalProjectPaths", {
+    payload: Schema.Struct({}),
+    success: Schema.Record(Schema.String, Schema.String),
+    error: ProjectError,
+  }),
   Rpc.make("projectTodos.reconcile", {
     payload: Schema.Struct({
       scope: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),

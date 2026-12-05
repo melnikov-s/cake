@@ -1,10 +1,12 @@
-import { Fragment, useId, type ReactNode } from "react";
+import { Fragment, useId, useRef, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import {
   projectTodoAssociationKey,
   projectTodoAttentionDetail,
   projectTodoCategory,
 } from "../../contracts/projects/project-todos";
+import { Avatar } from "@/components/ui/avatar";
+import { TooltipBubble, useTooltip } from "@/components/ui/tooltip";
 import { NavItem } from "@/components/ui/nav-item";
 import { ContextMenu, type ContextMenuItem } from "@/components/ui/context-menu";
 import { formatSnoozeDeadline, snoozeTimeZone } from "../lib/project-todo-snooze";
@@ -20,6 +22,7 @@ import { ProjectTodoLabelPicker } from "./project-todo-label-picker";
 import { ProjectTodoStatusIndicator } from "./project-todo-status-indicator";
 import { cn } from "@/lib/utils";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
+import type { Project } from "../models/Project";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 
 /** Chat Markdown, scaled to the card's caption text. */
@@ -34,6 +37,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
   store,
   section,
   allowsCakeMerge = true,
+  projects = [],
   position,
   count,
 }: {
@@ -41,11 +45,19 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
   store: ProjectTodosStore;
   section?: string;
   allowsCakeMerge?: boolean;
+  projects?: readonly Project[];
   position?: number;
   count?: number;
 }) {
   const updateId = useId();
   const detailsId = `${updateId}-details`;
+  const projectsId = `${updateId}-projects`;
+  const projectIcons = useRef<HTMLSpanElement>(null);
+  const projectTooltip = useTooltip(projects.length > 0);
+  const projectNames = projects.map((project) => project.name).join(", ");
+  const hoveredProject = projects.find(
+    (project) => project.path === projectTooltip.anchor?.dataset.todoProjectIcon,
+  );
   const selected = store.isFocused(item.id);
   const inspected = store.visible && store.inspectedItemId === item.id;
   const attention = projectTodoCategory(item) === "attention";
@@ -203,7 +215,15 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
         "aria-expanded": expanded,
         "aria-controls": detailsId,
         "aria-label": item.title,
-        "aria-describedby": latestUpdate ? updateId : undefined,
+        "aria-describedby":
+          [projects.length ? projectsId : undefined, latestUpdate ? updateId : undefined]
+            .filter(Boolean)
+            .join(" ") || undefined,
+        onFocus: (event) => {
+          if (projectIcons.current && event.currentTarget.matches(":focus-visible"))
+            projectTooltip.show(projectIcons.current);
+        },
+        onBlur: projectTooltip.hide,
         "aria-disabled": false,
       }}
       onClick={() => store.toggleItemExpanded(item.id)}
@@ -218,6 +238,27 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
             item.state === "done" ? "text-muted-foreground" : "text-foreground",
           )}
         >
+          {projects.length > 0 && (
+            <span ref={projectIcons}>
+              {projects.map((project) => (
+                <span
+                  key={project.path}
+                  className="mr-1 inline-block align-[-4px]"
+                  data-todo-project-icon={project.path}
+                  aria-hidden="true"
+                  onMouseEnter={(event) => projectTooltip.show(event.currentTarget)}
+                  onMouseLeave={projectTooltip.hide}
+                >
+                  <Avatar
+                    kind="project"
+                    seed={project.name}
+                    customIcon={project.settings.icon}
+                    className="size-[18px]"
+                  />
+                </span>
+              ))}
+            </span>
+          )}
           {item.title}
         </span>
       }
@@ -231,6 +272,19 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
         />
       }
     >
+      {projects.length > 0 && (
+        <span id={projectsId} className="sr-only">
+          {projects.length === 1 ? "Project: " : "Projects: "}
+          {projectNames}
+        </span>
+      )}
+      {projectTooltip.anchor && projectNames && (
+        <TooltipBubble
+          anchor={projectTooltip.anchor}
+          label={hoveredProject?.name ?? projectNames}
+          wrap
+        />
+      )}
       {/* Float the hover/focus action pill over the top-right corner so titles use full width
           without wrapping at rest or reflowing on hover; touch devices keep a dedicated column. */}
       <div className="pointer-events-none absolute top-1 right-1 z-10 flex justify-end group-hover/nav-item:pointer-events-auto group-has-[:focus-visible]/nav-item:pointer-events-auto [@media(pointer:coarse)]:pointer-events-auto [@media(pointer:coarse)]:static [@media(pointer:coarse)]:col-start-3 [@media(pointer:coarse)]:row-start-1 [@media(pointer:coarse)]:-mt-[5px]">

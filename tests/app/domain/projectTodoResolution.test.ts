@@ -34,6 +34,7 @@ import {
 } from "../../../src/domain/projects/projectTodoResolution";
 import { splitProjectTodoReminder } from "../../../src/contracts/projects/project-todo-context";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
+import { sessionLink } from "../../../src/contracts/conversations/message-reference";
 import { createProjectTodoOperations } from "../../../src/domain/projects/project-todo-operations";
 import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
 import {
@@ -182,6 +183,73 @@ const worker: SubagentRecord = {
   status: "complete",
   pendingInputs: [],
 };
+
+it.effect(
+  "attributes global project links to archived session routes and retained worker records",
+  () => {
+    const website = "/website";
+    const f = fixture(
+      [],
+      [
+        subagentHistoryFixture({
+          ...worker,
+          parentSessionId: CAKE_CHAT_SESSION_ID,
+          projectPath: website,
+          sessionDirectory: "/private-sessions",
+        }),
+      ],
+    );
+    return Effect.gen(function* () {
+      yield* upsertProject(project, "Project");
+      yield* upsertProject(website, "Website");
+      yield* seedHistoricalTodo(CAKE_CHAT_TODO_SCOPE, {
+        title: "Work across two projects",
+        description: "",
+        associations: [
+          { kind: "source", ref: sessionLink(b, "report"), title: "Archived report" },
+          {
+            kind: "source",
+            ref: subagentLink(CAKE_CHAT_SESSION_ID, worker.handleId),
+            title: "Website finding",
+          },
+          {
+            kind: "subagent",
+            parentSessionId: a,
+            handleId: worker.handleId,
+            title: "Wrong parent",
+          },
+          { kind: "source", ref: "https://example.com/website", title: "Website" },
+        ],
+      });
+      const archive = yield* SessionArchiveStorage;
+      const paths = yield* controls.globalProjectPaths().pipe(
+        Effect.provideService(SessionArchiveStorage, {
+          ...archive,
+          resolvedProjectEntry: (sessionId) =>
+            Effect.succeed(
+              sessionId === b
+                ? {
+                    version: 2 as const,
+                    sessionId,
+                    projectPath: project,
+                    projectName: "Project",
+                    workingDirectory: "/retired-checkout",
+                    activeRoot: "/sessions",
+                    resolvedRoot: "/resolved",
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                    modifiedAt: "2026-01-02T00:00:00.000Z",
+                  }
+                : undefined,
+            ),
+        }),
+      );
+      expect(paths).toEqual({
+        [JSON.stringify([b])]: project,
+        [JSON.stringify([CAKE_CHAT_SESSION_ID, worker.handleId])]: website,
+      });
+    }).pipe(Effect.provide(f.layer));
+  },
+);
 
 it.effect.each(["running", "complete", "error"] as const)(
   "all required sessions own completion despite remaining work and supporting %s subagents",

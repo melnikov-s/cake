@@ -209,7 +209,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
           : undefined;
         return project && { scope: project.path, chat: "Project Chat" as const, owner: project };
       },
-      projectGroups: () => {
+      registeredLists: () => {
         if (this.sessionId !== CAKE_CHAT_SESSION_ID) return undefined;
         const catalog = ProjectCatalogContext.consume(this);
         return catalog?.orderedProjectPaths.map((path) => {
@@ -218,7 +218,6 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
             scope: path,
             chat: "Project Chat" as const,
             owner: project,
-            title: project.name,
           };
         });
       },

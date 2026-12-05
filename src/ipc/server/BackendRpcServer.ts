@@ -19,6 +19,7 @@ import {
 import { SubagentRpc } from "../protocol/SubagentRpc";
 import { DiscussionRpc } from "../protocol/DiscussionRpc";
 import { CakeChatRpc } from "../protocol/CakeChatRpc";
+import { ProjectTodoRpc } from "../protocol/ProjectTodoRpc";
 import { applicationStateHandlers } from "./ApplicationStateHandlers";
 import { artifactHandlers } from "./ArtifactHandlers";
 import { WidgetPolls } from "../../services/widgets/WidgetPolls";
@@ -48,9 +49,9 @@ export const makeBackendRpcHandlersLive = (
   cakeChatConfiguration: CakeChatRuntimeConfiguration,
 ) => {
   // Existing feature groups bound handler inference while preserving BackendRpc's middleware contract.
-  const conversationGroups = SubagentRpc.merge(DiscussionRpc, CakeChatRpc);
-  const conversationTags = [...conversationGroups.requests.values()].map((rpc) => rpc._tag);
-  const handlers = BackendRpc.omit(...conversationTags).toLayer({
+  const separateGroups = SubagentRpc.merge(DiscussionRpc, CakeChatRpc, ProjectTodoRpc);
+  const separateTags = [...separateGroups.requests.values()].map((rpc) => rpc._tag);
+  const handlers = BackendRpc.omit(...separateTags).toLayer({
     ...automationHandlers,
     ...backendConnectionHandlers,
     ...vscodeHandlers,
@@ -73,7 +74,6 @@ export const makeBackendRpcHandlersLive = (
     ...providerAuthHandlers,
     ...projectSessionHandlers,
     ...projectWorkflowHandlers,
-    ...projectTodoHandlers,
     ...projectCanvasHandlers,
     ...scheduledMessageHandlers,
     ...savedDraftHandlers,
@@ -83,6 +83,7 @@ export const makeBackendRpcHandlersLive = (
   return Layer.mergeAll(
     handlers.pipe(Layer.provide(WidgetPolls.layer)),
     SubagentRpc.middleware(RendererConnectionMiddleware).toLayer(subagentHandlers),
+    ProjectTodoRpc.middleware(RendererConnectionMiddleware).toLayer(projectTodoHandlers),
     DiscussionRpc.middleware(RendererConnectionMiddleware).toLayer(discussionHandlers),
     CakeChatRpc.middleware(RendererConnectionMiddleware).toLayer(
       makeCakeChatHandlers(cakeChatConfiguration),

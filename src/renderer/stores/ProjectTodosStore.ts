@@ -4,6 +4,7 @@ import { classifyProjectTodos, type ProjectTodoCategory } from "../lib/classify-
 import {
   isCakeChatTodoScope,
   projectTodoCategory,
+  projectTodoProjectReference,
   projectTodoSessionIds,
   type ProjectTodo,
   type ProjectTodos,
@@ -12,12 +13,20 @@ import {
 } from "../../contracts/projects/project-todos";
 import { parseSessionLink } from "../../contracts/conversations/message-reference";
 import { parseSubagentLink } from "../../contracts/subagents/subagent-reference";
+import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
+import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
 import { ClientContext } from "./context/ClientContext";
 import { SessionMetadataContext } from "./context/SessionMetadataContext";
 import { ToastContext } from "./context/ToastContext";
 import { describeError } from "../lib/error-details";
 
 export type ProjectTodoFilter = "all" | "needs_me" | "running" | "idle";
+
+export const UNASSIGNED_TODO_GROUP = "unassigned";
+export const MULTI_PROJECT_TODO_GROUP = "multiple-projects";
+
+const todoProjectGroupKey = (paths: readonly string[]) =>
+  paths.length > 1 ? MULTI_PROJECT_TODO_GROUP : (paths[0] ?? UNASSIGNED_TODO_GROUP);
 
 export interface ProjectTodoActivitySummary {
   readonly totalSessions: number;
@@ -57,8 +66,8 @@ export interface TodoResultOrigin {
 export class ProjectTodosStore extends Store<{
   conversationId?: string;
   list(): TodoListSource | undefined;
-  /** Display-only project groups; the chat's own list stays scoped. */
-  projectGroups?(): readonly (TodoListSource & { readonly title: string })[] | undefined;
+  /** Other authoritative lists shown only in global Cake Chat. */
+  registeredLists?(): readonly TodoListSource[] | undefined;
   pane(): { readonly visible: boolean; open(): void; close(): void };
   attachTodoContext(scope: string, name: string, text: string): Promise<void>;
 }> {
@@ -126,25 +135,81 @@ export class ProjectTodosStore extends Store<{
   get value() {
     return this.source?.owner.todos;
   }
-  get grouped() {
-    return this.props.projectGroups?.() !== undefined;
+  get isAggregate() {
+    return this.source?.chat === "Cake Chat";
   }
-  get paneGroups() {
-    const projects = this.props.projectGroups?.();
+  get grouped() {
+    return this.isAggregate && WorkspaceNavigatorContext.consume(this)?.todoLayout === "project";
+  }
+  get paneSources() {
     const source = this.source;
-    return [...(projects ?? []), ...(source ? [{ ...source, title: "Global" }] : [])].filter(
-      (group) => group.owner.todos.items.length > 0,
+    return [...(this.props.registeredLists?.() ?? []), ...(source ? [source] : [])].filter(
+      ({ owner }) => owner.todos.items.length > 0,
     );
   }
   private get paneItems() {
-    return this.paneGroups.flatMap((group) => group.owner.todos.items);
+    return this.paneSources.flatMap(({ owner }) => owner.todos.items);
+  }
+
+  private globalProjectPaths: Readonly<Record<string, string>> = {};
+  get globalProjectReferencesKey() {
+    if (!this.isAggregate) return "";
+    const keys = new Set<string>();
+    for (const item of this.value?.items ?? [])
+      for (const link of item.associations) {
+        const reference = projectTodoProjectReference(link);
+        if (reference) keys.add(reference.key);
+      }
+    return keys.size ? JSON.stringify([...keys].sort()) : "";
+  }
+  async refreshGlobalProjectPaths(signal: AbortSignal) {
+    if (!this.globalProjectReferencesKey) {
+      this.globalProjectPaths = {};
+      return;
+    }
+    try {
+      const paths = await ClientContext.consume(this)!.projectTodos.globalProjectPaths(
+        {},
+        { signal },
+      );
+      if (!signal.aborted) this.globalProjectPaths = paths;
+    } catch (error) {
+      if (!signal.aborted) this.error = describeError(error).message;
+    }
+  }
+  private projectPaths(item: ProjectTodo, scope: string) {
+    if (!isCakeChatTodoScope(scope)) return [scope];
+    const catalog = ProjectCatalogContext.consume(this);
+    const paths = new Set<string>();
+    for (const link of item.associations) {
+      const reference = projectTodoProjectReference(link);
+      const path = reference && this.globalProjectPaths[reference.key];
+      if (path && catalog?.find(path)) paths.add(path);
+    }
+    return [...paths].sort();
+  }
+  @computed
+  get paneEntries() {
+    const catalog = ProjectCatalogContext.consume(this);
+    return this.paneSources.flatMap(({ scope, owner }) => {
+      const allowsCakeMerge = catalog?.find(scope)?.settings.worktreeLanding !== "pull-request";
+      return owner.todos.items.map((item) => {
+        const paths = this.projectPaths(item, scope);
+        return {
+          item,
+          groupKey: todoProjectGroupKey(paths),
+          projects: paths.flatMap((path) => catalog?.find(path) ?? []),
+          allowsCakeMerge,
+        };
+      });
+    });
   }
   get paneOpenCount() {
     return this.paneItems.filter((item) => item.state === "open" && !item.snoozedUntil).length;
   }
   /** Route actions through the original item reference, not a synthetic aggregate scope. */
   private sourceFor(item: ProjectTodo) {
-    return this.paneGroups.find((group) => group.owner.todos.items.includes(item));
+    return this.paneSources.find((source) => source.owner.todos.items.includes(item));
   }
   @computed
   get focusedItems() {
@@ -378,11 +443,7 @@ export class ProjectTodosStore extends Store<{
    */
   reconciling = false;
   async reconcile() {
-    const sources = [
-      ...(this.props.projectGroups?.()?.filter((group) => group.owner.todos.items.length > 0) ??
-        []),
-      ...(this.source ? [this.source] : []),
-    ];
+    const sources = this.paneSources;
     if (!sources.length || this.reconciling || this.signal.aborted) return;
     this.reconciling = true;
     this.error = undefined;
@@ -540,10 +601,12 @@ export class ProjectTodosStore extends Store<{
     this.paneRequest = undefined;
   }
   private requestPane(item: ProjectTodo, scroll: "top" | "nearest" | "none", focus: boolean) {
-    const scope = this.grouped ? this.sourceFor(item)?.scope : undefined;
-    if (scope !== undefined) {
-      delete this.collapsedProjects[scope];
-      delete this.searchCollapsedProjects[scope];
+    const group = this.grouped
+      ? this.paneEntries.find((entry) => entry.item === item)?.groupKey
+      : undefined;
+    if (group !== undefined) {
+      delete this.collapsedProjects[group];
+      delete this.searchCollapsedProjects[group];
     }
     this.paneRequest = { id: item.id, scroll, focus };
   }

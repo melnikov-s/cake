@@ -1072,6 +1072,7 @@ export class RootStore extends Store<{
         return session && session.presentationMode !== "normal" ? session : undefined;
       },
       cakeChat: () => this.cakeChatCollectionStore,
+      todoLayout: () => this.settingsStore.todoList.layout,
       attachTodoContext: (scope, name, text) =>
         this.navigationStore.attachTodoContext(scope, name, text),
     });

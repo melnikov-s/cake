@@ -8,6 +8,7 @@ import {
   CakeChatPreferences,
   UtilityModel,
   DictationCleanupMinimumCharacters,
+  TodoListLayout,
 } from "./application-data";
 import {
   CAKE_CHAT_CONTEXT_LIMIT_CHOICES,
@@ -247,6 +248,13 @@ const piDefinitions = piSettingUpdateSchema.members.flatMap((member) => {
 });
 
 export const settingsCatalog: readonly SettingDefinition[] = [
+  setting({
+    key: "appearance.todoListLayout",
+    category: "Appearance",
+    label: "To-do list layout",
+    description: "In Cake Chat’s To-dos, show a flat list or group by project.",
+    value: TodoListLayout,
+  }),
   setting({
     key: "appearance.leftToolbar.autoHide",
     category: "Appearance",

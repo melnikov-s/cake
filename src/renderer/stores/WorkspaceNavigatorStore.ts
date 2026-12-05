@@ -5,6 +5,10 @@ import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-ident
 import type { WidgetAttachmentStore } from "./WidgetAttachmentStore";
 import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
 
+import {
+  DEFAULT_TODO_LIST_LAYOUT,
+  type TodoListLayout,
+} from "../../contracts/application/application-data";
 import type { WorkspaceNavigatorMode } from "../../contracts/application/workspace-navigator-mode";
 
 /** Owns the one right-hand navigation accessory across chat and real tool surfaces. */
@@ -13,6 +17,7 @@ export class WorkspaceNavigatorStore extends Store<{
   projectPath(): string | undefined;
   activeSessionId(): string | undefined;
   cakeChat(): CakeChatCollectionStore;
+  todoLayout?(): TodoListLayout;
   attachTodoContext(scope: string, name: string, text: string): Promise<void>;
   companionSession():
     | {
@@ -86,6 +91,10 @@ export class WorkspaceNavigatorStore extends Store<{
         if (!present) this.widgetActive = false;
       },
     );
+  }
+
+  get todoLayout() {
+    return this.props.todoLayout?.() ?? DEFAULT_TODO_LIST_LAYOUT;
   }
 
   get inCompanion() {
