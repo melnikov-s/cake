@@ -110,6 +110,7 @@ it("observes explicit Discussion focus demand through real sidecar and public wo
     ),
   );
   try {
+    model.retainTranscript();
     observer.sync({
       projects: fixture.models.projects,
       sessionCatalog: fixture.models.sessionCatalog,

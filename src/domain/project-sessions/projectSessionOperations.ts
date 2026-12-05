@@ -19,6 +19,7 @@ import {
   TurnId,
   acquire as acquireConversation,
   deliverWhenAvailable,
+  inactiveLifecycle,
   observe as observeConversationUpdates,
   projectAttachments,
   projectPreviewSnapshot,
@@ -375,18 +376,16 @@ const isSessionResolved = Effect.fn("ProjectSessions.isSessionResolved")(functio
   return yield* isSessionResolvedAt(target, yield* findLocation(target), allowCreate);
 });
 
-export const observeConversation = Effect.fn("ProjectSessions.observeConversation")(function* (
+const observeResolution = Effect.fn("ProjectSessions.observeResolution")(function* (
   target: ProjectSessionTarget,
-  allowCreate = false,
-  /** A new identity (for example, a command-only first turn) starts with this configuration. */
-  configuration?: ChatConfiguration,
+  allowCreate: boolean,
 ) {
   const catalogs = yield* SessionCatalogChanges;
   const family = yield* (yield* SessionFamilyStorage)
     .familyForMember(target.sessionId)
     .pipe(asError("observeConversation"));
   const authoritySessionId = family?.parentSessionId ?? target.sessionId;
-  const resolvedStates = catalogs
+  return catalogs
     .initialThenChanges(
       Stream.fromEffect(isSessionResolved(target, allowCreate)).pipe(
         Stream.map((resolved) => ({ _tag: "InitialResolved" as const, resolved })),
@@ -405,9 +404,54 @@ export const observeConversation = Effect.fn("ProjectSessions.observeConversatio
             : Effect.succeed(undefined),
       ),
       Stream.filter((resolved): resolved is boolean => resolved !== undefined),
+      Stream.changes,
     );
-  return resolvedStates.pipe(
-    Stream.changes,
+});
+
+export const observeLifecycle = Effect.fn("ProjectSessions.observeLifecycle")(function* (
+  target: ProjectSessionTarget,
+  allowCreate = false,
+  configuration?: ChatConfiguration,
+) {
+  const sessions = yield* CakeSessionRuntimes;
+  return (yield* observeResolution(target, allowCreate)).pipe(
+    Stream.switchMap((resolved) =>
+      resolved
+        ? Stream.succeed(inactiveLifecycle(target.sessionId))
+        : Stream.unwrap(
+            Effect.gen(function* () {
+              const location = yield* findLocation(target);
+              const persisted = allowCreate
+                ? yield* sessions
+                    .catalogEntry(
+                      {
+                        workingDirectory: location.workingDirectory,
+                        sessionDirectory: location.sessionDirectory,
+                      },
+                      target.sessionId,
+                    )
+                    .pipe(asError("observeLifecycle"))
+                : undefined;
+              const newSession = allowCreate && !persisted;
+              return (yield* acquireTarget(
+                location,
+                target.sessionId,
+                newSession,
+                newSession ? configuration : undefined,
+              )).lifecycle;
+            }),
+          ),
+    ),
+  );
+});
+
+export const observeConversation = Effect.fn("ProjectSessions.observeConversation")(function* (
+  target: ProjectSessionTarget,
+  allowCreate = false,
+  /** A new identity (for example, a command-only first turn) starts with this configuration. */
+  configuration?: ChatConfiguration,
+) {
+  return (yield* observeResolution(target, allowCreate)).pipe(
     Stream.switchMap((resolved) =>
       resolved
         ? Stream.fromEffect(

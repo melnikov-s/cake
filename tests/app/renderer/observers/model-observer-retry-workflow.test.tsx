@@ -18,7 +18,7 @@ afterEach(() => {
 
 it.each(["retry", "expire"])("can %s a stopped observation toast", async (mode) => {
   const observe = vi
-    .fn<CakeIpcClientService["discussionSessions"]["observe"]>()
+    .fn<CakeIpcClientService["discussionSessions"]["observeLifecycle"]>()
     .mockReturnValueOnce(
       Stream.fail(
         new DiscussionSessionError({
@@ -46,7 +46,7 @@ it.each(["retry", "expire"])("can %s a stopped observation toast", async (mode) 
       conversations: { observe: () => Stream.never },
       discussionSessions: {
         observeMetadata: () => Stream.never,
-        observe,
+        observeLifecycle: observe,
         observeCatalog: () =>
           Stream.make({
             _tag: "Snapshot",

@@ -58,7 +58,7 @@ export class DiscussionNavigationStore extends Store<{
     }));
   }
 
-  /** Existing full thread records whose actual sidecar conversations should be observed. */
+  /** Existing thread records needed for the selected lineage's sidecar lifecycle. */
   get discussionTargets() {
     const target = this.openingTarget ?? this.props.activeSecondaryTarget();
     const ids = new Set(

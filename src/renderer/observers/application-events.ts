@@ -121,8 +121,11 @@ export const observeApplicationEvents = (
           });
           return;
         }
-        if (storeEvent.type === "interview-requested") {
-          const sessionId = storeEvent.record.sessionId;
+        if (storeEvent.type === "interview-requested" || storeEvent.type === "interview-closed") {
+          const sessionId =
+            storeEvent.type === "interview-requested"
+              ? storeEvent.record.sessionId
+              : storeEvent.sessionId;
           const owner =
             root.sessionRegistry.findSession(sessionId) ??
             root.discussionNavigationStore.session(sessionId);

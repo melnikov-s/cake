@@ -7,7 +7,6 @@ import { describeError } from "../lib/error-details";
  * transient projection. One request at a time; disposal cancels reads, never model runs. */
 export class ConversationHistoryStore extends Store<{
   model: Conversation;
-  retainTranscript?(): () => void;
 }> {
   loading = false;
   error: string | undefined;
@@ -78,16 +77,7 @@ export class ConversationHistoryStore extends Store<{
     const signal = AbortSignal.any([this.signal, controller.signal]);
     if (signal.aborted) return false;
     const model = this.props.model;
-    let releaseTranscript: (() => void) | undefined;
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      releaseTranscript?.();
-    };
-    signal.addEventListener("abort", release, { once: true });
     try {
-      releaseTranscript = this.props.retainTranscript?.();
       const page = await ClientContext.consume(this)!.sessionChats.history(
         { sessionId: model.sessionId, cursor },
         { signal },
@@ -118,8 +108,6 @@ export class ConversationHistoryStore extends Store<{
         this.loading = false;
         this.request = undefined;
       }
-      signal.removeEventListener("abort", release);
-      release();
     }
   }
 }

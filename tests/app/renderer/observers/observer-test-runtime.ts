@@ -1,4 +1,4 @@
-import { Effect, Queue } from "effect";
+import { Effect, Queue, Stream } from "effect";
 import { CakeIpcClient, type CakeIpcClientService } from "../../../../src/ipc/client/CakeIpcClient";
 import { observeStream } from "../../../../src/renderer/observers/observe-stream";
 import type { Runtime } from "../../../../src/renderer/runtime";
@@ -24,6 +24,13 @@ export function observerClient(overrides: ObserverClientOverrides): CakeIpcClien
         {
           get(_service, operation) {
             if (service?.has(operation)) return service.get(operation);
+            // Most projection fixtures exercise a single stream. Explicitly stub
+            // lifecycle when readiness/activity is part of the behavior under test.
+            if (
+              operation === "observeLifecycle" &&
+              (group === "conversations" || group === "discussionSessions")
+            )
+              return () => Stream.never;
             return () => {
               throw new Error(
                 `Unexpected observer transport call: ${String(group)}.${String(operation)}`,

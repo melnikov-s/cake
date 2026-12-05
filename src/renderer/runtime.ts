@@ -250,11 +250,15 @@ export const makeRemoteRuntime = (
           observeControls: (input) => ready(remote.cakeChats.observeControls(input)),
           observeSideChats: (input) => ready(remote.cakeChats.observeSideChats(input)),
         },
-        conversations: { observe: (input) => ready(remote.conversations.observe(input)) },
+        conversations: {
+          observe: (input) => ready(remote.conversations.observe(input)),
+          observeLifecycle: (input) => ready(remote.conversations.observeLifecycle(input)),
+        },
         discussionSessions: {
           ...remote.discussionSessions,
           observeCatalog: (input) => ready(remote.discussionSessions.observeCatalog(input)),
           observe: (input) => ready(remote.discussionSessions.observe(input)),
+          observeLifecycle: (input) => ready(remote.discussionSessions.observeLifecycle(input)),
         },
         subagents: {
           ...remote.subagents,

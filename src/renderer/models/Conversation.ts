@@ -24,6 +24,30 @@ export class Conversation extends Model {
   sessionFile = "";
   /** Window-local marker for an active, complete Conversation snapshot. */
   @transient observedSnapshotRevision = 0;
+  /** At least one snapshot or preview from the current transcript subscription. */
+  @transient transcriptCurrent = false;
+
+  get readyForCommands() {
+    return this.lifecycleObserved
+      ? this.runtimeReady
+      : !this.historyOnly && this.observedSnapshotRevision > 0;
+  }
+  /** Current command readiness comes from the lightweight lifecycle, not the transcript. */
+  @transient runtimeReady = false;
+  @transient lifecycleError: string | undefined;
+  @transient lifecycleObserved = false;
+  @transient transcriptReaders = 0;
+
+  retainTranscript() {
+    ++this.transcriptReaders;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      --this.transcriptReaders;
+    };
+  }
+
   /** Persisted history can be visible before the live agent is assembled. */
   @transient historyOnly = false;
   /** Window-local observation failure; never persisted or owned by Pi. */
@@ -62,6 +86,7 @@ export class Conversation extends Model {
   settledTurns: Array<{
     turnId: string;
     outcome: "complete" | "failed" | "aborted";
+    stopped?: boolean;
   }> = observable([]);
   diagnostics: string[] = observable([]);
   commands: ConversationSnapshot["commands"] = observable([]);

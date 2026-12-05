@@ -1,5 +1,6 @@
 import { child, createStore, effect as reactiveEffect, observable, Store } from "r-state-tree";
 import type { Annotation, UiPart } from "../../contracts/conversations/session-contract";
+import { TurnId } from "../../contracts/conversations/conversation-data";
 import { SESSION_ASSISTANT_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type { AssistantContext } from "../../contracts/cake-chats/assistant-context";
 import { sameAssistantContext } from "../../contracts/cake-chats/assistant-context";
@@ -62,6 +63,7 @@ export class SessionAssistantStore extends Store<SessionAssistantStoreProps> {
   @child get chatStore(): ChatStore {
     return createStore(ChatStore, {
       id: () => SESSION_ASSISTANT_ID,
+      retainTranscript: () => this.session.model.retainTranscript(),
       parts: () => this.session.model.uiParts,
       history: this.session.history,
       streaming: () => this.session.model.streaming,
@@ -130,7 +132,7 @@ export class SessionAssistantStore extends Store<SessionAssistantStoreProps> {
     try {
       await this.transitions;
       const session = this.session;
-      const ready = await this.waitFor(() => session.model.observedSnapshotRevision > 0);
+      const ready = await session.conversationSessionStore.prepareForCommand();
       if (!ready) return false;
       const selection = this.composerSelection;
       this.composerSelection = undefined;
@@ -154,11 +156,14 @@ export class SessionAssistantStore extends Store<SessionAssistantStoreProps> {
         ))
       )
         return false;
-      this.quickParts.splice(
-        0,
-        this.quickParts.length,
-        ...latestAssistantReply(session.model.uiParts),
+      // A quick bubble needs only the completed reply, not a hidden live transcript.
+      if (!this.open || this.surface !== "quick") return true;
+      const reply = await this.client.cakeChats.readAssistantReply(
+        { turnId: TurnId.make(submitted.turnId) },
+        { signal: this.signal },
       );
+      if (this.open && this.surface === "quick")
+        this.quickParts.splice(0, this.quickParts.length, ...reply);
       return true;
     } catch (error) {
       if (!this.signal.aborted) this.error = describeError(error).message;
@@ -195,10 +200,4 @@ function composerSelectionAnnotation(selection: string): Omit<Annotation, "id"> 
     contextBefore: "",
     contextAfter: "",
   };
-}
-function latestAssistantReply(parts: readonly UiPart[]): UiPart[] {
-  const lastUserIndex = parts.findLastIndex((part) => part.kind === "text" && part.role === "user");
-  return parts
-    .slice(lastUserIndex + 1)
-    .filter((part) => part.kind === "text" && part.role === "assistant" && part.text.trim());
 }

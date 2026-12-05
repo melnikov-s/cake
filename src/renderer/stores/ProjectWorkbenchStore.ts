@@ -481,7 +481,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     return this.openSessionTarget(sessionId, false);
   }
 
-  /** Keep the immediate preview visible until the real runtime's transcript is ready. */
+  /** Promote the fork after validation; its visible pane then attaches its transcript. */
   async openForkedSession(
     previewId: string,
     sessionId: string,
@@ -493,12 +493,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
       this.client.projectSessions.open({ sessionId, workingDirectory }, { signal: this.signal }),
       this.props.catalog.lookup(sessionId),
     ]);
-    if (
-      !isCurrent() ||
-      !(await this.waitForSessionHydration(sessionId, undefined, isCurrent)) ||
-      this.signal.aborted
-    )
-      return;
+    if (!isCurrent() || this.signal.aborted) return;
     const preview = this.sessionRegistry.findSession(previewId);
     if (!preview) return;
     const draft = preview.conversationSessionStore.composerStore.draftStore;
@@ -633,7 +628,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
         this.sessionRegistry.pendingSessions.canCreateRuntime(sessionId)
       ) {
         phase("hydration-start");
-        const ready = await this.waitForSessionHydration(sessionId, revision);
+        const ready = await this.waitForCommandOnlyRuntime(sessionId, revision);
         phase("hydration-end");
         if (!ready || this.signal.aborted || revision !== this.sessionOpenRevision) return;
       }
@@ -646,10 +641,6 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
       if (this.signal.aborted || revision !== this.sessionOpenRevision) return;
       if (!existingSession) this.sessionRegistry.load(sessionId, workspacePath);
       if (!hydrated) {
-        phase("hydration-start");
-        const ready = await this.waitForSessionHydration(sessionId, revision);
-        phase("hydration-end");
-        if (!ready || this.signal.aborted || revision !== this.sessionOpenRevision) return;
         if (!restoring) this.activateLoadedSession(sessionId);
         phase("selected");
       }
@@ -686,15 +677,11 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     });
   }
 
-  /** Keeps the current transcript mounted until the destination's first snapshot is applied. */
-  private waitForSessionHydration(
-    sessionId: string,
-    revision?: number,
-    isCurrent = () => true,
-  ): Promise<boolean> {
+  /** A command-only identity needs an empty runtime before main can validate its ID. */
+  private waitForCommandOnlyRuntime(sessionId: string, revision: number): Promise<boolean> {
     const model = this.sessionRegistry.peekSession(sessionId)?.model;
-    if (model?.sessionFile) return Promise.resolve(true);
-    if (model?.observationError) return Promise.reject(new Error(model.observationError));
+    if (model?.readyForCommands) return Promise.resolve(true);
+    if (model?.lifecycleError) return Promise.reject(new Error(model.lifecycleError));
     if (this.signal.aborted) return Promise.resolve(false);
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -710,11 +697,10 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
       this.signal.addEventListener("abort", abort, { once: true });
       const dispose = reactiveEffect(() => {
         const current = this.sessionRegistry.peekSession(sessionId)?.model;
-        if (!isCurrent() || (revision !== undefined && revision !== this.sessionOpenRevision))
-          queueMicrotask(() => finish(false));
-        else if (current?.sessionFile) queueMicrotask(() => finish(true));
-        else if (current?.observationError)
-          queueMicrotask(() => finish(false, current.observationError));
+        if (revision !== this.sessionOpenRevision) queueMicrotask(() => finish(false));
+        else if (current?.readyForCommands) queueMicrotask(() => finish(true));
+        else if (current?.lifecycleError)
+          queueMicrotask(() => finish(false, current.lifecycleError));
       });
     });
   }

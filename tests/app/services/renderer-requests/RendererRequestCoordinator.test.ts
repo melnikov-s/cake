@@ -52,6 +52,13 @@ const makeFixture = Effect.gen(function* () {
   };
 });
 
+const closedInterview = (request: Extract<CakeEvent, { type: "interview-requested" }>) => ({
+  type: "interview-closed",
+  sessionId: request.record.sessionId,
+  interviewId: request.record.id,
+  interviewRequestId: request.interviewRequestId,
+});
+
 const createDraft = {
   _tag: "CreateDraft" as const,
   name: "Focused request",
@@ -143,6 +150,7 @@ describe("RendererRequestCoordinator", () => {
         ).toBe("Failure");
         yield* coordinator.respondInterview(11, "session", response);
         expect(yield* Fiber.join(pending)).toEqual({ answer: true });
+        expect(yield* Queue.take(events)).toEqual(closedInterview(event));
         expect(yield* coordinator.pendingUserInputs()).toEqual([]);
         expect(
           (yield* coordinator.respondInterview(11, "session", response).pipe(Effect.exit))._tag,
@@ -201,6 +209,7 @@ describe("RendererRequestCoordinator", () => {
             }
             yield* respond(11, response);
             expect(yield* Fiber.join(pending)).toEqual(cancelled ? undefined : {});
+            expect(yield* Queue.take(events)).toEqual(closedInterview(event));
             expect((yield* respond(11, response).pipe(Effect.exit))._tag).toBe("Failure");
           }
           const pending = yield* coordinator
@@ -210,6 +219,7 @@ describe("RendererRequestCoordinator", () => {
           assert.equal(event.type, "interview-requested");
           yield* coordinator.releaseConnection(11);
           expect(yield* Fiber.join(pending)).toBeUndefined();
+          expect(yield* Queue.take(events)).toEqual(closedInterview(event));
           expect(
             (yield* respond(11, {
               sessionId,
@@ -231,6 +241,7 @@ describe("RendererRequestCoordinator", () => {
             cancelled: true,
           });
           expect(yield* Fiber.join(reconnected)).toBeUndefined();
+          expect(yield* Queue.take(events)).toEqual(closedInterview(next));
         }),
     );
   }
@@ -268,11 +279,13 @@ describe("RendererRequestCoordinator", () => {
         cancelled: true,
       });
       expect(yield* Fiber.join(cancelled)).toBeUndefined();
+      expect(yield* Queue.take(events)).toEqual(closedInterview(event));
       const released = yield* start();
       const releaseEvent = yield* Queue.take(events);
       assert.equal(releaseEvent.type, "interview-requested");
       yield* coordinator.releaseSession({ _tag: "ProjectSession", sessionId: "session" });
       expect(yield* Fiber.join(released)).toBeUndefined();
+      expect(yield* Queue.take(events)).toEqual(closedInterview(releaseEvent));
       expect(
         (yield* coordinator
           .respondInterview(11, "session", {
@@ -289,6 +302,7 @@ describe("RendererRequestCoordinator", () => {
       assert.equal(abortEvent.type, "interview-requested");
       controller.abort();
       expect(yield* Fiber.join(interrupted)).toBeUndefined();
+      expect(yield* Queue.take(events)).toEqual(closedInterview(abortEvent));
       expect(
         (yield* coordinator
           .respondInterview(11, "session", {

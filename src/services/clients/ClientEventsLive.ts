@@ -102,6 +102,7 @@ export const ClientEventsLive = Layer.effect(
           "auto-merge-landed",
           "pi-settings-changed",
           "interview-requested",
+          "interview-closed",
           "extension-ui-intent",
           "project-session-control-requested",
           "window-control-requested",

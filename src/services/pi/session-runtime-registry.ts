@@ -23,6 +23,7 @@ import {
   type CakeSessionRuntimeAcquireOptions,
   type CakeSessionRuntimesAdapter,
   type PiSessionEvent,
+  type PiSessionLifecycleEvent,
 } from "./CakeSessionRuntimes";
 import type { CakeSessionRuntime } from "./runtime/cake-session-runtime";
 import { runtimeOperation, sessionError } from "./session-runtime-operations";
@@ -47,6 +48,7 @@ export interface SharedRuntime {
   readonly profile: CakeSessionRuntimeAcquireOptions["profile"]["_tag"];
   readonly runtime: CakeSessionRuntime;
   readonly events: PubSub.PubSub<PiSessionEvent>;
+  readonly lifecycleEvents: PubSub.PubSub<PiSessionLifecycleEvent>;
   readonly initialTranscriptPersisted: Deferred.Deferred<void>;
   readonly activeTurns: Ref.Ref<ReadonlyMap<string, "prompt" | "steer" | "follow-up">>;
   readonly activityTiming: { startedAt: number | undefined };
@@ -195,7 +197,8 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
           Effect.gen(function* () {
             yield* key.options.onInitialize ?? Effect.void;
             const events = yield* PubSub.unbounded<PiSessionEvent>();
-            const activityEvents = yield* PubSub.subscribe(events);
+            const lifecycleEvents = yield* PubSub.unbounded<PiSessionLifecycleEvent>();
+            const activityEvents = yield* PubSub.subscribe(lifecycleEvents);
             yield* Stream.fromSubscription(activityEvents).pipe(
               Stream.filter((event) => event.type === "streaming"),
               Stream.runForEach(() => key.options.onTurnActivityChanged ?? Effect.void),
@@ -253,6 +256,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
                         }
                       : event;
                   PubSub.publishUnsafe(events, projected);
+                  if (event.type === "streaming") PubSub.publishUnsafe(lifecycleEvents, event);
                 },
               })
               .pipe((effect) =>
@@ -291,6 +295,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
               profile: key.options.profile._tag,
               runtime,
               events,
+              lifecycleEvents,
               activeTurns,
               activityTiming,
               queueEdits: Semaphore.makeUnsafe(1),
@@ -325,6 +330,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
                 ),
               ),
               Effect.ensuring(PubSub.shutdown(shared.events)),
+              Effect.ensuring(PubSub.shutdown(shared.lifecycleEvents)),
               (work) =>
                 shutdownDiagnostics.effect(
                   "runtime.release",

@@ -37,7 +37,6 @@ export const DELIVERY_STALL_MS = 10_000;
 export interface ConversationDeliveryStoreProps {
   sessionId(): string | undefined;
   canonicalParts(): UiPart[];
-  retainTranscript?(): () => void;
   captureReviewContext?(): ReviewChatContext | undefined;
   isStreaming(): boolean;
   deliver(input: ConversationDeliveryInput): Promise<boolean | void | { turnId: string }>;
@@ -134,7 +133,6 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       presentationMode: this.props.presentationMode?.(),
     };
     if (!preparing) return this.admit(operationId, input, controller, restoreOnError);
-    const release = this.props.retainTranscript?.();
     const pending = this.admit(
       operationId,
       input,
@@ -144,7 +142,6 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       postProcessPrompt,
     ).finally(() => {
       if (this.preparingAdmission === pending) this.preparingAdmission = undefined;
-      release?.();
     });
     this.preparingAdmission = pending;
     // The preview and its reserved admission ID already exist. The agent will only

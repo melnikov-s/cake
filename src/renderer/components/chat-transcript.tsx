@@ -21,6 +21,7 @@ import {
   type ChatTranscriptFooterError,
 } from "./chat-transcript-footer";
 import { ConversationMarkdownProvider } from "./conversation-markdown-provider";
+import { TranscriptVisibilityContext } from "./transcript-visibility-context";
 import { FullscreenTranscriptContext } from "./fullscreen-transcript-context";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
@@ -131,8 +132,15 @@ export const ChatTranscript = observer(function ChatTranscript({
   annotationSubmitFocusRef?: RefObject<HTMLElement | null>;
   onBottomNavigationChange?(navigation: TranscriptBottomNavigation | undefined): void;
 }) {
-  useEffect(() => store.retainTranscript(), [store]);
-  useEffect(() => store.history?.retain?.(), [store]);
+  const transcriptVisible = useContext(TranscriptVisibilityContext);
+  useLayoutEffect(
+    () => (transcriptVisible ? store.retainTranscript() : undefined),
+    [store, transcriptVisible],
+  );
+  useEffect(
+    () => (transcriptVisible ? store.history?.retain?.() : undefined),
+    [store, transcriptVisible],
+  );
   useEffect(
     () => () => {
       // Retirement may dispose the Store before React runs passive unmount cleanup.

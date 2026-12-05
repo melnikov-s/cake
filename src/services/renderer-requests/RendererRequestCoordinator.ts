@@ -630,7 +630,18 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
         interviewRequestId,
         record,
       }).pipe(Effect.tapError(() => Effect.sync(() => requests.discard(interviewRequestId))));
-      return yield* awaitPending(interviewRequestId, entry, signal);
+      return yield* awaitPending(interviewRequestId, entry, signal).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            clientEvents.sendTo(connectionId, {
+              type: "interview-closed",
+              sessionId,
+              interviewId: record.id,
+              interviewRequestId,
+            });
+          }),
+        ),
+      );
     });
 
     const requestWindowControl = Effect.fn("RendererRequestCoordinator.requestWindowControl")(

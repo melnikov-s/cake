@@ -6,6 +6,7 @@ import type {
   ConversationSnapshot,
   TurnId,
 } from "../../../src/contracts/conversations/conversation-data";
+import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { SESSION_ASSISTANT_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { SessionAssistant } from "../../../src/renderer/components/session-assistant";
 import { Chat } from "../../../src/renderer/components/chat";
@@ -71,12 +72,17 @@ export function renderSessionAssistant(
   client: TestClientOverrides,
   options: { staged?: boolean; parentComposer?: boolean } = {},
 ) {
+  const replies = new Map<string, UiPart>();
   const fixture = createRendererStoreFixture({
     client: {
       ...client,
       cakeChats: {
         open: async () => undefined,
         assistantContext: async () => undefined,
+        readAssistantReply: async ({ turnId }) => {
+          const reply = replies.get(turnId);
+          return reply ? [reply] : [];
+        },
         ...client.cakeChats,
       },
     },
@@ -132,9 +138,17 @@ export function renderSessionAssistant(
     user: userEvent.setup(),
     observe,
     settle(turnId: TurnId, text: string, prompt: string) {
+      const reply = {
+        id: "assistant-1",
+        kind: "text",
+        role: "assistant",
+        text,
+        status: "complete",
+      } as const;
+      replies.set(turnId, reply);
       observe([
         { id: "user-1", kind: "text", role: "user", text: prompt, status: "complete" },
-        { id: "assistant-1", kind: "text", role: "assistant", text, status: "complete" },
+        reply,
       ]);
       act(() =>
         applyConversationUpdate(model, {

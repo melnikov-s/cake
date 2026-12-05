@@ -415,7 +415,8 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
       const dispose = reactiveEffect(() => {
         const session = this.registry.findSession(sessionId);
         if (!session || !this.pending.isTemporary(sessionId)) queueMicrotask(() => finish(false));
-        else if (session.model.observedSnapshotRevision > 0) queueMicrotask(() => finish(true));
+        else if (session.model.readyForCommands) queueMicrotask(() => finish(true));
+        else if (session.model.lifecycleError) queueMicrotask(() => finish(false));
       });
     });
   }

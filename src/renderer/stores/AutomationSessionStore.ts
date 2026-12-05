@@ -88,12 +88,7 @@ export class AutomationSessionStore extends Store<{
   }
 
   private get ready() {
-    return (
-      !this.resolved &&
-      this.model.observedSnapshotRevision > 0 &&
-      !this.model.historyOnly &&
-      !this.model.observationError
-    );
+    return !this.resolved && this.model.readyForCommands && !this.model.observationError;
   }
 
   /** Visibility only: restoring never triggers the automation or replays its task. */

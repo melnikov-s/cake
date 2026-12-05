@@ -1,6 +1,14 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { cn } from "@/lib/utils";
+import { TranscriptVisibilityContext } from "../transcript-visibility-context";
 
 const SIDE_BY_SIDE_MIN_WIDTH = 860;
 const MIN_PANEL_WIDTH = 320;
@@ -38,6 +46,7 @@ export function AccessoryPanelLayout({
     return () => resizeObserver.disconnect();
   }, []);
 
+  const ancestorVisible = useContext(TranscriptVisibilityContext);
   const sideBySide = open && availableWidth >= SIDE_BY_SIDE_MIN_WIDTH;
   useLayoutEffect(
     () =>
@@ -81,7 +90,9 @@ export function AccessoryPanelLayout({
             : "col-start-1 row-start-1 h-full min-h-0 min-w-0 overflow-hidden"
         }
       >
-        {children}
+        <TranscriptVisibilityContext value={ancestorVisible && (!open || sideBySide)}>
+          {children}
+        </TranscriptVisibilityContext>
       </div>
       {open && sideBySide && (
         <div className="relative z-30 col-start-2 row-start-1 bg-border/35">

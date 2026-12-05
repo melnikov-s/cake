@@ -88,9 +88,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
         if (!threadId || !this.isSideChatOpening(this.pendingSideChatTarget)) return undefined;
         const thread = this.sideChatThreads.find((candidate) => candidate.id === threadId);
         const session = this.props.reviews().discussionSession(threadId);
-        return thread?.sidecarSessionId && session?.model.observedSnapshotRevision
-          ? threadId
-          : undefined;
+        return thread?.sidecarSessionId && session?.model.readyForCommands ? threadId : undefined;
       },
       (threadId) => {
         if (threadId) this.showSideChat(threadId);
@@ -241,10 +239,10 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
     if (this.conversationSessionStore.interviewStore.waiting) return "waiting";
     // Accepted turns include preparation before Pi emits its first streaming event.
     if (this.isStreaming || this.model.activeTurnIds.length > 0) return "running";
-    const settled = settledSessionActivity(
-      this.model.settledTurns.at(-1)?.outcome,
-      this.model.parts,
-    );
+    const turn = this.model.settledTurns.at(-1);
+    const settled = turn?.stopped
+      ? "stopped"
+      : settledSessionActivity(turn?.outcome, this.model.lifecycleObserved ? [] : this.model.parts);
     // Reading acknowledges a response, not an unresolved execution failure.
     if (settled === "error" || settled === "stopped") return settled;
     if (this.model.settledTurnRevision <= this.readSettledTurnRevision) return undefined;
@@ -350,7 +348,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
     return true;
   }
 
-  /** Demand bridges the pending pane until ChatTranscript mounts its own reader. */
+  /** The pending pane needs runtime readiness, not a transcript ahead of mounting. */
   get openingDiscussionThread() {
     if (!this.pendingSideChatThreadId || !this.isSideChatOpening(this.pendingSideChatTarget))
       return undefined;
@@ -377,7 +375,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
           if (this.sideChatOpeningError) return this.sideChatOpeningError;
           const session = threadId ? this.props.reviews().discussionSession(threadId) : undefined;
           const error =
-            session?.model.observationError || this.props.discussionCatalog.observationError;
+            session?.model.lifecycleError || this.props.discussionCatalog.observationError;
           if (error) return `Could not open side chat: ${error}`;
           if (!threadId)
             return this.sideChatOpeningSlow
@@ -420,12 +418,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
     const thread = this.sideChatThreads.find((candidate) => candidate.id === threadId);
     const session = this.props.reviews().discussionSession(threadId);
     const chatStore = session?.chatStore;
-    if (
-      !thread?.sidecarSessionId ||
-      !session ||
-      !chatStore ||
-      !session.model.observedSnapshotRevision
-    )
+    if (!thread?.sidecarSessionId || !session || !chatStore || !session.model.readyForCommands)
       return false;
     this.pendingSideChatThreadId = undefined;
     this.pendingSideChatTarget = undefined;

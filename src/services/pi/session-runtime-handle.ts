@@ -17,6 +17,10 @@ import {
 } from "effect";
 import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { SessionModelSwitchStatus } from "../../contracts/conversations/session-model-switch";
+import {
+  TurnId,
+  type ConversationLifecycle,
+} from "../../contracts/conversations/conversation-data";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
@@ -34,7 +38,7 @@ import {
   type CakeSessionHandle,
   type CakeSessionRuntimeAcquireOptions,
   type CakeSessionRuntimesAdapter,
-  type PiSessionEvent,
+  type PiSessionLifecycleEvent,
   type PiSessionUpdate,
 } from "./CakeSessionRuntimes";
 import type { CakeSessionRuntime } from "./runtime/cake-session-runtime";
@@ -216,6 +220,60 @@ export function createSessionRuntimeHandle(input: {
     }),
   );
 
+  const lifecycle = Stream.unwrap(
+    Effect.gen(function* () {
+      const subscription = yield* PubSub.subscribe(shared.lifecycleEvents);
+      const sessionId = shared.runtime.sessionId;
+      const active = yield* Ref.get(shared.activeTurns);
+      const initial: ConversationLifecycle = {
+        _tag: "Runtime",
+        sessionId,
+        ready: true,
+        streaming: shared.runtime.streaming,
+        activeTurnIds: [...active]
+          .filter(([id, delivery]) => delivery !== "follow-up" && !shared.settledInputIds.has(id))
+          .map(([id]) => TurnId.make(id)),
+      };
+      return Stream.succeed(initial).pipe(
+        Stream.concat(
+          Stream.fromSubscription(subscription).pipe(
+            Stream.map((event): ConversationLifecycle => {
+              switch (event.type) {
+                case "streaming":
+                  return {
+                    _tag: "StreamingChanged",
+                    sessionId,
+                    streaming: event.streaming,
+                  };
+                case "turn-accepted":
+                  return {
+                    _tag: "TurnAccepted",
+                    sessionId,
+                    turnId: TurnId.make(event.turnId),
+                    delivery: event.delivery,
+                  };
+                case "turn-settled":
+                  return {
+                    _tag: "TurnSettled",
+                    sessionId,
+                    turnId: TurnId.make(event.turnId),
+                    outcome: event.outcome,
+                    ...(event.stopped ? { stopped: true } : null),
+                    ...(event.message === undefined ? null : { message: event.message }),
+                  };
+              }
+            }),
+          ),
+        ),
+      );
+    }),
+  );
+
+  const publishTurnEvent = (runtime: SharedRuntime, event: PiSessionLifecycleEvent) =>
+    PubSub.publish(runtime.lifecycleEvents, event).pipe(
+      Effect.andThen(PubSub.publish(runtime.events, event)),
+    );
+
   const startTurnUnlocked = Effect.fn("CakeSessionRuntimes.startTurnUnlocked")(function* (
     delivery: "prompt" | "steer" | "follow-up",
     text: string,
@@ -289,7 +347,7 @@ export function createSessionRuntimeHandle(input: {
       const settledMessage =
         message ?? (outcome === "complete" && unfinished ? result.errorMessage : undefined);
       if (active) {
-        const event: PiSessionEvent = {
+        const event: PiSessionLifecycleEvent = {
           type: "turn-settled",
           sessionId: retained.runtime.sessionId,
           turnId,
@@ -301,7 +359,7 @@ export function createSessionRuntimeHandle(input: {
         yield* removeRecoveryInput(retained.runtime.sessionId, turnId, settledOutcome).pipe(
           Effect.orDie,
         );
-        yield* PubSub.publish(retained.events, event);
+        yield* publishTurnEvent(retained, event);
         yield* options.onTurnActivityChanged ?? Effect.void;
         // Publish the outcome only after settlement hooks.
         const recordOutcome = Effect.sync(() =>
@@ -438,7 +496,7 @@ export function createSessionRuntimeHandle(input: {
           if (!alreadyWorking) retained.activityTiming.startedAt = clock.currentTimeMillisUnsafe();
         }
         yield* Ref.update(retained.activeTurns, (turns) => new Map(turns).set(turnId, delivery));
-        yield* PubSub.publish(retained.events, {
+        yield* publishTurnEvent(retained, {
           type: "turn-accepted",
           sessionId: retained.runtime.sessionId,
           turnId,
@@ -529,11 +587,12 @@ export function createSessionRuntimeHandle(input: {
           yield* removeRecoveryInput(shared.runtime.sessionId, turnId, "aborted").pipe(
             sessionError("abort"),
           );
-          yield* PubSub.publish(shared.events, {
+          yield* publishTurnEvent(shared, {
             type: "turn-settled",
             sessionId: shared.runtime.sessionId,
             turnId,
             outcome: "aborted",
+            ...(stop ? { stopped: true } : null),
           });
           yield* options.onTurnActivityChanged ?? Effect.void;
           if (options.onTurnSettled)
@@ -800,6 +859,7 @@ export function createSessionRuntimeHandle(input: {
     reviewChat:
       shared.profile === "DiscussionSession" && shared.acquireOptions.runtime.reportOnly === true,
     updates,
+    lifecycle,
     snapshot,
     cancelScheduledInput: (turnId) =>
       Effect.gen(function* () {

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useContext, useLayoutEffect, type ReactNode } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type { ChatTranscriptBehavior } from "./chat-transcript";
 import type { ChatStore } from "../stores/ChatStore";
@@ -6,6 +6,7 @@ import { RootStore } from "../stores/RootStore";
 import { nestedTranscriptBehaviorFor } from "../lib/nested-transcript-behavior";
 import { Chat } from "./chat";
 import { BlockingInterviews } from "./blocking-interviews";
+import { TranscriptVisibilityContext } from "./transcript-visibility-context";
 
 /** One child-scoped capability assembly across normal, IDE and Browser hosts. */
 export const NestedChat = observer(function NestedChat({
@@ -24,12 +25,13 @@ export const NestedChat = observer(function NestedChat({
   const root = useStore(RootStore);
   const { workerTarget, ...behavior } = nestedTranscriptBehaviorFor(root, store, parentBehavior);
   const { parentSessionId, handleId } = workerTarget ?? {};
-  useEffect(() => {
+  const transcriptVisible = useContext(TranscriptVisibilityContext);
+  useLayoutEffect(() => {
     // A mounted reader (including a fullscreen artifact's drawer) can outlive
     // the owner's selection. A remembered, unmounted side-panel target cannot.
-    if (parentSessionId && handleId)
+    if (transcriptVisible && parentSessionId && handleId)
       return root.subagentTranscriptDemand.retain({ parentSessionId, handleId });
-  }, [root, parentSessionId, handleId]);
+  }, [root, parentSessionId, handleId, transcriptVisible]);
   return (
     <Chat
       store={store}

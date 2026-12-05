@@ -22,7 +22,7 @@ export type ComposerDeliveryInput = ConversationDeliveryInput;
 
 export interface ConversationComposerStoreProps extends Pick<
   ConversationDeliveryStoreProps,
-  "retainTranscript" | "captureReviewContext"
+  "captureReviewContext"
 > {
   projectPath?(): string | undefined;
   sessionId(): string | undefined;
@@ -79,7 +79,6 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     return createStore(ConversationDeliveryStore, {
       sessionId: this.props.sessionId,
       canonicalParts: this.props.canonicalParts,
-      retainTranscript: this.props.retainTranscript,
       captureReviewContext: this.props.captureReviewContext,
       isStreaming: this.props.isStreaming,
       deliver: this.props.deliver,

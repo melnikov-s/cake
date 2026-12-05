@@ -12,6 +12,12 @@ export const discussionHandlers = DiscussionRpc.of({
   "discussionSessions.observeCatalog": (input) =>
     Stream.unwrap(discussionSessions.observeCatalog(input)),
   "discussionSessions.list": (input) => discussionSessions.list(input),
+  "discussionSessions.observeLifecycle": (target) =>
+    Stream.unwrap(
+      Effect.flatMap(RendererConnection, ({ connectionId }) =>
+        discussionSessions.observeLifecycle(target, connectionId),
+      ),
+    ),
   "discussionSessions.observe": (target) =>
     Stream.unwrap(
       Effect.flatMap(RendererConnection, ({ connectionId }) =>

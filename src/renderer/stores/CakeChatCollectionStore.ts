@@ -101,6 +101,7 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
       pendingSessions: () => this.pendingSessions,
       operations: this.operations,
       isVisible: (sessionId) => this.layoutFor(sessionId).focusedSessionId === sessionId,
+      isRunning: (sessionId) => this.props.catalog.find(sessionId)?.running === true,
       modelPresets: this.props.modelPresets,
       openModelPresetSettings: this.props.openModelPresetSettings,
     });
@@ -154,7 +155,10 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
   ownActivityFor(sessionId: string): SessionActivity | undefined {
     const model = this.props.sessionModel(sessionId);
     if (model.streaming || model.activeTurnIds.length > 0) return "running";
-    const settled = settledSessionActivity(model.settledTurns.at(-1)?.outcome, model.parts);
+    const turn = model.settledTurns.at(-1);
+    const settled = turn?.stopped
+      ? "stopped"
+      : settledSessionActivity(turn?.outcome, model.lifecycleObserved ? [] : model.parts);
     // Reading acknowledges a response, not an unresolved execution failure.
     if (settled === "error" || settled === "stopped") return settled;
     if (
@@ -239,9 +243,7 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
         // Preserve the fresh global chat's pending configuration, but reconcile an
         // already materialized identity using exact evidence, not the whole catalog.
         const model = this.props.sessionModel(sessionId);
-        const live =
-          !model.historyOnly &&
-          (model.observedSnapshotRevision > 0 || model.sessionFile.length > 0);
+        const live = !model.historyOnly && (model.readyForCommands || model.sessionFile.length > 0);
         // A restored observation can materialize the runtime while lookup is in flight.
         if (summary.unstarted && !live) this.createPendingSession(sessionId);
         else this.registry.reconcile(new Set([sessionId]));

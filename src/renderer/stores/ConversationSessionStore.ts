@@ -56,7 +56,6 @@ type ConfigurationCapabilities = Omit<
 >;
 
 interface ConversationChatCapabilities {
-  retainTranscript?(): () => void;
   sendQueuedToSideChat?(sessionId: string, partId: string): Promise<void>;
   contextUsage?: boolean;
   estimatedContextUsage?: boolean;
@@ -169,7 +168,6 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           );
         }),
       canonicalParts: () => this.model.uiParts,
-      retainTranscript: this.props.chat.retainTranscript,
       canSubmit: () => this.canSubmit,
       isStreaming: () => this.streaming,
       selectModel: async (value) => {
@@ -261,7 +259,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       cakeChatSideChatConversationId(this.sessionId) !== undefined;
     return createStore(ChatStore, {
       id: () => this.sessionId,
-      retainTranscript: capabilities.retainTranscript,
+      retainTranscript: () => this.model.retainTranscript(),
       parts: () =>
         capabilities.leadingParts
           ? [...capabilities.leadingParts(), ...this.composerStore.parts]
@@ -378,6 +376,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
 
   receive(event: StoreEvent) {
     if (event.type === "interview-requested") this.interviewStore.receive(event);
+    else if (event.type === "interview-closed") this.interviewStore.close(event);
     else this.composerStore.receive(event);
   }
 
@@ -400,92 +399,57 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   private async deliver(input: ComposerDeliveryInput) {
     if (this.props.configuration.deferredNewSession?.() && this.props.startSession)
       return this.props.startSession(input);
-    return this.withTranscript(async () => {
-      const active = await this.activeSession();
-      if (!active) return false;
-      const command =
-        input.delivery === "steer"
-          ? this.client.sessionChats.steer
-          : this.client.sessionChats.prompt;
-      const turnId = await command(
-        {
-          sessionId: input.sessionId,
-          text: input.text,
-          attachments: input.attachments,
-          renderUserMessageAsMarkdown: input.renderUserMessageAsMarkdown,
-          responseMode: input.responseMode ?? "text",
-          ...(input.clientId === undefined ? null : { clientId: input.clientId }),
-          ...(input.resumeQueue ? { resumeQueue: true } : null),
-          ...(input.reviewContext === undefined ? null : { reviewContext: input.reviewContext }),
-          ...(input.artifactPresentation === undefined
-            ? null
-            : { artifactPresentation: input.artifactPresentation }),
-          ...(input.presentationMode === undefined
-            ? null
-            : { presentationMode: input.presentationMode }),
-        },
-        { signal: input.signal ? AbortSignal.any([this.signal, input.signal]) : this.signal },
-      );
-      return { turnId };
-    });
+    const active = await this.prepareForCommand();
+    if (!active) return false;
+    const command =
+      input.delivery === "steer" ? this.client.sessionChats.steer : this.client.sessionChats.prompt;
+    const turnId = await command(
+      {
+        sessionId: input.sessionId,
+        text: input.text,
+        attachments: input.attachments,
+        renderUserMessageAsMarkdown: input.renderUserMessageAsMarkdown,
+        responseMode: input.responseMode ?? "text",
+        ...(input.clientId === undefined ? null : { clientId: input.clientId }),
+        ...(input.resumeQueue ? { resumeQueue: true } : null),
+        ...(input.reviewContext === undefined ? null : { reviewContext: input.reviewContext }),
+        ...(input.artifactPresentation === undefined
+          ? null
+          : { artifactPresentation: input.artifactPresentation }),
+        ...(input.presentationMode === undefined
+          ? null
+          : { presentationMode: input.presentationMode }),
+      },
+      { signal: input.signal ? AbortSignal.any([this.signal, input.signal]) : this.signal },
+    );
+    return { turnId };
   }
 
   private async configureActiveSession(command: () => Promise<void>) {
-    return this.withTranscript(async () => {
-      // A runtime that could not start (for example, its saved model is unavailable) is
-      // reconfigured anyway: the backend starts it with the chosen model and observation retries.
-      const active = await this.activeSession().catch((error: unknown) => {
-        if (this.model.observationError) return true;
-        throw error;
-      });
-      if (active) await command();
+    // Configuration can repair an unavailable saved model without a live projection.
+    const active = await this.prepareForCommand().catch((error: unknown) => {
+      if (this.model.lifecycleError || this.model.observationError) return true;
+      throw error;
     });
+    if (active) await command();
   }
 
   private async withActiveSession(command: () => Promise<void>) {
-    return this.withTranscript(async () => {
-      if (!(await this.activeSession())) throw new Error("That conversation is unavailable");
-      await command();
-    });
+    if (!(await this.prepareForCommand())) throw new Error("That conversation is unavailable");
+    await command();
   }
 
-  private async withTranscript<A>(command: () => Promise<A>) {
-    const release = this.props.chat.retainTranscript?.();
-    try {
-      return await command();
-    } finally {
-      release?.();
-    }
-  }
-
-  /** Restores the session when needed and waits for its assembled live projection. */
+  /** Restores the session if needed; commands do not acquire a transcript reader. */
   async prepareForCommand() {
-    return this.withTranscript(async () => {
-      const revision = this.model.observedSnapshotRevision;
-      if (!(await this.activeSession())) return false;
-      if (this.model.observedSnapshotRevision > 0) return true;
-      return this.waitForActiveProjection(revision);
-    });
+    if (!(await this.props.ensureSessionActive())) return false;
+    return this.waitForRuntime();
   }
 
-  private async activeSession() {
-    const observedSnapshotRevision = this.model.observedSnapshotRevision;
-    const active = this.props.ensureSessionActive();
-    if (active === false) return false;
-    if (active === true)
-      return !this.model.historyOnly && this.model.observedSnapshotRevision > 0
-        ? true
-        : this.waitForActiveProjection(observedSnapshotRevision);
-    const restored = await active;
-    return restored ? this.waitForActiveProjection(observedSnapshotRevision) : false;
-  }
-
-  /** Keeps pending interaction state visible until restored live observation is attached. */
-  private waitForActiveProjection(afterRevision: number): Promise<boolean> {
-    if (!this.model.historyOnly && this.model.observedSnapshotRevision > afterRevision)
-      return Promise.resolve(true);
+  private waitForRuntime(): Promise<boolean> {
+    if (this.model.readyForCommands) return Promise.resolve(true);
     if (this.signal.aborted) return Promise.resolve(false);
-    if (this.model.observationError) return Promise.reject(new Error(this.model.observationError));
+    const error = this.model.lifecycleError ?? this.model.observationError;
+    if (error) return Promise.reject(new Error(error));
     return new Promise((resolve, reject) => {
       let settled = false;
       const finish = (ready: boolean, error?: string) => {
@@ -499,11 +463,9 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       const abort = () => finish(false);
       this.signal.addEventListener("abort", abort, { once: true });
       const dispose = reactiveEffect(() => {
-        if (this.model.observationError) {
-          const error = this.model.observationError;
-          queueMicrotask(() => finish(false, error));
-        } else if (!this.model.historyOnly && this.model.observedSnapshotRevision > afterRevision)
-          queueMicrotask(() => finish(true));
+        const error = this.model.lifecycleError ?? this.model.observationError;
+        if (error) queueMicrotask(() => finish(false, error));
+        else if (this.model.readyForCommands) queueMicrotask(() => finish(true));
       });
     });
   }

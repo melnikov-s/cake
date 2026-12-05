@@ -17,6 +17,19 @@ const asError = (operation: string) =>
 
 export const makeConversationHandlers = (configuration: CakeChatRuntimeConfiguration) =>
   ConversationRpc.of({
+    "conversations.observeLifecycle": (target) =>
+      (target._tag === "AutomationSession"
+        ? Stream.unwrap(automationRuns.observeLifecycle(target.sessionId))
+        : target._tag === "ProjectSession"
+          ? Stream.unwrap(
+              projectSessionOperations.observeLifecycle(
+                target,
+                target.allowCreate,
+                target.configuration,
+              ),
+            )
+          : Stream.unwrap(cakeChatOperations.observeLifecycle(target, configuration))
+      ).pipe(asError("observeLifecycle")),
     "conversations.observe": (target) =>
       target._tag === "AutomationSession"
         ? Stream.unwrap(automationRuns.observeConversation(target.sessionId)).pipe(

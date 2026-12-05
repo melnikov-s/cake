@@ -5,7 +5,7 @@ import { cakeChatControlTools } from "../../contracts/application/window-control
 import { deliver } from "../conversations/sessionChats";
 import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
-import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
+import { SESSION_ASSISTANT_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import * as cakeChatRuntime from "./cakeChatRuntime";
 import type { CakeChatRuntimeConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
 import {
@@ -65,7 +65,6 @@ export const observeConversation = Effect.fn("CakeChats.observeConversation")(fu
   target: CakeChatTarget,
   configuration: CakeChatRuntimeConfiguration,
 ) {
-  const catalogs = yield* SessionCatalogChanges;
   const live = Stream.unwrap(
     acquireTarget(target, false, configuration).pipe(Effect.map(observeConversationUpdates)),
   );
@@ -93,18 +92,33 @@ export const observeConversation = Effect.fn("CakeChats.observeConversation")(fu
       }).pipe(Stream.concat(live))
     : live;
   return updates.pipe(
-    Stream.tap((update) =>
-      update._tag === "Event" && update.event._tag === "TurnSettled"
-        ? catalogs.publish({
-            _tag: "CakeChatSessionChanged",
-            sessionId: target.sessionId,
-            resolved: false,
-          })
-        : Effect.void,
-    ),
     Stream.mapError(
       (error) => new CakeChatError({ operation: "observeConversation", message: String(error) }),
     ),
+  );
+});
+
+export const observeLifecycle = Effect.fn("CakeChats.observeLifecycle")(function* (
+  target: CakeChatTarget,
+  configuration: CakeChatRuntimeConfiguration,
+) {
+  return (yield* acquireTarget(target, false, configuration)).lifecycle;
+});
+
+/** The quick companion bubble reads only the completed response to its submitted input. */
+export const readAssistantReply = Effect.fn("CakeChats.readAssistantReply")(function* (
+  turnId: string,
+  configuration: CakeChatRuntimeConfiguration,
+) {
+  const target = { sessionId: SESSION_ASSISTANT_ID, tools: [] };
+  const handle = yield* acquireTarget(target, false, configuration);
+  const { parts } = yield* handle.snapshot().pipe(asError("readAssistantReply"));
+  return parts.filter(
+    (part) =>
+      part.kind === "text" &&
+      part.role === "assistant" &&
+      part.responseToTurnIds?.includes(turnId) &&
+      part.text.trim(),
   );
 });
 

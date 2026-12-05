@@ -37,6 +37,11 @@ export class ConversationInterviewStore extends Store<{
     if (event.record.sessionId === this.props.sessionId) this.requests.set(event.record.id, event);
   }
 
+  close(event: Extract<StoreEvent, { type: "interview-closed" }>) {
+    if (this.requests.get(event.interviewId)?.interviewRequestId === event.interviewRequestId)
+      this.requests.delete(event.interviewId);
+  }
+
   clearPending() {
     this.requests.clear();
   }

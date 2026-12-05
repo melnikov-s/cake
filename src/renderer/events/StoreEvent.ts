@@ -36,6 +36,7 @@ export type StoreEvent =
       interviewRequestId: string;
       record: InterviewRecord;
     }
+  | Extract<CakeEvent, { type: "interview-closed" }>
   | {
       type: "ui-requested";
       operationId: string;
@@ -101,6 +102,7 @@ export type StoreEvent =
     };
 
 export function toStoreEvent(event: CakeEvent): StoreEvent | undefined {
+  if (event.type === "interview-closed") return event;
   if (event.type === "interview-requested")
     return {
       type: "interview-requested",

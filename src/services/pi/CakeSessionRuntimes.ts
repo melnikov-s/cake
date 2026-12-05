@@ -46,6 +46,7 @@ import {
   type CakeSessionRuntimeEvent,
   type CakeSessionRuntimeOptions,
 } from "./runtime/cake-session-runtime";
+import type { ConversationLifecycle } from "../../contracts/conversations/conversation-data";
 import { CakeChatDurable } from "../pi-durable/CakeChatDurable";
 import { cakeChatSideChatConversationId } from "../../contracts/cake-chats/cake-chat-identity";
 import { createSessionRuntimeHandle } from "./session-runtime-handle";
@@ -125,8 +126,16 @@ export type PiSessionEvent =
       readonly sessionId: string;
       readonly turnId: string;
       readonly outcome: "complete" | "failed" | "aborted";
+      readonly stopped?: boolean;
       readonly message?: string;
     };
+
+export type PiSessionLifecycleEvent = Extract<
+  PiSessionEvent,
+  {
+    readonly type: "streaming" | "turn-accepted" | "turn-settled";
+  }
+>;
 
 export type PiSessionUpdate =
   | { readonly _tag: "Snapshot"; readonly snapshot: ConversationSnapshot }
@@ -213,6 +222,7 @@ export interface CakeSessionHandle {
   readonly profile: CakeSessionRuntimeAcquireOptions["profile"]["_tag"];
   readonly reviewChat?: boolean;
   readonly updates: Stream.Stream<PiSessionUpdate, PiSessionError>;
+  readonly lifecycle: Stream.Stream<ConversationLifecycle, PiSessionError>;
   readonly snapshot: () => Effect.Effect<ConversationSnapshot, PiSessionError>;
   readonly prompt: (
     text: string,

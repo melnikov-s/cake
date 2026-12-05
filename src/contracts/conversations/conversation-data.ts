@@ -109,6 +109,25 @@ export const ConversationSnapshot = Schema.Struct({
 });
 export interface ConversationSnapshot extends Schema.Schema.Type<typeof ConversationSnapshot> {}
 
+export const ConversationLifecycle = Schema.TaggedUnion({
+  Runtime: {
+    sessionId: boundedId,
+    ready: Schema.Boolean,
+    streaming: Schema.Boolean,
+    activeTurnIds: Schema.Array(TurnId),
+  },
+  StreamingChanged: { sessionId: boundedId, streaming: Schema.Boolean },
+  TurnAccepted: { sessionId: boundedId, turnId: TurnId, delivery: Schema.String },
+  TurnSettled: {
+    sessionId: boundedId,
+    turnId: TurnId,
+    outcome: Schema.Literals(["complete", "failed", "aborted"]),
+    stopped: Schema.optionalKey(Schema.Boolean),
+    message: Schema.optionalKey(Schema.String),
+  },
+});
+export type ConversationLifecycle = typeof ConversationLifecycle.Type;
+
 export const ConversationEvent = Schema.TaggedUnion({
   SnapshotUpdated: { snapshot: ConversationSnapshot },
   PartUpdated: { sessionId: boundedId, part: Schema.Json },

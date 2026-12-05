@@ -35,7 +35,6 @@ import {
   PiSessionError,
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
-  type CakeSessionHandle,
 } from "../../services/pi/CakeSessionRuntimes";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import {
@@ -228,12 +227,12 @@ const acquireRecord = Effect.fn("DiscussionSessions.acquireRecord")(function* (
         Effect.andThen(configuration.hooks?.admitTurn?.(_input, accept) ?? accept),
       ),
   }).pipe(asError("acquire"));
-  if (record.sidecarSessionId !== undefined) return { record, handle };
+  if (record.sidecarSessionId !== undefined) return { record, handle, sessionId: sidecarSessionId };
   const snapshot = yield* handle.snapshot().pipe(asError("acquire"));
   const linked = yield* environment
     .linkSidecar(record, { sessionId: snapshot.sessionId, sessionFile: snapshot.sessionFile })
     .pipe(asError("acquire"));
-  return { record: linked, handle };
+  return { record: linked, handle, sessionId: snapshot.sessionId };
 });
 
 const sideChatConfiguration = Effect.fn("DiscussionSessions.sideChatConfiguration")(function* (
@@ -511,8 +510,7 @@ export const observeCatalog = Effect.fn("DiscussionSessions.observeCatalog")(fun
   );
 });
 
-/** Observes one sidecar conversation in the shared Cake Session update shape. */
-export const observe = Effect.fn("DiscussionSessions.observe")(function* (
+const prepareObservation = Effect.fn("DiscussionSessions.prepareObservation")(function* (
   target: DiscussionSessionTarget,
   connectionId?: number,
 ) {
@@ -526,9 +524,28 @@ export const observe = Effect.fn("DiscussionSessions.observe")(function* (
       message: "The Discussion Session has no sidecar transcript yet",
     });
   const prepared = yield* prepare(record);
-  yield* bindSidecarRenderer(prepared.handle, connectionId);
-  const sessionId = prepared.record.sidecarSessionId ?? record.sidecarSessionId;
-  return observeConversation(prepared.handle).pipe(
+  yield* bindSidecarRenderer(prepared.sessionId, connectionId);
+  return prepared;
+});
+
+export const observeLifecycle = Effect.fn("DiscussionSessions.observeLifecycle")(function* (
+  target: DiscussionSessionTarget,
+  connectionId?: number,
+) {
+  return (yield* prepareObservation(target, connectionId)).handle.lifecycle.pipe(
+    Stream.mapError(
+      (cause) => new DiscussionSessionError({ operation: "observe", message: cause.message }),
+    ),
+  );
+});
+
+/** Observes one sidecar conversation in the shared Cake Session update shape. */
+export const observe = Effect.fn("DiscussionSessions.observe")(function* (
+  target: DiscussionSessionTarget,
+  connectionId?: number,
+) {
+  const { handle, record, sessionId } = yield* prepareObservation(target, connectionId);
+  return observeConversation(handle).pipe(
     Stream.map((update): DiscussionSessionUpdate => {
       if (update._tag === "Event")
         return { _tag: "Event", revision: update.revision, sessionId, event: update.event };
@@ -569,12 +586,11 @@ const requirePrompt = (input: FirstPrompt) =>
 
 /** Bind only an already-authorized, acquired sidecar, before it can request input. */
 const bindSidecarRenderer = Effect.fn("DiscussionSessions.bindSidecarRenderer")(function* (
-  handle: CakeSessionHandle,
+  sessionId: string,
   connectionId: number | undefined,
 ) {
   if (connectionId === undefined) return;
   const requests = yield* RendererRequestCoordinator;
-  const { sessionId } = yield* handle.snapshot().pipe(asError("bindRenderer"));
   yield* requests
     .bind({ _tag: "ProjectSession", sessionId }, connectionId)
     .pipe(asError("bindRenderer"));
@@ -598,12 +614,12 @@ const deliverFirstPrompt = Effect.fn("DiscussionSessions.deliverFirstPrompt")(fu
       fastMode: false,
     },
   );
-  yield* bindSidecarRenderer(prepared.handle, connectionId);
+  yield* bindSidecarRenderer(prepared.sessionId, connectionId);
   if (input.model)
     yield* prepared.handle.setModel(input.model.provider, input.model.id).pipe(asError("start"));
   if (input.thinkingLevel)
     yield* prepared.handle.setThinkingLevel(input.thinkingLevel).pipe(asError("start"));
-  const { sessionId } = yield* prepared.handle.snapshot().pipe(asError("start"));
+  const { sessionId } = prepared;
   const attachments = projectAttachments(
     yield* prepareTaskInputs(sessionId, cakeChatSideChatConversationId(sessionId) !== undefined, [
       ...(input.attachments ?? []),
@@ -754,7 +770,7 @@ export const startCakeChatSideChat = Effect.fn("DiscussionSessions.startCakeChat
     // Complete fallible setup before the inbox handoff. The original remains
     // queued until Durable atomically places the new input and settles the old.
     const prepared = yield* prepare(linked);
-    yield* bindSidecarRenderer(prepared.handle, connectionId);
+    yield* bindSidecarRenderer(prepared.sessionId, connectionId);
     const inputs = yield* TaskInputStorage;
     const references = queuedPart.attachments.flatMap((attachment) =>
       attachment.kind === "input" ? [attachment.id] : [],

@@ -28,24 +28,8 @@ export interface DiscussionSessionStoreProps {
  * chat prompts, queues, steers, stops, edits, and configures identically.
  */
 export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
-  private transcriptConsumers = 0;
   /** Bound only while this thread’s Review workspace is mounted. Read once at send. */
   captureReviewContext?: () => ReviewChatContext;
-
-  get transcriptDemanded() {
-    return this.transcriptConsumers > 0 || this.conversationSessionStore.interviewStore.waiting;
-  }
-
-  /** Views, embedded hosts and nonvisual workflows share one observation, not one per reader. */
-  retainTranscript() {
-    this.transcriptConsumers += 1;
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.transcriptConsumers -= 1;
-    };
-  }
 
   get thread() {
     return this.props.thread;
@@ -98,7 +82,6 @@ export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
   get history(): ConversationHistoryStore {
     return createStore(ConversationHistoryStore, {
       model: this.model,
-      retainTranscript: () => this.retainTranscript(),
     });
   }
 
@@ -109,9 +92,7 @@ export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
       model: this.model,
       operations: this.props.operations,
       canSubmit: () => true,
-      // The sidecar is retained by this window's observation; a command issued
-      // before the first snapshot lands waits for it instead of racing it.
-      ensureSessionActive: () => this.model.observedSnapshotRevision > 0 || Promise.resolve(true),
+      ensureSessionActive: () => true,
       composer: {
         renameSession: async () => {
           throw new Error("Side chats cannot be renamed");
@@ -126,7 +107,6 @@ export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
         this.thread.anchor.view === "semantic-review" ? this.captureReviewContext?.() : undefined,
       configuration: {},
       chat: {
-        retainTranscript: () => this.retainTranscript(),
         sendQueuedToSideChat: this.props.sendQueuedToSideChat,
         estimatedContextUsage: true,
         history: this.history,

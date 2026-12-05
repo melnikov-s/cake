@@ -162,14 +162,21 @@ export class SubagentActivityStore extends Store<{
     }));
   }
 
-  transcriptReady(handleId: string): Promise<void> {
-    return this.waitForProjection(() => ({
-      loaded: this.props.model.transcripts.has(handleId),
-      error: this.props.model.transcriptErrors.get(handleId),
-    }));
+  transcriptReady(handleId: string, isCurrent: () => boolean): Promise<void> {
+    return this.waitForProjection(
+      () => ({
+        loaded: this.props.model.transcripts.has(handleId),
+        error: this.props.model.transcriptErrors.get(handleId),
+      }),
+      isCurrent,
+    );
   }
 
-  private waitForProjection(read: () => { loaded: boolean; error?: string }): Promise<void> {
+  private waitForProjection(
+    read: () => { loaded: boolean; error?: string },
+    isCurrent = () => true,
+  ): Promise<void> {
+    if (!isCurrent()) return Promise.resolve();
     const state = read();
     if (state.error) return Promise.reject(new Error(state.error));
     if (state.loaded) return Promise.resolve();
@@ -187,6 +194,7 @@ export class SubagentActivityStore extends Store<{
       const abort = () => finish("Subagent navigation was canceled");
       this.signal.addEventListener("abort", abort, { once: true });
       const dispose = reactiveEffect(() => {
+        if (!isCurrent()) return queueMicrotask(() => finish());
         const { loaded, error } = read();
         if (error || loaded) queueMicrotask(() => finish(error));
       });

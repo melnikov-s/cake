@@ -750,11 +750,10 @@ export const observe = Effect.fn("Automations.observe")(function* () {
   );
 });
 
-export const observeConversation = Effect.fn("Automations.observeConversation")(function* (
+const observeResolution = Effect.fn("Automations.observeResolution")(function* (
   sessionId: string,
+  run: AutomationRun,
 ) {
-  const run = yield* runForSession(sessionId);
-  const sessions = yield* CakeSessionRuntimes;
   const archive = yield* SessionArchiveStorage;
   return (yield* AutomationRecords).changes().pipe(
     Stream.mapEffect(() =>
@@ -764,6 +763,28 @@ export const observeConversation = Effect.fn("Automations.observeConversation")(
       ),
     ),
     Stream.changes,
+  );
+});
+
+export const observeLifecycle = Effect.fn("Automations.observeLifecycle")(function* (
+  sessionId: string,
+) {
+  const run = yield* runForSession(sessionId);
+  return (yield* observeResolution(sessionId, run)).pipe(
+    Stream.switchMap((resolved) =>
+      resolved
+        ? Stream.succeed(conversations.inactiveLifecycle(sessionId))
+        : Stream.unwrap(acquireSession(sessionId).pipe(Effect.map((handle) => handle.lifecycle))),
+    ),
+  );
+});
+
+export const observeConversation = Effect.fn("Automations.observeConversation")(function* (
+  sessionId: string,
+) {
+  const run = yield* runForSession(sessionId);
+  const sessions = yield* CakeSessionRuntimes;
+  return (yield* observeResolution(sessionId, run)).pipe(
     Stream.switchMap(
       (
         resolved,

@@ -10,7 +10,7 @@ export interface SessionObservationRetentionStoreProps {
   visibleSessionIds(): readonly string[];
 }
 
-/** Owns process-local Project Session observation pins and idle warm-retention policy. */
+/** Retains Project Session lifecycle and catalogs; transcript readers are independent. */
 export class SessionObservationRetentionStore extends Store<SessionObservationRetentionStoreProps> {
   @snapshot private readonly materializedSessionIds: string[] = observable([]);
   /** Process-local LRU. Selected, visible, and running sessions are pinned outside this budget. */
@@ -29,7 +29,7 @@ export class SessionObservationRetentionStore extends Store<SessionObservationRe
     for (const session of this.runningSessions) byId.set(session.sessionId, session);
     const visible = new Set(this.pinnedSessionIds);
     // Resolved history never enters idle/running calculations. Only the explicit
-    // destination and visible panes can demand an archived transcript.
+    // destination and visible panes retain an archived session's metadata owner.
     if (this.requestedSessionId) visible.add(this.requestedSessionId);
     for (const sessionId of visible) {
       if (byId.has(sessionId) || !this.materializedIds.has(sessionId)) continue;

@@ -36,7 +36,6 @@ import type { SessionCatalogStore } from "./SessionCatalogStore";
 import type { SessionLayoutStore } from "./SessionLayoutStore";
 import type { DiscussionNavigationStore } from "./DiscussionNavigationStore";
 import type { SubagentActivityStore } from "./SubagentActivityStore";
-import type { SubagentTranscriptDemandStore } from "./SubagentTranscriptDemandStore";
 import type { SessionMetadataStore } from "./SessionMetadataStore";
 import type { SessionRegistryStore } from "./SessionRegistryStore";
 import type { SettingsStore } from "./SettingsStore";
@@ -59,7 +58,6 @@ export class NavigationStore extends Store<{
   shell: AppShellStore;
   layout: SessionLayoutStore;
   discussionNavigation(): DiscussionNavigationStore;
-  workerTranscripts(): SubagentTranscriptDemandStore;
   activeSecondaryTarget(): ConversationNavigationTarget | undefined;
   registry: SessionRegistryStore;
   catalog: SessionCatalogStore;
@@ -417,7 +415,7 @@ export class NavigationStore extends Store<{
     signal: AbortSignal,
     isCurrent: () => boolean,
   ): Promise<boolean> {
-    const hasTranscript = () => model.historyOnly || model.observedSnapshotRevision > 0;
+    const hasTranscript = () => model.transcriptCurrent;
     if (signal.aborted || !isCurrent()) return Promise.resolve(false);
     if (hasTranscript()) return Promise.resolve(true);
     return new Promise((resolve, reject) => {
@@ -518,16 +516,20 @@ export class NavigationStore extends Store<{
     const target = owner?.resourceContext(handleId);
     const unavailable = "The linked message is unavailable in the retained subagent conversation";
     if (!owner || !chat || !target) throw new Error(unavailable);
-    // A reveal can begin before React mounts the panel and shares its eventual observation.
-    const release = this.props.workerTranscripts().retain(target);
-    try {
-      await owner.transcriptReady(handleId);
-      const part = linkedMessageTarget(chat.parts, messageId);
-      if (!part) throw new Error(unavailable);
-      chat.transcriptInteraction.navigateToMessage(part.id);
-    } finally {
-      release();
-    }
+    const isCurrent = () => {
+      const selected = this.props.activeSecondaryTarget();
+      return (
+        selected?.kind === "subagent" &&
+        selected.sessionId === target.parentSessionId &&
+        selected.handleId === target.handleId
+      );
+    };
+    // Wait for the opened reader instead of keeping a worker stream alive after leaving it.
+    await owner.transcriptReady(handleId, isCurrent);
+    if (!isCurrent()) return;
+    const part = linkedMessageTarget(chat.parts, messageId);
+    if (!part) throw new Error(unavailable);
+    chat.transcriptInteraction.navigateToMessage(part.id);
   }
 
   /** Explicit global home intent; generic workspace/history switches retain inspection. */

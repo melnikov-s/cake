@@ -26,6 +26,7 @@ import {
   type CakeSessionRuntimesAdapter,
   type CakeSessionRuntimeAcquireOptions,
 } from "../../../../src/services/pi/CakeSessionRuntimes";
+import type { ConversationLifecycle } from "../../../../src/contracts/conversations/conversation-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
 import {
   TurnCanceledError,
@@ -86,6 +87,114 @@ const adapter = (
 });
 
 describe("CakeSessionRuntimes", () => {
+  it.effect(
+    "keeps a hidden turn live without reading or delivering its transcript, then catches up from Pi",
+    () =>
+      Effect.gen(function* () {
+        const updates = yield* Queue.unbounded<ConversationLifecycle>();
+        const allowFinish = yield* Deferred.make<void>();
+        let latest = "";
+        const snapshotRead = vi.fn(async () => ({
+          ...snapshot,
+          parts: latest
+            ? [
+                {
+                  id: "reply",
+                  kind: "text" as const,
+                  role: "assistant" as const,
+                  text: latest,
+                  status: "complete" as const,
+                },
+              ]
+            : [],
+        }));
+        const layer = makeCakeSessionRuntimesLayer({
+          ...adapter(yield* Ref.make(0), yield* Ref.make(0)),
+          createRuntime: (runtime) =>
+            Effect.succeed({
+              ...fakeRuntime(runtime, () => undefined),
+              snapshot: snapshotRead,
+              prompt: async () => {
+                runtime.onEvent({
+                  type: "streaming",
+                  sessionId: snapshot.sessionId,
+                  streaming: true,
+                });
+                for (const text of ["first", "first second", "first second final"]) {
+                  latest = text;
+                  runtime.onEvent({
+                    type: "part-updated",
+                    sessionId: snapshot.sessionId,
+                    part: {
+                      id: "reply",
+                      kind: "text",
+                      role: "assistant",
+                      text,
+                      status: "streaming",
+                    },
+                  });
+                }
+                await Effect.runPromise(Deferred.await(allowFinish));
+                runtime.onEvent({
+                  type: "streaming",
+                  sessionId: snapshot.sessionId,
+                  streaming: false,
+                });
+              },
+            }),
+        }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
+        yield* Effect.gen(function* () {
+          const handle = yield* (yield* CakeSessionRuntimes).acquire(options());
+          yield* handle.lifecycle.pipe(
+            Stream.runForEach((value) => Queue.offer(updates, value)),
+            Effect.forkScoped,
+          );
+          assert.deepEqual(yield* Queue.take(updates), {
+            _tag: "Runtime",
+            sessionId: snapshot.sessionId,
+            ready: true,
+            streaming: false,
+            activeTurnIds: [],
+          });
+          const turnId = yield* handle.prompt("Continue while hidden");
+          assert.deepEqual(yield* Queue.take(updates), {
+            _tag: "TurnAccepted",
+            sessionId: snapshot.sessionId,
+            turnId,
+            delivery: "prompt",
+          });
+          assert.deepEqual(yield* Queue.take(updates), {
+            _tag: "StreamingChanged",
+            sessionId: snapshot.sessionId,
+            streaming: true,
+          });
+          yield* Deferred.succeed(allowFinish, undefined);
+          assert.deepEqual(yield* Queue.take(updates), {
+            _tag: "StreamingChanged",
+            sessionId: snapshot.sessionId,
+            streaming: false,
+          });
+          assert.deepEqual(yield* Queue.take(updates), {
+            _tag: "TurnSettled",
+            sessionId: snapshot.sessionId,
+            turnId,
+            outcome: "complete",
+          });
+          assert.equal(snapshotRead.mock.calls.length, 0);
+          const reopened = yield* Stream.runHead(handle.updates);
+          assert.ok(Option.isSome(reopened) && reopened.value._tag === "Snapshot");
+          assert.deepEqual(reopened.value.snapshot.parts, [
+            {
+              id: "reply",
+              kind: "text",
+              role: "assistant",
+              text: "first second final",
+              status: "complete",
+            },
+          ]);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
   it.effect(
     "acquires generation filename evidence through the service and threads it to exact catalog projections",
     () =>

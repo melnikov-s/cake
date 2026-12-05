@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
+import { ConversationLifecycle } from "../../contracts/conversations/conversation-data";
 import { DiscussionCatalogUpdate } from "../../contracts/application/catalog-data";
 import {
   DiscussionAnchor,
@@ -46,6 +47,12 @@ export const DiscussionRpc = RpcGroup.make(
     payload: { ...catalogTarget, semanticRevision: DiscussionAnchor.fields.semanticRevision },
     success: Schema.Array(DiscussionThread),
     error: DiscussionSessionError,
+  }),
+  Rpc.make("discussionSessions.observeLifecycle", {
+    payload: DiscussionSessionTarget,
+    success: ConversationLifecycle,
+    error: DiscussionSessionError,
+    stream: true,
   }),
   Rpc.make("discussionSessions.observe", {
     payload: DiscussionSessionTarget,

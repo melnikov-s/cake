@@ -16,6 +16,7 @@ export interface ClientEventsService {
   ) => Stream.Stream<
     FocusedCakeEvent<
       | "interview-requested"
+      | "interview-closed"
       | "changelog-snapshot"
       | "complete"
       | "fatal"

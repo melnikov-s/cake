@@ -11,6 +11,7 @@ import type {
 import type { DiscussionSessionUpdate } from "../../../../src/contracts/discussion-sessions/discussion-session-data";
 import {
   SessionChatError,
+  type ConversationLifecycle,
   type ConversationUpdate,
 } from "../../../../src/contracts/conversations/conversation-data";
 import type { CakeChatControlUpdate } from "../../../../src/contracts/cake-chats/cake-chat-data";
@@ -81,6 +82,14 @@ const conversationSnapshot = (sessionId: string, output = "history") =>
     },
   }) satisfies ConversationUpdate;
 
+const runtimeStatus = (sessionId: string): ConversationLifecycle => ({
+  _tag: "Runtime",
+  sessionId,
+  ready: true,
+  streaming: sessionId === "running",
+  activeTurnIds: [],
+});
+
 const discussionSnapshot = (sessionId: string, output: string): DiscussionSessionUpdate => ({
   _tag: "Snapshot",
   revision: 1,
@@ -95,6 +104,8 @@ const discussionSnapshot = (sessionId: string, output: string): DiscussionSessio
 });
 
 function baseInput(projection: RootProjection, sessionId = "project-1") {
+  const conversation = projection.projectConversation(sessionId, "/project");
+  if (!conversation.transcriptReaders) conversation.retainTranscript();
   return {
     projects: projection.projects,
     sessionCatalog: projection.sessionCatalog,
@@ -102,7 +113,7 @@ function baseInput(projection: RootProjection, sessionId = "project-1") {
     projectSessions: [
       {
         target: { sessionId, workingDirectory: "/project" },
-        conversation: projection.projectConversation(sessionId, "/project"),
+        conversation,
         discussions: projection.discussionCatalog(sessionId),
         subagents: projection.subagentCatalog(sessionId),
         schedules: projection.scheduledMessageCatalog(sessionId),
@@ -510,6 +521,7 @@ describe("Project Session composition observer", () => {
     const second = `project-chat:${"b".repeat(64)}`;
     const loaded = observable([first, second]);
     const selected = observable({ id: first });
+    let release = projection.cakeChatConversation(first).retainTranscript();
     const client = baseClient({
       managedWorktrees: {
         observeCatalog: () => Stream.never,
@@ -538,6 +550,8 @@ describe("Project Session composition observer", () => {
         expect(projection.cakeChatConversation(first).sessionFile).not.toBe(""),
       );
       const history = projection.cakeChatConversation(first).uiParts;
+      release();
+      release = projection.cakeChatConversation(second).retainTranscript();
       selected.id = second;
       await vi.waitFor(() =>
         expect(projection.cakeChatConversation(second).sessionFile).not.toBe(""),
@@ -547,6 +561,7 @@ describe("Project Session composition observer", () => {
       loaded.splice(0, 1);
       expect(projection.cakeChatConversations.map((model) => model.sessionId)).toEqual([second]);
     } finally {
+      release();
       observer.stop();
     }
   });
@@ -844,7 +859,9 @@ describe("focused projection lifetimes", () => {
         kind: "project-session",
         sessionId: openedId,
       });
-      expect(session.model.parts).toHaveLength(1);
+      const release = session.model.retainTranscript();
+      await vi.waitFor(() => expect(session.model.parts).toHaveLength(1));
+      release();
       expect(observedProjectIds()).toEqual([openedId]);
       expect(graphIds()).toEqual(Array.from({ length: 5 }, () => [openedId]));
 
@@ -857,7 +874,9 @@ describe("focused projection lifetimes", () => {
       expect(graphIds().map((ids) => ids.toSorted())).toEqual(
         Array.from({ length: 5 }, () => [openedId, nextId].toSorted()),
       );
-      expect(observedProjectIds()).toEqual([openedId, nextId]);
+      const releaseNext = registry.findSession(nextId)!.model.retainTranscript();
+      await vi.waitFor(() => expect(observedProjectIds()).toEqual([openedId, nextId]));
+      releaseNext();
       expect(open).toHaveBeenCalledTimes(2);
 
       registry.removeSession(openedId);
@@ -925,7 +944,7 @@ describe("focused projection lifetimes", () => {
     }
   });
 
-  it("observes focused and running pins alongside the real four-session idle LRU", async () => {
+  it("keeps lifecycle and metadata for focused and running pins alongside the real four-session idle LRU", async () => {
     using fixture = createRendererStoreFixture({
       projects: [projectRecord({ path: "/project" })],
       sessions: [
@@ -953,27 +972,24 @@ describe("focused projection lifetimes", () => {
       "idle-4",
     ])
       root.sessionRegistry.load(sessionId, "/project");
-    const conversations = vi.fn(({ sessionId }: { sessionId: string }) => {
-      const update = conversationSnapshot(sessionId);
-      return Stream.make({
-        ...update,
-        snapshot: { ...update.snapshot, streaming: sessionId === "running" },
-      }).pipe(Stream.concat(Stream.never));
-    });
+    const lifecycle = vi.fn(({ sessionId }: { sessionId: string }) =>
+      Stream.make(runtimeStatus(sessionId)).pipe(Stream.concat(Stream.never)),
+    );
+    const conversations = vi.fn(() => Stream.never);
     const { runtime, cancellations, applied } = recordingRuntime(
       baseClient({
         managedWorktrees: {
           observeCatalog: () => Stream.never,
           observeOperations: () => Stream.never,
         },
-        conversations: { observe: conversations },
+        conversations: { observe: conversations, observeLifecycle: lifecycle },
       }),
     );
     const stop = observeModels(runtime, projection, root);
     try {
       // The permanent startup chat is retained independently of the Project idle LRU.
       for (let index = 0; index < 7; index += 1) await Effect.runPromise(Queue.take(applied));
-      expect(new Set(conversations.mock.calls.map(([target]) => target.sessionId))).toEqual(
+      expect(new Set(lifecycle.mock.calls.map(([target]) => target.sessionId))).toEqual(
         new Set([
           CAKE_CHAT_SESSION_ID,
           "selected",
@@ -990,7 +1006,7 @@ describe("focused projection lifetimes", () => {
         root.navigationStore.selectProjectSession("idle-4");
         root.sessionRegistry.observationRetention.retain("idle-4");
       });
-      expect(conversations).toHaveBeenCalledTimes(7);
+      expect(lifecycle).toHaveBeenCalledTimes(7);
       expect(cancellations).toHaveLength(count);
       expect(cancellations.every((cancel) => cancel.mock.calls.length === 0)).toBe(true);
       // Inspecting navigator metadata does not demand an idle conversation stream.
@@ -1002,19 +1018,19 @@ describe("focused projection lifetimes", () => {
         root.navigationStore.selectProjectSession("replacement");
         root.sessionRegistry.load("replacement", "/project");
       });
-      expect(conversations).toHaveBeenCalledTimes(8);
+      expect(lifecycle).toHaveBeenCalledTimes(8);
       // Conversation, discussions, lightweight discussion activity, schedules and subagents.
       expect(cancellations.filter((cancel) => cancel.mock.calls.length > 0)).toHaveLength(5);
       expect(projection.findProjectConversation("idle-1")?.parts).toEqual([]);
-      expect(projection.findProjectConversation("idle-4")?.observedSnapshotRevision).toBe(1);
+      expect(projection.findProjectConversation("idle-4")?.readyForCommands).toBe(true);
       expect(projection.findProjectConversation("running")?.streaming).toBe(true);
-      expect(projection.findProjectConversation("selected")?.observedSnapshotRevision).toBe(1);
+      expect(conversations).not.toHaveBeenCalled();
     } finally {
       stop();
     }
   });
 
-  it("switches warm selection without traversing loaded identities or restarting unchanged streams", async () => {
+  it("switches warm selection without traversing loaded identities or restarting unchanged lifecycle streams", async () => {
     const loadedIds = observable(Array.from({ length: 100 }, (_, index) => `project-${index}`));
     const retainedIds = observable(["project-0", "project-1", "project-2"]);
     const selection = observable({ sessionId: "project-0" });
@@ -1022,7 +1038,7 @@ describe("focused projection lifetimes", () => {
       loadedIds.map((sessionId) => ({ sessionId, workingDirectory: "/project" })),
     );
     const conversations = vi.fn(({ sessionId }: { sessionId: string }) =>
-      Stream.make(conversationSnapshot(sessionId)).pipe(Stream.concat(Stream.never)),
+      Stream.make(runtimeStatus(sessionId)).pipe(Stream.concat(Stream.never)),
     );
     const projection = RootProjection.create();
     const client = baseClient({
@@ -1030,7 +1046,7 @@ describe("focused projection lifetimes", () => {
         observeCatalog: () => Stream.never,
         observeOperations: () => Stream.never,
       },
-      conversations: { observe: conversations },
+      conversations: { observeLifecycle: conversations },
     });
     const { runtime, cancellations, applied } = recordingRuntime(client);
     const observer = createModelObserver(runtime);
@@ -1053,8 +1069,8 @@ describe("focused projection lifetimes", () => {
       expect(conversations.mock.calls.map(([target]) => target.sessionId)).toEqual(retainedIds);
       const initialObservationCount = cancellations.length;
       const identity = projection.findProjectConversation("project-1");
-      expect(identity?.observedSnapshotRevision).toBe(1);
-      expect(identity?.sessionFile).toBe("/sessions/project-1.jsonl");
+      expect(identity?.readyForCommands).toBe(true);
+      expect(identity?.parts).toHaveLength(0);
       const ensure = vi.spyOn(projection, "projectConversation");
       const traverse = vi.spyOn(projection.projectConversations, Symbol.iterator);
       traverse.mockClear();
@@ -1084,9 +1100,9 @@ describe("focused projection lifetimes", () => {
       expect(conversations).toHaveBeenCalledTimes(4);
       expect(conversations.mock.calls[3]?.[0].sessionId).toBe("cold");
       const cold = projection.findProjectConversation("cold");
-      expect(cold?.observedSnapshotRevision).toBe(1);
-      expect(projection.findProjectConversation("project-0")?.parts).toEqual([]);
-      expect(identity?.observedSnapshotRevision).toBe(1);
+      expect(cold?.readyForCommands).toBe(true);
+      expect(projection.findProjectConversation("project-0")?.readyForCommands).toBe(false);
+      expect(identity?.readyForCommands).toBe(true);
 
       // True unload releases identity and focused projections; re-entry creates
       // a new Model and only its own five streams receive fresh snapshots.
@@ -1106,10 +1122,10 @@ describe("focused projection lifetimes", () => {
       });
       await Effect.runPromise(Queue.take(applied));
       expect(projection.findProjectConversation("cold")).not.toBe(cold);
-      expect(projection.findProjectConversation("cold")?.observedSnapshotRevision).toBe(1);
+      expect(projection.findProjectConversation("cold")?.readyForCommands).toBe(true);
       expect(conversations).toHaveBeenCalledTimes(5);
       expect(cancellations.filter((cancel) => cancel.mock.calls.length > 0)).toHaveLength(10);
-      expect(identity?.observedSnapshotRevision).toBe(1);
+      expect(identity?.readyForCommands).toBe(true);
     } finally {
       observer.stop();
       const observationsAfterStop = cancellations.length;
@@ -1123,11 +1139,12 @@ describe("focused projection lifetimes", () => {
     }
   });
 
-  it("unloads an idle retained identity and re-observes it into a fresh transcript projection", async () => {
+  it("stops transcript traffic with the reader and refreshes the cache on return", async () => {
     const loadedIds: string[] = observable(["project-1"]);
-    const observedIds: string[] = observable(["project-1"]);
     const observations: Queue.Queue<ConversationUpdate>[] = [];
     const projection = RootProjection.create();
+    const model = projection.projectConversation("project-1", "/project");
+    let release = model.retainTranscript();
     const client = baseClient({
       managedWorktrees: {
         observeCatalog: () => Stream.never,
@@ -1150,8 +1167,7 @@ describe("focused projection lifetimes", () => {
       projectSessionCatalogQueries: () => [],
       loadedProjectSessions: () =>
         loadedIds.map((sessionId) => ({ sessionId, workingDirectory: "/project" })),
-      projectSessionTargets: () =>
-        observedIds.map((sessionId) => ({ sessionId, workingDirectory: "/project" })),
+      projectSessionTargets: () => [{ sessionId: "project-1", workingDirectory: "/project" }],
       cakeChatTargets: () => [],
     });
 
@@ -1166,13 +1182,14 @@ describe("focused projection lifetimes", () => {
         ),
       );
 
-      observedIds.splice(0, 1);
-      await vi.waitFor(() => expect(projection.projectConversations[0]?.parts).toEqual([]));
+      release();
+      expect(model.transcriptCurrent).toBe(false);
+      Queue.offerUnsafe(observations[0]!, conversationSnapshot("project-1", "stale"));
       expect(loadedIds).toEqual(["project-1"]);
 
-      observedIds.push("project-1");
+      release = model.retainTranscript();
       await vi.waitFor(() => expect(observations).toHaveLength(2));
-      expect(projection.projectConversations[0]?.parts).toEqual([]);
+      expect(model.parts[0]?.value).toMatchObject({ output: "old" });
       await Effect.runPromise(
         Queue.offer(observations[1]!, conversationSnapshot("project-1", "new")),
       );
@@ -1181,7 +1198,9 @@ describe("focused projection lifetimes", () => {
           expect.objectContaining({ output: "new" }),
         ),
       );
+      expect(model.parts).toHaveLength(1);
     } finally {
+      release();
       observer.stop();
       projection[Symbol.dispose]();
     }
@@ -1189,7 +1208,7 @@ describe("focused projection lifetimes", () => {
 });
 
 describe("Discussion sidecar retention", () => {
-  it("unloads sidecar payload with reader demand and rehydrates without a reactive cycle", async () => {
+  it("disconnects the sidecar reader and retains a warm cache and rehydrates without a reactive cycle", async () => {
     const parentId = "project-1";
     const sidecarId = "sidecar-1";
     const catalogUpdates = await Effect.runPromise(Queue.unbounded<DiscussionCatalogUpdate>());
@@ -1250,7 +1269,7 @@ describe("Discussion sidecar retention", () => {
       );
       await vi.waitFor(() => expect(catalog.threads).toHaveLength(1));
       expect(sidecarObservations).toHaveLength(0);
-      const release = reviews.discussionSession("thread-1")!.retainTranscript();
+      const release = reviews.discussionSession("thread-1")!.model.retainTranscript();
       await vi.waitFor(() => expect(sidecarObservations).toHaveLength(1));
       await Effect.runPromise(
         Queue.offer(sidecarObservations[0]!, discussionSnapshot(sidecarId, "old sidecar")),
@@ -1266,16 +1285,16 @@ describe("Discussion sidecar retention", () => {
       root.sessionRegistry.observationRetention.remove(parentId);
       // Workflow identity and unsent drafts survive dropping live transcript demand.
       expect(reviews.discussionSessions).toHaveLength(1);
-      await vi.waitFor(() => expect(sidecarModel?.parts).toEqual([]));
+      expect(sidecarModel?.transcriptCurrent).toBe(false);
       expect(projection.findDiscussionConversation(sidecarId)).toBe(sidecarModel);
       expect(projection.discussionCatalog(parentId).threads).toHaveLength(1);
 
       root.sessionRegistry.load(parentId, "/project");
-      const releaseAgain = reviews.discussionSession("thread-1")!.retainTranscript();
+      const releaseAgain = reviews.discussionSession("thread-1")!.model.retainTranscript();
       await vi.waitFor(() => expect(sidecarObservations).toHaveLength(2));
       expect(reviews.discussionSessions).toHaveLength(1);
       expect(projection.findDiscussionConversation(sidecarId)).toBe(sidecarModel);
-      expect(sidecarModel?.parts).toEqual([]);
+      expect(sidecarModel?.parts[0]?.value).toMatchObject({ output: "old sidecar" });
       await Effect.runPromise(
         Queue.offer(sidecarObservations[1]!, discussionSnapshot(sidecarId, "fresh sidecar")),
       );
@@ -1335,7 +1354,7 @@ describe("Discussion sidecar retention", () => {
         }),
       );
       await vi.waitFor(() => expect(reloadedCatalog.threads).toHaveLength(1));
-      const releaseReloaded = reviews.discussionSession("thread-1")!.retainTranscript();
+      const releaseReloaded = reviews.discussionSession("thread-1")!.model.retainTranscript();
       await vi.waitFor(() => expect(sidecarObservations).toHaveLength(3));
       const reloadedSidecar = projection.findDiscussionConversation(sidecarId);
       expect(reloadedSidecar).not.toBe(sidecarModel);

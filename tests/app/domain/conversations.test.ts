@@ -41,6 +41,7 @@ const snapshot = (streaming: boolean): ConversationSnapshot => ({
 
 const makeHandle = (deliveries: string[], isStreaming: () => boolean): CakeSessionHandle => ({
   currentTurnIds: () => Effect.succeed([]),
+  lifecycle: Stream.empty,
   switchModel: () => Effect.die("Unexpected model switch"),
   modelSwitchStatus: () => Effect.succeed(undefined),
   exportSideChatHistory: () => Effect.die("Unexpected history export"),

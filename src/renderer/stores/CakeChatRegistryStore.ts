@@ -33,6 +33,7 @@ export interface CakeChatRegistryStoreProps {
   pendingSessions(): CakeChatPendingSessionsStore;
   operations: SessionOperationCoordinatorStore;
   isVisible(sessionId: string): boolean;
+  isRunning?(sessionId: string): boolean;
   modelPresets?(): readonly ModelPreset[];
   openModelPresetSettings?(): void;
 }
@@ -66,7 +67,7 @@ export class CakeChatRegistryStore extends Store<CakeChatRegistryStoreProps> {
     );
   }
 
-  /** Visible or running Cake Chats, including owned workers, stay synchronized until settlement. */
+  /** Keep lifecycle and control/catalog demand independent of the visible transcript readers. */
   @computed
   get observationTargets(): ReadonlyArray<CakeChatTarget> {
     return this.sessions
@@ -76,6 +77,8 @@ export class CakeChatRegistryStore extends Store<CakeChatRegistryStoreProps> {
           !this.props.pendingSessions().isPending(session.sessionId) &&
           (session.sessionId === SESSION_ASSISTANT_ID ||
             this.props.isVisible(session.sessionId) ||
+            this.props.isRunning?.(session.sessionId) ||
+            session.model.transcriptReaders > 0 ||
             isRunning(session.model) ||
             subagents.hasActiveWorkers)
         );

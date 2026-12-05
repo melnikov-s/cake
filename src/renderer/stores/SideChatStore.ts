@@ -105,11 +105,9 @@ export class SideChatStore extends Store<SideChatStoreProps> {
   }
   width = 416;
   resolving = false;
-  private releaseTranscript: (() => void) | undefined;
 
   constructor(props: SideChatStore["props"]) {
     super(props);
-    this.effect(() => () => this.releaseTranscript?.());
     // Forget a retired chat, so it cannot reappear or keep its transcript demand.
     this.effect(() => {
       if (this.opened && !this.target) this.forget();
@@ -140,14 +138,6 @@ export class SideChatStore extends Store<SideChatStoreProps> {
   }
 
   open(target: SideChatTarget) {
-    // Acquire the replacement first: changing tabs/hosts must not drop a shared reader.
-    const release = target.chatStore?.retainTranscript();
-    const releaseParent = target.chatStore ? target.parentChatStore?.retainTranscript() : undefined;
-    this.releaseTranscript?.();
-    this.releaseTranscript = () => {
-      release?.();
-      releaseParent?.();
-    };
     this.opened = target;
   }
 
@@ -198,8 +188,6 @@ export class SideChatStore extends Store<SideChatStoreProps> {
 
   private forget() {
     this.opened = undefined;
-    this.releaseTranscript?.();
-    this.releaseTranscript = undefined;
   }
 
   setWidth(width: number) {

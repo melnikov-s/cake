@@ -55,6 +55,7 @@ describe("automation authoritative observations", () => {
       expect(root.automationsStore.runningAutomationCount).toBe(1);
       expect(root.automationSessionsStore.openSession("automation-run-1")).toBe(true);
       const session = root.automationSessionsStore.selectedSession!;
+      session.model.retainTranscript();
       await Effect.runPromise(
         Queue.offer(conversationUpdates, {
           _tag: "Snapshot",

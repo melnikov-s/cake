@@ -26,6 +26,7 @@ import { toJsonValue } from "../../utils/to-json-value";
 import {
   TurnId,
   type ConversationEvent,
+  type ConversationLifecycle,
   type ConversationSnapshot,
   type ConversationUpdate,
   type QueuedConversationMessages,
@@ -382,6 +383,14 @@ export const projectAttachments = (values: ReadonlyArray<Attachment>): ReadonlyA
         };
     }
   });
+
+export const inactiveLifecycle = (sessionId: string): ConversationLifecycle => ({
+  _tag: "Runtime",
+  sessionId,
+  ready: false,
+  streaming: false,
+  activeTurnIds: [],
+});
 
 export const observe = (handle: CakeSessionHandle) =>
   Stream.unwrap(

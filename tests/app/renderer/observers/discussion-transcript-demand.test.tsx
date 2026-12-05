@@ -10,6 +10,7 @@ import type {
   DiscussionSessionUpdate,
 } from "../../../../src/contracts/discussion-sessions/discussion-session-data";
 import { ChatTranscript } from "../../../../src/renderer/components/chat-transcript";
+import { TranscriptVisibilityContext } from "../../../../src/renderer/components/transcript-visibility-context";
 import { observeApplicationEvents } from "../../../../src/renderer/observers/application-events";
 import type { CakeEvent } from "../../../../src/contracts/application/cake-rpc-contract";
 import { observeModels } from "../../../../src/renderer/observers/models";
@@ -96,7 +97,7 @@ async function setup() {
   }
   const metadata = Effect.runSync(Queue.unbounded<readonly DiscussionThreadMetadata[]>());
   const events = Effect.runSync(
-    Queue.unbounded<Extract<CakeEvent, { type: "interview-requested" }>>(),
+    Queue.unbounded<Extract<CakeEvent, { type: "interview-requested" | "interview-closed" }>>(),
   );
   const ended: string[] = [];
   const starts: string[] = [];
@@ -125,6 +126,7 @@ async function setup() {
       );
     },
   );
+  const releaseMain = chat.model.retainTranscript();
   const runtime = observerRuntime(
     observerClient({
       events: { application: () => Stream.fromQueue(events) },
@@ -161,6 +163,14 @@ async function setup() {
       },
       discussionSessions: {
         observe,
+        observeLifecycle: ({ threadId }) =>
+          Stream.make({
+            _tag: "Runtime" as const,
+            sessionId: threads.find((thread) => thread.id === threadId)!.sidecarSessionId!,
+            ready: true,
+            streaming: false,
+            activeTurnIds: [],
+          }).pipe(Stream.concat(Stream.never)),
         observeCatalog: () => Stream.never,
         observeMetadata: () => Stream.never,
       },
@@ -181,6 +191,7 @@ async function setup() {
     starts,
     [Symbol.dispose]() {
       cleanup();
+      releaseMain();
       stop();
       fixture[Symbol.dispose]();
     },
@@ -220,6 +231,8 @@ it("opens only the requested sidecar, releases on close and reenters with one fr
     expect(chat.openSideChat(record.id)).toBe(true);
   });
   const model = fixture.models.findDiscussionConversation(record.sidecarSessionId!)!;
+  const store = chat.sideChats.chatStore(record.id)!;
+  let release = store.retainTranscript()!;
   await vi.waitFor(() => expect(model.observedSnapshotRevision).toBe(1));
   expect(observe).toHaveBeenCalledTimes(1);
   expect(observe).toHaveBeenCalledWith({
@@ -227,30 +240,33 @@ it("opens only the requested sidecar, releases on close and reenters with one fr
     threadId: record.id,
     workingDirectory: "/project",
   });
-  const store = chat.sideChats.chatStore(record.id)!;
   store.setDraft("Unsent user draft");
   act(() => {
     chat.conversationSessionStore.sideChatStore.close();
+    release();
   });
   await vi.waitFor(() => expect(ended).toEqual([record.id]));
-  expect(model.parts).toHaveLength(0);
+  expect(model.parts).toHaveLength(1);
+  expect(model.transcriptCurrent).toBe(false);
   act(() => {
     chat.openSideChat(record.id);
+    release = store.retainTranscript()!;
   });
-  await vi.waitFor(() => expect(model.observedSnapshotRevision).toBe(1));
+  await vi.waitFor(() => expect(model.observedSnapshotRevision).toBe(2));
+  release();
   expect(observe).toHaveBeenCalledTimes(2);
   expect(fixture.models.discussionConversations).toEqual([model]);
   expect(chat.sideChats.chatStore(record.id)).toBe(store);
   expect(store.draft).toBe("Unsent user draft");
 });
 
-it("shares scoped nonvisual demand and lets an embedded transcript own observation independently of its parent", async () => {
+it("shares multiple reader leases and lets an embedded transcript own observation independently of its parent", async () => {
   using test = await setup();
   const { fixture, observe, ended } = test;
   const record = thread("project-parent", 4);
   const session = fixture.root.reviewsStore.discussionSession(record.id)!;
-  const first = session.retainTranscript();
-  const second = session.retainTranscript();
+  const first = session.model.retainTranscript();
+  const second = session.model.retainTranscript();
   await vi.waitFor(() => expect(session.model.observedSnapshotRevision).toBe(1));
   fixture.root.sessionRegistry.observationRetention.remove("project-parent");
   expect(observe).toHaveBeenCalledTimes(1);
@@ -268,10 +284,37 @@ it("shares scoped nonvisual demand and lets an embedded transcript own observati
   expect(observe).toHaveBeenCalledTimes(2);
   view.unmount();
   await vi.waitFor(() => expect(ended).toHaveLength(2));
-  expect(session.model.parts).toHaveLength(0);
+  expect(session.model.transcriptCurrent).toBe(false);
 });
 
-it("an explicit Project Session opening owns demand while waiting for its first sidecar snapshot", async () => {
+it("keeps the visible side reader when a replacement pane covers its mounted parent", async () => {
+  using test = await setup();
+  const { fixture, parent, observe, starts } = test;
+  const record = thread("project-parent", 7);
+  const side = fixture.root.reviewsStore.discussionSession(record.id)!;
+  const panes = (parentVisible: boolean) => (
+    <StoreProvider store={fixture.root}>
+      <TranscriptVisibilityContext value={parentVisible}>
+        <ChatTranscript store={parent.conversationSessionStore.chatStore} />
+      </TranscriptVisibilityContext>
+      <ChatTranscript store={side.chatStore} />
+    </StoreProvider>
+  );
+  const view = render(panes(true));
+  await vi.waitFor(() => expect(parent.model.transcriptCurrent).toBe(true));
+  await screen.findByText(`Transcript ${side.sessionId}`);
+  expect(observe).toHaveBeenCalledOnce();
+  view.rerender(panes(false));
+  expect(parent.model.transcriptCurrent).toBe(false);
+  expect(parent.model.parts).toHaveLength(1);
+  expect(side.model.transcriptCurrent).toBe(true);
+  view.rerender(panes(true));
+  await vi.waitFor(() => expect(parent.model.transcriptCurrent).toBe(true));
+  expect(starts.filter((id) => id === parent.sessionId)).toHaveLength(2);
+  expect(observe).toHaveBeenCalledOnce();
+});
+
+it("an explicit Project Session opening uses readiness without a pre-mount transcript", async () => {
   using test = await setup();
   const record = thread("project-parent", 6);
   test.parent.openSideChat(record.id);
@@ -280,13 +323,12 @@ it("an explicit Project Session opening owns demand while waiting for its first 
       test.parent.conversationSessionStore.sideChatStore.target?.navigationTarget,
     ).toMatchObject({ sessionId: record.sidecarSessionId }),
   );
-  expect(test.observe).toHaveBeenCalledTimes(1);
+  expect(test.observe).not.toHaveBeenCalled();
   expect(test.fixture.models.discussionConversations).toHaveLength(1);
   test.parent.conversationSessionStore.sideChatStore.close();
-  await vi.waitFor(() => expect(test.ended).toEqual([record.id]));
 });
 
-it("a hidden sidecar's interview request is real nonvisual demand, not a reason to hydrate its siblings", async () => {
+it("a hidden sidecar tracks live interview requests through closure without a transcript", async () => {
   using test = await setup();
   const record = thread(CAKE_CHAT_SESSION_ID, 9);
   const stopEvents = observeApplicationEvents(test.runtime, test.fixture.root);
@@ -311,12 +353,23 @@ it("a hidden sidecar's interview request is real nonvisual demand, not a reason 
         },
       }),
     );
-    await vi.waitFor(() => expect(test.observe).toHaveBeenCalledTimes(1));
     const session = test.chat.sideChats.discussionSession(record.id)!;
-    expect(session.conversationSessionStore.interviewStore.waiting).toBe(true);
+    await vi.waitFor(() =>
+      expect(session.conversationSessionStore.interviewStore.waiting).toBe(true),
+    );
     expect(test.fixture.models.discussionConversations).toEqual([session.model]);
-    session.conversationSessionStore.interviewStore.clearPending();
-    await vi.waitFor(() => expect(test.ended).toEqual([record.id]));
+    await Effect.runPromise(
+      Queue.offer(test.events, {
+        type: "interview-closed",
+        sessionId: session.sessionId,
+        interviewId: "interview",
+        interviewRequestId: "request",
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(session.conversationSessionStore.interviewStore.waiting).toBe(false),
+    );
+    expect(test.observe).not.toHaveBeenCalled();
   } finally {
     stopEvents();
   }
@@ -327,17 +380,18 @@ it("a source link selects the original entry after a cold sidecar snapshot arriv
   const record = thread(CAKE_CHAT_SESSION_ID, 11);
   test.chat.openSideChat(record.id, "source-entry");
   const chat = test.chat.sideChats.chatStore(record.id)!;
+  const release = chat.retainTranscript()!;
   await vi.waitFor(() =>
     expect(chat.transcriptInteraction.selectedMessageId).toBe(record.sidecarSessionId),
   );
   expect(test.observe).toHaveBeenCalledTimes(1);
+  release();
 });
 
-it("a nonvisual command owns first-snapshot demand only until its preparation finishes", async () => {
+it("a nonvisual command waits for runtime readiness without a transcript", async () => {
   using test = await setup();
   const record = thread("project-parent", 10);
   const session = test.fixture.root.reviewsStore.discussionSession(record.id)!;
   expect(await session.conversationSessionStore.prepareForCommand()).toBe(true);
-  expect(test.observe).toHaveBeenCalledTimes(1);
-  await vi.waitFor(() => expect(test.ended).toEqual([record.id]));
+  expect(test.observe).not.toHaveBeenCalled();
 });

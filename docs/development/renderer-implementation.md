@@ -12,6 +12,21 @@ Before implementing renderer UI:
    [renderer state ownership](../architecture/cake-architecture.md#renderer-state-ownership)
    contract for state, Model/Store organization, and every chat surface.
 
+### Transcript readers and background activity
+
+A visible transcript reader owns its live subscription. Keep separate readers
+(for example, two panes shown side by side) independent and share one stream
+when they display the same conversation. A pane replacement can keep the covered
+reader mounted to preserve scroll and drafts, but it must release transcript
+demand while covered. Selection, runtime activity, and a remembered side chat
+are not transcript demand.
+
+Keep runtime readiness, turn activity and settlement, pending renderer
+requests, and catalog signals independent of transcript delivery. Commands and
+background workflows must not keep a transcript subscription alive. A returning
+reader can render its warm projection while a new subscription catches up from
+Pi's authoritative history and events.
+
 ### Tailwind and styling
 
 - Tailwind utilities and shared UI primitives are the sole styling mechanism for

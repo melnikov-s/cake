@@ -156,7 +156,6 @@ export class RootStore extends Store<{
       metadata: () => this.sessionMetadataStore,
       sidebar: () => this.sidebarStore,
       discussionNavigation: () => this.discussionNavigationStore,
-      workerTranscripts: () => this.subagentTranscriptDemand,
       activeSecondaryTarget: () =>
         this.workspaceSession?.conversationSessionStore.sideChatStore.target?.navigationTarget,
       cakeChat: () => this.cakeChatCollectionStore,
@@ -948,7 +947,7 @@ export class RootStore extends Store<{
     return createStore(SubagentTranscriptDemandStore);
   }
 
-  /** Project Session targets currently eligible for Model observation. */
+  /** Retained Project Session targets for lifecycle and catalogs, not transcript demand. */
   get projectSessionObservationTargets() {
     return this.sessionRegistry.observationRetention.sessions
       .filter((session) =>

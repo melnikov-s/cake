@@ -30,10 +30,8 @@ import type {
   ProjectSessionCatalogQuery,
   ProjectSessionTarget,
 } from "../../contracts/project-sessions/project-session-data";
-import {
-  SubagentHandleId,
-  type SubagentWorkerTarget,
-} from "../../contracts/subagents/subagent-data";
+import type { SubagentWorkerTarget } from "../../contracts/subagents/subagent-data";
+import type { ConversationLifecycle } from "../../contracts/conversations/conversation-data";
 import { subagentTranscriptKey } from "../stores/SubagentTranscriptDemandStore";
 import type { ScheduledMessageUpdate } from "../../contracts/scheduled-messages/scheduled-message-data";
 import type { ManagedWorktreeCatalogUpdate } from "../../contracts/worktrees/managed-worktree-data";
@@ -59,6 +57,7 @@ import {
   CatalogIdentityCollisionError,
 } from "../reducers/CatalogReducer";
 import {
+  applyConversationLifecycle,
   applyConversationUpdate,
   applyDiscussionSessionUpdate,
   unloadConversationProjection,
@@ -84,7 +83,6 @@ interface ModelSource {
   readonly focusedDiscussionOwners?: () => readonly ConversationNavigationMetadataTarget[];
   readonly focusedDiscussionTargets?: () => readonly ReviewThread[];
   readonly discussionSessionTargets?: () => readonly ReviewThread[];
-  readonly selectedConversationId?: () => string | undefined;
   readonly subagentTranscriptTargets?: () => readonly SubagentWorkerTarget[];
   readonly projection: RootProjection;
   readonly observeSessionSignals?: boolean;
@@ -116,7 +114,6 @@ interface ModelObservation {
 type ModelObservationOptions = Omit<ModelObservation, "model" | "stop">;
 
 type ModelInput = {
-  readonly selectedConversationId?: string;
   readonly workerTranscripts?: readonly {
     target: SubagentWorkerTarget;
     catalog: SubagentCatalog;
@@ -185,13 +182,13 @@ export const createModelObserver = (
   let disposed = false;
 
   const unavailable = (key: string, error: unknown) =>
-    key.startsWith("conversation:") &&
+    (key.startsWith("conversation:") || key.startsWith("conversation-lifecycle:")) &&
     Schema.is(SessionChatError)(error) &&
-    error.operation === "observeProjectSession" &&
+    (error.operation === "observeProjectSession" || error.operation === "observeLifecycle") &&
     error.message === "That session is no longer available";
 
   const unavailableDiscussion = (key: string, error: unknown) =>
-    key.startsWith("discussion-session:") &&
+    (key.startsWith("discussion-session:") || key.startsWith("conversation-lifecycle:")) &&
     Schema.is(DiscussionSessionError)(error) &&
     error.message === "That session is no longer available";
 
@@ -212,30 +209,42 @@ export const createModelObserver = (
     const current = observations.get(key);
     if (current?.model === model) return;
     if (current) stop(key);
-    const cancel = runtime.observe(stream, apply, {
-      onStopped: (error) => {
-        if (unavailable(key, error)) {
-          // A later explicit open can retry a terminally unavailable observation.
-          if (observations.get(key)?.stop === cancel) observations.delete(key);
-          return;
-        }
-        onStopped?.(key, error, () => {
-          if (disposed || observations.get(key)?.stop !== cancel) return;
-          stop(key, false);
-          observeModelStream(key, model, stream, apply, options);
-        });
+    let stopped = false;
+    const stopObservation = () => {
+      stopped = true;
+      cancel();
+    };
+    const cancel = runtime.observe(
+      stream,
+      (value) => {
+        if (!stopped) apply(value);
       },
-      classifyFailure: (error): StreamFailureAction =>
-        unavailable(key, error) || unavailableDiscussion(key, error) ? "stop" : "retry",
-      reportFailure: (error) => {
-        options.failed?.(error);
-        if (!unavailable(key, error))
-          console.error(
-            `[cake.renderer] ${key} observation failed\n${observationFailureDetails(key, error)}`,
-          );
+      {
+        onStopped: (error) => {
+          if (unavailable(key, error)) {
+            // A later explicit open can retry a terminally unavailable observation.
+            if (observations.get(key)?.stop === stopObservation) stop(key, false);
+            return;
+          }
+          onStopped?.(key, error, () => {
+            if (disposed || observations.get(key)?.stop !== stopObservation) return;
+            stop(key, false);
+            observeModelStream(key, model, stream, apply, options);
+          });
+        },
+        classifyFailure: (error): StreamFailureAction =>
+          unavailable(key, error) || unavailableDiscussion(key, error) ? "stop" : "retry",
+        reportFailure: (error) => {
+          if (stopped) return;
+          options.failed?.(error);
+          if (!unavailable(key, error))
+            console.error(
+              `[cake.renderer] ${key} observation failed\n${observationFailureDetails(key, error)}`,
+            );
+        },
       },
-    });
-    observations.set(key, { model, stop: cancel, ...options });
+    );
+    observations.set(key, { model, stop: stopObservation, ...options });
   };
 
   const assertSessionIdentity = (model: Conversation, sessionId: string) => {
@@ -300,87 +309,81 @@ export const createModelObserver = (
       );
     };
 
-    // Start the selected projection before any ancillary catalog acquisition.
-    // These remain independent scoped Streams: a slow catalog cannot hold chat startup.
+    const observeLifecycle = (
+      model: Conversation,
+      stream: StreamFactory<ConversationLifecycle>,
+    ) => {
+      const clear = () => {
+        model.runtimeReady = false;
+        model.streaming = false;
+        model.activeTurnIds.splice(0);
+      };
+      observe(
+        `conversation-lifecycle:${model.sessionId}`,
+        model,
+        stream,
+        (update) => applyConversationLifecycle(model, update),
+        {
+          clear,
+          failed: (error) =>
+            batch(() => {
+              clear();
+              model.lifecycleError = error instanceof Error ? error.message : String(error);
+            }),
+        },
+      );
+    };
+    const transcriptOptions = (model: Conversation): ModelObservationOptions => ({
+      clear: () => {
+        // Keep the reader's last transcript, paged history and scroll anchor. A new
+        // subscription starts with an authoritative snapshot, not deltas for this cache.
+        model.transcriptCurrent = false;
+        model.observationError = undefined;
+      },
+      failed: (error) => {
+        model.observationError = error instanceof Error ? error.message : String(error);
+      },
+    });
+
     const conversations = [
       ...input.projectSessions.map(({ target, conversation }) => ({
-        sessionId: target.sessionId,
-        start: () => {
-          assertSessionIdentity(conversation, target.sessionId);
-          observe(
-            `conversation:${target.sessionId}`,
-            conversation,
-            (client) => client.conversations.observe({ _tag: "ProjectSession", ...target }),
-            (update) => applyConversationUpdate(conversation, update),
-            {
-              clear: () => unloadConversationProjection(conversation),
-              failed: (error) => {
-                conversation.historyOnly = true;
-                conversation.observationError =
-                  error instanceof Error ? error.message : String(error);
-              },
-            },
-          );
-        },
+        target: { _tag: "ProjectSession" as const, ...target },
+        conversation,
       })),
       ...input.cakeChats.map(({ target, conversation }) => ({
-        sessionId: target.sessionId,
-        start: () => {
-          assertSessionIdentity(conversation, target.sessionId);
-          observe(
-            `conversation:${target.sessionId}`,
-            conversation,
-            (client) => {
-              if (target.sessionId === CAKE_CHAT_SESSION_ID)
-                rendererStartupTiming("cake-chat-projection-observe-start");
-              return client.conversations.observe({ _tag: "CakeChatSession", ...target });
-            },
-            (update) => {
-              const initial =
-                target.sessionId === CAKE_CHAT_SESSION_ID && update._tag === "Snapshot";
-              if (initial) rendererStartupTiming("cake-chat-projection-received");
-              applyConversationUpdate(conversation, update);
-              if (initial) rendererStartupTiming("cake-chat-projection-reduced");
-            },
-            {
-              // Loaded chats retain their last history projection when hidden. The registry
-              // owns its lifetime; closing an observation must not make a warm switch cold.
-              failed: (error) => {
-                conversation.observationError =
-                  error instanceof Error ? error.message : String(error);
-              },
-            },
-          );
-        },
+        target: { _tag: "CakeChatSession" as const, ...target },
+        conversation,
       })),
       ...(input.automationSessions ?? []).map(({ target, conversation }) => ({
-        sessionId: target.sessionId,
-        start: () => {
-          assertSessionIdentity(conversation, target.sessionId);
-          observe(
-            `conversation:${target.sessionId}`,
-            conversation,
-            (client) =>
-              client.conversations.observe({
-                _tag: "AutomationSession",
-                sessionId: target.sessionId,
-              }),
-            (update) => applyConversationUpdate(conversation, update),
-            {
-              clear: () => unloadConversationProjection(conversation),
-              failed: (error) => {
-                conversation.historyOnly = true;
-                conversation.observationError =
-                  error instanceof Error ? error.message : String(error);
-              },
-            },
-          );
-        },
+        target: { _tag: "AutomationSession" as const, ...target },
+        conversation,
       })),
     ];
-    conversations.find(({ sessionId }) => sessionId === input.selectedConversationId)?.start();
-    for (const conversation of conversations)
-      if (conversation.sessionId !== input.selectedConversationId) conversation.start();
+    for (const { target, conversation } of conversations) {
+      assertSessionIdentity(conversation, target.sessionId);
+      untracked(() => {
+        conversation.lifecycleObserved = true;
+      });
+      if (conversation.transcriptReaders > 0) {
+        observe(
+          `conversation:${target.sessionId}`,
+          conversation,
+          (client) => {
+            if (target.sessionId === CAKE_CHAT_SESSION_ID)
+              rendererStartupTiming("cake-chat-projection-observe-start");
+            return client.conversations.observe(target);
+          },
+          (update) => {
+            const initial = target.sessionId === CAKE_CHAT_SESSION_ID && update._tag === "Snapshot";
+            if (initial) rendererStartupTiming("cake-chat-projection-received");
+            applyConversationUpdate(conversation, update);
+            if (initial) rendererStartupTiming("cake-chat-projection-reduced");
+          },
+          transcriptOptions(conversation),
+        );
+      }
+      observeLifecycle(conversation, (client) => client.conversations.observeLifecycle(target));
+    }
 
     const automations = input.automations;
     if (automations)
@@ -557,18 +560,19 @@ export const createModelObserver = (
         workingDirectory: thread.workingDirectory,
         threadId: thread.id,
       };
-      observe(
-        `discussion-session:${sessionId}`,
-        model,
-        (client) => client.discussionSessions.observe(target),
-        (update: DiscussionSessionUpdate) => applyDiscussionSessionUpdate(model, sessionId, update),
-        {
-          clear: () => unloadConversationProjection(model),
-          failed: (error) => {
-            model.observationError = error instanceof Error ? error.message : String(error);
-          },
-        },
-      );
+      untracked(() => {
+        model.lifecycleObserved = true;
+      });
+      observeLifecycle(model, (client) => client.discussionSessions.observeLifecycle(target));
+      if (model.transcriptReaders > 0)
+        observe(
+          `discussion-session:${sessionId}`,
+          model,
+          (client) => client.discussionSessions.observe(target),
+          (update: DiscussionSessionUpdate) =>
+            applyDiscussionSessionUpdate(model, sessionId, update),
+          transcriptOptions(model),
+        );
     }
 
     for (const {
@@ -740,7 +744,6 @@ export const createModelObserver = (
           liveThreads.push(thread);
       }
       sync({
-        selectedConversationId: source.selectedConversationId?.(),
         workerTranscripts: source.subagentTranscriptTargets?.().map((target) => ({
           target,
           catalog: source.projection.subagentCatalog(target.parentSessionId),
@@ -870,29 +873,7 @@ export const observeModels = (runtime: Runtime, projection: RootProjection, root
     },
     focusedDiscussionOwners: () => root.discussionNavigationStore.ownerTargets,
     focusedDiscussionTargets: () => root.discussionNavigationStore.discussionTargets,
-    selectedConversationId: () => root.appShellStore.activeConversation?.sessionId,
-    subagentTranscriptTargets: () => {
-      const readers = root.subagentTranscriptDemand.targets;
-      const selected =
-        root.workspaceSession?.conversationSessionStore.sideChatStore.target?.navigationTarget;
-      if (
-        selected?.kind !== "subagent" ||
-        readers.some(
-          (reader) =>
-            reader.parentSessionId === selected.sessionId && reader.handleId === selected.handleId,
-        )
-      )
-        return readers;
-      // A focused panel is demand before React mounts it. Independent drawers
-      // can still retain their readers after this focused selection changes.
-      return [
-        ...readers,
-        {
-          parentSessionId: selected.sessionId,
-          handleId: SubagentHandleId.make(selected.handleId),
-        },
-      ];
-    },
+    subagentTranscriptTargets: () => root.subagentTranscriptDemand.targets,
     discussionSessionTargets: () => {
       const projectSessions = root.sessionRegistry.discussionSessionDemand;
       const cakeChats = root.cakeChatCollectionStore.registry.sessions;
@@ -902,9 +883,7 @@ export const observeModels = (runtime: Runtime, projection: RootProjection, root
           ...root.reviewsStore.discussionSessions,
           ...cakeChats.flatMap((session) => session.sideChats.discussionSessions),
           ...root.discussionNavigationStore.sessions,
-        ]
-          .filter((session) => session.transcriptDemanded)
-          .map((session) => session.thread),
+        ].map((session) => session.thread),
       ];
     },
     projectSessionCatalogQueries: () =>

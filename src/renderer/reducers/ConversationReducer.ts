@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { applySnapshot, batch, untracked, type Snapshot } from "r-state-tree";
 import type {
   ConversationEvent,
+  ConversationLifecycle,
   ConversationSnapshot,
   ConversationUpdate,
 } from "../../contracts/conversations/conversation-data";
@@ -24,6 +25,7 @@ export function applyConversationUpdate(model: Conversation, update: Conversatio
     assertConversationSnapshotIdentity(model, update.snapshot);
     batch(() => {
       applyConversationSnapshot(model, update.snapshot, false, update._tag === "Preview");
+      model.transcriptCurrent = true;
       model.historyOnly = update._tag === "Preview";
       // A history preview precedes every live (re)acquisition, including retries after a
       // runtime start failure. Only a live snapshot proves the failure has recovered.
@@ -76,6 +78,7 @@ export function unloadConversationProjection(model: Conversation) {
     model.incomingAnchors.splice(0);
     model.incomingParts.splice(0);
     model.observedSnapshotRevision = 0;
+    model.transcriptCurrent = false;
     model.historyOnly = false;
     model.observationError = undefined;
     model.settledTurnRevision = 0;
@@ -99,6 +102,8 @@ export function applyDiscussionSessionUpdate(
     batch(() => {
       applyConversationSnapshot(model, update.snapshot.conversation, false);
       model.historyOnly = false;
+      model.transcriptCurrent = true;
+      model.observationError = undefined;
       model.observedSnapshotRevision += 1;
     });
     return;
@@ -118,7 +123,8 @@ export function applyConversationSnapshot(
 ) {
   // Only these local fields survive hydration; do not snapshot the old transcript,
   // model catalog, resources, and Pi tree just to retain them.
-  const activeTurnIds = preserveActiveTurns ? model.activeTurnIds.slice() : [];
+  const activeTurnIds =
+    preserveActiveTurns || model.lifecycleObserved ? model.activeTurnIds.slice() : [];
   const compatibilityDiagnostics = model.extensionUi.compatibilityDiagnostics.slice();
   const parsed = Schema.decodeUnknownSync(conversationSnapshotSchema)({
     ...conversation,
@@ -179,6 +185,50 @@ export function applyConversationSnapshot(
   });
 }
 
+/** Transcript and lifecycle are independently scoped; only lifecycle changes live status. */
+export function applyConversationLifecycle(model: Conversation, update: ConversationLifecycle) {
+  if (update.sessionId !== model.sessionId)
+    throw new Error(`Conversation lifecycle identity collision: ${model.sessionId}`);
+  batch(() => {
+    model.lifecycleObserved = true;
+    model.lifecycleError = undefined;
+    if (update._tag === "Runtime") {
+      model.runtimeReady = update.ready;
+      model.streaming = update.streaming;
+      model.activeTurnIds.splice(0, model.activeTurnIds.length, ...update.activeTurnIds);
+    } else applyTurnLifecycle(model, update);
+  });
+}
+
+function applyTurnLifecycle(
+  model: Conversation,
+  event: Exclude<ConversationLifecycle, { _tag: "Runtime" }>,
+) {
+  switch (event._tag) {
+    case "StreamingChanged":
+      model.streaming = event.streaming;
+      break;
+    case "TurnAccepted":
+      if (event.delivery !== "follow-up" && !model.activeTurnIds.includes(event.turnId))
+        model.activeTurnIds.push(event.turnId);
+      break;
+    case "TurnSettled": {
+      const index = model.activeTurnIds.indexOf(event.turnId);
+      if (index >= 0) model.activeTurnIds.splice(index, 1);
+      const previous = model.settledTurns.findIndex((turn) => turn.turnId === event.turnId);
+      if (previous >= 0) break;
+      model.settledTurns.push({
+        turnId: event.turnId,
+        outcome: event.outcome,
+        ...(event.stopped ? { stopped: true } : null),
+      });
+      if (model.settledTurns.length > 100) model.settledTurns.splice(0, 1);
+      model.settledTurnRevision += 1;
+      break;
+    }
+  }
+}
+
 function applyConversationEvent(model: Conversation, event: ConversationEvent) {
   if (event._tag === "SnapshotUpdated") {
     applyConversationSnapshot(model, event.snapshot, true);
@@ -202,26 +252,16 @@ function applyConversationEvent(model: Conversation, event: ConversationEvent) {
       for (let index = model.incomingParts.length - 1; index >= 0; index -= 1)
         if (model.incomingParts[index]!.id === event.partId) model.incomingParts.splice(index, 1);
     } else if (event._tag === "StreamingChanged") {
-      model.streaming = event.streaming;
-      // Pi's settled run ends activity even if correlation bookkeeping follows later.
-      if (!event.streaming) model.activeTurnIds.splice(0);
+      if (!model.lifecycleObserved) {
+        applyTurnLifecycle(model, event);
+        if (!event.streaming) model.activeTurnIds.splice(0);
+      }
     } else if (event._tag === "UsageUpdated") {
       model.usage = Schema.decodeUnknownSync(sessionUsageSchema)(event.usage);
       if (event.diagnostics)
         model.diagnostics.splice(0, model.diagnostics.length, ...event.diagnostics);
-    } else if (event._tag === "TurnAccepted") {
-      // Follow-ups are queued input, not active work. Pi's streaming projection
-      // becomes authoritative if and when it starts processing one.
-      if (event.delivery !== "follow-up" && !model.activeTurnIds.includes(event.turnId))
-        model.activeTurnIds.push(event.turnId);
-    } else if (event._tag === "TurnSettled") {
-      const index = model.activeTurnIds.indexOf(event.turnId);
-      if (index >= 0) model.activeTurnIds.splice(index, 1);
-      const previous = model.settledTurns.findIndex((turn) => turn.turnId === event.turnId);
-      if (previous >= 0) model.settledTurns.splice(previous, 1);
-      model.settledTurns.push({ turnId: event.turnId, outcome: event.outcome });
-      if (model.settledTurns.length > 100) model.settledTurns.splice(0, 1);
-      model.settledTurnRevision += 1;
+    } else if (event._tag === "TurnAccepted" || event._tag === "TurnSettled") {
+      if (!model.lifecycleObserved) applyTurnLifecycle(model, event);
     } else if (event._tag === "ExtensionUi")
       applyExtensionUiEvent(model, Schema.decodeUnknownSync(extensionUiEventSchema)(event.event));
   });
@@ -273,7 +313,7 @@ function conversationSnapshot(
     thinkingLevel: parsed.thinkingLevel,
     availableThinkingLevels: [...parsed.availableThinkingLevels],
     piSettings: parsed.piSettings,
-    streaming: parsed.streaming,
+    streaming: model.lifecycleObserved ? model.streaming : parsed.streaming,
     queuePaused: parsed.queuePaused ?? false,
     activeTurnIds: [],
     diagnostics: [...parsed.diagnostics],

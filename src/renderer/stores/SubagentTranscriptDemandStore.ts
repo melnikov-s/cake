@@ -4,7 +4,7 @@ import type { SubagentWorkerTarget } from "../../contracts/subagents/subagent-da
 export const subagentTranscriptKey = ({ parentSessionId, handleId }: SubagentWorkerTarget) =>
   JSON.stringify([parentSessionId, handleId]);
 
-/** Only mounted worker panes and exact worker-message reveals retain a transcript. */
+/** Only mounted, visible worker panes retain a transcript. */
 export class SubagentTranscriptDemandStore extends Store {
   private readonly readers = observable(new Map<string, number>());
   private readonly demanded = observable(new Map<string, SubagentWorkerTarget>());

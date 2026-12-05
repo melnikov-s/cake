@@ -38,6 +38,8 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
           (error) => new CakeChatError({ operation: error.operation, message: error.message }),
         ),
       ),
+    "cakeChats.readAssistantReply": ({ turnId }) =>
+      cakeChatOperations.readAssistantReply(turnId, configuration),
     "cakeChats.requestInspection": (input) => requestInspection.inspect(input),
     "cakeChats.observeCatalog": (query) =>
       Stream.unwrap(cakeChatMetadata.observeCatalog(query, configuration.location)),

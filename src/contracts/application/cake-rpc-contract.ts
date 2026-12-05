@@ -153,6 +153,12 @@ const cakeEventSchemas = {
     interviewRequestId: uuid,
     record: InterviewRecord,
   }),
+  "interview-closed": Schema.Struct({
+    type: Schema.Literal("interview-closed"),
+    sessionId: stringMax(256),
+    interviewId: InterviewRecord.fields.id,
+    interviewRequestId: uuid,
+  }),
   "ui-request": Schema.Struct({
     type: Schema.Literal("ui-request"),
     requestId: uuid,
@@ -351,6 +357,7 @@ export const applicationEventSchema = Schema.Union([
   cakeEventSchemas["agent-action-notice"],
   cakeEventSchemas["pi-settings-changed"],
   cakeEventSchemas["interview-requested"],
+  cakeEventSchemas["interview-closed"],
   cakeEventSchemas["screen-capture-requested"],
   cakeEventSchemas["window-blurred"],
   cakeEventSchemas["session-open-requested"],
@@ -432,6 +439,7 @@ export const cakeEventSchema = Schema.Union([
   cakeEventSchemas["artifact-updated"],
   cakeEventSchemas["artifact-catalog-invalidated"],
   cakeEventSchemas["interview-requested"],
+  cakeEventSchemas["interview-closed"],
   cakeEventSchemas["ui-request"],
   cakeEventSchemas["ui-request-settled"],
   cakeEventSchemas["complete"],
