@@ -6,7 +6,11 @@ import {
   type SemanticReviewTarget,
 } from "../../contracts/reviews/semantic-review";
 import type { WorktreeChanges } from "../../contracts/worktrees/worktree-changes";
-import type { ReviewDocument } from "../lib/semantic-review";
+import { reviewPatchMaterial, type ReviewDocument, type ReviewFile } from "../lib/semantic-review";
+import {
+  initialReviewQuestion,
+  reviewFlowMaterialHeader,
+} from "../../contracts/reviews/review-flow";
 import { ClientContext } from "./context/ClientContext";
 import type { ReviewsStore } from "./ReviewsStore";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
@@ -90,19 +94,24 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
         : `${initial.branch} → ${reviewTarget.base}`;
     const notes: string[] = [];
     const parent = { sessionId: parentId, workingDirectory: owner };
+    const files = snap.files.map((f) => ({ ...f, key: f.path, branch: initial.branch }));
     const reviews = this.props.reviews;
     const thread =
       (await reviews.findSemanticReview(parent, target, snap.revision)) ??
-      (await this.startReview(parent, target, title, snap, notes));
-    if (!thread || !reviews.discussionSession(thread))
-      throw new Error("Review Chat did not start.");
+      (await this.startReview(parent, target, title, snap, files, notes));
+    const review = thread ? reviews.discussionSession(thread) : undefined;
+    if (!thread || !review) throw new Error("Review Chat did not start.");
+    const material = review.thread.anchor.diff;
+    const flowLinks = material.startsWith(reviewFlowMaterialHeader)
+      ? (material.slice(reviewFlowMaterialHeader.length).split("\n\n", 1)[0] ?? "").split("\n")
+      : [];
     return {
       title,
       target,
       parentId,
       workspacePath: owner,
-      files: snap.files.map((f) => ({ ...f, key: f.path, branch: initial.branch })),
-      related: snap.related.map((f) => ({ ...f, key: f.path, branch: initial.branch })),
+      files,
+      flowLinks,
       subjects: [...snap.subjects],
       notes,
       thread,
@@ -114,6 +123,7 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
     target: SessionReviewScope,
     title: string,
     snap: SemanticReviewResult,
+    files: ReviewFile[],
     notes: string[],
   ) {
     const client = ClientContext.consume(this)!;
@@ -154,10 +164,10 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
           `${f.status} ${f.path}: ${f.symbols.map((s) => `${s.name} (${s.group})`).join(", ")}`,
       )
       .join("\n");
-    const material = `${title}\n${snap.subjects.join("\n")}\n${notes.join("\n")}\nChanged files:\n${index.slice(0, 60000)}\nSession context:\n${context.join("\n").slice(0, 30000)}\nPatches (bounded):\n${snap.files
-      .map((f) => `${f.path}\n${f.diff}`)
-      .join("\n")
-      .slice(0, 150000)}`;
+    const { links, patches } = reviewPatchMaterial(files);
+    const flow = links.length ? `${reviewFlowMaterialHeader}${links.join("\n")}\n\n` : "";
+    const subjects = [title, ...snap.subjects, ...notes].join("\n").slice(0, 8000);
+    const material = `${flow}${subjects}\nChanged files:\n${index.slice(0, 48000)}\nSession context:\n${context.join("\n").slice(0, 30000)}\nPatches (bounded):\n${patches}`;
     this.signal.throwIfAborted();
     return this.props.reviews.createThreadForSession(
       parent,
@@ -173,7 +183,7 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
         selectedText: "",
         diff: material.slice(0, 262144),
       },
-      "Summarize the change and identify the most important tradeoffs to inspect.",
+      initialReviewQuestion,
       [],
       true,
     );

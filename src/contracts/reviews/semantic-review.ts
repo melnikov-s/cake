@@ -35,11 +35,10 @@ const symbol = Schema.Struct({
 });
 export const SemanticReviewFile = Schema.Struct({
   path: Schema.String,
-  status: Schema.Literals(["A", "M", "D", "E"]),
+  status: Schema.Literals(["A", "M", "D"]),
   additions: Schema.NullOr(Schema.Number),
   deletions: Schema.NullOr(Schema.Number),
   symbols: Schema.Array(symbol),
-  imports: Schema.Array(Schema.String),
   diff: Schema.String,
   note: Schema.String,
   rationale: Schema.String,
@@ -52,7 +51,6 @@ export const SemanticReviewSnapshot = Schema.Struct({
   revision: SemanticReviewRevision,
   base: Schema.String,
   tip: Schema.String,
-  related: Schema.Array(SemanticReviewFile),
   subjects: Schema.Array(Schema.String),
   files: Schema.Array(SemanticReviewFile),
 });

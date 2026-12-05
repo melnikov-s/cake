@@ -12,7 +12,6 @@ type Declaration = {
 function declarations(path: string, source: string) {
   const parsed = parseSync(path, source);
   const symbols = new Map<string, Declaration>();
-  const imports: string[] = [];
   const calls: { name: string; start: number; end: number }[] = [];
   const states: { name: string; start: number; end: number }[] = [];
   const returns: { start: number; end: number; value: string }[] = [];
@@ -103,7 +102,6 @@ function declarations(path: string, source: string) {
     });
   }
   for (const item of parsed.program.body) {
-    if (item.type === "ImportDeclaration") imports.push(item.source.value);
     if (item.type === "ExportNamedDeclaration" && !item.declaration) {
       for (const spec of item.specifiers) {
         const exported =
@@ -207,21 +205,20 @@ function declarations(path: string, source: string) {
       }
     }
   }
-  return { symbols, imports, valid: parsed.errors.length === 0 };
+  return { symbols, valid: parsed.errors.length === 0 };
 }
 export function semanticOutline(
   path: string,
   before: string,
   after: string,
-): Pick<SemanticReviewFile, "symbols" | "imports" | "note"> {
+): Pick<SemanticReviewFile, "symbols" | "note"> {
   if (!/\.[cm]?tsx?$/i.test(path))
-    return { symbols: [], imports: [], note: "Use Diff to inspect changes in this file." };
+    return { symbols: [], note: "Use Diff to inspect changes in this file." };
   const a = declarations(path, before),
     b = declarations(path, after);
   if (!a.valid || !b.valid)
     return {
       symbols: [],
-      imports: b.imports,
       note: "TypeScript could not be parsed. Inspect the raw diff.",
     };
   const symbols = [...new Set([...b.symbols.keys(), ...a.symbols.keys()])].flatMap((name) => {
@@ -287,7 +284,6 @@ export function semanticOutline(
   });
   return {
     symbols,
-    imports: b.imports,
     note: symbols.length
       ? ""
       : "No named declaration changes. Inspect the raw diff for imports, comments or module-level edits.",

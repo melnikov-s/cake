@@ -62,13 +62,7 @@ it("reviews committed TypeScript declarations and raw patches, never dirty sourc
     expect(other.revision).not.toBe(main.revision);
 
     expect(doc.files).toHaveLength(1);
-    expect(doc.related).toEqual([
-      expect.objectContaining({
-        path: "existing.ts",
-        status: "E",
-        diff: "export const baseline=true;",
-      }),
-    ]);
+    expect(JSON.stringify(doc)).not.toContain("export const baseline=true;");
     expect(doc.files[0]?.symbols.map((s) => [s.name, s.group])).toEqual([
       ["Result", "Modified interfaces & types"],
       ["read", "Changed implementations"],

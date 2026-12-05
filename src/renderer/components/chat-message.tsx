@@ -390,6 +390,8 @@ export function captureTranscriptSelection(
 }
 
 export interface ChatTranscriptBehavior {
+  /** Presentation only; the source message and copy action keep the original text. */
+  assistantDisplayText?(partId: string): string | undefined;
   /** Externally supplied reports do not activate Markdown, remote images or artifact links. */
   plainText?: boolean;
   /** Addressable session identity used for exact attachment-reference links. */
@@ -460,6 +462,7 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
     ? crossSessionPresentation(part.text, part.crossSession)
     : undefined;
   const copyText = presentation?.body ?? part.text;
+  const displayText = behavior.assistantDisplayText?.(part.id);
   const sources = part.crossSession
     ? behavior.store.messageSources.filter((source) => source.props.partId === part.id)
     : [];
@@ -560,7 +563,7 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
   return (
     <ChatTextMessage
       ref={messageRef}
-      part={part}
+      part={displayText === undefined ? part : { ...part, text: displayText }}
       contentRef={contentRef}
       onReply={behavior.onReplyToMessage}
       onOpenSourceLocation={behavior.openSourceLocation}

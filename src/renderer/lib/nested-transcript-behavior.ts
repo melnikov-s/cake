@@ -35,6 +35,7 @@ export function nestedTranscriptBehaviorFor(
   return {
     workerTarget: workerContext,
     todos: parent.todos,
+    assistantDisplayText: parent.assistantDisplayText,
     // Selection annotations use this chat's composer. Do not inherit
     // messageComments: secondary chats cannot create nested side chats.
     showSelectionContextMenu: parent.showSelectionContextMenu,

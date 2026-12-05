@@ -36,6 +36,11 @@ function expectReviewTurn(body: string, context: object, words: string) {
 
 const symbolQuestion = "About this: keep <system-reminder>literal</system-reminder>";
 const revisionQuestion = "Shorten the proposed prompt";
+const reviewAdvice =
+  "Inspect the changes in [review-pane.ts](#review/src/review-pane.ts), especially [paneWidth](#review/src/review-pane.ts#paneWidth).";
+const changeFlow = `### Change flow
+- [Widen the Review pane to 334](#review/src/review-pane.ts#paneWidth)
+  - **Workspace layout** → [Use the new width for layout](#review/src/chrome/layout.ts#layoutWidth)`;
 
 for (const theme of ["light", "dark"] as const)
   test(`semantic review shares a tool-free Pi conversation through completion (${theme})`, async ({}, info) => {
@@ -54,7 +59,9 @@ for (const theme of ["light", "dark"] as const)
           : fixtureTextReply(
               body.includes("Draft the output")
                 ? "<review-output>Check the removed declaration.</review-output>"
-                : "Inspect the changes in [review-pane.ts](#review/src/review-pane.ts), especially [paneWidth](#review/src/review-pane.ts#paneWidth).",
+                : theme === "dark" && index === 0
+                  ? `${changeFlow}\n\n${reviewAdvice}`
+                  : reviewAdvice,
             ),
     });
     let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
@@ -209,7 +216,7 @@ for (const theme of ["light", "dark"] as const)
         .getByRole("button", { name: tree ? "Review session tree" : "Review branch", exact: true })
         .click();
       const dialog = page.getByRole("dialog", { name: "Semantic review" });
-      await expect(dialog.getByText("Where it slots in")).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Overview", exact: true })).toBeVisible();
       await expect.poll(() => server.assistantRequests.length).toBe(1);
       expect(JSON.parse(server.assistantRequests[0]!).tools ?? []).toEqual([]);
       if (tree)
@@ -221,6 +228,19 @@ for (const theme of ["light", "dark"] as const)
           "Keep the index separate from unstaged edits.",
         );
       await expect(dialog.getByText(/Inspect the changes in/)).toBeVisible();
+      const flow = dialog.getByRole("region", { name: "Change flow" });
+      if (tree) {
+        await expect(flow.getByRole("button")).toHaveCount(2);
+        await flow.getByRole("button", { name: /Use the new width for layout/ }).click();
+        await expect(dialog.getByRole("heading", { name: "layout.ts" })).toBeVisible();
+        await expect(dialog.locator('details[data-review-symbol="layoutWidth"]')).toHaveAttribute(
+          "open",
+          "",
+        );
+        await dialog.getByRole("button", { name: "Overview", exact: true }).click();
+      } else {
+        await expect(flow).toHaveCount(0);
+      }
       await page.screenshot({ path: info.outputPath(`${theme}-overview.png`) });
       const reviewChat = dialog.getByRole("complementary", { name: "Review Chat" });
       const composer = reviewChat.getByRole("combobox", { name: "Ask Review Chat" });
@@ -251,7 +271,7 @@ for (const theme of ["light", "dark"] as const)
       await expect(fileHeading).toHaveCount(0);
       await dialog.getByRole("button", { name: "← Previous file" }).click();
       await expect(fileHeading).toBeVisible();
-      await nav.getByRole("button", { name: "Overview & Diagram" }).click();
+      await nav.getByRole("button", { name: "Overview", exact: true }).click();
       await symbolLink.click();
       await expect(fileHeading).toBeVisible();
       await expect(symbol).toHaveAttribute("open", "");
@@ -322,8 +342,10 @@ for (const theme of ["light", "dark"] as const)
         await composer.press("Enter");
         const edit = dialog.getByRole("button", { name: `Edit queued prompt: ${queued}` });
         await expect(edit).toBeVisible();
-        await nav.getByRole("button", { name: "Overview & Diagram" }).click();
-        await expect(dialog.getByText("Where it slots in")).toBeVisible();
+        await nav.getByRole("button", { name: "Overview", exact: true }).click();
+        await expect(
+          dialog.getByRole("heading", { name: "Connect the changes pane to the workspace layout" }),
+        ).toBeVisible();
         await edit.click();
         const popup = page.getByRole("dialog", { name: "Queued message", exact: true });
         const editor = popup.getByRole("textbox", { name: "Queued message text" });

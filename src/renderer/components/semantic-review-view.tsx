@@ -11,8 +11,8 @@ import { DialogBackdrop } from "./ui/dialog";
 import { SessionBackButton } from "./session-chat-home-button";
 import { cn } from "../lib/utils";
 import { isMacPlatform, nativeWindowControlsInset } from "../lib/platform";
-import { ReviewArchitecture } from "./review-architecture";
-import type { ReviewFile, ReviewDocument } from "../lib/semantic-review";
+import { ReviewChangeFlow } from "./review-change-flow";
+import { reviewChangeFlow, type ReviewFile, type ReviewDocument } from "../lib/semantic-review";
 import { describeError } from "../lib/error-details";
 import {
   reviewOutputLimit,
@@ -74,7 +74,7 @@ function changedLines(before: string, after: string) {
     ...b.slice(b.length - j, b.length - j + 1).map((x) => "  " + x),
   ];
 }
-const fileStatus = { A: "Added", M: "Modified", D: "Deleted", E: "Existing dependency" };
+const fileStatus = { A: "Added", M: "Modified", D: "Deleted" };
 export const SemanticReviewView = observer(function SemanticReviewView({
   doc,
   onClose,
@@ -147,8 +147,11 @@ export const SemanticReviewView = observer(function SemanticReviewView({
     [busy, setBusy] = useState(false),
     [chatWidth, setChatWidth] = useState(320);
   const { output, suggestion } = editor;
-  const allFiles = [...doc.files, ...doc.related];
-  const file = allFiles[index];
+  const file = doc.files[index];
+  const flow =
+    !complete && !file && doc.flowLinks.length
+      ? reviewChangeFlow(chat?.parts ?? [], doc.files, doc.flowLinks)
+      : undefined;
   const main = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!session) return;
@@ -174,27 +177,30 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   function go(f: ReviewFile | undefined) {
     setComplete(false);
     setRaw(false);
-    setIndex(f ? allFiles.indexOf(f) : -1);
+    setIndex(f ? doc.files.indexOf(f) : -1);
+  }
+  function openEvidence(file: ReviewFile, symbol: string, focus = false) {
+    go(file);
+    if (!symbol || !file.symbols.some((entry) => entry.name === symbol)) return;
+    requestAnimationFrame(() => {
+      const detail = document.getElementById(`review-symbol-${symbol}`);
+      if (detail instanceof HTMLDetailsElement && main.current?.contains(detail)) {
+        detail.open = true;
+        if (focus) detail.querySelector("summary")?.focus({ preventScroll: true });
+        detail.scrollIntoView({ block: "center" });
+      }
+    });
   }
   function followReviewLink(e: MouseEvent) {
     if (!(e.target instanceof Element)) return;
     const href = e.target.closest("a")?.getAttribute("href");
     if (!href?.startsWith("#review/")) return;
     const ref = href.slice(8);
-    const file = allFiles.find((f) => ref === f.key || ref.startsWith(f.key + "#"));
+    const file = doc.files.find((f) => ref === f.key || ref.startsWith(f.key + "#"));
     if (!file) return;
     e.preventDefault();
     e.stopPropagation();
-    go(file);
-    const symbol = ref.slice(file.key.length + 1);
-    if (symbol)
-      requestAnimationFrame(() => {
-        const detail = document.getElementById(`review-symbol-${symbol}`);
-        if (detail instanceof HTMLDetailsElement) {
-          detail.open = true;
-          detail.scrollIntoView({ block: "center" });
-        }
-      });
+    openEvidence(file, ref.slice(file.key.length + 1));
   }
   const latest = chat?.parts.findLast(
     (p) =>
@@ -231,15 +237,6 @@ export const SemanticReviewView = observer(function SemanticReviewView({
     (s, f) => [s[0]! + (f.additions ?? 0), s[1]! + (f.deletions ?? 0)],
     [0, 0],
   );
-  const groups = Map.groupBy(doc.files, (f) =>
-    f.path.includes("/")
-      ? f.path
-          .split("/")
-          .slice(0, -1)
-          .slice(0, f.path.startsWith("src/") ? 2 : 1)
-          .join("/")
-      : "Project root",
-  );
   const contracts = doc.files.filter((f) =>
     f.symbols.some((s) => s.group === "Removed" || s.group === "Modified function signatures"),
   );
@@ -254,7 +251,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
             className="mb-4 w-full rounded px-2 py-2 text-left font-semibold hover:bg-muted"
             onClick={() => go(undefined)}
           >
-            Overview &amp; Diagram
+            Overview
           </button>
           <p className="mb-2 text-muted-foreground">Changed files</p>
           <Tree files={doc.files} select={go} selected={file?.key} />
@@ -369,7 +366,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                 </div>
                 <div className="flex gap-2 text-xs">
                   <SegmentedControlGroup size="sm" aria-label="File view">
-                    {["Summary", file.status === "E" ? "Source" : "Diff"].map((label, i) => (
+                    {["Summary", "Diff"].map((label, i) => (
                       <SegmentedControlButton
                         key={label}
                         active={raw === Boolean(i)}
@@ -383,7 +380,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                 </div>
               </div>
               {raw ? (
-                file.status === "E" || !file.diff ? (
+                !file.diff ? (
                   <pre className="overflow-auto text-xs">{file.diff || file.note}</pre>
                 ) : (
                   <DiffView diff={file.diff} filePath={file.path} />
@@ -449,14 +446,19 @@ export const SemanticReviewView = observer(function SemanticReviewView({
           ) : (
             <>
               <h1 className="text-xl font-semibold">{doc.subjects[0] ?? "Review overview"}</h1>
-              <p>
-                {doc.files.length} changed files across {groups.size} directories.
-                {doc.subjects[1] && ` Also in this change: ${doc.subjects.slice(1, 4).join("; ")}.`}
-              </p>
+              {flow && (
+                <ReviewChangeFlow
+                  step={flow.step}
+                  open={(file, symbol) => openEvidence(file, symbol, true)}
+                />
+              )}
+              {doc.subjects[1] && (
+                <p>Also in this change: {doc.subjects.slice(1, 4).join("; ")}.</p>
+              )}
               {doc.notes.map((n) => (
                 <p key={n}>{n}</p>
               ))}
-              {contracts.length > 0 && (
+              {!flow && contracts.length > 0 && (
                 <aside className="border-l-2 border-warning pl-3">
                   <strong>Worth checking:</strong> signatures or declarations changed in{" "}
                   {contracts.slice(0, 5).map((f) => (
@@ -466,8 +468,6 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                   ))}
                 </aside>
               )}
-              <h2 className="font-semibold">Where it slots in</h2>
-              <ReviewArchitecture files={allFiles} select={go} />
             </>
           )}
         </div>
@@ -536,7 +536,19 @@ export const SemanticReviewView = observer(function SemanticReviewView({
             chatSidebar={
               <div className="min-h-0 flex-1" onClickCapture={followReviewLink}>
                 {chat ? (
-                  <NestedChat store={chat} />
+                  <NestedChat
+                    store={chat}
+                    parentBehavior={
+                      flow
+                        ? {
+                            assistantDisplayText: (partId) =>
+                              partId === flow.openingPartId
+                                ? flow.commentary || "Change flow shown in Overview."
+                                : undefined,
+                          }
+                        : undefined
+                    }
+                  />
                 ) : (
                   <p role="status" className="p-4">
                     Opening Review Chat…
