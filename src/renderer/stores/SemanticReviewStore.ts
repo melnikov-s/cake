@@ -30,7 +30,7 @@ export type SemanticReviewSurfaceState = ReviewRequest &
   (
     | { kind: "loading" }
     | { kind: "error"; message: string }
-    | { kind: "ready"; cacheKey: string; document: ReviewDocument }
+    | { kind: "ready"; cacheKey: string; document: ReviewDocument; checkingRevision: boolean }
   );
 
 interface PreparedReview {
@@ -65,7 +65,9 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
 
   complete(id: number) {
     const surface = this.surface;
-    if (surface?.kind === "ready" && surface.id === id) this.prepared.delete(surface.cacheKey);
+    if (surface?.kind !== "ready" || surface.checkingRevision || surface.id !== id) return false;
+    this.prepared.delete(surface.cacheKey);
+    return true;
   }
 
   open(sessionId: string) {
@@ -100,12 +102,10 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
     const { sessionId } = request;
     const { catalog, registry } = this.props;
     const known = catalog.find(sessionId);
-    const warm = known && this.prepared.get(cacheKey(known))?.document;
-    // With a candidate in memory, keep the origin in place for the cheap Git
-    // check. Do not flash a skeleton or show a stale patch while checking refs.
-    this.surface = warm ? undefined : { ...request, kind: "loading" };
+    const cached = known && this.prepared.get(cacheKey(known))?.document;
+    if (!cached) this.surface = { ...request, kind: "loading" };
     try {
-      const target = warm ? known : await catalog.lookup(sessionId);
+      const target = cached ? known : await catalog.lookup(sessionId);
       if (
         !target ||
         target.sessionId !== sessionId ||
@@ -120,6 +120,16 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
 
       const owner = target.workingDirectory;
       const key = cacheKey(target);
+      // The prepared review can be read immediately, but don't let a stale
+      // comparison accept actions before its refs have been checked.
+      if (cached)
+        this.surface = {
+          ...request,
+          kind: "ready",
+          cacheKey: key,
+          document: cached,
+          checkingRevision: true,
+        };
       const existing = registry.peekSession(sessionId);
       const base =
         existing?.workspacePath === owner ? existing.changesStore.selectedBase : undefined;
@@ -149,7 +159,13 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
       if (!entry.document) this.surface = { ...request, kind: "loading" };
       const document = entry.document ?? (await entry.pending);
       this.requireCurrentSource(request, key);
-      this.surface = { ...request, kind: "ready", cacheKey: key, document };
+      this.surface = {
+        ...request,
+        kind: "ready",
+        cacheKey: key,
+        document,
+        checkingRevision: false,
+      };
       return { sessionId, workspacePath: owner, scope: "branch" as const };
     } catch (error) {
       if (this.isCurrent(request))

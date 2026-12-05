@@ -85,6 +85,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   const root = useStore(RootStore);
   const review = root.semanticReviewStore;
   const doc = state.kind === "ready" ? state.document : undefined;
+  const checkingRevision = state.kind === "ready" && state.checkingRevision;
   const dialog = useRef<HTMLDivElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   // A hydrated Review Chat can autofocus during mount, before our layout effect.
@@ -123,6 +124,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
     if (returning) return;
     if (
       !doc ||
+      checkingRevision ||
       (root.appShellStore.surface === "workbench" &&
         root.appShellStore.activeConversation?.sessionId === doc.parentId)
     ) {
@@ -148,7 +150,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   function setCompletion(next: boolean) {
     // "Complete review" opens the existing output workflow. Evict only the
     // in-memory preparation; the editor and its saved Review Chat stay open.
-    if (next) review.complete(state.id);
+    if (next && !review.complete(state.id)) return;
     setComplete(next);
   }
 
@@ -198,6 +200,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
               <Button
                 size="sm"
                 className="shrink-0 [app-region:no-drag]"
+                disabled={checkingRevision}
                 onClick={() => setCompletion(!complete)}
               >
                 {complete ? "← Back to review" : "Complete review →"}
@@ -210,11 +213,17 @@ export const SemanticReviewView = observer(function SemanticReviewView({
             {backError}
           </p>
         )}
+        {checkingRevision && (
+          <span className="sr-only" role="status">
+            Checking branch revision
+          </span>
+        )}
         {state.kind === "ready" ? (
           <SemanticReviewContent
             doc={state.document}
             complete={complete}
             setComplete={setCompletion}
+            checkingRevision={checkingRevision}
           />
         ) : state.kind === "loading" ? (
           <ReviewSkeleton />
@@ -277,10 +286,12 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
   doc,
   complete,
   setComplete,
+  checkingRevision,
 }: {
   doc: ReviewDocument;
   complete: boolean;
   setComplete(next: boolean): void;
+  checkingRevision: boolean;
 }) {
   const root = useStore(RootStore);
   const session = root.reviewsStore.discussionSession(doc.thread);
@@ -596,7 +607,7 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
     </div>
   );
   return (
-    <div className="min-h-0 flex-1">
+    <div className="min-h-0 flex-1" inert={checkingRevision}>
       <WorkspaceChatLayout
         workspace={workspace}
         workspaceLabel="Review changes"

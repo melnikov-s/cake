@@ -95,9 +95,15 @@ test("opens branch review from all entry points and reuses only matching prepara
     const state = JSON.parse(await readFile(statePath, "utf8"));
     Object.assign(state.data, fixtureDefaultPreset(model));
     await writeFile(statePath, JSON.stringify(state));
-    // Hold only the expensive snapshot, not the lightweight revision probe.
+    // Hold either Git operation independently to observe cold and warm opens.
     const bin = join(dir, "bin");
     const gate = join(dir, "hold-review");
+    const probeGate = join(dir, "hold-probe");
+    const probeLog = `${probeGate}.log`;
+    const holdProbe = async () => {
+      await writeFile(probeLog, "");
+      await writeFile(probeGate, "");
+    };
     const preparationLog = join(dir, "preparation.log");
     const realGit = (await promisify(execFile)("/bin/sh", ["-c", "command -v git"])).stdout.trim();
     await mkdir(bin);
@@ -109,6 +115,10 @@ test("opens branch review from all entry points and reuses only matching prepara
 if [ "$1" = "--literal-pathspecs" ] && [ "$2" = "diff" ] && [ "$7" = "--raw" ]; then
   echo prepare >> "$CAKE_TEST_REVIEW_LOG"
   while [ -e "$CAKE_TEST_REVIEW_GATE" ]; do sleep 0.05; done
+fi
+if [ "$1" = "merge-base" ] && [ "$#" -eq 3 ] && [ -e "$CAKE_TEST_PROBE_GATE" ]; then
+  echo checking >> "$CAKE_TEST_PROBE_GATE.log"
+  while [ -e "$CAKE_TEST_PROBE_GATE" ]; do sleep 0.05; done
 fi
 exec "$CAKE_TEST_REAL_GIT" "$@"
 `,
@@ -127,6 +137,7 @@ exec "$CAKE_TEST_REAL_GIT" "$@"
           PATH: `${bin}:${process.env.PATH}`,
           CAKE_TEST_REAL_GIT: realGit,
           CAKE_TEST_REVIEW_GATE: gate,
+          CAKE_TEST_PROBE_GATE: probeGate,
           CAKE_TEST_REVIEW_LOG: preparationLog,
           CAKE_HOME: paths.cakeHome,
           CAKE_ELECTRON_USER_DATA: paths.userData,
@@ -204,9 +215,20 @@ exec "$CAKE_TEST_REAL_GIT" "$@"
     await page.getByRole("button", { name: "Review changes · 3 commits", exact: true }).click();
     const openBranch = page.getByRole("button", { name: "Review branch", exact: true });
     await expect(page.getByRole("button", { name: "Review session tree" })).toHaveCount(0);
+    await holdProbe();
     await openBranch.click();
-    await expect(dialog.getByText(reviewReply(1))).toBeVisible();
+    await expect.poll(() => readFile(probeLog, "utf8")).toContain("checking");
+    const originalReply = dialog.getByText(reviewReply(1));
+    await expect(originalReply).toBeVisible();
+    await expect(loading).toHaveCount(0);
+    await expect(complete).toBeDisabled();
+    await expect(back).toBeFocused();
+    expect(await originalReply.evaluate((node) => !!node.closest("[inert]"))).toBe(true);
     expect(await preparationCount()).toBe(1);
+    await page.screenshot({ path: info.outputPath("branch-review-warm-while-checking.png") });
+    await unlink(probeGate);
+    await expect(complete).toBeEnabled();
+    await expect(back).toBeFocused();
     expect(reviews).toHaveLength(1);
     const chat = dialog.getByRole("combobox", { name: "Ask Review Chat" });
     await chat.fill(followup);
@@ -215,6 +237,16 @@ exec "$CAKE_TEST_REAL_GIT" "$@"
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(openBranch).toBeFocused();
+
+    await holdProbe();
+    await openBranch.click();
+    await expect.poll(() => readFile(probeLog, "utf8")).toContain("checking");
+    await expect(dialog.getByText(followupReply)).toBeVisible();
+    await expect(complete).toBeDisabled();
+    await back.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(openBranch).toBeFocused();
+    await unlink(probeGate);
 
     await openProjectChat(page, "Cake");
     const projectChat = page.getByRole("combobox", { name: "Message Project Chat" });
@@ -302,7 +334,9 @@ exec "$CAKE_TEST_REAL_GIT" "$@"
     expect(await preparationCount()).toBe(5);
     expect(reviews).toHaveLength(2);
   } finally {
-    await rm(join(dir, "hold-review"), { force: true });
+    await Promise.all(
+      ["hold-review", "hold-probe"].map((gate) => rm(join(dir, gate), { force: true })),
+    );
     await app?.close();
     await server.close();
     await rm(dir, { recursive: true, force: true });

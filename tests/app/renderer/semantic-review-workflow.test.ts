@@ -76,7 +76,7 @@ function setup() {
   });
 }
 
-it("shows cold progress immediately, retries failed preparation, and keeps the warm revision probe off the loading surface", async () => {
+it("shows cold progress, retries errors, and renders a cached review before the revision probe returns", async () => {
   using fixture = setup();
   const { review, resolveBranchReview, semanticReview, start } = fixture;
   semanticReview.mockRejectedValueOnce(new Error("Patch could not be read"));
@@ -94,12 +94,18 @@ it("shows cold progress immediately, retries failed preparation, and keeps the w
   const probe = Promise.withResolvers<Comparison>();
   resolveBranchReview.mockReturnValueOnce(probe.promise);
   const warm = review.open("calling");
-  expect(review.surface).toBeUndefined();
+  const preview = review.surface;
+  expect(preview).toMatchObject({
+    kind: "ready",
+    checkingRevision: true,
+    document: ready?.kind === "ready" && ready.document,
+  });
+  expect(review.complete(preview!.id)).toBe(false);
   probe.resolve(comparison("/project"));
   await warm;
   expect(review.surface).toMatchObject({
-    kind: "ready",
-    document: ready?.kind === "ready" && ready.document,
+    ...preview,
+    checkingRevision: false,
   });
   expect(semanticReview).toHaveBeenCalledTimes(2);
   expect(start).toHaveBeenCalledOnce();
@@ -141,15 +147,42 @@ it("keeps a dismissed preparation available and never presents it over a differe
   });
 });
 
+it.each(["Back", "session switch"])(
+  "does not resurrect a cached review when its delayed probe returns after %s",
+  async (exit) => {
+    using fixture = setup();
+    const { review, root, resolveBranchReview, semanticReview } = fixture;
+    await review.open("calling");
+    review.close();
+
+    const probe = Promise.withResolvers<Comparison>();
+    resolveBranchReview.mockReturnValueOnce(probe.promise);
+    const reopening = review.open("calling");
+    expect(review.surface).toMatchObject({ kind: "ready", checkingRevision: true });
+    if (exit === "Back") review.close();
+    else root.navigationStore.showLoadedProjectSession("target");
+    expect(review.surface).toBeUndefined();
+
+    probe.resolve(comparison("/project", "b"));
+    await expect(reopening).rejects.toThrow("dismissed");
+    expect(review.surface).toBeUndefined();
+    expect(semanticReview).toHaveBeenCalledOnce();
+  },
+);
+
 it("starts a fresh review for a new revision and evicts the prepared document at Complete review, not Back", async () => {
   using fixture = setup();
   const { review, resolveBranchReview, semanticReview, start } = fixture;
   await review.open("calling");
   review.close();
-  resolveBranchReview.mockResolvedValue(comparison("/project", "b"));
+  const probe = Promise.withResolvers<Comparison>();
+  resolveBranchReview.mockReturnValueOnce(probe.promise);
   const newSnapshot = Promise.withResolvers<Snapshot>();
   semanticReview.mockReturnValueOnce(newSnapshot.promise);
   const changed = review.open("calling");
+  expect(review.surface).toMatchObject({ kind: "ready", checkingRevision: true });
+  resolveBranchReview.mockResolvedValue(comparison("/project", "b"));
+  probe.resolve(comparison("/project", "b"));
   await vi.waitFor(() => expect(review.surface).toMatchObject({ kind: "loading" }));
   newSnapshot.resolve(snapshot(comparison("/project", "b").range));
   await changed;
