@@ -31,10 +31,8 @@ export const AppOverlayHost = observer(function AppOverlayHost({
     <QuakeTerminal store={terminal} retirement={root.workingDirectoryRetirementStore} />
   ) : undefined;
 
-  const review = root.semanticReviewStore;
-  const reviewOverlay = review.document && (
-    <SemanticReviewView key={review.document.thread} doc={review.document} onClose={review.close} />
-  );
+  const review = root.semanticReviewStore.surface;
+  const reviewOverlay = review && <SemanticReviewView key={review.id} state={review} />;
 
   // Workspace modes intentionally retain their existing smaller overlay set.
   if (workspaceMode) {

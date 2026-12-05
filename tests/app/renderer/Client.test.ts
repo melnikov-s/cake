@@ -454,7 +454,7 @@ describe("Client transport and device integration", () => {
     },
   );
 
-  it("offers both Semantic Review scopes in the browser Project Session menu", async () => {
+  it("offers only branch review in the browser Project Session menu", async () => {
     using devices = browserDevices();
     const showing = browserMenus(devices.menus).showSessionContextMenu({
       sessionId: "project-session",
@@ -464,12 +464,10 @@ describe("Client transport and device integration", () => {
       draft: false,
       canReview: true,
     });
-    expect(devices.menus.items.slice(0, 2)).toEqual([
-      { label: "Review branch", action: "review-branch" },
-      { label: "Review session tree", action: "review-tree" },
-    ]);
-    await devices.menus.choose(devices.menus.items[1]!);
-    expect(await showing).toEqual({ action: "review-tree" });
+    const reviewActions = devices.menus.items.filter((item) => item.label?.startsWith("Review "));
+    expect(reviewActions).toEqual([{ label: "Review branch", action: "review-branch" }]);
+    await devices.menus.choose(reviewActions[0]!);
+    expect(await showing).toEqual({ action: "review-branch" });
   });
 
   it.each([

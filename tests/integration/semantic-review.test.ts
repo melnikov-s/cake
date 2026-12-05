@@ -6,7 +6,8 @@ import { promisify } from "node:util";
 import { NodeFileSystem } from "@effect/platform-node-shared";
 import { Effect, Layer } from "effect";
 import { expect, it } from "vitest";
-import { inspect } from "../../src/domain/worktrees/semanticReview";
+import { inspect, resolveBranchComparison } from "../../src/domain/worktrees/semanticReview";
+import { fakeManagedWorktrees } from "../helpers/fakes/managedWorktrees";
 import { makeGitLive } from "../../src/services/git/GitLive";
 import { fakeProjectAccess } from "../helpers/fakes/projectAccess";
 it("reviews committed TypeScript declarations and raw patches, never dirty source", async () => {
@@ -85,6 +86,35 @@ it("reviews committed TypeScript declarations and raw patches, never dirty sourc
     expect(combined.files.map((f) => f.path)).toEqual(["api [1].ts", "child.ts"]);
     expect((await git("status", "--porcelain")).stdout).toBe(before);
     expect((await git("count-objects", "-v")).stdout).toBe(objects);
+
+    const reviewLayer = Layer.merge(
+      layer,
+      fakeManagedWorktrees({
+        records: () =>
+          Effect.succeed([
+            {
+              worktreePath: cwd,
+              projectPath: cwd,
+              branch: "feature",
+              baseBranch: "main",
+              baseCommit: base,
+              createdAt: new Date(0).toISOString(),
+            },
+          ]),
+      }),
+    );
+    const resolve = () =>
+      Effect.runPromise(
+        resolveBranchComparison({ workspacePath: cwd }).pipe(Effect.provide(reviewLayer)),
+      );
+    const archivedComparison = await resolve();
+    expect(archivedComparison.revision).toBe(main.revision); // Keep using the saved review key.
+    await git("commit", "--allow-empty", "-m", "A different reviewed commit");
+    expect((await resolve()).revision).not.toBe(archivedComparison.revision);
+    const pinned = await Effect.runPromise(
+      inspect(archivedComparison.range).pipe(Effect.provide(layer)),
+    );
+    expect(pinned).toEqual(main); // An in-flight snapshot still uses the range it checked.
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

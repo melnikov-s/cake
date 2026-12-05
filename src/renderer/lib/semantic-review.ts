@@ -1,4 +1,3 @@
-import type { SessionReviewScope } from "../../contracts/application/session-review";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { SemanticReviewFile } from "../../contracts/reviews/semantic-review";
 import { initialReviewQuestion, reviewFlowHeading } from "../../contracts/reviews/review-flow";
@@ -9,12 +8,10 @@ export interface ReviewFile extends SemanticReviewFile {
 }
 export interface ReviewDocument {
   title: string;
-  target: SessionReviewScope;
   parentId: string;
   workspacePath: string;
   files: ReviewFile[];
   subjects: string[];
-  notes: string[];
   flowLinks: string[];
   thread: string;
 }

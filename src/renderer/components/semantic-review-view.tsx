@@ -8,7 +8,9 @@ import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-co
 import { DiffView } from "./ai-elements/diff-view";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
-import { SessionBackButton } from "./session-chat-home-button";
+import { ArrowLeftIcon } from "./ui/icons";
+import { LoadingState } from "./ui/loading-state";
+import type { SemanticReviewSurfaceState } from "../stores/SemanticReviewStore";
 import { cn } from "../lib/utils";
 import { isMacPlatform, nativeWindowControlsInset } from "../lib/platform";
 import { ReviewChangeFlow } from "./review-change-flow";
@@ -76,13 +78,13 @@ function changedLines(before: string, after: string) {
 }
 const fileStatus = { A: "Added", M: "Modified", D: "Deleted" };
 export const SemanticReviewView = observer(function SemanticReviewView({
-  doc,
-  onClose,
+  state,
 }: {
-  doc: ReviewDocument;
-  onClose(): void;
+  state: SemanticReviewSurfaceState;
 }) {
   const root = useStore(RootStore);
+  const review = root.semanticReviewStore;
+  const doc = state.kind === "ready" ? state.document : undefined;
   const dialog = useRef<HTMLDivElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   // A hydrated Review Chat can autofocus during mount, before our layout effect.
@@ -90,11 +92,14 @@ export const SemanticReviewView = observer(function SemanticReviewView({
   const navigated = useRef(false);
   const [returning, setReturning] = useState(false);
   const [backError, setBackError] = useState("");
+  const [complete, setComplete] = useState(false);
   const fullscreen = root.fullscreenSurfaceStore;
+  const surfaceId = `semantic-review:${state.id}`;
+  const close = review.close;
   const nativeWindowControls = isMacPlatform && !root.props.browserHost;
   useLayoutEffect(() => {
     if (!dialog.current) return;
-    const release = fullscreen.open(doc.thread, dialog.current, onClose);
+    const release = fullscreen.open(surfaceId, dialog.current, close);
     // The dialog and its popovers portal outside the workspace root.
     const app = document.getElementById("root");
     const wasInert = app?.inert ?? false;
@@ -108,37 +113,180 @@ export const SemanticReviewView = observer(function SemanticReviewView({
       if (navigated.current || document.activeElement !== opener || opener === document.body)
         root.workspaceSession?.conversationSessionStore.composerStore.draftStore.requestFocus();
     };
-  }, [fullscreen, root, doc.thread, onClose, opener]);
+  }, [fullscreen, root, surfaceId, close, opener]);
+  useLayoutEffect(() => {
+    // The Review Chat composer mounts after the skeleton and can take focus.
+    if (state.kind === "ready") backButton.current?.focus({ preventScroll: true });
+  }, [state.kind]);
 
   async function back() {
     if (returning) return;
     if (
-      root.appShellStore.surface === "workbench" &&
-      root.appShellStore.activeConversation?.sessionId === doc.parentId
+      !doc ||
+      (root.appShellStore.surface === "workbench" &&
+        root.appShellStore.activeConversation?.sessionId === doc.parentId)
     ) {
-      onClose();
+      close();
       return;
     }
 
     setReturning(true);
     setBackError("");
+    navigated.current = true;
     try {
       if (!(await root.navigationStore.openSession(doc.parentId)))
         throw new Error("Could not return to the Project Session.");
-      if (!dialog.current) return;
-      navigated.current = true;
-      onClose();
+      if (dialog.current) close();
     } catch (error) {
+      navigated.current = false;
       setBackError(describeError(error).message);
     } finally {
       setReturning(false);
     }
   }
+
+  function setCompletion(next: boolean) {
+    // "Complete review" opens the existing output workflow. Evict only the
+    // in-memory preparation; the editor and its saved Review Chat stay open.
+    if (next) review.complete(state.id);
+    setComplete(next);
+  }
+
+  const stats = doc?.files.reduce(
+    (s, f) => [s[0]! + (f.additions ?? 0), s[1]! + (f.deletions ?? 0)],
+    [0, 0],
+  );
+  return (
+    <DialogBackdrop
+      ref={dialog}
+      aria-label="Semantic review"
+      className="block p-0 motion-safe:animate-none phone:p-0"
+      onClose={close}
+    >
+      <section className="flex h-full min-h-0 w-full flex-col bg-background text-foreground">
+        <header
+          className={cn(
+            "flex h-12 min-w-0 shrink-0 items-center gap-3 border-b border-border bg-sidebar px-4 text-xs max-[480px]:gap-1.5 max-[480px]:px-2",
+            nativeWindowControls && [
+              nativeWindowControlsInset,
+              "h-title-bar pl-[max(1rem,var(--window-controls-width))] [app-region:drag]",
+            ],
+          )}
+        >
+          <Button
+            ref={backButton}
+            size="sm"
+            variant="outline"
+            aria-label="Back to Project Session"
+            aria-disabled={returning || undefined}
+            className="shrink-0 [app-region:no-drag]"
+            onClick={() => void back()}
+          >
+            <ArrowLeftIcon /> Back
+          </Button>
+          <strong className="shrink-0">{doc ? "Review" : "Review branch"}</strong>
+          {doc && stats && (
+            <>
+              <span aria-hidden="true">/</span>
+              <span className="min-w-0 flex-1 truncate" title={doc.title}>
+                {doc.title}
+              </span>
+              <span className="shrink-0 whitespace-nowrap max-[480px]:hidden">
+                {doc.files.length} files · <span className="text-success">+{stats[0]}</span>{" "}
+                <span className="text-destructive">−{stats[1]}</span>
+              </span>
+              <Button
+                size="sm"
+                className="shrink-0 [app-region:no-drag]"
+                onClick={() => setCompletion(!complete)}
+              >
+                {complete ? "← Back to review" : "Complete review →"}
+              </Button>
+            </>
+          )}
+        </header>
+        {backError && (
+          <p role="alert" className="px-4 py-2 text-xs text-destructive">
+            {backError}
+          </p>
+        )}
+        {state.kind === "ready" ? (
+          <SemanticReviewContent
+            doc={state.document}
+            complete={complete}
+            setComplete={setCompletion}
+          />
+        ) : state.kind === "loading" ? (
+          <ReviewSkeleton />
+        ) : (
+          <section className="mx-auto w-full max-w-3xl space-y-3 px-6 py-8">
+            <h1 className="text-lg font-semibold">Could not open branch review</h1>
+            <p role="alert" className="text-sm text-muted-foreground">
+              {state.message}
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void review.open(state.sessionId).catch(() => undefined)}
+            >
+              Try again
+            </Button>
+          </section>
+        )}
+      </section>
+    </DialogBackdrop>
+  );
+});
+
+function ReviewSkeleton() {
+  const line = "h-3 rounded bg-muted";
+  return (
+    <div className="flex min-h-0 flex-1">
+      <div
+        aria-hidden="true"
+        className="hidden w-[18vw] shrink-0 space-y-4 border-r border-border bg-sidebar/70 p-4 sm:block"
+      >
+        <div className={cn(line, "mb-8 w-1/2")} />
+        <div className={cn(line, "w-3/4")} />
+        <div className={cn(line, "w-2/3")} />
+        <div className={cn(line, "w-4/5")} />
+      </div>
+      <div className="min-w-0 flex-1 px-[4%] py-8">
+        <div className="mx-auto max-w-3xl space-y-5">
+          <LoadingState label="Preparing branch review" />
+          <div aria-hidden="true" className="space-y-3">
+            <div className={cn(line, "h-5 w-2/3")} />
+            <div className={cn(line, "w-full")} />
+            <div className={cn(line, "w-4/5")} />
+          </div>
+        </div>
+      </div>
+      <div
+        aria-hidden="true"
+        className="hidden w-80 shrink-0 flex-col gap-4 border-l border-border bg-sidebar/70 p-4 xl:flex"
+      >
+        <div className={cn(line, "w-1/2")} />
+        <div className={cn(line, "w-3/4")} />
+        <div className={cn(line, "mt-auto h-14 w-full")} />
+      </div>
+    </div>
+  );
+}
+
+const SemanticReviewContent = observer(function SemanticReviewContent({
+  doc,
+  complete,
+  setComplete,
+}: {
+  doc: ReviewDocument;
+  complete: boolean;
+  setComplete(next: boolean): void;
+}) {
+  const root = useStore(RootStore);
   const session = root.reviewsStore.discussionSession(doc.thread);
   const chat = session?.chatStore;
   const [index, setIndex] = useState(-1),
     [raw, setRaw] = useState(false),
-    [complete, setComplete] = useState(false),
     [editor, setEditor] = useState<{ output: string; edited: boolean; suggestion?: string }>({
       output: "",
       edited: false,
@@ -233,10 +381,6 @@ export const SemanticReviewView = observer(function SemanticReviewView({
       setBusy(false);
     }
   }
-  const stats = doc.files.reduce(
-    (s, f) => [s[0]! + (f.additions ?? 0), s[1]! + (f.deletions ?? 0)],
-    [0, 0],
-  );
   const contracts = doc.files.filter((f) =>
     f.symbols.some((s) => s.group === "Removed" || s.group === "Modified function signatures"),
   );
@@ -329,26 +473,6 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                 >
                   Copy prompt
                 </Button>
-                {doc.target === "tree" && (
-                  <Button
-                    size="sm"
-                    disabled={busy || !output.trim()}
-                    onClick={() =>
-                      void action(
-                        () =>
-                          root.client.discussionSessions.sendReviewFeedback({
-                            parentSessionId: doc.parentId,
-                            workingDirectory: doc.workspacePath,
-                            threadId: doc.thread,
-                            text: output,
-                          }),
-                        "Sent to parent session",
-                      )
-                    }
-                  >
-                    Send to Parent session
-                  </Button>
-                )}
               </div>
               <p role="status">{notice}</p>
             </>
@@ -455,9 +579,6 @@ export const SemanticReviewView = observer(function SemanticReviewView({
               {doc.subjects[1] && (
                 <p>Also in this change: {doc.subjects.slice(1, 4).join("; ")}.</p>
               )}
-              {doc.notes.map((n) => (
-                <p key={n}>{n}</p>
-              ))}
               {!flow && contracts.length > 0 && (
                 <aside className="border-l-2 border-warning pl-3">
                   <strong>Worth checking:</strong> signatures or declarations changed in{" "}
@@ -475,90 +596,38 @@ export const SemanticReviewView = observer(function SemanticReviewView({
     </div>
   );
   return (
-    <DialogBackdrop
-      ref={dialog}
-      aria-label="Semantic review"
-      // The default dialog grid can size its column to the review's intrinsic width.
-      className="block p-0 phone:p-0"
-      onClose={onClose}
-    >
-      <section className="flex h-full min-h-0 w-full flex-col bg-background text-foreground">
-        <header
-          className={cn(
-            "flex h-12 shrink-0 items-center gap-3 border-b border-border bg-sidebar px-4 text-xs max-[480px]:gap-1.5 max-[480px]:px-2",
-            nativeWindowControls && [
-              nativeWindowControlsInset,
-              "box-content h-title-bar pl-[max(1rem,var(--window-controls-width))] [app-region:drag]",
-            ],
-          )}
-        >
-          <strong className="shrink-0">Review</strong>
-          <span aria-hidden="true">/</span>
-          <span className="min-w-0 flex-1 truncate" title={doc.title}>
-            {doc.title}
-          </span>
-          <span className="shrink-0 whitespace-nowrap">
-            {doc.files.length} files · <span className="text-success">+{stats[0]}</span>{" "}
-            <span className="text-destructive">−{stats[1]}</span>
-          </span>
-          <Button
-            size="sm"
-            className="shrink-0 [app-region:no-drag]"
-            onClick={() => setComplete(!complete)}
-          >
-            {complete ? "← Back to review" : "Complete review →"}
-          </Button>
-        </header>
-        <nav
-          aria-label="Project Session"
-          className="flex shrink-0 items-center gap-3 bg-sidebar/70 px-4 py-2"
-        >
-          <SessionBackButton
-            ref={backButton}
-            destination="Project Session"
-            pending={returning}
-            onClick={() => void back()}
-          />
-          {backError && (
-            <span role="alert" className="text-xs text-destructive">
-              {backError}
-            </span>
-          )}
-        </nav>
-        <div className="min-h-0 flex-1">
-          <WorkspaceChatLayout
-            workspace={workspace}
-            workspaceLabel="Review changes"
-            chatSidebarVisible
-            dedicatedChatSidebar={{ label: "Review Chat", minWorkspaceWidth: 480 }}
-            chatSidebarWidth={chatWidth}
-            onChatSidebarWidthChange={setChatWidth}
-            chatSidebar={
-              <div className="min-h-0 flex-1" onClickCapture={followReviewLink}>
-                {chat ? (
-                  <NestedChat
-                    store={chat}
-                    parentBehavior={
-                      flow
-                        ? {
-                            assistantDisplayText: (partId) =>
-                              partId === flow.openingPartId
-                                ? flow.commentary || "Change flow shown in Overview."
-                                : undefined,
-                          }
-                        : undefined
-                    }
-                  />
-                ) : (
-                  <p role="status" className="p-4">
-                    Opening Review Chat…
-                  </p>
-                )}
-              </div>
-            }
-          />
-        </div>
-      </section>
-    </DialogBackdrop>
+    <div className="min-h-0 flex-1">
+      <WorkspaceChatLayout
+        workspace={workspace}
+        workspaceLabel="Review changes"
+        chatSidebarVisible
+        dedicatedChatSidebar={{ label: "Review Chat", minWorkspaceWidth: 480 }}
+        chatSidebarWidth={chatWidth}
+        onChatSidebarWidthChange={setChatWidth}
+        chatSidebar={
+          <div className="min-h-0 flex-1" onClickCapture={followReviewLink}>
+            {chat ? (
+              <NestedChat
+                store={chat}
+                parentBehavior={
+                  flow
+                    ? {
+                        assistantDisplayText: (partId) =>
+                          partId === flow.openingPartId
+                            ? flow.commentary || "Change flow shown in Overview."
+                            : undefined,
+                      }
+                    : undefined
+                }
+              />
+            ) : (
+              <p role="status" className="p-4">
+                Opening Review Chat…
+              </p>
+            )}
+          </div>
+        }
+      />
+    </div>
   );
 });

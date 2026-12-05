@@ -73,8 +73,9 @@ import type {
 } from "../../contracts/widgets/inline-widget-contract";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 import type {
-  SemanticReviewTarget,
-  SemanticReviewResult,
+  BranchReviewComparison,
+  BranchReviewRange,
+  SemanticReviewSnapshot,
 } from "../../contracts/reviews/semantic-review";
 import type { WorktreeChanges } from "../../contracts/worktrees/worktree-changes";
 import type { VscodeEditorAction } from "../../contracts/vscode/vscode-editor-action";
@@ -139,8 +140,7 @@ type SessionContextMenuAction = {
     | "delete"
     | "move-to-user"
     | "move-to-delegated"
-    | "review-branch"
-    | "review-tree";
+    | "review-branch";
 };
 
 interface ElectronCommands {
@@ -413,10 +413,14 @@ interface ManagedWorktreeCommands {
     options?: ClientCommandOptions,
   ): Promise<void>;
   /** `base` is the user's comparison choice; otherwise the backend infers it. */
-  semanticReview(
-    input: SemanticReviewTarget,
+  resolveBranchReview(
+    input: { workspacePath: string; base: string | undefined },
     options?: ClientCommandOptions,
-  ): Promise<SemanticReviewResult>;
+  ): Promise<BranchReviewComparison>;
+  semanticReview(
+    input: BranchReviewRange,
+    options?: ClientCommandOptions,
+  ): Promise<SemanticReviewSnapshot>;
   inspectChanges(
     input: { workspacePath: string; base: string | undefined },
     options?: ClientCommandOptions,

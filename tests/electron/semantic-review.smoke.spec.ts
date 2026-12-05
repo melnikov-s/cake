@@ -1,4 +1,3 @@
-import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { saveClipboardSnapshot, restoreClipboardSnapshot } from "./clipboard-harness";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -83,95 +82,6 @@ for (const theme of ["light", "dark"] as const)
         "--",
         module,
       );
-      const timestamp = new Date(0).toISOString(),
-        parentSessionId = "session-changes-review",
-        sessionId = "review-child";
-      const sessionPath = cakeWorkspaceSessionDirectory(
-        worktree,
-        join(paths.cakeHome, "pi/sessions"),
-      );
-      await writeFile(
-        join(sessionPath, `1970-01-01T00-00-00-000Z_${sessionId}.jsonl`),
-        [
-          { type: "session", version: 3, id: sessionId, cwd: worktree, timestamp },
-          {
-            type: "message",
-            id: "child-input",
-            parentId: null,
-            timestamp,
-            message: {
-              role: "user",
-              content: "Keep the index separate from unstaged edits.",
-              timestamp: 0,
-            },
-          },
-        ]
-          .map((s) => JSON.stringify(s))
-          .join("\n") + "\n",
-      );
-      // Family startup legitimately removes never-materialized reservations. A retired child has a Pi archive even though its checkout no longer exists.
-      if (theme === "light") {
-        const retired = join(dir, "retired-checkout");
-        const archive = cakeWorkspaceSessionDirectory(
-          retired,
-          join(paths.cakeHome, "pi/resolved-sessions"),
-        );
-        await mkdir(archive, { recursive: true });
-        await writeFile(
-          join(archive, "1970-01-01T00-00-00-000Z_archived-child.jsonl"),
-          [
-            { type: "session", version: 3, id: "archived-child", cwd: retired, timestamp },
-            {
-              type: "message",
-              id: "request",
-              parentId: null,
-              timestamp,
-              message: { role: "user", content: "Review the archived contribution.", timestamp: 0 },
-            },
-          ]
-            .map((e) => JSON.stringify(e))
-            .join("\n") + "\n",
-        );
-      }
-      await writeFile(
-        join(paths.cakeHome, "state/session-families.json"),
-        JSON.stringify({
-          version: 12,
-          data: {
-            families: [
-              {
-                familyId: "family-review",
-                parentSessionId,
-                projectPath: paths.project,
-                workingDirectory: worktree,
-                createdAt: timestamp,
-                children: [
-                  ...(theme === "light"
-                    ? [
-                        {
-                          sessionId: "archived-child",
-                          parentSessionId,
-                          requestId: "archived-request",
-                          workingDirectory: join(dir, "retired-checkout"),
-                          createdAt: timestamp,
-                        },
-                      ]
-                    : []),
-                  {
-                    sessionId,
-                    parentSessionId,
-                    requestId: "child-request",
-                    workingDirectory: worktree,
-                    createdAt: timestamp,
-                  },
-                ],
-              },
-            ],
-            turns: [],
-            spawnedSessions: [],
-          },
-        }),
-      );
       await writeFixtureModels(paths.cakeHome, {
         baseUrl: server.baseUrl,
         provider: "anthropic",
@@ -203,33 +113,14 @@ for (const theme of ["light", "dark"] as const)
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1440);
       await openSession(page, "Review changes");
       await page.getByRole("button", { name: "Review changes · 4 commits", exact: true }).click();
-      const tree = theme === "dark";
-      if (!tree) {
-        await page.getByRole("button", { name: "Review session tree", exact: true }).click();
-        await expect(
-          page.getByText(/No recorded contribution range for child archived-child/),
-        ).toBeVisible();
-        await expect(page.getByRole("dialog", { name: "Semantic review" })).toHaveCount(0);
-        expect(server.assistantRequests).toHaveLength(0);
-      }
-      await page
-        .getByRole("button", { name: tree ? "Review session tree" : "Review branch", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Review branch", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Semantic review" });
       await expect(dialog.getByRole("button", { name: "Overview", exact: true })).toBeVisible();
       await expect.poll(() => server.assistantRequests.length).toBe(1);
       expect(JSON.parse(server.assistantRequests[0]!).tools ?? []).toEqual([]);
-      if (tree)
-        expect(server.assistantRequests[0]).toContain(
-          "Keep the index separate from unstaged edits.",
-        );
-      else
-        expect(server.assistantRequests[0]).not.toContain(
-          "Keep the index separate from unstaged edits.",
-        );
       await expect(dialog.getByText(/Inspect the changes in/)).toBeVisible();
       const flow = dialog.getByRole("region", { name: "Change flow" });
-      if (tree) {
+      if (theme === "dark") {
         await expect(flow.getByRole("button")).toHaveCount(2);
         await flow.getByRole("button", { name: /Use the new width for layout/ }).click();
         await expect(dialog.getByRole("heading", { name: "layout.ts" })).toBeVisible();
@@ -310,7 +201,7 @@ for (const theme of ["light", "dark"] as const)
       await expect(reviewChat).toHaveCSS("width", "240px");
       await split.press("Shift+ArrowLeft");
       await expect(reviewChat).toHaveCSS("width", "288px");
-      if (!tree) {
+      if (theme === "light") {
         await composer.fill(symbolQuestion);
         await expect(dialog.getByRole("button", { name: "About this ×" })).toHaveCount(0);
         await composer.press("Enter");
@@ -380,7 +271,7 @@ for (const theme of ["light", "dark"] as const)
       }
       await dialog.getByRole("button", { name: "Diff", exact: true }).click();
       await expect(dialog.getByText(/diff --git/)).toBeVisible();
-      if (tree) {
+      if (theme === "dark") {
         const diffQuestion = "What changed in the full diff?";
         await composer.fill(diffQuestion);
         await composer.press("Enter");
@@ -417,7 +308,7 @@ for (const theme of ["light", "dark"] as const)
       const revisionIndex = draftIndex + 1;
       expect(server.assistantRequests).toHaveLength(revisionIndex);
       await page.screenshot({ path: info.outputPath(`${theme}-complete.png`) });
-      if (tree) {
+      if (theme === "dark") {
         await composer.fill(revisionQuestion);
         await composer.press("Enter");
         await expect.poll(() => server.assistantRequests.length).toBe(revisionIndex + 1);
@@ -440,16 +331,6 @@ for (const theme of ["light", "dark"] as const)
         await page.screenshot({ path: info.outputPath(`${theme}-revision.png`) });
         await apply.click();
         await expect(output).toHaveValue("Verify the contract.");
-        const edited = "!printf literal-review-feedback";
-        await output.fill(edited);
-        expect(server.assistantRequests).toHaveLength(revisionIndex + 1);
-        await dialog.getByRole("button", { name: "Send to Parent session" }).click();
-        await expect.poll(() => server.assistantRequests.length).toBe(revisionIndex + 2);
-        const parentRequest = server.assistantRequests[revisionIndex + 1]!;
-        expect(parentRequest).toContain(edited);
-        expect(parentRequest).toContain("Show me what’s ready to merge.");
-        expect(parentRequest).not.toContain("You are Review Chat.");
-        expect(parentRequest).not.toContain("Review workspace at submission");
       } else {
         await expect(dialog.getByRole("button", { name: "Send to Parent session" })).toHaveCount(0);
         await dialog.getByRole("button", { name: "← Back to review" }).click();
@@ -472,7 +353,7 @@ for (const theme of ["light", "dark"] as const)
         if (process.platform === "darwin") {
           const lights = await window.evaluate((native) => native.getWindowButtonPosition());
           const bounds = (await back.boundingBox())!;
-          expect(bounds.y).toBeGreaterThanOrEqual(lights!.y + 14);
+          expect(bounds.x).toBeGreaterThan(lights!.x + 3 * 20);
           await expect(header).toHaveCSS("-webkit-app-region", "drag");
         }
         await expect(back).toHaveCSS("-webkit-app-region", "no-drag");

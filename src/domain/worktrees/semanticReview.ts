@@ -1,11 +1,15 @@
 import { createHash } from "node:crypto";
 import { Effect, FileSystem } from "effect";
 import { Git } from "../../services/git/Git";
+import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
+import { inferBase } from "./worktreeChangesBase";
+import { outstandingRange } from "./worktreeOutstandingRange";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
 import { parseNumstat } from "../../services/git/git-numstat";
 import { semanticOutline } from "../../services/git/semantic-outline";
 import type {
+  BranchReviewComparison,
   SemanticReviewFile,
   SemanticReviewSnapshot,
 } from "../../contracts/reviews/semantic-review";
@@ -14,16 +18,54 @@ export function reviewRevision(inputs: readonly unknown[]): string {
   return "v1:" + createHash("sha256").update(JSON.stringify(inputs)).digest("hex");
 }
 
+const error = (message: string) =>
+  new ManagedWorktreeError({ operation: "semanticReview", message });
+
+/** Check the immutable comparison without reading worktree changes, blobs or review history. */
+export const resolveBranchComparison = Effect.fn("SemanticReview.resolveBranchComparison")(
+  function* (input: { workspacePath: string; base?: string | undefined }) {
+    const { workspacePath } = input;
+    if (!(yield* (yield* ProjectAccess).isAllowed(workspacePath)))
+      return yield* error("Project path was not selected by the user");
+    const records = yield* (yield* ManagedWorktrees).records();
+    const normalized = workspacePath.replace(/\/+$/, "");
+    const record = records.find(
+      (entry) =>
+        entry.worktreePath.replace(/\/+$/, "") === normalized &&
+        ((entry.state ?? "active") === "active" || entry.state === "landed"),
+    );
+    const git = yield* Git;
+    const run = (args: readonly string[]) => git.run(workspacePath, args);
+    const branch = (yield* run(["rev-parse", "--abbrev-ref", "HEAD"])).trim();
+    const base = record
+      ? { name: record.baseBranch, ref: `refs/heads/${record.baseBranch}` }
+      : (yield* inferBase(run, { branch, requested: input.base })).base;
+    if (!base || (record && !record.baseCommit))
+      return yield* error("No comparison base for this branch.");
+
+    // Semantic Review uses the actual merge base, not the landing checkpoint
+    // used for unlanded history. Pin both commits before loading the patch.
+    const { base: mergeBase, tip } = yield* outstandingRange(workspacePath, "HEAD", base.ref);
+    return {
+      branch,
+      revision: reviewRevision([workspacePath, base.name, [{ base: mergeBase, tip }]]),
+      range: { workspacePath, baseName: base.name, base: mergeBase, tip },
+    } satisfies BranchReviewComparison;
+  },
+  Effect.mapError((cause) =>
+    cause instanceof ManagedWorktreeError ? cause : error(cause.message),
+  ),
+);
+
 /** Inspect immutable commits only. Restrict paths to the selected project, including subdirectory projects. */
 export const inspect = Effect.fn("SemanticReview.inspect")(function* (input: {
   workspacePath: string;
   base: string;
   tip: string;
   branchBase?: boolean;
+  baseName?: string;
   children?: readonly { base: string; tip: string }[];
 }) {
-  const error = (message: string) =>
-    new ManagedWorktreeError({ operation: "semanticReview", message });
   if (!(yield* (yield* ProjectAccess).isAllowed(input.workspacePath)))
     return yield* error("Project path was not selected by the user");
   const git = yield* Git;
@@ -177,7 +219,7 @@ export const inspect = Effect.fn("SemanticReview.inspect")(function* (input: {
   // (its timestamp can differ each time). Working-tree edits aren't reviewed.
   const revision = reviewRevision([
     input.workspacePath,
-    input.branchBase ? input.base : null,
+    input.baseName ?? (input.branchBase ? input.base : null),
     sources,
   ]);
   return { revision, base, tip, subjects, files } satisfies SemanticReviewSnapshot;

@@ -1,6 +1,7 @@
 import {
-  SemanticReviewTarget,
-  SemanticReviewResult,
+  BranchReviewComparison,
+  BranchReviewRange,
+  SemanticReviewSnapshot,
 } from "../../contracts/reviews/semantic-review";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { Schema } from "effect";
@@ -59,9 +60,17 @@ export const ManagedWorktreeRpc = RpcGroup.make(
     success: Schema.Void,
     error: WorktreeLandingError,
   }),
+  Rpc.make("managedWorktrees.resolveBranchReview", {
+    payload: {
+      workspacePath: BranchReviewRange.fields.workspacePath,
+      base: Schema.optional(Schema.NonEmptyString),
+    },
+    success: BranchReviewComparison,
+    error: ManagedWorktreeError,
+  }),
   Rpc.make("managedWorktrees.semanticReview", {
-    payload: SemanticReviewTarget,
-    success: SemanticReviewResult,
+    payload: BranchReviewRange,
+    success: SemanticReviewSnapshot,
     error: ManagedWorktreeError,
   }),
   Rpc.make("managedWorktrees.inspectChanges", {

@@ -1,7 +1,4 @@
-import { useState } from "react";
-import type { SessionReviewScope } from "../../contracts/application/session-review";
 import { RootStore } from "../stores/RootStore";
-import { describeError } from "../lib/error-details";
 import { observer, useStore } from "r-state-tree/react";
 import { BranchIcon, VsCodeIcon } from "./ui/icons";
 import { Button } from "./ui/button";
@@ -22,24 +19,13 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
 }) {
   const root = useStore(RootStore);
   const review = root.semanticReviewStore;
-  const [reviewError, setReviewError] = useState("");
   const sessionId = store.props.sessionId?.();
-  async function open(scope: SessionReviewScope) {
-    if (!sessionId || review.opening) return;
-    setReviewError("");
-    try {
-      await review.open(sessionId, scope);
-    } catch (error) {
-      setReviewError(describeError(error).message);
-    }
-  }
   const data = store.data;
   if (!data && store.loading && !store.error) return <LoadingState />;
   const dirty = data ? [...data.staged, ...data.unstaged] : [];
   const dirtyCount = new Set(dirty.map((file) => file.path)).size;
   return (
     <div className="h-full overflow-y-auto bg-sidebar/30 pb-4">
-      {reviewError && <Callout variant="error">{reviewError}</Callout>}
       {store.error && <Callout variant="error">{store.error}</Callout>}
       {data && (
         <>
@@ -93,29 +79,13 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
               variant="outline"
               size="sm"
               disabled={!sessionId || !data.branchPointRevision}
-              // Keep focus on the opener until the dialog can take and later restore it.
-              aria-disabled={review.opening || undefined}
-              className="aria-disabled:opacity-45"
-              onClick={() => void open("branch")}
+              onClick={() => {
+                if (sessionId) void review.open(sessionId).catch(() => undefined);
+              }}
             >
               Review branch
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!sessionId}
-              aria-disabled={review.opening || undefined}
-              className="aria-disabled:opacity-45"
-              onClick={() => void open("tree")}
-            >
-              Review session tree
-            </Button>
           </div>
-          {review.opening && (
-            <p role="status" className="px-4 text-xs">
-              Opening review…
-            </p>
-          )}
           <section aria-label="Contribution" className="pb-3">
             <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
               <span title="Net committed edits attributable to this worktree; uncommitted edits excluded">

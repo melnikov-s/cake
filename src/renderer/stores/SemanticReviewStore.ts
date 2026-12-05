@@ -1,16 +1,14 @@
-import { Store } from "r-state-tree";
-import type { SessionReviewScope } from "../../contracts/application/session-review";
-import {
-  reviewTranscriptText,
-  type SemanticReviewResult,
-  type SemanticReviewTarget,
+import { Store, observable } from "r-state-tree";
+import type {
+  BranchReviewComparison,
+  SemanticReviewSnapshot,
 } from "../../contracts/reviews/semantic-review";
-import type { WorktreeChanges } from "../../contracts/worktrees/worktree-changes";
 import { reviewPatchMaterial, type ReviewDocument, type ReviewFile } from "../lib/semantic-review";
 import {
   initialReviewQuestion,
   reviewFlowMaterialHeader,
 } from "../../contracts/reviews/review-flow";
+import { describeError } from "../lib/error-details";
 import { ClientContext } from "./context/ClientContext";
 import type { ReviewsStore } from "./ReviewsStore";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
@@ -20,85 +18,161 @@ interface SemanticReviewStoreProps {
   catalog: SessionCatalogStore;
   registry: SessionRegistryStore;
   reviews: ReviewsStore;
+  navigationContext(): string;
 }
 
-/** One window's review, independent of whichever conversation and accessory are visible. */
+interface ReviewRequest {
+  id: number;
+  sessionId: string;
+}
+
+export type SemanticReviewSurfaceState = ReviewRequest &
+  (
+    | { kind: "loading" }
+    | { kind: "error"; message: string }
+    | { kind: "ready"; cacheKey: string; document: ReviewDocument }
+  );
+
+interface PreparedReview {
+  revision: string;
+  pending: Promise<ReviewDocument>;
+  document?: ReviewDocument;
+}
+
+function cacheKey(session: { sessionId: string; projectPath: string; workingDirectory: string }) {
+  return JSON.stringify([session.sessionId, session.projectPath, session.workingDirectory]);
+}
+
+/** Presentation follows navigation; prepared documents and Review Chat outlive the view. */
 export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
-  document: ReviewDocument | undefined;
-  opening = false;
+  surface: SemanticReviewSurfaceState | undefined;
+  private requestId = 0;
+  private opening:
+    | { sessionId: string; result: ReturnType<SemanticReviewStore["openBranch"]> }
+    | undefined;
+  private readonly prepared = observable(new Map<string, PreparedReview>());
+
+  constructor(props: SemanticReviewStore["props"]) {
+    super(props);
+    this.reaction(() => this.props.navigationContext(), this.close);
+  }
 
   close = () => {
-    this.document = undefined;
+    this.requestId += 1;
+    this.opening = undefined;
+    this.surface = undefined;
   };
 
-  async open(sessionId: string, scope: SessionReviewScope) {
-    if (this.opening) throw new Error("A Semantic Review is already opening.");
-    if (this.document)
-      throw new Error("Close the current Semantic Review before starting another.");
-    this.opening = true;
+  complete(id: number) {
+    const surface = this.surface;
+    if (surface?.kind === "ready" && surface.id === id) this.prepared.delete(surface.cacheKey);
+  }
+
+  open(sessionId: string) {
+    if (this.opening?.sessionId === sessionId) return this.opening.result;
+    const request = { id: ++this.requestId, sessionId };
+    const result = this.openBranch(request);
+    const opening = { sessionId, result };
+    this.opening = opening;
+    const clear = () => {
+      if (this.opening === opening) this.opening = undefined;
+    };
+    void result.then(clear, clear);
+    return result;
+  }
+
+  private isCurrent(request: ReviewRequest) {
+    return !this.signal.aborted && this.requestId === request.id;
+  }
+
+  private requireCurrentSource(request: ReviewRequest, key: string) {
+    if (!this.isCurrent(request)) throw new Error("Review opening was dismissed.");
+    const { catalog } = this.props;
+    const current = catalog.find(request.sessionId);
+    if (
+      catalog.resolutionState(request.sessionId) === true ||
+      (current && cacheKey(current) !== key)
+    )
+      throw new Error("The source Project Session changed while opening its review.");
+  }
+
+  private async openBranch(request: ReviewRequest) {
+    const { sessionId } = request;
+    const { catalog, registry } = this.props;
+    const known = catalog.find(sessionId);
+    const warm = known && this.prepared.get(cacheKey(known))?.document;
+    // With a candidate in memory, keep the origin in place for the cheap Git
+    // check. Do not flash a skeleton or show a stale patch while checking refs.
+    this.surface = warm ? undefined : { ...request, kind: "loading" };
     try {
-      const { catalog, registry } = this.props;
-      const target = await catalog.lookup(sessionId);
+      const target = warm ? known : await catalog.lookup(sessionId);
       if (
         !target ||
         target.sessionId !== sessionId ||
         target.resolved ||
         target.draft ||
         target.pending ||
+        catalog.resolutionState(sessionId) === true ||
         registry.isForkPreview(sessionId)
       )
         throw new Error("Semantic Review requires a non-resolved, saved Project Session.");
+      if (!this.isCurrent(request)) throw new Error("Review opening was dismissed.");
 
       const owner = target.workingDirectory;
+      const key = cacheKey(target);
       const existing = registry.peekSession(sessionId);
       const base =
         existing?.workspacePath === owner ? existing.changesStore.selectedBase : undefined;
-      const initial = await ClientContext.consume(this)!.managedWorktrees.inspectChanges(
+      const comparison = await ClientContext.consume(this)!.managedWorktrees.resolveBranchReview(
         { workspacePath: owner, base },
         { signal: this.signal },
       );
-      let reviewTarget: SemanticReviewTarget;
-      if (scope === "branch") {
-        if (!initial.base || !initial.branchPointRevision)
-          throw new Error("No comparison base for this branch.");
-        reviewTarget = {
-          kind: "branch",
-          workspacePath: owner,
-          base: initial.base,
-          tip: initial.headRevision,
+      this.requireCurrentSource(request, key);
+      let entry = this.prepared.get(key);
+      if (entry?.revision !== comparison.revision) {
+        registry.load(sessionId, owner);
+        const fresh: PreparedReview = {
+          revision: comparison.revision,
+          pending: this.prepare(sessionId, comparison),
         };
-      } else {
-        reviewTarget = { kind: "tree", workspacePath: owner, parentSessionId: sessionId };
+        this.prepared.set(key, fresh);
+        void fresh.pending.then(
+          (document) => {
+            fresh.document = document;
+          },
+          () => {
+            if (this.prepared.get(key) === fresh) this.prepared.delete(key);
+          },
+        );
+        entry = fresh;
       }
-      registry.load(sessionId, owner);
-      this.document = await this.openReview(sessionId, initial, reviewTarget);
-      return { sessionId, workspacePath: owner, scope };
-    } finally {
-      this.opening = false;
+      if (!entry.document) this.surface = { ...request, kind: "loading" };
+      const document = entry.document ?? (await entry.pending);
+      this.requireCurrentSource(request, key);
+      this.surface = { ...request, kind: "ready", cacheKey: key, document };
+      return { sessionId, workspacePath: owner, scope: "branch" as const };
+    } catch (error) {
+      if (this.isCurrent(request))
+        this.surface = { ...request, kind: "error", message: describeError(error).message };
+      throw error;
     }
   }
 
-  private async openReview(
-    parentId: string,
-    initial: WorktreeChanges,
-    reviewTarget: SemanticReviewTarget,
+  private async prepare(
+    sessionId: string,
+    comparison: BranchReviewComparison,
   ): Promise<ReviewDocument> {
-    const { kind: target, workspacePath: owner } = reviewTarget;
+    const { range, branch } = comparison;
+    const { workspacePath, baseName } = range;
     const client = ClientContext.consume(this)!;
-    const snap = await client.managedWorktrees.semanticReview(reviewTarget, {
-      signal: this.signal,
-    });
-    const title =
-      target === "tree"
-        ? `${initial.branch} · Parent + ${snap.members.length - 1} child session${snap.members.length === 2 ? "" : "s"}`
-        : `${initial.branch} → ${reviewTarget.base}`;
-    const notes: string[] = [];
-    const parent = { sessionId: parentId, workingDirectory: owner };
-    const files = snap.files.map((f) => ({ ...f, key: f.path, branch: initial.branch }));
+    const snap = await client.managedWorktrees.semanticReview(range, { signal: this.signal });
+    const title = `${branch} → ${baseName}`;
+    const parent = { sessionId, workingDirectory: workspacePath };
+    const files = snap.files.map((f) => ({ ...f, key: f.path, branch }));
     const reviews = this.props.reviews;
     const thread =
-      (await reviews.findSemanticReview(parent, target, snap.revision)) ??
-      (await this.startReview(parent, target, title, snap, files, notes));
+      (await reviews.findBranchReview(parent, snap.revision)) ??
+      (await this.startReview(parent, title, snap, files));
     const review = thread ? reviews.discussionSession(thread) : undefined;
     if (!thread || !review) throw new Error("Review Chat did not start.");
     const material = review.thread.anchor.diff;
@@ -107,57 +181,21 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
       : [];
     return {
       title,
-      target,
-      parentId,
-      workspacePath: owner,
+      parentId: sessionId,
+      workspacePath,
       files,
       flowLinks,
       subjects: [...snap.subjects],
-      notes,
       thread,
     };
   }
 
   private async startReview(
     parent: { sessionId: string; workingDirectory: string },
-    target: SessionReviewScope,
     title: string,
-    snap: SemanticReviewResult,
+    snap: SemanticReviewSnapshot,
     files: ReviewFile[],
-    notes: string[],
   ) {
-    const client = ClientContext.consume(this)!;
-    const options = { signal: this.signal };
-    const context: string[] = [];
-    if (target === "tree")
-      for (const { sessionId: id, workingDirectory } of snap.members) {
-        const summary = this.props.catalog.find(id);
-        let excerpts =
-          this.props.registry
-            .peekSession(id)
-            ?.canonicalParts.flatMap((p) =>
-              p.kind === "text" && p.status === "complete" ? [p.text] : [],
-            ) ?? [];
-        if (!excerpts.length) {
-          try {
-            const preview = await client.projectSessions.inspect(
-              { workingDirectory, sessionId: id },
-              options,
-            );
-            excerpts = reviewTranscriptText(preview.parts);
-          } catch {
-            notes.push("Transcript unavailable: " + (summary?.title ?? id));
-          }
-        }
-        context.push(
-          (summary?.title ?? id) +
-            ": " +
-            excerpts
-              .slice(-5)
-              .map((s) => s.slice(-1100))
-              .join("\n"),
-        );
-      }
     const index = snap.files
       .map(
         (f) =>
@@ -166,15 +204,15 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
       .join("\n");
     const { links, patches } = reviewPatchMaterial(files);
     const flow = links.length ? `${reviewFlowMaterialHeader}${links.join("\n")}\n\n` : "";
-    const subjects = [title, ...snap.subjects, ...notes].join("\n").slice(0, 8000);
-    const material = `${flow}${subjects}\nChanged files:\n${index.slice(0, 48000)}\nSession context:\n${context.join("\n").slice(0, 30000)}\nPatches (bounded):\n${patches}`;
+    const subjects = [title, ...snap.subjects].join("\n").slice(0, 8000);
+    const material = `${flow}${subjects}\nChanged files:\n${index.slice(0, 48000)}\nPatches (bounded):\n${patches}`;
     this.signal.throwIfAborted();
     return this.props.reviews.createThreadForSession(
       parent,
       {
         view: "semantic-review",
         path: title,
-        semanticTarget: target,
+        semanticTarget: "branch",
         semanticRevision: snap.revision,
         start: { diffLine: 0 },
         end: { diffLine: 0 },

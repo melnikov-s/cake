@@ -1,15 +1,14 @@
-import { uiPartSchema } from "../conversations/session-contract";
-import { Schema, Option } from "effect";
+import { Schema } from "effect";
 
-/** Decode only canonical transcript parts; tool activity never becomes review rationale. */
-export function reviewTranscriptText(parts: readonly Schema.Json[]) {
-  return parts.flatMap((p) => {
-    const part = Schema.decodeUnknownOption(uiPartSchema)(p);
-    return Option.isSome(part) && part.value.kind === "text" && part.value.status === "complete"
-      ? [part.value.text]
-      : [];
-  });
-}
+const commitHash = Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/));
+
+export const BranchReviewRange = Schema.Struct({
+  workspacePath: Schema.NonEmptyString,
+  baseName: Schema.NonEmptyString,
+  base: commitHash,
+  tip: commitHash,
+});
+export interface BranchReviewRange extends Schema.Schema.Type<typeof BranchReviewRange> {}
 
 export const SemanticReviewTarget = Schema.Union([
   Schema.Struct({
@@ -47,6 +46,13 @@ export interface SemanticReviewFile extends Schema.Schema.Type<typeof SemanticRe
 /** Versioned digest of the immutable Git inputs and comparison scope. */
 export const SemanticReviewRevision = Schema.String.check(Schema.isPattern(/^v1:[a-f0-9]{64}$/));
 
+export const BranchReviewComparison = Schema.Struct({
+  branch: Schema.NonEmptyString,
+  revision: SemanticReviewRevision,
+  range: BranchReviewRange,
+});
+export interface BranchReviewComparison extends Schema.Schema.Type<typeof BranchReviewComparison> {}
+
 export const SemanticReviewSnapshot = Schema.Struct({
   revision: SemanticReviewRevision,
   base: Schema.String,
@@ -55,10 +61,3 @@ export const SemanticReviewSnapshot = Schema.Struct({
   files: Schema.Array(SemanticReviewFile),
 });
 export interface SemanticReviewSnapshot extends Schema.Schema.Type<typeof SemanticReviewSnapshot> {}
-export const SemanticReviewResult = Schema.Struct({
-  ...SemanticReviewSnapshot.fields,
-  members: Schema.Array(
-    Schema.Struct({ sessionId: Schema.NonEmptyString, workingDirectory: Schema.NonEmptyString }),
-  ),
-});
-export interface SemanticReviewResult extends Schema.Schema.Type<typeof SemanticReviewResult> {}

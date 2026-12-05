@@ -373,6 +373,12 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.managedWorktrees.setAutoMerge({ projectPath, enabled }),
           options,
         ),
+      resolveBranchReview: (input, options) =>
+        execute(
+          "managedWorktrees.resolveBranchReview",
+          (client) => client.managedWorktrees.resolveBranchReview(input),
+          options,
+        ),
       semanticReview: (input, options) =>
         execute(
           "managedWorktrees.semanticReview",

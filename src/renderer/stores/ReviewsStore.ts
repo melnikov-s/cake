@@ -292,9 +292,8 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
   }
 
   /** Look up the durable comparison, without depending on this window's catalog lifecycle. */
-  async findSemanticReview(
+  async findBranchReview(
     context: { sessionId: string; workingDirectory: string },
-    scope: "branch" | "tree",
     revision: string,
   ) {
     const threads = await this.client.discussionSessions.list(
@@ -311,7 +310,7 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
       (thread) =>
         thread.sidecarSessionId &&
         thread.anchor.view === "semantic-review" &&
-        thread.anchor.semanticTarget === scope &&
+        thread.anchor.semanticTarget === "branch" &&
         thread.anchor.semanticRevision === revision,
     );
     if (!match) return undefined;

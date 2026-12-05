@@ -170,8 +170,7 @@ export function browserMenus(
         action === "delete" ||
         action === "move-to-user" ||
         action === "move-to-delegated" ||
-        action === "review-branch" ||
-        action === "review-tree"
+        action === "review-branch"
         ? { action }
         : undefined;
     },

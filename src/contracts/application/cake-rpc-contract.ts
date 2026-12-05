@@ -883,7 +883,6 @@ const cakeRpcResultSchemas = {
         "move-to-user",
         "move-to-delegated",
         "review-branch",
-        "review-tree",
       ]),
     ),
   }),

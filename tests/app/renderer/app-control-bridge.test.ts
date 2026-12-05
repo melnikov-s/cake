@@ -102,7 +102,7 @@ describe("AppControlRegistry", () => {
     });
     const host = fixture.root.applicationControlStore.props.host;
     const permission = vi.spyOn(host.sessions, "navigationEnabled").mockReturnValue(false);
-    const input = { sessionId: "missing", scope: "tree" };
+    const input = { sessionId: "missing", scope: "branch" };
     expect(await fixture.invoke("sessions.review", input)).toMatchObject({
       ok: false,
       command: "sessions.review",
@@ -114,6 +114,9 @@ describe("AppControlRegistry", () => {
     await expect(fixture.invoke("sessions.review", { sessionId: "target" })).rejects.toThrow(
       /scope/,
     );
+    await expect(fixture.invoke("sessions.review", { ...input, scope: "tree" })).rejects.toThrow(
+      /scope/,
+    );
     expect(lookup).not.toHaveBeenCalled();
     expect(await fixture.invoke("sessions.review", input)).toEqual({
       ok: false,
@@ -122,8 +125,11 @@ describe("AppControlRegistry", () => {
     });
     expect(lookup).toHaveBeenCalledWith({ sessionId: "missing" }, expect.anything());
     expect(semanticReview).not.toHaveBeenCalled();
-    expect(fixture.root.semanticReviewStore.document).toBeUndefined();
-    expect(fixture.root.semanticReviewStore.opening).toBe(false);
+    expect(fixture.root.semanticReviewStore.surface).toMatchObject({
+      kind: "error",
+      sessionId: "missing",
+      message: "Project Session not found.",
+    });
   });
 
   it("reuses immutable discovery schemas across repeated global and assistant queries", () => {

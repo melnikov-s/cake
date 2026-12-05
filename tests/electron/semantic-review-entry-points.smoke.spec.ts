@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -20,7 +20,7 @@ import { openProjectChat, openSessionById, showSessions } from "./fixtures/works
 const targetId = "session-changes-review";
 const elsewhereId = "elsewhere";
 
-test("returns to the reviewed session and reuses only matching saved review discussions", async ({}, info) => {
+test("opens branch review from all entry points and reuses only matching preparation and saved discussions", async ({}, info) => {
   test.setTimeout(120_000);
   const followup = "Remember this discussion when I reopen the review.";
   const followupReply = "This answer belongs to the original review.";
@@ -52,7 +52,7 @@ test("returns to the reviewed session and reuses only matching saved review disc
       if (coordinatorReceipts.length === 1)
         return fixtureCakeCall("open-review", {
           command: "sessions.review",
-          input: { sessionId: targetId, scope: "tree" },
+          input: { sessionId: targetId, scope: "branch" },
         });
       return fixtureTextReply("Review request completed.");
     },
@@ -95,6 +95,27 @@ test("returns to the reviewed session and reuses only matching saved review disc
     const state = JSON.parse(await readFile(statePath, "utf8"));
     Object.assign(state.data, fixtureDefaultPreset(model));
     await writeFile(statePath, JSON.stringify(state));
+    // Hold only the expensive snapshot, not the lightweight revision probe.
+    const bin = join(dir, "bin");
+    const gate = join(dir, "hold-review");
+    const preparationLog = join(dir, "preparation.log");
+    const realGit = (await promisify(execFile)("/bin/sh", ["-c", "command -v git"])).stdout.trim();
+    await mkdir(bin);
+    await writeFile(gate, "");
+    await writeFile(preparationLog, "");
+    await writeFile(
+      join(bin, "git"),
+      `#!/bin/sh
+if [ "$1" = "--literal-pathspecs" ] && [ "$2" = "diff" ] && [ "$7" = "--raw" ]; then
+  echo prepare >> "$CAKE_TEST_REVIEW_LOG"
+  while [ -e "$CAKE_TEST_REVIEW_GATE" ]; do sleep 0.05; done
+fi
+exec "$CAKE_TEST_REAL_GIT" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const preparationCount = async () =>
+      (await readFile(preparationLog, "utf8")).trim().split("\n").filter(Boolean).length;
     const cwd = resolve(import.meta.dirname, "../..");
     const launch = () =>
       electron.launch({
@@ -103,6 +124,10 @@ test("returns to the reviewed session and reuses only matching saved review disc
         env: {
           ...process.env,
           CAKE_ELECTRON_SMOKE: "1",
+          PATH: `${bin}:${process.env.PATH}`,
+          CAKE_TEST_REAL_GIT: realGit,
+          CAKE_TEST_REVIEW_GATE: gate,
+          CAKE_TEST_REVIEW_LOG: preparationLog,
           CAKE_HOME: paths.cakeHome,
           CAKE_ELECTRON_USER_DATA: paths.userData,
           PI_CODING_AGENT_DIR: join(paths.cakeHome, "pi"),
@@ -120,15 +145,33 @@ test("returns to the reviewed session and reuses only matching saved review disc
     const targetRow = workspace.locator(
       `.session-item[data-session-id="${targetId}"] .session-row`,
     );
-    await chooseNextNativeMenuItem(app, "Review branch");
-    await targetRow.click({ button: "right" });
+    const openRowReview = async () => {
+      await chooseNextNativeMenuItem(app!, "Review branch");
+      await targetRow.click({ button: "right" });
+    };
+    await openRowReview();
+    const loading = dialog.getByRole("status", { name: "Preparing branch review in progress" });
+    const back = dialog.getByRole("button", { name: "Back to Project Session" });
+    await expect(loading).toBeVisible();
+    await expect.poll(preparationCount).toBe(1);
+    await expect(back).toBeFocused();
+    await page.screenshot({ path: info.outputPath("branch-review-loading.png") });
+    await back.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.locator(`[data-slot="session-pane"][data-session-id="${elsewhereId}"]`),
+    ).toBeVisible();
+    await openRowReview();
+    await expect(loading).toBeVisible();
+    await unlink(gate);
     const header = dialog.locator("header").first();
     const title = header.getByText(`${longReviewBranch} → main`, { exact: true });
     const counts = header.getByText(/^3 files ·/);
     const complete = header.getByRole("button", { name: "Complete review →" });
-    const back = dialog.getByRole("button", { name: "Back to Project Session" });
+    await expect(complete).toBeVisible();
     await expect(back).toBeFocused();
-    await expect(header.getByRole("button")).toHaveCount(1);
+    await expect(header.getByRole("button")).toHaveCount(2);
+    expect((await back.boundingBox())!.width).toBeLessThan(100);
     for (const control of [title, counts, back, complete])
       await expect(control).toBeInViewport({ ratio: 1 });
     expect(await title.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
@@ -137,24 +180,17 @@ test("returns to the reviewed session and reuses only matching saved review disc
       const bounds = (await back.boundingBox())!;
       const bar = (await header.boundingBox())!;
       expect(bar.y + bar.height).toBeGreaterThanOrEqual(lights!.y + 14);
-      expect(bounds.y).toBeGreaterThanOrEqual(bar.y + bar.height);
-      expect(bounds.x).toBeLessThan(lights!.x + 14);
+      expect(bounds.y).toBeLessThan(bar.y + bar.height);
+      expect(bounds.x).toBeGreaterThan(lights!.x + 3 * 20);
       await expect(header).toHaveCSS("-webkit-app-region", "drag");
     }
     await expect(back).toHaveCSS("-webkit-app-region", "no-drag");
     await expect(complete).toHaveCSS("-webkit-app-region", "no-drag");
-    await complete.click();
-    await expect(dialog.getByRole("textbox", { name: "Review output prompt" })).toBeVisible();
-    await header.getByRole("button", { name: "← Back to review" }).click();
-    await expect(
-      dialog
-        .getByRole("navigation", { name: "Changed files" })
-        .getByRole("button", { name: /review-pane\.ts/ }),
-    ).toBeVisible();
     await expect(dialog.getByText(reviewReply(1))).toBeVisible();
-    expect(await chosenNativeMenuLabels(app)).toEqual(
-      expect.arrayContaining(["Review branch", "Review session tree"]),
-    );
+    expect(await preparationCount()).toBe(1);
+    expect(
+      (await chosenNativeMenuLabels(app)).filter((label) => label.startsWith("Review ")),
+    ).toEqual(["Review branch"]);
     await page.screenshot({ path: info.outputPath("row-branch-review.png") });
     await back.click();
     const reviewedSession = page.locator(
@@ -167,8 +203,10 @@ test("returns to the reviewed session and reuses only matching saved review disc
     await window.evaluate((native) => native.setContentSize(1440, 860));
     await page.getByRole("button", { name: "Review changes · 3 commits", exact: true }).click();
     const openBranch = page.getByRole("button", { name: "Review branch", exact: true });
+    await expect(page.getByRole("button", { name: "Review session tree" })).toHaveCount(0);
     await openBranch.click();
     await expect(dialog.getByText(reviewReply(1))).toBeVisible();
+    expect(await preparationCount()).toBe(1);
     expect(reviews).toHaveLength(1);
     const chat = dialog.getByRole("combobox", { name: "Ask Review Chat" });
     await chat.fill(followup);
@@ -182,27 +220,46 @@ test("returns to the reviewed session and reuses only matching saved review disc
     const projectChat = page.getByRole("combobox", { name: "Message Project Chat" });
     await projectChat.fill("Open Semantic Review for the fixture Project Session.");
     await projectChat.press("Enter");
-    await expect(
-      dialog.getByText(`${longReviewBranch} · Parent + 0 child sessions`, { exact: true }),
-    ).toBeVisible();
-    await expect(dialog.getByText(reviewReply(2))).toBeVisible();
-    await expect(dialog.getByText(followupReply)).toHaveCount(0);
+    await expect(dialog.getByText(`${longReviewBranch} → main`, { exact: true })).toBeVisible();
+    await expect(dialog.getByText(followupReply)).toBeVisible();
+    expect(await preparationCount()).toBe(1);
     await expect.poll(() => coordinatorReceipts.length).toBe(2);
     expect(coordinatorReceipts[0]).toContain("tool-free Review Chat");
     expect(JSON.parse(coordinatorReceipts[1]!)).toEqual({
       ok: true,
       command: "sessions.review",
-      opened: { sessionId: targetId, workspacePath: worktree, scope: "tree" },
+      opened: { sessionId: targetId, workspacePath: worktree, scope: "branch" },
     });
-    expect(reviews).toHaveLength(2);
-    for (const { tools } of reviews) expect(tools ?? []).toEqual([]);
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]?.tools ?? []).toEqual([]);
     expect(reviews[0]?.body).not.toContain("Show me what’s ready to merge.");
-    expect(reviews[1]?.body).toContain("Show me what’s ready to merge.");
     expect(coordinatorReceipts[1]).not.toContain("Show me what’s ready to merge.");
-    await page.screenshot({ path: info.outputPath("project-chat-tree-review.png") });
+    await complete.click();
+    await expect(dialog.getByRole("textbox", { name: "Review output prompt" })).toBeVisible();
     await back.click();
     await expect(reviewedSession).toBeVisible();
     await expect(reviewedSession.getByRole("combobox")).toBeFocused();
+    if (!(await openBranch.isVisible()))
+      await page.getByRole("button", { name: "Review changes · 3 commits", exact: true }).click();
+    await openBranch.click();
+    await expect(dialog.getByText(followupReply)).toBeVisible();
+    expect(await preparationCount()).toBe(2);
+    expect(reviews).toHaveLength(1);
+    await back.click();
+
+    // A saved session on main has no branch base. Back must restore the origin.
+    const sessionsPanel = await showSessions(page);
+    const mainRow = sessionsPanel.locator(
+      `.session-item[data-session-id="${elsewhereId}"] .session-row`,
+    );
+    await chooseNextNativeMenuItem(app, "Review branch");
+    await mainRow.click({ button: "right" });
+    await expect(dialog.getByRole("alert")).toHaveText("No comparison base for this branch.");
+    await page.screenshot({ path: info.outputPath("branch-review-error.png") });
+    await back.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(reviewedSession).toBeVisible();
+    expect(await preparationCount()).toBe(2);
 
     // Relaunch without a live renderer catalog and reopen from a different session.
     await app.close();
@@ -224,24 +281,28 @@ test("returns to the reviewed session and reuses only matching saved review disc
 
     await openSavedBranch();
     await expect(reopenedDialog.getByText(followupReply)).toBeVisible();
-    expect(reviews).toHaveLength(2);
+    expect(await preparationCount()).toBe(3);
+    expect(reviews).toHaveLength(1);
     await dismiss();
 
     await writeFile(join(worktree, "fresh.ts"), "export const fresh = true;\n");
     await git("add", "fresh.ts");
     await git("commit", "--only", "fresh.ts", "-m", "Change committed review inputs");
     await openSavedBranch();
-    await expect(reopenedDialog.getByText(reviewReply(3))).toBeVisible();
+    await expect(reopenedDialog.getByText(reviewReply(2))).toBeVisible();
     await expect(reopenedDialog.getByText(followupReply)).toHaveCount(0);
-    expect(reviews).toHaveLength(3);
+    expect(await preparationCount()).toBe(4);
+    expect(reviews).toHaveLength(2);
     await dismiss();
 
     // Restore only HEAD in this isolated fixture (not its index or working tree).
     await git("reset", "--soft", originalTip);
     await openSavedBranch();
     await expect(reopenedDialog.getByText(followupReply)).toBeVisible();
-    expect(reviews).toHaveLength(3);
+    expect(await preparationCount()).toBe(5);
+    expect(reviews).toHaveLength(2);
   } finally {
+    await rm(join(dir, "hold-review"), { force: true });
     await app?.close();
     await server.close();
     await rm(dir, { recursive: true, force: true });

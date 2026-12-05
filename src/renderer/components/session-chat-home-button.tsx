@@ -4,7 +4,7 @@ import { RootStore } from "../stores/RootStore";
 import { IconButton } from "./ui/icon-button";
 import { ArrowLeftIcon } from "./ui/icons";
 
-export function SessionBackButton({
+function SessionBackButton({
   ref,
   destination,
   onClick,

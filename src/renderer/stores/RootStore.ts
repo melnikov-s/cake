@@ -1082,8 +1082,8 @@ export class RootStore extends Store<{
   get sidebarStore(): SidebarStore {
     return createStore(SidebarStore, {
       catalog: this.sessionCatalogStore,
-      openReview: async (sessionId, scope) => {
-        await this.semanticReviewStore.open(sessionId, scope);
+      openReview: async (sessionId) => {
+        await this.semanticReviewStore.open(sessionId);
       },
       createAutomation: (projectPath) =>
         this.navigationStore.createAutomation({ _tag: "Project", projectPath }),
@@ -1104,6 +1104,16 @@ export class RootStore extends Store<{
       catalog: this.sessionCatalogStore,
       registry: this.sessionRegistry,
       reviews: this.reviewsStore,
+      navigationContext: () => {
+        const shell = this.appShellStore;
+        const session = this.workspaceSession;
+        return JSON.stringify([
+          shell.workspace,
+          shell.activeConversation?.sessionId,
+          session && "workspacePath" in session ? session.workspacePath : undefined,
+          session?.presentationMode,
+        ]);
+      },
     });
   }
 
@@ -1405,7 +1415,7 @@ export class RootStore extends Store<{
         requireProjectSessionWorkingDirectory: (sessionId) =>
           this.requireProjectSessionWorkingDirectory(sessionId),
         prepareSessionChat: (sessionId) => this.prepareSessionChat(sessionId),
-        openReview: (sessionId, scope) => this.semanticReviewStore.open(sessionId, scope),
+        openReview: (sessionId) => this.semanticReviewStore.open(sessionId),
         navigationStore: this.navigationStore,
         sessionRetirementStore: this.sessionRetirementStore,
       }),

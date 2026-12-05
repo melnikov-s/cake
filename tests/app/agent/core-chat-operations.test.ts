@@ -97,7 +97,7 @@ describe("core coordinator calling reference", () => {
     expect(inputSchema("sessions.review")).toMatchObject({
       properties: {
         sessionId: { type: "string" },
-        scope: { enum: ["branch", "tree"] },
+        scope: { enum: ["branch"] },
       },
       required: ["sessionId", "scope"],
     });
