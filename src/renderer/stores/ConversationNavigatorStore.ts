@@ -49,8 +49,10 @@ export class ConversationNavigatorStore extends Store<{
   open(target: ConversationNavigationTarget): void | Promise<void>;
 }> {
   @snapshot private readonly collapsed: Record<string, boolean> = observable({});
+  @snapshot private readonly mySessionsCollapsed: Record<string, boolean> = observable({});
   private readonly queries: Record<string, string> = observable({});
   private readonly searchCollapsed: Record<string, boolean> = observable({});
+  private readonly mySessionsSearchCollapsed: Record<string, boolean> = observable({});
   private readonly trees = observable(
     new Map<string, ReadonlySignal<ConversationNavigationTree>>(),
   );
@@ -62,6 +64,10 @@ export class ConversationNavigatorStore extends Store<{
   );
   /** Per node/owner working state, so a heading re-reads cached descendants instead of rescanning them. */
   readonly #workingNodes = new WeakMap<ConversationNavigationNode, ReadonlySignal<boolean>>();
+  readonly #mySessionsWorkingNodes = new WeakMap<
+    ConversationNavigationNode,
+    ReadonlySignal<boolean>
+  >();
   readonly #ownedWorking = new Map<string, ReadonlySignal<boolean>>();
   readonly #sidecarTargets = new WeakMap<
     DiscussionCatalog,
@@ -139,7 +145,8 @@ export class ConversationNavigatorStore extends Store<{
           ? sessions.filter(({ sessionId }) => list.sessionKindForDisplay(sessionId) === "user")
           : sessions,
         resolved,
-        cakeChats: model.cakeChatCatalog.sessions,
+        // My Sessions shows family edges only, never grouping under Project Chat.
+        cakeChats: mine ? [] : model.cakeChatCatalog.sessions,
         conversations: [
           ...model.projectConversations,
           ...model.cakeChatConversations,
@@ -163,20 +170,23 @@ export class ConversationNavigatorStore extends Store<{
    * Work is recursive and independent of disclosure; unread and outcomes stay with their owner.
    * Cached per node: a Project Chat heading over every Session must not rescan them all per render.
    */
-  effectiveWorking(node: ConversationNavigationNode): boolean {
-    let working = this.#workingNodes.get(node);
+  effectiveWorking(node: ConversationNavigationNode, mine = false): boolean {
+    const cache = mine ? this.#mySessionsWorkingNodes : this.#workingNodes;
+    let working = cache.get(node);
     if (!working) {
       working = computed(() => {
         // Read every child: short-circuiting would release later children's caches.
-        const children = node.children.map((child) => this.effectiveWorking(child));
+        const children = node.children.map((child) => this.effectiveWorking(child, mine));
         return (
           node.running ||
           isActiveSessionActivity(node.activity) ||
           children.includes(true) ||
+          (mine &&
+            isActiveSessionActivity(this.props.metadata.sessionActivity(node.target.sessionId))) ||
           (node.target.kind !== "subagent" && this.ownedWorking(node.target.sessionId))
         );
       });
-      this.#workingNodes.set(node, working);
+      cache.set(node, working);
     }
     return working.value;
   }
@@ -604,7 +614,9 @@ export class ConversationNavigatorStore extends Store<{
     for (const key of keys) {
       // A selection overrides a manual close, but keeps a manual open when we leave the project.
       if (this.collapsed[key] === true) delete this.collapsed[key];
+      if (this.mySessionsCollapsed[key] === true) delete this.mySessionsCollapsed[key];
       delete this.searchCollapsed[key];
+      delete this.mySessionsSearchCollapsed[key];
     }
     if (group) {
       delete this.searchCollapsed[group];
@@ -625,7 +637,8 @@ export class ConversationNavigatorStore extends Store<{
 
   setQuery(projectPath: string | undefined, query: string, mine = false) {
     this.queries[this.scopeKey(mine ? undefined : projectPath, mine)] = query;
-    for (const key of Object.keys(this.searchCollapsed)) delete this.searchCollapsed[key];
+    const collapsed = mine ? this.mySessionsSearchCollapsed : this.searchCollapsed;
+    for (const key of Object.keys(collapsed)) delete collapsed[key];
   }
 
   @computed
@@ -664,7 +677,14 @@ export class ConversationNavigatorStore extends Store<{
     return projectPath !== undefined && this.projectHeadingPath(key) === projectPath;
   }
 
-  isExpanded(projectPath: string | undefined, key: string) {
+  private mySessionsDisclosure() {
+    return this.query(undefined, true).trim()
+      ? this.mySessionsSearchCollapsed
+      : this.mySessionsCollapsed;
+  }
+
+  isExpanded(projectPath: string | undefined, key: string, mine = false) {
+    if (mine) return !this.mySessionsDisclosure()[key];
     if (this.isPinnedOpen(projectPath, key)) return true;
     const path = this.projectHeadingPath(key);
     const disclosureKey = path === undefined ? key : this.projectHeadingKey(path);
@@ -678,7 +698,11 @@ export class ConversationNavigatorStore extends Store<{
     );
   }
 
-  toggleExpanded(projectPath: string | undefined, key: string) {
+  toggleExpanded(projectPath: string | undefined, key: string, mine = false) {
+    if (mine) {
+      this.mySessionsDisclosure()[key] = this.isExpanded(projectPath, key, true);
+      return;
+    }
     if (this.isPinnedOpen(projectPath, key)) return;
     const collapsed = this.query(projectPath).trim() ? this.searchCollapsed : this.collapsed;
     const path = this.projectHeadingPath(key);
@@ -705,47 +729,46 @@ export class ConversationNavigatorStore extends Store<{
 
   @computed
   private get rankedMySessions() {
+    const query = this.query(undefined, true);
     return this.projectPaths
       .flatMap((path) => {
         const tree = this.scopeTree(path, false, true);
-        const query = this.query(undefined, true);
         const matching = query.trim() ? matchingConversationNavigationKeys(tree, query) : undefined;
-        return [...tree.byKey.values()].flatMap((node) => {
-          if (node.target.kind !== "project-session" || (matching && !matching.has(node.key)))
-            return [];
+        return tree.roots.flatMap((node) => {
+          if (matching && !matching.has(node.key)) return [];
           const id = node.target.sessionId;
           const session = this.props.catalog.find(id);
           if (!session) return [];
+          // Only work is inherited. Completion recency and unread belong to the top-level row.
           const unread = this.props.catalog.backgroundSession(id)?.unread ?? session.unread;
-          const working =
-            isActiveSessionActivity(this.props.metadata.sessionActivity(id)) ||
-            this.effectiveWorking(node);
+          const working = this.effectiveWorking(node, true);
           const rank = working ? 2 : unread ? 0 : 1;
           // Older Pi sessions have no recorded completion; retain existing activity-time semantics.
           const modifiedAt = Date.parse(session.modifiedAt);
           const time =
             (!working && "lastCompletedAt" in session ? session.lastCompletedAt : undefined) ??
             (Number.isFinite(modifiedAt) ? modifiedAt : -Infinity);
-          return [{ node, rank, time }];
+          return [{ node, rank, time, matching }];
         });
       })
       .sort((a, b) => a.rank - b.rank || b.time - a.time || a.node.key.localeCompare(b.node.key));
   }
 
-  get mySessionsPage() {
-    const list = this.props.sessionList;
-    const rows = this.rankedMySessions;
-    if (this.query(undefined, true).trim()) return { rows, hasMore: false };
-    const limit = list.sessionLimit("my-sessions");
-    const selected = this.selectedKey;
-    return {
-      rows: rows.filter(({ node }, index) => index < limit || node.key === selected),
-      hasMore: rows.length > limit,
+  @computed
+  get mySessionsRows(): readonly ConversationRow[] {
+    const rows: ConversationRow[] = [];
+    const visit = (
+      node: ConversationNavigationNode,
+      depth: number,
+      matching: ReadonlySet<string> | undefined,
+    ) => {
+      if (matching && !matching.has(node.key)) return;
+      rows.push({ node, depth });
+      if (node.children.length && this.isExpanded(undefined, node.key, true))
+        for (const child of node.children) visit(child, depth + 1, matching);
     };
-  }
-
-  showMoreMySessions() {
-    this.props.sessionList.showMoreSessions("my-sessions");
+    for (const { node, matching } of this.rankedMySessions) visit(node, 0, matching);
+    return rows;
   }
 
   private moreSessionScopes(projectPath: string | undefined) {

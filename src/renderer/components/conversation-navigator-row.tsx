@@ -32,7 +32,7 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
   const root = useStore(RootStore);
   const store = root.conversationNavigatorStore;
   const selected = store.selectedKey === node.key;
-  const expanded = !mine && store.isExpanded(projectPath, node.key);
+  const expanded = store.isExpanded(projectPath, node.key, mine);
   const avatarsEnabled = root.settingsStore.appearance.sessionAvatarsEnabled;
   const session =
     node.target.kind === "project-session"
@@ -66,7 +66,7 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
       : session
         ? root.sessionMetadataStore.sessionActivity(session.sessionId)
         : node.activity;
-  const working = store.effectiveWorking(node);
+  const working = store.effectiveWorking(node, mine);
   const activity = sessionActivityWithInheritedWorking(ownActivity, working);
   const hideRunningSubtitle =
     node.relationship === "home" &&
@@ -114,23 +114,21 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
           />
         </span>
       )}
-      {!mine && (
-        <span className="flex w-5 shrink-0 items-center justify-center">
-          {(node.children.length > 0 || node.relationship === "home") &&
-            !store.isPinnedOpen(projectPath, node.key) && (
-              <IconButton
-                iconSize="inline"
-                className={cn("size-5 text-muted-foreground", !expanded && "-rotate-90")}
-                tooltip={`${expanded ? "Collapse" : "Expand"} ${node.title}`}
-                ariaLabel={`${expanded ? "Collapse" : "Expand"} ${node.title}`}
-                aria-expanded={expanded}
-                onClick={() => store.toggleExpanded(projectPath, node.key)}
-              >
-                <ChevronIcon />
-              </IconButton>
-            )}
-        </span>
-      )}
+      <span className="flex w-5 shrink-0 items-center justify-center">
+        {(node.children.length > 0 || node.relationship === "home") &&
+          !store.isPinnedOpen(projectPath, node.key) && (
+            <IconButton
+              iconSize="inline"
+              className={cn("size-5 text-muted-foreground", !expanded && "-rotate-90")}
+              tooltip={`${expanded ? "Collapse" : "Expand"} ${node.title}`}
+              ariaLabel={`${expanded ? "Collapse" : "Expand"} ${node.title}`}
+              aria-expanded={expanded}
+              onClick={() => store.toggleExpanded(projectPath, node.key, mine)}
+            >
+              <ChevronIcon />
+            </IconButton>
+          )}
+      </span>
       {session ? (
         <div className="min-w-0 flex-1">
           <SidebarSessionItem

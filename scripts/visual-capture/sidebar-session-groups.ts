@@ -13,6 +13,7 @@ interface FixtureSession {
   readonly date: string;
   readonly unread?: boolean;
   readonly resolved?: boolean;
+  readonly parentId?: string;
 }
 
 const id = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
@@ -54,7 +55,7 @@ function sessionDirectory(root: string, project: string) {
 
 /** Actual Sessions groups, with persisted purpose metadata and on-demand archive rows. */
 function createScenario(
-  variant: "delegated" | "user" | "mixed",
+  variant: "delegated" | "user" | "mixed" | "families",
   states: readonly string[],
 ): VisualCaptureScenario {
   const active =
@@ -64,8 +65,10 @@ function createScenario(
         ? userSessions
         : [...userSessions, ...delegatedSessions];
   const selected = active.find((session) => session.kind === "user" && !session.unread);
+  const families = variant === "families";
+  const mixed = variant === "mixed" || families;
   const peerProjects = (project: string) =>
-    variant === "mixed"
+    mixed
       ? [
           {
             path: `${project}-workers`,
@@ -73,6 +76,38 @@ function createScenario(
             sessions: [
               { ...delegatedSessions[0]!, id: id(200), title: "Review build output" },
               { ...userSessions[0]!, id: id(202), title: "Plan build improvements", unread: true },
+              ...(families
+                ? [
+                    {
+                      ...delegatedSessions[0]!,
+                      id: id(210),
+                      title: "Review cache strategies",
+                      parentId: id(202),
+                    },
+                    {
+                      ...delegatedSessions[0]!,
+                      id: id(211),
+                      title: "Measure warm builds",
+                      parentId: id(210),
+                    },
+                    ...[
+                      "Check artifact sizes",
+                      "Review bundler config",
+                      "Update the toolchain",
+                      "Test fresh installs",
+                      "Document the release flow",
+                      "Profile build startup",
+                      "Simplify CI jobs",
+                      "Tidy fixture setup",
+                      "Review compiler warnings",
+                    ].map((title, index) => ({
+                      ...userSessions[0]!,
+                      id: id(220 + index),
+                      title,
+                      date: `2026-01-${20 - index}`,
+                    })),
+                  ]
+                : []),
             ],
           },
           {
@@ -87,8 +122,9 @@ function createScenario(
       : [];
   return {
     name: `sidebar-session-groups-${variant}`,
-    description:
-      variant === "mixed"
+    description: families
+      ? "Cross-project My Sessions with nested families, no paging, and the shared Resolve action"
+      : mixed
         ? "Sessions navigator with My sessions, Delegated and Resolved headers and counts"
         : `Sessions navigator with only ${variant} sessions and a Delegated header`,
     states,
@@ -136,7 +172,26 @@ function createScenario(
           JSON.stringify({
             version: 12,
             data: {
-              families: [],
+              families: families
+                ? [
+                    {
+                      familyId: "visual-build-family",
+                      parentSessionId: id(202),
+                      projectPath: projects[1]!.path,
+                      workingDirectory: projects[1]!.path,
+                      createdAt: new Date(0).toISOString(),
+                      children: all
+                        .filter((session) => session.parentId)
+                        .map((session) => ({
+                          sessionId: session.id,
+                          parentSessionId: session.parentId,
+                          requestId: `visual-build-${session.id}`,
+                          workingDirectory: session.path,
+                          createdAt: new Date(0).toISOString(),
+                        })),
+                    },
+                  ]
+                : [],
               turns: [],
               spawnedSessions: [],
               sessionPurposes: all.map((session) => ({
@@ -169,7 +224,7 @@ function createScenario(
           await mkdir(directory, { recursive: true });
           const file = join(directory, `${session.date}T00-00-00-000Z_${session.id}.jsonl`);
           await writeFile(file, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
-          if (session.resolved) {
+          if (session.resolved || families) {
             const date = new Date(timestamp);
             await utimes(file, date, date);
           }
@@ -184,7 +239,7 @@ function createScenario(
         name: "Open Project Chat for visual-capture-project",
         exact: true,
       });
-      if (variant === "mixed" && state !== "my-sessions-narrow")
+      if (mixed && state !== "my-sessions-narrow")
         await page.getByRole("separator", { name: "Resize Workspace", exact: true }).press("End");
       if (state === "global-sessions") {
         await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
@@ -221,8 +276,11 @@ function createScenario(
             await page
               .getByRole("separator", { name: "Resize Workspace", exact: true })
               .press("Home");
-          const tab = workspaceTab(/^My Sessions · 3 total across all projects$/);
-          await expect(tab).toHaveText(compact ? "3" : "My Sessions 3");
+          const total = families ? 14 : 3;
+          const tab = workspaceTab(
+            new RegExp(`^My Sessions · ${total} total across all projects$`),
+          );
+          await expect(tab).toHaveText(compact ? String(total) : `My Sessions ${total}`);
           await tab.click();
         }
         await expect(list.getByText("Design the sidebar groups", { exact: true })).toBeVisible();
@@ -232,7 +290,37 @@ function createScenario(
         await expect(
           list.getByRole("button", { name: "Resolved sessions", exact: true }),
         ).toHaveCount(0);
-        await page.mouse.move(1, 1);
+        if (families) {
+          const rows = list.locator('[data-slot="conversation-navigator-row"]');
+          const root = rows.filter({ hasText: "Plan build improvements" });
+          const child = rows.filter({ hasText: "Review cache strategies" });
+          const grandchild = rows.filter({ hasText: "Measure warm builds" });
+          await expect(rows).toHaveCount(14);
+          await expect(rows.last()).toBeInViewport();
+          await expect(list.getByRole("button", { name: "Show more" })).toHaveCount(0);
+          await expect(root).toHaveAttribute("data-depth", "0");
+          await expect(child).toHaveAttribute("data-depth", "1");
+          await expect(grandchild).toHaveAttribute("data-depth", "2");
+          await expect(child.locator(".session-resolve-action")).toHaveCount(0);
+          await root.getByText("Plan build improvements", { exact: true }).hover();
+          const resolve = root.getByRole("button", {
+            name: "Resolve Plan build improvements",
+            exact: true,
+          });
+          await expect(resolve).toHaveCSS("opacity", "1");
+          if (state === "my-sessions-resolved") {
+            await resolve.click();
+            await expect(
+              workspaceTab(/^My Sessions · 11 total across all projects$/),
+            ).toBeVisible();
+            await expect(rows).toHaveCount(11);
+            await expect(root).toHaveCount(0);
+            await expect(child).toHaveCount(0);
+            await expect(grandchild).toHaveCount(0);
+            await expect(rows.last()).toBeInViewport();
+            await page.mouse.move(1, 1);
+          }
+        } else await page.mouse.move(1, 1);
         return;
       }
       await page
@@ -281,6 +369,7 @@ function createScenario(
 export const sidebarSessionGroupsScenarios: VisualCaptureScenario[] = [
   createScenario("delegated", ["default"]),
   createScenario("user", ["default"]),
+  createScenario("families", ["my-sessions-hover", "my-sessions-resolved"]),
   createScenario("mixed", [
     "default",
     "expanded",

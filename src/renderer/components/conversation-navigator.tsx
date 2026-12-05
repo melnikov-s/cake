@@ -27,12 +27,10 @@ export const ConversationNavigator = observer(function ConversationNavigator({
   const groups = mine
     ? []
     : store.rowGroups(projectPath, (path) => canShowAutoMerge(root.projectCatalogStore.find(path)));
-  const page = mine ? store.mySessionsPage : undefined;
+  const myRows = mine ? store.mySessionsRows : [];
   const scope = mine ? "my-sessions" : (projectPath ?? "cake-chat");
-  const activeHasMore = page?.hasMore ?? (!query.trim() && store.hasMoreSessions(projectPath));
-  const empty = page
-    ? page.rows.length === 0
-    : !groups.some((group) => !query.trim() || group.hasMatches);
+  const activeHasMore = !mine && !query.trim() && store.hasMoreSessions(projectPath);
+  const empty = mine ? !myRows.length : !groups.some((group) => !query.trim() || group.hasMatches);
   const footer = (
     <>
       {empty && (
@@ -45,7 +43,7 @@ export const ConversationNavigator = observer(function ConversationNavigator({
           variant="ghost"
           size="sm"
           className="w-full text-muted-foreground"
-          onClick={() => (mine ? store.showMoreMySessions() : store.showMoreSessions(projectPath))}
+          onClick={() => store.showMoreSessions(projectPath)}
         >
           Show more
         </Button>
@@ -75,13 +73,13 @@ export const ConversationNavigator = observer(function ConversationNavigator({
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-3"
         aria-label="Session conversations"
       >
-        {page ? (
+        {mine ? (
           <>
-            {page.rows.map(({ node }) => (
+            {myRows.map(({ node, depth }) => (
               <ConversationNavigatorRow
                 key={node.key}
                 node={node}
-                depth={0}
+                depth={depth}
                 projectPath={projectPath}
                 mine
               />
