@@ -2727,6 +2727,86 @@ const cakeControl = Effect.fn("BackendAgentControlTest.cakeControl")(function* (
 });
 
 it.effect(
+  "unaffiliated CLI cannot approve installation, mutate automations, or launch work indirectly",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture(true);
+      const control = yield* cakeControl(f);
+      const invoke = control.invokeCli;
+      assert.ok(invoke);
+      const automationId = "00000000-0000-4000-8000-000000000041";
+      const definition = Schema.decodeUnknownSync(jsonObjectSchema)(automationDefinition());
+      const existingRuntimes = [...f.runtimeCreates];
+      // The target and payloads are inert fixtures; this exercises the admission gate with
+      // the test backend only, not an installer, worker, external service or tool process.
+      const denied = (command: string, input: JsonObject, reason: string) =>
+        Effect.promise(() => expect(invoke(command, input, signal())).rejects.toThrow(reason));
+      yield* denied(
+        "settings.widgets.install",
+        { specifier: "fixture-widget", userApproved: true },
+        "a CLI userApproved value is not approval",
+      );
+      yield* denied(
+        "settings.widgets.remove",
+        { name: "fixture-widget" },
+        "widget package controls",
+      );
+      yield* denied(
+        "automations.create",
+        { definition, initialState: "active" },
+        "automation controls",
+      );
+      yield* denied(
+        "automations.update",
+        { automationId, changes: { name: "Updated fixture" } },
+        "automation controls",
+      );
+      yield* denied("automations.activate", { automationId }, "automation controls");
+      yield* denied("automations.trigger", { automationId }, "automation controls");
+      yield* denied("automations.pause", { automationId }, "automation controls");
+      yield* denied(
+        "automations.archive",
+        { automationId, runningSessions: "let-finish" },
+        "automation controls",
+      );
+      yield* denied("automations.cancel-run", { runId: automationId }, "automation controls");
+      yield* denied(
+        "automations.cancel-queued",
+        { occurrenceId: automationId },
+        "automation controls",
+      );
+      yield* denied(
+        "settings.mcp.update",
+        { scope: "backend", revision: "fixture", name: "fixture", action: "disable" },
+        "executable resources",
+      );
+      yield* denied(
+        "settings.update",
+        { key: "pi.shellCommandPrefix", value: "" },
+        "executable resources",
+      );
+      yield* denied("settings.pi.reload", {}, "executable resources");
+      yield* denied(
+        "settings.providers.logout",
+        { provider: "fixture" },
+        "user-owned provider credential controls",
+      );
+      yield* denied(
+        "projects.settings.update",
+        { projectPath: "/project", changes: { worktreeSetupCommands: "" } },
+        "executable worktree hooks",
+      );
+      yield* denied(
+        "sessions.set-model",
+        { sessionId: target, model: "fixture" },
+        "switching can stop and restart a turn",
+      );
+      expect(f.runtimeCreates).toEqual(existingRuntimes);
+      expect(yield* Queue.size(f.prompts)).toBe(0);
+    }),
+);
+
+it.effect(
   "Project Sessions, Project Chat and Cake Chat discover and execute the same automation controls",
   () =>
     Effect.gen(function* () {

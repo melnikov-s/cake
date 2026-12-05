@@ -169,6 +169,20 @@ test("clean shell discovers Cake, dispatches through its registry, and cannot cl
     });
     const call = (command: string, input: object = {}) =>
       cli(...selection, "call", command, JSON.stringify(input));
+    for (const command of ["settings.widgets.install", "automations.trigger"]) {
+      expect(await call(`${command}.help`)).toMatchObject({
+        code: 0,
+        body: { result: expect.stringContaining("Input schema:") },
+      });
+    }
+    expect(await call("settings.widgets.list")).toMatchObject({
+      code: 0,
+      body: { result: { ok: true, value: { items: [] } } },
+    });
+    expect(await call("automations.list")).toMatchObject({
+      code: 0,
+      body: { result: { ok: true, items: [] } },
+    });
     expect(
       await call("sessions.list", { projectPath: project, query: "Local CLI fixture session" }),
     ).toMatchObject({

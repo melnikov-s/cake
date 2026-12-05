@@ -3,6 +3,7 @@ import {
   BackendAgentInvocation,
   backendAgentCommands,
 } from "../../contracts/application/backend-agent-control";
+import { AgentSettingsInvocation } from "../../contracts/application/agent-settings-schema";
 import { isBackendAgentSetting } from "../../contracts/application/agent-settings-tools";
 import { windowControlDefinitions } from "../../contracts/application/window-control-definitions";
 import type { JsonObject } from "../../contracts/serialization/json-contract";
@@ -24,18 +25,24 @@ const cliRestriction = (name: BackendAgentInvocation["name"]) => {
     case "sessions.abort":
     case "sessions.set-purpose":
       return "an authenticated Cake caller (the no-caller handler would act as the human)";
-    case "automations.list":
-    case "automations.inspect":
-    case "automations.read-task":
+    case "sessions.set-model":
+      return "Cake's session model controls (switching can stop and restart a turn)";
+    case "project.settings.update":
+    case "projects.settings.update":
+      return "Cake's Project settings controls (including executable worktree hooks)";
     case "automations.create":
     case "automations.update":
     case "automations.activate":
+    case "automations.trigger":
     case "automations.pause":
     case "automations.archive":
-    case "automations.trigger":
-    case "automations.history":
     case "automations.cancel-run":
     case "automations.cancel-queued":
+      return "Cake's automation controls to change rules or manage runs";
+    case "automations.list":
+    case "automations.inspect":
+    case "automations.read-task":
+    case "automations.history":
     case "automations.memory":
     case "automations.zoom-memory":
     case "memory.read":
@@ -44,9 +51,7 @@ const cliRestriction = (name: BackendAgentInvocation["name"]) => {
     case "projects.list":
     case "projects.info":
     case "project.settings.get":
-    case "project.settings.update":
     case "projects.settings.get":
-    case "projects.settings.update":
     case "session-labels.list":
     case "session-labels.add":
     case "session-labels.update":
@@ -55,7 +60,6 @@ const cliRestriction = (name: BackendAgentInvocation["name"]) => {
     case "sessions.list":
     case "sessions.info":
     case "sessions.set-labels":
-    case "sessions.set-model":
     case "sessions.model-switch-status":
     case "sessions.history":
     case "sessions.compactions":
@@ -92,6 +96,58 @@ const cliRestriction = (name: BackendAgentInvocation["name"]) => {
   }
 };
 
+/** Backend routing is not a grant. Review settings exhaustively, including new writes. */
+const cliSettingsRestriction = (name: AgentSettingsInvocation["name"]) => {
+  switch (name) {
+    case "settings.widgets.install":
+      return "explicit user approval through Cake (a CLI userApproved value is not approval)";
+    case "settings.widgets.remove":
+      return "Cake's widget package controls to change shared dependencies";
+    case "settings.providers.logout":
+      return "Cake's user-owned provider credential controls";
+    case "settings.mcp.update":
+    case "settings.pi.reload":
+    case "settings.update":
+      return "Cake's Settings controls (these can configure or load executable resources)";
+    case "settings.presets.create":
+    case "settings.presets.update":
+    case "settings.presets.remove":
+      return "Cake's model preset controls (these can create, edit or remove saved prompts)";
+    case "settings.providers.login":
+    case "settings.mcp.native":
+    case "settings.desktop.get":
+    case "settings.desktop.sharing":
+    case "settings.desktop.reconnect":
+    case "settings.desktop.select-host":
+    case "settings.speech.get":
+    case "settings.speech.refresh-voices":
+    case "settings.speech.set-voice":
+    case "settings.dictation.get":
+    case "settings.dictation.update":
+    case "settings.dictation.vocabulary.list":
+    case "settings.dictation.vocabulary.change":
+    case "settings.open":
+      return "an originating Cake device";
+    case "settings.list":
+    case "settings.get":
+    case "settings.widgets.list":
+    case "settings.models.get":
+    case "settings.presets.prompt":
+    case "settings.presets.reorder":
+    case "settings.providers.refresh":
+    case "settings.providers.list":
+    case "settings.providers.info":
+    case "settings.mcp.get":
+    case "settings.labels.get":
+    case "settings.labels.update":
+      return undefined;
+    default: {
+      const unreviewed: never = name;
+      return `a reviewed CLI authority contract for ${unreviewed}`;
+    }
+  }
+};
+
 export const requireCliAuthority = Effect.fn("CliTool.requireAuthority")(function* (
   command: string,
   args: JsonObject,
@@ -115,7 +171,6 @@ export const requireCliAuthority = Effect.fn("CliTool.requireAuthority")(functio
       case "sessions.context":
       case "sessions.usage":
       case "sessions.commands":
-      case "sessions.set-model":
       case "sessions.model-switch-status": {
         const target = yield* sessionReferences.resolve(invocation.arguments.sessionId);
         if (yield* (yield* TaskInputStorage).isRecipient(target))
@@ -125,12 +180,16 @@ export const requireCliAuthority = Effect.fn("CliTool.requireAuthority")(functio
     }
     return;
   }
-  if (
-    isBackendAgentSetting(command) ||
-    command === "artifacts.commands" ||
-    command === "artifacts.globals"
-  )
+  if (isBackendAgentSetting(command)) {
+    const invocation = yield* Schema.decodeUnknownEffect(AgentSettingsInvocation)(
+      { name: command, arguments: args },
+      { onExcessProperty: "error" },
+    );
+    const missing = cliSettingsRestriction(invocation.name);
+    if (missing) return yield* cliRequiresContext(command, missing);
     return;
+  }
+  if (command === "artifacts.commands" || command === "artifacts.globals") return;
   if (command === "projects.add")
     return yield* cliRequiresContext(command, "user-selected project access through Cake");
   if (command === "sessions.fork" || command === "sessions.create")

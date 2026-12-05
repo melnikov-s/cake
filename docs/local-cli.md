@@ -45,8 +45,13 @@ records registered operation names, not inputs, outputs, caller claims, or error
 The CLI uses the registry's operation schemas, aliases, deadlines, and result
 handling. It executes backend operations that support an unaffiliated caller through
 the existing handlers. For example, listing sessions, reading eligible session
-history, and editing a global session label work. Project access, protected task-input
-checks, settings scope, and caller-required checks still apply.
+history, and editing a global session label work. Package and automation inspection
+still work, but the CLI cannot install or remove widget packages, change automation
+rules, manage runs, or switch a session's model (which can restart a turn). Use Cake's
+controls to change executable-resource settings such as native MCP, Pi resources, and
+worktree hooks. A CLI input such as `userApproved: true` never substitutes for approval.
+Project access, protected task-input checks, settings scope, and caller-required
+checks still apply.
 
 Discovery is not authority. Session-relative tools (including messaging, report
 inboxes, delegation, artifact publication, and nested `sessions.cake` execution)
