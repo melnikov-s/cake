@@ -35,8 +35,6 @@ export const ChatComposerInput = observer(function ChatComposerInput({
   focusRef,
   focusEnabled,
   parkFocusWhileDictating,
-  onReword,
-  onPromptedReword,
   onSubmit,
 }: {
   store: ChatStore;
@@ -44,9 +42,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
   focusRef: RefObject<ComposerFocusHandle | null>;
   focusEnabled: boolean;
   parkFocusWhileDictating: boolean;
-  onReword(selection: ComposerSelection): void;
-  onPromptedReword(selection: ComposerSelection): void;
-  onSubmit(value: string, origin?: ComposerSubmitOrigin): Promise<void>;
+  onSubmit(value: string, origin?: ComposerSubmitOrigin | "voice"): Promise<void>;
 }) {
   const [reference, setReference] = useState<
     ComposerSelection & {
@@ -255,10 +251,10 @@ export const ChatComposerInput = observer(function ChatComposerInput({
       )}
       <SlashCommandCombobox
         dictation={!voiceOwnsInput && !referenceInteraction}
-        composerDictationCleanup
+        recognitionOnly
         dictationSubmit={
           !store.editingMessage && !store.submitsAsDraft && !store.isDraftSession
-            ? () => onSubmit(inputRef.current?.value ?? store.draft)
+            ? () => onSubmit(inputRef.current?.value ?? store.draft, "voice")
             : undefined
         }
         provisionalText={voiceOwnsInput ? conversation.workflow.provisionalInput : undefined}
@@ -269,7 +265,6 @@ export const ChatComposerInput = observer(function ChatComposerInput({
         data-cake-hint-key="i"
         data-dictation-submission-owner={store.id}
         aria-label={store.inputLabel}
-        aria-busy={store.rewording}
         inputRef={(input) => {
           inputRef.current = input;
         }}
@@ -333,11 +328,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
               else if (action === "insert-session" || action === "move-draft") {
                 referenceAnchor.current = input;
                 setReference({ ...selection, kind: action === "move-draft" ? "move" : "session" });
-              } else {
-                setReferenceInteraction(false);
-                if (action === "reword") onReword(selection);
-                else if (action === "reword-with-prompt") onPromptedReword(selection);
-              }
+              } else setReferenceInteraction(false);
             })
             .catch(() => setReferenceInteraction(false));
         }}

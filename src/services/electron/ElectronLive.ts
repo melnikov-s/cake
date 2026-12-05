@@ -274,7 +274,6 @@ const makeElectronService = (
     annotationMenuIconPath: options.annotationMenuIconPath,
     chatMenuIconPath: options.chatMenuIconPath,
     requireRendererConnection,
-    canRewordSelection: () => lifecycle().canRewordSelection(),
     reportClipboardError: (window, error) => {
       const connectionId = connections.forNative(window.webContents.id);
       if (connectionId === undefined) return;

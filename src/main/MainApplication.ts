@@ -10,7 +10,6 @@ import { Electron } from "../services/electron/Electron";
 import { RendererRequestCoordinator } from "../services/renderer-requests/RendererRequestCoordinator";
 import { Browser } from "../services/browser/Browser";
 import { ProjectAccess } from "../services/projects/ProjectAccess";
-import { ApplicationState } from "../services/storage/ApplicationState";
 import { VsCodeViews } from "../services/vscode/VsCodeViews";
 import { handleInlineWidgetScheme } from "../services/electron/inline-widget-protocol";
 import { handleExtensionCompanionScheme } from "../services/electron/extension-companion-protocol";
@@ -53,7 +52,6 @@ export const MainApplication = Effect.fn("MainApplication")(function* ({
 
   const program = Effect.scoped(
     Effect.gen(function* () {
-      const applicationState = yield* Effect.serviceOption(ApplicationState);
       const sharing = yield* Effect.serviceOption(DesktopSharing);
       const browser = yield* Effect.serviceOption(Browser);
       const electron = yield* Electron;
@@ -155,11 +153,6 @@ export const MainApplication = Effect.fn("MainApplication")(function* ({
           },
           allowProjectPath: (path) =>
             Option.isSome(access) ? access.value.allow(path) : Effect.void,
-          // A remote native host has no application-state authority. Keep the action available;
-          // the actual backend reword operation validates its own utility-model configuration.
-          canRewordSelection: () =>
-            Option.isNone(applicationState) ||
-            Boolean(applicationState.value.snapshot().utilityModel),
         }),
       );
       // Electron emits `second-instance` synchronously from a native callback; queue it and

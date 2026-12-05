@@ -1,5 +1,4 @@
 import { realpathSync } from "node:fs";
-import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 
 /** True when a canonical path equals or sits under the canonical root. */
@@ -23,11 +22,4 @@ function realSyncOrUndefined(candidate: string) {
 export function canonicalPathIsInsideRoot(root: string, candidate: string) {
   const canonical = realSyncOrUndefined(candidate);
   return canonical !== undefined && pathIsInsideRoot(root, canonical);
-}
-
-/** Realpaths the candidate and returns it, or throws when it resolves outside the root. */
-export async function requirePathInsideRoot(root: string, candidate: string) {
-  const canonical = await realpath(candidate);
-  if (!pathIsInsideRoot(root, canonical)) throw new Error("Path is outside the selected project");
-  return canonical;
 }

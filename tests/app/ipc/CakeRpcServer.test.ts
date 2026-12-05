@@ -378,6 +378,11 @@ describe("Cake RPC endpoint", () => {
               expected: { dictationCleanupMinimumCharacters: 0 },
             },
             {
+              tag: "set-post-process-prompts-on-send",
+              payload: { enabled: true },
+              expected: { postProcessPromptsOnSend: true },
+            },
+            {
               tag: "set-cake-chat-preferences",
               payload: { preferences },
               expected: { cakeChatPreferences: preferences },
@@ -428,7 +433,7 @@ describe("Cake RPC endpoint", () => {
               ],
             },
           });
-          expect(backend.stats).toMatchObject({ acquisitions: 1, saves: 6 });
+          expect(backend.stats).toMatchObject({ acquisitions: 1, saves: 7 });
         }),
     );
 
@@ -471,6 +476,11 @@ describe("Cake RPC endpoint", () => {
             tag: "set-dictation-cleanup-minimum-characters",
             operation: "setDictationCleanupMinimumCharacters",
             payload: { minimumCharacters: 500 },
+          },
+          {
+            tag: "set-post-process-prompts-on-send",
+            operation: "setPostProcessPromptsOnSend",
+            payload: { enabled: true },
           },
           {
             tag: "set-cake-chat-preferences",

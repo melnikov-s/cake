@@ -801,6 +801,16 @@ export const SettingsPage = observer(function SettingsPage({
 
           {activePage === "prompts" && (
             <div className="grid gap-5">
+              <div className="rounded-lg border border-border/80 bg-card/50">
+                <SettingsToggle
+                  id="setting-post-process-prompts"
+                  label="Post-process prompts on send"
+                  description="Use the utility model to lightly clean up typed and dictated chat prompts before delivery."
+                  checked={settings.cakePrompts.postProcessOnSend}
+                  disabled={!settings.cakePrompts.prompts || settings.cakePrompts.savingPostProcess}
+                  onChange={(enabled) => void settings.cakePrompts.setPostProcessOnSend(enabled)}
+                />
+              </div>
               <section className="grid gap-1.5" aria-labelledby="global-instructions-title">
                 <h2
                   id="global-instructions-title"

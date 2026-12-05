@@ -15,7 +15,8 @@ import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordin
 import type { WorktreeDraftChoice } from "./WorktreeCreationStore";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
-import type { SubmittedDictationCleanup } from "./DictationStore";
+import { PromptPostProcessingContext } from "./context/PromptPostProcessingContext";
+import { ClientContext } from "./context/ClientContext";
 
 export type ComposerDeliveryInput = ConversationDeliveryInput;
 
@@ -134,7 +135,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     renderUserMessageAsMarkdown = false,
     onSubmitted?: () => void,
     resumeQueue?: boolean,
-    dictationCleanup?: SubmittedDictationCleanup,
+    postProcessPrompt = false,
   ) {
     if (!this.props.canSubmit()) return;
     this.clearError();
@@ -188,7 +189,12 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
         true,
         renderUserMessageAsMarkdown,
         resumeQueue,
-        dictationCleanup,
+        postProcessPrompt &&
+          text &&
+          !/^[!/]/.test(text) &&
+          PromptPostProcessingContext.consume(this)?.()
+          ? (signal) => ClientContext.consume(this)!.workspaces.postProcessPrompt(text, { signal })
+          : undefined,
       );
       onSubmitted?.();
       return delivery;

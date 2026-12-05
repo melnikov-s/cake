@@ -1,8 +1,8 @@
 import { makeSubagentStorageTestLayer } from "../helpers/subagentStorageFixture";
 import type * as FileSystemPromises from "node:fs/promises";
 import { it } from "@effect/vitest";
-import { Effect, Fiber, Layer, Queue, Stream } from "effect";
-import { beforeEach, describe, expect, vi } from "vitest";
+import { Effect, Layer, Stream } from "effect";
+import { describe, expect, vi } from "vitest";
 import * as projects from "../../../src/domain/projects/projects";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { WorktreeLandingCoordinatorLive } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
@@ -21,20 +21,14 @@ import { ClientWorkspaces } from "../../../src/services/clients/ClientWorkspaces
 import { ClientWorkspacesLive } from "../../../src/services/clients/ClientWorkspacesLive";
 import { ProjectAccess } from "../../../src/services/projects/ProjectAccess";
 import { makeProjectAccessLive } from "../../../src/services/projects/ProjectAccessLive";
-import { ProjectConfiguration } from "../../../src/services/projects/ProjectConfiguration";
-import { RewordingRequests } from "../../../src/services/projects/RewordingRequests";
-import { RewordingRequestsLive } from "../../../src/services/projects/RewordingRequestsLive";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
-import { fakePiModels } from "../../helpers/fakes/piModels";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
 
-const pi = vi.hoisted(() => ({ reword: vi.fn() }));
 vi.mock("../../../src/services/pi/PiWorkflows", () => ({
-  rewordProjectSelection: pi.reword,
   locateSessionFile: vi.fn(),
   forkSessionToWorkingDirectory: vi.fn(),
 }));
@@ -44,10 +38,6 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
   realpath: async (path: string) => path,
   stat: async () => ({ isDirectory: () => true }),
 }));
-
-beforeEach(() => {
-  pi.reword.mockReset().mockReturnValue(Effect.succeed("Project rewrite"));
-});
 
 function testLayer(records: ReadonlyArray<WorktreeRecord> = []) {
   const application = ApplicationState.layer.pipe(
@@ -82,9 +72,6 @@ function testLayer(records: ReadonlyArray<WorktreeRecord> = []) {
       resolvedProjectSessionDirectory: "/resolved",
     }).pipe(Layer.provide(foundation)),
     ClientWorkspacesLive,
-    RewordingRequestsLive,
-    Layer.succeed(ProjectConfiguration, { agentDirectory: "/agent" }),
-    fakePiModels({ complete: () => Effect.succeed("Generic rewrite") }),
   );
 }
 
@@ -203,64 +190,6 @@ describe("portable Project operations", () => {
       expect(denied.operation).toBe("authorizeWorkingDirectory");
       expect((yield* ClientWorkspaces).workspaceForConnection(7)).toBe("/project");
       expect((yield* ClientWorkspaces).workspaceForConnection(8)).toBe("/other");
-    }).pipe(Effect.provide(testLayer())),
-  );
-
-  it.effect("rewording uses only the caller's authorized active workspace", () =>
-    Effect.gen(function* () {
-      yield* initialize;
-      yield* projects.activateWorkingDirectory(7, "/project");
-      yield* projects.activateWorkingDirectory(8, "/other");
-      const request = { selection: "unclear", prompt: undefined, workspacePath: "/project" };
-      expect(yield* projects.rewordComposerSelection(7, request)).toEqual({
-        text: "Project rewrite",
-      });
-      expect(pi.reword).toHaveBeenCalledWith(
-        expect.objectContaining({ workspacePath: "/project", selection: "unclear" }),
-      );
-      expect(yield* projects.rewordComposerSelection(8, request)).toEqual({
-        text: "Generic rewrite",
-      });
-      yield* (yield* ProjectAccess).revoke("/project");
-      expect(yield* projects.rewordComposerSelection(7, request)).toEqual({
-        text: "Generic rewrite",
-      });
-      expect(pi.reword).toHaveBeenCalledOnce();
-    }).pipe(Effect.provide(testLayer())),
-  );
-
-  it.effect("rewording cancellation stays scoped to the calling connection", () =>
-    Effect.gen(function* () {
-      yield* initialize;
-      yield* projects.activateWorkingDirectory(7, "/project");
-      yield* projects.activateWorkingDirectory(8, "/project");
-      const started = yield* Queue.unbounded<{ signal: AbortSignal; complete: () => void }>();
-      pi.reword.mockImplementation(({ signal }: { signal: AbortSignal }) =>
-        Effect.callback<string, Error>((resume) => {
-          const abort = () => resume(Effect.fail(new Error("Rewording cancelled")));
-          signal.addEventListener("abort", abort, { once: true });
-          Queue.offerUnsafe(started, {
-            signal,
-            complete: () => resume(Effect.succeed("Reworded")),
-          });
-          return Effect.sync(() => signal.removeEventListener("abort", abort));
-        }),
-      );
-      const request = { selection: "unclear", prompt: undefined, workspacePath: "/project" };
-      const first = yield* Effect.forkChild(
-        Effect.flip(projects.rewordComposerSelection(7, request)),
-      );
-      const firstStarted = yield* Queue.take(started);
-      const second = yield* Effect.forkChild(projects.rewordComposerSelection(8, request));
-      const secondStarted = yield* Queue.take(started);
-      yield* (yield* RewordingRequests).disposeOwner(7);
-      expect(firstStarted.signal.aborted).toBe(true);
-      expect(secondStarted.signal.aborted).toBe(false);
-      expect((yield* Fiber.join(first)).message).toBe("Rewording cancelled");
-      secondStarted.complete();
-      expect(yield* Fiber.join(second)).toEqual({ text: "Reworded" });
-      yield* (yield* RewordingRequests).disposeOwner(8);
-      expect(secondStarted.signal.aborted).toBe(false);
     }).pipe(Effect.provide(testLayer())),
   );
 });

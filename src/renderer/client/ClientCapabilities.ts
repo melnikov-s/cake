@@ -214,24 +214,21 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
       postProcessDictation: (text, options) =>
         execute(
           "workspaces.post-process-dictation",
-          (client) =>
-            client.workspaces["post-process-dictation"]({
-              text,
-              ...(options?.explicit && { explicit: true }),
-            }),
+          (client) => client.workspaces["post-process-dictation"]({ text }),
           options,
         ).then((response) => response.text),
-      rewordComposerSelection: (input, options) =>
+      postProcessPrompt: (text, options) =>
         execute(
-          "workspaces.reword-composer-selection",
-          (client) =>
-            client.workspaces["reword-composer-selection"]({
-              selection: input.selection,
-              prompt: input.prompt,
-              workspacePath: input.workingDirectory,
-            }),
+          "workspaces.post-process-prompt",
+          (client) => client.workspaces["post-process-prompt"]({ text }),
           options,
         ).then((response) => response.text),
+      setPostProcessPromptsOnSend: (enabled, options) =>
+        execute(
+          "workspaces.set-post-process-prompts-on-send",
+          (client) => client.workspaces["set-post-process-prompts-on-send"]({ enabled }),
+          options,
+        ).then((response) => response.state),
       generateSessionTitle: (firstUserMessage, options) =>
         execute(
           "workspaces.generate-session-title",

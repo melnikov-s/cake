@@ -19,6 +19,7 @@ import * as application from "../../../src/domain/application/application";
 import * as backendSettings from "../../../src/domain/application/agentSettings";
 import { createCakeSettingsOperations } from "../../../src/domain/application/cake-settings-operations";
 import { withChatContextLimit } from "../../../src/domain/cake-chats/cake-chat-context-limit-setting";
+import { SettingsPage } from "../../../src/renderer/components/settings-page";
 import { SettingsDictationSection } from "../../../src/renderer/components/settings-dictation-section";
 import { SettingsCakeChatSection } from "../../../src/renderer/components/settings-cake-chat-section";
 import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
@@ -96,6 +97,8 @@ async function fixture() {
       workspaces: {
         setTodoListLayout: (layout, options) =>
           runtime.runPromise(application.setTodoListLayout(layout), options),
+        setPostProcessPromptsOnSend: (enabled, options) =>
+          runtime.runPromise(application.setPostProcessPromptsOnSend(enabled), options),
         setDictationCleanupMinimumCharacters: (minimum, options) =>
           runtime.runPromise(application.setDictationCleanupMinimumCharacters(minimum), options),
         setCakeChatPreferences: (preferences, options) =>
@@ -189,6 +192,27 @@ describe("settings catalog through the cake tool", () => {
     await waitFor(() => expect(h.settings.todoList.layout).toBe("flat"));
   });
 
+  it("finds the prompt switch in Prompts and shares changes between tools and Settings", async () => {
+    await using h = await fixture();
+    const key = "prompts.postProcessOnSend";
+    const title = "Post-process prompts on send";
+    expect(await h.call("settings.get", { key })).toMatchObject({ value: false, default: false });
+    h.settings.selectPage("voice");
+    render(<SettingsPage settings={h.settings} />);
+    expect(screen.queryByRole("switch", { name: title })).toBeNull();
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), title);
+    await user.click(screen.getByRole("button", { name: title }));
+    const toggle = screen.getByRole("switch", { name: title });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await h.call("settings.update", { key, value: true });
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+    expect(h.saved().postProcessPromptsOnSend).toBe(true);
+    await user.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+    expect(await h.call("settings.get", { key })).toMatchObject({ value: false, default: false });
+  });
+
   it("shares the cleanup minimum between tools, UI and persistence without changing the prompt", async () => {
     await using h = await fixture();
     expect(
@@ -209,7 +233,7 @@ describe("settings catalog through the cake tool", () => {
       />,
     );
     const input = screen.getByRole("spinbutton", {
-      name: "Minimum characters for post-processing",
+      name: "Minimum characters for speech cleanup",
     });
     expect((input as HTMLInputElement).value).toBe("280");
     await h.call("settings.update", { key: "dictation.cleanupMinimumCharacters", value: 500 });
@@ -242,7 +266,7 @@ describe("settings catalog through the cake tool", () => {
     expect(overview.categories).toContainEqual({ category: "Cake Chat", settings: 7, changed: 0 });
     expect(overview.categories).toContainEqual({
       category: "Instructions & prompts",
-      settings: 11,
+      settings: 12,
       changed: 1,
     });
     expect(overview.categories.map(({ category, settings }) => ({ category, settings }))).toEqual(

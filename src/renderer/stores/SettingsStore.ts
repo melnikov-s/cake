@@ -187,6 +187,10 @@ export class SettingsStore extends Store<SettingsStoreProps> {
       ...settingsSectionError("models", this.utilityModel),
       ...settingsSectionError("models", this.modelPresets),
       ...settingsSectionError(this.cakePrompts.errorSection, this.cakePrompts),
+      ...settingsSectionError("prompts", {
+        error: this.cakePrompts.postProcessError?.message,
+        errorDetails: this.cakePrompts.postProcessError?.details,
+      }),
       ...settingsSectionError("voice", this.speechCleanup),
       ...settingsSectionError("prompts", this.globalInstructions),
       ...settingsSectionError("prompts", this.userInstructions),

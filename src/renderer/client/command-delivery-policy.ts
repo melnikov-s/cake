@@ -24,6 +24,7 @@ export function requiresDeliveryReview(operation: string): boolean {
     case "artifacts.boardBody":
     case "artifacts.boardReceipts":
     case "terminals.get-terminal-status":
+    case "workspaces.post-process-prompt":
     case "workspaces.post-process-dictation":
       return false;
     // Disposable presentation resources and advisory read/composing markers have

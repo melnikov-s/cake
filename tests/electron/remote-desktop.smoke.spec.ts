@@ -360,43 +360,6 @@ test("remote Electron uses the full shell and only the server owns agent state",
       await expect
         .poll(() => application.evaluate(() => Reflect.get(globalThis, "openedOnDevice")))
         .toBe("https://example.com/remote");
-      // A native composer menu must not infer remote utility-model availability from local state.
-      await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const { client } = yield* connectClient(url);
-            yield* client["workspaces.set-utility-model"]({
-              model: {
-                provider: "fixture-provider",
-                modelId: "fixture-model",
-                thinkingLevel: "off",
-              },
-            });
-          }),
-        ),
-      );
-      await application.evaluate(({ Menu }) => {
-        const popup = Menu.prototype.popup;
-        Menu.prototype.popup = function (options) {
-          const reword = this.items.find((item) => item.label === "Reword");
-          if (!reword) return popup.call(this, options);
-          Reflect.set(globalThis, "remoteRewordEnabled", reword.enabled);
-          if (reword.enabled) reword.click({}, undefined);
-          options?.callback?.();
-        };
-      });
-      await input.fill("Rewrite remote selection");
-      await input.evaluate((element: HTMLTextAreaElement) => element.select());
-      await input.click({ button: "right" });
-      await expect
-        .poll(() => application.evaluate(() => Reflect.get(globalThis, "remoteRewordEnabled")))
-        .toBe(true);
-      await expect.poll(() => responses.length).toBeGreaterThanOrEqual(5);
-      responses[4]!.end(
-        `data: ${JSON.stringify({ id: "reword", object: "chat.completion.chunk", created: 0, model: "fixture-model", choices: [{ index: 0, delta: { content: "Remote rewrite" }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ id: "reword", object: "chat.completion.chunk", created: 0, model: "fixture-model", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
-      );
-      await expect(input).toHaveValue("Remote rewrite");
-      await expect(input).toBeFocused();
       // @ completion resolves files in the server's working directory, not this device.
       await input.click();
       await input.press(process.platform === "darwin" ? "Meta+A" : "Control+A");
@@ -408,14 +371,14 @@ test("remote Electron uses the full shell and only the server owns agent state",
       await expect(input).toBeFocused();
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
       await page.getByRole("button", { name: "Send", exact: true }).click();
-      await expect.poll(() => responses.length).toBeGreaterThanOrEqual(6);
-      await expect.poll(() => providerRequests.length).toBeGreaterThanOrEqual(6);
-      expect(providerRequests[5]).toContain("@server-note.txt");
+      await expect.poll(() => responses.length).toBeGreaterThanOrEqual(5);
+      await expect.poll(() => providerRequests.length).toBeGreaterThanOrEqual(5);
+      expect(providerRequests[4]).toContain("@server-note.txt");
       // Drive the real Pi read tool and prove the provider receives server file bytes.
-      responses[5]!.write(
+      responses[4]!.write(
         `data: ${JSON.stringify({ id: "read-file", object: "chat.completion.chunk", created: 0, model: "fixture-model", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call-read-file", type: "function", function: { name: "read", arguments: JSON.stringify({ path: mentionedFile }) } }] }, finish_reason: null }] })}\n\n`,
       );
-      responses[5]!.end(
+      responses[4]!.end(
         `data: ${JSON.stringify({ id: "read-file", object: "chat.completion.chunk", created: 0, model: "fixture-model", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`,
       );
       await expect
@@ -461,7 +424,7 @@ test("remote Electron uses the full shell and only the server owns agent state",
       await expect(input).toHaveValue("Inspect pasted image");
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
       await page.getByRole("button", { name: "Send", exact: true }).click();
-      await expect.poll(() => responses.length).toBeGreaterThanOrEqual(8);
+      await expect.poll(() => responses.length).toBeGreaterThanOrEqual(7);
       await expect
         .poll(() =>
           providerRequests.some(

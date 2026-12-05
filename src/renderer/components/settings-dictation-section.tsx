@@ -72,7 +72,8 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
               Text processing
             </label>
             <small className="text-xs text-muted-foreground">
-              Shared by dictation and voice mode. Utility mode cleans up pauses and fillers.
+              Utility mode cleans up speech in other dictation fields, Conversation Mode, and
+              capture notes.
             </small>
           </div>
           <Select
@@ -97,12 +98,11 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
               htmlFor="cleanup-minimum-characters"
               className="text-xs font-medium text-foreground"
             >
-              Minimum characters for post-processing
+              Minimum characters for speech cleanup
             </label>
             <small id="cleanup-minimum-description" className="text-xs text-muted-foreground">
-              Automatic cleanup skips shorter transcripts, including when you send dictation. Counts
-              Unicode code points, including spaces. 0 removes the minimum. Manual cleanup and raw
-              mode are unchanged.
+              Speech cleanup skips shorter transcripts. Counts Unicode code points, including
+              spaces. 0 removes the minimum. Does not apply to chat prompts.
             </small>
             {invalidMinimum && (
               <small role="alert" className="text-xs text-destructive">
@@ -133,7 +133,7 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
           <SettingsPromptField
             id="setting-prompt-dictation-cleanup"
             label="Utility cleanup prompt"
-            description="Shared by dictation and voice mode. Reset restores default meaning-preserving cleanup."
+            description="Instructions for speech cleanup. Chat prompts use separate instructions."
             value={prompts.prompts.dictationCleanup ?? ""}
             defaultValue={defaultCakePrompts().dictationCleanup}
             onApply={(value) => void prompts.update("dictationCleanup", value)}

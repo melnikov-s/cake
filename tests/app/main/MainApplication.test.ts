@@ -7,18 +7,17 @@ import {
   shutdownDiagnostics,
   type ShutdownRecord,
 } from "../../../src/services/diagnostics/shutdown-diagnostics";
-import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { DesktopSharing } from "../../../src/services/electron/DesktopSharing";
 import { makeBackendRecoveryLive } from "../../../src/services/startup/BackendRecovery";
+import { fakeApplicationState } from "../../helpers/fakes/applicationState";
+import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { MainApplication } from "../../../src/main/MainApplication";
 import { Electron, type ElectronWindowLifecycle } from "../../../src/services/electron/Electron";
-import { RewordingRequests } from "../../../src/services/projects/RewordingRequests";
 import { Terminal } from "../../../src/services/terminal/Terminal";
 import { VsCodeServer } from "../../../src/services/vscode/VsCodeServer";
 import { AttachmentUploads } from "../../../src/services/filesystem/AttachmentUploads";
 import { InlineWidgets } from "../../../src/services/widgets/InlineWidgets";
 import { VsCodeViews } from "../../../src/services/vscode/VsCodeViews";
-import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeProjectAccess } from "../../helpers/fakes/projectAccess";
 import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequestCoordinator";
 
@@ -60,7 +59,6 @@ const testLayer = (input?: {
   readonly focusOrCreateWindow?: () => void;
   readonly closeTerminalOwner?: (ownerId: number) => void;
   readonly closeEditorForWindow?: (ownerId: number) => void;
-  readonly disposeRewordingOwner?: (ownerId: number) => void;
   readonly releaseRendererConnection?: (ownerId: number) => void;
   readonly releaseUploads?: (ownerId: number) => void;
   readonly releaseWidgets?: (ownerId: number) => void;
@@ -86,11 +84,6 @@ const testLayer = (input?: {
     fakeProjectAccess({
       allow: () => Effect.void,
       rememberSessionLocation: () => Effect.void,
-    }),
-    Layer.mock(RewordingRequests, {
-      acquire: () => Effect.succeed(new AbortController()),
-      release: () => Effect.void,
-      disposeOwner: (ownerId) => Effect.sync(() => input?.disposeRewordingOwner?.(ownerId)),
     }),
     fakeRendererRequestCoordinator({
       releaseConnection: (ownerId) =>
@@ -149,47 +142,6 @@ describe("MainApplication", () => {
       expect(yield* Deferred.isDone(stopped)).toBe(true);
     }),
   );
-  it.effect(
-    "remote native menus defer reword validation to the backend, not absent local state",
-    () =>
-      Effect.gen(function* () {
-        for (const mode of ["remote", "local-unconfigured", "local-configured"] as const) {
-          const application = new TestApplication();
-          const started = yield* Deferred.make<ElectronWindowLifecycle>();
-          const native = Layer.mock(Electron, {
-            start: (lifecycle) => Deferred.succeed(started, lifecycle).pipe(Effect.asVoid),
-            stop: () => Effect.void,
-            prepareToQuit: () => Effect.succeed(true),
-            requireRendererConnection: () => {
-              throw new Error("Unexpected native connection lookup");
-            },
-            windowsForWorkspace: () => [],
-            centerTrafficLights: () => {},
-          });
-          const state = {
-            ...defaultApplicationState(),
-            utilityModel:
-              mode === "local-configured"
-                ? { provider: "fixture", modelId: "model", thinkingLevel: "off" as const }
-                : undefined,
-          };
-          const layer =
-            mode === "remote"
-              ? native
-              : Layer.merge(native, fakeApplicationState({ snapshot: () => state }));
-          const fiber = yield* Effect.forkChild(
-            MainApplication({ application, initializeNativeProtocols: () => {} }).pipe(
-              Effect.provide(Layer.merge(layer, fakeRendererRequestCoordinator())),
-            ),
-          );
-          const lifecycle = yield* Deferred.await(started);
-          expect(lifecycle.canRewordSelection()).toBe(mode !== "local-unconfigured");
-          application.requestQuit();
-          yield* Fiber.join(fiber);
-        }
-      }),
-  );
-
   it.effect(
     "records quit before waiting for window saves and observes preparation and scope cleanup",
     () =>
@@ -349,7 +301,7 @@ describe("MainApplication", () => {
       const cleaned = yield* Deferred.make<void>();
       const record = (operation: string) => {
         operations.push(operation);
-        if (operations.length === 6) Deferred.doneUnsafe(cleaned, Effect.void);
+        if (operations.length === 5) Deferred.doneUnsafe(cleaned, Effect.void);
       };
       const fiber = yield* Effect.forkChild(
         program(
@@ -361,7 +313,6 @@ describe("MainApplication", () => {
             },
             closeTerminalOwner: (ownerId) => record(`terminal:${ownerId}`),
             closeEditorForWindow: (ownerId) => record(`editor:${ownerId}`),
-            disposeRewordingOwner: (ownerId) => record(`rewording:${ownerId}`),
             releaseRendererConnection: (ownerId) => record(`requests:${ownerId}`),
             releaseUploads: (ownerId) => record(`uploads:${ownerId}`),
             releaseWidgets: (ownerId) => record(`widgets:${ownerId}`),
@@ -372,14 +323,7 @@ describe("MainApplication", () => {
       lifecycle?.onWindowClosed(17, "/projects/cake", 42);
       yield* Deferred.await(cleaned);
       expect(operations.toSorted()).toEqual(
-        [
-          "terminal:17",
-          "editor:42",
-          "rewording:17",
-          "requests:17",
-          "uploads:17",
-          "widgets:17",
-        ].toSorted(),
+        ["terminal:17", "editor:42", "requests:17", "uploads:17", "widgets:17"].toSorted(),
       );
       application.emit("window-all-closed");
       yield* Fiber.join(fiber);

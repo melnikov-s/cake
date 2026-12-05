@@ -78,10 +78,14 @@ function invokeSmokeCommand(
       return Schema.decodeUnknownEffect(cakeRpcPayloadSchemas["post-process-dictation"])(
         payload,
       ).pipe(Effect.flatMap(client.workspaces["post-process-dictation"]));
-    case "reword-composer-selection":
-      return Schema.decodeUnknownEffect(cakeRpcPayloadSchemas["reword-composer-selection"])(
+    case "post-process-prompt":
+      return Schema.decodeUnknownEffect(cakeRpcPayloadSchemas["post-process-prompt"])(payload).pipe(
+        Effect.flatMap(client.workspaces["post-process-prompt"]),
+      );
+    case "set-post-process-prompts-on-send":
+      return Schema.decodeUnknownEffect(cakeRpcPayloadSchemas["set-post-process-prompts-on-send"])(
         payload,
-      ).pipe(Effect.flatMap(client.workspaces["reword-composer-selection"]));
+      ).pipe(Effect.flatMap(client.workspaces["set-post-process-prompts-on-send"]));
     case "generate-session-title":
       return Schema.decodeUnknownEffect(cakeRpcPayloadSchemas["generate-session-title"])(
         payload,

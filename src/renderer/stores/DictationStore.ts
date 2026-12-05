@@ -19,8 +19,7 @@ import { openSpeechCapture, SpeechCaptureBacklogError } from "../dictation/speec
 import { recordVoiceDiagnostic } from "../speech/diagnostics";
 import { createReusableMicrophone } from "../dictation/reusable-microphone";
 import { DictationVocabularyStore } from "./DictationVocabularyStore";
-import { replaceProvisionalText, type ProvisionalTextSpan } from "../dictation/provisional-text";
-import { meetsDictationCleanupMinimum } from "../../contracts/dictation/cleanup-minimum";
+import type { ProvisionalTextSpan } from "../dictation/provisional-text";
 
 export interface DictationTarget {
   readonly id: string;
@@ -30,14 +29,13 @@ export interface DictationTarget {
   /** Restore the pre-utterance draft and selection when discarding recognition. */
   replace(text: string, discard?: boolean): ProvisionalTextSpan | void;
   readonly submit?: () => void | Promise<void>;
-  /** Only the chat composer opts into explicit utility cleanup. */
-  readonly applyCleanup?: (span: ProvisionalTextSpan, text: string) => boolean;
+  /** Chat accepts local recognition only; its whole prompt can be processed at delivery. */
+  readonly recognitionOnly?: boolean;
 }
 export interface DictationSubmission {
   readonly target: DictationTarget;
   ready: boolean;
 }
-export type SubmittedDictationCleanup = (signal: AbortSignal) => Promise<string>;
 interface Utterance {
   /** Short desktop-log correlation ID for this startup attempt; never content. */
   attempt: string;
@@ -45,8 +43,6 @@ interface Utterance {
   settings: SpeechRecognitionSettings;
   sendPhrase?: string;
   bounded: boolean;
-  composerCleanup: boolean;
-  composerSpan?: ProvisionalTextSpan;
   voiceCommand: boolean;
   id: string;
   speakerFilter: boolean;
@@ -73,11 +69,6 @@ interface Utterance {
   cleanupPending?: Promise<void>;
   listeningSince: number;
 }
-export interface ComposerCleanupOffer {
-  readonly targetId: string;
-  readonly span: ProvisionalTextSpan;
-  readonly status: "available" | "cleaning" | "failed";
-}
 
 export type DictationPhase = "off" | "paused" | "preparing" | "listening" | "finishing" | "error";
 /** What asked for capture, recorded with each startup attempt in the desktop log. */
@@ -96,7 +87,6 @@ const DICTATION_BATCH_SAMPLES = 12_800;
 // Submit the 400 ms lookahead without waiting for another full recognition block.
 const SEPARATION_BATCH_SAMPLES = 6_400;
 const CLEANUP_SILENCE_SAMPLES = 3 * 16_000;
-const COMPOSER_PAUSE_SAMPLES = 0.8 * 16_000;
 // Match SpeechGate's quiet endpoint, not utility cleanup's longer thinking pause.
 const VOICE_UTTERANCE_SILENCE_SAMPLES = 1.5 * 16_000;
 const MICROPHONE_HANDOFF_MS = 500;
@@ -152,7 +142,6 @@ export class DictationStore extends Store<{
   client: Client["dictation"];
   microphone: Microphone;
   postProcess: Client["workspaces"]["postProcessDictation"];
-  cleanupMinimumCharacters?(): number;
   beforeCapture?(): Promise<void>;
   canReleaseRecognition?(): boolean;
 }> {
@@ -169,9 +158,6 @@ export class DictationStore extends Store<{
   audioLevel = 0;
   /** Exact DOM insertion awaiting optional cleanup; never persisted. */
   provisionalText: ProvisionalTextSpan | undefined;
-  composerCleanupOffer: ComposerCleanupOffer | undefined;
-  private composerRaw: { target: DictationTarget; span: ProvisionalTextSpan } | undefined;
-  private composerCleanupRequest: AbortController | undefined;
   error: string | undefined;
   modelPathDraft = "";
   @snapshot deviceId = "";
@@ -218,7 +204,6 @@ export class DictationStore extends Store<{
         : undefined;
       const filtersEnabled = preferences.dictationDiscardFilters.length > 0;
       const phase = this.phase;
-      const processingMode = this.textProcessingMode;
       untracked(() => {
         if (!preferences.dictationFirstSpeaker) this.cancelSpeakerPreload();
         const run = this.utterance;
@@ -231,16 +216,11 @@ export class DictationStore extends Store<{
         }
         if (phase !== "listening") return;
         const sendPhrase = run.target.submit ? phrase : undefined;
-        const composerCleanup = !!run.target.applyCleanup && processingMode === "utility";
-        if (
-          run.sendPhrase === sendPhrase &&
-          run.bounded === (!!sendPhrase || filtersEnabled) &&
-          run.composerCleanup === composerCleanup
-        )
+        if (run.sendPhrase === sendPhrase && run.bounded === (!!sendPhrase || filtersEnabled))
           return;
         // Seal pending speech through ordinary finalization, never as a command. Restart
         // with the latest policy; changing Settings must not leave a stale capture active.
-        void this.finish(run.target.id, false).then((finished) => {
+        void this.finish(run.target.id).then((finished) => {
           if (finished) this.resume(run.target.id);
         });
       });
@@ -303,8 +283,6 @@ export class DictationStore extends Store<{
     if (!this.enabled) return;
     if (muted) {
       this.engaged = false;
-      if (this.utterance && !this.utterance.finishing)
-        this.sealComposerSpeech(this.utterance, false);
       this.endUtterance(false, "muted");
       this.phase = "paused";
     } else {
@@ -471,7 +449,6 @@ export class DictationStore extends Store<{
         elapsedMs: Math.round(performance.now() - run.startedAt),
       });
     this.utterance = undefined;
-    this.hideComposerCleanup();
     this.provisionalText = undefined;
     this.audioLevel = 0;
     run?.cleanupController.abort();
@@ -504,7 +481,6 @@ export class DictationStore extends Store<{
   async setEnabled(enabled: boolean) {
     const revision = ++this.modeRevision;
     this.enabled = enabled;
-    if (!enabled) this.composerRaw = undefined;
     this.recoveryAttempt = 0;
     this.submission = undefined;
     this.engaged = false;
@@ -646,7 +622,6 @@ export class DictationStore extends Store<{
       return;
     }
     this.endUtterance(true, "focus-changed");
-    if (this.composerRaw?.target !== target) this.composerRaw = undefined;
     this.submission = undefined;
     this.target = target;
     this.targetFocused = true;
@@ -693,7 +668,6 @@ export class DictationStore extends Store<{
   }
   /** Release an unmounted or ineligible field regardless of its speech latch. */
   releaseTarget(id: string) {
-    this.invalidateComposerRaw(id);
     if (this.target?.id !== id) return;
     this.submission = undefined;
     this.endUtterance(true, "field-released");
@@ -708,45 +682,23 @@ export class DictationStore extends Store<{
   stop(id: string) {
     if (this.target?.id !== id) return;
     this.stoppedTargetId = id;
-    if (this.utterance && !this.utterance.finishing) this.sealComposerSpeech(this.utterance, false);
     this.pauseCapture("stopped");
   }
-  async prepareSubmission(
-    owner: string,
-    deferComposerCleanup = false,
-  ): Promise<DictationSubmission | undefined> {
-    const target = this.target ?? this.composerRaw?.target;
+  async prepareSubmission(owner: string): Promise<DictationSubmission | undefined> {
+    const target = this.target;
     if (!target || target.submissionOwner?.() !== owner) return;
     const ticket: DictationSubmission = { target, ready: true };
     this.submission = ticket;
-    if (this.phase === "listening") ticket.ready = await this.finish(target.id, false);
+    if (this.phase === "listening") ticket.ready = await this.finish(target.id);
     else if (this.phase === "finishing") ticket.ready = (await this.utterance?.completion) ?? false;
     else if (this.phase === "preparing") {
       this.endUtterance(true, "submitted");
       this.phase = "paused";
     }
-    if (ticket.ready && this.submission === ticket && !deferComposerCleanup)
-      await this.cleanComposerForSend(target);
     if (this.submission !== ticket) ticket.ready = false;
     return ticket;
   }
 
-  /** Transfer the validated span to delivery; edits and focus cannot change the accepted input. */
-  takeSubmittedCleanup(
-    ticket: DictationSubmission,
-    draft: string,
-  ): SubmittedDictationCleanup | undefined {
-    const entry = this.composerRaw;
-    if (this.submission !== ticket || entry?.target !== ticket.target) return;
-    this.hideComposerCleanup();
-    this.composerRaw = undefined;
-    const { span } = entry;
-    if (span.value !== draft || /^[!/]/.test(draft.trimStart())) return;
-    const raw = draft.slice(span.start, span.end).trim();
-    if (!meetsDictationCleanupMinimum(raw, this.props.cleanupMinimumCharacters?.())) return;
-    const postProcess = this.props.postProcess;
-    return async (signal) => replaceProvisionalText(span, await postProcess(raw, { signal }));
-  }
   completeSubmission(ticket: DictationSubmission | undefined, submitted: boolean) {
     if (!ticket || this.submission !== ticket) return;
     this.submission = undefined;
@@ -757,7 +709,6 @@ export class DictationStore extends Store<{
   }
   /** Manual editing/cursor movement seals visible speech and starts a new insertion. */
   restart(id: string) {
-    this.invalidateComposerRaw(id);
     if (
       this.target?.id !== id ||
       !this.enabled ||
@@ -793,7 +744,6 @@ export class DictationStore extends Store<{
       run.cleanupController = new AbortController();
       run.cleanupPending = undefined;
       run.rawText = "";
-      run.composerSpan = undefined;
       run.cleanedRaw = undefined;
       run.cleanedText = undefined;
       run.id = crypto.randomUUID();
@@ -850,7 +800,6 @@ export class DictationStore extends Store<{
           target.submit &&
           commandText(this.props.preferences.values.dictationSendPhrase)
         ) || this.props.preferences.values.dictationDiscardFilters.length > 0,
-      composerCleanup: !!target.applyCleanup && this.textProcessingMode === "utility",
       voiceCommand: false,
       id: crypto.randomUUID(),
       speakerFilter: this.props.preferences.values.dictationFirstSpeaker,
@@ -940,18 +889,14 @@ export class DictationStore extends Store<{
           if (run.bounded) return this.voiceAudio(run, samples, speech);
           if (run.finishing) return;
           if (speech) {
-            if (run.composerCleanup && this.composerCleanupOffer) this.hideComposerCleanup();
             run.heardSpeech = true;
             run.quietSamples = 0;
             run.cleanupDue = false;
           } else if (run.heardSpeech) {
             const previous = run.quietSamples;
             run.quietSamples += samples.length;
-            if (run.composerCleanup) {
-              // A thinking pause offers explicit cleanup without closing the rolling window.
-              if (previous < COMPOSER_PAUSE_SAMPLES && run.quietSamples >= COMPOSER_PAUSE_SAMPLES)
-                this.offerComposerCleanup(run);
-            } else if (
+            if (
+              !run.target.recognitionOnly &&
               previous < CLEANUP_SILENCE_SAMPLES &&
               run.quietSamples >= CLEANUP_SILENCE_SAMPLES
             ) {
@@ -1065,7 +1010,6 @@ export class DictationStore extends Store<{
         });
       if (run.voiceCommand) {
         run.rawText = "";
-        run.composerSpan = undefined;
         run.target.replace("", true);
         this.provisionalText = undefined;
         return;
@@ -1076,7 +1020,6 @@ export class DictationStore extends Store<{
         run.rawText = "";
         run.cleanedRaw = undefined;
         run.cleanedText = undefined;
-        run.composerSpan = undefined;
         run.target.replace("", true);
         this.provisionalText = undefined;
         return;
@@ -1085,14 +1028,7 @@ export class DictationStore extends Store<{
       run.rawText = text;
       const cleaned = this.textProcessingMode !== "raw" && run.cleanedRaw === text;
       const span = run.target.replace(cleaned ? (run.cleanedText ?? text) : text);
-      if (run.composerCleanup) {
-        run.composerSpan = span || undefined;
-        if (!run.bounded && !run.finishing && run.quietSamples >= COMPOSER_PAUSE_SAMPLES) {
-          // Don't apply cleanup to a hypothesis that local recognition has already revised.
-          this.hideComposerCleanup();
-          this.offerComposerCleanup(run);
-        }
-      } else if (!run.target.applyCleanup)
+      if (!run.target.recognitionOnly)
         this.provisionalText =
           this.textProcessingMode !== "raw" && !cleaned && span ? span : undefined;
     }
@@ -1106,7 +1042,6 @@ export class DictationStore extends Store<{
     run.chunks.push(samples);
     run.samples += samples.length;
     if (speech) {
-      if (run.composerCleanup && !run.finishing) this.hideComposerCleanup();
       if (run.heardSpeech && run.quietSamples >= 12_800)
         this.trace("voice-pause-reset", {
           utterance: id.slice(0, 8),
@@ -1131,13 +1066,11 @@ export class DictationStore extends Store<{
           this.resume(target.id);
           return;
         }
-        if (run.composerCleanup) this.sealComposerSpeech(run, true);
-        else await this.clean(run);
+        await this.clean(run);
         if (this.utterance !== run || run.id !== id) return;
         run.target.begin();
         run.id = crypto.randomUUID();
         run.rawText = "";
-        run.composerSpan = undefined;
         run.voiceCommand = false;
         run.cleanedRaw = undefined;
         run.cleanedText = undefined;
@@ -1151,8 +1084,6 @@ export class DictationStore extends Store<{
   }
   setTextProcessingMode(mode: TextProcessingMode): void {
     this.textProcessingMode = mode;
-    this.composerRaw = undefined;
-    this.hideComposerCleanup();
     this.provisionalText = undefined;
     const run = this.utterance;
     if (!run) return;
@@ -1163,100 +1094,12 @@ export class DictationStore extends Store<{
     run.cleanedRaw = undefined;
     run.cleanedText = undefined;
   }
-  private hideComposerCleanup() {
-    this.composerCleanupRequest?.abort();
-    this.composerCleanupRequest = undefined;
-    this.composerCleanupOffer = undefined;
-  }
-  private invalidateComposerRaw(id: string) {
-    if (this.composerRaw?.target.id === id || this.composerCleanupOffer?.targetId === id)
-      this.hideComposerCleanup();
-    if (this.composerRaw?.target.id !== id) return;
-    this.composerRaw = undefined;
-    // A send from a stopped capture has no utterance to invalidate its ticket.
-    if (!this.utterance) this.submission = undefined;
-  }
-  private composerSpeech(run: Utterance) {
-    const span = run.composerSpan;
-    if (!span || this.textProcessingMode !== "utility") return;
-    const previous = this.composerRaw;
-    // Consecutive speech at the same caret is one raw span, even across pauses.
-    const adjacent =
-      previous?.target === run.target &&
-      previous.span.end === span.start &&
-      previous.span.value.slice(0, span.start) === span.value.slice(0, span.start) &&
-      previous.span.value.slice(span.start) === span.value.slice(span.end);
-    return adjacent ? { ...span, start: previous.span.start } : span;
-  }
-  private offerComposerCleanup(run: Utterance, span = this.composerSpeech(run)) {
-    if (span && !run.finishing)
-      this.composerCleanupOffer = { targetId: run.target.id, span, status: "available" };
-  }
-  private sealComposerSpeech(run: Utterance, offer: boolean) {
-    const span = this.composerSpeech(run);
-    if (!span) return;
-    this.composerRaw = { target: run.target, span };
-    if (offer) this.offerComposerCleanup(run, span);
-  }
-  async cleanComposerAtPause(id: string) {
-    const offer = this.composerCleanupOffer;
-    const run = this.utterance;
-    if (!offer || offer.targetId !== id || offer.status === "cleaning" || !run) return;
-    const cleaning: ComposerCleanupOffer = { ...offer, status: "cleaning" };
-    this.composerCleanupOffer = cleaning;
-    const result = await this.requestComposerCleanup(
-      { target: run.target, span: offer.span },
-      cleaning,
-    );
-    if (this.composerCleanupOffer !== cleaning) return;
-    this.composerCleanupOffer = result === "failed" ? { ...offer, status: "failed" } : undefined;
-    // A successful explicit edit, unlike a pause, commits this insertion.
-    if (result === "applied" && !run.bounded) this.restart(id);
-  }
-  private async cleanComposerForSend(target: DictationTarget) {
-    this.hideComposerCleanup();
-    const entry = this.composerRaw;
-    if (entry?.target !== target) return;
-    await this.requestComposerCleanup(entry);
-    // Even on failure, the same submission can proceed with raw text. In particular,
-    // Enter's replay through the normal Send path must not make a second attempt.
-    if (this.composerRaw === entry) this.composerRaw = undefined;
-  }
-  private async requestComposerCleanup(
-    entry: NonNullable<DictationStore["composerRaw"]>,
-    offer?: ComposerCleanupOffer,
-  ) {
-    const explicit = offer !== undefined;
-    const { target, span } = entry;
-    const raw = span.value.slice(span.start, span.end).trim();
-    if (!explicit && !meetsDictationCleanupMinimum(raw, this.props.cleanupMinimumCharacters?.()))
-      return "skipped";
-    const controller = new AbortController();
-    this.composerCleanupRequest = controller;
-    const signal = AbortSignal.any([this.signal, controller.signal]);
-    let text: string;
-    try {
-      text = await this.props.postProcess(raw, { signal, explicit });
-    } catch {
-      return signal.aborted ? "stale" : "failed";
-    } finally {
-      if (this.composerCleanupRequest === controller) this.composerCleanupRequest = undefined;
-    }
-    if (
-      signal.aborted ||
-      (offer ? this.composerCleanupOffer !== offer : this.composerRaw !== entry)
-    )
-      return "stale";
-    if (!target.applyCleanup?.(span, text)) return "stale";
-    this.composerRaw = undefined;
-    return "applied";
-  }
   private scheduleCleanup(run: Utterance) {
     if (
       !run.cleanupDue ||
       run.pending ||
       this.textProcessingMode !== "utility" ||
-      run.target.applyCleanup ||
+      run.target.recognitionOnly ||
       run.finishing ||
       run.cleanupPending
     )
@@ -1271,7 +1114,7 @@ export class DictationStore extends Store<{
   }
   private async clean(run: Utterance) {
     if (
-      run.target.applyCleanup ||
+      run.target.recognitionOnly ||
       this.textProcessingMode === "raw" ||
       !run.rawText.trim() ||
       run.cleanedRaw === run.rawText
@@ -1324,16 +1167,15 @@ export class DictationStore extends Store<{
     return !!run && run.target.id === id && (run.heardSpeech || !!run.rawText.trim());
   }
   /** Returns false if focus changed or recognition failed: never submit a truncated draft. */
-  finish(id: string, cleanComposer = true): Promise<boolean> {
+  finish(id: string): Promise<boolean> {
     const run = this.utterance;
     if (!this.enabled) return Promise.resolve(true);
     if (!run || run.target.id !== id || run.finishing || this.phase !== "listening")
       return Promise.resolve(false);
-    run.completion = this.finishRun(run, cleanComposer);
+    run.completion = this.finishRun(run);
     return run.completion;
   }
-  private async finishRun(run: Utterance, cleanComposer: boolean): Promise<boolean> {
-    if (run.composerCleanup) this.hideComposerCleanup();
+  private async finishRun(run: Utterance): Promise<boolean> {
     run.finishing = true;
     this.phase = "finishing";
     this.audioLevel = 0;
@@ -1341,14 +1183,16 @@ export class DictationStore extends Store<{
       await run.capture?.finish();
       await run.pending;
       if (this.utterance !== run) return false;
-      if (!run.composerCleanup || run.heardSpeech || run.rawText.trim())
+      if (
+        !run.target.recognitionOnly ||
+        this.textProcessingMode === "raw" ||
+        run.heardSpeech ||
+        run.rawText.trim()
+      )
         await this.transcribe(run, true);
       if (this.utterance !== run) return false;
       this.endSpeakerRound(run);
-      if (run.composerCleanup) {
-        this.sealComposerSpeech(run, false);
-        if (cleanComposer) await this.cleanComposerForSend(run.target);
-      } else {
+      if (!run.target.recognitionOnly) {
         await run.cleanupPending;
         if (this.utterance !== run) return false;
         await this.clean(run);

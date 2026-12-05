@@ -11,7 +11,6 @@ import { TranscriptAttachmentImagesStore } from "./TranscriptAttachmentImagesSto
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
-import type { SubmittedDictationCleanup } from "./DictationStore";
 import type { ReviewChatContext } from "../../contracts/reviews/review-chat-context";
 
 export interface ConversationDeliveryInput {
@@ -64,7 +63,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
   /** The send that has waited past DELIVERY_STALL_MS; the composer offers Cancel for it. */
   stalledOperationId: string | undefined;
   private stalledController: AbortController | undefined;
-  /** Composer admissions behind dictation cleanup cannot overtake it. */
+  /** Composer admissions behind prompt post-processing cannot overtake it. */
   private preparingAdmission: Promise<unknown> | undefined;
 
   @child
@@ -94,7 +93,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     restoreOnError: boolean,
     renderUserMessageAsMarkdown: boolean,
     resumeQueue?: boolean,
-    dictationCleanup?: SubmittedDictationCleanup,
+    postProcessPrompt?: (signal: AbortSignal) => Promise<string>,
   ): Promise<boolean | { turnId: string }> {
     const sessionId = this.props.sessionId();
     if (!sessionId || (!text && attachments.length === 0)) return false;
@@ -106,10 +105,10 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     const operationId = this.props.operations.start(this.props.operationOwner);
     const controller = new AbortController();
     const previous = this.preparingAdmission;
-    const preparing = Boolean(dictationCleanup || previous);
+    const preparing = Boolean(postProcessPrompt || previous);
     // Slash input can complete without creating any Pi transcript message.
     if (!text.startsWith("/")) {
-      const state = dictationCleanup ? "processing" : this.deliveryState(delivery);
+      const state = postProcessPrompt ? "processing" : this.deliveryState(delivery);
       this.optimisticUserMessages.add(
         operationId,
         text,
@@ -142,7 +141,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       controller,
       restoreOnError,
       previous,
-      dictationCleanup,
+      postProcessPrompt,
     ).finally(() => {
       if (this.preparingAdmission === pending) this.preparingAdmission = undefined;
       release?.();
@@ -150,7 +149,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     this.preparingAdmission = pending;
     // The preview and its reserved admission ID already exist. The agent will only
     // receive the finalized input, after all earlier composer admissions settle.
-    return dictationCleanup ? { turnId: operationId } : pending;
+    return postProcessPrompt ? { turnId: operationId } : pending;
   }
 
   private async admit(
@@ -159,7 +158,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     controller: AbortController,
     restoreOnError: boolean,
     previous?: Promise<unknown>,
-    dictationCleanup?: SubmittedDictationCleanup,
+    postProcessPrompt?: (signal: AbortSignal) => Promise<string>,
   ): Promise<boolean | { turnId: string }> {
     let text = input.text;
     const { attachments } = input;
@@ -167,9 +166,9 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     try {
       if (previous) await previous;
       if (this.signal.aborted) return false;
-      if (dictationCleanup) {
+      if (postProcessPrompt) {
         try {
-          const cleaned = (await dictationCleanup(this.signal)).trim();
+          const cleaned = (await postProcessPrompt(this.signal)).trim();
           // Cleanup cannot turn a message into a command or erase a text-only send.
           if ((cleaned || attachments.length) && !/^[!/]/.test(cleaned)) text = cleaned;
         } catch {
@@ -177,11 +176,11 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
         }
       }
       if (this.signal.aborted) return false;
-      if (previous || dictationCleanup)
+      if (previous || postProcessPrompt)
         this.optimisticUserMessages.finalize(
           operationId,
           text,
-          dictationCleanup ? "sending" : this.deliveryState(input.delivery),
+          postProcessPrompt ? "sending" : this.deliveryState(input.delivery),
         );
       stallTimer = setTimeout(() => {
         this.stalledOperationId = operationId;

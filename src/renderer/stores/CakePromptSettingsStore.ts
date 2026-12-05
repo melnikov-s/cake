@@ -12,6 +12,9 @@ export class CakePromptSettingsStore extends Store {
 
   prompts: CakePromptOverrides | undefined;
   saving = false;
+  postProcessOnSend = false;
+  savingPostProcess = false;
+  postProcessError: ReturnType<typeof describeError> | undefined;
   error: string | undefined;
   errorDetails: string | undefined;
   errorSection: "voice" | "prompts" = "prompts";
@@ -23,8 +26,27 @@ export class CakePromptSettingsStore extends Store {
   applyApplicationState(revision: number, state: ApplicationState) {
     if (revision <= this.applicationRevision) return;
     this.applicationRevision = revision;
+    this.postProcessOnSend = state.postProcessPromptsOnSend;
     this.persistedPrompts = state.cakePrompts;
     if (!this.saving) this.prompts = state.cakePrompts;
+  }
+
+  async setPostProcessOnSend(enabled: boolean) {
+    if (this.savingPostProcess) return;
+    this.savingPostProcess = true;
+    this.postProcessError = undefined;
+    const revision = this.applicationRevision;
+    try {
+      const state = await this.workspaces.setPostProcessPromptsOnSend(enabled, {
+        signal: this.signal,
+      });
+      if (!this.signal.aborted && revision === this.applicationRevision)
+        this.postProcessOnSend = state.postProcessPromptsOnSend;
+    } catch (error) {
+      if (!this.signal.aborted) this.postProcessError = describeError(error);
+    } finally {
+      if (!this.signal.aborted) this.savingPostProcess = false;
+    }
   }
 
   update(key: keyof CakePromptOverrides, value: string) {

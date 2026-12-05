@@ -146,7 +146,6 @@ export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
         leadingParts: () => this.anchorParts,
         suggestFiles: (prefix) =>
           this.conversationSessionStore.composerStore.draftStore.suggestFiles(prefix),
-        rewordWorkingDirectory: () => this.thread.workingDirectory,
       },
       modelPresets: this.props.modelPresets,
       openModelPresetSettings: this.props.openModelPresetSettings,

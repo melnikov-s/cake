@@ -150,7 +150,6 @@ const windowLifecycle = {
   backToAgentForWindow: () => false,
   onWindowClosed: () => {},
   allowProjectPath: () => Effect.void,
-  canRewordSelection: () => true,
 };
 
 describe("ElectronLive client state", () => {
@@ -378,7 +377,6 @@ describe("ElectronLive client state", () => {
             canInsertModel: true,
             canInsertSession: false,
             canMoveDraft: true,
-            canReword: true,
             x: 24,
             y: 48,
           }),
@@ -386,7 +384,7 @@ describe("ElectronLive client state", () => {
         expect(
           native.template.find((item) => item.label === "Move draft to session…")?.enabled,
         ).toBe(true);
-        expect(native.template.find((item) => item.label === "Reword")?.enabled).toBe(true);
+        expect(native.template.some((item) => item.label?.startsWith("Reword"))).toBe(false);
         expect(
           native.template.find((item) => item.label === "Insert session reference")?.enabled,
         ).toBe(false);
@@ -448,7 +446,6 @@ describe("ElectronLive client state", () => {
             canInsertModel: true,
             canInsertSession: true,
             canMoveDraft: true,
-            canReword: false,
           }),
         ).toEqual({ action: undefined });
         expect(native.popup).toHaveBeenCalledOnce();
@@ -463,13 +460,7 @@ describe("ElectronLive client state", () => {
             .filter((item) => item.label)
             .slice(labels.length)
             .map((item) => item.label),
-        ).toEqual([
-          "Insert model reference",
-          "Insert session reference",
-          "Move draft to session…",
-          "Reword",
-          "Reword with Prompt…",
-        ]);
+        ).toEqual(["Insert model reference", "Insert session reference", "Move draft to session…"]);
         expect(owner.webContents.listenerCount("destroyed")).toBe(destroyedListeners);
       }),
   );
@@ -511,7 +502,6 @@ describe("ElectronLive client state", () => {
             canInsertModel: true,
             canInsertSession: true,
             canMoveDraft: false,
-            canReword: false,
           }),
         ).toEqual({ action: "insert-model" });
         expect(native.popup).toHaveBeenCalledOnce();
@@ -546,7 +536,6 @@ describe("ElectronLive client state", () => {
             canInsertModel: true,
             canInsertSession: false,
             canMoveDraft: false,
-            canReword: false,
           })
           .pipe(Effect.forkChild);
         yield* Queue.take(waiting);
@@ -775,7 +764,6 @@ describe("ElectronLive client state", () => {
         backToAgentForWindow: () => false,
         onWindowClosed: () => {},
         allowProjectPath: () => Effect.void,
-        canRewordSelection: () => true,
       });
       yield* electron.focusOrCreateWindow();
       expect(native.activations).toEqual(activations);
@@ -815,7 +803,6 @@ describe("ElectronLive client state", () => {
           backToAgentForWindow: () => false,
           onWindowClosed: () => {},
           allowProjectPath: () => Effect.void,
-          canRewordSelection: () => true,
         });
         Context.get(context, ClientWorkspaces).associateWorkspace(1, "/project");
         const window = electron.windowsForWorkspace("/project")[0]![1];
@@ -848,7 +835,6 @@ describe("ElectronLive client state", () => {
           backToAgentForWindow: () => false,
           onWindowClosed: () => {},
           allowProjectPath: () => Effect.void,
-          canRewordSelection: () => true,
         });
         expect(yield* electron.prepareToQuit()).toBe(false);
         yield* electron.closeWindow(1);
@@ -874,7 +860,6 @@ describe("ElectronLive client state", () => {
         backToAgentForWindow: () => false,
         onWindowClosed,
         allowProjectPath: () => Effect.void,
-        canRewordSelection: () => true,
       });
       workspaces.associateWorkspace(1, "/project");
       workspaces.associateWorkspace(7, "/project");
@@ -919,7 +904,6 @@ describe("ElectronLive client state", () => {
         backToAgentForWindow: () => false,
         onWindowClosed: () => {},
         allowProjectPath: () => Effect.void,
-        canRewordSelection: () => true,
       });
       const submenu = native.template.find((item) => item.label === "Window")?.submenu;
       if (!Array.isArray(submenu)) throw new Error("Window menu missing");

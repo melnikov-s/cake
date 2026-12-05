@@ -509,19 +509,14 @@ export const cakeRpcPayloadSchemas = {
     canInsertModel: Schema.Boolean,
     canInsertSession: Schema.Boolean,
     canMoveDraft: Schema.Boolean,
-    canReword: Schema.Boolean,
     x: coordinate,
     y: coordinate,
   }),
   "post-process-dictation": Schema.Struct({
     text: bounded(0, 32_000),
-    explicit: Schema.optionalKey(Schema.Boolean),
   }),
-  "reword-composer-selection": Schema.Struct({
-    selection: bounded(1, 32_000),
-    prompt: Schema.optional(stringMax(4_096)),
-    workspacePath: Schema.optional(bounded(1, 4_096)),
-  }),
+  "post-process-prompt": Schema.Struct({ text: bounded(1, 262_144) }),
+  "set-post-process-prompts-on-send": Schema.Struct({ enabled: Schema.Boolean }),
   "generate-session-title": Schema.Struct({
     firstUserMessage: bounded(1, 262_144),
   }),
@@ -855,18 +850,7 @@ const cakeRpcResultSchemas = {
     action: Schema.optional(Schema.Literals(["chat-about-selection", "add-annotation"])),
   }),
   "composer-context-menu-closed": Schema.Struct({
-    action: Schema.optional(
-      Schema.Literals([
-        "reword",
-        "reword-with-prompt",
-        "insert-model",
-        "insert-session",
-        "move-draft",
-      ]),
-    ),
-  }),
-  "composer-selection-reworded": Schema.Struct({
-    text: bounded(1, 32_000),
+    action: Schema.optional(Schema.Literals(["insert-model", "insert-session", "move-draft"])),
   }),
   "session-title-generated": Schema.Struct({
     title: Schema.optional(bounded(1, 80)),
@@ -1011,7 +995,8 @@ export const cakeRpcSuccessSchemas = {
   "read-workspace-file": cakeRpcResultSchemas["workspace-file"],
   "read-workspace-image": cakeRpcResultSchemas["workspace-image"],
   "post-process-dictation": Schema.Struct({ text: bounded(0, 32_000) }),
-  "reword-composer-selection": cakeRpcResultSchemas["composer-selection-reworded"],
+  "post-process-prompt": Schema.Struct({ text: bounded(1, 262_144) }),
+  "set-post-process-prompts-on-send": cakeRpcResultSchemas["application-state-updated"],
   "generate-session-title": cakeRpcResultSchemas["session-title-generated"],
   "set-utility-model": cakeRpcResultSchemas["application-state-updated"],
   "set-dictation-cleanup-minimum-characters": cakeRpcResultSchemas["application-state-updated"],

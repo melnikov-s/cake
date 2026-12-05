@@ -7,7 +7,6 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type Locator } from "@playwright/test";
 import { windowState } from "../fixtures/window-state";
 import { createSessionInProject } from "./fixtures/workspace-navigation";
-import { chooseNextNativeMenuItem } from "./fixtures/native-menu";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -17,7 +16,7 @@ function completion(text: string) {
       id: "fixture-completion",
       object: "chat.completion.chunk",
       created: 0,
-      model: "reword-model",
+      model: "companion-model",
       choices: [{ index: 0, delta, finish_reason: finishReason }],
     })}\n\n`;
   return `${chunk({ role: "assistant", content: text }, null)}${chunk({}, "stop")}data: [DONE]\n\n`;
@@ -60,9 +59,9 @@ async function expectQuickReplyLayout(dialog: Locator, trigger: Locator, viewpor
   }).toPass({ timeout: 5_000 });
 }
 
-test("rewords composer text and opens the focused session assistant", async () => {
+test("opens the focused session assistant with the selected composer text", async () => {
   test.setTimeout(60_000);
-  const temporaryRoot = await mkdtemp(join(tmpdir(), "cake-composer-reword-smoke-"));
+  const temporaryRoot = await mkdtemp(join(tmpdir(), "cake-composer-companion-smoke-"));
   const userData = join(temporaryRoot, "user-data");
   const project = join(temporaryRoot, "project");
   const cakeHome = join(temporaryRoot, "cake-home");
@@ -89,13 +88,7 @@ test("rewords composer text and opens the focused session assistant", async () =
         releaseAssistantRequest = resolveRequest;
       });
     }
-    const rewritten = summary
-      ? "work: companion discussed the selected text"
-      : assistantRequest
-        ? assistantReply
-        : body.includes("Make this terse")
-          ? "Terse request"
-          : "Clear request";
+    const rewritten = summary ? "work: companion discussed the selected text" : assistantReply;
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.end(completion(rewritten));
   });
@@ -110,14 +103,14 @@ test("rewords composer text and opens the focused session assistant", async () =
     join(piAgent, "models.json"),
     JSON.stringify({
       providers: {
-        "reword-provider": {
+        "companion-provider": {
           baseUrl: `http://127.0.0.1:${address.port}/v1`,
           api: "openai-completions",
           apiKey: "fixture",
           models: [
             {
-              id: "reword-model",
-              name: "Reword model",
+              id: "companion-model",
+              name: "Companion model",
               reasoning: false,
               input: ["text"],
               contextWindow: 16_000,
@@ -147,7 +140,7 @@ test("rewords composer text and opens the focused session assistant", async () =
         {
           id: "10000000-0000-4000-8000-000000000099",
           name: "Main",
-          provider: "reword-provider",
+          provider: "companion-provider",
           modelId: "main-model",
           thinkingLevel: "off",
           fastMode: false,
@@ -155,8 +148,8 @@ test("rewords composer text and opens the focused session assistant", async () =
       ],
       defaultModelPresetId: "10000000-0000-4000-8000-000000000099",
       utilityModel: {
-        provider: "reword-provider",
-        modelId: "reword-model",
+        provider: "companion-provider",
+        modelId: "companion-model",
         thinkingLevel: "off",
       },
     }),
@@ -199,31 +192,6 @@ test("rewords composer text and opens the focused session assistant", async () =
         )
         .toBe("rough ramble");
     };
-    await selectRoughRamble();
-
-    // Reword through the composer's real context menu (known limit: native popup replaced).
-    await chooseNextNativeMenuItem(application, "Reword");
-    // Right-click inside the selected words so the context menu acts on that selection.
-    const insideSelection = await composer.evaluate((input: HTMLTextAreaElement) => {
-      const style = getComputedStyle(input);
-      const context = document.createElement("canvas").getContext("2d")!;
-      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      return {
-        x:
-          parseFloat(style.borderLeftWidth) +
-          parseFloat(style.paddingLeft) +
-          context.measureText(input.value.slice(0, 12)).width,
-        y:
-          parseFloat(style.borderTopWidth) +
-          parseFloat(style.paddingTop) +
-          parseFloat(style.lineHeight) / 2,
-      };
-    });
-    await composer.click({ button: "right", position: insideSelection });
-    await expect(composer).toHaveValue("Before Clear request after");
-    await expect(composer).toBeFocused();
-    await composer.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
-    await expect(composer).toHaveValue("Before rough ramble after");
     await composer.press("End");
     await composer.pressSequentially("!");
     await expect(composer).toHaveValue("Before rough ramble after!");
@@ -297,14 +265,14 @@ test("rewords composer text and opens the focused session assistant", async () =
     await quickAssistant.screenshot({ path: test.info().outputPath("quick-reply-short.png") });
 
     await expect(composer).toHaveValue("Before rough ramble after!");
-    expect(prompts).toHaveLength(2);
-    expect(prompts[1]).toContain("app-wide companion");
-    expect(JSON.parse(prompts[1]!).model).toBe("reword-model");
-    expect(prompts[1]).toContain("vscode.open");
-    expect(prompts[1]).toContain("Entered context");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("app-wide companion");
+    expect(JSON.parse(prompts[0]!).model).toBe("companion-model");
+    expect(prompts[0]).toContain("vscode.open");
+    expect(prompts[0]).toContain("Entered context");
     // The composer selection travels with the message as an annotation.
-    expect(prompts[1]).toContain("<cake-annotations>");
-    expect(prompts[1]).toContain("rough ramble");
+    expect(prompts[0]).toContain("<cake-annotations>");
+    expect(prompts[0]).toContain("rough ramble");
     await expect
       .poll(() =>
         composer.evaluate((input: HTMLTextAreaElement) => [
@@ -324,7 +292,7 @@ test("rewords composer text and opens the focused session assistant", async () =
     await expect(fullAssistant.getByText("Assistant ready")).toBeVisible();
     await fullInput.fill("What did I just ask?");
     await fullAssistant.getByRole("button", { name: "Send" }).click();
-    await expect.poll(() => prompts.length).toBe(3);
+    await expect.poll(() => prompts.length).toBe(2);
     expect(prompts.at(-1)).toContain("Open the file from our conversation");
     await expect(composer).toHaveValue("Before rough ramble after!");
     await application.close();
@@ -341,12 +309,12 @@ test("rewords composer text and opens the focused session assistant", async () =
     await expect(continuedInput).toHaveValue("After restart");
     await expect(continued.getByRole("button", { name: "Send" })).toBeEnabled();
     await continuedInput.press("Enter");
-    await expect.poll(() => prompts.length).toBe(4);
-    expect(prompts[3]).toContain("What did I just ask?");
-    expect(prompts[3]).toContain("Left context");
-    expect(prompts[3]).toContain("Entered context");
-    expect(prompts[3]).not.toContain("Before rough ramble after!");
-    expect(JSON.parse(prompts[3]!).model).toBe("reword-model");
+    await expect.poll(() => prompts.length).toBe(3);
+    expect(prompts[2]).toContain("What did I just ask?");
+    expect(prompts[2]).toContain("Left context");
+    expect(prompts[2]).toContain("Entered context");
+    expect(prompts[2]).not.toContain("Before rough ramble after!");
+    expect(JSON.parse(prompts[2]!).model).toBe("companion-model");
 
     // Exercise wrapping and the capped, scrollable reply at a narrower window size.
     await reopened.keyboard.press("Escape");

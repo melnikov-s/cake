@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { Client } from "../../../src/renderer/client/Client";
@@ -15,86 +15,6 @@ afterEach(cleanup);
 // Keyboard-driven cases below prove form-to-service routing only, not native
 // focus, typing, or keyboard capture. Electron owns those browser contracts.
 describe.each(["project", "cake-chat"] as const)("%s shared conversation lifecycle", (profile) => {
-  it("routes a selected reword request with its workspace context, blocks overlapping requests, and permits retry after a visible failure", async () => {
-    let reject!: (error: Error) => void;
-    const pending = new Promise<string>((_resolve, fail) => {
-      reject = fail;
-    });
-    const showComposerContextMenu = vi.fn<Client["electron"]["showComposerContextMenu"]>(
-      async (input) => (input.canReword ? "reword" : undefined),
-    );
-    const rewordComposerSelection = vi
-      .fn<Client["workspaces"]["rewordComposerSelection"]>()
-      .mockReturnValueOnce(pending)
-      .mockRejectedValueOnce(new Error("Reword retry unavailable"));
-    using fixture = renderConversationSession(profile, {
-      electron: { showComposerContextMenu },
-      workspaces: { rewordComposerSelection },
-    });
-    const input = screen.getByRole<HTMLTextAreaElement>("combobox", { name: fixture.inputLabel });
-    await fixture.user.type(input, "Rough wording");
-    // Drive the textarea through the event driver; only Electron's native menu
-    // is replaced at the Client boundary. This is service routing/availability,
-    // not proof of Chromium selection retention, native undo or replacement.
-    await fixture.user.pointer([
-      { target: input, offset: 0, keys: "[MouseLeft>]" },
-      { target: input, offset: 13 },
-      { target: input, offset: 13, keys: "[/MouseLeft]" },
-    ]);
-    // user-event resets textarea selection on right-mousedown, unlike Chromium.
-    // Dispatch the context-menu event itself without faking selection internals.
-    fireEvent.contextMenu(input);
-    await waitFor(() => expect(rewordComposerSelection).toHaveBeenCalledOnce());
-    expect(showComposerContextMenu).toHaveBeenCalledWith(
-      {
-        selection: "Rough wording",
-        x: 0,
-        y: 0,
-        canInsertModel: true,
-        canInsertSession: true,
-        canMoveDraft: true,
-        canReword: true,
-      },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-    expect(rewordComposerSelection).toHaveBeenCalledWith(
-      profile === "project"
-        ? { selection: "Rough wording", prompt: undefined, workingDirectory: "/project" }
-        : { selection: "Rough wording", prompt: undefined },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-    expect(input.getAttribute("aria-busy")).toBe("true");
-    expect(screen.getByText("Rewording selection…")).toBeDefined();
-    fireEvent.contextMenu(input);
-    expect(showComposerContextMenu).toHaveBeenCalledTimes(2);
-    expect(showComposerContextMenu).toHaveBeenLastCalledWith(
-      expect.objectContaining({ canReword: false, canInsertModel: true }),
-      expect.any(Object),
-    );
-    expect(rewordComposerSelection).toHaveBeenCalledOnce();
-    await act(async () => {
-      reject(new Error("Reword service unavailable"));
-      await pending.catch(() => undefined);
-    });
-    expect(await screen.findByText("Reword service unavailable")).toBeDefined();
-    expect(screen.getByText("Reword failed")).toBeDefined();
-    expect(input.getAttribute("aria-busy")).toBe("false");
-    expect(input.value).toBe("Rough wording");
-    // Reselect through the input before retrying. Native restoration is not a
-    // precondition for this availability test and is not asserted in jsdom.
-    await fixture.user.pointer([
-      { target: input, offset: 0, keys: "[MouseLeft>]" },
-      { target: input, offset: 13 },
-      { target: input, offset: 13, keys: "[/MouseLeft]" },
-    ]);
-    fireEvent.contextMenu(input);
-    expect(await screen.findByText("Reword retry unavailable")).toBeDefined();
-    expect(rewordComposerSelection).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText("Reword service unavailable")).toBeNull();
-    expect(input.getAttribute("aria-busy")).toBe("false");
-    expect(input.value).toBe("Rough wording");
-  });
-
   it("queues a busy Enter send first, then repeated Enter steers it and finally sends it now", async () => {
     const turnId = TurnId.make("10000000-0000-4000-8000-000000000001");
     const queued = queuedUserPart("Correction", turnId);
@@ -306,6 +226,31 @@ describe.each(["project", "cake-chat"] as const)("%s shared conversation lifecyc
   });
 });
 
+it.each(["/fixture-command", "!pwd"])(
+  "delivers command input without rewriting it (%s)",
+  async (text) => {
+    const postProcessPrompt = vi.fn(async () => "Unexpected rewrite");
+    const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
+      TurnId.make("10000000-0000-4000-8000-000000000001"),
+    );
+    using fixture = renderConversationSession("project", {
+      sessionChats: { prompt },
+      workspaces: { postProcessPrompt },
+    });
+    fixture.enablePostProcessing();
+    const input = screen.getByRole("combobox", { name: fixture.inputLabel });
+    await fixture.user.type(input, text);
+    await fixture.user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(prompt).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ text }),
+        expect.any(Object),
+      ),
+    );
+    expect(postProcessPrompt).not.toHaveBeenCalled();
+  },
+);
+
 // Regular Pi permits transcript edits; permanent Durable Cake Chat does not.
 it("retries an edited Project Session prompt", async () => {
   const stoppedAssistant = { ...workingAssistantPart, status: "complete" as const };
@@ -316,7 +261,12 @@ it("retries an edited Project Session prompt", async () => {
       fixture.publish({ parts: [{ ...originalUserPart, text }, stoppedAssistant] });
     });
   const prompt = vi.fn<Client["sessionChats"]["prompt"]>();
-  using fixture = renderConversationSession("project", { sessionChats: { editMessage, prompt } });
+  const postProcessPrompt = vi.fn(async () => "Unexpected rewrite");
+  using fixture = renderConversationSession("project", {
+    sessionChats: { editMessage, prompt },
+    workspaces: { postProcessPrompt },
+  });
+  fixture.enablePostProcessing();
   fixture.publish({ streaming: false, parts: [originalUserPart, stoppedAssistant] });
   const input = () =>
     screen.getByRole<HTMLTextAreaElement>("combobox", { name: fixture.inputLabel });
@@ -343,5 +293,6 @@ it("retries an edited Project Session prompt", async () => {
   expect(await screen.findByText("Edited prompt")).toBeDefined();
   expect(input().value).toBe("");
   expect(screen.queryByText("Edit unavailable")).toBeNull();
+  expect(postProcessPrompt).not.toHaveBeenCalled();
   expect(prompt).not.toHaveBeenCalled();
 });

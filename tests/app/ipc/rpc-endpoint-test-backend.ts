@@ -44,7 +44,6 @@ import { WorkspaceFiles } from "../../../src/services/filesystem/WorkspaceFiles"
 import { NativeAttachments } from "../../../src/services/filesystem/NativeAttachments";
 import { AttachmentUploads } from "../../../src/services/filesystem/AttachmentUploads";
 import { ProjectConfiguration } from "../../../src/services/projects/ProjectConfiguration";
-import { RewordingRequests } from "../../../src/services/projects/RewordingRequests";
 import { PiAgentResources } from "../../../src/services/pi/PiAgentResources";
 import { ArtifactGarbageCollector } from "../../../src/services/artifacts/ArtifactGarbageCollector";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
@@ -126,7 +125,6 @@ export const unusedEndpointServices = Layer.mergeAll(
   Layer.mock(AttachmentUploads, {}),
   fakeTaskInputStorage(),
   Layer.succeed(ProjectConfiguration, { agentDirectory: "/agent" }),
-  Layer.mock(RewordingRequests, {}),
   Layer.mock(PiAgentResources, {}),
   Layer.mock(ArtifactGarbageCollector, {}),
 );

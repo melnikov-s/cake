@@ -92,6 +92,7 @@ function applicationValue(state: ApplicationStateValue, key: string) {
   if (key === "companion.memoryViewBytes") return companion.memoryViewBytes;
   if (key === "companion.contextLimitTokens") return companion.contextLimitTokens ?? 32_000;
   const chat = state.cakeChatPreferences ?? defaultCakeChatPreferences();
+  if (key === "prompts.postProcessOnSend") return state.postProcessPromptsOnSend;
   const prompt = key.startsWith("prompts.") ? key.slice("prompts.".length) : undefined;
   if (prompt !== undefined)
     return Object.entries(resolveCakePrompts(state.cakePrompts)).find(
@@ -136,6 +137,7 @@ function applicationValue(state: ApplicationStateValue, key: string) {
 
 function defaultValue(key: string, piDefaults: PiSettingsValue | undefined) {
   if (key.startsWith("pi.")) return piDefaults ? piValue(piDefaults, key.slice(3)) : null;
+  if (key === "prompts.postProcessOnSend") return false;
   if (key.startsWith("prompts."))
     return Object.entries(defaultCakePrompts()).find(
       ([name]) => name === key.slice("prompts.".length),
@@ -279,6 +281,10 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
     const piKey = key.slice(3);
     const update = yield* typed(piSettingUpdateSchema, key, { key: piKey, value });
     yield* piSettings.update(update);
+    return;
+  }
+  if (key === "prompts.postProcessOnSend") {
+    yield* application.setPostProcessPromptsOnSend(yield* typed(Schema.Boolean, key, value));
     return;
   }
   if (key.startsWith("prompts.")) {

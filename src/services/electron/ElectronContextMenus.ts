@@ -18,7 +18,6 @@ interface ElectronContextMenuOptions {
   readonly annotationMenuIconPath: string;
   readonly chatMenuIconPath: string;
   readonly requireRendererConnection: (connectionId: number) => WebContents;
-  readonly canRewordSelection: () => boolean;
   readonly reportClipboardError: (window: BrowserWindow, error: unknown) => void;
 }
 
@@ -181,16 +180,6 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
                       label: "Move draft to session…",
                       enabled: request.canMoveDraft,
                       click: () => finish("move-draft"),
-                    },
-                    {
-                      label: "Reword",
-                      enabled: request.canReword && options.canRewordSelection(),
-                      click: () => finish("reword"),
-                    },
-                    {
-                      label: "Reword with Prompt…",
-                      enabled: request.canReword && options.canRewordSelection(),
-                      click: () => finish("reword-with-prompt"),
                     },
                     { type: "separator" },
                     { role: "selectAll" },
@@ -425,12 +414,7 @@ type SuccessTranscriptMenu = {
   readonly action?: "chat-about-selection" | "add-annotation";
 };
 type SuccessComposerMenu = {
-  readonly action?:
-    | "reword"
-    | "reword-with-prompt"
-    | "insert-model"
-    | "insert-session"
-    | "move-draft";
+  readonly action?: "insert-model" | "insert-session" | "move-draft";
 };
 type SuccessSessionMenu = (typeof cakeRpcSuccessSchemas)["show-session-context-menu"]["Type"];
 type SuccessProjectMenu = (typeof cakeRpcSuccessSchemas)["show-project-context-menu"]["Type"];

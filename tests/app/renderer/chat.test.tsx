@@ -214,51 +214,6 @@ describe("Chat composition", () => {
     );
   });
 
-  it("asks for reword guidance and sends only the chosen text and prompt to the workspace service", async () => {
-    // jsdom has no native undo API; exercise Chat's ordinary non-undo fallback.
-    Object.defineProperty(document, "execCommand", { configurable: true, value: () => false });
-    const showMenu = vi.fn<Client["electron"]["showComposerContextMenu"]>(async (input) =>
-      input.canReword ? "reword-with-prompt" : undefined,
-    );
-    const reword = vi.fn<Client["workspaces"]["rewordComposerSelection"]>(
-      async () => "concise request",
-    );
-    using fixture = renderChatSurface({
-      client: {
-        electron: { showComposerContextMenu: showMenu },
-        workspaces: { rewordComposerSelection: reword },
-      },
-    });
-    const input = screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Message" });
-    await fixture.user.type(input, "Before rough ramble after");
-    fireEvent.contextMenu(input);
-    expect(showMenu).toHaveBeenCalledWith(
-      expect.objectContaining({ canInsertModel: true, canReword: false }),
-      expect.any(Object),
-    );
-    await fixture.user.pointer([
-      { target: input, offset: 7, keys: "[MouseLeft>]" },
-      { target: input, offset: 19 },
-      { target: input, offset: 19, keys: "[/MouseLeft]" },
-    ]);
-    // user-event right-mousedown collapses selection; dispatch only the menu
-    // event after selecting through the driver, as in conversation-session-workflow.
-    fireEvent.contextMenu(input);
-    const prompt = await screen.findByRole("textbox", { name: "Reword prompt" });
-    await fixture.user.type(prompt, "Make concise");
-    await fixture.user.click(
-      within(prompt.closest('[role="dialog"]')!).getByRole("button", { name: "Reword" }),
-    );
-    await waitFor(() =>
-      expect(reword).toHaveBeenCalledWith(
-        { selection: "rough ramble", prompt: "Make concise", workingDirectory: "/project" },
-        expect.objectContaining({ signal: expect.any(AbortSignal) }),
-      ),
-    );
-    expect(input.value).toBe("Before concise request after");
-    expect(screen.queryByRole("textbox", { name: "Reword prompt" })).toBeNull();
-  });
-
   it("keeps the parent configurable while pinning a live session assistant model", async () => {
     using fixture = renderSessionAssistant({}, { parentComposer: true });
     expect(screen.getByRole("button", { name: "Model configuration" })).toBeDefined();

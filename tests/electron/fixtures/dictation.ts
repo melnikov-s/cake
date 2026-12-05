@@ -33,7 +33,7 @@ export async function dictationFixture(
     preventAutomaticRefocus?: boolean;
     modelReferences?: boolean;
     providerUrl?: string;
-    cleanupPrompt?: string;
+    utilityModel?: boolean;
     theme?: "dark" | "light";
     silentOutput?: boolean;
     coldSession?: boolean;
@@ -147,7 +147,6 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
         ? {
             dictationStore: store({
               enabled: true,
-              ...(options.cleanupPrompt ? { textProcessingMode: "utility" } : {}),
               preventAutomaticRefocus: options.preventAutomaticRefocus ?? true,
             }),
           }
@@ -184,14 +183,13 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
   await writeFile(
     join(cakeHome, "state", "application.json"),
     JSON.stringify(
-      options.cleanupPrompt
+      options.utilityModel
         ? {
             version: 11,
             data: {
               ...defaultApplicationState(),
               ...appData,
               utilityModel: { provider: "fixture", modelId: "fixture", thinkingLevel: "off" },
-              cakePrompts: { dictationCleanup: options.cleanupPrompt },
             },
           }
         : { schemaVersion: 1, ...appData },
@@ -273,7 +271,7 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
         PI_CODING_AGENT_SESSION_DIR: "",
       },
     });
-    if (options.cleanupPrompt || options.silentOutput) {
+    if (options.silentOutput) {
       try {
         await useSilentAudioOutput(await application.firstWindow());
       } catch (error) {

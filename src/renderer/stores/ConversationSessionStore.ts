@@ -74,7 +74,6 @@ interface ConversationChatCapabilities {
   conversationMode?: ChatStoreProps["conversationMode"];
   /** Hidden for a conversation whose model is fixed by its kind, such as the session assistant. */
   modelPickerVisible?(): boolean;
-  rewordWorkingDirectory?(): string | undefined;
   fallbackError?(): { message?: string; details?: string };
 }
 
@@ -282,14 +281,13 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       placeholder: capabilities.placeholder,
       inputLabel: capabilities.inputLabel,
       canSubmit: () => this.canSubmit,
-      deferredDictationCleanup: true,
       submit: (_draft, options) =>
         this.composerStore.submit(
           undefined,
           options?.renderUserMessageAsMarkdown ?? false,
           options?.onSubmitted,
           options?.resumeQueue,
-          options?.dictationCleanup,
+          options?.postProcessPrompt,
         ),
       userMessagePresentation: {
         setMarkdown: (entryId, renderAsMarkdown) =>
@@ -365,19 +363,6 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       scheduledMessages: capabilities.scheduledMessages,
       conversationMode: capabilities.conversationMode,
       modelPickerVisible: capabilities.modelPickerVisible,
-      composerReword: {
-        rewordSelection: (selection, prompt) =>
-          this.client.workspaces.rewordComposerSelection(
-            {
-              selection,
-              prompt,
-              ...(capabilities.rewordWorkingDirectory?.() === undefined
-                ? null
-                : { workingDirectory: capabilities.rewordWorkingDirectory() }),
-            },
-            { signal: this.signal },
-          ),
-      },
       hideThinking: () => Boolean(this.model.piSettings?.hideThinkingBlock),
       error: () => this.error,
     });

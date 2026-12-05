@@ -4,14 +4,13 @@ import { useOptionalStore } from "r-state-tree/react";
 import type { ComposerInputElement } from "../lib/composer-input-element";
 import { DictationStore, type DictationTarget } from "../stores/DictationStore";
 import { applyInputEdit, inputSelection } from "../lib/input-edit";
-import { replaceProvisionalText, type ProvisionalTextSpan } from "./provisional-text";
 
 /** DOM-only adapter: the Store owns capture, focus generations, and inference policy. */
 export function useDictationInput(
   enabled: boolean,
   input: RefObject<ComposerInputElement | null>,
   submit?: () => void | Promise<void>,
-  composerCleanup = false,
+  recognitionOnly = false,
 ) {
   const store = useOptionalStore(DictationStore);
   const id = useId();
@@ -21,8 +20,8 @@ export function useDictationInput(
   enabledRef.current = enabled;
   const submitRef = useRef(submit);
   submitRef.current = submit;
-  const cleanupRef = useRef(composerCleanup);
-  cleanupRef.current = composerCleanup;
+  const recognitionOnlyRef = useRef(recognitionOnly);
+  recognitionOnlyRef.current = recognitionOnly;
   const inserting = useRef(false);
   const editGroup = useRef(Symbol("input edit"));
   const replaying = useRef(false);
@@ -53,39 +52,8 @@ export function useDictationInput(
           return submitRef.current?.();
       };
     },
-    get applyCleanup() {
-      if (!cleanupRef.current) return undefined;
-      return (span: ProvisionalTextSpan, text: string) => {
-        const element = input.current;
-        if (
-          !enabledRef.current ||
-          !element?.isConnected ||
-          element.disabled ||
-          element.readOnly ||
-          element.value !== span.value
-        )
-          return false;
-        const value = replaceProvisionalText(span, text);
-        const delta = value.length - span.value.length;
-        const previous = inputSelection(element);
-        const move = (offset: number) =>
-          offset <= span.start ? offset : offset >= span.end ? offset + delta : span.end + delta;
-        inserting.current = true;
-        try {
-          flushSync(() =>
-            applyInputEdit(element, {
-              value,
-              start: move(previous.start),
-              end: move(previous.end),
-              direction: previous.direction,
-            }),
-          );
-          target.current.begin();
-        } finally {
-          inserting.current = false;
-        }
-        return true;
-      };
+    get recognitionOnly() {
+      return recognitionOnlyRef.current;
     },
     begin() {
       const element = input.current;
@@ -190,13 +158,6 @@ export function useDictationInput(
   return {
     id,
     store: enabled ? store : null,
-    cleanupOffer:
-      enabled && composerCleanup && store?.composerCleanupOffer?.targetId === id
-        ? store.composerCleanupOffer
-        : undefined,
-    requestCleanup() {
-      if (enabled && composerCleanup) void store?.cleanComposerAtPause(id);
-    },
     onFocus() {
       if (enabled && !input.current?.readOnly && !input.current?.disabled)
         store?.focus(target.current);
@@ -260,8 +221,7 @@ export function useDictationInput(
       event.preventDefault();
       event.stopPropagation();
       const element = event.currentTarget;
-      // The chat's Send owner will take the sealed span along with the admitted draft.
-      void store.finish(id, !target.current.submit).then((finished) => {
+      void store.finish(id).then((finished) => {
         if (
           !enabledRef.current ||
           !finished ||

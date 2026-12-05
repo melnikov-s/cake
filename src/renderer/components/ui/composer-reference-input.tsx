@@ -25,7 +25,6 @@ import { DictationIndicatorContext } from "../../dictation/dictation-indicator-c
 import { DictationIndicator } from "./dictation-indicator";
 import { createPortal } from "react-dom";
 import { observer } from "r-state-tree/react";
-import { DictationCleanupButton } from "./dictation-cleanup-button";
 
 function nodeText(node: Node): string {
   if (node instanceof HTMLElement && node.dataset.composerReference)
@@ -96,13 +95,6 @@ function setSelection(
   window.getSelection()?.setBaseAndExtent(...point(root, anchor), ...point(root, focus));
 }
 
-function referenceTail(element: ComposerInputElement, offset: number) {
-  const range = document.createRange();
-  range.setStart(...point(element, offset));
-  range.collapse(true);
-  return range.getBoundingClientRect?.();
-}
-
 /** Small atomic-token editor. The authoritative value remains ordinary message text. */
 export const ComposerReferenceInput = observer(function ComposerReferenceInput({
   value,
@@ -118,7 +110,7 @@ export const ComposerReferenceInput = observer(function ComposerReferenceInput({
   onPaste,
   dictation = true,
   dictationSubmit,
-  composerDictationCleanup,
+  recognitionOnly,
   onFocus,
   onBlur,
   ...props
@@ -126,7 +118,7 @@ export const ComposerReferenceInput = observer(function ComposerReferenceInput({
   value: string;
   dictation?: boolean;
   dictationSubmit?: () => void | Promise<void>;
-  composerDictationCleanup?: boolean;
+  recognitionOnly?: boolean;
   onValueChange(value: string, cursor: number): void;
   onEditReference(segment: ComposerReferenceSegment, anchor: HTMLElement): void;
   sessionReferenceNames?: ReadonlyMap<string, string>;
@@ -158,7 +150,7 @@ export const ComposerReferenceInput = observer(function ComposerReferenceInput({
     else chip.removeAttribute("aria-description");
   };
   const textInput = useRef<ComposerInputElement | null>(null);
-  const voice = useDictationInput(dictation, textInput, dictationSubmit, composerDictationCleanup);
+  const voice = useDictationInput(dictation, textInput, dictationSubmit, recognitionOnly);
   const indicatorDestination = useContext(DictationIndicatorContext);
   const active = voice.store?.enabled && voice.store.activeTargetId === voice.id;
   const change = useRef(onValueChange);
@@ -347,14 +339,6 @@ export const ComposerReferenceInput = observer(function ComposerReferenceInput({
           insert("");
         }}
       />
-      {voice.cleanupOffer?.span.value === value && (
-        <DictationCleanupButton
-          anchor={textInput}
-          offer={voice.cleanupOffer}
-          onCleanup={voice.requestCleanup}
-          referenceTail={referenceTail}
-        />
-      )}
       {indicatorDestination === undefined
         ? indicator
         : indicatorDestination && createPortal(indicator, indicatorDestination)}

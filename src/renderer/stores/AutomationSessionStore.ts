@@ -77,7 +77,6 @@ export class AutomationSessionStore extends Store<{
         commands: () => this.model.commands,
         placeholder: () => "Continue this automation run…",
         inputLabel: () => "Message automation run",
-        rewordWorkingDirectory: () => this.identity.workingDirectory,
         suggestFiles: (prefix) =>
           this.client.filesystem.suggestFiles(this.identity.workingDirectory, prefix, {
             signal: this.signal,

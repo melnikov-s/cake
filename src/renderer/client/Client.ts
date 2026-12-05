@@ -199,12 +199,9 @@ interface ElectronCommands {
       canInsertModel: boolean;
       canInsertSession: boolean;
       canMoveDraft: boolean;
-      canReword: boolean;
     },
     options?: ClientCommandOptions,
-  ): Promise<
-    "reword" | "reword-with-prompt" | "insert-model" | "insert-session" | "move-draft" | undefined
-  >;
+  ): Promise<"insert-model" | "insert-session" | "move-draft" | undefined>;
   showSessionContextMenu(
     input: {
       sessionId: string;
@@ -308,14 +305,12 @@ interface ImageSource {
 }
 
 interface WorkspaceCommands {
-  postProcessDictation(
-    text: string,
-    options?: ClientCommandOptions & { explicit?: boolean },
-  ): Promise<string>;
-  rewordComposerSelection(
-    input: { selection: string; prompt?: string; workingDirectory?: string },
+  postProcessDictation(text: string, options?: ClientCommandOptions): Promise<string>;
+  postProcessPrompt(text: string, options?: ClientCommandOptions): Promise<string>;
+  setPostProcessPromptsOnSend(
+    enabled: boolean,
     options?: ClientCommandOptions,
-  ): Promise<string>;
+  ): Promise<ApplicationState>;
   generateSessionTitle(
     firstUserMessage: string,
     options?: ClientCommandOptions,

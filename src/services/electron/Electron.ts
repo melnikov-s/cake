@@ -27,7 +27,6 @@ export interface ElectronWindowLifecycle {
     nativeId: number,
   ) => void;
   readonly allowProjectPath: (path: string) => Effect.Effect<void>;
-  readonly canRewordSelection: () => boolean;
 }
 
 interface FullscreenSurfaceState {

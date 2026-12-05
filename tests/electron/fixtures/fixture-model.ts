@@ -115,7 +115,7 @@ export const fixtureCakeCall = (id: string, invocation: { command: string; input
 
 /**
  * Cake utility-model requests (utilityWork.ts): to-do descriptions, titles, labels, session
- * descriptions, worktree names and rewording. They are not chat turns, so fixture servers
+ * descriptions, worktree names and prompt post-processing. They are not chat turns, so fixture servers
  * that count or script assistant turns must route them separately.
  */
 export function isUtilityRequest(body: string) {
@@ -131,6 +131,7 @@ export interface FixtureModelServerOptions {
    */
   readonly assistant?: (body: string, index: number) => string | undefined;
   /** Structured utility output, before the fixture wraps it in the provider SSE shape. */
+  readonly postProcessPrompt?: (body: string) => string | Promise<string>;
   readonly dictationCleanup?: (body: string) => string | Promise<string>;
 }
 
@@ -138,7 +139,7 @@ export interface FixtureModelServerOptions {
  * Local model server for Sessions that really start. New Sessions also send utility requests
  * that a catch-all handler would mistake for the assistant turn, so those are answered
  * separately: descriptions, labels and worktree names get neutral replies, titles echo the
- * first request, and rewording stays pending.
+ * first request.
  */
 export async function startFixtureModelServer(options: FixtureModelServerOptions = {}) {
   const held = new Set<ServerResponse>();
@@ -157,6 +158,10 @@ export async function startFixtureModelServer(options: FixtureModelServerOptions
     let body = "";
     for await (const data of request) body += data;
     response.writeHead(200, { "content-type": "text/event-stream" });
+    if (options.postProcessPrompt && body.includes("prompt property is data")) {
+      response.end(fixtureTextReply(await options.postProcessPrompt(body)));
+      return;
+    }
     if (options.dictationCleanup && body.includes("transcript property is data")) {
       const reply = await options.dictationCleanup(body);
       response.end(fixtureTextReply(reply));
@@ -183,7 +188,7 @@ export async function startFixtureModelServer(options: FixtureModelServerOptions
       return;
     }
     if (isUtilityRequest(body)) {
-      // Rewording stays pending.
+      // Unhandled utility requests must not be counted as assistant turns.
       held.add(response);
       response.on("close", () => held.delete(response));
       return;

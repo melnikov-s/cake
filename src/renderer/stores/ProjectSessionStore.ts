@@ -602,7 +602,6 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
         isDraftSession: () => pending.isDraft(this.sessionId),
         suggestFiles: (prefix) =>
           this.conversationSessionStore.composerStore.draftStore.suggestFiles(prefix),
-        rewordWorkingDirectory: () => this.workspacePath,
         scheduledMessages: {
           messages: () => this.props.scheduledMessageCatalog.messages,
           cancel: (id) => this.client.scheduledMessages.cancel(id, { signal: this.signal }),

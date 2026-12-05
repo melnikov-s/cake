@@ -9,7 +9,6 @@ import {
   generateWorktreeName,
   normalizeSessionTitle,
   normalizeWorktreeName,
-  rewordSelection,
   selectInitialSessionLabels,
 } from "../../../src/domain/utility-work/utilityWork";
 import {
@@ -264,50 +263,4 @@ describe("utility work", () => {
       assert.throws(() => normalizeWorktreeName("this-has-four-parts"), /invalid worktree name/);
     }),
   );
-
-  it.effect("rewrites selected text with optional user guidance", () =>
-    Effect.gen(function* () {
-      let received: BoundedCompletionInput | undefined;
-      const text = yield* run(
-        rewordSelection({
-          selection,
-          text: "This is the thing I was rambling about.",
-          guidance: " Make it concise. ",
-        }),
-        (input) =>
-          Effect.sync(() => {
-            received = input;
-            return "A concise, clear request.";
-          }),
-      );
-
-      assert.equal(text, "A concise, clear request.");
-      assert.ok(received);
-      assert.match(
-        received.instructions,
-        /Speech-to-text: fix likely technical mishearings only with contextual\/phonetic evidence\. Preserve coherent code\/identifiers\/paths\/commands\. Never invent requirements\./,
-      );
-      assert.deepEqual(JSON.parse(received.context), {
-        selection: "This is the thing I was rambling about.",
-        guidance: "Make it concise.",
-      });
-    }),
-  );
-
-  it.effect("rejects empty rewrites", () =>
-    Effect.gen(function* () {
-      const failure = yield* Effect.flip(
-        run(rewordSelection({ selection, text: "text" }), () => Effect.succeed("   ")),
-      );
-      assert.match(failure.message, /empty rewrite/);
-    }),
-  );
-
-  vitestIt("keeps useful title detail and marks titles that exceed the display limit", () => {
-    const title = normalizeSessionTitle(`## “${"Long generated title ".repeat(8)}”\nExplanation`);
-
-    assert.equal(title.length, 80);
-    assert.match(title, /…$/u);
-    assert.equal(normalizeSessionTitle("\n\n"), "");
-  });
 });

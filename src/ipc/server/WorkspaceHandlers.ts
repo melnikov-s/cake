@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import type { ApplicationState } from "../../contracts/application/application-data";
 import { ProjectError } from "../../contracts/projects/project-error";
 import * as application from "../../domain/application/application";
+import { postProcessPrompt } from "../../domain/application/postProcessPrompt";
 import { postProcessDictation } from "../../domain/dictation/post-process";
 import * as projects from "../../domain/projects/projects";
 import { generateProjectIcon } from "../../domain/projects/projectIconGeneration";
@@ -25,9 +26,10 @@ const settingsResult = <E, R>(operation: string, effect: Effect.Effect<Applicati
   );
 
 export const workspaceHandlers = WorkspaceRpc.of({
-  "workspaces.post-process-dictation": ({ text, explicit }) => postProcessDictation(text, explicit),
-  "workspaces.reword-composer-selection": (request) =>
-    withConnection((connectionId) => projects.rewordComposerSelection(connectionId, request)),
+  "workspaces.post-process-dictation": ({ text }) => postProcessDictation(text),
+  "workspaces.post-process-prompt": ({ text }) => postProcessPrompt(text),
+  "workspaces.set-post-process-prompts-on-send": ({ enabled }) =>
+    settingsResult("setPostProcessPromptsOnSend", application.setPostProcessPromptsOnSend(enabled)),
   "workspaces.generate-session-title": (request) =>
     withConnection((connectionId) => projects.generateSessionTitle(connectionId, request)),
   "workspaces.set-utility-model": ({ model }) =>

@@ -370,7 +370,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     if (processingMode === "utility") {
       // Short fixture transcripts clean up only below the minimum-length gate (94aea93e).
       const minimum = page.getByRole("spinbutton", {
-        name: "Minimum characters for post-processing",
+        name: "Minimum characters for speech cleanup",
       });
       await minimum.fill("0");
       await expect(minimum).toHaveValue("0");

@@ -143,7 +143,6 @@ for (const references of [false, true]) {
             "copy",
             "paste",
             "selectall",
-            "Reword",
             "Insert model reference",
             "Insert session reference",
           ]),

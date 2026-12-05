@@ -165,6 +165,15 @@ projections needed by a surface. References do not transfer ownership.
   allowing restart to reconstruct unconsumed inputs without replaying consumed
   messages. Permanent Cake Chat's inbox and task checkpoints remain Pi Durable-owned.
   Scheduled delivery and report outboxes retain their separately defined intents.
+- **Instructions & prompts → Post-process prompts on send** opts ordinary composer
+  submissions into utility-model copyediting. The preference defaults off, including
+  on upgrade: choosing speech cleanup did not opt typed text into a model call.
+  After final recognition and send acceptance, the composer projects the raw message
+  as pending, then submits the complete processed text with the original attachments.
+  Utility failure or unusable output sends the raw text. Later admissions wait their
+  turn. Commands, edits, attachment-only sends, and non-composer deliveries do not
+  use this path. Voice & Dictation's transcript minimum and cleanup prompt still
+  govern speech cleanup on the separate voice and capture surfaces.
 - Sidecar discussions and private subagents have independent Pi transcripts.
   Parent anchors, handles, and projections do not merge transcript ownership.
   Permanent-chat implementation/code changes default to `sessions.create`: fresh

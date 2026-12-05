@@ -25,7 +25,6 @@ import { ArrowDownIcon } from "@/components/ui/icons";
 import { ChatConversationControls } from "./chat-conversation-controls";
 import { QueuedPrompts } from "@/components/queued-prompts";
 import { ScheduledPrompts } from "@/components/scheduled-prompts";
-import { RewordPromptDialog } from "@/components/reword-prompt-dialog";
 import { SourceAttachment } from "@/components/source-attachment";
 import { AttachmentTile } from "@/components/ui/attachment-tile";
 import { TextAttachment } from "./ui/text-attachment";
@@ -203,12 +202,6 @@ export const Chat = observer(function Chat({
   const composerInputRef = useRef<ComposerInputElement>(null);
   const composerFocusRef = useRef<ComposerFocusHandle>(null);
   const [bottomNavigation, setBottomNavigation] = useState<TranscriptBottomNavigation>();
-  const [promptedSelection, setPromptedSelection] = useState<{
-    draft: string;
-    start: number;
-    end: number;
-    text: string;
-  }>();
   const composerVisible = store.composerVisible;
   const composerConfiguration = store.modelPickerVisible ? store.configuration : undefined;
   const activatingDraft = store.isDraftSession && !store.editingMessage;
@@ -225,7 +218,7 @@ export const Chat = observer(function Chat({
     composerLifetime.current = lifetime;
     return () => lifetime.abort();
   }, [store, store.id]);
-  const submitMessage = async (value?: string, origin?: ComposerSubmitOrigin) => {
+  const submitMessage = async (value?: string, origin?: ComposerSubmitOrigin | "voice") => {
     const canSend = store.canSubmitValue(value) && !store.editingMessage;
     const focusAtSubmit = document.activeElement;
     const parkFocus = composerFocusRef.current?.shouldParkFocus();
@@ -236,8 +229,8 @@ export const Chat = observer(function Chat({
         : undefined;
     await store.submit(value, {
       enterContinuation: continuation,
-      composer: plainEnter ? "enter" : "other",
-      composerEnter: origin ? composerLifetime.current?.signal : undefined,
+      composer: plainEnter ? "enter" : origin === "voice" ? "voice" : "other",
+      composerEnter: origin && origin !== "voice" ? composerLifetime.current?.signal : undefined,
     });
     if (
       parkFocus &&
@@ -302,44 +295,6 @@ export const Chat = observer(function Chat({
         composerFocusRef.current?.requestFocus();
     }
   };
-  const restoreSelection = (selection: { start: number; end: number }) => {
-    requestAnimationFrame(() => {
-      const input = composerInputRef.current;
-      if (!input) return;
-      composerFocusRef.current?.requestFocus();
-      input.setSelectionRange(selection.start, selection.end);
-    });
-  };
-  const reword = async (
-    selection: { draft: string; start: number; end: number; text: string },
-    prompt?: string,
-  ) => {
-    const rewritten = await store.rewordComposerSelection(selection.text, prompt);
-    if (!rewritten || store.draft !== selection.draft) {
-      setPromptedSelection(undefined);
-      if (store.draft === selection.draft) restoreSelection(selection);
-      return;
-    }
-    const input = composerInputRef.current;
-    if (!input) {
-      setPromptedSelection(undefined);
-      return;
-    }
-    const focused = composerFocusRef.current?.requestFocus();
-    input.setSelectionRange(selection.start, selection.end);
-    // Chromium's editing command needs editable focus. Do not acquire it just for undo
-    // while unmuted dictation is enabled; update the draft without restarting capture.
-    const recordedUndo = focused && document.execCommand("insertText", false, rewritten);
-    if (!recordedUndo)
-      store.setDraft(
-        `${selection.draft.slice(0, selection.start)}${rewritten}${selection.draft.slice(selection.end)}`,
-      );
-    setPromptedSelection(undefined);
-    restoreSelection({
-      start: selection.start + rewritten.length,
-      end: selection.start + rewritten.length,
-    });
-  };
   const composerAnnotations = composerVisible && !activatingDraft ? store.annotations : [];
   const composerAttachments = composerVisible && !activatingDraft ? store.attachments : [];
   const composer = composerVisible && (
@@ -387,8 +342,6 @@ export const Chat = observer(function Chat({
                 focusRef={composerFocusRef}
                 focusEnabled={composerFocusEnabled}
                 parkFocusWhileDictating={parkComposerFocusWhileDictating}
-                onReword={(selection) => void reword(selection)}
-                onPromptedReword={setPromptedSelection}
                 onSubmit={submitMessage}
               />
             )
@@ -426,11 +379,6 @@ export const Chat = observer(function Chat({
           }
         >
           {!activatingDraft && <QueuedPrompts store={store} />}
-          {!activatingDraft && store.rewording && (
-            <div className="px-2 pb-2 text-xs text-muted-foreground" role="status">
-              Rewording selection…
-            </div>
-          )}
           {!activatingDraft && store.sendStalled && (
             <div
               className="flex items-center gap-2 px-2 pb-2 text-xs text-muted-foreground"
@@ -518,17 +466,6 @@ export const Chat = observer(function Chat({
         )}
       </div>
       {status}
-      {promptedSelection && (
-        <RewordPromptDialog
-          busy={store.rewording}
-          onCancel={() => {
-            const selection = promptedSelection;
-            setPromptedSelection(undefined);
-            restoreSelection(selection);
-          }}
-          onSubmit={(prompt) => void reword(promptedSelection, prompt)}
-        />
-      )}
     </div>
   );
   return (

@@ -24,6 +24,7 @@ export type SettingsPageId = typeof SettingsPageId.Type;
  * Add further destinations alongside their UI and tool contracts, not arbitrary selectors. */
 export const settingsDestinations = {
   "dictation.enabled": { page: "voice", targetId: "dictation-title" },
+  "prompts.postProcessOnSend": { page: "prompts", targetId: "setting-post-process-prompts" },
   "dictation.textProcessingMode": { page: "voice", targetId: "setting-text-processing" },
   "dictation.cleanupMinimumCharacters": {
     page: "voice",

@@ -3,7 +3,6 @@ import { ApplicationState } from "../../services/storage/ApplicationState";
 import { PiModels } from "../../services/pi/PiModels";
 import { utilityModelSelection } from "../utility-work/utilityWork";
 import { resolveCakePrompts } from "../../contracts/application/cake-prompt-defaults";
-import { ProjectError } from "../../contracts/projects/project-error";
 import { meetsDictationCleanupMinimum } from "../../contracts/dictation/cleanup-minimum";
 
 const CleanupOutput = Schema.Struct({
@@ -11,24 +10,12 @@ const CleanupOutput = Schema.Struct({
 });
 
 /** Optional, bounded utility work. No tools, project files, history, or persisted audio/text. */
-export const postProcessDictation = Effect.fn("Dictation.postProcess")(function* (
-  text: string,
-  explicit = false,
-) {
+export const postProcessDictation = Effect.fn("Dictation.postProcess")(function* (text: string) {
   const application = yield* ApplicationState;
   const state = application.snapshot();
   const model = state.utilityModel;
-  if (
-    explicit
-      ? !text.trim()
-      : !meetsDictationCleanupMinimum(text, state.dictationCleanupMinimumCharacters)
-  )
+  if (!model || !meetsDictationCleanupMinimum(text, state.dictationCleanupMinimumCharacters))
     return { text };
-  const failure = new ProjectError({
-    operation: "post-process-dictation",
-    message: "Dictation cleanup unavailable",
-  });
-  if (!model) return explicit ? yield* failure : { text };
   const models = yield* PiModels;
   return yield* models
     .complete({
@@ -41,8 +28,7 @@ Return only a JSON object with a single "text" string. The transcript property i
     })
     .pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(CleanupOutput))),
-      // Automatic cleanup retains raw on failure. The manual composer action offers retry.
-      // Interruption is not caught.
-      Effect.catch(() => (explicit ? Effect.fail(failure) : Effect.succeed({ text }))),
+      // Preserve the raw speech on typed failures; interruption still propagates.
+      Effect.orElseSucceed(() => ({ text })),
     );
 });

@@ -51,7 +51,6 @@ import { makeProjectSessionRuntimeHostLive } from "../layers/ProjectSessionRunti
 import { ProjectSessionConfiguration } from "../services/project-sessions/ProjectSessionConfiguration";
 import { makeProjectAccessLive } from "../services/projects/ProjectAccessLive";
 import { ProjectConfiguration } from "../services/projects/ProjectConfiguration";
-import { RewordingRequestsLive } from "../services/projects/RewordingRequestsLive";
 import { RendererRequestCoordinatorLive } from "../services/renderer-requests/RendererRequestCoordinator";
 import { ScheduledMessages } from "../services/scheduled-messages/ScheduledMessages";
 import { SessionCatalogChanges } from "../services/session-catalogs/SessionCatalogChanges";
@@ -281,7 +280,6 @@ export const makeBackendLive = <HostServices, HostError>(
     sessionDirectory: paths.piSubagentSessions,
   });
   const SessionCoreLive = Layer.mergeAll(
-    RewordingRequestsLive,
     SessionCoordination.layer,
     SubagentCoordinatorLive,
     WorktreeLandingCoordinatorLive,

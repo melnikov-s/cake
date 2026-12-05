@@ -281,6 +281,10 @@ const RendererApplicationFields = {
   modelPresets: boundedArray(ModelPreset, 100),
   defaultModelPresetId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
   cakePrompts: CakePromptOverrides,
+  // Older installations only opted into speech cleanup, not rewriting typed prompts.
+  postProcessPromptsOnSend: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false)),
+  ),
   dictationCleanupMinimumCharacters: DictationCleanupMinimumCharacters.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_DICTATION_CLEANUP_MINIMUM_CHARACTERS)),
   ),
@@ -373,6 +377,7 @@ export const defaultApplicationState = (): ApplicationState => ({
   fastModeSessionIds: [],
   modelPresets: [],
   cakePrompts: {},
+  postProcessPromptsOnSend: false,
   dictationCleanupMinimumCharacters: DEFAULT_DICTATION_CLEANUP_MINIMUM_CHARACTERS,
   globalCustomInstructions: "",
   widgetAttachments: [],

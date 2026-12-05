@@ -22,10 +22,9 @@ export function speechCleanupFixture(minimumCharacters?: number) {
   );
   return {
     complete,
-    postProcess: (text: string, options?: { signal?: AbortSignal; explicit?: boolean }) =>
-      Effect.runPromise(
-        postProcessDictation(text, options?.explicit).pipe(Effect.provide(layer)),
-        options,
-      ).then((result) => result.text),
+    postProcess: (text: string, options?: { signal?: AbortSignal }) =>
+      Effect.runPromise(postProcessDictation(text).pipe(Effect.provide(layer)), options).then(
+        (result) => result.text,
+      ),
   };
 }

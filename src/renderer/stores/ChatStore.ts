@@ -9,7 +9,7 @@ import type { SessionPurpose } from "../../contracts/project-sessions/session-pu
 import { child, computed, createStore, snapshot, Store } from "r-state-tree";
 import { ChatPresentationContext } from "./context/ChatPresentationContext";
 import { DictationContext } from "./context/DictationContext";
-import type { DictationSubmission, SubmittedDictationCleanup } from "./DictationStore";
+import type { DictationSubmission } from "./DictationStore";
 import { MessageReferencePreviewStore } from "./MessageReferencePreviewStore";
 import { incomingMessageReferences } from "../lib/incoming-message-references";
 import { messageReplyContext, messageReplyQuote } from "../lib/message-reply-context";
@@ -68,10 +68,6 @@ export interface QueuedPrompt {
   editable?: boolean;
 }
 
-interface ComposerRewordCapabilities {
-  rewordSelection(selection: string, prompt?: string): Promise<string>;
-}
-
 export interface ChatStoreProps {
   /** Live projection demand owned by the actual transcript consumer. */
   retainTranscript?(): () => void;
@@ -101,8 +97,6 @@ export interface ChatStoreProps {
   draft?(): string;
   setDraft?(value: string): void;
   canSubmit(draft: string): boolean;
-  /** This input port can accept and project a message before cleanup finishes. */
-  deferredDictationCleanup?: boolean;
   submit(
     draft: string,
     options?: {
@@ -110,7 +104,7 @@ export interface ChatStoreProps {
       /** The Store consumed and projected this input, before asynchronous delivery. */
       onSubmitted?(): void;
       resumeQueue?: boolean;
-      dictationCleanup?: SubmittedDictationCleanup;
+      postProcessPrompt?: boolean;
     },
   ): Promise<boolean | void | { turnId: string }>;
   sendQueuedToSideChat?(id: string): Promise<void>;
@@ -155,7 +149,6 @@ export interface ChatStoreProps {
    * configuration Store for its own commands.
    */
   modelPickerVisible?(): boolean;
-  composerReword?: ComposerRewordCapabilities;
   hideThinking?(): boolean;
   error?(): { message?: string; details?: string; title?: string };
   workLogPresentation?: WorkLogPresentationCapabilities;
@@ -284,8 +277,6 @@ export class ChatStore extends Store<ChatStoreProps> {
   }
   @snapshot private localDraft = "";
   submittingLocally = false;
-  rewording = false;
-  rewordError: string | undefined;
   /** The transcript footer notice the user closed; outlives transcript remounts. */
   dismissedFooterNotice: string | undefined;
   private draftRevision = 0;
@@ -601,7 +592,6 @@ export class ChatStore extends Store<ChatStoreProps> {
   get error() {
     if (this.enterContinuationError)
       return { message: this.enterContinuationError, title: "Queued prompt" };
-    if (this.rewordError) return { message: this.rewordError, title: "Reword failed" };
     if (this.transcriptInteraction.error) return this.transcriptInteraction.error;
     if (this.scheduledMessageInteraction.error)
       return {
@@ -617,9 +607,6 @@ export class ChatStore extends Store<ChatStoreProps> {
   observeFooterNotice(key: string | undefined) {
     if (this.dismissedFooterNotice !== undefined && key !== this.dismissedFooterNotice)
       this.dismissedFooterNotice = undefined;
-  }
-  get canRewordComposerSelection() {
-    return Boolean(this.props.composerReword);
   }
   canSubmitDraft(value: string) {
     return this.canSubmitValue(value);
@@ -639,7 +626,6 @@ export class ChatStore extends Store<ChatStoreProps> {
     }
     if (this.props.setDraft) this.props.setDraft(value);
     else this.localDraft = value;
-    this.rewordError = undefined;
   }
 
   get sessionReferencePurposes() {
@@ -750,24 +736,9 @@ export class ChatStore extends Store<ChatStoreProps> {
         canInsertModel: Boolean(this.configuration),
         canInsertSession: Boolean(this.sessionReferencePicker),
         canMoveDraft: this.canMoveDraft,
-        canReword: Boolean(selection && this.canRewordComposerSelection && !this.rewording),
       },
       { signal: this.signal },
     );
-  }
-
-  async rewordComposerSelection(selection: string, prompt?: string) {
-    if (!this.props.composerReword || this.rewording) return undefined;
-    this.rewording = true;
-    this.rewordError = undefined;
-    try {
-      return await this.props.composerReword.rewordSelection(selection, prompt);
-    } catch (error) {
-      this.rewordError = error instanceof Error ? error.message : String(error);
-      return undefined;
-    } finally {
-      this.rewording = false;
-    }
   }
 
   private divertingQueuedId: string | undefined;
@@ -805,7 +776,7 @@ export class ChatStore extends Store<ChatStoreProps> {
       renderUserMessageAsMarkdown?: boolean;
       enterContinuation?: number;
       /** Only the composer owns this target; programmatic submits do not replace it. */
-      composer?: "enter" | "other";
+      composer?: "enter" | "other" | "voice";
       /** Only supplied by the composer's actual keyboard Enter-submit path. */
       composerEnter?: AbortSignal;
     },
@@ -846,10 +817,7 @@ export class ChatStore extends Store<ChatStoreProps> {
     let submission: DictationSubmission | undefined;
     let accepted = false;
     try {
-      const deferCleanup =
-        this.props.deferredDictationCleanup && !this.submitsAsDraft && !this.isDraftSession;
-      if (!this.editingMessage && !empty)
-        submission = await dictation?.prepareSubmission(this.id, deferCleanup);
+      if (!this.editingMessage && !empty) submission = await dictation?.prepareSubmission(this.id);
       if (submission) {
         if (!submission.ready) return false;
         // Final recognition updates the bound draft before admission takes its snapshot.
@@ -891,10 +859,9 @@ export class ChatStore extends Store<ChatStoreProps> {
         renderUserMessageAsMarkdown:
           options?.renderUserMessageAsMarkdown ?? shouldRenderMarkdown(value),
         onSubmitted: revealSubmission,
-        dictationCleanup:
-          deferCleanup && submission
-            ? dictation?.takeSubmittedCleanup(submission, value)
-            : undefined,
+        postProcessPrompt: Boolean(
+          composerSubmission && options?.composer !== "voice" && !this.isDraftSession,
+        ),
         ...(composerSubmission ? { resumeQueue: true } : null),
       });
       accepted = submitted !== false;

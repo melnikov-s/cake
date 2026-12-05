@@ -54,7 +54,7 @@ describe("inline model reference workflow", () => {
       `Use ${serializeModelReference({ ...model, preset: { id: preset.id, promptFile: preset.promptFile }, presetName: "Sol" })} for review`,
     );
     expect(showComposerContextMenu).toHaveBeenCalledWith(
-      expect.objectContaining({ selection: "this", canInsertModel: true, canReword: true }),
+      expect.objectContaining({ selection: "this", canInsertModel: true }),
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     await fixture.user.click(screen.getByRole("button", { name: /Edit model reference: Sol/ }));

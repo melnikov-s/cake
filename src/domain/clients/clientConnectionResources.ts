@@ -1,7 +1,6 @@
 import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
 import { Effect, Option } from "effect";
 import { AttachmentUploads } from "../../services/filesystem/AttachmentUploads";
-import { RewordingRequests } from "../../services/projects/RewordingRequests";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { Terminal } from "../../services/terminal/Terminal";
 import { VsCodeServer } from "../../services/vscode/VsCodeServer";
@@ -13,7 +12,6 @@ import * as workingDirectoryTerminals from "../terminals/workingDirectoryTermina
 export const releaseConnectionResources = Effect.fn("clients.releaseConnectionResources")(
   function* (owner: number) {
     const terminal = yield* Effect.serviceOption(Terminal);
-    const rewording = yield* Effect.serviceOption(RewordingRequests);
     const requests = yield* Effect.serviceOption(RendererRequestCoordinator);
     const vscode = yield* Effect.serviceOption(VsCodeServer);
     const uploads = yield* Effect.serviceOption(AttachmentUploads);
@@ -29,7 +27,6 @@ export const releaseConnectionResources = Effect.fn("clients.releaseConnectionRe
               ),
             )
           : Effect.void,
-        Option.isSome(rewording) ? rewording.value.disposeOwner(owner) : Effect.void,
         Option.isSome(requests) ? requests.value.releaseConnection(owner) : Effect.void,
         Option.isSome(vscode) ? vscode.value.releaseConnection(owner) : Effect.void,
         Option.isSome(uploads) ? uploads.value.releaseConnection(owner) : Effect.void,

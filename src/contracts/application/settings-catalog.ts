@@ -339,9 +339,9 @@ export const settingsCatalog: readonly SettingDefinition[] = [
   setting({
     key: "dictation.cleanupMinimumCharacters",
     category: "Instructions & prompts",
-    label: "Minimum characters for post-processing",
+    label: "Minimum characters for speech cleanup",
     description:
-      "Automatic dictation and voice mode cleanup skips shorter transcripts. Counts Unicode code points, including whitespace. 0 removes the minimum. Manual cleanup and raw mode are unchanged.",
+      "Speech cleanup skips shorter transcripts. Counts Unicode code points, including whitespace. 0 removes the minimum. Does not apply to chat prompts.",
     value: DictationCleanupMinimumCharacters,
   }),
   setting({
@@ -401,6 +401,14 @@ export const settingsCatalog: readonly SettingDefinition[] = [
       value: Schema.String.check(Schema.isMaxLength(16_384)),
     }),
   ),
+  setting({
+    key: "prompts.postProcessOnSend",
+    category: "Instructions & prompts",
+    label: "Post-process prompts on send",
+    description:
+      "Use the utility model to lightly clean up typed or dictated chat prompts before delivery.",
+    value: Schema.Boolean,
+  }),
   ...promptKeys.map(([key, label, description]) =>
     setting({
       key: `prompts.${key}`,

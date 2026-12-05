@@ -130,6 +130,7 @@ describe("ApplicationStorage filesystem integration", () => {
       fastModeSessionIds: [],
       modelPresets: [],
       cakePrompts: {},
+      postProcessPromptsOnSend: false,
       // Required fields with decoding defaults are materialized like the instructions below.
       dictationCleanupMinimumCharacters: DEFAULT_DICTATION_CLEANUP_MINIMUM_CHARACTERS,
       widgetAttachments: [],

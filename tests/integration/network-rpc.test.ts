@@ -14,7 +14,6 @@ import {
   type NetworkListenerOptions,
 } from "../../src/server/NetworkListener";
 import { ClientWorkspaces } from "../../src/services/clients/ClientWorkspaces";
-import { RewordingRequests } from "../../src/services/projects/RewordingRequests";
 import { ProjectAccess } from "../../src/services/projects/ProjectAccess";
 import { RendererRequestCoordinator } from "../../src/services/renderer-requests/RendererRequestCoordinator";
 import type { Attachment } from "../../src/contracts/conversations/session-contract";
@@ -829,12 +828,9 @@ it.live("disconnect_cleans_only_its_owner_and_cancels_pending_interactions", () 
     const eventsA = yield* observe(a.client["artifacts.observeEvents"]());
     const eventsB = yield* observe(b.client["artifacts.observeEvents"]());
     const workspaces = Context.get(backend.context, ClientWorkspaces);
-    const rewording = Context.get(backend.context, RewordingRequests);
     const requests = Context.get(backend.context, RendererRequestCoordinator);
     workspaces.associateWorkspace(1, "/first");
     workspaces.associateWorkspace(2, "/second");
-    const rewordA = yield* rewording.acquire(1);
-    const rewordB = yield* rewording.acquire(2);
     const pendingA = yield* requests
       .requestUiForConnection(1, "a", { kind: "text", title: "A", message: "Answer A" })
       .pipe(Effect.forkScoped);
@@ -849,8 +845,6 @@ it.live("disconnect_cleans_only_its_owner_and_cancels_pending_interactions", () 
     expect(yield* Fiber.join(pendingA)).toBeUndefined();
     expect(workspaces.workspaceForConnection(1)).toBeUndefined();
     expect(workspaces.workspaceForConnection(2)).toBe("/second");
-    expect(rewordA.signal.aborted).toBe(true);
-    expect(rewordB.signal.aborted).toBe(false);
     expect(pendingB.pollUnsafe()).toBeUndefined();
     yield* b.client["artifacts.respond-ui"]({
       sessionId: "b",

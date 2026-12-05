@@ -459,6 +459,12 @@ export const setCakePrompt = Effect.fn("Application.setCakePrompt")(function* (
   }));
 });
 
+export const setPostProcessPromptsOnSend = Effect.fn("Application.setPostProcessPromptsOnSend")(
+  function* (postProcessPromptsOnSend: boolean) {
+    return yield* update((current) => ({ ...current, postProcessPromptsOnSend }));
+  },
+);
+
 export const setCakePrompts = Effect.fn("Application.setCakePrompts")(function* (
   cakePrompts: CakePromptOverrides,
 ) {

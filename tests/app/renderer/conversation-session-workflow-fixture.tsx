@@ -1,6 +1,7 @@
 import { StoreProvider } from "r-state-tree/react";
 import { act, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import type {
   ConversationEvent,
@@ -128,6 +129,14 @@ export function renderConversationSession(
   };
   return {
     sessionId,
+    enablePostProcessing() {
+      act(() =>
+        fixture.root.settingsStore.applyApplicationState(1, {
+          ...defaultApplicationState(),
+          postProcessPromptsOnSend: true,
+        }),
+      );
+    },
     composer: session.conversationSessionStore.composerStore,
     inputLabel:
       profile === "project"

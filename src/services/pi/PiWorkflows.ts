@@ -1,22 +1,7 @@
 import { Effect } from "effect";
 import { findSessionFile, forkWorkspaceSession } from "./runtime/session-discovery";
-import { rewordSelectionWithProjectContext } from "./runtime/rewording-agent";
-
-type RewordSelectionOptions = Parameters<typeof rewordSelectionWithProjectContext>[0];
 
 const asError = (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause)));
-
-export const rewordProjectSelection = Effect.fn("PiWorkflows.rewordProjectSelection")(
-  (options: RewordSelectionOptions) =>
-    Effect.tryPromise({
-      try: (signal) =>
-        rewordSelectionWithProjectContext({
-          ...options,
-          signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal,
-        }),
-      catch: asError,
-    }),
-);
 
 export const locateSessionFile = Effect.fn("PiWorkflows.locateSessionFile")(
   (cwd: string, sessionId: string, sessionDirectory: string, direct = false) =>

@@ -272,7 +272,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
               "recognition streaming revisions punctuation capitalization utility cleanup fillers",
           },
           {
-            label: "Minimum characters for post-processing",
+            label: "Minimum characters for speech cleanup",
             targetId: "setting-cleanup-minimum-characters",
             keywords:
               "dictation voice speech utility cleanup threshold length short transcripts bypass Unicode",
@@ -320,6 +320,11 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
         description: "Personal agent guidance and automatic workflow messages",
         introduction: "Set personal agent instructions and customize Cake's workflow messages.",
         settings: [
+          {
+            label: "Post-process prompts on send",
+            targetId: "setting-post-process-prompts",
+            keywords: "composer utility model cleanup typed dictated message before delivery",
+          },
           {
             label: "Global custom instructions",
             targetId: "setting-global-custom-instructions",

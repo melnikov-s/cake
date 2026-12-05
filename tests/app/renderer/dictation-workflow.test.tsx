@@ -39,7 +39,6 @@ import { installedDictationState } from "../../helpers/dictation";
 import { detectFixtureSpeech } from "../../helpers/speech-detection";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
-import { speechCleanupFixture } from "../helpers/speechCleanup";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 
 function deferred<T>() {
@@ -161,6 +160,7 @@ function renderDictation(
     submissionReady?: Promise<void>;
     composerFocusEnabled?: boolean;
     cleanupMinimum?: number;
+    postProcessOnSend?: boolean;
     parkComposerFocusWhileDictating?: boolean;
     permission?: Promise<void>;
     microphoneReady?: Promise<void>;
@@ -259,11 +259,13 @@ function renderDictation(
     status: options.modelReady ? "loading" : "ready",
     ...options.state,
   });
-  if (options.cleanupMinimum !== undefined)
-    fixture.root.settingsStore.applyApplicationState(1, {
-      ...defaultApplicationState(),
-      dictationCleanupMinimumCharacters: options.cleanupMinimum,
-    });
+  fixture.root.settingsStore.applyApplicationState(1, {
+    ...defaultApplicationState(),
+    ...(options.cleanupMinimum === undefined
+      ? {}
+      : { dictationCleanupMinimumCharacters: options.cleanupMinimum }),
+    postProcessPromptsOnSend: options.postProcessOnSend ?? false,
+  });
   const initialUpdate = {
     _tag: "Snapshot" as const,
     revision: 1,
@@ -506,13 +508,12 @@ describe("Dictation writing-field workflow", () => {
     expect(removed.root.speechInputSettingsStore.values.dictationDiscardFilters).toEqual([]);
   });
 
-  it("does not filter a matching interim followed by nonmatching final or utility output", async () => {
+  it("does not filter a matching interim followed by nonmatching final recognition", async () => {
     let interim = "Yeah.";
     let finalText = "Yeah, carry on.";
     using f = renderDictation({
       client: {
         dictation: { transcribe: async ({ final }) => (final ? finalText : interim) },
-        workspaces: { postProcessDictation: async () => "Yeah." },
       },
     });
     render(<SettingsSpeechInputSection store={f.root.speechInputSettingsStore} />);
@@ -527,14 +528,11 @@ describe("Dictation writing-field workflow", () => {
     expect(message().value).toBe("Typed Yeah.");
     await f.audio.push(new Float32Array(24_576));
     expect(message().value).toBe("Typed Yeah, carry on.");
-    const store = f.root.dictationStore;
-    await act(() => store.cleanComposerAtPause(store.activeTargetId!));
-    expect(message().value).toBe("Typed Yeah."); // cleanup output must stay
     interim = "yeah";
     finalText = "yeah";
     await f.audio.push(new Float32Array(16_384).fill(0.1));
     await f.audio.push(new Float32Array(24_576));
-    expect(message().value).toBe("Typed Yeah. yeah");
+    expect(message().value).toBe("Typed Yeah, carry on. yeah");
   });
 
   it("does not let a stale finalized filter callback erase a subsequent manual edit", async () => {
@@ -923,15 +921,15 @@ describe("Dictation writing-field workflow", () => {
     );
   });
 
-  it("cleans eligible speech once on voice submission without including the send phrase", async () => {
+  it("recognizes the spoken send command without passing it to prompt processing", async () => {
     const raw = "Send this summary";
     let speech = "";
-    const cleanup = speechCleanupFixture(raw.length);
+    const postProcessPrompt = vi.fn(async () => "Unexpected rewrite");
     using f = renderDictation({
-      cleanupMinimum: raw.length,
+      postProcessOnSend: true,
       client: {
         dictation: { transcribe: async () => speech },
-        workspaces: { postProcessDictation: cleanup.postProcess },
+        workspaces: { postProcessPrompt },
       },
     });
     await f.user.selectOptions(
@@ -947,36 +945,11 @@ describe("Dictation writing-field workflow", () => {
     await f.audio.push(new Float32Array(49_152));
     await waitFor(() =>
       expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ text: "Cleaned speech." }),
+        expect.objectContaining({ text: raw }),
         expect.any(Object),
       ),
     );
-    expect(cleanup.complete).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ context: JSON.stringify({ transcript: raw }) }),
-    );
-  });
-
-  it("never interprets utility cleanup output as a voice command", async () => {
-    let text = "";
-    using f = renderDictation({
-      client: {
-        dictation: { transcribe: async () => text },
-        workspaces: { postProcessDictation: async () => "send it" },
-      },
-    });
-    await f.user.selectOptions(
-      screen.getByRole("combobox", { name: "Text processing" }),
-      "utility",
-    );
-    await voiceSend(f);
-    text = "Some ordinary words";
-    await f.audio.push(new Float32Array(16_384).fill(0.1));
-    await f.audio.push(new Float32Array(49_152));
-    expect(message().value).toBe("Some ordinary words");
-    const store = f.root.dictationStore;
-    await act(() => store.cleanComposerAtPause(store.activeTargetId!));
-    expect(message().value).toBe("send it");
-    expect(f.prompt).not.toHaveBeenCalled();
+    expect(postProcessPrompt).not.toHaveBeenCalled();
   });
 
   it("leaves ordinary dictation unchanged when voice submission is disabled", async () => {
@@ -1125,50 +1098,6 @@ describe("Dictation writing-field workflow", () => {
     expect(f.prompt).toHaveBeenCalledOnce();
   });
 
-  it("preserves prior speech when Enter supersedes pending explicit pause cleanup", async () => {
-    let text = "";
-    const obsolete = deferred<string>();
-    const cleaned = deferred<string>();
-    const postProcessDictation = vi
-      .fn<Client["workspaces"]["postProcessDictation"]>()
-      .mockImplementationOnce(() => obsolete.promise)
-      .mockImplementationOnce(() => cleaned.promise);
-    const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async (input) => {
-      const result = text;
-      if (input.final) text = ""; // native final releases the rolling transcript
-      return result;
-    });
-    using f = renderDictation({
-      cleanupMinimum: 0,
-      client: { dictation: { transcribe }, workspaces: { postProcessDictation } },
-    });
-    await f.user.selectOptions(
-      screen.getByRole("combobox", { name: "Text processing" }),
-      "utility",
-    );
-    await voiceSend(f);
-    text = "previous words";
-    await f.audio.push(new Float32Array(16_384).fill(0.1));
-    await f.audio.push(new Float32Array(49_152));
-    const store = f.root.dictationStore;
-    expect(postProcessDictation).not.toHaveBeenCalled();
-    act(() => {
-      void store.cleanComposerAtPause(store.activeTargetId!);
-    });
-    await waitFor(() => expect(postProcessDictation).toHaveBeenCalledOnce());
-    await f.user.keyboard("{Enter}");
-    expect(postProcessDictation.mock.calls[0]![1]?.signal?.aborted).toBe(true);
-    expect(postProcessDictation).toHaveBeenCalledTimes(2);
-    await act(async () => obsolete.resolve("Stale result"));
-    expect(f.prompt).not.toHaveBeenCalled();
-    await act(async () => cleaned.resolve("Previous words."));
-    await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
-    expect(f.prompt).toHaveBeenCalledWith(
-      expect.objectContaining({ text: "Previous words." }),
-      expect.anything(),
-    );
-  });
-
   it("refreshes the vocabulary projection when another window or Cake control publishes a new revision", async () => {
     let words = emptyVocabulary();
     using f = renderDictation({
@@ -1308,20 +1237,15 @@ describe("Dictation writing-field workflow", () => {
         "opening the menu during %s isolates the new draft and preserves only accepted sends",
         async (stage) => {
           const result = deferred<string>();
-          const postProcessDictation = vi.fn<Client["workspaces"]["postProcessDictation"]>(
+          const postProcessPrompt = vi.fn<Client["workspaces"]["postProcessPrompt"]>(
             () => result.promise,
           );
           using f = renderDictation({
             surface,
             slashCommands: true,
-            cleanupMinimum: 0,
-            client: { workspaces: { postProcessDictation } },
+            postProcessOnSend: stage === "cleanup",
+            client: { workspaces: { postProcessPrompt } },
           });
-          if (stage === "cleanup")
-            await f.user.selectOptions(
-              screen.getByRole("combobox", { name: "Text processing" }),
-              "utility",
-            );
           await f.user.type(composer(), "Original request");
           await f.user.click(mode());
           await f.user.click(composer());
@@ -1332,7 +1256,7 @@ describe("Dictation writing-field workflow", () => {
           expect(f.requests[0]!.audio.final).toBe(true);
           if (stage === "cleanup") {
             await f.recognize(0, "Raw words");
-            expect(postProcessDictation).toHaveBeenCalledOnce();
+            expect(postProcessPrompt).toHaveBeenCalledOnce();
             expect(composer().value).toBe("");
             // The accepted send parked focus. Intentionally start the next draft.
             await f.user.click(composer());
@@ -1345,7 +1269,7 @@ describe("Dictation writing-field workflow", () => {
             expect(f.prompt).not.toHaveBeenCalled();
           } else {
             expect(f.prompt).not.toHaveBeenCalled();
-            await act(async () => result.resolve("Late cleaned words"));
+            await act(async () => result.resolve("Original request Late cleaned words"));
             await waitFor(() =>
               expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
                 expect.objectContaining({ text: "Original request Late cleaned words" }),
@@ -3239,179 +3163,137 @@ describe("Dictation writing-field workflow", () => {
     expect(trial().value).toBe("Fresh speech");
   });
 
-  for (const [name, minimum, raw, cleaned] of [
-    ["below default", undefined, "x".repeat(279), false],
-    ["at default", undefined, "x".repeat(280), true],
-    ["above default", undefined, "x".repeat(281), true],
-    ["below custom (Unicode)", 4, "😀 a", false],
-    ["at custom (Unicode and space)", 3, "😀 a", true],
-    ["above custom", 2, "😀 a", true],
-    ["zero minimum", 0, "Hi", true],
-  ] as const) {
-    it(`Enter applies the minimum to the dictated span: ${name}`, async () => {
-      const cleanup = speechCleanupFixture(minimum);
-      const postProcess = vi.fn(cleanup.postProcess);
+  it.each(["Enter", "Send"] as const)(
+    "%s sends a short typed prompt through post-processing without enabling dictation",
+    async (method) => {
+      const postProcessPrompt = vi.fn(async () => "Hi!");
       using f = renderDictation({
-        cleanupMinimum: minimum,
-        client: { workspaces: { postProcessDictation: postProcess } },
+        postProcessOnSend: true,
+        client: { workspaces: { postProcessPrompt } },
       });
-      await f.user.selectOptions(
-        screen.getByRole("combobox", { name: "Text processing" }),
-        "utility",
-      );
-      await f.user.click(mode());
-      await f.user.click(message());
-      await f.user.type(message(), "Typed context: ");
-      await f.audio.push(new Float32Array(16_384).fill(0.1));
-      await f.recognize(0, raw);
-      await f.user.keyboard("{Enter}");
-      await f.recognize(1, raw);
+      await f.user.type(message(), "hi");
+      expect(postProcessPrompt).not.toHaveBeenCalled();
+      await f.user.keyboard("{Shift>}{Enter}{/Shift}");
+      expect(postProcessPrompt).not.toHaveBeenCalled();
+      expect(f.prompt).not.toHaveBeenCalled();
+      if (method === "Enter") await f.user.keyboard("{Enter}");
+      else await f.user.click(screen.getByRole("button", { name: "Send" }));
       await waitFor(() =>
         expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({ text: `Typed context: ${cleaned ? "Cleaned speech." : raw}` }),
+          expect.objectContaining({ text: "Hi!" }),
           expect.any(Object),
         ),
       );
-      expect(postProcess).toHaveBeenCalledTimes(cleaned ? 1 : 0);
-      expect(cleanup.complete).toHaveBeenCalledTimes(cleaned ? 1 : 0);
-    });
-  }
+      expect(postProcessPrompt).toHaveBeenCalledExactlyOnceWith("hi", {
+        signal: expect.any(AbortSignal),
+      });
+    },
+  );
 
-  it("projects the raw draft, admits final text once, and leaves the next draft intact", async () => {
-    const result = deferred<string>();
-    const postProcessDictation = vi.fn<Client["workspaces"]["postProcessDictation"]>(
-      () => result.promise,
-    );
-    using fixture = renderDictation({
-      cleanupMinimum: 0,
-      client: { workspaces: { postProcessDictation } },
-    });
-    await fixture.user.selectOptions(
-      screen.getByRole("combobox", { name: "Text processing" }),
-      "utility",
-    );
-    await fixture.user.type(message(), "Typed prefix: ");
-    act(() => fixture.chat.addReplyContext("context.txt", "Retained context"));
-    await fixture.user.click(mode());
-    await fixture.user.click(message());
-    await fixture.audio.push(new Float32Array(16_384).fill(0.1));
-    await fixture.recognize(0, "Um, use Redis. Never mind, scratch that. Use SQLite.");
-    await fixture.user.keyboard("{Enter}");
-    await fixture.recognize(1, "Um, use Redis. Never mind, scratch that. Use SQLite.");
-    expect(postProcessDictation).toHaveBeenCalledExactlyOnceWith(
-      "Um, use Redis. Never mind, scratch that. Use SQLite.",
-      { signal: expect.any(AbortSignal) },
-    );
-    expect(fixture.prompt).not.toHaveBeenCalled();
-    expect(message().value).toBe("");
-    const processing = fixture.chat.parts.find(
-      (p) => p.kind === "text" && p.deliveryState === "processing",
-    );
-    expect(processing).toMatchObject({
-      text: "Typed prefix: Um, use Redis. Never mind, scratch that. Use SQLite.",
-    });
-    await fixture.user.type(message(), "Another draft");
-    await act(async () => result.resolve("Use SQLite."));
-    await waitFor(() =>
-      expect(fixture.prompt).toHaveBeenCalledExactlyOnceWith(
+  it.each([true, false])(
+    "accepts final mixed input with attachments and preserves queued order (processing succeeds: %s)",
+    async (succeeds) => {
+      const result = deferred<string>();
+      const postProcessPrompt = vi
+        .fn<Client["workspaces"]["postProcessPrompt"]>()
+        .mockReturnValueOnce(result.promise)
+        .mockResolvedValueOnce("Next message.");
+      const postProcessDictation = vi.fn(async () => "Unexpected speech rewrite");
+      using fixture = renderDictation({
+        postProcessOnSend: true,
+        cleanupMinimum: 500,
+        client: { workspaces: { postProcessPrompt, postProcessDictation } },
+      });
+      await fixture.user.type(message(), "Export request:");
+      act(() => fixture.chat.addReplyContext("context.txt", "Retained context"));
+      await fixture.user.click(mode());
+      await fixture.user.click(message());
+      await fixture.audio.push(new Float32Array(4096).fill(0.1));
+      await fixture.user.keyboard("{Enter}");
+      await fixture.recognize(0, "Um use JSON.");
+      const raw = "Export request: Um use JSON.";
+      expect(postProcessPrompt).toHaveBeenCalledExactlyOnceWith(raw, {
+        signal: expect.any(AbortSignal),
+      });
+      expect(fixture.prompt).not.toHaveBeenCalled();
+      expect(message().value).toBe("");
+      const processing = fixture.chat.parts.find(
+        (p) => p.kind === "text" && p.deliveryState === "processing",
+      );
+      expect(processing).toMatchObject({ text: raw });
+      // This later input is typed with dictation off. It must still wait for the
+      // accepted mixed prompt, and run its own processor exactly once.
+      await fixture.user.click(mode());
+      await fixture.user.type(message(), "next message");
+      await fixture.user.click(screen.getByRole("button", { name: "Send" }));
+      expect(postProcessPrompt).toHaveBeenCalledOnce();
+      expect(fixture.prompt).not.toHaveBeenCalled();
+      const first = succeeds ? "Export request: Use JSON." : raw;
+      await act(async () => {
+        if (succeeds) result.resolve(first);
+        else result.reject(new Error("Utility unavailable"));
+      });
+      await waitFor(() => expect(fixture.prompt).toHaveBeenCalledTimes(2));
+      expect(postProcessPrompt).toHaveBeenCalledTimes(2);
+      expect(postProcessDictation).not.toHaveBeenCalled();
+      expect(fixture.prompt).toHaveBeenNthCalledWith(
+        1,
         expect.objectContaining({
-          text: "Typed prefix: Use SQLite.",
-          attachments: expect.arrayContaining([expect.objectContaining({ name: "context.txt" })]),
+          text: first,
+          attachments: expect.arrayContaining([
+            expect.objectContaining({ name: "context.txt", text: "Retained context" }),
+          ]),
         }),
         expect.any(Object),
-      ),
-    );
-    expect(fixture.chat.parts.find((p) => p.id === processing?.id)).toMatchObject({
-      text: "Typed prefix: Use SQLite.",
-      deliveryState: "sending",
-    });
-    expect(message().value).toBe("Another draft");
-  });
-
-  it("keeps a later Send behind a stopped dictation submitted through the normal contract", async () => {
-    const result = deferred<string>();
-    const postProcessDictation = vi.fn<Client["workspaces"]["postProcessDictation"]>(
-      () => result.promise,
-    );
-    using f = renderDictation({
-      cleanupMinimum: 0,
-      client: { workspaces: { postProcessDictation } },
-    });
-    await f.user.selectOptions(
-      screen.getByRole("combobox", { name: "Text processing" }),
-      "utility",
-    );
-    await f.user.click(mode());
-    await f.user.click(message());
-    await f.audio.push(new Float32Array(16_384).fill(0.1));
-    await f.recognize(0, "Raw speech");
-    await f.user.keyboard("{Escape}");
-    await act(async () => {
-      expect(await f.submitContract()).toBe(true);
-    });
-    expect(message().value).toBe("");
-    await f.user.type(message(), "Next message");
-    await f.user.click(screen.getByRole("button", { name: "Send" }));
-    expect(f.prompt).not.toHaveBeenCalled();
-    await act(async () => result.resolve("Cleaned speech"));
-    await waitFor(() => expect(f.prompt).toHaveBeenCalledTimes(2));
-    expect(f.prompt).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ text: "Cleaned speech" }),
-      expect.any(Object),
-    );
-    expect(f.prompt).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ text: "Next message" }),
-      expect.any(Object),
-    );
-    expect(postProcessDictation).toHaveBeenCalledOnce();
-  });
-
-  it("retracts only the dictated insertion when cleanup returns empty text", async () => {
-    const result = deferred<string>();
-    using fixture = renderDictation({
-      cleanupMinimum: 0,
-      client: { workspaces: { postProcessDictation: () => result.promise } },
-    });
-    await fixture.user.selectOptions(
-      screen.getByRole("combobox", { name: "Text processing" }),
-      "utility",
-    );
-    await fixture.user.type(message(), "Typed prefix: ");
-    await fixture.user.click(mode());
-    await fixture.user.click(message());
-    await fixture.audio.push(new Float32Array(4096).fill(0.1));
-    await fixture.user.keyboard("{Enter}");
-    await fixture.recognize(0, "Use Redis. Never mind, scratch that.");
-    await act(async () => result.resolve(""));
-    await waitFor(() =>
-      expect(fixture.prompt).toHaveBeenCalledWith(
-        expect.objectContaining({ text: "Typed prefix:" }),
+      );
+      expect(fixture.prompt).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ text: "Next message." }),
         expect.any(Object),
-      ),
-    );
-  });
+      );
+      expect(fixture.chat.parts.find((p) => p.id === processing?.id)).toMatchObject({
+        text: first,
+        deliveryState: "sending",
+      });
+    },
+  );
+
+  it.each([false, true])(
+    "sends raw without processing when disabled or programmatic (programmatic: %s)",
+    async (programmatic) => {
+      const postProcessPrompt = vi.fn(async () => "Unexpected rewrite");
+      using f = renderDictation({
+        postProcessOnSend: programmatic,
+        client: { workspaces: { postProcessPrompt } },
+      });
+      await f.user.type(message(), "leave raw");
+      if (programmatic) await act(() => f.submitContract());
+      else await f.user.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() =>
+        expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ text: "leave raw" }),
+          expect.any(Object),
+        ),
+      );
+      expect(postProcessPrompt).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps an accepted dictated message in its own conversation after navigation", async () => {
     const result = deferred<string>();
-    const postProcessDictation = vi.fn<Client["workspaces"]["postProcessDictation"]>(
+    const postProcessPrompt = vi.fn<Client["workspaces"]["postProcessPrompt"]>(
       () => result.promise,
     );
     using fixture = renderDictation({
-      cleanupMinimum: 0,
-      client: { workspaces: { postProcessDictation } },
+      postProcessOnSend: true,
+      client: { workspaces: { postProcessPrompt } },
     });
-    await fixture.user.selectOptions(
-      screen.getByRole("combobox", { name: "Text processing" }),
-      "utility",
-    );
     await fixture.user.click(mode());
     await fixture.user.click(message());
     await fixture.audio.push(new Float32Array(4096).fill(0.1));
     await fixture.user.keyboard("{Enter}");
     await fixture.recognize(0, "Raw. Words.");
-    expect(postProcessDictation).toHaveBeenCalledOnce();
+    expect(postProcessPrompt).toHaveBeenCalledOnce();
     act(() => fixture.switchProjectSession());
     await fixture.user.type(message(), "Different conversation");
     await act(async () => result.resolve("Clean words."));
@@ -3425,19 +3307,12 @@ describe("Dictation writing-field workflow", () => {
     expect(fixture.chat.parts).toEqual([]);
   });
 
-  it.each([
-    ["Enter", 20],
-    ["Send", 20],
-    ["Escape then Send", 20],
-    ["Enter", 19],
-  ] as const)(
-    "%s keeps local punctuation revisions across a thinking pause (cleanup minimum: %i)",
-    async (path, minimum) => {
+  it.each(["Enter", "Send", "Escape then Send"] as const)(
+    "%s keeps local punctuation revisions across a thinking pause without speech cleanup",
+    async (path) => {
       const final = "Let's eat, Grandma.";
-      const cleaned = "Let's have dinner, Grandma.";
       for (const processingMode of ["raw", "utility"]) {
-        const eligible = processingMode === "utility" && minimum === final.length;
-        const postProcessDictation = vi.fn(async () => cleaned);
+        const postProcessDictation = vi.fn(async () => "Unexpected cleanup");
         // A stand-in for the native rolling window: later audio revises punctuation only
         // when the first part wasn't finalized under a different utterance ID.
         const heardOpening = new Set<string>();
@@ -3459,7 +3334,6 @@ describe("Dictation writing-field workflow", () => {
           return text;
         });
         using f = renderDictation({
-          cleanupMinimum: minimum,
           client: { dictation: { transcribe }, workspaces: { postProcessDictation } },
         });
         await f.user.selectOptions(
@@ -3471,13 +3345,11 @@ describe("Dictation writing-field workflow", () => {
         await f.audio.push(new Float32Array(16_384).fill(0.1));
         expect(message().value).toBe("Typed prefix: Let's eat.");
         for (let i = 0; i < 4; i++) await f.audio.push(new Float32Array(4096));
-        if (processingMode === "utility")
-          expect(f.root.dictationStore.composerCleanupOffer?.status).toBe("available");
+        expect(screen.queryByRole("button", { name: "Clean up dictation" })).toBeNull();
         await f.audio.push(new Float32Array(16_384).fill(-0.1));
         const revised = `Typed prefix: ${final}`;
         expect(message().value).toBe(revised);
         expect(transcribe.mock.calls.map(([audio]) => audio.final)).not.toContain(true);
-        expect(f.root.dictationStore.composerCleanupOffer).toBeUndefined();
 
         if (path === "Escape then Send") {
           await f.user.keyboard("{Escape}");
@@ -3488,95 +3360,15 @@ describe("Dictation writing-field workflow", () => {
         else await f.user.click(screen.getByRole("button", { name: "Send" }));
         await waitFor(() =>
           expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
-            expect.objectContaining({ text: `Typed prefix: ${eligible ? cleaned : final}` }),
+            expect.objectContaining({ text: `Typed prefix: ${final}` }),
             expect.any(Object),
           ),
         );
-        if (eligible)
-          expect(postProcessDictation).toHaveBeenCalledExactlyOnceWith(final, {
-            signal: expect.any(AbortSignal),
-          });
-        else expect(postProcessDictation).not.toHaveBeenCalled();
+        expect(postProcessDictation).not.toHaveBeenCalled();
         expect(new Set(transcribe.mock.calls.map(([audio]) => audio.utteranceId)).size).toBe(1);
       }
     },
   );
-
-  it.each([false, true])(
-    "quiet speech offers cleanup without a model call (clean manually: %s)",
-    async (manual) => {
-      const raw = "We need to. Do that.";
-      const cleaned = "We need to do that.";
-      const postProcessDictation = vi
-        .fn<Client["workspaces"]["postProcessDictation"]>()
-        .mockResolvedValue(cleaned);
-      using fixture = renderDictation({
-        client: {
-          dictation: { transcribe: async () => raw },
-          workspaces: { postProcessDictation },
-        },
-      });
-      await fixture.user.selectOptions(
-        screen.getByRole("combobox", { name: "Text processing" }),
-        "utility",
-      );
-      await fixture.user.click(mode());
-      await fixture.user.click(message());
-      const store = fixture.root.dictationStore;
-      await fixture.audio.push(new Float32Array(16_384).fill(0.1));
-      expect(message().value).toBe(raw);
-      for (let i = 0; i < 3; i++) await fixture.audio.push(new Float32Array(4096));
-      expect(store.composerCleanupOffer).toBeUndefined();
-      await fixture.audio.push(new Float32Array(4096));
-      expect(store.composerCleanupOffer?.status).toBe("available");
-      expect(message().value).toBe(raw);
-      expect(postProcessDictation).not.toHaveBeenCalled();
-      if (manual) {
-        await act(() => store.cleanComposerAtPause(store.activeTargetId!));
-        expect(message().value).toBe(cleaned);
-      }
-      await fixture.user.keyboard("{Enter}");
-      await waitFor(() =>
-        expect(fixture.prompt).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({ text: manual ? cleaned : raw }),
-          expect.any(Object),
-        ),
-      );
-      if (manual)
-        expect(postProcessDictation).toHaveBeenCalledExactlyOnceWith(raw, {
-          explicit: true,
-          signal: expect.any(AbortSignal),
-        });
-      else expect(postProcessDictation).not.toHaveBeenCalled();
-    },
-  );
-
-  it("cancels pending explicit composer cleanup when rolling dictation resumes", async () => {
-    const result = deferred<string>();
-    const postProcessDictation = vi.fn<Client["workspaces"]["postProcessDictation"]>(
-      () => result.promise,
-    );
-    using f = renderDictation({ client: { workspaces: { postProcessDictation } } });
-    await f.user.selectOptions(
-      screen.getByRole("combobox", { name: "Text processing" }),
-      "utility",
-    );
-    await f.user.click(mode());
-    await f.user.click(message());
-    await f.audio.push(new Float32Array(16_384).fill(0.1));
-    await f.recognize(0, "I saw her.");
-    for (let i = 0; i < 4; i++) await f.audio.push(new Float32Array(4096));
-    await f.recognize(1, "I saw her.");
-    const store = f.root.dictationStore;
-    act(() => void store.cleanComposerAtPause(store.activeTargetId!));
-    expect(postProcessDictation).toHaveBeenCalledOnce();
-    await f.audio.push(new Float32Array(16_384).fill(0.1));
-    expect(postProcessDictation.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
-    await f.recognize(2, "I saw her duck under the table.");
-    await act(async () => result.resolve("Obsolete cleanup."));
-    expect(message().value).toBe("I saw her duck under the table.");
-    expect(store.composerCleanupOffer).toBeUndefined();
-  });
 
   it("does not clean noise-only input and resets the silence countdown on resumed speech", async () => {
     const postProcessDictation = vi.fn<Client["workspaces"]["postProcessDictation"]>(
@@ -3628,32 +3420,6 @@ describe("Dictation writing-field workflow", () => {
     await fixture.audio.push(new Float32Array(16_384).fill(0.1));
     await act(async () => result.resolve("We need to do that."));
     expect(trial().value).toBe(raw);
-    expect(postProcessDictation).toHaveBeenCalledOnce();
-  });
-
-  it("submits the raw transcript once if the optional cleanup transport fails", async () => {
-    const postProcessDictation = vi.fn(async () => {
-      throw new Error("Offline");
-    });
-    using fixture = renderDictation({
-      cleanupMinimum: 0,
-      client: { workspaces: { postProcessDictation } },
-    });
-    await fixture.user.selectOptions(
-      screen.getByRole("combobox", { name: "Text processing" }),
-      "utility",
-    );
-    await fixture.user.click(mode());
-    await fixture.user.click(message());
-    await fixture.audio.push(new Float32Array(4096).fill(0.1));
-    await fixture.user.keyboard("{Enter}");
-    await fixture.recognize(0, "Keep raw speech.");
-    await waitFor(() =>
-      expect(fixture.prompt).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ text: "Keep raw speech." }),
-        expect.any(Object),
-      ),
-    );
     expect(postProcessDictation).toHaveBeenCalledOnce();
   });
 

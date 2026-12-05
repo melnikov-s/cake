@@ -6,10 +6,3 @@ export interface ProvisionalTextSpan {
 }
 
 /** Keep the surrounding draft and its join whitespace intact. */
-export function replaceProvisionalText(span: ProvisionalTextSpan, text: string): string {
-  const original = span.value.slice(span.start, span.end);
-  const speech = text.trim()
-    ? (original.match(/^\s*/)?.[0] ?? "") + text.trim() + (original.match(/\s*$/)?.[0] ?? "")
-    : "";
-  return span.value.slice(0, span.start) + speech + span.value.slice(span.end);
-}

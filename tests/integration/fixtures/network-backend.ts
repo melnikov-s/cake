@@ -56,8 +56,6 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { makeProjectAccessLive } from "../../../src/services/projects/ProjectAccessLive";
 import { ProjectConfiguration } from "../../../src/services/projects/ProjectConfiguration";
-import { RewordingRequests } from "../../../src/services/projects/RewordingRequests";
-import { RewordingRequestsLive } from "../../../src/services/projects/RewordingRequestsLive";
 import {
   RendererRequestCoordinator,
   RendererRequestCoordinatorLive,
@@ -233,22 +231,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
       }),
     ),
   ).pipe(Layer.provide(ClientEventsLive.pipe(Layer.provide(activity))));
-  const observedRewording = Layer.effect(
-    RewordingRequests,
-    Effect.map(RewordingRequests, (service) =>
-      RewordingRequests.of({
-        ...service,
-        disposeOwner: (id) =>
-          service.disposeOwner(id).pipe(Effect.andThen(Queue.offer(cleaned, id))),
-      }),
-    ),
-  ).pipe(Layer.provide(RewordingRequestsLive));
-  const clients = Layer.mergeAll(
-    ClientConnectionsLive,
-    observedEvents,
-    ClientWorkspacesLive,
-    observedRewording,
-  );
+  const clients = Layer.mergeAll(ClientConnectionsLive, observedEvents, ClientWorkspacesLive);
   const worktrees = fakeManagedWorktrees();
   const access = Layer.effect(
     ProjectAccess,
@@ -271,7 +254,16 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
       }).pipe(Layer.provide(Layer.merge(application, worktrees))),
     ),
   );
-  const coordinator = RendererRequestCoordinatorLive.pipe(Layer.provide(clients));
+  const coordinator = Layer.effect(
+    RendererRequestCoordinator,
+    Effect.map(RendererRequestCoordinator, (service) =>
+      RendererRequestCoordinator.of({
+        ...service,
+        releaseConnection: (id) =>
+          service.releaseConnection(id).pipe(Effect.andThen(Queue.offer(cleaned, id))),
+      }),
+    ),
+  ).pipe(Layer.provide(RendererRequestCoordinatorLive), Layer.provide(clients));
   const host = Layer.effect(
     ProjectSessionRuntimeHost,
     Effect.gen(function* () {

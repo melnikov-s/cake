@@ -22,17 +22,13 @@ import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
 import { PiAgentResources } from "../../services/pi/PiAgentResources";
 import { AgentAvailability } from "../../services/pi/AgentAvailability";
 import { ProjectSessionRuntimeHost } from "../../services/pi/ProjectSessionRuntimeHost";
-import { rewordProjectSelection } from "../../services/pi/PiWorkflows";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
-import { ProjectConfiguration } from "../../services/projects/ProjectConfiguration";
-import { RewordingRequests } from "../../services/projects/RewordingRequests";
 import { Terminal } from "../../services/terminal/Terminal";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import { removeRegistration } from "../worktrees/autoMergeReadiness";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
-import { resolveRewordingWorkspace } from "../../services/projects/rewording-workspace";
 import type { ProjectCatalogUpdate } from "../../contracts/application/catalog-data";
 import type {
   ProjectRecord,
@@ -55,11 +51,8 @@ import {
   upsertProject,
 } from "../application/application";
 import {
-  dictationRewordingGuidance,
   generateSessionDescription as generateUtilitySessionDescription,
   generateSessionTitle as generateUtilitySessionTitle,
-  REWORD_CHARACTER_LIMIT,
-  rewordSelection,
   utilityModelSelection,
 } from "../utility-work/utilityWork";
 
@@ -105,72 +98,6 @@ export const initializeRegisteredProjectAccess = Effect.fn(
       .map((record) => record.worktreePath),
   ];
   yield* Effect.forEach(workingDirectories, (path) => access.allow(path), { discard: true });
-});
-
-const resolveAllowedWorkingDirectory = Effect.fn("Projects.resolveAllowedWorkingDirectory")(
-  function* (operation: string, requested: string | undefined, active: string | undefined) {
-    const access = yield* ProjectAccess;
-    const allowed = yield* mapProjectError(operation, access.allowedWorkingDirectories());
-    return yield* Effect.tryPromise({
-      try: () =>
-        resolveRewordingWorkspace({
-          requestedWorkspace: requested,
-          activeWorkspace: active,
-          allowedWorkspacePaths: new Set(allowed),
-        }),
-      catch: (cause) => projectError(operation, cause),
-    });
-  },
-);
-
-export const rewordComposerSelection = Effect.fn("Projects.rewordComposerSelection")(function* (
-  connectionId: number,
-  request: Payload<"reword-composer-selection">,
-) {
-  const application = yield* ApplicationState;
-  const clientWorkspaces = yield* ClientWorkspaces;
-  const configuration = yield* ProjectConfiguration;
-  const requests = yield* RewordingRequests;
-  const utilityModel = application.snapshot().utilityModel;
-  if (!utilityModel)
-    return yield* new ProjectError({
-      operation: "rewordComposerSelection",
-      message: "Configure a utility model in Settings before rewording text",
-    });
-
-  const controller = yield* requests.acquire(connectionId);
-  const operation = Effect.gen(function* () {
-    const workingDirectory = yield* resolveAllowedWorkingDirectory(
-      "rewordComposerSelection",
-      request.workspacePath,
-      clientWorkspaces.workspaceForConnection(connectionId),
-    );
-    const signal = AbortSignal.any([
-      controller.signal,
-      AbortSignal.timeout(workingDirectory ? 60_000 : 30_000),
-    ]);
-    const text = workingDirectory
-      ? yield* rewordProjectSelection({
-          workspacePath: workingDirectory,
-          agentDir: configuration.agentDirectory,
-          utilityModel,
-          selection: request.selection,
-          guidance: request.prompt,
-          systemGuidance: dictationRewordingGuidance,
-          characterLimit: REWORD_CHARACTER_LIMIT,
-          signal,
-        }).pipe(Effect.mapError((cause) => projectError("rewordComposerSelection", cause)))
-      : yield* mapProjectError(
-          "rewordComposerSelection",
-          rewordSelection({
-            selection: utilityModelSelection(utilityModel),
-            text: request.selection,
-            guidance: request.prompt,
-          }),
-        );
-    return { text };
-  });
-  return yield* operation.pipe(Effect.ensuring(requests.release(connectionId, controller)));
 });
 
 export const generateSessionTitle = Effect.fn("Projects.generateSessionTitle")(function* (
