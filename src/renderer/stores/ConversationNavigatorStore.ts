@@ -612,9 +612,8 @@ export class ConversationNavigatorStore extends Store<{
     const keys = ancestorKeys.split("\n");
     if (projectPath) keys.push(this.projectHeadingKey(projectPath));
     for (const key of keys) {
-      // A selection overrides a manual close, but keeps a manual open when we leave the project.
+      // Reveal selection in the project list without changing normal My Sessions disclosure.
       if (this.collapsed[key] === true) delete this.collapsed[key];
-      if (this.mySessionsCollapsed[key] === true) delete this.mySessionsCollapsed[key];
       delete this.searchCollapsed[key];
       delete this.mySessionsSearchCollapsed[key];
     }
@@ -677,14 +676,14 @@ export class ConversationNavigatorStore extends Store<{
     return projectPath !== undefined && this.projectHeadingPath(key) === projectPath;
   }
 
-  private mySessionsDisclosure() {
-    return this.query(undefined, true).trim()
-      ? this.mySessionsSearchCollapsed
-      : this.mySessionsCollapsed;
-  }
-
   isExpanded(projectPath: string | undefined, key: string, mine = false) {
-    if (mine) return !this.mySessionsDisclosure()[key];
+    if (mine) {
+      // Old snapshots already distinguish explicitly opened rows (false) from untouched rows.
+      // Search uses its own disclosure, open by default so matching descendants are visible.
+      return this.query(undefined, true).trim()
+        ? !this.mySessionsSearchCollapsed[key]
+        : this.mySessionsCollapsed[key] === false;
+    }
     if (this.isPinnedOpen(projectPath, key)) return true;
     const path = this.projectHeadingPath(key);
     const disclosureKey = path === undefined ? key : this.projectHeadingKey(path);
@@ -700,7 +699,10 @@ export class ConversationNavigatorStore extends Store<{
 
   toggleExpanded(projectPath: string | undefined, key: string, mine = false) {
     if (mine) {
-      this.mySessionsDisclosure()[key] = this.isExpanded(projectPath, key, true);
+      const collapsed = this.query(undefined, true).trim()
+        ? this.mySessionsSearchCollapsed
+        : this.mySessionsCollapsed;
+      collapsed[key] = this.isExpanded(projectPath, key, true);
       return;
     }
     if (this.isPinnedOpen(projectPath, key)) return;

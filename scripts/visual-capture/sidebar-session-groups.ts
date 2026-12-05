@@ -295,9 +295,30 @@ function createScenario(
           const root = rows.filter({ hasText: "Plan build improvements" });
           const child = rows.filter({ hasText: "Review cache strategies" });
           const grandchild = rows.filter({ hasText: "Measure warm builds" });
-          await expect(rows).toHaveCount(14);
+          const expandRoot = root.getByRole("button", { name: "Expand Plan build improvements" });
+          await expect(rows).toHaveCount(12);
           await expect(rows.last()).toBeInViewport();
           await expect(list.getByRole("button", { name: "Show more" })).toHaveCount(0);
+          await expect(expandRoot).toHaveAttribute("aria-expanded", "false");
+          await expect(child).toHaveCount(0);
+          await expect(grandchild).toHaveCount(0);
+          if (state === "my-sessions-collapsed") {
+            await page.mouse.move(1, 1);
+            return;
+          }
+          if (state === "my-sessions-search") {
+            await page
+              .getByRole("searchbox", { name: "Search sessions" })
+              .fill("Measure warm builds");
+            await expect(rows).toHaveCount(3);
+            await expect(grandchild).toBeVisible();
+            await page.mouse.move(1, 1);
+            return;
+          }
+          await expandRoot.click();
+          await expect(grandchild).toHaveCount(0);
+          await child.getByRole("button", { name: "Expand Review cache strategies" }).click();
+          await expect(rows).toHaveCount(14);
           await expect(root).toHaveAttribute("data-depth", "0");
           await expect(child).toHaveAttribute("data-depth", "1");
           await expect(grandchild).toHaveAttribute("data-depth", "2");
@@ -369,7 +390,12 @@ function createScenario(
 export const sidebarSessionGroupsScenarios: VisualCaptureScenario[] = [
   createScenario("delegated", ["default"]),
   createScenario("user", ["default"]),
-  createScenario("families", ["my-sessions-hover", "my-sessions-resolved"]),
+  createScenario("families", [
+    "my-sessions-collapsed",
+    "my-sessions-search",
+    "my-sessions-hover",
+    "my-sessions-resolved",
+  ]),
   createScenario("mixed", [
     "default",
     "expanded",

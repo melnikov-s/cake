@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
-import { effect } from "r-state-tree";
+import { effect, toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { WorkspaceNavigator } from "../../../src/renderer/components/workspace-navigator";
@@ -30,10 +30,14 @@ function renderSessions(
   projectPath?: string,
   many = false,
   mixed = false,
-  resolve?: Client["projectSessions"]["resolve"],
+  {
+    resolve,
+    snapshot,
+  }: { resolve?: Client["projectSessions"]["resolve"]; snapshot?: StoreSnapshot } = {},
 ) {
   const open = vi.fn(async () => undefined);
   const fixture = createRendererStoreFixture({
+    snapshot,
     projects: [
       projectRecord({ path: alpha, name: "Alpha" }),
       projectRecord({ path: beta, name: "Beta" }),
@@ -230,8 +234,7 @@ describe("Workspace session scopes", () => {
     const mine = screen.getByRole("button", { name: "My Sessions · 3 total across all projects" });
     expect(mine.textContent).toBe("My Sessions 3");
     await user.click(mine);
-    expect(ids()).toEqual(["alpha-session", "child", "beta-session"]);
-    expect(fixture.row("child").dataset.depth).toBe("1");
+    expect(ids()).toEqual(["alpha-session", "beta-session"]);
     expect(screen.queryByRole("region", { name: "Empty project" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delegated" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Resolved sessions" })).toBeNull();
@@ -534,9 +537,8 @@ describe("Workspace session scopes", () => {
     await user.click(expectTotal());
     const mine = within(screen.getByRole("region", { name: "My Sessions" }));
     expect(mine.queryAllByRole("heading")).toEqual([]);
-    expect(
-      mine.getByRole("button", { name: "Collapse Shared title", expanded: true }),
-    ).toBeTruthy();
+    expect(ids().slice(0, 3)).toEqual(["extra-0", "alpha-session", "extra-1"]);
+    await user.click(mine.getByRole("button", { name: "Expand Shared title", expanded: false }));
     const first = ["extra-0", "alpha-session", "child", "extra-1"];
     expect(ids().slice(0, 4)).toEqual(first);
     act(() => {
@@ -615,7 +617,7 @@ describe("Workspace session scopes", () => {
     expect(root.workspaceNavigatorStore.companionTab).toBe("chat");
   });
 
-  it("shows all My Sessions families, retains search ancestry, and reveals a selected descendant", async () => {
+  it("starts families collapsed at each depth, without paging or hiding descendant search matches", async () => {
     using fixture = renderSessions(alpha, true, true);
     const { root, models, user } = fixture;
     const ids = () => fixture.ids("[data-session-id]");
@@ -653,9 +655,10 @@ describe("Workspace session scopes", () => {
     const mine = within(screen.getByRole("region", { name: "My Sessions" }));
     const button = (name: string, expanded?: boolean) =>
       mine.getByRole("button", { name, expanded });
-    const fullList = ids();
-    expect(fullList).toHaveLength(26);
-    expect(fullList.slice(10, 14)).toEqual(family);
+    const collapsedList = ids();
+    expect(collapsedList).toHaveLength(23);
+    expect(collapsedList[10]).toBe("alpha-session");
+    for (const id of family.slice(1)) expect(collapsedList).not.toContain(id);
     expect(mine.queryByRole("button", { name: "Show more" })).toBeNull();
     expect(root.sidebarStore.sessionListStore.projectSessionCatalogQueries).toEqual(
       expect.arrayContaining([
@@ -668,6 +671,13 @@ describe("Workspace session scopes", () => {
         (query) => !query.resolved && query.limit === undefined,
       ),
     ).toBe(true);
+    await user.click(button("Expand Shared title", false));
+    expect(ids().slice(10, 13)).toEqual(["alpha-session", "child", "sibling"]);
+    expect(ids()).not.toContain("grandchild");
+    await user.click(button("Expand Nested task", false));
+    const fullList = ids();
+    expect(fullList).toHaveLength(26);
+    expect(fullList.slice(10, 14)).toEqual(family);
     expect(fixture.row("grandchild").dataset.depth).toBe("2");
     expect(
       fixture
@@ -675,10 +685,7 @@ describe("Workspace session scopes", () => {
         .querySelector('[data-slot="depth-rails"]')
         ?.getAttribute("data-depth"),
     ).toBe("2");
-    await user.click(button("Collapse Nested task", true));
-    expect(ids()).toEqual(fullList.filter((id) => id !== "grandchild"));
     await user.click(button("Collapse Shared title", true));
-    const collapsedList = fullList.filter((id) => !family.slice(1).includes(id!));
     expect(ids()).toEqual(collapsedList);
     // Project Sessions retains its own expansion state.
     await user.click(screen.getByRole("button", { name: /^Project Sessions ·/ }));
@@ -692,19 +699,45 @@ describe("Workspace session scopes", () => {
     expect(mine.queryByRole("button", { name: "Show more" })).toBeNull();
     await user.click(button("Collapse Nested task", true));
     expect(ids()).toEqual(["alpha-session", "child"]);
-    await user.click(button("Expand Nested task", false));
-    expect(ids()).toEqual(family.slice(0, 3));
     await user.click(button("Clear search sessions"));
     expect(ids()).toEqual(collapsedList);
-
-    act(() => root.navigationStore.selectProjectSession("grandchild"));
+    // Clearing search restores the closed root and the open nested parent beneath it.
+    await user.click(button("Expand Shared title", false));
     expect(ids()).toEqual(fullList);
+    await user.click(button("Collapse Nested task", true));
+    act(() => root.navigationStore.selectProjectSession("grandchild"));
+    expect(ids()).toEqual(fullList.filter((id) => id !== "grandchild"));
+    await user.click(button("Expand Nested task", false));
     expect(fixture.row("grandchild").dataset.navigationActive).toBe("true");
+  });
+
+  it("honors explicit My Sessions disclosure from older window snapshots", async () => {
+    const legacy: StoreSnapshot = {
+      children: {
+        conversationNavigatorStore: {
+          state: { mySessionsCollapsed: { [conversationNavigationKey("alpha-session")]: false } },
+        },
+      },
+    };
+    let saved: StoreSnapshot | undefined;
+    {
+      using fixture = renderSessions(alpha, false, false, { snapshot: legacy });
+      await fixture.user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
+      expect(fixture.ids("[data-session-id]")).toContain("child");
+      await fixture.user.click(screen.getByRole("button", { name: "Collapse Shared title" }));
+      saved = toSnapshot(fixture.root);
+    }
+    expect(saved).toBeDefined();
+    using restored = renderSessions(alpha, false, false, { snapshot: saved });
+    await restored.user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
+    expect(restored.ids("[data-session-id]")).toEqual(["alpha-session", "beta-session"]);
+    await restored.user.click(screen.getByRole("button", { name: "Expand Shared title" }));
+    expect(restored.ids("[data-session-id]")).toContain("child");
   });
 
   it("resolves the hovered My Sessions root in another project with the shared family guardrails", async () => {
     const resolve = vi.fn<Client["projectSessions"]["resolve"]>();
-    using fixture = renderSessions(alpha, false, true, resolve);
+    using fixture = renderSessions(alpha, false, true, { resolve });
     const { root, models, user } = fixture;
     const catalog = models.sessionCatalog;
     resolve.mockImplementation(async ({ sessionId }) => {
@@ -730,6 +763,7 @@ describe("Workspace session scopes", () => {
     await user.click(
       screen.getByRole("button", { name: "My Sessions · 3 total across all projects" }),
     );
+    await user.click(screen.getByRole("button", { name: "Expand Shared title" }));
     expectChildGuard();
     expect(
       within(fixture.row("beta-session")).queryByRole("button", { name: /^Resolve / }),

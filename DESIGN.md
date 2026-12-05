@@ -78,10 +78,11 @@ The right Workspace accessory shows To-dos, Project Sessions, My Sessions, or on
 selected applicable tab widget, never alongside one another. Project Sessions shows
 the focused project with fixed My Sessions and Delegated section labels. Without
 a focused project, All Sessions retains the grouped list of registered projects.
-My Sessions is a flat list across registered projects of unresolved sessions in
-families containing a User Session, with each row's project icon beside its title.
-Unread settled sessions come first, then read settled and idle sessions, then
-running sessions. Sort settled sessions newest completion first within each group;
+My Sessions lists unresolved families containing a User Session across registered
+projects, with each row's project icon beside its title. Parents start collapsed;
+search reveals matching descendants and their ancestors. Unread settled roots come
+first, then read settled and idle roots, then running roots. Sort settled roots
+newest completion first within each group;
 legacy sessions fall back to their last activity time. The permanent global Cake Chat
 is not a session row. Resolved disclosure, count, and paging belong to each project's archive.
 Only the selected project shows Auto-merge in Delegated, if eligible. Its
