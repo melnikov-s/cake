@@ -1,6 +1,7 @@
 import { act, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
+import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { Chat } from "../../../src/renderer/components/chat";
@@ -26,6 +27,7 @@ export function renderChatSurface(
     snapshot?: Partial<ConversationSnapshot>;
     client?: TestClientOverrides;
     composerFocusEnabled?: boolean;
+    postProcessOnSend?: boolean;
   } = {},
 ) {
   const fixture = createRendererStoreFixture({
@@ -33,6 +35,11 @@ export function renderChatSurface(
     projects: [projectRecord({ path: "/project", name: "Project" })],
     sessions: [sessionSummary({ sessionId: chatSessionId, projectPath: "/project" })],
   });
+  if (options.postProcessOnSend)
+    fixture.root.settingsStore.applyApplicationState(1, {
+      ...defaultApplicationState(),
+      postProcessPromptsOnSend: true,
+    });
   const session = fixture.root.sessionRegistry.load(chatSessionId, "/project");
   fixture.root.navigationStore.selectProjectSession(chatSessionId);
   fixture.root.projectWorkbenchStore.showLoadedSession(chatSessionId);

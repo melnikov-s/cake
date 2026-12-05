@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/icons";
 import { IconIndicator } from "@/components/ui/icon-indicator";
 import { IconButton } from "@/components/ui/icon-button";
+import { LoadingSpinner } from "@/components/ui/loading-state";
 import { ReorderControls } from "@/components/ui/reorder-controls";
 import { ScheduledGroup } from "@/components/scheduled-prompts";
 import { cn } from "@/lib/utils";
@@ -33,6 +34,8 @@ const provenanceLabel = {
   automatic: "Automatic update from Cake",
 } as const;
 
+const queueRowKey = (entry: QueuedPrompt) => entry.turnId ?? entry.itemId ?? entry.id;
+
 /** One sender-neutral pending list above the composer: steering, then queued Pi delivery
  * lanes, then Cake-owned scheduled messages. */
 export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store: ChatStore }) {
@@ -44,7 +47,7 @@ export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store:
   // Keep an open editor alive when the runtime consumes/removes its row. Never
   // turn the retained text into another queued item or the current composer draft.
   const entries = [...store.queuedPrompts];
-  if (openedPrompt && !entries.some((entry) => (entry.itemId ?? entry.id) === openedPrompt.id))
+  if (openedPrompt && !entries.some((entry) => queueRowKey(entry) === openedPrompt.id))
     entries.push(openedPrompt.entry);
   const interaction = useRef(false);
   const scheduled = store.scheduledMessageInteraction;
@@ -64,7 +67,7 @@ export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store:
         {(["steering", "queued"] as const).map((state) => {
           const laneEntries = entries.filter((entry) => entry.state === state);
           if (!laneEntries.length) return null;
-          const admittedCount = laneEntries.filter((entry) => !entry.pending).length;
+          const admitted = laneEntries.filter((entry) => !entry.pending);
           return (
             <div
               key={state}
@@ -82,8 +85,8 @@ export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store:
                   {state === "steering" ? "Steering" : "Queued"}
                 </div>
               )}
-              {laneEntries.map((entry, index) => {
-                const promptKey = entry.itemId ?? entry.id;
+              {laneEntries.map((entry) => {
+                const promptKey = queueRowKey(entry);
                 const label =
                   splitModelReferences(queuedPromptText(entry))
                     .map((part) => (part.model ? modelReferenceLabel(part.model) : part.text))
@@ -112,6 +115,9 @@ export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store:
                         variant="ghost"
                         className="h-7 min-w-0 flex-1 justify-start gap-1.5 rounded-sm p-0 text-left text-sm font-normal text-foreground hover:bg-transparent"
                         aria-label={`View queued message: ${label}`}
+                        aria-describedby={
+                          entry.processing ? `queue-status-${promptKey}` : undefined
+                        }
                       >
                         {entry.source && (
                           <span
@@ -136,18 +142,27 @@ export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store:
                       <div className="flex shrink-0 items-center gap-x-2">
                         {(entry.pending || entry.state === "steering") && (
                           <span
+                            id={entry.processing ? `queue-status-${promptKey}` : undefined}
                             role="status"
                             className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground"
                           >
-                            <span aria-hidden="true">
-                              <ClockIcon />
+                            <span aria-hidden="true" className="flex">
+                              {entry.processing ? <LoadingSpinner /> : <ClockIcon />}
                             </span>
-                            <span className="sr-only @min-[30rem]/queue:not-sr-only">
-                              {entry.pending
-                                ? entry.state === "queued"
-                                  ? "Queueing…"
-                                  : "Sending…"
-                                : "Waiting for agent"}
+                            <span
+                              className={
+                                entry.processing
+                                  ? undefined
+                                  : "sr-only @min-[30rem]/queue:not-sr-only"
+                              }
+                            >
+                              {entry.processing
+                                ? "Processing…"
+                                : entry.pending
+                                  ? entry.state === "queued"
+                                    ? "Queueing…"
+                                    : "Sending…"
+                                  : "Waiting for agent"}
                             </span>
                           </span>
                         )}
@@ -155,8 +170,8 @@ export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store:
                           {store.canReorderQueuedPrompt && laneEntries.length > 1 && (
                             <ReorderControls
                               label={label}
-                              position={index + 1}
-                              count={admittedCount}
+                              position={admitted.indexOf(entry) + 1}
+                              count={admitted.length}
                               disabled={entry.pending}
                               onMove={(position) =>
                                 void store.reorderQueuedPrompt(entry.id, position)
@@ -232,10 +247,14 @@ export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store:
                           {store.canRemoveQueuedPrompt && (
                             <IconButton
                               iconSize="inline"
-                              disabled={entry.pending}
+                              disabled={entry.pending && !entry.processing}
                               tooltip="Cancel message"
                               ariaLabel={`Cancel ${entry.state === "steering" ? "steering" : "queued message"}: ${label}`}
-                              onClick={() => store.removeQueuedPrompt(entry.id)}
+                              onClick={() => {
+                                if (entry.processing && openedPrompt?.id === promptKey)
+                                  setOpenedPrompt(undefined);
+                                store.removeQueuedPrompt(entry.id);
+                              }}
                             >
                               <RemoveIcon />
                             </IconButton>

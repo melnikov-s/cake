@@ -34,6 +34,8 @@ type ComposerCapabilities = Omit<
   | "canonicalParts"
   | "canSubmit"
   | "isStreaming"
+  | "hasQueuedOrActiveInput"
+  | "queuePaused"
   | "selectModel"
   | "operations"
   | "operationOwner"
@@ -170,6 +172,11 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       canonicalParts: () => this.model.uiParts,
       canSubmit: () => this.canSubmit,
       isStreaming: () => this.streaming,
+      hasQueuedOrActiveInput: () =>
+        this.streaming ||
+        this.model.activeTurnIds.length > 0 ||
+        this.runtimeQueuedPrompts.length > 0,
+      queuePaused: () => this.model.queuePaused,
       selectModel: async (value) => {
         await this.configurationStore.selectModel(value);
         return !this.signal.aborted && !this.configurationStore.error;
@@ -336,13 +343,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
         this.model.model
           ? { provider: this.model.model.provider, modelId: this.model.model.modelId }
           : undefined,
-      queuedPrompts: () => [
-        ...this.runtimeQueuedPrompts,
-        ...this.composerStore.deliveryStore.optimisticUserMessages.queuedMessages.map((entry) => ({
-          ...entry,
-          pending: true,
-        })),
-      ],
+      queuedPrompts: () => this.visibleQueuedPrompts,
       queuePaused: () => this.model.queuePaused,
       setQueuePaused: (paused) => this.setQueuePaused(paused),
       steerQueuedPrompt: (id) => this.editRuntimeQueuedPrompt(id, "steer"),
@@ -350,7 +351,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       reorderQueuedPrompt: (id, position) => this.reorderQueuedPrompt(id, position),
       editQueuedPrompt: (id, text) => this.editQueuedPrompt(id, text),
       removeQueuedPrompt: (id) => {
-        void this.editRuntimeQueuedPrompt(id, "remove");
+        if (!this.composerStore.deliveryStore.cancelProcessingQueueEntry(id))
+          void this.editRuntimeQueuedPrompt(id, "remove");
       },
       withdrawQueuedPrompt: async (partId) => {
         await this.client.sessionChats.removeQueuedMessage(
@@ -382,6 +384,18 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
 
   private get runtimeQueuedPrompts(): QueuedPrompt[] {
     return queuedPrompts(this.model.parts.map((part) => part.value));
+  }
+
+  private get visibleQueuedPrompts(): QueuedPrompt[] {
+    const pending = this.composerStore.deliveryStore.optimisticUserMessages.queuedMessages.map(
+      (entry) => ({ ...entry, pending: true }),
+    );
+    // Sending into a paused queue resumes it with this input ahead of held follow-ups.
+    const priorityIndex = this.model.queuePaused
+      ? pending.findIndex((entry) => entry.resumeQueue)
+      : -1;
+    const priority = priorityIndex < 0 ? [] : pending.splice(priorityIndex, 1);
+    return [...priority, ...this.runtimeQueuedPrompts, ...pending];
   }
 
   /** External session controls share ordinary delivery, including deferred first input. */

@@ -54,8 +54,10 @@ export interface QueuedPrompt {
   text: string;
   attachments: Attachment[];
   renderUserMessageAsMarkdown: boolean;
-  /** Admission previews have no runtime identity yet and cannot be acted on. */
+  /** Admission previews cannot be delivered, reordered, or edited yet. */
   pending?: boolean;
+  /** Waiting for optional cleanup; can still be canceled locally. */
+  processing?: boolean;
   state: "queued" | "steering";
   source?: Extract<UiPart, { kind: "text" }>["crossSession"];
   /** Typed authorship for the read-only queue indicator; never inferred from text/editability. */

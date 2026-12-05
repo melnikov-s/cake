@@ -1,7 +1,7 @@
 import { widgetItemFromPart } from "../../utils/widget-item-parts";
 import { ArtifactPresentationContext } from "./context/ArtifactPresentationContext";
 import type { ArtifactPresentationContext as ViewContext } from "../../contracts/artifacts/artifact-presentation-context";
-import { Store, child, createStore } from "r-state-tree";
+import { Store, child, createStore, observable } from "r-state-tree";
 import type { Attachment, UiPart } from "../../contracts/conversations/session-contract";
 import { parseBuiltinCommand } from "../../contracts/conversations/session-contract";
 import type { StoreEvent } from "../events/StoreEvent";
@@ -39,6 +39,8 @@ export interface ConversationDeliveryStoreProps {
   canonicalParts(): UiPart[];
   captureReviewContext?(): ReviewChatContext | undefined;
   isStreaming(): boolean;
+  hasQueuedOrActiveInput(): boolean;
+  queuePaused(): boolean;
   deliver(input: ConversationDeliveryInput): Promise<boolean | void | { turnId: string }>;
   editMessage(
     input: Omit<ConversationDeliveryInput, "delivery"> & { entryId: string },
@@ -64,6 +66,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
   private stalledController: AbortController | undefined;
   /** Composer admissions behind prompt post-processing cannot overtake it. */
   private preparingAdmission: Promise<unknown> | undefined;
+  private readonly preparingControllers = observable(new Map<string, AbortController>());
 
   @child
   get optimisticUserMessages(): OptimisticUserMessagesStore {
@@ -105,17 +108,30 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     const controller = new AbortController();
     const previous = this.preparingAdmission;
     const preparing = Boolean(postProcessPrompt || previous);
+    const paused = this.props.queuePaused();
+    // A send accepted before a Pause must not undo it when cleanup completes.
+    const resumeOnAdmission = Boolean(resumeQueue && (!preparing || paused));
+    const state =
+      delivery === "steer"
+        ? "steering"
+        : preparing && (paused || previous || this.props.hasQueuedOrActiveInput())
+          ? "queued"
+          : this.deliveryState(delivery);
     // Slash input can complete without creating any Pi transcript message.
     if (!text.startsWith("/")) {
-      const state = postProcessPrompt ? "processing" : this.deliveryState(delivery);
       this.optimisticUserMessages.add(
         operationId,
         text,
         attachments,
-        state,
+        state === "sending" && postProcessPrompt ? "processing" : state,
         renderUserMessageAsMarkdown,
         undefined,
-        preparing,
+        preparing
+          ? {
+              preparation: postProcessPrompt ? "processing" : "waiting",
+              resumeQueue: resumeOnAdmission,
+            }
+          : undefined,
       );
     }
     const input: ConversationDeliveryInput = {
@@ -129,15 +145,17 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       reviewContext: this.props.captureReviewContext?.(),
       signal: controller.signal,
       clientId: operationId,
-      ...(resumeQueue ? { resumeQueue: true } : null),
+      ...(resumeOnAdmission ? { resumeQueue: true } : null),
       presentationMode: this.props.presentationMode?.(),
     };
     if (!preparing) return this.admit(operationId, input, controller, restoreOnError);
+    this.preparingControllers.set(operationId, controller);
     const pending = this.admit(
       operationId,
       input,
       controller,
       restoreOnError,
+      state,
       previous,
       postProcessPrompt,
     ).finally(() => {
@@ -154,6 +172,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     input: ConversationDeliveryInput,
     controller: AbortController,
     restoreOnError: boolean,
+    previewState?: "sending" | "queued" | "steering",
     previous?: Promise<unknown>,
     postProcessPrompt?: (signal: AbortSignal) => Promise<string>,
   ): Promise<boolean | { turnId: string }> {
@@ -162,23 +181,20 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       if (previous) await previous;
-      if (this.signal.aborted) return false;
+      const signal = AbortSignal.any([this.signal, controller.signal]);
+      if (signal.aborted) return false;
       if (postProcessPrompt) {
         try {
-          const cleaned = (await postProcessPrompt(this.signal)).trim();
+          const cleaned = (await untilAborted(postProcessPrompt(signal), signal)).trim();
           // Cleanup cannot turn a message into a command or erase a text-only send.
           if ((cleaned || attachments.length) && !/^[!/]/.test(cleaned)) text = cleaned;
         } catch {
           // Use the accepted raw draft if optional cleanup failed.
         }
       }
-      if (this.signal.aborted) return false;
-      if (previous || postProcessPrompt)
-        this.optimisticUserMessages.finalize(
-          operationId,
-          text,
-          postProcessPrompt ? "sending" : this.deliveryState(input.delivery),
-        );
+      if (signal.aborted) return false;
+      if (previewState) this.optimisticUserMessages.finalize(operationId, text, previewState);
+      this.preparingControllers.delete(operationId);
       stallTimer = setTimeout(() => {
         this.stalledOperationId = operationId;
         this.stalledController = controller;
@@ -210,12 +226,30 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       if (restoreOnError) this.props.restoreDraft(text, attachments);
       return false;
     } finally {
+      if (this.preparingControllers.delete(operationId)) this.finish(operationId);
       clearTimeout(stallTimer);
       if (this.stalledOperationId === operationId) {
         this.stalledOperationId = undefined;
         this.stalledController = undefined;
       }
     }
+  }
+
+  /** Cancel a queue preview before any input has been submitted to the runtime. */
+  cancelProcessingQueueEntry(id: string) {
+    if (
+      !this.optimisticUserMessages.queuedMessages.some(
+        (entry) => entry.id === id && entry.processing,
+      )
+    )
+      return false;
+    const controller = this.preparingControllers.get(id);
+    if (!controller) return false;
+    controller.abort();
+    this.preparingControllers.delete(id);
+    this.optimisticUserMessages.remove(id);
+    this.finish(id);
+    return true;
   }
 
   /** Stops waiting for the stalled send and returns its text to the composer. */
@@ -297,6 +331,8 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
 
   receive(event: StoreEvent) {
     if (event.type === "agent-availability-changed" && event.availability.state === "unavailable") {
+      for (const controller of this.preparingControllers.values()) controller.abort();
+      this.preparingControllers.clear();
       for (const operationId of this.activeOperations.slice()) this.finish(operationId);
       this.optimisticUserMessages.clear();
       return;
@@ -307,6 +343,8 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       this.activeOperations.includes(event.operationId)
     ) {
       if (event.type === "operation-failed") {
+        this.preparingControllers.get(event.operationId)?.abort();
+        this.preparingControllers.delete(event.operationId);
         const pending = this.optimisticUserMessages.remove(event.operationId);
         if (pending) this.props.restoreDraft(pending.text, pending.attachments);
         this.error = event.message;
@@ -382,7 +420,8 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
 const untilAborted = <A>(promise: Promise<A>, signal: AbortSignal) =>
   new Promise<A>((resolve, reject) => {
     const abort = () => reject(signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
     promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
 

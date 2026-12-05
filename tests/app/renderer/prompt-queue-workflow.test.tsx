@@ -99,6 +99,39 @@ describe("Prompt queue workflow", () => {
     expect(queuedTexts()).toEqual(["Waiting"]);
   });
 
+  it.each([true, false])("honors Pause while processing (already paused: %s)", async (paused) => {
+    const parts = [queuePart(1, "First waiting"), queuePart(2, "Second waiting")];
+    const result = Promise.withResolvers<string>();
+    const postProcessPrompt = vi.fn(() => result.promise);
+    const prompt = vi.fn<Client["sessionChats"]["prompt"]>().mockResolvedValue(turnId);
+    const reorderQueuedMessage = vi.fn<Client["sessionChats"]["reorderQueuedMessage"]>();
+    using fixture = renderChatSurface({
+      parts,
+      snapshot: { streaming: true, queuePaused: paused },
+      postProcessOnSend: true,
+      client: { workspaces: { postProcessPrompt }, sessionChats: { prompt, reorderQueuedMessage } },
+    });
+    await fixture.user.type(screen.getByRole("combobox"), "New input");
+    await fixture.user.keyboard("{Enter}");
+    expect(screen.getByText("Processing…")).toBeTruthy();
+    expect(queuedTexts()).toEqual(
+      paused
+        ? ["New input", "First waiting", "Second waiting"]
+        : ["First waiting", "Second waiting", "New input"],
+    );
+    expect(prompt).not.toHaveBeenCalled();
+    await fixture.user.click(screen.getByRole("button", { name: "Move up: Second waiting" }));
+    expect(reorderQueuedMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ position: 1 }),
+      commandOptions,
+    );
+    if (!paused) fixture.publish(parts, true, true);
+    await act(async () => result.resolve("Processed input"));
+    await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
+    expect(prompt.mock.calls[0]?.[0]).toMatchObject({ text: "Processed input" });
+    expect(prompt.mock.calls[0]?.[0].resumeQueue).toBe(paused ? true : undefined);
+  });
+
   it.each(["Enter", "Send"] as const)(
     "submits once through the non-steering composer path via %s while paused",
     async (via) => {

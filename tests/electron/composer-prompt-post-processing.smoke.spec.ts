@@ -4,6 +4,139 @@ import { dictationFixture } from "./fixtures/dictation";
 import { fixtureTextReply, startFixtureModelServer } from "./fixtures/fixture-model";
 import { openSession, openSettings } from "./fixtures/workspace-navigation";
 
+test("a queued prompt is processed in place without flashing in the transcript", async ({}, testInfo) => {
+  const raw = "Um keep a backup";
+  const cleaned = "Keep a backup.";
+  const older = "Earlier follow-up";
+  const later = "Later follow-up";
+  const reply = Promise.withResolvers<string>();
+  const calls: string[] = [];
+  const server = await startFixtureModelServer({
+    assistant: (_body, index) => (index === 0 ? undefined : fixtureTextReply("Received.")),
+    postProcessPrompt: (body) => {
+      if (body.includes(raw)) {
+        calls.push(raw);
+        return reply.promise;
+      }
+      const text = body.includes(older) ? older : body.includes(later) ? later : "Start streaming";
+      calls.push(text);
+      return JSON.stringify({ text });
+    },
+  });
+  const { root, launch } = await dictationFixture({
+    providerUrl: server.baseUrl,
+    utilityModel: true,
+  });
+  try {
+    const app = await launch();
+    try {
+      const page = await app.firstWindow();
+      await openSession(page, "Explain this");
+      await openSettings(page);
+      await page.getByRole("button", { name: /Instructions & prompts/ }).click();
+      await page.getByRole("switch", { name: "Post-process prompts on send" }).click();
+      await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+      const composer = page.getByRole("combobox", { name: "Message", exact: true });
+      const send = async (text: string) => {
+        await composer.fill(text);
+        await composer.press("Enter");
+        await expect(composer).toHaveValue("");
+      };
+      await send("Start streaming");
+      await expect.poll(() => server.assistantRequests.length).toBe(1);
+      server.write("Working on the first request…");
+      await expect(page.getByText("Working on the first request…", { exact: true })).toBeVisible();
+      await send(older);
+      const queue = page.getByRole("list", { name: "Queued prompts" });
+      await expect(
+        queue.getByRole("button", { name: `Edit queued prompt: ${older}` }),
+      ).toBeEnabled();
+      // Observe insertions as well as the final DOM so a short-lived bubble still fails.
+      const transcript = page.locator(".transcript");
+      const monitor = await transcript.evaluateHandle(
+        (element, watched) => {
+          let flashed = false;
+          const inspect = (records: MutationRecord[]) => {
+            const containsPrompt = (text: string | null) =>
+              watched.some((value) => text?.includes(value));
+            flashed ||=
+              containsPrompt(element.textContent) ||
+              records.some(
+                (record) =>
+                  containsPrompt(record.oldValue) ||
+                  Array.from(record.addedNodes).some((node) => containsPrompt(node.textContent)),
+              );
+          };
+          const observer = new MutationObserver(inspect);
+          observer.observe(element, {
+            childList: true,
+            subtree: true,
+            characterData: true,
+            characterDataOldValue: true,
+          });
+          return {
+            finish: () => {
+              inspect(observer.takeRecords());
+              observer.disconnect();
+              return flashed;
+            },
+          };
+        },
+        [raw, cleaned],
+      );
+      await send(raw);
+      const viewRaw = page.getByRole("button", { name: `View queued message: ${raw}` });
+      const row = queue.getByRole("listitem").filter({ has: viewRaw });
+      await expect(row.getByRole("status")).toHaveText("Processing…");
+      await expect(viewRaw).toHaveAccessibleDescription("Processing…");
+      await expect(
+        row.getByRole("button", { name: `Send now as steering: ${raw}` }),
+      ).toBeDisabled();
+      await expect(
+        row.getByRole("button", { name: `Cancel queued message: ${raw}` }),
+      ).toBeEnabled();
+      await expect.poll(() => calls).toEqual(["Start streaming", older, raw]);
+      const processingRow = await row.elementHandle();
+      await send(later);
+      const queueLabels = () =>
+        queue.getByRole("button", { name: /^View queued message:/ }).allTextContents();
+      expect(await queueLabels()).toEqual([older, raw, later]);
+      expect(server.assistantRequests).toHaveLength(1);
+      const path = testInfo.outputPath("queued-prompt-processing.png");
+      await page.screenshot({ path, animations: "disabled" });
+      await testInfo.attach("queued-prompt-processing", { path, contentType: "image/png" });
+
+      reply.resolve(JSON.stringify({ text: cleaned }));
+      await expect(
+        queue.getByRole("button", { name: `Edit queued prompt: ${later}` }),
+      ).toBeEnabled();
+      expect(await queueLabels()).toEqual([older, cleaned, later]);
+      expect(
+        await processingRow.evaluate(
+          (element) => element.isConnected && element.textContent?.includes("Keep a backup."),
+        ),
+      ).toBe(true);
+      expect(await monitor.evaluate((observer) => observer.finish())).toBe(false);
+      expect(calls).toEqual(["Start streaming", older, raw, later]);
+      expect(server.assistantRequests).toHaveLength(1);
+
+      server.release();
+      await expect(transcript.getByText(cleaned, { exact: true })).toHaveCount(1);
+      await expect(transcript.getByText(raw, { exact: true })).toHaveCount(0);
+      await expect(queue).toHaveCount(0);
+      await expect.poll(() => server.assistantRequests.length).toBe(4);
+      expect(server.assistantRequests[2]).toContain(cleaned);
+      expect(server.assistantRequests[2]).not.toContain(raw);
+    } finally {
+      await app.close();
+    }
+  } finally {
+    reply.resolve("invalid JSON");
+    await server.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 for (const [kind, method, enabled, succeeds] of [
   ["typed", "Enter", true, true],
   ["mixed", "Send", true, true],
@@ -83,6 +216,7 @@ for (const [kind, method, enabled, succeeds] of [
         if (enabled) {
           await expect(processing.getByText(raw, { exact: true })).toBeVisible();
           await expect(processing).toHaveAttribute("aria-busy", "true");
+          await expect(page.getByRole("list", { name: "Queued prompts" })).toHaveCount(0);
           await expect.poll(() => calls.length).toBe(1);
           expect(calls[0]).toContain(raw);
           expect(server.assistantRequests).toHaveLength(0);

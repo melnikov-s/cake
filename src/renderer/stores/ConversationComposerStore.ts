@@ -29,6 +29,8 @@ export interface ConversationComposerStoreProps extends Pick<
   canonicalParts(): UiPart[];
   canSubmit(): boolean;
   isStreaming(): boolean;
+  hasQueuedOrActiveInput(): boolean;
+  queuePaused(): boolean;
   openCommandPane?(pane: "changelog" | "tree" | "resources"): Promise<void>;
   createSideChat?(prompt: string): Promise<boolean>;
   selectModel(value: string): Promise<boolean | void>;
@@ -81,6 +83,8 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
       canonicalParts: this.props.canonicalParts,
       captureReviewContext: this.props.captureReviewContext,
       isStreaming: this.props.isStreaming,
+      hasQueuedOrActiveInput: this.props.hasQueuedOrActiveInput,
+      queuePaused: this.props.queuePaused,
       deliver: this.props.deliver,
       editMessage: this.props.editMessage,
       compact: this.props.compact,

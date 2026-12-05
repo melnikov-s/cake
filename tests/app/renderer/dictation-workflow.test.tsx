@@ -3258,6 +3258,61 @@ describe("Dictation writing-field workflow", () => {
     },
   );
 
+  it.each(["failure", "cancel"] as const)(
+    "keeps a processing queue entry out of the transcript on %s even if the active turn ends",
+    async (outcome) => {
+      const raw = "Um send this later";
+      const cleanup = deferred<string>();
+      const postProcessPrompt = vi
+        .fn<Client["workspaces"]["postProcessPrompt"]>()
+        .mockReturnValueOnce(cleanup.promise)
+        .mockResolvedValueOnce("Next prompt.");
+      const removeQueuedMessage = vi.fn<Client["sessionChats"]["removeQueuedMessage"]>();
+      using f = renderDictation({
+        postProcessOnSend: true,
+        client: { workspaces: { postProcessPrompt }, sessionChats: { removeQueuedMessage } },
+      });
+      f.publish({ _tag: "StreamingChanged", sessionId: "dictation-session", streaming: true });
+      const send = async (text: string) => {
+        await f.user.type(message(), text);
+        await f.user.keyboard("{Enter}");
+      };
+      await send(raw);
+      expect(screen.getByText("Processing…")).toBeTruthy();
+      expect(screen.getByRole("button", { name: `Send now as steering: ${raw}` })).toHaveProperty(
+        "disabled",
+        true,
+      );
+      expect(screen.getByRole("button", { name: `Edit queued prompt: ${raw}` })).toHaveProperty(
+        "disabled",
+        true,
+      );
+      expect(f.chat.parts).toEqual([]);
+      await send("next prompt");
+      expect(postProcessPrompt).toHaveBeenCalledOnce();
+      expect(f.prompt).not.toHaveBeenCalled();
+      if (outcome === "cancel") {
+        await f.user.click(screen.getByRole("button", { name: `Cancel queued message: ${raw}` }));
+        expect(postProcessPrompt.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+        await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
+        expect(f.chat.queuedPrompts.map((entry) => entry.text)).toEqual(["Next prompt."]);
+        expect(removeQueuedMessage).not.toHaveBeenCalled();
+      }
+      f.publish({ _tag: "StreamingChanged", sessionId: "dictation-session", streaming: false });
+      await act(async () => {
+        if (outcome === "failure") cleanup.reject(new Error("Utility unavailable"));
+        else cleanup.resolve("Late result must be ignored.");
+      });
+      const expected = outcome === "failure" ? [raw, "Next prompt."] : ["Next prompt."];
+      await waitFor(() => expect(f.prompt).toHaveBeenCalledTimes(expected.length));
+      expect(vi.mocked(f.prompt).mock.calls.map(([input]) => input.text)).toEqual(expected);
+      expect(f.chat.queuedPrompts.map((entry) => entry.text)).toEqual(expected);
+      expect(f.chat.parts).toEqual([]);
+      expect(screen.queryByText("Processing…")).toBeNull();
+      expect(postProcessPrompt).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it.each([false, true])(
     "sends raw without processing when disabled or programmatic (programmatic: %s)",
     async (programmatic) => {
