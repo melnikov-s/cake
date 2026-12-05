@@ -79,6 +79,8 @@ describe("semantic review change flow", () => {
     answer.replace("#review/src/view.ts#View", "#review/src/view.ts"),
     answer.replace("#review/src/view.ts#View", "#review/src/view.ts#Unchanged"),
     answer.replace("#review/src/view.ts#View", "#review/src/unmodified.ts#View"),
+    answer.replace("  - **Otherwise** → ", "- "),
+    answer.replace("#review/src/view.ts#View)", "#review/src/view.ts#View) shows the matches."),
     answer.replace("**Otherwise** → ", ""),
     answer.replace("  - **When searching**", "    - **When searching**"),
   ])("omits prose-only or invalid flows (%s)", (text) => {

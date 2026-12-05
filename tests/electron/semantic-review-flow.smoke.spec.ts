@@ -23,21 +23,17 @@ const changes = [
     name: "my-sessions",
     revision: "9d7c3667fa1f3eed66af10e630185fd9e515b56c",
     response: `### Change flow
-- [My Sessions checks for an active search](#review/${navigator}isExpanded)
-  - **No search** → [Untouched families start collapsed](#review/${navigator}isExpanded)
-    - **Manual choice** → [An explicit open or close is remembered](#review/${navigator}toggleExpanded)
-  - **Searching** → [Open families by default to reveal matching descendants](#review/${navigator}isExpanded)
-    - **Toggle in search** → [Change only search disclosure](#review/${navigator}toggleExpanded)
-    - **Select a result** → [Reveal it without clearing saved disclosure](#review/${navigator}revealSelection)
+- [My Sessions uses separate disclosure for search](#review/${navigator}isExpanded)
+  - **No query or query cleared** → [Use saved choices; untouched families stay collapsed](#review/${navigator}isExpanded)
+  - **Searching** → [Open to show matches without changing saved choices](#review/${navigator}toggleExpanded)
 
-Check that clearing the query restores the previously chosen disclosure.`,
-    node: "Reveal it without clearing saved disclosure",
-    symbol: "ConversationNavigatorStore.revealSelection",
+Check that selecting a match never resets a manually closed family.`,
+    node: "Use saved choices; untouched families stay collapsed",
+    symbol: "ConversationNavigatorStore.isExpanded",
     file: "ConversationNavigatorStore.ts",
-    evidence:
-      "Reveal selection in the project list without changing normal My Sessions disclosure.",
-    removed: "delete this.mySessionsCollapsed[key]",
-    count: 6,
+    evidence: "this.mySessionsCollapsed[key] === false",
+    removed: "if (mine) return !this.mySessionsDisclosure()[key];",
+    count: 3,
   },
   {
     name: "durable-chat",
@@ -143,6 +139,10 @@ for (const change of changes)
         chat.getByText(change.response.split("\n\n").at(-1)!, { exact: true }),
       ).toBeVisible();
       expect(server.assistantRequests).toHaveLength(1);
+      const request = server.assistantRequests[0]!;
+      expect(request).toContain(
+        "If one sentence is just as clear as a flow, use only that sentence.",
+      );
       const flow = dialog.getByRole("region", { name: "Change flow" });
       await expect(flow.getByRole("button")).toHaveCount(change.count);
       await expect(dialog.getByLabel("Architecture diagram")).toHaveCount(0);
@@ -152,12 +152,11 @@ for (const change of changes)
         animations: "disabled",
       });
       if ("revision" in change) {
-        const request = server.assistantRequests[0]!;
         const fragment = change.response
           .split("\n")
           .find((line) => line.includes(change.node))!
           .match(/#review\/[^)]+/)![0];
-        expect(request).toContain("If a decision, handoff, or sequence");
+        expect(request).toContain("One root only: exactly one unindented bullet.");
         expect(request).toContain(fragment);
         await expect(chat.getByRole("link", { name: change.node, exact: true })).toHaveCount(0);
         expect(request).toContain(change.evidence);
@@ -192,6 +191,7 @@ for (const change of changes)
             animations: "disabled",
           });
       } else {
+        expect(request).not.toContain("One root only: exactly one unindented bullet.");
         await expect(flow).toHaveCount(0);
         await dialog.getByRole("button", { name: /^README.md/ }).click();
         await dialog.getByRole("button", { name: "Diff", exact: true }).click();

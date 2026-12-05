@@ -3,9 +3,14 @@ export const initialReviewQuestion =
   "Summarize the change and identify the most important tradeoffs to inspect.";
 export const reviewFlowHeading = "### Change flow";
 
-export const reviewFlowInstructions = `In the opening answer, describe what the patch changes for a reviewer. If a decision, handoff, or sequence makes the change easier to understand, start the answer with this Markdown block:
-${reviewFlowHeading}
-- [Behavior or decision](#review/path#symbol)
-  - **Condition or handoff** → [Result](#review/path#symbol)
+export const reviewOverviewInstructions = `In the opening answer, explain the most important effect of the patch. If one sentence is just as clear as a flow, use only that sentence. For a trivial edit, state what changed and stop. Do not list edits or invent tradeoffs. Mention at most one distinct, evidence-backed review check if it adds value.`;
 
-Use 2–6 steps, one root, two spaces per nesting level and a short, meaningful label on every edge. Copy exact targets from “Change flow links” for every step. Verify each claim and relationship against the corresponding before/after code in Patches. Describe changed runtime behavior; name components or subsystem boundaries where that helps. Do not build a file map, infer behavior from imports, or include supporting docs, tests or tooling for completeness. If the evidence is insufficient, the change is trivial, or prose is just as clear, omit the block and answer briefly in prose. After the block, use a blank line before any tradeoff or follow-up; do not repeat the flow in prose.`;
+export const reviewFlowInstructions = `Use a flow only when a decision, handoff, or sequence is easier to follow with links to specific changes. Show one relationship, not an inventory: use 2–3 steps for a small change (one decision and its outcomes); go up to 6 only for an essential longer handoff. Fold defaults, retained choices, or what happens on returning to the original mode into the outcome labels, not extra nodes. Put any separate change in a short sentence after the flow.
+
+Start a flow with exactly this Markdown shape:
+${reviewFlowHeading}
+- [Decision or triggering behavior](#review/path#symbol)
+  - **Condition or handoff** → [Observable result](#review/path#symbol)
+  - **Other condition** → [Other observable result](#review/path#symbol)
+
+One root only: exactly one unindented bullet. Indent children by two spaces per level. Every bullet ends at its link's closing parenthesis, with no inline explanation. Use short plain-language labels, not code expressions. Copy exact targets from “Change flow links” and check each claim against the before/after code in Patches. Do not infer behavior from imports or include supporting files for completeness. Stop after the block, or leave a blank line before a short non-redundant note.`;
