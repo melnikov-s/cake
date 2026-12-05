@@ -112,7 +112,7 @@ import { AssistantContextDoc, transitionAssistantContext } from "./durable-assis
 import { SESSION_ASSISTANT_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import {
   antigravityDesktopOnly,
-  antigravityModelName,
+  antigravityModel,
   isAntigravityModel,
 } from "../../contracts/model-presets/antigravity-model";
 import { assertAntigravitySettings } from "../pi/runtime/antigravity-model";
@@ -663,10 +663,6 @@ export async function createDurableCakeChatRuntime(
         engine,
         sessionId,
         cwd: antigravityDirectory,
-        modelId: () => {
-          const chosen = selection ?? defaultConfiguration();
-          return chosen && isAntigravityModel(chosen) ? chosen.modelId : undefined;
-        },
         cake: projectChat
           ? projectChatAntigravityCake(operations, {
               sessionId,
@@ -1039,7 +1035,7 @@ export async function createDurableCakeChatRuntime(
             provider: agent.model.provider,
             id: agent.model.modelId,
             name: isAntigravityModel(agent.model)
-              ? antigravityModelName(agent.model.modelId)
+              ? antigravityModel.name
               : (selected?.name ?? agent.model.modelId),
           },
           models: modelOptions,

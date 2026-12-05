@@ -1,6 +1,5 @@
 import {
   antigravityModel,
-  antigravityModelName,
   isAntigravityModel,
 } from "../../contracts/model-presets/antigravity-model";
 import type { PresetContext } from "../../contracts/model-presets/preset-context";
@@ -62,8 +61,8 @@ export interface ModelPickerProps {
   groups(): readonly ModelGroup[];
   /** Current identity's display name, independent of the full availability catalog. */
   currentModelName?: string;
-  /** Present only on surfaces that can apply an Antigravity model. */
-  antigravityCatalog?: ModelCatalogStore;
+  /** This surface can apply the CLI-owned model. */
+  includeAntigravity?: boolean;
   onOpen?(): void;
   value?: ModelConfigurationValue;
   presets?: readonly ModelPreset[];
@@ -128,27 +127,28 @@ function findPickerModel(groups: readonly ModelGroup[], identity?: ModelIdentity
 }
 
 const emptyGroups: readonly ModelGroup[] = [];
-const antigravityOption = ({
-  modelId,
-  name,
-}: {
-  modelId: string;
-  name: string;
-}): PickerCatalogModel => ({
-  provider: antigravityModel.provider,
-  id: modelId,
-  name,
-  availableThinkingLevels: [],
-});
-const defaultAntigravityOption = antigravityOption(antigravityModel);
+const antigravityGroup: ModelGroup = {
+  id: antigravityModel.provider,
+  name: "Antigravity",
+  models: [
+    {
+      provider: antigravityModel.provider,
+      providerName: "Antigravity",
+      id: antigravityModel.modelId,
+      name: antigravityModel.name,
+      reasoning: false,
+      availableThinkingLevels: [],
+      input: ["text"],
+      authenticated: false,
+      authTypes: [],
+    },
+  ],
+};
 const modelDescription = (
   provider: string,
   modelId: string,
   fallback = modelKey(provider, modelId),
-) =>
-  provider === antigravityModel.provider && modelId === antigravityModel.modelId
-    ? "Model chosen by Antigravity"
-    : fallback;
+) => (isAntigravityModel({ provider, modelId }) ? "Model chosen by Antigravity" : fallback);
 
 export const ModelPicker = observer(function ModelPicker({
   groups,
@@ -159,7 +159,7 @@ export const ModelPicker = observer(function ModelPicker({
   restoreFocus,
   onOpenChange,
   currentModelName,
-  antigravityCatalog,
+  includeAntigravity = false,
   onOpen,
   value,
   presets = [],
@@ -192,21 +192,10 @@ export const ModelPicker = observer(function ModelPicker({
   const configureBackRef = useRef<HTMLButtonElement>(null);
 
   const catalogGroups = open ? groups() : emptyGroups;
-  const antigravityModels = open ? antigravityCatalog?.antigravity?.models : undefined;
   const visibleGroups = useMemo(() => {
-    if (!open || !antigravityCatalog) return catalogGroups;
-    return [
-      {
-        id: antigravityModel.provider,
-        name: "Antigravity",
-        models: [defaultAntigravityOption, ...(antigravityModels?.map(antigravityOption) ?? [])],
-      },
-      ...catalogGroups.filter((group) => group.id !== antigravityModel.provider),
-    ];
-  }, [open, antigravityCatalog, antigravityModels, catalogGroups]);
-  useEffect(() => {
-    if (open && !preview) void antigravityCatalog?.ensureAntigravity();
-  }, [open, preview, antigravityCatalog]);
+    if (!open || !includeAntigravity) return catalogGroups;
+    return [antigravityGroup, ...catalogGroups.filter((group) => group.id !== antigravityGroup.id)];
+  }, [open, includeAntigravity, catalogGroups]);
   const configuration: ModelConfigurationValue | undefined =
     value ??
     (activePreset
@@ -291,11 +280,7 @@ export const ModelPicker = observer(function ModelPicker({
 
   const activeName =
     activePreset?.name ??
-    (configuration && isAntigravityModel(configuration)
-      ? (antigravityCatalog?.antigravity?.models.find(
-          ({ modelId }) => modelId === configuration.modelId,
-        )?.name ?? antigravityModelName(configuration.modelId))
-      : undefined) ??
+    (isAntigravityModel(configuration) ? antigravityModel.name : undefined) ??
     currentModelName ??
     selectedModel?.name ??
     (configuration?.modelId ? configuration.modelId : placeholder);
@@ -578,7 +563,7 @@ export const ModelPicker = observer(function ModelPicker({
                       <NavItem
                         key={entry.key}
                         active={entry.active}
-                        disabled={!antigravityCatalog && isAntigravityModel(entry)}
+                        disabled={!includeAntigravity && isAntigravityModel(entry)}
                         label={
                           <span className="flex items-center gap-1.5 font-semibold">
                             {entry.active && (
@@ -592,8 +577,8 @@ export const ModelPicker = observer(function ModelPicker({
                         }
                         description={
                           isAntigravityModel(entry)
-                            ? antigravityCatalog
-                              ? antigravityModelName(entry.modelId)
+                            ? includeAntigravity
+                              ? antigravityModel.name
                               : "Desktop conversations only"
                             : modelKey(entry.provider, entry.modelId)
                         }
@@ -670,11 +655,6 @@ export const ModelPicker = observer(function ModelPicker({
                   </p>
                 )}
               </div>
-              {antigravityCatalog?.antigravityNotice && (
-                <p className="px-2 py-1 text-xs text-muted-foreground" role="status">
-                  {antigravityCatalog.antigravityNotice}
-                </p>
-              )}
               {openPresetSettings && (
                 <div className="pt-2 border-t border-border">
                   <Button
