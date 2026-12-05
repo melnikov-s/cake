@@ -228,6 +228,39 @@ test("holds Enter to adjust automatic capture bounds and exports only the final 
     // Top-left source is plain white: neither selection paint nor handles are exported.
     expect(exported.corner).toEqual([255, 255, 255, 255]);
     await expect(composer).toHaveValue(/1\. Auto crop/);
+
+    await settings.click();
+    await page.getByRole("button", { name: /^Screen Capture/ }).click();
+    opened = application.waitForEvent("window");
+    await page.getByRole("button", { name: "Capture screenshot", exact: true }).click();
+    overlay = await opened;
+    await expect
+      .poll(() => overlay.locator("canvas").evaluate((canvas: HTMLCanvasElement) => canvas.width))
+      .toBe(2400);
+    await overlay.getByRole("button", { name: "Freehand", exact: true }).click();
+    const toggle = overlay.getByRole("button", { name: "Open note after drawing", exact: true });
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    selection = overlay.getByRole("group", { name: "Capture bounds" });
+    await overlay.keyboard.down("Enter");
+    await expect(selection).toBeVisible();
+    await overlay.keyboard.press("Escape");
+    await overlay.keyboard.up("Enter");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+
+    await overlay.mouse.move(160, 192);
+    await overlay.mouse.down();
+    await overlay.mouse.move(320, 288);
+    await overlay.mouse.up();
+    await expect(overlay.getByRole("button", { name: "Edit annotation 1" })).toBeVisible();
+    await expect(overlay.getByRole("textbox", { name: "Annotation comment" })).toHaveCount(0);
+    await overlay.keyboard.down("Enter");
+    await expect(selection).toBeVisible();
+    await overlay.keyboard.up("Enter");
+    await expect.poll(() => application.windows().length).toBe(1);
+    await expect(preview).toHaveCount(previousImages + 2);
+    await expect(composer).toHaveValue(/1\. \(No text\)$/);
   } finally {
     await application.close();
     await rm(temporaryRoot, { recursive: true, force: true });

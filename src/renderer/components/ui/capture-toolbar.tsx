@@ -97,7 +97,11 @@ export function CaptureToolbar({
         onKeyDown={(event) => {
           if (event.key === "Enter") event.stopPropagation();
         }}
-        onClick={onToggleAutoOpenNote}
+        onClick={(event) => {
+          // Pointer activation should leave Enter available for capture. Keep keyboard focus.
+          if (event.detail > 0) event.currentTarget.blur();
+          onToggleAutoOpenNote();
+        }}
       >
         <NoteIcon />
       </IconButton>

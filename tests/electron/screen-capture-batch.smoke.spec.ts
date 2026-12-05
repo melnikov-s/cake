@@ -129,6 +129,7 @@ test("numbers screenshots across capture, navigation, rejection, retry, cancel a
     await toggle(overlay).focus();
     await overlay.keyboard.press("Enter");
     await expect(toggle(overlay)).toHaveAttribute("aria-pressed", "false");
+    await expect(toggle(overlay)).toBeFocused();
     await mark(overlay, 0.59, 0.46, 0.72, 0.59);
     await expect(marker(overlay, 2)).toBeVisible();
     await expect(note(overlay)).toHaveCount(0);
