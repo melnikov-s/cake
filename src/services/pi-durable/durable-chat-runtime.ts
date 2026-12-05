@@ -1252,7 +1252,12 @@ export async function createDurableCakeChatRuntime(
       applyPiSetting(settings, update);
       publish();
     },
-    async callCakeTool(command, input, signal) {
+    async callCakeTool(command, input, signal, source) {
+      if (source === "cli") {
+        const invoke = options.coordinator?.invokeCli;
+        if (!invoke) throw new Error("This runtime does not expose the local CLI gateway");
+        return fullControlOperations.invokeUnaffiliated({ command, input }, signal, invoke);
+      }
       return fullControlOperations.invoke(
         { command, input },
         { signal, toolCallId: randomUUID(), runtime },

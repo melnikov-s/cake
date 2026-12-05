@@ -28,6 +28,14 @@ export interface CakeOperationExecutionContext {
   runtime: CakeOperationRuntime;
 }
 
+/** Separate dispatch for callers without a session or window. It never receives a
+ * runtime identity or an operation's session-bound execute function. */
+export type UnaffiliatedCakeOperationDispatch = (
+  command: string,
+  input: JsonObject,
+  signal: AbortSignal,
+) => Promise<CakeOperationResult>;
+
 export interface CakeOperationExample {
   input?: JsonObject;
   description?: string;

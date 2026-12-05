@@ -88,6 +88,11 @@ lifetime determines whether responsibilities belong together.
 For optional browser sharing and remote operation, including the current
 single-user trust limitations, see the [host guide](./docs/development/headless-backend.md).
 
+## Local CLI
+
+Run `/Applications/Cake.app/Contents/Resources/bin/cake tools` while Cake is open.
+See [Cake CLI](docs/local-cli.md) for schemas, calls, instance selection, and authority limits.
+
 ## Local MCP access
 
 Cake includes an authenticated **Streamable HTTP MCP server** inside the desktop

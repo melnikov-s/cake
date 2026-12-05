@@ -13,6 +13,7 @@ import { CloseIcon } from "./ui/icons";
 const kindLabels = {
   notification: "Notifications",
   "agent-action": "Agent actions",
+  "cli-tool": "CLI tool calls",
   "session-created": "Session creation",
   merge: "Merges",
   resolution: "Resolutions",
@@ -22,6 +23,7 @@ const kindLabels = {
 const entryLabels = {
   notification: "Notification",
   "agent-action": "Agent action",
+  "cli-tool": "CLI tool call",
   "session-created": "Session created",
   merge: "Merge",
   resolution: "Resolution",

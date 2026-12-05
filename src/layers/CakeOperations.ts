@@ -402,7 +402,11 @@ export function configureCakeSessionRuntime(
         : undefined,
     operations: globalControl ? undefined : projectCakeOperations(featureOptions),
     coordinator: globalControl
-      ? { operations: coordinatorCakeOperations(featureOptions), modelPresets }
+      ? {
+          operations: coordinatorCakeOperations(featureOptions),
+          invokeCli: globalControl.invokeCli,
+          modelPresets,
+        }
       : undefined,
     partialPricingCoverage: agentControl !== undefined,
   };

@@ -44,6 +44,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           main: resolve(import.meta.dirname, "src/main/main-bootstrap.ts"),
+          "cake-cli": resolve(import.meta.dirname, "src/local-cli/client.ts"),
         },
         // The dynamic desktop entry uses import.meta.dirname for native/preload assets.
         // Keep it beside the bootstrap, not in Rollup's default chunks/ directory.

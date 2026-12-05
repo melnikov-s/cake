@@ -5,6 +5,7 @@ import { AutomationId, AutomationRun } from "../automations/automation-data";
 export const activityKinds = [
   "notification",
   "agent-action",
+  "cli-tool",
   "session-created",
   "merge",
   "resolution",

@@ -33,6 +33,7 @@ import { keepAutoCompactionEnabled } from "./settings-translation";
 import type { PiTurnResult } from "../../../contracts/pi/turn-result-data";
 import type {
   CurrentSessionControl,
+  GlobalOperationControl,
   SessionReferenceControl,
 } from "../../../contracts/agent/cake-operation-options";
 import type { CakeArtifactOperationOptions } from "../../../contracts/artifacts/artifact-agent-control";
@@ -177,6 +178,7 @@ export interface CakeSessionRuntimeOptions {
   modelPresets?(): CakeModelPresetCatalog;
   coordinator?: {
     operations: CoordinatorCakeOperations;
+    invokeCli?: GlobalOperationControl["invokeCli"];
     modelPresets?(): CakeModelPresetCatalog;
   };
   /** Live hooks used by Pi-backed continuation and metadata operations. */
@@ -364,6 +366,7 @@ export interface CakeSessionRuntime {
     command: string,
     input: JsonObject,
     signal: AbortSignal,
+    source?: "cli",
   ): Promise<CakeOperationInvocation>;
   dispatchExtensionCompanionAction?(id: string, action: string, value: JsonValue): Promise<void>;
   refreshModels?(): Promise<void>;
@@ -811,7 +814,10 @@ export async function createCakeSessionRuntime(
     command: string,
     input: JsonObject,
     signal: AbortSignal,
+    source?: "cli",
   ): Promise<CakeOperationInvocation> => {
+    if (source === "cli")
+      throw new Error("This runtime does not expose the unaffiliated Cake tool gateway");
     if (disposed) throw new Error("The Cake runtime has been disposed");
     const registry = capabilities.operationRegistry.current;
     if (!registry) throw new Error("Cake operations are unavailable");

@@ -67,6 +67,49 @@ const tinyPng: CakeOperationImageContent = {
 };
 
 describe("Cake operation registry", () => {
+  it("discovers and validates the same operations without falling back to a Session executor", async () => {
+    const contextual = vi.fn(async () => ({ status: "ok" }));
+    const external = vi.fn(async () => ({ status: "managed externally" }));
+    const operations = registry(contextual);
+    const signal = context().signal;
+    const catalog = await operations.invokeUnaffiliated(
+      { command: "tools.list" },
+      signal,
+      external,
+    );
+    expect(catalog.json).toContainEqual(
+      expect.objectContaining({
+        command: "context.compact",
+        inputSchema: expect.objectContaining({ properties: { instructions: expect.anything() } }),
+      }),
+    );
+    await expect(
+      operations.invokeUnaffiliated(
+        { command: "context.compact", input: { instructions: 2 } },
+        signal,
+        external,
+      ),
+    ).rejects.toThrow("Invalid context.compact input");
+    expect(external).not.toHaveBeenCalled();
+    await expect(
+      operations.invokeUnaffiliated(
+        { command: "context.compact", input: { instructions: "Keep decisions" } },
+        signal,
+        external,
+      ),
+    ).resolves.toMatchObject({ json: { status: "managed externally" } });
+    expect(external).toHaveBeenCalledWith(
+      "context.compact",
+      { instructions: "Keep decisions" },
+      expect.any(AbortSignal),
+    );
+    external.mockRejectedValueOnce(new Error("Requires existing authority"));
+    await expect(
+      operations.invokeUnaffiliated({ command: "context.compact" }, signal, external),
+    ).rejects.toThrow("Requires existing authority");
+    expect(contextual).not.toHaveBeenCalled();
+  });
+
   it("cheap metadata dispatch is independent of an outstanding expensive operation", async () => {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();

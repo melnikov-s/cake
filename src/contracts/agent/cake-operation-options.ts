@@ -113,6 +113,8 @@ export interface CurrentSessionControl extends ProjectSessionLivePolicyControl {
 
 export interface GlobalOperationControl {
   tools: readonly GlobalControlTool[];
+  /** Only the global catalog exposes unaffiliated CLI dispatch. */
+  invokeCli?(command: string, input: JsonObject, signal: AbortSignal): Promise<JsonValue>;
   invoke(
     input: {
       name: string;

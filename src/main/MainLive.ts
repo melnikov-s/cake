@@ -23,11 +23,14 @@ import { makeWindowStateStorageLive } from "../services/storage/WindowStateStora
 import { VsCodeViewsLive } from "../services/vscode/VsCodeViewsLive";
 import { RenderedWidgetCaptureLive } from "../services/widgets/RenderedWidgetCaptureLive";
 import { makeBackendLive } from "../backend/BackendLive";
+import { makeLocalCliLive } from "../local-cli/LocalCliLive";
+import type { InstanceInfo } from "../local-cli/protocol";
 
 export interface MainLiveOptions {
   readonly application: App;
   readonly paths: CakePaths;
   readonly userData: string;
+  readonly launch: InstanceInfo["launch"];
   readonly dictationHelperPath: string;
   readonly cakeIconPath: string;
   readonly annotationMenuIconPath: string;
@@ -103,5 +106,8 @@ export const makeMainLive = (options: MainLiveOptions) => {
     Layer.provide(ProtocolLive),
     Layer.provide(HostLive),
   );
-  return Layer.merge(HostLive, RpcLive);
+  const LocalCliLive = makeLocalCliLive({ profile: options.userData, launch: options.launch }).pipe(
+    Layer.provide(BackendLive),
+  );
+  return Layer.merge(Layer.merge(HostLive, RpcLive), LocalCliLive);
 };

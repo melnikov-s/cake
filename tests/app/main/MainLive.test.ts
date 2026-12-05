@@ -39,7 +39,7 @@ vi.mock("../../../src/layers/DesktopSharingLive", () => ({
   ),
 }));
 vi.mock("../../../src/ipc/transport/ElectronRpcServerProtocol", () => ({
-  ElectronRpcServerProtocolLive: Layer.empty,
+  makeElectronRpcServerProtocolLive: vi.fn(() => Layer.empty),
 }));
 vi.mock("../../../src/services/dictation/DictationLive", () => ({
   makeDictationLive: vi.fn(() => Layer.empty),
@@ -71,6 +71,7 @@ it("gives the backend and window endpoints the same Cake Chat working directory"
     application: {} as never,
     paths,
     userData: "/isolated/user-data",
+    launch: "preview",
     dictationHelperPath: "/isolated/native/cake-dictation",
     cakeIconPath: "",
     annotationMenuIconPath: "",

@@ -341,6 +341,7 @@ export interface CakeSessionHandle {
   readonly callCakeTool: (
     command: string,
     input: JsonObject,
+    source?: "cli",
   ) => Effect.Effect<CakeOperationInvocation, PiSessionError>;
   readonly dispatchExtensionCompanionAction: (
     id: string,
