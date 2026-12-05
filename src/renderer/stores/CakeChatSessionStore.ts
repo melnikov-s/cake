@@ -527,8 +527,6 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
           this.props.pendingSessions.conversation(this.sessionId)?.setConfiguration(configuration),
       },
       chat: {
-        antigravityAvailable: () =>
-          this.sessionId === CAKE_CHAT_SESSION_ID || isProjectChatSessionId(this.sessionId),
         sendQueuedToSideChat: (sessionId, partId) => this.sendQueuedToSideChat(sessionId, partId),
         contextUsage: true,
         history: this.history,

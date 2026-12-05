@@ -167,18 +167,13 @@ export const makeElectronRpcServerProtocolLive = (group: {
         if (message._tag === "Request" && message.isNotification && streamTags.has(message.tag))
           return;
         // Browser open belongs to the committed document, not a navigation attempt.
-        // Interactive consent still ends at navigation intent.
+        // Dictation consent ends at navigation intent.
         const controller =
           message._tag !== "Request"
             ? undefined
             : message.tag === "browser.open-browser"
               ? document.lifetime
-              : message.tag === "sessionChats.prompt" ||
-                  message.tag === "projectSessions.start" ||
-                  message.tag === "cakeChats.start" ||
-                  message.tag === "savedDrafts.activate" ||
-                  message.tag === "dictation.prepareSpeaker" ||
-                  message.tag === "dictation.transcribe"
+              : message.tag === "dictation.prepareSpeaker" || message.tag === "dictation.transcribe"
                 ? document.consent
                 : undefined;
         connectionIds.add(connectionId);

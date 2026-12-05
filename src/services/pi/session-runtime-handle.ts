@@ -18,11 +18,6 @@ import {
 import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { SessionModelSwitchStatus } from "../../contracts/conversations/session-model-switch";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
-import {
-  CAKE_CHAT_SESSION_ID,
-  isProjectChatSessionId,
-} from "../../contracts/cake-chats/cake-chat-identity";
-import { antigravityDesktopOnly } from "../../contracts/model-presets/antigravity-model";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { jsonValueSchema } from "../../contracts/serialization/json-contract";
@@ -43,7 +38,6 @@ import {
   type PiSessionUpdate,
 } from "./CakeSessionRuntimes";
 import type { CakeSessionRuntime } from "./runtime/cake-session-runtime";
-import type { CakeAntigravityInput } from "./runtime/antigravity-transcript";
 import { TurnCanceledError, TurnDetachedError } from "./runtime/RuntimeTurnCompletion";
 import type { SharedRuntime } from "./session-runtime-registry";
 import {
@@ -234,30 +228,9 @@ export function createSessionRuntimeHandle(input: {
     paused = false,
     admissionId?: string,
     internal = recovered?.internal,
-    antigravity?: Pick<
-      CakeAntigravityInput,
-      "permission" | "cakeBridgeOwnerSignal" | "automaticTitle"
-    >,
     resumeQueue?: boolean,
   ) {
-    if (!antigravity && shared.runtime.antigravitySelected)
-      return yield* new PiSessionError({ operation: delivery, message: antigravityDesktopOnly });
-    if (shared.runtime.antigravityActive)
-      return yield* new PiSessionError({
-        operation: delivery,
-        message: "Stop or finish the Antigravity turn before sending another message",
-      });
-    if (
-      antigravity &&
-      (!shared.runtime.antigravity ||
-        shared.runtime.streaming ||
-        (yield* Ref.get(shared.activeTurns)).size > 0)
-    )
-      return yield* new PiSessionError({
-        operation: delivery,
-        message: "Antigravity requires an idle conversation",
-      });
-    const coordination = antigravity ? undefined : parseCrossSessionMessage(text);
+    const coordination = parseCrossSessionMessage(text);
     const turnId =
       recovered?.turnId ?? admissionId ?? coordination?.metadata.messageId ?? crypto.randomUUID();
     if ((yield* Ref.get(shared.activeTurns)).has(turnId) || shared.settledInputIds.has(turnId))
@@ -325,10 +298,9 @@ export function createSessionRuntimeHandle(input: {
         if (settledMessage !== undefined) Object.assign(event, { message: settledMessage });
         // Settle the authoritative journal before callbacks can wait on
         // report delivery while a newer turn runs and succeeds.
-        if (!antigravity)
-          yield* removeRecoveryInput(retained.runtime.sessionId, turnId, settledOutcome).pipe(
-            Effect.orDie,
-          );
+        yield* removeRecoveryInput(retained.runtime.sessionId, turnId, settledOutcome).pipe(
+          Effect.orDie,
+        );
         yield* PubSub.publish(retained.events, event);
         yield* options.onTurnActivityChanged ?? Effect.void;
         // Publish the outcome only after settlement hooks.
@@ -367,10 +339,8 @@ export function createSessionRuntimeHandle(input: {
     const finished = yield* Deferred.make<void, PiSessionError>();
     // Input the user withdrew (abort, removed queue row, cleared queue) is a
     // cancellation of accepted work, not a failure of the session.
-    let externalTurn: Promise<void> | undefined;
     const run = Effect.tryPromise({
       try: () => {
-        if (externalTurn) return externalTurn;
         return paused && retained.runtime.restoreInput
           ? retained.runtime.restoreInput(
               recovered ?? {
@@ -434,53 +404,38 @@ export function createSessionRuntimeHandle(input: {
     // input saved but never running. The caller's receipt check relies on this.
     const accept = Effect.uninterruptible(
       Effect.gen(function* () {
+        yield* Effect.try({
+          try: () => retained.runtime.assertModelAvailable?.(),
+          catch: (cause) => new PiSessionError({ operation: delivery, message: messageOf(cause) }),
+        });
         if (retained.runtime.assertMemoryReady)
           yield* Effect.tryPromise({
             try: () => retained.runtime.assertMemoryReady?.() ?? Promise.resolve(),
             catch: (cause) =>
               new PiSessionError({ operation: delivery, message: messageOf(cause) }),
           });
-        // Reserve the external runtime while holding normal turn admission.
-        // This path saves to the canonical transcript, never the auto-recovery inbox.
-        if (antigravity) {
-          yield* Effect.try({
-            try: () => {
-              if (!retained.runtime.antigravity) throw new Error("Antigravity is unavailable");
-              externalTurn = retained.runtime.antigravity({
-                id: turnId,
-                text,
-                markdown,
-                ...antigravity,
-              });
-              void externalTurn.catch(() => undefined);
-            },
-            catch: (cause) =>
-              new PiSessionError({ operation: "antigravity", message: messageOf(cause) }),
-          });
-        } else
-          yield* persistInput(
-            retained,
-            {
-              turnId,
-              text,
-              delivery,
-              attachments: [...attachments],
-              markdown,
-              ...(internal === undefined ? null : { internal }),
-              ...(presentationMode === undefined ? null : { presentationMode }),
-              ...(responseMode === undefined ? null : { responseMode }),
-              ...(automaticTitle === undefined ? null : { automaticTitle }),
-            },
-            paused,
-          ).pipe(sessionError(delivery));
+        yield* persistInput(
+          retained,
+          {
+            turnId,
+            text,
+            delivery,
+            attachments: [...attachments],
+            markdown,
+            ...(internal === undefined ? null : { internal }),
+            ...(presentationMode === undefined ? null : { presentationMode }),
+            ...(responseMode === undefined ? null : { responseMode }),
+            ...(automaticTitle === undefined ? null : { automaticTitle }),
+          },
+          paused,
+        ).pipe(sessionError(delivery));
         if (delivery !== "follow-up") {
           const alreadyWorking =
             retained.runtime.streaming ||
             [...(yield* Ref.get(retained.activeTurns))].some(
               ([id, kind]) => kind !== "follow-up" && !retained.settledInputIds.has(id),
             );
-          if (antigravity || !alreadyWorking)
-            retained.activityTiming.startedAt = clock.currentTimeMillisUnsafe();
+          if (!alreadyWorking) retained.activityTiming.startedAt = clock.currentTimeMillisUnsafe();
         }
         yield* Ref.update(retained.activeTurns, (turns) => new Map(turns).set(turnId, delivery));
         yield* PubSub.publish(retained.events, {
@@ -503,7 +458,6 @@ export function createSessionRuntimeHandle(input: {
               turnId,
               text,
               delivery,
-              ...(antigravity ? { runtime: "antigravity" } : null),
               ...(internal === undefined ? null : { internal }),
             },
             accept,
@@ -528,7 +482,6 @@ export function createSessionRuntimeHandle(input: {
         Effect.raceFirst(Deferred.await(finished)),
       );
     }
-    if (antigravity) return turnId;
     const persisted = yield* Effect.promise(() =>
       stat(retained.runtime.sessionFile).then(
         () => true,
@@ -668,55 +621,11 @@ export function createSessionRuntimeHandle(input: {
       false,
       admissionId,
       internal,
-      undefined,
       resumeQueue,
     );
   }, shared.queueEdits.withPermit);
 
   return {
-    antigravitySelected: () => Boolean(shared.runtime.antigravitySelected),
-    antigravity: Effect.fn("CakeSessionRuntimes.antigravity")(function* (
-      text,
-      markdown,
-      { admissionId, ...access },
-    ) {
-      if (
-        !shared.runtime.antigravitySelected ||
-        !shared.runtime.antigravity ||
-        (options.profile._tag !== "ProjectSession" &&
-          !(
-            options.profile._tag === "CakeChatSession" &&
-            (shared.runtime.sessionId === CAKE_CHAT_SESSION_ID ||
-              isProjectChatSessionId(shared.runtime.sessionId))
-          ))
-      )
-        return yield* new PiSessionError({
-          operation: "antigravity",
-          message: "The selected model changed or cannot run here. Choose a model and send again.",
-        });
-      const record = yield* recoveryStorage
-        .get(shared.runtime.sessionId)
-        .pipe(sessionError("antigravity"));
-      if (record?.inputs.length || record?.state === "blocked")
-        return yield* new PiSessionError({
-          operation: "antigravity",
-          message: "Finish the pending Pi work before using Antigravity",
-        });
-      return yield* startTurnUnlocked(
-        "prompt",
-        text,
-        [],
-        markdown,
-        undefined,
-        access.automaticTitle,
-        undefined,
-        undefined,
-        false,
-        admissionId,
-        undefined,
-        access,
-      );
-    }, shared.turnAdmissions.withPermit),
     modelSwitchStatus: () =>
       Effect.sync(() => (shared.modelSwitch ? { ...shared.modelSwitch } : undefined)),
     switchModel: Effect.fn("CakeSessionRuntimes.switchModel")(
@@ -1088,9 +997,6 @@ export function createSessionRuntimeHandle(input: {
         runtime.setUserMessageMarkdown(entryId, renderAsMarkdown),
       ),
     abort: Effect.fn("CakeSessionRuntimes.abort")(function* (stop?: TurnStop) {
-      // An ACP abort is settled by the ACP turn; it owns no Pi recovery input.
-      if (shared.runtime.antigravityActive)
-        return yield* call("antigravity.abort", (runtime) => runtime.abort(stop));
       const claimed = yield* claimAbortedTurns(shared.runtime.executingTurnIds?.() ?? []);
       // Cancellation must not queue behind recovery-file writes or turn admission.
       yield* call("abort", (runtime) => runtime.abort(stop));

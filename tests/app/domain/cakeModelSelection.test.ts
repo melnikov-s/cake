@@ -142,6 +142,24 @@ describe("Cake model selection", () => {
     });
   });
 
+  it("rejects a retired default instead of falling back to the caller's live model", () => {
+    const retired = {
+      ...catalog.presets[0]!,
+      provider: "antigravity",
+      modelId: "gemini",
+      name: "Old",
+    };
+    const caller = catalog.presets[1]!;
+    const saved = { ...catalog, presets: [retired, caller] };
+    for (const choice of [undefined, retired, retired.name]) {
+      assert.throws(
+        () => resolveCakeModelSelection(choice, saved, caller),
+        /choose another model/i,
+      );
+    }
+    assert.equal(resolveCakeModelSelection(caller.name, saved).provider, caller.provider);
+  });
+
   it("uses the caller's settings only when no default preset is configured", () => {
     const caller = {
       provider: "anthropic",

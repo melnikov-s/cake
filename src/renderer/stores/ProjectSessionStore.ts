@@ -585,7 +585,6 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
       chat: {
         history: this.history,
         modelPickerVisible: () => !this.isForkPreview,
-        antigravityAvailable: () => this.canSubmit(),
         conversationMode: ConversationModeContext.consume(this)
           ? { workflow: ConversationModeContext.consume(this)!, target: this.conversationTarget }
           : undefined,

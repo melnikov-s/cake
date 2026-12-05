@@ -1,3 +1,8 @@
+import {
+  isRetiredModel,
+  retiredModelMessage,
+} from "../../../contracts/model-presets/retired-model";
+import { retiredSessionModel } from "./retired-session-model";
 import type {
   CakeChatMemoryHealRequest,
   CakeChatMemoryHealResult,
@@ -14,11 +19,6 @@ import {
   cakeDefaultModelConfiguration,
   missingCakeDefaultModel,
 } from "../../../contracts/model-presets/cake-model-selection";
-import {
-  antigravityDesktopOnly,
-  isAntigravityModel,
-} from "../../../contracts/model-presets/antigravity-model";
-import { antigravitySessionModel, assertAntigravitySettings } from "./antigravity-model";
 import { savedSessionModel } from "./saved-session-model";
 import { createCakeSessionRuntimeSubscription } from "./cake-session-runtime-subscription";
 import { shutdownDiagnostics, shutdownResource } from "../../diagnostics/shutdown-diagnostics";
@@ -139,11 +139,7 @@ import {
 } from "./cake-session-runtime-configuration";
 import { createCakeSessionRuntimeContinuations } from "./cake-session-runtime-continuations";
 import type { RuntimeUiRequest } from "./runtime-ui-request";
-import {
-  createAntigravityTranscript,
-  hasAntigravityAdmission,
-  type CakeAntigravityInput,
-} from "./antigravity-transcript";
+import { hasAntigravityAdmission } from "./antigravity-transcript";
 import type { ReviewParentContext } from "./sidecar-runtime";
 
 /** Internal capture watermarks used by Durable observations, not RPC revisions. */
@@ -282,13 +278,11 @@ export interface CakeSessionRuntime {
   /** Returns Pi's live turn state without assembling a ConversationSnapshot. */
   readonly streaming: boolean;
   executingTurnIds?(): ReadonlyArray<string>;
-  readonly antigravityActive?: boolean;
-  readonly antigravitySelected?: boolean;
-  antigravity?(input: CakeAntigravityInput): Promise<void>;
   recoverInput?(input: RuntimeRecoveryInput): Promise<void>;
   restoreInput?(input: RuntimeRecoveryInput): Promise<void>;
   hasConsumedInput?(turnId: string): boolean;
   hasAdmittedInput?(turnId: string): Promise<boolean>;
+  assertModelAvailable?(): void;
   scheduledInputReceipt?(turnId: string): Promise<ScheduledInputReceipt | undefined>;
   cancelScheduledInput?(turnId: string): Promise<void>;
   pendingRecoveryInputs?(): ReadonlyArray<{
@@ -483,19 +477,8 @@ export async function createCakeSessionRuntime(
   if (!selection) throw new Error(missingCakeDefaultModel);
   // The SDK falls back to Pi defaults (including auth-dependent restoration)
   // if either option is omitted. Cake supplies both, even for imported sessions.
-  const supportsAntigravity =
-    !options.auxiliary &&
-    !options.ephemeral &&
-    !options.projectInvestigation &&
-    !options.reportOnly;
-  if (isAntigravityModel(selection)) {
-    if (!supportsAntigravity) throw new Error(antigravityDesktopOnly);
-    assertAntigravitySettings(
-      launch ?? { thinkingLevel: selection.thinkingLevel, fastMode: false },
-    );
-  }
-  const model = isAntigravityModel(selection)
-    ? antigravitySessionModel
+  const model = isRetiredModel(selection)
+    ? retiredSessionModel(selection.modelId)
     : requireRegisteredModel(modelRuntime, selection);
   const agentSessionOptions = {
     model,
@@ -601,7 +584,6 @@ export async function createCakeSessionRuntime(
     emitSnapshot: () => emitSnapshot(),
     cancelResponseRetries: recovery.cancelResponseRetries,
     reportAgentAction: capabilities.reportAgentAction,
-    supportsAntigravity,
   });
 
   let stoppedParts: UiPart[] | undefined;
@@ -616,37 +598,13 @@ export async function createCakeSessionRuntime(
       : "Provider or tool cleanup is still pending. New input will wait.",
   });
 
-  let agyPublishedId: string | undefined;
-  const agy = createAntigravityTranscript({
-    session,
-    cwd: options.cwd,
-    onStarted: (request) => {
-      stoppedParts = undefined;
-      subscription.publishInitialTranscript();
-      void continuations.initializeSessionFromFirstMessage(request.text, request.automaticTitle);
-    },
-    onChanged: () => {
-      const id = agy.activeId();
-      if (!id || agyPublishedId !== id) {
-        void emitSnapshot()
-          .then(() => {
-            if (agy.activeId() === id) agyPublishedId = id;
-          })
-          .catch(() => undefined);
-        return;
-      }
-      for (const part of agy.parts()) emitPart(part);
-    },
-  });
-  const antigravitySelected = () => session.model?.api === antigravitySessionModel.api;
-  function requireNativeModel() {
-    agy.requireIdle();
-    if (antigravitySelected()) throw new Error(antigravityDesktopOnly);
+  function assertModelAvailable() {
+    if (isRetiredModel(session.model)) throw new Error(retiredModelMessage);
   }
 
   function native<Args extends unknown[], A>(fn: (...args: Args) => A) {
     return (...args: Args) => {
-      requireNativeModel();
+      assertModelAvailable();
       return fn(...args);
     };
   }
@@ -666,8 +624,7 @@ export async function createCakeSessionRuntime(
       models: [...models],
       // SessionManager contains finalized entries; Pi owns the in-flight response.
       // Use its current message with the same part IDs as the streamed deltas.
-      streamingParts: [...projection.streamingParts(), ...agy.parts()],
-      externalStreaming: Boolean(agy.activeId()),
+      streamingParts: projection.streamingParts(),
       queuedParts: projection.queuedParts(),
       transientParts: [
         ...turnController.bashParts(),
@@ -874,45 +831,13 @@ export async function createCakeSessionRuntime(
     get sessionFile() {
       return session.sessionFile ?? "";
     },
-    get antigravitySelected() {
-      return antigravitySelected();
-    },
-    get antigravityActive() {
-      return agy.activeId() !== undefined;
-    },
-    antigravity(request) {
-      if (
-        disposed ||
-        options.auxiliary ||
-        options.ephemeral ||
-        options.projectInvestigation ||
-        options.coordinator
-      )
-        throw new Error("Antigravity requires an active Project Session");
-      if (
-        session.isStreaming ||
-        session.isCompacting ||
-        turnController.idleCompactionActive() ||
-        turnController.toolPruningActive() ||
-        turnController.handoffActive() ||
-        turnController.cancellationPending() ||
-        turnController.pendingRecoveryInputs().length ||
-        session.pendingMessageCount ||
-        turnController.queuedParts().length
-      )
-        throw new Error(
-          "Wait for the Pi turn and its queued input to finish before using Antigravity",
-        );
-      return agy.start(request);
-    },
     get streaming() {
       return (
-        Boolean(agy.activeId()) ||
-        (!stoppedParts &&
-          (session.isStreaming ||
-            session.isCompacting ||
-            turnController.idleCompactionActive() ||
-            turnController.toolPruningActive()))
+        !stoppedParts &&
+        (session.isStreaming ||
+          session.isCompacting ||
+          turnController.idleCompactionActive() ||
+          turnController.toolPruningActive())
       );
     },
     getReviewParentContext() {
@@ -950,9 +875,8 @@ export async function createCakeSessionRuntime(
       return exportRegularSideChatHistory(cakeSessionId, session.sessionManager.getBranch());
     },
     snapshot: () => makeSnapshot(),
-    restoreInput: native((input: RuntimeRecoveryInput) =>
+    restoreInput: (input) =>
       turnController.restorePending({ ...input, attachments: [...input.attachments] }),
-    ),
     pendingRecoveryInputs: turnController.pendingRecoveryInputs,
     cancelScheduledInput: (turnId) => turnController.cancelScheduledInput(turnId),
     async scheduledInputReceipt(turnId) {
@@ -965,7 +889,7 @@ export async function createCakeSessionRuntime(
     hasAdmittedInput: async (turnId) =>
       hasAntigravityAdmission(session.sessionManager.getEntries(), turnId),
     async recoverInput(input) {
-      requireNativeModel();
+      assertModelAvailable();
       const decision = restartDecision(session.sessionManager.getBranch(), input.turnId);
       if (decision.kind === "settled") {
         options.onTurnResult?.(input.turnId, decision.result);
@@ -996,15 +920,15 @@ export async function createCakeSessionRuntime(
     },
     compact: native(turnController.compact),
     compactIfIdle: (instructions) =>
-      agy.activeId() || antigravitySelected()
+      isRetiredModel(session.model)
         ? Promise.resolve({ status: "busy" })
         : turnController.compactIfIdle(instructions),
     toolPruneIfIdle: () =>
-      agy.activeId() || antigravitySelected()
+      isRetiredModel(session.model)
         ? Promise.resolve({ status: "busy" })
         : turnController.toolPruneIfIdle(toolPruneLatest),
     async queueCommand(command, onSettled) {
-      requireNativeModel();
+      assertModelAvailable();
       const name = command.slice(1).split(/\s/, 1)[0];
       if (
         name !== "compact" &&
@@ -1083,10 +1007,8 @@ export async function createCakeSessionRuntime(
             : query,
       );
     },
-    executingTurnIds: () => {
-      const id = agy.activeId();
-      return id ? [id] : turnController.executingTurnIds();
-    },
+    assertModelAvailable,
+    executingTurnIds: turnController.executingTurnIds,
     async prompt(
       text,
       delivery,
@@ -1099,7 +1021,7 @@ export async function createCakeSessionRuntime(
       internal,
       resumeQueue,
     ) {
-      requireNativeModel();
+      assertModelAvailable();
       subscription.setAutomaticTitle(automaticTitle);
       // Manual Continue (including after an explicit stop) must inspect uncertain
       // effects too, without automatically resuming deliberately stopped work.
@@ -1155,16 +1077,12 @@ export async function createCakeSessionRuntime(
     },
     editMessage: native(turnController.editMessage),
     async abort(stop) {
-      if (agy.activeId()) {
-        await agy.abort();
-        return;
-      }
       pendingStop = stop;
       await shutdownDiagnostics.promise("pi.turn.abort", shutdownResource(cakeSessionId), () =>
         turnController.abort(),
       );
     },
-    waitForStop: () => (agy.activeId() ? agy.wait() : turnController.waitForStop()),
+    waitForStop: turnController.waitForStop,
     waitForToolReceipt(toolCallId, signal) {
       return new Promise<void>((resolve, reject) => {
         let unsubscribe: () => void = () => undefined;
@@ -1212,25 +1130,7 @@ export async function createCakeSessionRuntime(
     },
     setModel: configuration.setModel,
     setThinkingLevel: configuration.setThinkingLevel,
-    async applyConfiguration(next) {
-      agy.requireIdle();
-      if (
-        isAntigravityModel(next) &&
-        (session.isStreaming ||
-          session.isCompacting ||
-          turnController.idleCompactionActive() ||
-          turnController.toolPruningActive() ||
-          turnController.handoffActive() ||
-          turnController.cancellationPending() ||
-          session.pendingMessageCount ||
-          turnController.pendingRecoveryInputs().length ||
-          turnController.queuedParts().length)
-      )
-        throw new Error(
-          "Finish or stop the current work and clear queued messages before changing model.",
-        );
-      await configuration.applyConfiguration(next);
-    },
+    applyConfiguration: configuration.applyConfiguration,
     setFastMode: configuration.setFastMode,
     syncFastMode: configuration.syncFastMode,
     setPiSetting: configuration.setPiSetting,
@@ -1245,12 +1145,9 @@ export async function createCakeSessionRuntime(
       await continuations.rename(name, false, onlyIfUnnamed);
     },
     fork: continuations.fork,
-    toolPrune: native((entryId) =>
-      turnController.withToolPruning(() => continuations.toolPrune(entryId)),
-    ),
+    toolPrune: (entryId) => turnController.withToolPruning(() => continuations.toolPrune(entryId)),
     async navigate(entryId, options) {
-      agy.requireIdle();
-      if (options.summarize) requireNativeModel();
+      if (options.summarize) assertModelAvailable();
       const result = await session.navigateTree(entryId, options);
       if (result.cancelled) throw new Error("Session tree navigation was cancelled");
       await emitSnapshot();
@@ -1269,7 +1166,6 @@ export async function createCakeSessionRuntime(
       });
       disposePromise = shutdownDiagnostics.promise("pi.dispose", resource, async () => {
         try {
-          await agy.abort();
           await shutdownDiagnostics.promise("pi.abort", resource, () => session.abort());
           // An already-running reload owns its own shutdown. Let it retire
           // before shutting down the final extension runtime.

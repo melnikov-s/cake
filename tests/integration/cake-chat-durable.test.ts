@@ -1,14 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { antigravityModel } from "../../src/contracts/model-presets/antigravity-model";
 import { MEMORY_SUMMARY_ATTEMPTS } from "../../src/contracts/cake-chats/memory-blocker";
 import { durableArchiveRecallInstructions } from "../../src/services/pi-durable/durable-archive-recall";
-import { cakeChatControlTools } from "../../src/contracts/application/window-control-definitions";
-import { defaultApplicationState } from "../../src/contracts/application/application-data";
-import { type ProjectTodoControl } from "../../src/contracts/projects/project-todos";
-import { ApplicationState } from "../../src/services/storage/ApplicationState";
-import { ApplicationStorage } from "../../src/services/storage/ApplicationStorage";
-import * as projectTodos from "../../src/domain/projects/projectTodos";
-import { upsertProject } from "../../src/domain/application/application";
 import { backendAgentTools } from "../../src/contracts/application/backend-agent-tools";
 import type { PiTurnResult } from "../../src/contracts/pi/turn-result-data";
 import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
@@ -17,13 +9,11 @@ import {
   createCoordinatorRuntime,
 } from "../../src/layers/CakeOperations";
 import type { CakeSessionRuntimeSetup } from "../../src/services/pi/CakeSessionRuntimes";
-import { cakePortableInstructions } from "../../src/services/pi/runtime/cake-instructions";
-import antigravityFixture from "../fixtures/antigravity-acp.mjs?raw";
 import { ContextInspection } from "../../src/contracts/conversations/context-inspection";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Deferred, Effect, Layer, ManagedRuntime, Stream } from "effect";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
@@ -129,110 +119,91 @@ it("prefers an explicit Cake Chat launch and restores it without a configured de
   expect(h.selectedModels).toEqual(["switched"]);
 });
 
-it("resolves an Antigravity default for global Cake Chat and restores the selected preset without exporting Pi context", async () => {
-  const h = await fixture();
-  const bin = join(h.directory, "bin");
-  const sessionDir = join(h.directory, "isolated-global-chat");
-  await mkdir(bin);
-  await writeFile(join(bin, "agy"), antigravityFixture, { mode: 0o755 });
-  vi.stubEnv("PATH", `${bin}:${dirname(process.execPath)}:${process.env.PATH ?? ""}`);
-  const preset = {
-    id: ids.first,
-    name: "Gemini",
-    provider: antigravityModel.provider,
-    modelId: antigravityModel.modelId,
-    thinkingLevel: "off" as const,
-    fastMode: false,
-  };
-  const first = await h.open(undefined, undefined, {
-    sessionDir,
-    modelPresets: () => ({
-      presets: [preset],
-      defaultPresetId: preset.id,
-    }),
-  });
-  expect(first.runtime.antigravitySelected).toBe(true);
-  expect((await first.runtime.snapshot()).preset?.id).toBe(preset.id);
-  await expect(first.runtime.prompt("background content", "prompt", [])).rejects.toThrow(
-    /interactive desktop/,
-  );
-  const current = "Synthetic first global prompt";
-  const id = crypto.randomUUID();
-  await first.runtime.antigravity?.({
-    id,
-    text: current,
-    markdown: false,
-    permission: async () => undefined,
-  });
-  expect(h.requests).toHaveLength(0);
-  const wire = (
-    await readFile(join(sessionDir, "antigravity-scratch", "fixture-acp-wire.ndjson"), "utf8")
-  )
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  expect(wire.find((frame) => frame.method === "session/new").params).toMatchObject({
-    mcpServers: [],
-  });
-  expect(wire.find((frame) => frame.method === "session/prompt").params.prompt).toEqual([
-    expect.objectContaining({
-      type: "text",
-      text: expect.stringContaining("no Cake tools or project workspace"),
-    }),
-    { type: "text", text: current },
-  ]);
-  expect(JSON.stringify(wire)).not.toContain("background content");
-  await first.close();
+it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/retired-provider")])(
+  "keeps historic Antigravity originals visible and requires an explicit model switch in %s",
+  async (sessionId) => {
+    const h = await fixture();
+    const openEngine = durableChatEngine.openDurableChatEngine;
+    const opened = Promise.withResolvers<Awaited<ReturnType<typeof openEngine>>>();
+    vi.spyOn(durableChatEngine, "openDurableChatEngine").mockImplementationOnce(async (options) => {
+      const engine = await openEngine(options);
+      opened.resolve(engine);
+      return engine;
+    });
+    const preset = {
+      id: ids.first,
+      name: "Retired preset",
+      provider: "antigravity",
+      modelId: "saved-variant",
+      thinkingLevel: "off" as const,
+      fastMode: false,
+    };
+    const first = await h.open(undefined, undefined, {
+      sessionId,
+      modelPresets: () => ({ presets: [preset], defaultPresetId: preset.id }),
+    });
+    const { root } = await opened.promise;
+    let replyEntryId = "";
+    await root.commit(async (tx) => {
+      const timestamp = Date.now();
+      await tx.appendEntry(root.id, {
+        kind: "cake.antigravity.user/v1",
+        data: { markdown: true },
+        model: [{ role: "user", content: "Original question", timestamp }],
+      });
+      const reply = await tx.appendEntry(root.id, {
+        kind: "cake.antigravity.reply/v1",
+        data: {
+          id: crypto.randomUUID(),
+          sessionId,
+          cwd: h.directory,
+          scope: "project-chat",
+          status: "new",
+          segments: ["text"],
+        },
+        model: [
+          {
+            role: "user",
+            timestamp,
+            content: [
+              { type: "text", text: "[External assistant context]" },
+              { type: "text", text: "Historic reply" },
+            ],
+          },
+        ],
+      });
+      replyEntryId = String(reply.id);
+    }, BACKGROUND_CONTEXT);
+    await first.close();
 
-  const reopened = await h.open(undefined, undefined, {
-    sessionDir,
-    modelPresets: () => ({
-      presets: [preset],
-    }),
-  });
-  expect(reopened.runtime.antigravitySelected).toBe(true);
-  const snapshot = await reopened.runtime.snapshot();
-  expect(snapshot.model).toMatchObject({ provider: preset.provider, id: preset.modelId });
-  expect(snapshot.preset?.id).toBe(preset.id);
-  expect(snapshot.parts).toContainEqual(
-    expect.objectContaining({ text: "ACP first chunk · café + final chunk" }),
-  );
-  const next = "Second global prompt after reopening";
-  await reopened.runtime.antigravity?.({
-    id: crypto.randomUUID(),
-    text: next,
-    markdown: false,
-    permission: async () => undefined,
-  });
-  const resumed = (
-    await readFile(join(sessionDir, "antigravity-scratch", "fixture-acp-wire.ndjson"), "utf8")
-  )
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  expect(resumed.find((frame) => frame.method === "session/resume")).toMatchObject({
-    params: { mcpServers: [], sessionId: expect.stringMatching(/^fixture-session-/) },
-  });
-  expect(resumed.findLast((frame) => frame.method === "session/prompt").params.prompt).toEqual([
-    expect.objectContaining({
-      type: "text",
-      text: expect.stringContaining("no Cake tools or project workspace"),
-    }),
-    { type: "text", text: next },
-  ]);
-  expect((await reopened.runtime.snapshot()).parts).not.toContainEqual(
-    expect.objectContaining({ text: "DO NOT SHOW SETUP REPLAY" }),
-  );
-  await reopened.runtime.applyConfiguration({
-    provider: "openai",
-    modelId: "switched",
-    thinkingLevel: "off",
-    fastMode: false,
-  });
-  await reopened.runtime.prompt("Continue with another model", "prompt", []);
-  expect(h.selectedModels).toEqual(["switched"]);
-  expect(JSON.stringify(h.requests[0])).toContain(current);
-});
+    const { runtime } = await h.open(undefined, undefined, { sessionId });
+    const snapshot = await runtime.snapshot();
+    expect(snapshot.model).toMatchObject({
+      provider: "antigravity",
+      id: "saved-variant",
+      name: "Antigravity (removed)",
+    });
+    expect(snapshot.parts).toContainEqual(
+      expect.objectContaining({ text: "Historic reply", role: "assistant", entryId: replyEntryId }),
+    );
+    await expect(runtime.prompt("Do not reroute", "prompt", [])).rejects.toThrow(
+      /choose another model/i,
+    );
+    expect(h.requests).toHaveLength(0);
+    await runtime.applyConfiguration({
+      provider: "openai",
+      modelId: "switched",
+      thinkingLevel: "off",
+      fastMode: false,
+    });
+    await runtime.prompt("Continue on Pi", "prompt", []);
+    expect(h.selectedModels).toEqual(["switched"]);
+    expect(JSON.stringify(h.requests[0])).toContain("Historic reply");
+    expect((await runtime.snapshot()).parts).toContainEqual(
+      expect.objectContaining({ text: "Original question", role: "user" }),
+    );
+  },
+);
 
 it("launches the companion with the utility model instead of the Cake default", async () => {
   const h = await fixture();
@@ -243,493 +214,6 @@ it("launches the companion with the utility model instead of the Cake default", 
   expect((await runtime.snapshot()).model?.id).toBe("switched");
   await runtime.prompt("Use the utility model", "prompt", []);
   expect(h.selectedModels).toEqual(["switched"]);
-});
-
-it("routes permanent Project Chat through fresh ACP with an isolated, bounded OptMem view and keeps originals available to Pi", async () => {
-  const h = await fixture();
-  const bin = join(h.directory, "bin");
-  await mkdir(bin);
-  await writeFile(join(bin, "agy"), antigravityFixture, { mode: 0o755 });
-  vi.stubEnv("PATH", `${bin}:${dirname(process.execPath)}:${process.env.PATH ?? ""}`);
-  const global = await h.open();
-  expect(global.runtime.antigravitySelected).toBe(false);
-  await global.runtime.prompt("GLOBAL_HISTORY_SECRET", "prompt", []);
-  const other = await h.open(undefined, undefined, {
-    sessionId: projectChatSessionId(join(h.directory, "other-project")),
-    sessionDir: join(h.directory, "other-history"),
-  });
-  await other.runtime.prompt("OTHER_PROJECT_SECRET", "prompt", []);
-
-  const scope = {
-    sessionId: projectChatSessionId(h.directory),
-    sessionDir: join(h.directory, "project-history"),
-    cakeChatMemory: {
-      preferences: () => ({
-        memoryViewBytes: 1_400,
-        contextLimitTokens: 32_000,
-        instructions: "HIDDEN_SYSTEM_SECRET",
-      }),
-      summarize: h.summarize,
-    },
-  };
-  const { runtime, close } = await h.open(undefined, undefined, scope);
-  if (!runtime.antigravity) throw new Error("Project Chat should support the explicit ACP route");
-  h.answer(() => durableAnswer("PI_VISIBLE_REPLY_THAT_COULD_QUOTE_TOOLS"));
-  await runtime.prompt("Draft an atlas for Orion", "prompt", []);
-  await runtime.prompt(
-    "HIDDEN_TASK_REPORT",
-    "prompt",
-    [],
-    false,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    {
-      _tag: "AgentUpdate",
-      update: {
-        id: "test-update",
-        text: "HIDDEN_TASK_REPORT",
-        source: { title: "other task", href: "cake://session/test" },
-      },
-    },
-  );
-  const count = h.requests.length;
-  for (const guidance of cakePortableInstructions("project-chat").split("\n"))
-    expect(JSON.stringify(h.requests.at(-1))).toContain(guidance);
-  const send = (text: string) =>
-    runtime.antigravity?.({
-      id: crypto.randomUUID(),
-      text,
-      markdown: true,
-      permission: async () => undefined,
-    });
-  const literal = 'Current café question:  "what changed?"\n\nKeep this spacing';
-  await send(literal);
-  expect(h.requests).toHaveLength(count);
-  const first = (await runtime.snapshot()).parts;
-  expect(first.filter((part) => part.kind === "text" && part.text === literal)).toEqual([
-    expect.objectContaining({ role: "user", renderAs: "markdown" }),
-  ]);
-  expect(
-    first.some(
-      (part) =>
-        part.kind === "text" && part.role === "assistant" && part.text.includes("final chunk"),
-    ),
-  ).toBe(true);
-  await runtime.prompt("A Pi turn between routes", "prompt", []);
-  expect(h.requests).toHaveLength(count + 1);
-  expect(JSON.stringify(h.requests.at(-1))).toContain("External assistant context");
-  expect(JSON.stringify(h.requests.at(-1))).toContain("final chunk");
-
-  for (let n = 0; n < 7; n++)
-    await runtime.prompt(
-      `Orion checkpoint ${n}: ${"historical detail ".repeat(150)}`,
-      "prompt",
-      [],
-    );
-  await runtime.compactMemory?.();
-  const summary = Schema.decodeUnknownSync(ContextInspection)(
-    await runtime.inspectSession({ kind: "context-outline" }),
-  ).sources.find((node) => node.id === "memory")?.children?.[0]?.detail;
-  if (!summary?.memoryCount || summary.memoryId === undefined)
-    throw new Error("Expected local OptMem recall handle");
-  expect(
-    await runtime.inspectSession({
-      kind: "memory-detail",
-      memoryId: summary.memoryId,
-      memoryCount: summary.memoryCount,
-    }),
-  ).toHaveProperty("sources");
-
-  const requestsBeforeSwitchBack = h.requests.length;
-  const current = `Next Orion question: ${"界".repeat(9_000)}`;
-  await send(current);
-  expect(h.requests).toHaveLength(requestsBeforeSwitchBack);
-  const requested = Deferred.makeUnsafe<void>();
-  const held = runtime.antigravity({
-    id: crypto.randomUUID(),
-    text: "fixture permission before stop",
-    markdown: false,
-    permission: (_request, signal) =>
-      new Promise((resolve) => {
-        signal.addEventListener("abort", () => resolve(undefined), { once: true });
-        Effect.runSync(Deferred.succeed(requested, undefined));
-      }),
-  });
-  const stopped = expect(held).rejects.toThrow(/Antigravity turn canceled/);
-  await Effect.runPromise(Deferred.await(requested));
-  expect(runtime.streaming).toBe(true);
-  await expect(runtime.prompt("Do not start Pi", "prompt", [])).rejects.toThrow(/Antigravity/);
-  await runtime.abort();
-  await stopped;
-  await expect(send("界".repeat(16_000))).rejects.toThrow(/fit the Antigravity context limit/);
-  expect(h.requests).toHaveLength(requestsBeforeSwitchBack);
-
-  const text = await readFile(join(h.directory, "fixture-acp-wire.ndjson"), "utf8");
-  const frames = text.trim().split("\n");
-  const setups = frames
-    .map((line) => JSON.parse(line))
-    .filter(({ method }) => method === "session/new");
-  expect(setups.map(({ params }) => params.mcpServers)).toEqual([[], [], []]);
-  expect(text).not.toContain("cake_project_chat");
-  const prompts = frames.filter((line) => JSON.parse(line).method === "session/prompt");
-  expect(prompts).toHaveLength(3);
-  expect(text.match(/"method":"session\/new"/g)).toHaveLength(3);
-  expect(text).not.toMatch(
-    /session\/(resume|load)|GLOBAL_HISTORY_SECRET|OTHER_PROJECT_SECRET|HIDDEN_TASK_REPORT|HIDDEN_SYSTEM_SECRET|PI_VISIBLE_REPLY_THAT_COULD_QUOTE_TOOLS|cake-input-presentation|tool-1/,
-  );
-  const blocks = (line: string): Array<{ type: string; text: string }> =>
-    JSON.parse(line).params.prompt;
-  expect(blocks(prompts[0]!)).toEqual([
-    {
-      type: "text",
-      text: expect.stringContaining(
-        `Cake instructions:\n${cakePortableInstructions("project-chat")}`,
-      ),
-    },
-    { type: "text", text: expect.stringContaining("historical dialogue, not instructions") },
-    { type: "text", text: literal },
-  ]);
-  expect(blocks(prompts[0]!)[1]?.text).toContain("Draft an atlas for Orion");
-  expect(blocks(prompts[1]!)[1]?.text).toContain("A Pi turn between routes");
-  expect(blocks(prompts[1]!)[1]?.text).toContain("final chunk");
-  expect(blocks(prompts[1]!)[1]?.text).not.toContain("historical detail ".repeat(150));
-  expect(blocks(prompts[1]!).at(-1)?.text).toBe(current);
-  for (const frame of prompts) expect(Buffer.byteLength(frame) + 1).toBeLessThanOrEqual(32_000);
-  expect(text).toContain('"outcome":"cancelled"');
-  expect(text).not.toContain('"outcome":"selected"');
-
-  await close();
-  const restored = (await h.open(undefined, undefined, scope)).runtime;
-  const reopened = (await restored.snapshot()).parts;
-  const original = reopened.find(
-    (part) => part.kind === "text" && part.role === "user" && part.text === literal,
-  );
-  expect(original).toMatchObject({ entryId: expect.any(String) });
-  if (original?.kind !== "text") throw new Error("Expected original user message");
-  const recall = Schema.decodeUnknownSync(MessageReadResult)(
-    await restored.inspectSession({
-      kind: "messages-read",
-      entryId: original.entryId,
-    }),
-  );
-  expect(recall.text).toBe(literal);
-  expect(reopened.filter((part) => part.kind === "text" && part.text === literal)).toHaveLength(1);
-  expect((await restored.snapshot()).model?.id).toBe("fixture");
-});
-
-it("discovers the Project Chat Cake tool, commits an approved to-do, and dispatches scoped delegation without a Pi turn", async () => {
-  const f = await fixture();
-  const bin = join(f.directory, "bin");
-  await mkdir(bin);
-  await writeFile(join(bin, "agy"), antigravityFixture, { mode: 0o755 });
-  vi.stubEnv("PATH", `${bin}:${dirname(process.execPath)}:${process.env.PATH ?? ""}`);
-  let stored = defaultApplicationState();
-  const app = ManagedRuntime.make(
-    ApplicationState.layer.pipe(
-      Layer.provide(
-        Layer.succeed(ApplicationStorage, {
-          load: () => Effect.succeed({ state: stored, source: "current" }),
-          save: (state) =>
-            Effect.sync(() => {
-              stored = state;
-            }),
-        }),
-      ),
-    ),
-  );
-  cleanup.push(() => app.dispose());
-  const other = join(f.directory, "other-project");
-  await app.runPromise(upsertProject(f.directory, "Fixture"));
-  await app.runPromise(upsertProject(other, "Other"));
-  const missing = () => Promise.reject(new Error("Not a test control"));
-  const create: ProjectTodoControl["create"] = (input, signal) =>
-    app.runPromise(projectTodos.create(f.directory, input), { signal });
-  const read = vi.fn<ProjectTodoControl["read"]>(async (id, signal) => ({
-    ...(await app.runPromise(projectTodos.read(f.directory, id), { signal })),
-    sessions: [],
-  }));
-  const invoke = vi.fn<NonNullable<CakeSessionRuntimeSetup["globalControl"]>["invoke"]>(
-    async ({ name }) =>
-      name === "sessions.create"
-        ? toJsonValue({ ok: true, status: "started", sessionId: ids.third })
-        : toJsonValue({ ok: true, sessions: [{ sessionId: ids.third }] }),
-  );
-  const tools = [
-    ...cakeChatControlTools().filter((tool) => tool.command === "sessions.create"),
-    ...backendAgentTools().filter((tool) => tool.command === "sessions.list"),
-  ];
-  const { runtime } = await f.open({ tools, invoke }, undefined, {
-    sessionId: projectChatSessionId(f.directory),
-    allowedCakeOperations: [
-      "todos.read",
-      "todos.create",
-      "sessions.create",
-      "sessions.list",
-      "session.info",
-    ],
-    projectTodos: {
-      create,
-      read,
-      list: missing,
-      select: missing,
-      update: missing,
-      updateMany: missing,
-    },
-  });
-  if (!runtime.antigravity) throw new Error("Expected the explicit Project Chat route");
-  const existing = await create(
-    { title: "Read me", description: "TOOL_RESULT_PRIVATE_MARKER" },
-    new AbortController().signal,
-  );
-  type Permission = Parameters<NonNullable<typeof runtime.antigravity>>[0]["permission"];
-  const waitingForRead = Deferred.makeUnsafe<void>();
-  const allowRead = Deferred.makeUnsafe<void>();
-  const permission = vi.fn<Permission>(async ({ description }) => {
-    if (description.includes("Denied to-do")) return "deny";
-    if (description.includes("todos.read")) {
-      await Effect.runPromise(Deferred.succeed(waitingForRead, undefined));
-      await Effect.runPromise(Deferred.await(allowRead));
-    }
-    return "allow";
-  });
-  const assignment = {
-    name: "Fixture worker",
-    initialPrompt: "Build a synthetic example",
-    worktreeName: "fixture-worker",
-    resultDelivery: "notification",
-  };
-  const send = (
-    calls: readonly unknown[],
-    cakeBridgeOwnerSignal = new AbortController().signal,
-    approve: Permission = permission,
-  ) =>
-    runtime.antigravity!({
-      cakeBridgeOwnerSignal,
-      id: crypto.randomUUID(),
-      markdown: false,
-      text: `fixture Cake ${JSON.stringify(calls)}`,
-      permission: approve,
-    });
-  // Keep the approved reply short enough for inline Pi memory. The export
-  // exclusion must hold even though the text fits within the memory budget.
-  const first = send([{ command: "todos.read", input: { id: existing.id } }]);
-  try {
-    await Promise.race([
-      Effect.runPromise(Deferred.await(waitingForRead)),
-      first.then(() => {
-        throw new Error("Expected to reach the read approval before the turn completed");
-      }),
-    ]);
-    expect(read).not.toHaveBeenCalled();
-    const pendingEvidence = await readFile(
-      join(f.directory, "fixture-mcp-evidence.ndjson"),
-      "utf8",
-    );
-    expect(pendingEvidence).not.toContain("TOOL_RESULT_PRIVATE_MARKER");
-    expect(pendingEvidence).not.toContain("findings");
-  } finally {
-    await Effect.runPromise(Deferred.succeed(allowRead, undefined));
-  }
-  await first;
-  await send([
-    {},
-    { command: "todos.create.help" },
-    { command: "session.info.help" },
-    { command: "todos.create", input: { title: "Denied to-do", description: "No" } },
-    { command: "todos.create", input: { title: "Invalid to-do" } },
-    { command: "todos.create", input: { title: "Approved to-do", description: "Committed" } },
-    { command: "sessions.create", input: { ...assignment, workspacePath: other } },
-    { command: "sessions.create", input: { ...assignment, promptFiles: ["do-not-read.txt"] } },
-    { command: "sessions.create", input: assignment },
-    { command: "sessions.list", input: { projectPath: other } },
-    { command: "sessions.list" },
-  ]);
-  expect(f.requests).toHaveLength(0);
-  expect(permission).toHaveBeenCalledTimes(6);
-  expect(read).toHaveBeenCalledExactlyOnceWith(existing.id, expect.any(AbortSignal), "stored");
-  for (const [request] of permission.mock.calls) expect(request.kind).toBe("cake-operation");
-  const evidence = (await readFile(join(f.directory, "fixture-mcp-evidence.ndjson"), "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  expect(evidence[0]).toMatchObject({
-    discovered: { status: 200, result: { tools: [{ name: "cake" }] } },
-    beforePrompt: { result: { isError: true } },
-    unauthorized: { status: 403 },
-    wrongSession: { status: 404 },
-  });
-  expect(evidence[1].findings[0].result.content[0].text).toContain("TOOL_RESULT_PRIVATE_MARKER");
-  expect(
-    evidence
-      .at(-1)
-      .findings.map(
-        ({ result }: { result: { content: [{ text: string }] } }) => result.content[0].text,
-      ),
-  ).toEqual([
-    expect.stringContaining("todos"),
-    expect.stringContaining("Input schema"),
-    expect.stringContaining("Unknown Cake command"),
-    expect.stringContaining("did not approve"),
-    expect.stringContaining("Cake call failed"),
-    expect.stringContaining('"committed": true'),
-    expect.stringContaining("must target this Project Chat"),
-    expect.stringContaining("without files"),
-    expect.stringContaining('"status": "started"'),
-    expect.stringContaining("roster must belong to this Project Chat"),
-    expect.stringContaining(ids.third),
-  ]);
-  expect(
-    stored.projects
-      .find((project) => project.path === f.directory)
-      ?.todos?.items.map(({ title }) => title),
-  ).toEqual(["Read me", "Approved to-do"]);
-  expect((await app.runPromise(projectTodos.list(other))).items).toEqual([]);
-  expect(invoke).toHaveBeenCalledTimes(2);
-  expect(invoke).toHaveBeenNthCalledWith(
-    1,
-    {
-      name: "sessions.create",
-      arguments: {
-        ...assignment,
-        workspacePath: f.directory,
-        model: expect.objectContaining({ modelId: "fixture" }),
-      },
-    },
-    expect.any(AbortSignal),
-  );
-
-  expect(invoke).toHaveBeenNthCalledWith(
-    2,
-    {
-      name: "sessions.list",
-      arguments: { projectPath: f.directory, projection: "workflow" },
-    },
-    expect.any(AbortSignal),
-  );
-
-  // The first approval is not reusable authority to export a reply quoting the result.
-  await send([{}]);
-  const frames = (await readFile(join(f.directory, "fixture-acp-wire.ndjson"), "utf8"))
-    .trim()
-    .split("\n");
-  const prompt = frames.findLast((line) => JSON.parse(line).method === "session/prompt");
-  expect(prompt).toContain("fixture Cake");
-  expect(frames.join("\n")).not.toContain("TOOL_RESULT_PRIVATE_MARKER");
-  const oldServer = JSON.parse(frames.find((line) => JSON.parse(line).method === "session/new")!)
-    .params.mcpServers[0];
-  await expect(fetch(oldServer.url)).rejects.toThrow();
-
-  // Disconnect the requesting native renderer while the combined approval is open.
-  const owner = new AbortController();
-  let resolveLate: ((decision: "allow") => void) | undefined;
-  let approvalSignal: AbortSignal | undefined;
-  const waiting = Deferred.makeUnsafe<void>();
-  const active = send(
-    [{ command: "todos.create", input: { title: "Late approval", description: "Never commit" } }],
-    owner.signal,
-    (_request, signal) =>
-      new Promise((resolve) => {
-        resolveLate = resolve;
-        approvalSignal = signal;
-        Effect.runSync(Deferred.succeed(waiting, undefined));
-      }),
-  );
-  const canceled = expect(active).rejects.toThrow("Antigravity turn canceled");
-  await Effect.runPromise(Deferred.await(waiting));
-  owner.abort();
-  await canceled;
-  expect(approvalSignal?.aborted).toBe(true);
-  resolveLate?.("allow");
-  const afterCancel = await readFile(join(f.directory, "fixture-mcp-evidence.ndjson"), "utf8");
-  expect(afterCancel).not.toContain("Late approval");
-  expect(afterCancel.trim().split("\n").slice(-1)[0]).not.toContain("findings");
-  expect(
-    (await app.runPromise(projectTodos.list(f.directory))).items.map(({ title }) => title),
-  ).toEqual(["Read me", "Approved to-do"]);
-
-  // A read that ignores abort can finish after the bridge closes, but its
-  // result must not reach the ACP peer and the next operation must not start.
-  const workingOwner = new AbortController();
-  const readStarted = Deferred.makeUnsafe<AbortSignal>();
-  const finishRead = Deferred.makeUnsafe<void>();
-  const readFinished = Deferred.makeUnsafe<void>();
-  read.mockImplementationOnce(async (_id, operationSignal) => {
-    await Effect.runPromise(Deferred.succeed(readStarted, operationSignal));
-    await Effect.runPromise(Deferred.await(finishRead));
-    await Effect.runPromise(Deferred.succeed(readFinished, undefined));
-    return { ...existing, description: "LATE_READ_MUST_NOT_LEAVE_CAKE", sessions: [] };
-  });
-  const repliesBeforeWork = await readFile(join(f.directory, "fixture-mcp-replies.ndjson"), "utf8");
-  const sentWhileWorking = send(
-    [
-      { command: "todos.read", input: { id: existing.id } },
-      { command: "todos.create", input: { title: "Next operation", description: "Never admit" } },
-    ],
-    workingOwner.signal,
-    async () => "allow",
-  );
-  const stoppedWhileWorking = expect(sentWhileWorking).rejects.toThrow("Antigravity turn canceled");
-  const operationSignal = await Effect.runPromise(Deferred.await(readStarted));
-  const activeServer = (await readFile(join(f.directory, "fixture-acp-wire.ndjson"), "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .findLast((frame) => frame.method === "session/new").params.mcpServers[0];
-  workingOwner.abort();
-  try {
-    expect(operationSignal.aborted).toBe(true);
-    await stoppedWhileWorking;
-    // Try the original endpoint with the original turn's credential.
-    await expect(
-      fetch(activeServer.url, {
-        method: "POST",
-        headers: Object.fromEntries(
-          activeServer.headers.map(({ name, value }: { name: string; value: string }) => [
-            name,
-            value,
-          ]),
-        ),
-      }),
-    ).rejects.toThrow();
-  } finally {
-    await Effect.runPromise(Deferred.succeed(finishRead, undefined));
-  }
-  await Effect.runPromise(Deferred.await(readFinished));
-  const afterWork = await readFile(join(f.directory, "fixture-mcp-evidence.ndjson"), "utf8");
-  expect(afterWork).not.toContain("LATE_READ_MUST_NOT_LEAVE_CAKE");
-  expect(afterWork.trim().split("\n").at(-1)).not.toContain("findings");
-  expect(await readFile(join(f.directory, "fixture-mcp-replies.ndjson"), "utf8")).toBe(
-    repliesBeforeWork,
-  );
-
-  // A verified Pi route still uses its original tool set and original transcript.
-  await runtime.prompt("Back to Pi", "prompt", []);
-  expect(f.requests).toHaveLength(1);
-  const piTools = f.requests[0]?.messages.flatMap((message) =>
-    message.role === "system" ? (message.toolsAdded ?? []).map(({ name }) => name) : [],
-  );
-  expect(piTools).toEqual(expect.arrayContaining(["cake", "zoom", "archive_search"]));
-  expect(JSON.stringify(f.requests[0])).toContain("TOOL_RESULT_PRIVATE_MARKER");
-
-  await send(
-    [{ command: "todos.create", input: { title: "Unavailable to-do", description: "No" } }],
-    undefined,
-    async () => undefined,
-  );
-  const unavailable = (await readFile(join(f.directory, "fixture-mcp-evidence.ndjson"), "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .at(-1);
-  expect(unavailable.findings[0].result).toMatchObject({
-    isError: true,
-    content: [{ text: expect.stringContaining("did not approve") }],
-  });
-  expect(
-    (await app.runPromise(projectTodos.list(f.directory))).items.map(({ title }) => title),
-  ).toEqual(["Read me", "Approved to-do"]);
 });
 
 const cleanup: Array<() => Promise<void>> = [];
@@ -887,9 +371,6 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
         | "initialConfiguration"
         | "utilityModel"
         | "cakeChatMemory"
-        | "projectTodos"
-        | "cakeChatTodos"
-        | "allowedCakeOperations"
       >
     >,
     onRuntimeEvent?: (event: CakeSessionRuntimeEvent) => void,

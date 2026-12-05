@@ -18,7 +18,6 @@ import {
   toolResultDiff,
   toolResultOutputContent,
 } from "./tool-projection";
-import { antigravityResponseType } from "./antigravity-transcript";
 import { createLiveMessageProjector, type AbortPresentation } from "./message-projection";
 import { projectQueuedMessages } from "./queued-message-projection";
 import type { ResponseRetryNotice } from "./response-retry";
@@ -339,14 +338,6 @@ export function createCakeSessionRuntimeEventProjection(input: {
     // Publish accepted progress before any different event, including child
     // starts/ends, retry, durable summaries and settlement.
     flushToolProgress();
-    // The ACP controller projects its own reply. A Pi custom message event is
-    // only its durable storage mechanism, not a second transcript row.
-    if (
-      (event.type === "message_start" || event.type === "message_end") &&
-      event.message.role === "custom" &&
-      event.message.customType === antigravityResponseType
-    )
-      return;
     if (event.type === "agent_start") {
       emit({ type: "streaming", sessionId, streaming: true });
       // before_agent_start extensions may have changed the effective prompt for this run.

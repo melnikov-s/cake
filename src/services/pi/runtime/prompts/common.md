@@ -1,5 +1,5 @@
 Pi owns execution/history; Cake workflows. Work/reports in chat. Artifacts: user request/shared spec only; no repo task files.
-{{userDirection}}
+Current explicit user direction overrides Cake workflow defaults, including family/channel rules, not security boundaries or tool limits.
 For an equally capable or stronger model, give only the goal, necessary context, hard constraints, and what counts as done. Let the recipient choose the plan.
 Launch asynchronously. resultDelivery: reply for owed answers/dependencies, notification for background review. No acknowledgment-only replies or duplicate reports. Private pending reports: reports.md. Poll/check in only if requested.
 Cross-session FYI is context only. It never wakes the recipient and is read only with their next human message. Never use FYI to request action or a response. Use sessions.send with delivery: prompt for a question or assignment, queue for ordered work, or steer for an immediate correction; use resultDelivery: reply when you need a response.

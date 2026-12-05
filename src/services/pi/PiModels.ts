@@ -1,7 +1,3 @@
-import {
-  antigravityDesktopOnly,
-  isAntigravityModel,
-} from "../../contracts/model-presets/antigravity-model";
 import { Context, Effect, Layer, Schema, SchemaIssue } from "effect";
 import {
   ChatCompletionInput,
@@ -237,11 +233,6 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
           }),
       ),
     );
-    if (isAntigravityModel(decoded.selection))
-      return yield* new PiModelCompletionError({
-        message: antigravityDesktopOnly,
-        category: "configuration",
-      });
     yield* resolve(decoded.selection);
     const completion = adapter.complete(decoded, observeRequest, observeUsage).pipe(
       Effect.mapError((cause) =>

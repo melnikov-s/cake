@@ -1,8 +1,5 @@
-import {
-  antigravityDesktopOnly,
-  isAntigravityModel,
-} from "../../contracts/model-presets/antigravity-model";
 import { Effect, Schema } from "effect";
+import { isRetiredModel, retiredModelMessage } from "../../contracts/model-presets/retired-model";
 import {
   normalizeLeftToolbarPreferences,
   defaultLeftToolbarPreferences,
@@ -348,17 +345,17 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
       const chosen =
         choice.source === "model"
           ? choice.model
-          : state.modelPresets.find(
-              (preset) =>
-                preset.id ===
-                (choice.source === "preset"
-                  ? choice.presetId
-                  : choice.source === "default"
-                    ? state.defaultModelPresetId
-                    : undefined),
-            );
-      if (isAntigravityModel(chosen))
-        return yield* new SettingsCatalogError({ message: antigravityDesktopOnly });
+          : choice.source === "utility"
+            ? state.utilityModel
+            : choice.source === "inherit"
+              ? undefined
+              : state.modelPresets.find(
+                  (preset) =>
+                    preset.id ===
+                    (choice.source === "preset" ? choice.presetId : state.defaultModelPresetId),
+                );
+      if (isRetiredModel(chosen))
+        return yield* new SettingsCatalogError({ message: retiredModelMessage });
       if (choice.source === "preset" && !chosen)
         return yield* new SettingsCatalogError({
           message: `Unknown preset ${choice.presetId}; use an ID from settings.models.get.`,

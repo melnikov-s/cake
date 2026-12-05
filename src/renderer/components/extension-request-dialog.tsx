@@ -6,15 +6,14 @@ import { RootStore } from "../stores/RootStore";
 export const ExtensionRequestDialog = observer(function ExtensionRequestDialog() {
   const root = useStore(RootStore);
   const extensionUi = root.extensionUiStore;
-  const request = extensionUi.request;
-  if (!request) return null;
+  if (!extensionUi.request) return null;
   return (
     <DialogBackdrop>
       <UiDialog
-        key={`${request.sessionId}:${request.operationId}:${request.uiRequestId}`}
-        request={request}
+        key={extensionUi.request.uiRequestId}
+        request={extensionUi.request}
         extensionUi={extensionUi}
-        authNotice={root.settingsStore.providers.authNoticeForRequest(request)}
+        authNotice={root.settingsStore.providers.authNoticeForRequest(extensionUi.request)}
         openAuthUrl={(url) => void root.settingsStore.providers.openAuthUrl(url)}
       />
     </DialogBackdrop>

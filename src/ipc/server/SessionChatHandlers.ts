@@ -3,14 +3,13 @@ import * as sessionChats from "../../domain/conversations/sessionChats";
 import * as cakeChatTargets from "../../domain/cake-chats/cakeChatTargets";
 import { isProjectChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
-import { interactiveModelSubmit } from "./InteractiveModelSubmit";
 import { SessionChatRpc } from "../protocol/SessionChatRpc";
 import { SessionChatError } from "../../contracts/conversations/conversation-data";
 import { admitTurnAttachments } from "./AttachmentUploadHandlers";
 
 const deliverFromRenderer = (
   input: Parameters<typeof sessionChats.deliver>[0],
-  delivery: "prompt" | "steer" | "follow-up",
+  delivery: Parameters<typeof sessionChats.deliver>[1],
 ) =>
   Effect.flatMap(RendererConnection, ({ connectionId }) =>
     // A saved Project Chat preview can accept input while its observer is still
@@ -23,13 +22,10 @@ const deliverFromRenderer = (
               (error) => new SessionChatError({ operation: "deliver", message: error.message }),
             ),
           )
-      : sessionChats.acquire(input.sessionId)
+      : Effect.void
     ).pipe(
-      Effect.flatMap((handle) =>
+      Effect.andThen(
         Effect.gen(function* () {
-          const submit = yield* interactiveModelSubmit(connectionId);
-          const externalTurn = yield* submit(handle, input, delivery);
-          if (externalTurn) return externalTurn;
           yield* sessionChats.bindRenderer(input.sessionId, connectionId);
           const admitted = yield* admitTurnAttachments(input).pipe(
             Effect.mapError(

@@ -1,7 +1,4 @@
-import {
-  antigravityModel,
-  isAntigravityModel,
-} from "../../contracts/model-presets/antigravity-model";
+import { isRetiredModel, retiredModelName } from "../../contracts/model-presets/retired-model";
 import type { PresetContext } from "../../contracts/model-presets/preset-context";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { observer } from "r-state-tree/react";
@@ -13,7 +10,6 @@ import type {
   UtilityModel,
 } from "../../contracts/conversations/session-contract";
 import type { ModelOption as RuntimeModelOption } from "../models/ModelOption";
-import type { ModelCatalogStore } from "../stores/ModelCatalogStore";
 import { FastModeToggle } from "./fast-mode-toggle";
 import { ChevronDownIcon, SearchIcon } from "./ui/icons";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -61,8 +57,6 @@ export interface ModelPickerProps {
   groups(): readonly ModelGroup[];
   /** Current identity's display name, independent of the full availability catalog. */
   currentModelName?: string;
-  /** This surface can apply the CLI-owned model. */
-  includeAntigravity?: boolean;
   onOpen?(): void;
   value?: ModelConfigurationValue;
   presets?: readonly ModelPreset[];
@@ -127,28 +121,6 @@ function findPickerModel(groups: readonly ModelGroup[], identity?: ModelIdentity
 }
 
 const emptyGroups: readonly ModelGroup[] = [];
-const antigravityGroup: ModelGroup = {
-  id: antigravityModel.provider,
-  name: "Antigravity",
-  models: [
-    {
-      provider: antigravityModel.provider,
-      providerName: "Antigravity",
-      id: antigravityModel.modelId,
-      name: antigravityModel.name,
-      reasoning: false,
-      availableThinkingLevels: [],
-      input: ["text"],
-      authenticated: false,
-      authTypes: [],
-    },
-  ],
-};
-const modelDescription = (
-  provider: string,
-  modelId: string,
-  fallback = modelKey(provider, modelId),
-) => (isAntigravityModel({ provider, modelId }) ? "Model chosen by Antigravity" : fallback);
 
 export const ModelPicker = observer(function ModelPicker({
   groups,
@@ -159,7 +131,6 @@ export const ModelPicker = observer(function ModelPicker({
   restoreFocus,
   onOpenChange,
   currentModelName,
-  includeAntigravity = false,
   onOpen,
   value,
   presets = [],
@@ -191,11 +162,7 @@ export const ModelPicker = observer(function ModelPicker({
   const searchRef = useRef<HTMLInputElement>(null);
   const configureBackRef = useRef<HTMLButtonElement>(null);
 
-  const catalogGroups = open ? groups() : emptyGroups;
-  const visibleGroups = useMemo(() => {
-    if (!open || !includeAntigravity) return catalogGroups;
-    return [antigravityGroup, ...catalogGroups.filter((group) => group.id !== antigravityGroup.id)];
-  }, [open, includeAntigravity, catalogGroups]);
+  const visibleGroups = open ? groups() : emptyGroups;
   const configuration: ModelConfigurationValue | undefined =
     value ??
     (activePreset
@@ -253,10 +220,12 @@ export const ModelPicker = observer(function ModelPicker({
         fastMode: false,
         active: utilityActive,
       });
-    return entries.filter((entry) =>
-      `${entry.name} ${entry.provider} ${entry.modelId} ${entry.thinkingLevel}`
-        .toLocaleLowerCase()
-        .includes(normalizedQuery),
+    return entries.filter(
+      (entry) =>
+        !isRetiredModel(entry) &&
+        `${entry.name} ${entry.provider} ${entry.modelId} ${entry.thinkingLevel}`
+          .toLocaleLowerCase()
+          .includes(normalizedQuery),
     );
   }, [open, view, presets, activePreset?.id, utilityModel, utilityActive, normalizedQuery]);
 
@@ -279,8 +248,8 @@ export const ModelPicker = observer(function ModelPicker({
             .filter((group) => group.models.length > 0);
 
   const activeName =
+    (isRetiredModel(configuration) ? retiredModelName : undefined) ??
     activePreset?.name ??
-    (isAntigravityModel(configuration) ? antigravityModel.name : undefined) ??
     currentModelName ??
     selectedModel?.name ??
     (configuration?.modelId ? configuration.modelId : placeholder);
@@ -434,12 +403,10 @@ export const ModelPicker = observer(function ModelPicker({
               <header className="mb-3 flex items-start justify-between gap-2">
                 <span className="min-w-0 flex-1">
                   <strong className="block truncate text-sm font-semibold text-foreground">
-                    {selectedModel?.name ?? currentModelName ?? configuration?.modelId}
+                    {selectedModel?.name ?? currentModelName ?? activeName}
                   </strong>
                   <small className="block truncate font-mono text-xs text-muted-foreground">
-                    {configuration
-                      ? modelDescription(configuration.provider, configuration.modelId)
-                      : ""}
+                    {configuration ? modelKey(configuration.provider, configuration.modelId) : ""}
                   </small>
                 </span>
                 <Button
@@ -563,7 +530,6 @@ export const ModelPicker = observer(function ModelPicker({
                       <NavItem
                         key={entry.key}
                         active={entry.active}
-                        disabled={!includeAntigravity && isAntigravityModel(entry)}
                         label={
                           <span className="flex items-center gap-1.5 font-semibold">
                             {entry.active && (
@@ -575,13 +541,7 @@ export const ModelPicker = observer(function ModelPicker({
                             {entry.name}
                           </span>
                         }
-                        description={
-                          isAntigravityModel(entry)
-                            ? includeAntigravity
-                              ? antigravityModel.name
-                              : "Desktop conversations only"
-                            : modelKey(entry.provider, entry.modelId)
-                        }
+                        description={`${entry.provider}/${entry.modelId}`}
                         onClick={() => {
                           close();
                           const preset = entry.preset;
@@ -605,18 +565,16 @@ export const ModelPicker = observer(function ModelPicker({
                             });
                         }}
                         trailing={
-                          !isAntigravityModel(entry) && (
-                            <div className="flex shrink-0 items-center gap-1 font-mono text-xs">
-                              <Badge variant="outline" className="text-xs font-medium">
-                                {reasoningLabel(entry.thinkingLevel)}
+                          <div className="flex shrink-0 items-center gap-1 font-mono text-xs">
+                            <Badge variant="outline" className="text-xs font-medium">
+                              {reasoningLabel(entry.thinkingLevel)}
+                            </Badge>
+                            {entry.fastMode && (
+                              <Badge variant="accent" className="text-xs font-semibold">
+                                Fast
                               </Badge>
-                              {entry.fastMode && (
-                                <Badge variant="accent" className="text-xs font-semibold">
-                                  Fast
-                                </Badge>
-                              )}
-                            </div>
-                          )
+                            )}
+                          </div>
                         }
                       />
                     ))}
@@ -637,7 +595,7 @@ export const ModelPicker = observer(function ModelPicker({
                         <NavItem
                           key={modelId}
                           label={model.name}
-                          description={modelDescription(group.id, modelId, modelId)}
+                          description={modelId}
                           onClick={() => configureModel(model)}
                           trailing={
                             <span aria-hidden="true" className="text-muted-foreground">
@@ -705,11 +663,7 @@ export const ModelPicker = observer(function ModelPicker({
                     {draftModel.name}
                   </strong>
                   <small className="block truncate font-mono text-xs text-muted-foreground">
-                    {modelDescription(
-                      draftIdentity.provider,
-                      draftIdentity.modelId,
-                      draftIdentity.modelId,
-                    )}
+                    {draftIdentity.modelId}
                   </small>
                 </span>
               </header>

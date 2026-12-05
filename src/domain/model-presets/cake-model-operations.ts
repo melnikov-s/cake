@@ -1,5 +1,5 @@
-import { isAntigravityModel } from "../../contracts/model-presets/antigravity-model";
 import { Schema } from "effect";
+import { isRetiredModel } from "../../contracts/model-presets/retired-model";
 import { compactDiscoveryGuidance } from "../../contracts/agent/discovery-result-text";
 import {
   CakeModelSelection,
@@ -59,16 +59,13 @@ export function createCakeModelOperations(
         const state = readPresets();
         const query = input.query?.toLowerCase();
         const presets = state.presets.filter(
-          (preset) => !query || preset.name.toLowerCase().includes(query),
+          (preset) =>
+            !isRetiredModel(preset) && (!query || preset.name.toLowerCase().includes(query)),
         );
         const { items, ...page } = agentListPage(presets, input);
         return {
           ...page,
-          presets: items.map((preset) => ({
-            name: preset.name,
-            default: preset.id === state.defaultPresetId,
-            ...(isAntigravityModel(preset) ? { desktopOnly: true } : null),
-          })),
+          presets: items.map(({ id, name }) => ({ name, default: id === state.defaultPresetId })),
         };
       },
     },
@@ -94,7 +91,6 @@ export function createCakeModelOperations(
           fastMode: preset.fastMode,
           ...(preset.promptFile === undefined ? null : { promptFile: preset.promptFile }),
           default: preset.id === state.defaultPresetId,
-          ...(isAntigravityModel(preset) ? { desktopOnly: true } : null),
         };
       },
     },

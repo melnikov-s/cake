@@ -27,7 +27,6 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
   return (
     <ModelPicker
       className={className}
-      includeAntigravity={configuration.antigravityAvailable}
       groups={() => configuration.connectedModelsByProvider}
       currentModelName={
         effectiveConfiguration?.provider === selectedModel?.provider &&

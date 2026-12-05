@@ -40,7 +40,12 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-async function renderCatalog(client: TestClientOverrides, runtimeModels?: readonly ModelOption[]) {
+async function renderCatalog(
+  client: TestClientOverrides,
+  runtimeModels?: readonly ModelOption[],
+  savedPresets = [preset],
+  defaultModelPresetId?: string,
+) {
   const fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project", name: "Project" })],
     sessions: runtimeModels
@@ -50,7 +55,8 @@ async function renderCatalog(client: TestClientOverrides, runtimeModels?: readon
   });
   fixture.root.settingsStore.applyApplicationState(0, {
     ...defaultApplicationState(),
-    modelPresets: [preset],
+    modelPresets: savedPresets,
+    defaultModelPresetId,
   });
   const first = fixture.root.sessionRegistry.pendingSessions.prepareStaged("/project", "first");
   const pickers = [first];
@@ -113,6 +119,36 @@ const editor = () => within(screen.getByRole("region", { name: "Preset editor" }
 afterEach(cleanup);
 
 describe("Window model catalog workflows", () => {
+  it("labels the retired default, permits editing its preset, and offers only live choices", async () => {
+    const retired = {
+      ...preset,
+      id: "00000000-0000-4000-8000-000000000002",
+      name: "Old saved choice",
+      provider: "antigravity",
+      modelId: "gemini",
+      thinkingLevel: "off" as const,
+    };
+    using fixture = await renderCatalog(
+      { models: { list: async () => [{ ...model, authenticated: true }] } },
+      undefined,
+      [retired, preset],
+      retired.id,
+    );
+    const trigger = picker("Deferred picker 1");
+    expect(trigger.textContent).toContain("Antigravity (removed)");
+    await fixture.user.click(trigger);
+    await fixture.user.click(screen.getByRole("button", { name: "Change model" }));
+    const choices = within(screen.getByRole("dialog", { name: "Model configuration" }));
+    expect(choices.queryByRole("button", { name: /old saved choice/i })).toBeNull();
+    expect(screen.getByRole("button", { name: "GPT-5 gpt-5" })).toBeDefined();
+    await fixture.user.click(trigger);
+    const oldPreset = within(editor().getByText(retired.name).closest("article")!);
+    expect(oldPreset.getByText("Antigravity (removed)")).toBeDefined();
+    expect(oldPreset.getByRole("button", { name: "Default" })).toHaveProperty("disabled", true);
+    await fixture.user.click(oldPreset.getByRole("button", { name: "Edit" }));
+    expect(editor().getByRole("button", { name: "Preset model" })).toBeDefined();
+  });
+
   it("provider login/logout/refresh updates the preset editor and existing/new deferred pickers without restart", async () => {
     let authenticated = false;
     let name = model.name;

@@ -498,11 +498,9 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   const runtimeOptions: CakeSessionRuntimeAcquireOptions = {
     profile: { _tag: "CakeChatSession" },
     admitTurn: (input, accept) => {
-      const external = input.runtime === "antigravity";
-      const message = external ? undefined : parseCrossSessionMessage(input.text);
-      const userText = external
-        ? undefined
-        : input.internal === undefined
+      const message = parseCrossSessionMessage(input.text);
+      const userText =
+        input.internal === undefined
           ? input.text
           : input.internal._tag === "UserWithReminders"
             ? input.internal.userText
@@ -865,10 +863,8 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               .pipe(Effect.map(({ selectedId }) => ({ selectedId }))),
             { signal },
           ),
-        list: (input, signal, mode) =>
-          run(projectTodoAssociations.list(todoScope, input, mode), { signal }),
-        read: (id, signal, mode) =>
-          run(projectTodoAssociations.read(todoScope, id, mode), { signal }),
+        list: (input, signal) => run(projectTodoAssociations.list(todoScope, input), { signal }),
+        read: (id, signal) => run(projectTodoAssociations.read(todoScope, id), { signal }),
         create: (input, signal) =>
           run(projectTodoAssociations.create(todoScope, input), { signal }),
         update: (input, signal) =>

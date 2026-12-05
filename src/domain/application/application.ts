@@ -1,8 +1,5 @@
-import {
-  antigravityDesktopOnly,
-  isAntigravityModel,
-} from "../../contracts/model-presets/antigravity-model";
 import { DateTime, Effect, Schema } from "effect";
+import { isRetiredModel, retiredModelMessage } from "../../contracts/model-presets/retired-model";
 import {
   changeLeftToolbarPreferences,
   type LeftToolbarChange,
@@ -473,8 +470,8 @@ export const setDictationCleanupMinimumCharacters = Effect.fn(
 export const setUtilityModel = Effect.fn("Application.setUtilityModel")(function* (
   model: UtilityModel | undefined,
 ) {
-  if (isAntigravityModel(model))
-    return yield* new ApplicationPolicyError({ message: antigravityDesktopOnly });
+  if (isRetiredModel(model))
+    return yield* new ApplicationPolicyError({ message: retiredModelMessage });
   return yield* update((current) => {
     const withoutUtilityModel = { ...current };
     Reflect.deleteProperty(withoutUtilityModel, "utilityModel");

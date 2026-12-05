@@ -4,7 +4,7 @@ import {
   cakeChatModelSettingDefaults,
   type CakeChatModelSetting,
 } from "../../contracts/cake-chats/cake-chat-preferences";
-import { isAntigravityModel } from "../../contracts/model-presets/antigravity-model";
+import { isRetiredModel, retiredModelName } from "../../contracts/model-presets/retired-model";
 import type { CakeModelChoice } from "../../contracts/model-presets/cake-model-selection";
 import type { SettingsStore } from "../stores/SettingsStore";
 import { ModelPicker } from "./model-picker";
@@ -105,17 +105,22 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
           onChange={(event) => choose(event.target.value)}
         >
           <option value="inherit">{optionLabel("Inherit chat model", "inherit")}</option>
-          <option value="default" disabled={isAntigravityModel(defaultPreset)}>
+          <option value="default" disabled={isRetiredModel(defaultPreset)}>
             {optionLabel(
               "Default preset",
               "default",
-              isAntigravityModel(defaultPreset)
-                ? "desktop conversations only"
-                : defaultPreset?.name,
+              isRetiredModel(defaultPreset) ? retiredModelName : defaultPreset?.name,
             )}
           </option>
-          <option value="utility" disabled={!utility && stored.source !== "utility"}>
-            {optionLabel("Utility model", "utility", utility?.modelId ?? "not configured")}
+          <option
+            value="utility"
+            disabled={isRetiredModel(utility) || (!utility && stored.source !== "utility")}
+          >
+            {optionLabel(
+              "Utility model",
+              "utility",
+              isRetiredModel(utility) ? retiredModelName : (utility?.modelId ?? "not configured"),
+            )}
           </option>
           {presets.length > 0 && (
             <optgroup label="Presets">
@@ -123,10 +128,9 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
                 <option
                   key={preset.id}
                   value={`${PRESET_PREFIX}${preset.id}`}
-                  disabled={isAntigravityModel(preset)}
+                  disabled={isRetiredModel(preset)}
                 >
-                  {preset.name}
-                  {isAntigravityModel(preset) ? " (desktop conversations only)" : ""}
+                  {isRetiredModel(preset) ? `${preset.name} — ${retiredModelName}` : preset.name}
                 </option>
               ))}
             </optgroup>

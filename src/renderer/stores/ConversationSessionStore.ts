@@ -74,7 +74,6 @@ interface ConversationChatCapabilities {
   conversationMode?: ChatStoreProps["conversationMode"];
   /** Hidden for a conversation whose model is fixed by its kind, such as the session assistant. */
   modelPickerVisible?(): boolean;
-  antigravityAvailable?(): boolean;
   rewordWorkingDirectory?(): string | undefined;
   fallbackError?(): { message?: string; details?: string };
 }
@@ -118,6 +117,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   }
 
   private stopBeforeAdmission = false;
+
   get client() {
     return ClientContext.consume(this)!;
   }
@@ -187,8 +187,6 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return createStore(ChatConfigurationStore, {
       ...this.props.configuration,
       session: () => this.model,
-      antigravityAvailable: () =>
-        Boolean(globalThis.window?.cake && this.props.chat.antigravityAvailable?.()),
       setConfiguration: (configuration) =>
         this.configureActiveSession(() =>
           this.client.sessionChats.applyConfiguration(

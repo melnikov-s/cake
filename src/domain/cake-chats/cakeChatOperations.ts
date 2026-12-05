@@ -1,4 +1,3 @@
-import type { InteractiveModelSubmit } from "../conversations/interactiveModelPrompt";
 import { Effect, Stream, type Schema } from "effect";
 import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { JsonObject } from "../../contracts/serialization/json-contract";
@@ -125,7 +124,6 @@ export const observeControls = Effect.fn("CakeChats.observeControls")(function* 
 export const start = Effect.fn("CakeChats.start")(function* (
   input: CakeChatStartInput,
   configuration: CakeChatRuntimeConfiguration,
-  interactive?: InteractiveModelSubmit,
 ) {
   const target: CakeChatTarget = { sessionId: input.sessionId, tools: input.tools };
   const exists = yield* sessionNamespace(
@@ -140,11 +138,6 @@ export const start = Effect.fn("CakeChats.start")(function* (
   );
   if (input.newSession.configuration)
     yield* handle.applyConfiguration(input.newSession.configuration).pipe(asError("start"));
-  const external = interactive && (yield* interactive(handle, input).pipe(asError("start")));
-  if (external) {
-    yield* publishCatalogChange(input.sessionId, false);
-    return external;
-  }
   const active = (yield* handle.snapshot().pipe(asError("start"))).streaming;
   const turnId = yield* deliver(input, active ? "follow-up" : "prompt", "human").pipe(
     asError("start"),

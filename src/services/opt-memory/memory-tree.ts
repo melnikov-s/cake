@@ -191,8 +191,6 @@ export class MemoryIndexSummaryError extends Schema.TaggedError<MemoryIndexSumma
 export interface MemoryTreeOptions {
   readonly compactionPolicy: string;
   readonly strictSummaryFailures?: boolean;
-  /** Local-only bounded excerpts for transport views that must not call a model. */
-  readonly extractive?: boolean;
   readonly onConsolidating?: () => void;
   /** Live progress of a build pass; undefined when the pass ends. Never persisted. */
   readonly onProgress?: (progress: CakeChatMemoryProgress | undefined) => void;
@@ -313,7 +311,6 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     work.signal.throwIfAborted();
     const text = sources.join("\n");
     if (memoryBytes(text) <= MEMORY_NODE_BYTES) return { text };
-    if (options.extractive) return { text: excerpt(sources) };
     const request =
       task.n === 1
         ? `Compaction: compress message ${task.id} into one line of at most 512 bytes\n(about 70 words), the length of this ruler:\n${"-".repeat(512)}`
@@ -474,17 +471,6 @@ export function createMemoryTree(adapter: MemoryTreeAdapter, options: MemoryTree
     }
     const text = render(visible);
     if (memoryBytes(text) <= budget) return { text, visible };
-    // An aligned forest can have several disjoint ranges even when no legal
-    // merge remains. The transport view has no recall handles to preserve:
-    // fit extracts from its selected ranges, favoring recent ranges if needed.
-    if (options.extractive)
-      return {
-        text: excerpt(
-          visible.slice(-Math.max(1, Math.floor(budget / 16))).map((part) => part.text),
-          budget,
-        ),
-        visible: [],
-      };
     if (!visible.some(isDegradedMemoryNode)) return { text, visible };
     // Do not wedge a foreground send when even degraded leaves cannot fit. One
     // inclusive original range retains coverage; these are archive, not Zoom IDs.

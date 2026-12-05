@@ -7,6 +7,69 @@ import { openNetworkListener } from "../../src/server/NetworkListener";
 import { connectClient } from "./fixtures/network-client";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 
+const networkApplication = {
+  homeDirectory: "/home/test",
+  cakeChat: {
+    agentDirectory: "/agent",
+    location: cakeChatLocations.make({ homeDirectory: "/home/test", sessionDirectory: "/chat" }),
+  },
+};
+
+it.live("leaves a saved draft editable when its retired model blocks activation", () =>
+  Effect.gen(function* () {
+    const backend = yield* makeNetworkTestBackend();
+    const listener = yield* openNetworkListener(
+      { port: 0, allowMissingOrigin: true },
+      networkApplication,
+    ).pipe(Effect.provideContext(backend.context));
+    assert.equal(listener.address._tag, "InetAddressV4");
+    const { client } = yield* connectClient(
+      `ws://127.0.0.1:${listener.address.port}${listener.path}`,
+    );
+    const sessionId = crypto.randomUUID();
+    const stale = yield* client["savedDrafts.create"]({
+      sessionId,
+      projectPath: "/project",
+      title: "Old draft",
+      text: "Keep this input unchanged",
+      attachments: [],
+      configuration: {
+        provider: "antigravity",
+        modelId: "gemini",
+        thinkingLevel: "off",
+        fastMode: false,
+      },
+    });
+    const rejected = yield* client["savedDrafts.activate"]({
+      sessionId,
+      expectedRevision: stale.revision,
+    }).pipe(Effect.flip);
+    assert.match(rejected.message, /choose another model/i);
+    assert.deepEqual(
+      (yield* client["savedDrafts.list"]({})).find((draft) => draft.sessionId === sessionId),
+      stale,
+    );
+    const updated = yield* client["savedDrafts.update"]({
+      record: {
+        ...stale,
+        configuration: {
+          provider: "test",
+          modelId: "controlled",
+          thinkingLevel: "off",
+          fastMode: false,
+        },
+      },
+      expectedRevision: stale.revision,
+    });
+    const activated = yield* client["savedDrafts.activate"]({
+      sessionId,
+      expectedRevision: updated.revision,
+    });
+    assert.equal(activated.record.status, "activated");
+    assert.equal(yield* Queue.take(backend.started), stale.text);
+  }),
+);
+
 it.live.each(["active", "interrupted"] as const)(
   "two network clients share revisions and send exactly one Pi turn (%s claim)",
   (mode) =>
@@ -23,16 +86,7 @@ it.live.each(["active", "interrupted"] as const)(
       });
       const listener = yield* openNetworkListener(
         { port: 0, allowMissingOrigin: true },
-        {
-          homeDirectory: "/home/test",
-          cakeChat: {
-            agentDirectory: "/agent",
-            location: cakeChatLocations.make({
-              homeDirectory: "/home/test",
-              sessionDirectory: "/chat",
-            }),
-          },
-        },
+        networkApplication,
       ).pipe(Effect.provideContext(backend.context));
       assert.equal(listener.address._tag, "InetAddressV4");
       const url = `ws://127.0.0.1:${listener.address.port}${listener.path}`;

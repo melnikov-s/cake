@@ -1,4 +1,5 @@
 import { Predicate } from "effect";
+import { isRetiredModel, retiredModelMessage } from "../../contracts/model-presets/retired-model";
 import {
   cakeDefaultModelConfiguration,
   modelPresetConfiguration,
@@ -29,6 +30,11 @@ export const cakeModelCatalog = (
 
 const DEFAULT: CakeModelChoice = { source: "default" };
 
+function requireActiveSelection(selection: ExplicitCakeModelSelection) {
+  if (isRetiredModel(selection)) throw new Error(retiredModelMessage);
+  return selection;
+}
+
 /**
  * Resolves one snapshot of Cake-owned preset configuration at operation execution time.
  *
@@ -52,7 +58,7 @@ export function resolveCakeModelSelection(
       catalog,
       caller,
     );
-  if (!Predicate.isString(selection)) return { ...selection };
+  if (!Predicate.isString(selection)) return requireActiveSelection({ ...selection });
 
   const matches = catalog.presets.filter((preset) => preset.name === selection);
   if (matches.length === 0)
@@ -61,7 +67,7 @@ export function resolveCakeModelSelection(
     );
   if (matches.length > 1)
     throw new Error(`Model preset name "${selection}" is ambiguous. Rename the duplicate presets.`);
-  return modelPresetConfiguration(matches[0]!);
+  return requireActiveSelection(modelPresetConfiguration(matches[0]!));
 }
 
 /**
@@ -77,14 +83,14 @@ export function resolveCakeModelChoice(
   const findPreset = (id: string | undefined) => catalog.presets.find((preset) => preset.id === id);
   switch (source.source) {
     case "model":
-      return { ...source.model };
+      return requireActiveSelection({ ...source.model });
     case "utility": {
       const utility = catalog.utilityModel;
       if (!utility)
         throw new Error(
           "The chosen model is the utility model, but no utility model is configured. Configure one in Settings or choose another model.",
         );
-      return { ...utility, fastMode: false };
+      return requireActiveSelection({ ...utility, fastMode: false });
     }
     case "preset": {
       const preset = findPreset(source.presetId);
@@ -92,7 +98,7 @@ export function resolveCakeModelChoice(
         throw new Error(
           "The chosen model preset no longer exists. Choose another model in Settings → Cake Chat.",
         );
-      return modelPresetConfiguration(preset);
+      return requireActiveSelection(modelPresetConfiguration(preset));
     }
     case "default":
     case "inherit": {
@@ -103,7 +109,7 @@ export function resolveCakeModelChoice(
           ? (callerConfiguration ?? defaultConfiguration)
           : (defaultConfiguration ?? callerConfiguration);
       if (!resolved) throw new Error(missingCakeDefaultModel);
-      return resolved;
+      return requireActiveSelection(resolved);
     }
   }
 }

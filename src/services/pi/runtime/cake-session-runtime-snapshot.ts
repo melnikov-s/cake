@@ -37,7 +37,6 @@ export interface CakeSessionRuntimeSnapshotInput {
   readonly settingsManager: SettingsManager;
   readonly models: ModelOption[];
   readonly streamingParts: readonly UiPart[];
-  readonly externalStreaming?: boolean;
   readonly queuedParts: readonly UiPart[];
   readonly transientParts: readonly UiPart[];
   readonly fastMode: boolean;
@@ -56,7 +55,7 @@ export function projectCakeSessionRuntimeSnapshot(
 ): ConversationSnapshot {
   const { session, settingsManager } = input;
   const branchParts = projectConversationDisplay(session.sessionManager, {
-    live: session.isStreaming || input.externalStreaming,
+    live: session.isStreaming,
   });
   const tools = runtimeSystemTools(session);
   const parts = [
@@ -96,7 +95,7 @@ export function projectCakeSessionRuntimeSnapshot(
       }),
       reloadPending: input.reloadPending,
     } satisfies PiSettings,
-    streaming: session.isStreaming || Boolean(input.externalStreaming),
+    streaming: session.isStreaming,
     diagnostics: [...input.diagnostics],
     commands: input.auxiliary
       ? []
