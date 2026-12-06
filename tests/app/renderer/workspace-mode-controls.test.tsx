@@ -350,18 +350,11 @@ describe("Workspace mode navigation", () => {
       expect(separator.classList.contains("w-px")).toBe(true);
       expect(tools.querySelector('[aria-hidden="true"].w-px')).toBeNull();
       expect(actions.classList.contains("overflow-x-auto")).toBe(true);
-      const project = screen.queryByRole("navigation", { name: "Project identity" });
-      const breadcrumb = screen.queryByRole("navigation", { name: "Conversation breadcrumb" });
-      if (mode === "chat") {
-        expect(header.contains(project)).toBe(true);
-        expect(project?.textContent).toBe("Project");
-        expect(document.querySelector('[data-slot="workspace-header"]')).toBeNull();
-        expect(breadcrumb).toBeNull();
-      } else {
-        expect(project).toBeNull();
-        expect(breadcrumb?.closest('[data-slot="workspace-title"]')).not.toBeNull();
-        expect(header.contains(breadcrumb)).toBe(false);
-      }
+      const project = screen.getByRole("navigation", { name: "Project identity" });
+      expect(header.contains(project)).toBe(true);
+      expect(project.textContent).toBe("Project");
+      expect(document.querySelector('[data-slot="workspace-header"]')).toBeNull();
+      expect(screen.queryByRole("navigation", { name: "Conversation breadcrumb" })).toBeNull();
       return {
         header: header.className,
         titleRow: header.firstElementChild!.className,

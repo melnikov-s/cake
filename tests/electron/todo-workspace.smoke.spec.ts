@@ -10,7 +10,7 @@ import { openProjectChat } from "./fixtures/workspace-navigation";
 const repository = resolve(import.meta.dirname, "../..");
 
 for (const mode of ["Browser Mode", "VS Code"] as const) {
-  test(`${mode} shows chat instead of the active to-do pane and preserves selection`, async () => {
+  test(`${mode} switches between Chat and To-dos without losing the draft or selection`, async () => {
     const directory = await mkdtemp(join(tmpdir(), "cake-todo-workspace-"));
     const project = join(directory, "project");
     const cakeHome = join(directory, "cake");
@@ -69,7 +69,9 @@ for (const mode of ["Browser Mode", "VS Code"] as const) {
         },
       });
       const page = await app.firstWindow();
-      await page.setViewportSize({ width: 1500, height: 900 });
+      await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0]!.setContentSize(1500, 900),
+      );
       // Launch starts in global Cake Chat (40566199); open the Project Chat from the rail.
       await openProjectChat(page, "Project");
       await expect(
@@ -83,6 +85,7 @@ for (const mode of ["Browser Mode", "VS Code"] as const) {
         name: `Focus to-do: ${title}`,
         exact: true,
       });
+      await workspace.getByRole("button", { name: title, exact: true }).hover();
       await selected.click();
       await expect(selected).toHaveAttribute("aria-pressed", "true");
       const readTodos = async () =>
@@ -99,7 +102,7 @@ for (const mode of ["Browser Mode", "VS Code"] as const) {
           exact: true,
         }),
       ).toBeVisible();
-      // Tool modes share the companion pane, which shows Chat rather than the to-do list.
+      // Tool modes start on Chat and can switch to the same To-dos list.
       const companion = page.getByRole("group", { name: "Companion content", exact: true });
       await expect(companion.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute(
         "aria-pressed",
@@ -112,6 +115,11 @@ for (const mode of ["Browser Mode", "VS Code"] as const) {
       await composer.pressSequentially("Continue reviewing");
       await expect(composer).toHaveValue("Continue reviewing");
       await expect(composer).toBeFocused();
+      await companion.getByRole("button", { name: /^To-dos\b/ }).press("Enter");
+      await expect(todoList).toBeVisible();
+      await expect(composer).toBeHidden();
+      await companion.getByRole("button", { name: "Chat", exact: true }).press("Space");
+      await expect(composer).toHaveValue("Continue reviewing");
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
       await page.getByRole("button", { name: "Main", exact: true }).click();
       await expect(todoList).toBeVisible();

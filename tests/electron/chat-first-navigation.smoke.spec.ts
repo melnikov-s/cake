@@ -124,9 +124,10 @@ test("project home and native Browser keep conversation drafts and route To-do c
       "Keyboard Editing & Navigation",
     );
 
-    // The tool companion has Chat in place of To-dos; return to Main for the owning list.
+    // The same owning list is available beside the tool and in Main.
     const companionTabs = page.getByRole("group", { name: "Companion content", exact: true });
-    await expect(companionTabs.getByRole("button", { name: "Todos", exact: true })).toHaveCount(0);
+    await companionTabs.getByRole("button", { name: /^To-dos\b/ }).click();
+    await expect(page.getByRole("searchbox", { name: "Search to-dos" })).toBeVisible();
     await page.getByRole("button", { name: "Main", exact: true }).click();
     const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
     await workspace.getByRole("button", { name: /^To-dos/ }).click();

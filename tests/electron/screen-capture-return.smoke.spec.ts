@@ -118,8 +118,8 @@ test("capture handoff reveals and focuses Chat without leaving Browser or VS Cod
       const workspace = page.getByRole("region", { name: `${mode} workspace` });
       await expect(workspace).toBeVisible();
       const tabs = page.getByRole("group", { name: "Companion content", exact: true });
-      for (const tab of ["Sessions", "Todos", "Chat"] as const) {
-        await tabs.getByRole("button", { name: tab, exact: true }).click();
+      for (const tab of [/^(?:Project|All) Sessions\b/, /^To-dos\b/, /^Chat$/]) {
+        await tabs.getByRole("button", { name: tab }).click();
         const overlay = await openCapture();
         const closed = overlay.waitForEvent("close");
         await overlay.getByRole("button", { name: "Attach full display", exact: true }).click();

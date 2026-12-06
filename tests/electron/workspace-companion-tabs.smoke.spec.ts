@@ -239,12 +239,12 @@ for (const theme of ["dark", "light"] as const) {
       const strip = page.getByRole("group", { name: "Companion content", exact: true });
       const companionHeader = strip.locator("..").locator("..");
       const chat = strip.getByRole("button", { name: "Chat", exact: true });
-      await expect(strip.getByRole("button", { name: /^To-?dos$/ })).toHaveCount(0);
+      const todos = strip.getByRole("button", { name: /^To-dos\b/ });
       const sessions = strip.getByRole("button", {
-        name: /^(?:Project|All) Sessions$/,
+        name: /^(?:Project|All) Sessions\b/,
         exact: true,
       });
-      const mine = strip.getByRole("button", { name: "My Sessions", exact: true });
+      const mine = strip.getByRole("button", { name: /^My Sessions\b/, exact: true });
       // The strip chooses its compact stage on the next layout measurement after a resize.
       const checkAlignment = () =>
         expect(async () => {
@@ -267,6 +267,8 @@ for (const theme of ["dark", "light"] as const) {
       await page.keyboard.press("Enter");
       await expect(sessions).toHaveAttribute("aria-pressed", "true");
       await expect(chat).toHaveAttribute("aria-pressed", "false");
+      await page.keyboard.press("Shift+Tab");
+      await expect(todos).toBeFocused();
       await page.keyboard.press("Shift+Tab");
       await expect(chat).toBeFocused();
       await page.keyboard.press("Space");

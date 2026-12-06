@@ -47,7 +47,7 @@ export const AppShellLayout = observer(function AppShellLayout({
   const session = root.workspaceSession;
   const conversationPaneVisible = Boolean(session) && !shell.applicationSurface;
   const titleBarProjectPath =
-    conversationPaneVisible && !workspaceMode && !root.props.browserHost
+    conversationPaneVisible && workspaceMode !== "canvas" && !root.props.browserHost
       ? root.workspaceProjectPath
       : undefined;
   const projectIdentityInTitleBar = Boolean(titleBarProjectPath);
@@ -216,6 +216,7 @@ export const AppShellLayout = observer(function AppShellLayout({
                 className={cn(
                   "flex h-full min-h-0 min-w-0 flex-col",
                   !applicationView &&
+                    !workspaceMode &&
                     "overflow-hidden rounded-[10px] border border-hairline bg-background shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] max-[700px]:rounded-none max-[700px]:border-0 max-[700px]:shadow-none",
                 )}
               >

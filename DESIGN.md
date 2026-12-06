@@ -87,8 +87,8 @@ legacy sessions fall back to their last activity time. The permanent global Cake
 is not a session row. Resolved disclosure, count, and paging belong to each project's archive.
 Only the selected project shows Auto-merge in Delegated, if eligible. Its
 conversations also show the switch in expanded composer Activity while work is
-running. In Code, Browser, and Canvas, Chat replaces To-dos in the Workspace strip
-and shows the same conversation. Widgets opens the chosen full-pane widget, or the
+running. In Code, Browser, and Canvas, the same Workspace strip also offers Chat,
+which shows the focused conversation without duplicating it in Main. Widgets opens the chosen full-pane widget, or the
 first applicable widget if none is chosen. Its chevron changes or clears the choice.
 The choice survives tab switches and relaunch; applicable widgets keep their view
 state across tab switches and release their views when leaving scope. As the pane
@@ -106,8 +106,9 @@ pane and the Workspace strip separately within the right pane. Follow the split 
 resizes or closes. In desktop project conversations, put the project icon and
 name next to the history controls in the title bar. The project opens Project
 Chat; the conversation identity dock keeps the session title and its ownership
-path below the composer. Code, Browser, and Canvas retain their own headers
-inside the same shell. The shared
+path below the composer. Code and Browser keep the project identity in the same
+title bar and retain their tool controls and companion conversation title below.
+Canvas retains its own header inside the shell. The shared
 [workspace chat layout](src/renderer/components/workspace-chat-layout.tsx) can keep
 the same focused conversation beside its tool surface; it is not an arbitrary
 multi-conversation split. Reuse these layouts rather than imposing a second shell.

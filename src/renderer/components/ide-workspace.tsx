@@ -170,7 +170,11 @@ export const IdeWorkspace = observer(function IdeWorkspace({
           </div>
         </div>
       }
-      workspaceHeader={<WorkspaceHeader title={headerLeading}>{headerActions}</WorkspaceHeader>}
+      workspaceHeader={
+        <WorkspaceHeader title={headerLeading} projectFallback>
+          {headerActions}
+        </WorkspaceHeader>
+      }
       workspaceLabel="VS Code workspace"
       chatSidebarVisible={editor.chatSidebarVisible}
       chatSidebarReplacement={

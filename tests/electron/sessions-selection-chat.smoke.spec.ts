@@ -91,7 +91,7 @@ test("Sessions selections reveal and focus the selected Chat without leaving its
       await expect(input).toBeFocused();
     };
     const sessions = async () => {
-      await tabs.getByRole("button", { name: /^(?:Project|All) Sessions$/, exact: true }).click();
+      await tabs.getByRole("button", { name: /^(?:Project|All) Sessions\b/, exact: true }).click();
       await expect(
         page.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true }),
       ).toBeVisible();
@@ -146,11 +146,10 @@ test("Sessions selections reveal and focus the selected Chat without leaving its
       await expectChat("target", mode, `${mode} target draft`);
       await page.screenshot({ path: testInfo.outputPath(`sessions-selected-chat-${mode}.png`) });
       // Tab switching itself must not be globally forced back to Chat.
-      await tabs.getByRole("button", { name: "My Sessions", exact: true }).click();
-      await expect(tabs.getByRole("button", { name: "My Sessions", exact: true })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
+      await tabs.getByRole("button", { name: /^My Sessions\b/, exact: true }).click();
+      await expect(
+        tabs.getByRole("button", { name: /^My Sessions\b/, exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
       // Permanent Project Chat uses the other Sessions-row component.
       const homeInput = page.getByRole("combobox", { name: "Message Project Chat", exact: true });
       const selectHome = async () => {

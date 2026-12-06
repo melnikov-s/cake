@@ -81,9 +81,15 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     const companion = page.getByRole("complementary", { name: "Current conversation companion" });
     const main = page.locator('[data-slot="workspace-surface"]');
     const expectGeometry = async (primary = main, pane?: Locator) => {
-      const inChat = primary === main;
-      await expect(inChat ? projectIdentity : paneTitle).toContainText("Widget workspace");
-      await expect(inChat ? paneTitle : projectIdentity).toHaveCount(0);
+      const canvas = (await primary.getAttribute("aria-label")) === "Project Canvas workspace";
+      await expect(canvas ? paneTitle : projectIdentity).toHaveText("Widget workspace");
+      await expect(canvas ? projectIdentity : paneTitle).toHaveCount(0);
+      if (!canvas) {
+        await expect(
+          projectIdentity.getByRole("button", { name: "Widget workspace", exact: true }),
+        ).toBeVisible();
+        await expect(projectIdentity.locator('[data-slot="avatar"]')).toBeVisible();
+      }
       const geometry = await modes.evaluate((element) => {
         const mode = element.getBoundingClientRect();
         const header = element.closest('[data-slot="workspace-native-header"]')!;
@@ -93,7 +99,9 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
           .querySelector('[aria-label="Conversation history"]')!
           .getBoundingClientRect();
         const controls = document.querySelector('[data-slot="window-controls-drag-region"]')!;
+        const toggle = document.querySelector('[data-slot="shell-workspace-controls"]')!;
         return {
+          clearsToggle: mode.right <= toggle.getBoundingClientRect().left,
           clearsControls: mode.left >= controls.getBoundingClientRect().right,
           titleInPlace: project
             ? project.getBoundingClientRect().left >= history.right &&
@@ -102,7 +110,12 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
           fits: document.documentElement.scrollWidth === innerWidth,
         };
       });
-      expect(geometry).toMatchObject({ clearsControls: true, titleInPlace: true, fits: true });
+      expect(geometry).toMatchObject({
+        clearsControls: true,
+        clearsToggle: true,
+        titleInPlace: true,
+        fits: true,
+      });
       const center = async (locator: Locator) => {
         const box = (await locator.boundingBox())!;
         return box.x + box.width / 2;
@@ -116,15 +129,14 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
             .boundingBox())!;
           const expected = Math.max(
             await center(primary),
-            history.x + history.width + mode.width / 2 + (inChat ? 72 : 0),
+            history.x + history.width + mode.width / 2 + (canvas ? 0 : 72),
           );
           return Math.abs(mode.x + mode.width / 2 - expected);
         })
         .toBeLessThan(1.1);
       if (pane) {
         const strip = pane.locator('[data-slot="workspace-tab-strip"]');
-        const surface =
-          pane === workspace ? pane.locator('[data-slot="workspace-navigator-surface"]') : pane;
+        const surface = pane.locator('[data-slot="workspace-navigator-surface"]');
         await expect
           .poll(async () => {
             const tabs = await strip.evaluate((element) => {
@@ -177,6 +189,36 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     await expectGeometry(main, workspace);
     await expect(widgets).toHaveText("Widgets");
     await screenshot("workspace-chat-todos.png");
+    const surfaceStyle = (pane: Locator) =>
+      pane.locator('[data-slot="workspace-navigator-surface"]').evaluate((surface) => {
+        const { backgroundColor, borderRadius, borderWidth, boxShadow } = getComputedStyle(surface);
+        const header = surface.querySelector("header")!.getBoundingClientRect();
+        const input = surface
+          .querySelector('[aria-label="Search to-dos"]')!
+          .getBoundingClientRect();
+        return {
+          backgroundColor,
+          borderRadius,
+          borderWidth,
+          boxShadow,
+          headerHeight: header.height,
+          searchOffset: input.top - header.top,
+          searchInset: input.left - header.left,
+        };
+      });
+    const chatStyle = await surfaceStyle(workspace);
+    const supportingNames = [/^To-dos\b/, /^Project Sessions\b/, /^My Sessions\b/];
+    const tabNames = (pane: Locator) =>
+      Promise.all(
+        supportingNames.map((name) =>
+          pane
+            .getByRole("button", { name })
+            .filter({ visible: true })
+            .first()
+            .getAttribute("aria-label"),
+        ),
+      );
+    const chatNames = await tabNames(workspace.getByRole("group", { name: "Workspace content" }));
 
     await widgets.press("Enter");
     await expect(widgets).toBeFocused();
@@ -249,9 +291,56 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
       const chat = companion.getByRole("button", { name: "Chat", exact: true });
       const widgets = companion.getByRole("button", { name: "Widgets", exact: true });
       await expect(chat).toHaveAttribute("aria-pressed", "true");
-      await expect(companion.getByRole("button", { name: /^To-?dos/ })).toHaveCount(0);
       await expect(composer).toHaveValue("Keep this Project Chat draft");
       await expectGeometry(tool, companion);
+      if (button !== "Project Canvas") {
+        const split = page.getByRole("separator", { name: "Resize current session sidebar" });
+        await split.press("Home");
+        for (let i = 0; i < 7; ++i) await split.press("Shift+ArrowLeft");
+        const tabs = companion.getByRole("group", { name: "Companion content" });
+        expect(await tabNames(tabs)).toEqual(chatNames);
+        const toolTodos = tabs.getByRole("button", { name: supportingNames[0] });
+        await toolTodos.press("Enter");
+        await expect(toolTodos).toBeFocused();
+        await expect(toolTodos).toHaveAttribute("aria-pressed", "true");
+        await expect(composer).toBeHidden();
+        await expect(
+          companion.getByRole("button", { name: item.title, exact: true }),
+        ).toBeVisible();
+        expect(await surfaceStyle(companion)).toEqual(chatStyle);
+        await expectGeometry(tool, companion);
+        const modeName = button === "Browser" ? "browser" : "code";
+        if (button === "VS Code") await expect(tool.getByText(/^Starting VS Code/)).toBeHidden();
+        await screenshot(`workspace-${modeName}-todos.png`);
+        await tabs.getByRole("button", { name: supportingNames[1] }).click();
+        await expect(
+          companion.getByText("Review release checklist", { exact: true }),
+        ).toBeVisible();
+        await tabs.getByRole("button", { name: supportingNames[2] }).click();
+        await expect(companion.getByText("Verify build output", { exact: true })).toBeVisible();
+        await resizeWindow(760);
+        await expect.poll(() => page.evaluate(() => innerWidth)).toBe(760);
+        await expectGeometry(tool, companion);
+        await split.press("Home");
+        await expect(tabs.locator("..")).toHaveAttribute("data-stage", /^(icons|overflow)$/);
+        // Compact tabs still accept pointer and keyboard activation.
+        await toolTodos.click();
+        await expect(companion.getByRole("searchbox", { name: "Search to-dos" })).toBeVisible();
+        const compact = await tabs.evaluate((row) => ({
+          content: row.scrollWidth,
+          visible: row.clientWidth,
+          strip: row.parentElement!.clientWidth,
+          stage: row.parentElement!.dataset.stage,
+        }));
+        expect(compact.content, JSON.stringify(compact)).toBeLessThanOrEqual(compact.visible);
+        await expect(tabs.getByRole("button", { name: supportingNames[2] })).toHaveText("3");
+        await expectGeometry(tool, companion);
+        await screenshot(`workspace-${modeName}-narrow.png`);
+        await chat.press("Space");
+        await expect(composer).toHaveValue("Keep this Project Chat draft");
+        await resizeWindow(1360);
+        for (let i = 0; i < 7; ++i) await split.press("Shift+ArrowLeft");
+      }
       if (button === "Project Canvas") {
         const split = page.getByRole("separator", { name: "Resize current session sidebar" });
         const before = (await companion.boundingBox())!.width;

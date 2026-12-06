@@ -193,7 +193,11 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
   return (
     <WorkspaceChatLayout
       workspace={workspace}
-      workspaceHeader={<WorkspaceHeader title={headerLeading}>{headerActions}</WorkspaceHeader>}
+      workspaceHeader={
+        <WorkspaceHeader title={headerLeading} projectFallback>
+          {headerActions}
+        </WorkspaceHeader>
+      }
       workspaceLabel="Browser workspace"
       chatSidebarVisible={browser.chatSidebarVisible}
       chatSidebarWidth={browser.chatSidebarWidth}

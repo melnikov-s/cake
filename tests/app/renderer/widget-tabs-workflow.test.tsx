@@ -10,7 +10,6 @@ import type { WidgetAttachment } from "../../../src/contracts/widgets/widget-att
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { WidgetTabHost } from "../../../src/renderer/components/widget-tab-host";
 import { WorkspaceNavigator } from "../../../src/renderer/components/workspace-navigator";
-import { WorkspaceCompanion } from "../../../src/renderer/components/workspace-companion";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { widgetInstance } from "../helpers/widget-instance";
 import { stubWorkspaceTabGeometry } from "../helpers/workspace-tab-geometry";
@@ -151,13 +150,7 @@ it("preserves one active view per global tab through keyboard/built-in/context/c
     <StrictMode>
       <StoreProvider store={fixture.root}>
         <WidgetTabHost>
-          {companion ? (
-            <WorkspaceCompanion>
-              <div>Chat fixture</div>
-            </WorkspaceCompanion>
-          ) : (
-            <WorkspaceNavigator />
-          )}
+          <WorkspaceNavigator companionChat={companion ? <div>Chat fixture</div> : undefined} />
         </WidgetTabHost>
       </StoreProvider>
     </StrictMode>

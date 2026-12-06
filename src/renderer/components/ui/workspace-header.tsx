@@ -45,13 +45,20 @@ export function WorkspaceHeader({
   title,
   titleLeading,
   compact = false,
+  projectFallback = false,
   children,
 }: {
   title: ReactNode;
   titleLeading?: ReactNode;
   compact?: boolean;
+  /** Tool breadcrumb displayed only where the shell does not show the project. */
+  projectFallback?: boolean;
   children: ReactNode;
 }) {
+  const chrome = useContext(WorkspaceChromeContext);
+  if (projectFallback && chrome?.projectIdentityInTitleBar) {
+    return <WorkspaceActions>{children}</WorkspaceActions>;
+  }
   return (
     <header
       data-slot="workspace-header"

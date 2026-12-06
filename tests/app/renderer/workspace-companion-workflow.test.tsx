@@ -117,10 +117,8 @@ it.each(["browser", "vscode"] as const)(
       screen.getByRole("complementary", { name: "Current conversation companion" }),
     );
     const tabs = within(companion.getByRole("group", { name: "Companion content" }));
-    const surface = document.querySelector('[data-slot="workspace-companion-content"]')!;
-    expect(surface.classList.contains("bg-inspector")).toBe(false);
     expect(tabs.getByRole("button", { name: "Chat" }).getAttribute("aria-pressed")).toBe("true");
-    expect(tabs.queryByRole("button", { name: /^To-?dos$/ })).toBeNull();
+    const todoTab = tabs.getByRole("button", { name: "To-dos 1" });
     const openTodos = () =>
       act(async () => {
         expect(
@@ -130,10 +128,9 @@ it.each(["browser", "vscode"] as const)(
           }),
         ).toMatchObject({ ok: true, workspace: { visible: true, mode: "todos" } });
       });
-    await openTodos();
-    // The explicit To-dos action still opens the owning project's list.
+    await fixture.user.click(todoTab);
+    expect(todoTab.getAttribute("aria-pressed")).toBe("true");
     expect(await companion.findByText("Shared with Project Chat")).toBeDefined();
-    expect(surface.classList.contains("bg-inspector")).toBe(true);
     await fixture.user.click(
       companion.getByRole("button", { name: "Mark done: Project-owned task" }),
     );
@@ -146,8 +143,7 @@ it.each(["browser", "vscode"] as const)(
         expect.anything(),
       ),
     );
-    await fixture.user.click(tabs.getByRole("button", { name: /^(?:Project|All) Sessions$/ }));
-    expect(surface.classList.contains("bg-inspector")).toBe(true);
+    await fixture.user.click(tabs.getByRole("button", { name: /^(?:Project|All) Sessions\b/ }));
     expect(
       within(companion.getByRole("region", { name: /^(?:Project|All) Sessions$/ })).getByText(
         "Editor conversation",
@@ -162,11 +158,10 @@ it.each(["browser", "vscode"] as const)(
         }),
       ).toMatchObject({ ok: true, workspace: { visible: true, mode: "my-sessions" } });
     });
-    const mine = tabs.getByRole("button", { name: "My Sessions" });
+    const mine = tabs.getByRole("button", { name: /^My Sessions\b/ });
     expect(mine.getAttribute("aria-pressed")).toBe("true");
     expect(companion.getByText("Cross-project conversation")).toBeTruthy();
     await fixture.user.click(tabs.getByRole("button", { name: "Chat" }));
-    expect(surface.classList.contains("bg-inspector")).toBe(false);
     expect(tabs.getByRole("button", { name: "Chat" }).getAttribute("aria-pressed")).toBe("true");
     await openTodos();
     expect(companion.getByRole("searchbox", { name: "Search to-dos" })).toBeDefined();

@@ -9,7 +9,7 @@ import {
 import { cn } from "../lib/utils";
 import { MIN_WORKSPACE_PANEL_WIDTH } from "../lib/workspace-panel-geometry";
 import { ResizeHandle } from "./ui/resize-handle";
-import { WorkspaceCompanion } from "./workspace-companion";
+import { WorkspaceNavigator } from "./workspace-navigator";
 import { PopoverBoundaryContext } from "./ui/popover";
 import { WorkspaceChromeContext } from "./ui/workspace-header";
 
@@ -55,9 +55,12 @@ export function WorkspaceChatLayout({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  // Tool modes allow the conversation to fill all but the splitter's last 5px.
-  // Reading surfaces can reserve more room without altering the preferred width.
-  const chatSidebarMax = Math.max(0, width - (dedicatedChatSidebar?.minWorkspaceWidth ?? 5));
+  const inset = Boolean(chrome && workspaceHeader && !dedicatedChatSidebar);
+  // Tool modes can prioritize the companion, leaving only the gap and room for
+  // the splitter. Reading surfaces can reserve more without changing the preferred width.
+  const primaryReserve = dedicatedChatSidebar?.minWorkspaceWidth ?? (inset ? 13 : 5);
+  const chatSidebarMax = Math.max(0, width - primaryReserve);
+  const sidebarClassName = "w-[var(--workspace-chat-sidebar-width)] shrink-0";
   const visibleChatSidebarWidth = Math.min(chatSidebarWidth, chatSidebarMax);
   const workspaceStyle: CSSProperties & Record<"--workspace-chat-sidebar-width", string> = {
     "--workspace-chat-sidebar-width": `${visibleChatSidebarWidth}px`,
@@ -67,7 +70,8 @@ export function WorkspaceChatLayout({
     <main
       ref={workspaceRef}
       className={cn(
-        "relative flex h-full min-h-0 w-full overflow-hidden bg-background text-foreground",
+        "relative flex h-full min-h-0 w-full overflow-hidden text-foreground",
+        inset ? "bg-chassis" : "bg-background",
         // Cross-origin widget frames otherwise swallow drag events even after
         // pointer capture. Restore their interaction as soon as resizing ends.
         resizing && "cursor-col-resize select-none [&_iframe]:pointer-events-none",
@@ -76,12 +80,17 @@ export function WorkspaceChatLayout({
       style={workspaceStyle}
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="relative flex min-h-0 min-w-0 flex-1">
-          {/* The companion may take all but 5px; clip the tool surface so its toolbar never
-              spills over the companion's tabs and intercepts their clicks. */}
+        <div
+          className={cn("relative flex min-h-0 min-w-0 flex-1", inset && "gap-2 max-[700px]:gap-0")}
+        >
+          {/* Clip a very narrow tool surface so its toolbar never intercepts the companion's tabs. */}
           <section
             ref={workspaceHeader ? chrome?.setToolPane : undefined}
-            className="flex min-w-0 flex-1 flex-col overflow-hidden"
+            className={cn(
+              "flex min-w-0 flex-1 flex-col overflow-hidden",
+              inset &&
+                "rounded-[10px] border border-hairline bg-background shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] max-[700px]:rounded-none max-[700px]:border-0 max-[700px]:shadow-none",
+            )}
             aria-label={workspaceLabel}
           >
             <PopoverBoundaryContext.Provider value={companionRef}>
@@ -92,7 +101,10 @@ export function WorkspaceChatLayout({
           {chatSidebarVisible || chatSidebarReplacement ? (
             <>
               <ResizeHandle
-                className="right-[calc(var(--workspace-chat-sidebar-width)-5px)]"
+                className={cn(
+                  "right-[calc(var(--workspace-chat-sidebar-width)-5px)]",
+                  inset && "min-[701px]:right-[calc(var(--workspace-chat-sidebar-width)-1px)]",
+                )}
                 label={
                   dedicatedChatSidebar
                     ? `Resize ${dedicatedChatSidebar.label}`
@@ -112,20 +124,29 @@ export function WorkspaceChatLayout({
                 onResizeStart={() => setResizing(true)}
                 onResizeEnd={() => setResizing(false)}
               />
-              <aside
-                id={dedicatedChatSidebar ? undefined : "workspace-companion"}
-                ref={companionRef}
-                data-popover-boundary
-                aria-label={dedicatedChatSidebar?.label ?? "Current conversation companion"}
-                className="@container/session-pane flex w-[var(--workspace-chat-sidebar-width)] min-w-0 shrink-0 flex-col border-l border-hairline bg-background"
-              >
-                {chatSidebarReplacement ??
-                  (dedicatedChatSidebar ? (
-                    chatSidebar
-                  ) : (
-                    <WorkspaceCompanion>{chatSidebar}</WorkspaceCompanion>
-                  ))}
-              </aside>
+              {chatSidebarReplacement || dedicatedChatSidebar ? (
+                <aside
+                  id={dedicatedChatSidebar ? undefined : "workspace-companion"}
+                  ref={companionRef}
+                  data-popover-boundary
+                  aria-label={dedicatedChatSidebar?.label ?? "Current conversation companion"}
+                  className={cn(
+                    "@container/session-pane flex min-w-0 flex-col bg-background",
+                    sidebarClassName,
+                    inset
+                      ? "overflow-hidden rounded-[10px] border border-hairline max-[700px]:rounded-none max-[700px]:border-0"
+                      : "border-l border-hairline",
+                  )}
+                >
+                  {chatSidebarReplacement ?? chatSidebar}
+                </aside>
+              ) : (
+                <WorkspaceNavigator
+                  ref={companionRef}
+                  className={cn("@container/session-pane", sidebarClassName)}
+                  companionChat={chatSidebar}
+                />
+              )}
             </>
           ) : null}
         </div>

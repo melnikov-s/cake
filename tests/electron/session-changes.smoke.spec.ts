@@ -250,7 +250,7 @@ test("VS Code Changes replaces shown and hidden companions outside the native ed
           .toBeGreaterThan(original!.width);
       } else
         await companion
-          .getByRole("button", { name: /^(?:Project|All) Sessions$/, exact: true })
+          .getByRole("button", { name: /^(?:Project|All) Sessions\b/, exact: true })
           .click();
       const before = await nativeEditor();
       await toggle.click();
@@ -298,7 +298,7 @@ test("VS Code Changes replaces shown and hidden companions outside the native ed
       if (shown) {
         await expect(companion).toBeVisible();
         await expect(
-          companion.getByRole("button", { name: /^(?:Project|All) Sessions$/, exact: true }),
+          companion.getByRole("button", { name: /^(?:Project|All) Sessions\b/, exact: true }),
         ).toHaveAttribute("aria-pressed", "true");
       } else await expect(companion).toHaveCount(0);
       await expect

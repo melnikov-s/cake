@@ -164,6 +164,6 @@ export async function showTodos(page: Page) {
 /** In Browser and VS Code modes, To-dos/Sessions share the tool companion pane with Chat. */
 export async function showCompanionSessions(page: Page) {
   const strip = page.getByRole("group", { name: "Companion content", exact: true });
-  await strip.getByRole("button", { name: /^(?:Project|All) Sessions$/, exact: true }).click();
+  await strip.getByRole("button", { name: /^(?:Project|All) Sessions\b/, exact: true }).click();
   return strip;
 }

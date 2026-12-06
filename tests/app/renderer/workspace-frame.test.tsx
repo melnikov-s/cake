@@ -415,7 +415,8 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
         );
         observers.forEach((notify) => notify());
       });
-      expect(handle().getAttribute("aria-valuenow")).toBe(mode === "normal" ? "40" : "395");
+      // Tool panes reserve the 8px gutter as well as the splitter.
+      expect(handle().getAttribute("aria-valuenow")).toBe(mode === "normal" ? "40" : "387");
       expect(navigator.widthFor(mode)).toBe(900);
       using restored = createRendererStoreFixture({ snapshot: toSnapshot(f.root) });
       expect(restored.root.workspaceNavigatorStore.widthFor(mode)).toBe(900);
@@ -586,8 +587,9 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
         name,
       });
     const selectToolTab = async () => {
-      if (tab === "todos") act(() => f.root.workspaceNavigatorStore.show("todos"));
-      else await f.user.click(companionTab(/^(?:Project|All) Sessions$/));
+      await f.user.click(
+        companionTab(tab === "todos" ? /^To-dos\b/ : /^(?:Project|All) Sessions\b/),
+      );
     };
     const modeName = mode === "browser" ? "Browser" : "VS Code";
     const programmaticEntry = async () => {
@@ -633,7 +635,7 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
     if (tab === "todos")
       expect(screen.getByRole("searchbox", { name: "Search to-dos" })).toBeDefined();
     else
-      expect(companionTab(/^(?:Project|All) Sessions$/).getAttribute("aria-pressed")).toBe("true");
+      expect(companionTab(/^(?:Project|All) Sessions\b/).getAttribute("aria-pressed")).toBe("true");
 
     await f.user.click(screen.getByRole("button", { name: "Main" }));
     expect(mainTab().getAttribute("aria-pressed")).toBe("true");

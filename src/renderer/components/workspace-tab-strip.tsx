@@ -29,8 +29,8 @@ const measuredStages: readonly MeasuredWorkspaceTabStage[] = ["full", "widget-ic
 
 const tabClassName = (active: boolean, iconOnly: boolean) =>
   cn(
-    "inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-lg border text-xs whitespace-nowrap transition-colors outline-none select-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/40",
-    iconOnly ? "gap-1 px-1.5" : "px-2.5",
+    "inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-lg border text-xs whitespace-nowrap transition-colors outline-none select-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset",
+    iconOnly ? "gap-0.5 px-1" : "px-2.5",
     active
       ? "border-accent/35 bg-accent/15 font-semibold text-accent"
       : "border-transparent font-medium text-muted-foreground hover:bg-foreground/[0.055] hover:text-foreground",
@@ -54,8 +54,12 @@ function TabRow({
       <div
         role={measure ? undefined : "group"}
         aria-label={measure ? undefined : label}
-        // Last resort below the narrowest stage: clip at the edge, never under the widget menu.
-        className="flex min-w-0 items-center gap-1.5 overflow-clip [overflow-clip-margin:4px]"
+        // Very large compact badges can exceed the minimum pane width. Keep
+        // every tab reachable by scrolling or focus without covering the widget menu.
+        className={cn(
+          "flex min-w-0 items-center overflow-x-auto py-0.5 [scrollbar-width:none]",
+          iconOnly ? "gap-1" : "gap-1.5",
+        )}
       >
         {tabs.map((tab) => (
           <button
