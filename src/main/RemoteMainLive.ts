@@ -56,7 +56,6 @@ import { makeWindowStateStorageLive } from "../services/storage/WindowStateStora
 import type { DesktopHostSelection } from "../contracts/desktop/desktop-host-data";
 import type { MainLiveOptions } from "./MainLive";
 import { BootstrapLive } from "./BootstrapLive";
-import { makeRemoteCliDiscoveryLive } from "../local-cli/LocalCliLive";
 
 /** A native desktop, deliberately without BackendLive, Pi, project storage or workers. */
 export const makeRemoteMainLive = (
@@ -144,9 +143,5 @@ export const makeRemoteMainLive = (
     Layer.provide(makeElectronRpcServerProtocolLive(Rpc).pipe(Layer.provide(Clients))),
     Layer.provide(Host),
   );
-  const CliDiscovery = makeRemoteCliDiscoveryLive({
-    profile: options.userData,
-    launch: options.launch,
-  });
-  return Layer.merge(Layer.merge(Host, Endpoint), CliDiscovery);
+  return Layer.merge(Host, Endpoint);
 };

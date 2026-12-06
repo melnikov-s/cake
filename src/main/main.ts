@@ -83,17 +83,10 @@ function startMain() {
   bootstrapTiming.mark("profileClaimedMs");
   const paths = resolveCakePaths({ piAgentDirectory: piAgentDirectory() });
   const selectedHost = loadDesktopHost(app.getPath("userData"));
-  const debugPort = app.commandLine.getSwitchValue("remote-debugging-port");
   const mainOptions = {
     application: app,
     paths,
     userData: app.getPath("userData"),
-    launch:
-      import.meta.env.DEV || (debugPort !== "" && debugPort !== "0")
-        ? ("debug" as const)
-        : app.isPackaged
-          ? ("release" as const)
-          : ("preview" as const),
     dictationHelperPath:
       process.env.CAKE_ELECTRON_SMOKE === "1" && process.env.CAKE_SMOKE_DICTATION_HELPER
         ? process.env.CAKE_SMOKE_DICTATION_HELPER

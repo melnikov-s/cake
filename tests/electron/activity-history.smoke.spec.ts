@@ -69,6 +69,13 @@ test("Activity reopens durable records and filters, with links into the project 
           at: "2030-01-01T09:02:00.000Z",
           projectPath: paths.project,
         });
+        // Seed the entry left by a previous CLI-enabled version before launching Cake.
+        yield* recordActivity({
+          id: "fixture-historical-cli-tool",
+          kind: "cli-tool",
+          title: "sessions.list",
+          at: "2030-01-01T09:01:00.000Z",
+        });
         yield* recordActivity({
           id: "fixture-resolution",
           kind: "resolution",
@@ -85,12 +92,17 @@ test("Activity reopens durable records and filters, with links into the project 
     application = undefined;
     const { page, activity, dialog } = await launch();
     const rows = dialog.getByRole("list", { name: "Activity events" }).getByRole("listitem");
-    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(6);
     await expect(rows.first()).toContainText("Project Session resolved");
     await expect(rows.nth(1)).toContainText("Worktree merged");
+    await expect(rows.filter({ hasText: "sessions.list" })).toContainText("CLI tool call");
     const screenshot = testInfo.outputPath("activity-history.png");
     await page.screenshot({ path: screenshot, animations: "disabled", scale: "css" });
     await testInfo.attach("Activity history", { path: screenshot, contentType: "image/png" });
+
+    await dialog.getByLabel("Event type").selectOption({ label: "CLI tool calls" });
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("sessions.list");
 
     await dialog.getByLabel("Project", { exact: true }).selectOption(paths.project);
     await dialog.getByLabel("Event type").selectOption("merge");

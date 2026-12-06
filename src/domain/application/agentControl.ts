@@ -259,14 +259,9 @@ export const invoke: (
   input: JsonValue,
   caller?: AgentControlCaller,
   windowConnectionId?: number,
-  source?: "cli",
 ) => Effect.Effect<JsonValue | undefined, AgentControlError, AgentControlServices | Scope.Scope> =
   Effect.fn("AgentControl.invoke")(
-    function* (command, input, caller, windowConnectionId, source) {
-      if (source === "cli" && (caller || windowConnectionId !== undefined))
-        return yield* new AgentControlError({
-          message: "The CLI cannot supply a caller or window.",
-        });
+    function* (command, input, caller, windowConnectionId) {
       if (widgetAttachmentContracts.some((entry) => entry.command === command))
         return yield* widgetAttachments.invoke(command, input);
       if (command === "artifacts.commands") {
@@ -303,7 +298,7 @@ export const invoke: (
       if (!backendAgentCommands.has(command)) return undefined;
       const invocation = yield* Schema.decodeUnknownEffect(BackendAgentInvocation)(
         { name: command, arguments: input },
-        command === "sessions.list" || source === "cli" ? { onExcessProperty: "error" } : undefined,
+        command === "sessions.list" ? { onExcessProperty: "error" } : undefined,
       );
       const fail = (error: string) => toJsonValue({ ok: false, command, error });
       switch (invocation.name) {
@@ -649,7 +644,7 @@ export const invoke: (
           // Redact before query matching/counting, including text rosters. One request-local
           // inventory replaces a serial file read per row without opening any task inputs.
           const protectedSessions =
-            caller?.kind === "cake-chat" || source === "cli"
+            caller?.kind === "cake-chat"
               ? yield* (yield* TaskInputStorage)
                   .recipients()
                   .pipe(Effect.withSpan("sessions.list.redaction"))

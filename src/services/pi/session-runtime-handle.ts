@@ -1222,12 +1222,12 @@ export function createSessionRuntimeHandle(input: {
               message: "Cake operations are unavailable",
             }),
           ),
-    callCakeTool: (command, input, source) =>
+    callCakeTool: (command, input) =>
       shared.runtime.callCakeTool
         ? cancellableRuntimeOperation(
             "callCakeTool",
             (signal) =>
-              shared.runtime.callCakeTool?.(command, input, signal, source) ??
+              shared.runtime.callCakeTool?.(command, input, signal) ??
               Promise.reject(new Error("Cake tool is unavailable")),
           )
         : Effect.fail(

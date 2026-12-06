@@ -5,7 +5,7 @@ import { AutomationId, AutomationRun } from "../automations/automation-data";
 export const activityKinds = [
   "notification",
   "agent-action",
-  "cli-tool",
+  "cli-tool", // Kept for persisted activity from the removed local CLI.
   "session-created",
   "merge",
   "resolution",

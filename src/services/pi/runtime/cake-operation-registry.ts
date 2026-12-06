@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { Schema } from "effect";
 import { cakeToolCallKey } from "./cake-tool-timing";
 import { withCakeOperationDeadline } from "./cake-operation-deadline";
@@ -13,7 +12,6 @@ import {
   type CakeOperationImageContent,
   type CakeOperationImageResult,
   type CakeOperationResult,
-  type UnaffiliatedCakeOperationDispatch,
 } from "../../../contracts/agent/cake-operation";
 import {
   toDraft07JsonSchema,
@@ -312,27 +310,9 @@ export class CakeOperationRegistry {
     return `Unknown Cake command: ${command}\nNearest matches: ${candidates.slice(0, 3).join(", ")}\n\n${this.help()}`;
   }
 
-  /** The same definitions, aliases, validation and results, without a session identity. */
-  invokeUnaffiliated(
-    envelopeInput: unknown,
-    signal: AbortSignal,
-    execute: UnaffiliatedCakeOperationDispatch,
-  ) {
-    return this.invokeWith(
-      envelopeInput,
-      { signal, toolCallId: randomUUID(), runtime: {} },
-      execute,
-    );
-  }
-
-  invoke(envelopeInput: unknown, context: CakeOperationExecutionContext) {
-    return this.invokeWith(envelopeInput, context);
-  }
-
-  private async invokeWith(
+  async invoke(
     envelopeInput: unknown,
     context: CakeOperationExecutionContext,
-    unaffiliated?: UnaffiliatedCakeOperationDispatch,
   ): Promise<CakeOperationInvocation> {
     const envelope = Schema.decodeUnknownSync(cakeToolEnvelopeSchema)(envelopeInput);
     const command = envelope.command ?? "help";
@@ -344,7 +324,7 @@ export class CakeOperationRegistry {
           boundedContext.onUpdate = (value) => {
             if (acceptingUpdates && !signal.aborted) context.onUpdate?.(value);
           };
-        return this.dispatch(command, envelope.input ?? {}, boundedContext, unaffiliated);
+        return this.dispatch(command, envelope.input ?? {}, boundedContext);
       });
     } finally {
       acceptingUpdates = false;
@@ -355,22 +335,7 @@ export class CakeOperationRegistry {
     command: string,
     rawInput: JsonObject,
     context: CakeOperationExecutionContext,
-    unaffiliated?: UnaffiliatedCakeOperationDispatch,
   ): Promise<CakeOperationInvocation> {
-    if (unaffiliated && command === "tools.list")
-      return helpResult(
-        command,
-        "Full Cake Chat operation catalog.",
-        this.definitions().map((operation) => ({
-          command: operation.command,
-          topic: operation.topic,
-          summary: operation.summary,
-          inputSchema: inputJson(operation),
-          ...(operation.outputSchema
-            ? { outputSchema: schemaJson(operation.outputSchema, "output") }
-            : null),
-        })),
-      );
     if (command === "help") return helpResult(command, this.help());
     const topicHelp = this.topicHelp(command);
     if (topicHelp !== undefined) return helpResult(command, topicHelp);
@@ -383,13 +348,8 @@ export class CakeOperationRegistry {
       if (schema !== undefined) return helpResult(command, schema);
     }
     const operation = this.operations.get(command);
-    if (!operation || operation.available?.() === false) {
-      if (unaffiliated)
-        throw new Error(
-          `Unknown Cake command: ${command}. Use tools.list for the global catalog. Tools unique to a Session profile require that live Session's context.`,
-        );
+    if (!operation || operation.available?.() === false)
       return helpResult(command, this.unknown(command));
-    }
     // This boundary excludes model generation, SDK admission/environment acquisition and
     // result settlement/delivery. Do not present these spans as end-to-end tool timing.
     const startedAt = performance.now();
@@ -407,13 +367,7 @@ export class CakeOperationRegistry {
     try {
       const input = decodeOperationInput(operation, rawInput);
       enter("execute");
-      const executionResult = unaffiliated
-        ? await unaffiliated(
-            operation.command,
-            Schema.decodeUnknownSync(jsonObjectSchema)(input),
-            context.signal,
-          )
-        : await operation.execute(input, context);
+      const executionResult = await operation.execute(input, context);
       context.signal.throwIfAborted();
       enter("validate");
       const richResult = isCakeOperationImageResult(executionResult);
@@ -527,9 +481,9 @@ function decodeOperationInput(operation: CakeOperationDefinition, raw: JsonObjec
   }
 }
 
-function helpResult(command: string, text: string, json: JsonValue = text) {
+function helpResult(command: string, text: string) {
   return {
-    json,
+    json: text,
     text,
     content: [{ type: "text" as const, text }],
     details: { protocol: CAKE_OPERATION_PROTOCOL, command, result: text },

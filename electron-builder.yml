@@ -21,8 +21,6 @@ files:
 # electron-builder prunes top-level package READMEs, examples and changelogs.
 # Pi exposes these as runtime documentation and its in-app changelog.
 extraResources:
-  - from: bin/cake
-    to: bin/cake
   - from: node_modules/@earendil-works/pi-coding-agent/README.md
     to: app/node_modules/@earendil-works/pi-coding-agent/README.md
   - from: node_modules/@earendil-works/pi-coding-agent/CHANGELOG.md

@@ -56,9 +56,6 @@ import type {
 import { inputRefsSchema } from "../../contracts/conversations/task-input";
 import { toJsonValue } from "../../utils/to-json-value";
 import { forwardTaskInputControl, safeCoordinatorProjection } from "./taskInputControls";
-import { recordActivity } from "../../services/storage/ActivityHistory";
-import { requireCliAuthority } from "../application/cli-tool-authority";
-import { AgentControlError } from "../application/agentSettings";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
 import {
@@ -989,31 +986,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           ),
       },
       globalControl: {
-        invokeCli:
-          target.sessionId === CAKE_CHAT_SESSION_ID && !sideChatSessionId
-            ? (command, args, signal) =>
-                run(
-                  Effect.scoped(
-                    Effect.gen(function* () {
-                      yield* recordActivity({ kind: "cli-tool", title: command });
-                      yield* requireCliAuthority(command, args);
-                      const result = yield* backendAgentControl.invoke(
-                        command,
-                        args,
-                        undefined,
-                        undefined,
-                        "cli",
-                      );
-                      if (result === undefined)
-                        return yield* new AgentControlError({
-                          message: "No backend handler for this operation.",
-                        });
-                      return yield* safeCoordinatorProjection(result);
-                    }),
-                  ),
-                  { signal },
-                )
-            : undefined,
         // Native forks execute here, not in the renderer's application-control registry.
         // Always register their canonical contract, including for UI-opened chats.
         // Shared VS Code definitions replace renderer-advertised Companion controls.
