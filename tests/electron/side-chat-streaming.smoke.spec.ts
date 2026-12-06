@@ -211,16 +211,21 @@ async function verifySideChat(
       await page.locator('[data-slot="activity-group"] > summary').click();
       await page.getByRole("button", { name: /Reasoning/ }).click();
       const passage = page.getByText("The configuration remains inspectable.", { exact: true });
-      const target = await passage.evaluate((element) => {
+      await passage.scrollIntoViewIfNeeded();
+      const position = await passage.evaluate((element) => {
         const node = element.firstChild!;
         const start = node.textContent!.indexOf("configuration");
         const range = document.createRange();
         range.setStart(node, start);
         range.setEnd(node, start + "configuration".length);
         const rect = range.getBoundingClientRect();
-        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        const bounds = element.getBoundingClientRect();
+        return {
+          x: rect.left - bounds.left + rect.width / 2,
+          y: rect.top - bounds.top + rect.height / 2,
+        };
       });
-      await page.mouse.dblclick(target.x, target.y);
+      await passage.dblclick({ position });
       await expect
         .poll(() => page.evaluate(() => window.getSelection()?.toString().trim()))
         .toBe("configuration");
@@ -237,7 +242,7 @@ async function verifySideChat(
           return menu;
         };
       });
-      await page.mouse.click(target.x, target.y, { button: "right" });
+      await passage.click({ position, button: "right" });
       const draft = page.getByRole("combobox", { name: "Message about selected text" });
       await expect(draft).toBeFocused();
       await draft.pressSequentially("Explain the settings shape in detail");
@@ -302,10 +307,12 @@ async function verifySideChat(
       sendText(responses[1]!, "The parent is still working.");
       await expect(page.getByText("The parent is still working.")).toBeVisible();
       await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
-      await page.getByRole("button", { name: "Side chats, 1 open", exact: true }).click();
-      // The picker also offers a new side chat; reopen the existing one by its title.
       await page
-        .getByRole("dialog", { name: "Open side chats" })
+        .getByRole("button", { name: "Conversation options (1 side chat)", exact: true })
+        .click();
+      // Reopen the existing chat by title from the consolidated options popover.
+      await page
+        .getByRole("dialog", { name: "Conversation options" })
         .getByRole("button", { name: "Side chat", exact: true })
         .click();
       await expect(sideChatInput).toBeVisible();

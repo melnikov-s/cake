@@ -5,6 +5,8 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { InternalInput } from "../../../contracts/conversations/internal-input";
 import type { UiPart } from "../../../contracts/conversations/session-contract";
 import type { AgentUpdate } from "../../../contracts/conversations/agent-update";
+import { parseCrossSessionMessage } from "../../../contracts/conversations/cross-session-message";
+import { parseScheduledMessage } from "../../../contracts/conversations/scheduled-message-envelope";
 
 export const internalInputEntryType = "cake.internal-input/v1";
 /** Written before Pi persists the immediately following user-transport message. */
@@ -90,6 +92,12 @@ export type AutomaticInput = Exclude<InternalInput, { _tag: "UserWithReminders" 
  * attention item or Workboard entries. */
 export function isAutomaticInput(origin?: InternalInput): origin is AutomaticInput {
   return origin !== undefined && origin._tag !== "UserWithReminders";
+}
+
+export function isTopicHumanInput(text: string, origin?: InternalInput) {
+  return (
+    !isAutomaticInput(origin) && !parseCrossSessionMessage(text) && !parseScheduledMessage(text)
+  );
 }
 
 /** Transcript title of a worker report, and the custom-message type of reports in older transcripts. */

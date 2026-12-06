@@ -21,7 +21,10 @@ import { splitContextReminders } from "../../../src/services/pi/runtime/session-
 import { updateBatchReminder } from "../../../src/contracts/conversations/update-batch";
 import { addArtifactPresentationReminder } from "../../../src/contracts/artifacts/artifact-presentation-context";
 import type { Attachment } from "../../../src/contracts/conversations/session-contract";
-import { projectConversationDisplay } from "../../../src/services/pi/runtime/conversation-display-projection";
+import {
+  projectConversationDisplay,
+  projectConversationForkDisplay,
+} from "../../../src/services/pi/runtime/conversation-display-projection";
 import { forkDisplayProvenanceEntryType } from "../../../src/services/pi/runtime/fork-display-provenance";
 import {
   appendToolPrunedBranch,
@@ -188,6 +191,37 @@ function assistant(content: AssistantMessage["content"]): AssistantMessage {
     timestamp: 2,
   };
 }
+
+it("retains original topic labels and replayed message IDs through Tool Prune and a fork point", () => {
+  const session = SessionManager.inMemory("/project");
+  const user = session.appendMessage({
+    role: "user",
+    content: "A question about rainbows",
+    timestamp: 1,
+  });
+  session.appendCustomEntry("cake.transcript-topic/v1", { targetId: user, title: "Rainbows" });
+  const leaf = session.appendMessage(assistant([{ type: "text", text: "An answer." }]));
+  appendToolPrunedBranch(session, leaf);
+  const replayed = session
+    .getBranch()
+    .findLast((entry) => entry.type === "message" && entry.message.role === "assistant");
+  if (!replayed) throw new Error("Missing replayed fork point");
+  for (const display of [
+    projectConversationDisplay(session),
+    projectConversationForkDisplay(session, replayed.id),
+  ]) {
+    const topic = display.find((part) => part.kind === "text" && part.role === "user");
+    expect(topic).toMatchObject({
+      text: "A question about rainbows",
+      topicTitle: "Rainbows",
+      entryId: expect.any(String),
+    });
+    expect(topic).not.toMatchObject({ entryId: user });
+  }
+  expect(JSON.stringify(session.buildSessionContext().messages)).not.toContain(
+    "cake.transcript-topic",
+  );
+});
 
 function sessionWithWork() {
   const session = SessionManager.inMemory("/project");

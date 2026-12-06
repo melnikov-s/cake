@@ -25,6 +25,7 @@ import { boundedProjectionKey, formatUnknown, textFromContent } from "./tool-pro
 import { visibleUserMessageText } from "./user-message-transport";
 import { splitContextReminders } from "./session-context-reminders";
 import { inheritedContextEntryIds } from "./agent-context-fork";
+import { piTranscriptTopicTitles } from "./pi-transcript-topics";
 
 export const reviewRunEntryType = "cake.review-run/v1";
 export const userMessagePresentationEntryType = "cake.user-message-presentation/v1";
@@ -104,6 +105,7 @@ export function projectSessionEntries(
   }
   for (const run of compactedRuns.values()) append(reviewRunPart(run));
 
+  const topics = piTranscriptTopicTitles(branchEntries);
   const userMessagePresentations = new Map<string, UserMessagePresentation["renderAs"]>();
   for (const entry of entries) {
     if (entry.type !== "custom" || entry.customType !== userMessagePresentationEntryType) continue;
@@ -244,8 +246,17 @@ export function projectSessionEntries(
         undefined,
         abortPresentations.get(entry.message.timestamp),
         internal,
-      ))
-        append(part);
+      )) {
+        const title = topics.get(entry.id);
+        append(
+          part.kind === "text" &&
+            part.role === "user" &&
+            part.entryId === entry.id &&
+            title !== undefined
+            ? { ...part, topicTitle: title }
+            : part,
+        );
+      }
       const discussion = options.taskDiscussions?.get(entry.id);
       if (discussion) append(discussion);
       continue;

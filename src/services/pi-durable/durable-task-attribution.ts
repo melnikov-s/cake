@@ -8,13 +8,13 @@ import {
 } from "@earendil-works/pi-durable";
 import type { AssistantMessage, AssistantMessageEvent } from "@earendil-works/pi-durable-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Option, Schema } from "effect";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import { durableInputPresentation, type DurableTaskContext } from "./durable-input-presentation";
-import { isAutomaticInput } from "../pi/runtime/internal-input-projection";
-import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
-import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
-import { visibleTaskAttributionContent } from "../pi/runtime/task-attribution-presentation";
+import { isTopicHumanInput } from "../pi/runtime/internal-input-projection";
+import {
+  taskAttributionDecisions,
+  visibleTaskAttributionContent,
+} from "../pi/runtime/task-attribution-presentation";
 import { PendingTodoResponses } from "./durable-todo-responses";
 import { transcriptTitle } from "../../utils/transcript-title";
 
@@ -48,12 +48,6 @@ export const TASK_ATTRIBUTION_INSTRUCTIONS =
   'For each current human <cake-turn id="…"/>, prefix the first meaningful response text (including commentary) with one hidden <cake-todo>{"turnId":"exact cake-turn id","todoId":null}</cake-todo>. Use an existing matching open to-do UUID instead of null when appropriate. For the first subject and any genuine subject change, add "newTopic":true and "topicTitle":"Short descriptive title" (up to 80 characters), even if both turns have no to-do. Compare with the previous human discussion, not an intervening tool, report, or automatic message. Keep refinements, follow-ups, and requests for examples under the same topic. On a return to an earlier subject after a different discussion, start a new section.\n' +
   "Use <cake-task-context> when present. Mode selected explicitly assigns the existing to-do: skip attribution inference and to-do creation/title generation; emit no metadata for that message. Mode continue keeps that task unless the human genuinely changes subject (newTopic). View-only focus is not assignment. Updating a to-do or launching a session does not replace the prefix. Create a to-do with normal tools only for durable work, never just to label a topic. Never use invented/completed IDs, label historical turns or background inputs, expose the prefix, or make extra calls or metadata-only replies.";
 
-const Decision = Schema.Struct({
-  turnId: Schema.String.check(Schema.isUUID(4)),
-  todoId: Schema.NullOr(Schema.String.check(Schema.isUUID(4))),
-  newTopic: Schema.optionalKey(Schema.Boolean),
-  topicTitle: Schema.optionalKey(Schema.String),
-});
 function previousLegacyAttribution(
   inputs: Record<string, { pending: boolean; todoId: string | null }>,
   entry: number,
@@ -79,10 +73,11 @@ export async function prepareTaskAttribution(options: {
   harness: Harness;
   storage: Storage;
   signal: AbortSignal;
-  todos(): readonly ProjectTodo[];
+  todos?(): readonly ProjectTodo[];
   linkResponses?: boolean;
 }) {
   const { conversation, harness, storage } = options;
+  const todos = () => options.todos?.() ?? [];
   const live = await harness.snapshot(LiveDoc, conversation.id, BACKGROUND_CONTEXT);
   const bound = new Map<string, { entry: EntryId; text: string; context?: DurableTaskContext }>();
   for (const id of live?.run?.inputs ?? []) {
@@ -99,22 +94,18 @@ export async function prepareTaskAttribution(options: {
     if (
       !input.attribution ||
       input.attribution.conversationId !== conversation.id ||
-      isAutomaticInput(input.internal) ||
       input.subagentReport ||
-      parseCrossSessionMessage(input.text) ||
-      parseScheduledMessage(input.text)
+      !isTopicHumanInput(input.text, input.internal)
     )
       continue;
     bound.set(input.attribution.turnId, {
       entry: submission.entry,
       text: input.text,
       ...(input.taskContext &&
-      options
-        .todos()
-        .some(
-          (todo) =>
-            todo.id === input.taskContext?.todoId && todo.state === "open" && !todo.snoozedUntil,
-        )
+      todos().some(
+        (todo) =>
+          todo.id === input.taskContext?.todoId && todo.state === "open" && !todo.snoozedUntil,
+      )
         ? { context: input.taskContext }
         : null),
     });
@@ -135,24 +126,10 @@ export async function prepareTaskAttribution(options: {
     if (message && bound.size && !responseStarted && !options.signal.aborted) {
       // Only the structured prefix can assign a turn. Missing/invalid metadata never
       // delays prose, and a late trailer must not move an already-streaming header.
-      const text = message.content
-        .flatMap((block) => (block.type === "text" ? [block.text] : []))
-        .join("");
-      const prefix =
-        event.type === "error"
-          ? ""
-          : (text.match(/^(?:\s*<cake-todo>[\s\S]*?<\/cake-todo>)*/)?.[0] ?? "");
       responseStarted = visibleMessage(message, true).content.some(
         (block) => block.type === "text" && block.text.trim().length > 0,
       );
-      const decisions = new Map<string, Array<Schema.Schema.Type<typeof Decision>>>();
-      for (const match of prefix.matchAll(/<cake-todo>([\s\S]*?)<\/cake-todo>/g)) {
-        const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(Decision))(match[1]);
-        if (Option.isNone(decoded)) continue;
-        const list = decisions.get(decoded.value.turnId) ?? [];
-        list.push(decoded.value);
-        decisions.set(decoded.value.turnId, list);
-      }
+      const decisions = taskAttributionDecisions(event.type === "error" ? [] : message.content);
       if (decisions.size || responseStarted)
         await conversation.commit(async (tx) => {
           // A stopped/replaced run cannot settle metadata, even if its provider finishes late.
@@ -172,9 +149,7 @@ export async function prepareTaskAttribution(options: {
             const validTodo =
               decision &&
               (decision.todoId === null ||
-                options
-                  .todos()
-                  .some((todo) => todo.id === decision.todoId && todo.state === "open"));
+                todos().some((todo) => todo.id === decision.todoId && todo.state === "open"));
             const settled = !current.pending
               ? current
               : validTodo && decision
@@ -202,12 +177,12 @@ export async function prepareTaskAttribution(options: {
             const newTopic =
               forward &&
               !context?.first &&
-              (!previous ||
-                decision?.newTopic ||
-                (settled.todoId && previous.todoId && settled.todoId !== previous.todoId));
+              (decision?.newTopic ||
+                (!previous && options.todos !== undefined) ||
+                (settled.todoId && previous?.todoId && settled.todoId !== previous.todoId));
             const title = newTopic
               ? transcriptTitle(decision?.topicTitle ?? "") ||
-                options.todos().find((todo) => todo.id === settled.todoId)?.title ||
+                todos().find((todo) => todo.id === settled.todoId)?.title ||
                 transcriptTitle(inputText) ||
                 "Conversation"
               : null;

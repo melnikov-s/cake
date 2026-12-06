@@ -35,6 +35,20 @@ function compactedPart(part: UiPart): UiPart {
   return part;
 }
 
+function replayedPart(source: UiPart, replacement: UiPart | undefined): UiPart {
+  if (!replacement) return compactedPart(source);
+  // Replay gives dialogue fresh Pi IDs, but the original input owns its heading.
+  if (
+    source.kind === "text" &&
+    source.role === "user" &&
+    source.topicTitle !== undefined &&
+    replacement.kind === "text" &&
+    replacement.role === "user"
+  )
+    return { ...replacement, topicTitle: source.topicTitle };
+  return replacement;
+}
+
 function dialoguePartsCorrespond(source: readonly UiPart[], replayed: readonly UiPart[]) {
   return (
     source.length === replayed.length &&
@@ -179,7 +193,7 @@ function reconstruct(
   // Removed context stays in Pi's original branch, not in the visible continuation.
   const reconstructedPrefix = source.parts
     .filter((part) => part.kind !== "context")
-    .map((part) => replacements.get(part.id) ?? compactedPart(part));
+    .map((part) => replayedPart(part, replacements.get(part.id)));
   const markerParts = projectSessionEntries(branch.slice(0, replay.markerIndex + 1));
   const postEntries = branch.slice(located.index + 1);
   const postCompactionParts = projectSessionEntries(postEntries, postEntries, { live });
@@ -255,7 +269,7 @@ function reconstructForkPrefix(
         ...markerParts,
         ...source.parts
           .filter((part) => part.kind !== "context")
-          .map((part) => replacements.get(part.id) ?? compactedPart(part)),
+          .map((part) => replayedPart(part, replacements.get(part.id))),
       ],
     };
   }

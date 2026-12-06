@@ -443,17 +443,16 @@ export async function openDurableChatEngine(options: {
             : undefined;
           const provider = fork ? await harness.snapshot(ProviderDoc, fork.id, context) : undefined;
           const verifiedFork = provider?.sessionId === streamOptions.sessionId ? fork : undefined;
-          const project =
-            verifiedFork && options.todos
-              ? await prepareTaskAttribution({
-                  conversation: verifiedFork,
-                  harness,
-                  storage: options.storage,
-                  signal,
-                  todos: options.todos,
-                  linkResponses: options.todoResponses !== undefined,
-                })
-              : undefined;
+          const project = verifiedFork
+            ? await prepareTaskAttribution({
+                conversation: verifiedFork,
+                harness,
+                storage: options.storage,
+                signal,
+                todos: options.todos,
+                linkResponses: options.todoResponses !== undefined,
+              })
+            : undefined;
           if (verifiedFork) await acknowledgeScheduledInputs(verifiedFork, options.storage, now());
           preparing = false;
           const source = options.models.streamSimple(
@@ -710,16 +709,14 @@ export async function openDurableChatEngine(options: {
           // Read the committed head even on recovery of a request whose old cutoff predates
           // the reset. Tool rounds and emergency compactions remain ordinary active context.
           active = await root.context(context);
-          const project = options.todos
-            ? await prepareTaskAttribution({
-                conversation: root,
-                harness,
-                storage: options.storage,
-                signal,
-                todos: options.todos,
-                linkResponses: options.todoResponses !== undefined,
-              })
-            : undefined;
+          const project = await prepareTaskAttribution({
+            conversation: root,
+            harness,
+            storage: options.storage,
+            signal,
+            todos: options.todos,
+            linkResponses: options.todoResponses !== undefined,
+          });
           const requestedAt = now();
           await acknowledgeScheduledInputs(root, options.storage, requestedAt);
           const evidence = durableCacheEvidence(model.api);
@@ -794,7 +791,7 @@ export async function openDurableChatEngine(options: {
                 policy.requestSystem = durableSystemFingerprint(active.messages);
               }, context);
             }
-            stream.push(project ? await project(event) : event);
+            stream.push(await project(event));
           }
           if (!recover) break;
         }

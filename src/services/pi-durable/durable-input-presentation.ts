@@ -4,6 +4,7 @@ import { artifactTargetFromReminder } from "../../contracts/artifacts/artifact-p
 import { InternalInput, withoutPassiveNotices } from "../../contracts/conversations/internal-input";
 import {
   isAutomaticInput,
+  isTopicHumanInput,
   admittedIncomingParts,
   queuedAutomaticInputPart,
 } from "../pi/runtime/internal-input-projection";
@@ -237,10 +238,15 @@ export function withoutDurableInputPresentation(
   const body = (text: string) => {
     const input = durableInputPresentation(text);
     if (options?.display) return input.subagentReport ? input.text : input.body;
+    // Fork routing still uses the original envelope for automatic deliveries.
+    const turn =
+      !input.subagentReport && isTopicHumanInput(input.text, input.internal)
+        ? input.attribution
+        : undefined;
     return (
       input.body +
-      (input.attribution ? `\n<cake-turn id="${input.attribution.turnId}"/>` : "") +
-      (input.taskContext && input.attribution
+      (turn ? `\n<cake-turn id="${turn.turnId}"/>` : "") +
+      (input.taskContext && turn
         ? `\n<cake-task-context todoId="${input.taskContext.todoId}" mode="${input.taskContext.first ? "selected" : "continue"}"/>`
         : "")
     );

@@ -68,13 +68,13 @@ import { durableModels } from "./durable-models";
 import type { RequestInspection } from "./request-inspection";
 import { openDurableChatEngine } from "./durable-chat-engine";
 import { TaskAttributionDoc, TASK_ATTRIBUTION_INSTRUCTIONS } from "./durable-task-attribution";
+import { TOPIC_ONLY_INSTRUCTIONS } from "../pi/runtime/task-attribution-presentation";
 import {
   assertRecommendationReadOnly,
   assertTaskCreationAllowed,
   previousDurableTaskContext,
 } from "./durable-task-context";
-import { isAutomaticInput } from "../pi/runtime/internal-input-projection";
-import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { isTopicHumanInput } from "../pi/runtime/internal-input-projection";
 import { taskAttributionOperations } from "./durable-task-attribution-operations";
 import { createDurableSideChats, type DurableSideChats } from "./durable-side-chats";
 import {
@@ -194,7 +194,7 @@ export async function createDurableCakeChatRuntime(
       await options.personalInstructions?.(),
       options.cakeChatSystemPrompt?.(scope),
       commands.instructions(),
-      options.cakeChatTodos ? TASK_ATTRIBUTION_INSTRUCTIONS : undefined,
+      options.cakeChatTodos ? TASK_ATTRIBUTION_INSTRUCTIONS : TOPIC_ONLY_INSTRUCTIONS,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -773,16 +773,12 @@ export async function createDurableCakeChatRuntime(
     const previous = await previousDurableInputModes(engine.root, queued, delivery);
     const response = durableInputResponse(previous.response, responseMode);
     const todoItems = options.cakeChatTodos?.();
-    const attributable =
-      todoItems !== undefined &&
-      !subagentReport &&
-      !isAutomaticInput(internal) &&
-      !parseCrossSessionMessage(text);
+    const attributable = !subagentReport && isTopicHumanInput(text, internal);
     const opened = projectChat ? openedTodo(internal) : undefined;
     const taskContext = opened
       ? { todoId: opened.todoId, first: true, ...(id ? { openedTurnId: id } : null) }
-      : attributable
-        ? await previousDurableTaskContext(engine.root, queued, todoItems ?? [])
+      : attributable && todoItems
+        ? await previousDurableTaskContext(engine.root, queued, todoItems)
         : undefined;
     const content = [
       {

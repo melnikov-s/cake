@@ -89,8 +89,22 @@ test("opens the focused session assistant with the selected composer text", asyn
       });
     }
     const rewritten = summary ? "work: companion discussed the selected text" : assistantReply;
+    const payload: { messages: Array<{ role: string; content: unknown }> } = JSON.parse(body);
+    const current = JSON.stringify(
+      payload.messages.findLast((message) => message.role === "user")?.content,
+    );
+    const turnId = /cake-turn id=\\"([^\\]+)\\"/.exec(current)?.[1];
+    const title = current.includes("Open the file from our conversation")
+      ? "Open the referenced file"
+      : current.includes("Why does hail form?")
+        ? "Hail formation"
+        : undefined;
+    const prefix =
+      assistantRequest && turnId
+        ? `<cake-todo>${JSON.stringify({ turnId, todoId: null, ...(title ? { newTopic: true, topicTitle: title } : {}) })}</cake-todo>`
+        : "";
     response.writeHead(200, { "content-type": "text/event-stream" });
-    response.end(completion(rewritten));
+    response.end(completion(prefix + rewritten));
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -289,6 +303,9 @@ test("opens the focused session assistant with the selected composer text", asyn
     const fullInput = fullAssistant.getByLabel("Message session assistant");
     await expect(fullInput).toBeFocused();
     await expect(fullAssistant.getByText("Open the file from our conversation")).toBeVisible();
+    await expect(
+      fullAssistant.getByRole("heading", { name: "Open the referenced file" }),
+    ).toBeVisible();
     await expect(fullAssistant.getByText("Assistant ready")).toBeVisible();
     await fullInput.fill("What did I just ask?");
     await fullAssistant.getByRole("button", { name: "Send" }).click();
@@ -305,8 +322,11 @@ test("opens the focused session assistant with the selected composer text", asyn
     const continuedInput = continued.getByLabel("Message session assistant");
     await expect(continuedInput).toBeFocused();
     await expect(continued.getByText("Open the file from our conversation")).toBeVisible();
-    await continuedInput.pressSequentially("After restart");
-    await expect(continuedInput).toHaveValue("After restart");
+    await expect(
+      continued.getByRole("heading", { name: "Open the referenced file" }),
+    ).toBeVisible();
+    await continuedInput.pressSequentially("Why does hail form?");
+    await expect(continuedInput).toHaveValue("Why does hail form?");
     await expect(continued.getByRole("button", { name: "Send" })).toBeEnabled();
     await continuedInput.press("Enter");
     await expect.poll(() => prompts.length).toBe(3);
@@ -315,6 +335,8 @@ test("opens the focused session assistant with the selected composer text", asyn
     expect(prompts[2]).toContain("Entered context");
     expect(prompts[2]).not.toContain("Before rough ramble after!");
     expect(JSON.parse(prompts[2]!).model).toBe("companion-model");
+    await expect(continued.getByRole("heading", { name: "Hail formation" })).toBeVisible();
+    await expect(continued).not.toContainText(/cake-turn|cake-todo|topicTitle/);
 
     // Exercise wrapping and the capped, scrollable reply at a narrower window size.
     await reopened.keyboard.press("Escape");

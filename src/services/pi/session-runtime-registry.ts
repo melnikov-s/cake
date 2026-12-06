@@ -226,6 +226,9 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
             const runtime = yield* adapter
               .createRuntime({
                 ...key.options.runtime,
+                transcriptTopics:
+                  key.options.profile._tag === "ProjectSession" ||
+                  key.options.profile._tag === "DiscussionSession",
                 onInitialTranscriptPersisted() {
                   Deferred.doneUnsafe(initialTranscriptPersisted, Effect.void);
                 },

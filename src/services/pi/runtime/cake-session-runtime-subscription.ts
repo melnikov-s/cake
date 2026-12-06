@@ -15,6 +15,7 @@ import {
 } from "./session-projection";
 import { textFromContent } from "./tool-projection";
 import { recoveryInputEntryType } from "./restart-recovery";
+import type { installPiTranscriptTopics } from "./pi-transcript-topics";
 
 /** One Pi listener and its consumption bookkeeping, owned and disposed by the runtime. */
 export function createCakeSessionRuntimeSubscription(input: {
@@ -23,6 +24,7 @@ export function createCakeSessionRuntimeSubscription(input: {
   turnController: CakeSessionRuntimeTurnController;
   projection: RuntimeEventProjection;
   continuations: CakeSessionRuntimeContinuations;
+  topics?: ReturnType<typeof installPiTranscriptTopics>;
   isDisposed(): boolean;
   abortPresentation(): AbortPresentation;
   emitSnapshotInBackground(): void;
@@ -112,6 +114,7 @@ export function createCakeSessionRuntimeSubscription(input: {
           consumedAt: Date.now(),
         });
       const presentation = projection.consumeUserPresentation(content);
+      if (consumedTurnId || presentation) input.topics?.consume(event.message, internal);
       if (presentation?.renderUserMessageAsMarkdown)
         queueMicrotask(() => {
           if (input.isDisposed()) return;
@@ -133,6 +136,7 @@ export function createCakeSessionRuntimeSubscription(input: {
           automaticTitle,
         );
     }
+    if (event.type === "agent_settled") input.topics?.settled();
     if (event.type === "agent_settled" && !turnController.cancellationPending()) {
       turnController.settleTurn();
       void continuations.finishSettledTurn();

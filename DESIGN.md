@@ -119,14 +119,15 @@ The rail pages its loaded marks independently of transcript scrolling; the
 existing transcript pager owns earlier history. Hover and keyboard focus reveal
 a label without moving the conversation. A header's To-do button reveals the
 actual linked item in Workspace; viewing or focusing it does not assign a task.
-Project and global Cake Chat (and their durable side chats) save subject changes
-from the same provider response as turn attribution, without creating a to-do.
-Unlabelled history gets one opening label when the real start is loaded and
-retains existing task sections. Ordinary Pi Project Sessions, the Session
-Assistant and other shared transcripts without that turn-attribution path have
-the rail and opening fallback, not inferred subject changes. An explicitly
-focused to-do keeps its existing single-task view without an overview rail;
-external terminals and non-Chat readers do not show this rail.
+A genuine subject change starts a topic whether or not it has a linked to-do.
+Follow-ups stay under the same heading. Topic detection uses the normal reply;
+it does not create or assign a to-do. Project and global Cake Chat, their native
+Durable Side Chats, and the Session Assistant save topic metadata in Durable.
+Ordinary Pi Sessions (including managed Project Sessions) and their Side Chats
+save titles as presentation entries in the Pi branch. The Global Sessions
+picker opens these same Project Sessions. Unlabelled history gets one opening label when the real start is loaded and retains existing task
+sections. An explicitly focused to-do keeps its single-task view without an
+overview rail; external terminals and non-Chat readers do not show this rail.
 
 Separate panes with single-pixel hairline borders (`border-border/65` to
 `border-border/75`) and interactive [ResizeHandle](src/renderer/components/ui/resize-handle.tsx)

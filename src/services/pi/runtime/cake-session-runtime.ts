@@ -21,6 +21,7 @@ import {
 } from "../../../contracts/model-presets/cake-model-selection";
 import { savedSessionModel } from "./saved-session-model";
 import { createCakeSessionRuntimeSubscription } from "./cake-session-runtime-subscription";
+import { installPiTranscriptTopics } from "./pi-transcript-topics";
 import { shutdownDiagnostics, shutdownResource } from "../../diagnostics/shutdown-diagnostics";
 import type { ProjectTodo } from "../../../contracts/projects/project-todos";
 import type { IdleCompactionResult } from "../../../contracts/project-sessions/session-compaction";
@@ -174,6 +175,8 @@ export interface CakeSessionRuntimeOptions {
   /** External automation: no tools, extensions, MCP, project context or executable providers. */
   reportOnly?: boolean;
   auxiliary?: boolean;
+  /** Human-facing Pi Project/Global Sessions and Discussion transcripts. */
+  transcriptTopics?: boolean;
   operations?: ProjectCakeOperations;
   modelPresets?(): CakeModelPresetCatalog;
   coordinator?: {
@@ -790,8 +793,12 @@ export async function createCakeSessionRuntime(
     await continuations.toolPrune(entry.id);
   };
 
+  const topics = options.transcriptTopics
+    ? installPiTranscriptTopics(modelRuntime, session.sessionManager, () => session.agent.signal)
+    : undefined;
   const subscription = createCakeSessionRuntimeSubscription({
     options,
+    topics,
     session,
     turnController,
     projection,
