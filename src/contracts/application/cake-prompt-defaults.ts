@@ -16,8 +16,13 @@ export function resolveCakePrompts(overrides: CakePromptOverrides): CakePrompts 
 }
 
 export const defaultCakePrompts = (): CakePrompts => ({
-  dictationCleanup:
-    "Rewrite the message the user is trying to send as concisely as possible. Preserve their exact meaning and every detail, request, and constraint. Return only the rewritten message.",
+  dictationCleanup: [
+    "Rewrite the message the user is trying to send as concisely as possible. Preserve their exact meaning and every detail, request, and constraint.",
+    "The input is usually dictated, sometimes translated from speech, but it may be typed.",
+    "Correct speech recognition errors, even when they substitute a valid word, only when the surrounding text makes the intended wording clear.",
+    "Leave uncertain wording unchanged, especially names, identifiers, code, and numbers.",
+    "Keep the input language. Return only the rewritten message.",
+  ].join("\n"),
   worktreeCommit: "Commit this change.",
   worktreeRebaseConflict: [
     "Rebase onto {{target}} conflicts:",

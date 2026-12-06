@@ -114,8 +114,13 @@ describe("dictation post-processing", () => {
   }
 
   it.effect("sends the exact default cleanup prompt with the bounded JSON contract", () => {
-    const prompt =
-      "Rewrite the message the user is trying to send as concisely as possible. Preserve their exact meaning and every detail, request, and constraint. Return only the rewritten message.";
+    const prompt = [
+      "Rewrite the message the user is trying to send as concisely as possible. Preserve their exact meaning and every detail, request, and constraint.",
+      "The input is usually dictated, sometimes translated from speech, but it may be typed.",
+      "Correct speech recognition errors, even when they substitute a valid word, only when the surrounding text makes the intended wording clear.",
+      "Leave uncertain wording unchanged, especially names, identifiers, code, and numbers.",
+      "Keep the input language. Return only the rewritten message.",
+    ].join("\n");
     const raw =
       "Um, could you update the threshold in src/main.ts to 0.003, and leave tests alone?";
     const rewritten = "Set the threshold in src/main.ts to 0.003 and leave tests unchanged.";
