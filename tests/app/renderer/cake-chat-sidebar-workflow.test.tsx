@@ -169,14 +169,10 @@ it.each(["complete", "failed", "aborted"] as const)(
         }),
       );
       expect(screen.queryByRole("img", { name: "Running" })).toBeNull();
-      expect(
-        screen.getByRole("img", { name: outcome === "complete" ? "Ready, unread" : "Error" }),
-      ).toBeTruthy();
-      const assertAcknowledged = () => {
-        if (outcome === "complete")
-          expect(coordinator().queryByRole("img", { name: "Ready, unread" })).toBeNull();
-        else expect(screen.getByRole("img", { name: "Error" })).toBeTruthy();
-      };
+      if (outcome === "complete")
+        expect(coordinator().getByRole("img", { name: "Ready, unread" })).toBeTruthy();
+      else expect(coordinator().getByLabelText("Idle")).toBeTruthy();
+      const assertAcknowledged = () => expect(coordinator().getByLabelText("Idle")).toBeTruthy();
       await user.click(screen.getByRole("button", { name: "Open Cake Chat" }));
       assertAcknowledged();
       await user.click(screen.getByRole("button", { name: "Elsewhere" }));

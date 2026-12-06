@@ -327,7 +327,9 @@ it("disposes an invocation removed from the transcript and clears correlations w
   fixture.project(record);
   const store = fixture.session.conversationSessionStore.interviewStore.find(record.id)!;
   const view = render(<Interview store={store} />);
-  expect(fixture.session.activity).toBe("waiting");
+  expect(fixture.root.sessionMetadataStore.sessionActivity(fixture.session.sessionId)).toBe(
+    "waiting",
+  );
   act(() =>
     applyPartUpdate(
       fixture.session.model.parts,

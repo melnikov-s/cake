@@ -110,6 +110,11 @@ export class SessionCatalogStore extends Store<{
     );
   }
 
+  /** True ownership, not the lane that keeps a family together in the navigator. */
+  isUserSession(sessionId: string) {
+    return this.sessionPurpose(sessionId) !== "delegated";
+  }
+
   backgroundSession(sessionId: string) {
     return this.props.model.signals.find(sessionId) ?? this.find(sessionId);
   }

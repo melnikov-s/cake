@@ -136,7 +136,7 @@ export class SessionMetadataStore extends Store<{
         .map((session) => session.sessionId),
     );
     for (const session of this.props.sessions.activeSessions) {
-      if (isActiveSessionActivity(session.activity)) ids.add(session.sessionId);
+      if (isActiveSessionActivity(session.turnActivity)) ids.add(session.sessionId);
     }
     for (const operation of this.props.worktreeOperations?.operations ?? []) {
       if (
@@ -218,7 +218,7 @@ export class SessionMetadataStore extends Store<{
 
   /** To-do readiness must survive read acknowledgement and resolve/restore. */
   sessionWorkActivity(sessionId: string): SessionWorkActivity | undefined {
-    const activity = this.sessionActivity(sessionId);
+    const activity = this.sessionStatus(sessionId);
     if (activity && activity !== "unread") return activity;
     const summary = this.props.catalog.backgroundSession(sessionId);
     const outcome =
@@ -227,25 +227,36 @@ export class SessionMetadataStore extends Store<{
   }
 
   sessionActivity(sessionId: string): SessionActivity | undefined {
+    const catalog = this.props.catalog;
+    if (catalog.resolutionState(sessionId) === true) return undefined;
+    const status = this.sessionStatus(sessionId);
+    if (status && status !== "error" && status !== "unread") return status;
+    if (!catalog.isUserSession(sessionId)) return undefined;
+    // A completed live turn can arrive just ahead of the journal/catalog update.
+    const unreadAfterFailure =
+      status === "error" && this.props.sessions.peekSession(sessionId)?.turnActivity === "unread";
+    return status === "unread" || unreadAfterFailure || catalog.backgroundSession(sessionId)?.unread
+      ? "unread"
+      : undefined;
+  }
+
+  private sessionStatus(sessionId: string): SessionActivity | "error" | undefined {
     const session = this.props.catalog.backgroundSession(sessionId);
     if (session && "resolved" in session && session.resolved) return undefined;
-    const activity = this.props.sessions.peekSession(sessionId)?.activity;
+    const activity = this.props.sessions.peekSession(sessionId)?.turnActivity;
     if (activity === "waiting") return activity;
     // A blocked journal is authoritative even if a retained projection still has
     // the accepted turn id from before the restart.
     if (session && "recoveryIssue" in session && session.recoveryIssue && !session.running)
       return "blocked";
-    if (session?.running || activity === "running") return "running";
-    if (session && "latestTurnOutcome" in session && !session.running) {
+    if (session?.running || activity === "running" || this.activeSessionIds.has(sessionId))
+      return "running";
+    if (session && "latestTurnOutcome" in session) {
       if (session.latestTurnOutcome === "failed") return "error";
-      // The journal records both deliberate cancellation and unexpected aborts.
-      // Preserve a projected request failure instead of relabeling its error card as a stop.
-      if (session.latestTurnOutcome === "aborted")
-        return activity === "error" ? "error" : "stopped";
-      if (session.latestTurnOutcome === "complete" && !this.activeSessionIds.has(sessionId))
-        return session.unread ? "unread" : undefined;
+      // The cold journal doesn't distinguish a deliberate stop from a request failure.
+      if (session.latestTurnOutcome === "aborted") return activity;
+      if (session.latestTurnOutcome === "complete") return undefined;
     }
-    if (this.activeSessionIds.has(sessionId)) return "running";
-    return activity ?? (session?.unread ? "unread" : undefined);
+    return activity;
   }
 }

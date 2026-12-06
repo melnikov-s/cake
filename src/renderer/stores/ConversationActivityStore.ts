@@ -56,7 +56,7 @@ export class ConversationActivityStore extends Store<{
     }
   }
   sessionsFor(sessionId: string): LaunchedSession[] {
-    const activity = (id: string) => this.props.metadata().sessionActivity(id);
+    const activity = (id: string) => this.props.metadata().sessionWorkActivity(id);
     if (isCakeChatSessionId(sessionId))
       return launchedSessions(this.props.catalog.sessions, activity, sessionId);
     return this.props.catalog.sessions

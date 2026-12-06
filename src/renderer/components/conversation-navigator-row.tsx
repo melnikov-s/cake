@@ -160,7 +160,11 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
             onRename={(id, name) => void root.sidebarStore.renameSession(id, name)}
             onResolve={(id, resolved) => void root.sidebarStore.setSessionResolved(id, resolved)}
             onDelete={(id) => void root.sidebarStore.deleteSession(id)}
-            onMarkUnread={(id, unread) => void root.sidebarStore.setSessionUnread(id, unread)}
+            onMarkUnread={
+              root.sessionCatalogStore.isUserSession(session.sessionId)
+                ? (id, unread) => void root.sidebarStore.setSessionUnread(id, unread)
+                : undefined
+            }
             onSetLabels={(id, ids) => void root.sidebarStore.setSessionLabels(id, ids)}
           />
         </div>

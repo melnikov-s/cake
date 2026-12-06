@@ -3,7 +3,7 @@ import {
   currentSessionOutcome,
   type CakeChatLaunchReport,
 } from "../../contracts/project-sessions/session-reporting";
-import type { SessionActivity } from "./session-activity";
+import type { SessionWorkActivity } from "./session-activity";
 
 export type LaunchedSessionStatus =
   | "running"
@@ -41,7 +41,7 @@ export interface LaunchedSession {
 /** Waiting on the user outranks activity; the latest report describes an idle session. */
 export function launchedSessionStatus(
   session: LaunchedSessionSource,
-  activity: SessionActivity | undefined,
+  activity: SessionWorkActivity | undefined,
 ): LaunchedSessionStatus {
   if (activity === "waiting" || activity === "blocked") return "needs-you";
   if (session.running || activity === "running") return "running";
@@ -63,7 +63,7 @@ export function launchedSessionStatus(
 /** Unresolved sessions Cake Chat launched, most recent launch first. */
 export function launchedSessions(
   sessions: readonly LaunchedSessionSource[],
-  activity: (sessionId: string) => SessionActivity | undefined,
+  activity: (sessionId: string) => SessionWorkActivity | undefined,
   requesterSessionId = CAKE_CHAT_SESSION_ID,
 ): LaunchedSession[] {
   return sessions

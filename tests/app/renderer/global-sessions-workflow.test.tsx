@@ -260,7 +260,7 @@ describe("Workspace session scopes", () => {
     });
     expect(screen.getByRole("region", { name: "My Sessions" })).toBeTruthy();
     expect(ids()).toContain("beta-session");
-    await user.click(screen.getByRole("button", { name: /^All Sessions · 2 running · 2 unread/ }));
+    await user.click(screen.getByRole("button", { name: /^All Sessions · 2 running · 1 unread/ }));
     expect(screen.queryByRole("region", { name: "Project Sessions" })).toBeNull();
     expect(screen.getByRole("region", { name: "All Sessions" })).toBeTruthy();
     const delegatedProject = within(screen.getByRole("region", { name: "Delegated project" }));
@@ -519,12 +519,13 @@ describe("Workspace session scopes", () => {
         patch: Partial<NonNullable<ReturnType<typeof models.sessionCatalog.find>>>,
       ) => Object.assign(models.sessionCatalog.find(id)!, patch);
       update("alpha-session", {
+        purpose: "user",
         unread: true,
         lastCompletedAt: time(8),
         modifiedAt: new Date(time(18)).toISOString(),
       });
       // Descendant unread and completion recency must not promote the family.
-      update("child", { unread: true, lastCompletedAt: time(25) });
+      update("child", { purpose: "delegated", unread: true, lastCompletedAt: time(25) });
       update("extra-0", { unread: true, lastCompletedAt: time(10), latestTurnOutcome: "failed" });
       update("extra-1", { lastCompletedAt: time(9) });
       for (let index = 2; index <= 20; index++)
@@ -539,6 +540,10 @@ describe("Workspace session scopes", () => {
     expect(mine.queryAllByRole("heading")).toEqual([]);
     expect(ids().slice(0, 3)).toEqual(["extra-0", "alpha-session", "extra-1"]);
     await user.click(mine.getByRole("button", { name: "Expand Shared title", expanded: false }));
+    expect(
+      within(fixture.row("alpha-session")).getByRole("img", { name: "Ready, unread" }),
+    ).toBeTruthy();
+    expect(within(fixture.row("child")).getByLabelText("Idle")).toBeTruthy();
     const first = ["extra-0", "alpha-session", "child", "extra-1"];
     expect(ids().slice(0, 4)).toEqual(first);
     act(() => {

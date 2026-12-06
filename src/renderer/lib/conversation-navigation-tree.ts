@@ -51,7 +51,7 @@ export interface ConversationNavigationTree {
   readonly total: number;
   /** Working sessions only; permanent home chats retain their own activity. */
   readonly running: number;
-  /** Own-unread home chat and family roots only, regardless of disclosure or search. */
+  /** Own unread of user-owned sessions, regardless of family grouping, disclosure or search. */
   readonly unread: number;
 }
 export interface ConversationNavigationInput {
@@ -70,11 +70,11 @@ export interface ConversationNavigationInput {
     | "running"
     | "unread"
     | "recoveryIssue"
-    | "latestTurnOutcome"
   >[];
+  isUserSession(sessionId: string): boolean;
   readonly cakeChats: readonly Pick<
     CakeChatSummary,
-    "sessionId" | "title" | "projectPath" | "modifiedAt" | "resolved" | "unread" | "running"
+    "sessionId" | "title" | "projectPath" | "modifiedAt" | "running"
   >[];
   readonly conversations: readonly Conversation[];
 }
@@ -91,7 +91,6 @@ type MutableNode = Omit<
   "children" | "parentKey" | "relationship" | "label"
 > & {
   children: MutableNode[];
-  /** Canonical own read state, independent of activity display precedence. */
   unread: boolean;
   parentKey: string | undefined;
   relationship: ConversationRelationship;
@@ -126,8 +125,8 @@ export function buildConversationNavigationTree(
       target: { kind: "cake-chat", sessionId: homeId },
       parentKey: undefined,
       modifiedAt: home?.modifiedAt ?? "",
-      unread: !home?.resolved && (home?.unread ?? false),
-      activity: running ? "running" : home?.unread ? "unread" : undefined,
+      unread: false,
+      activity: running ? "running" : undefined,
       running,
       children: [],
     });
@@ -138,6 +137,7 @@ export function buildConversationNavigationTree(
     const running = ownRunning(session.sessionId) || session.running;
     const parentId = session.familyParentSessionId;
     const familyChild = Boolean(parentId && parentId !== session.sessionId);
+    const ownUnread = !session.resolved && session.unread && input.isUserSession(session.sessionId);
     byKey.set(conversationNavigationKey(session.sessionId), {
       key: conversationNavigationKey(session.sessionId),
       title: session.title || "Session",
@@ -146,19 +146,15 @@ export function buildConversationNavigationTree(
       target: { kind: "project-session", sessionId: session.sessionId },
       parentKey: familyChild ? conversationNavigationKey(parentId!) : homeKey,
       modifiedAt: session.modifiedAt,
-      unread: session.unread,
+      unread: ownUnread,
       running,
       activity: running
         ? "running"
         : session.recoveryIssue
           ? "blocked"
-          : session.latestTurnOutcome === "failed"
-            ? "error"
-            : session.latestTurnOutcome === "aborted"
-              ? "stopped"
-              : session.unread
-                ? "unread"
-                : undefined,
+          : ownUnread
+            ? "unread"
+            : undefined,
       children: [],
       order: session.familyChildOrder ?? catalogOrder,
     });
@@ -180,9 +176,7 @@ export function buildConversationNavigationTree(
   }
   let unread = 0;
   const count = (node: MutableNode): number => {
-    // Project Chat grouping is not a family edge. Orphaned family children
-    // remain children for unread policy even when presented at the list root.
-    if (node.relationship !== "family-child") unread += Number(node.unread);
+    unread += Number(node.unread);
     node.children.sort((a, b) =>
       a.order !== undefined && b.order !== undefined
         ? a.order - b.order

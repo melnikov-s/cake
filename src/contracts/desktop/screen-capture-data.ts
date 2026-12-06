@@ -32,7 +32,7 @@ export const CaptureSessionOption = Schema.Struct({
   activityTime: Schema.String,
   labels: Schema.Array(SessionLabel),
   activity: Schema.optionalKey(
-    Schema.Literals(["waiting", "running", "blocked", "unread", "error", "stopped"]),
+    Schema.Literals(["waiting", "running", "blocked", "unread", "stopped"]),
   ),
   draft: Schema.optionalKey(Schema.Boolean),
   worktreeName: Schema.optionalKey(Schema.String),

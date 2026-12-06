@@ -235,7 +235,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
   }
 
   @computed
-  get activity(): SessionActivity | undefined {
+  get turnActivity(): SessionActivity | "error" | undefined {
     if (this.conversationSessionStore.interviewStore.waiting) return "waiting";
     // Accepted turns include preparation before Pi emits its first streaming event.
     if (this.isStreaming || this.model.activeTurnIds.length > 0) return "running";
@@ -243,7 +243,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
     const settled = turn?.stopped
       ? "stopped"
       : settledSessionActivity(turn?.outcome, this.model.lifecycleObserved ? [] : this.model.parts);
-    // Reading acknowledges a response, not an unresolved execution failure.
+    // Retain the work outcome for diagnostics independently of read acknowledgement.
     if (settled === "error" || settled === "stopped") return settled;
     if (this.model.settledTurnRevision <= this.readSettledTurnRevision) return undefined;
     return settled;

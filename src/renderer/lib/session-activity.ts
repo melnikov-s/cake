@@ -3,15 +3,11 @@ import {
   TURN_STOPPED_NOTICE_TITLE,
 } from "../../contracts/conversations/turn-stop";
 
-/**
- * `stopped` is a deliberate stop by the user or an agent: a neutral outcome that never asks
- * for attention, unlike `error` (a failure or unexpected interruption).
- * `blocked` recovery needs input but no longer owns an executing turn.
- */
-export type SessionActivity = "waiting" | "running" | "blocked" | "unread" | "error" | "stopped";
+/** `blocked` recovery needs input; `stopped` is a deliberate cancellation. */
+export type SessionActivity = "waiting" | "running" | "blocked" | "unread" | "stopped";
 
-/** Work readiness is independent of whether the user has read a session. */
-export type SessionWorkActivity = Exclude<SessionActivity, "unread"> | "ready";
+/** Work diagnostics and readiness are independent of navigation badges and read state. */
+export type SessionWorkActivity = Exclude<SessionActivity, "unread"> | "ready" | "error";
 
 /** Chat activity never uses the generic StatusDot's gray default/pending treatment. */
 export const sessionActivityDotStatus = {
@@ -20,11 +16,11 @@ export const sessionActivityDotStatus = {
   running: "running",
   unread: "success",
   ready: "success",
-  error: "error",
+  error: undefined,
   stopped: undefined,
 } as const satisfies Record<SessionActivity | SessionWorkActivity, string | undefined>;
 
-/** Shared settlement policy; read/selection acknowledgement remains with each owner. */
+/** Interpret a settlement without turning failures into navigation activity. */
 export function settledSessionActivity(
   outcome: "complete" | "failed" | "aborted" | undefined,
   parts: readonly {
@@ -34,7 +30,7 @@ export function settledSessionActivity(
     tone?: string;
     title?: string;
   }[],
-): SessionActivity {
+): "unread" | "error" | "stopped" {
   if (outcome === "failed") return "error";
   if (outcome === "complete") return "unread";
   for (let index = parts.length - 1; index >= 0; index -= 1) {
@@ -68,7 +64,6 @@ export function sessionActivityWithInheritedWorking(
 const hiddenActivityPrecedence: readonly SessionActivity[] = [
   "waiting",
   "blocked",
-  "error",
   "unread",
   "running",
 ];
@@ -86,6 +81,8 @@ export function mostUrgentSessionActivity(
 }
 
 /** Waiting sessions still own an active Pi turn blocked on user input. */
-export function isActiveSessionActivity(activity: SessionActivity | undefined) {
+export function isActiveSessionActivity(
+  activity: SessionActivity | SessionWorkActivity | undefined,
+) {
   return activity === "waiting" || activity === "running";
 }

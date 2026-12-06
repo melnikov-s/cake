@@ -1639,11 +1639,9 @@ it("keeps each associated session link and projects readiness across read, new w
   ).toBe("Resolved");
   expect(screen.getByRole("button", { name: "Mark done: Investigate startup" })).toBeDefined();
   await fixture.status({ resolved: false, latestTurnOutcome: "failed" });
-  expect(
-    within(screen.getByRole("list", { name: "Work for Investigate startup" })).getByRole("img", {
-      name: "Error",
-    }).className,
-  ).toContain("bg-destructive");
+  const work = within(screen.getByRole("list", { name: "Work for Investigate startup" }));
+  expect(work.queryByRole("img", { name: "Error" })).toBeNull();
+  expect(work.getByRole("link", { name: "First investigation" })).toBeTruthy();
   await fixture.status({ latestTurnOutcome: "aborted" });
   expect(screen.getAllByRole("img", { name: "Ready for review" })).toHaveLength(1);
   await fixture.status({ latestTurnOutcome: undefined, unread: true });

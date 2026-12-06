@@ -159,9 +159,11 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
     const settled = turn?.stopped
       ? "stopped"
       : settledSessionActivity(turn?.outcome, model.lifecycleObserved ? [] : model.parts);
-    // Reading acknowledges a response, not an unresolved execution failure.
-    if (settled === "error" || settled === "stopped") return settled;
+    if (settled === "stopped") return settled;
+    // Project Chat is a coordinator, not an unread My Session.
+    if (sessionId !== CAKE_CHAT_SESSION_ID) return undefined;
     if (
+      settled === "unread" &&
       !(this.props.isSelected() && this.sessionId === sessionId) &&
       model.settledTurnRevision > (this.readSettledTurnRevisions.get(sessionId) ?? 0)
     )
@@ -214,9 +216,11 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
           draft: false,
           permanent: true,
           unread:
-            activity === "running" || this.pendingSessions.isPending(sessionId)
+            sessionId !== CAKE_CHAT_SESSION_ID ||
+            activity === "running" ||
+            this.pendingSessions.isPending(sessionId)
               ? undefined
-              : activity === "unread" || activity === "error",
+              : activity === "unread",
         },
         { signal: this.signal },
       );

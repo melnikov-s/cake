@@ -425,18 +425,10 @@ describe("Sessions navigator workflow", () => {
                 : undefined;
         if (status === "blocked") child.recoveryIssue = "Needs recovery";
       });
-      const childLabel =
-        status === "unread"
-          ? "Ready, unread"
-          : status === "error"
-            ? "Error"
-            : status === "blocked"
-              ? "Needs your input"
-              : undefined;
-      if (childLabel)
-        expect(
-          within(rowFor("Nested child implementation")).getByRole("img", { name: childLabel }),
-        ).toBeTruthy();
+      const child = within(rowFor("Nested child implementation"));
+      if (status === "blocked")
+        expect(child.getByRole("img", { name: "Needs your input" })).toBeTruthy();
+      else expect(child.getByLabelText("Idle")).toBeTruthy();
       const parent = fixture.models.sessionCatalog.find("layout")!;
       const assertIdle = () => {
         expect(rowFor("UI Layout Refactor").dataset.working).toBe("false");
@@ -486,9 +478,7 @@ describe("Sessions navigator workflow", () => {
       });
       if (collapsed)
         await fixture.user.click(screen.getByRole("button", { name: "Collapse cake" }));
-      expect(
-        within(rowFor("Project Chat")).getByRole("img", { name: "Ready, unread" }),
-      ).toBeTruthy();
+      expect(within(rowFor("Project Chat")).getByLabelText("Idle")).toBeTruthy();
       await fixture.user.click(screen.getByRole("button", { name: "cake" }));
       await waitFor(() =>
         expect(within(rowFor("Project Chat")).getByLabelText("Idle")).toBeTruthy(),
@@ -507,12 +497,11 @@ describe("Sessions navigator workflow", () => {
         expect(within(rowFor("Project Chat")).getByLabelText("Idle")).toBeTruthy();
         await fixture.user.click(screen.getByRole("button", { name: "Expand cake" }));
       }
-      for (const name of [
-        "UI Layout Refactor",
-        "Keyboard Editing & Navigation",
-        "Nested child implementation",
-      ])
-        expect(within(rowFor(name)).getByRole("img", { name: "Ready, unread" })).toBeTruthy();
+      expect(
+        within(rowFor("UI Layout Refactor")).getByRole("img", { name: "Ready, unread" }),
+      ).toBeTruthy();
+      for (const name of ["Keyboard Editing & Navigation", "Nested child implementation"])
+        expect(within(rowFor(name)).getByLabelText("Idle")).toBeTruthy();
       expect(within(rowFor("Project Chat")).getByLabelText("Idle")).toBeTruthy();
     },
   );
@@ -534,10 +523,11 @@ describe("Sessions navigator workflow", () => {
       expect(fixture.root.sidebarStore.sessionListStore.sessionActivityForDisplay(parent)).toBe(
         "unread",
       );
-      for (const name of ["UI Layout Refactor", "Project Chat"]) {
-        expect(rowFor(name).dataset.working).toBe("true");
-        expect(within(rowFor(name)).getByRole("img", { name: "Ready, unread" })).toBeTruthy();
-      }
+      expect(rowFor("UI Layout Refactor").dataset.working).toBe("true");
+      expect(
+        within(rowFor("UI Layout Refactor")).getByRole("img", { name: "Ready, unread" }),
+      ).toBeTruthy();
+      expect(within(rowFor("Project Chat")).getByRole("img", { name: "Running" })).toBeTruthy();
     };
     assertUnread();
     await fixture.user.click(screen.getByRole("button", { name: "Collapse UI Layout Refactor" }));

@@ -145,6 +145,7 @@ export class ConversationNavigatorStore extends Store<{
           ? sessions.filter(({ sessionId }) => list.sessionKindForDisplay(sessionId) === "user")
           : sessions,
         resolved,
+        isUserSession: (id) => this.props.catalog.isUserSession(id),
         // My Sessions shows family edges only, never grouping under Project Chat.
         cakeChats: mine ? [] : model.cakeChatCatalog.sessions,
         conversations: [
@@ -307,19 +308,14 @@ export class ConversationNavigatorStore extends Store<{
     return this.props.projection.projects.runningProjectPaths.includes(projectPath);
   }
 
-  /** Only top-level sessions' own unread counts; descendants still contribute to running. */
   projectUnread(projectPath: string) {
-    return (
-      this.props.catalog.backgroundSessions
-        .filter((session) => session.projectPath === projectPath)
-        .some(
-          (session) =>
-            session.unread &&
-            (!session.familyParentSessionId || session.familyParentSessionId === session.sessionId),
-        ) ||
-      this.props.projection.cakeChatCatalog.sessions.some(
-        (session) => session.projectPath === projectPath && !session.resolved && session.unread,
-      )
+    const catalog = this.props.catalog;
+    return catalog.backgroundSessions.some(
+      (session) =>
+        session.projectPath === projectPath &&
+        !session.resolved &&
+        session.unread &&
+        catalog.isUserSession(session.sessionId),
     );
   }
 
@@ -370,12 +366,9 @@ export class ConversationNavigatorStore extends Store<{
     return {
       total: sessions.length + chats.length,
       running: sessions.filter((session) => session.running || live.has(session.sessionId)).length,
-      unread:
-        sessions.filter(
-          (session) =>
-            session.unread &&
-            (!session.familyParentSessionId || session.familyParentSessionId === session.sessionId),
-        ).length + chats.filter((chat) => chat.unread).length,
+      unread: sessions.filter(
+        (session) => session.unread && this.props.catalog.isUserSession(session.sessionId),
+      ).length,
     };
   }
 
@@ -742,7 +735,9 @@ export class ConversationNavigatorStore extends Store<{
           const session = this.props.catalog.find(id);
           if (!session) return [];
           // Only work is inherited. Completion recency and unread belong to the top-level row.
-          const unread = this.props.catalog.backgroundSession(id)?.unread ?? session.unread;
+          const unread =
+            this.props.catalog.isUserSession(id) &&
+            (this.props.catalog.backgroundSession(id)?.unread ?? session.unread);
           const working = this.effectiveWorking(node, true);
           const rank = working ? 2 : unread ? 0 : 1;
           // Older Pi sessions have no recorded completion; retain existing activity-time semantics.

@@ -26,7 +26,6 @@ export function SessionActivityIndicator({
         (activity === "unread" || activity === "ready") && "ring-2 ring-success/20",
         activity === "unread" && "session-status-unread",
         activity === "ready" && "session-status-ready",
-        activity === "error" && "session-status-error ring-2 ring-destructive/20",
       )}
       role="img"
       aria-hidden={undefined}
@@ -37,17 +36,19 @@ export function SessionActivityIndicator({
 }
 
 export function sessionActivityLabel(activity: SessionActivity | SessionWorkActivity) {
-  return activity === "blocked"
-    ? "Needs your input"
-    : activity === "waiting"
-      ? "Waiting for your answer"
-      : activity === "running"
-        ? "Running"
-        : activity === "error"
-          ? "Error"
-          : activity === "stopped"
-            ? "Stopped"
-            : activity === "ready"
-              ? "Ready for review"
-              : "Ready, unread";
+  switch (activity) {
+    case "blocked":
+      return "Needs your input";
+    case "waiting":
+      return "Waiting for your answer";
+    case "running":
+      return "Running";
+    case "unread":
+      return "Ready, unread";
+    case "ready":
+      return "Ready for review";
+    case "stopped":
+    case "error":
+      return undefined;
+  }
 }

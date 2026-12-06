@@ -294,7 +294,7 @@ it.each([
 );
 
 it.each([false, true])(
-  "shows a closed failed session as red with unread=%s, without loading it",
+  "uses only unread/working for a closed failed session (unread=%s)",
   (unread) => {
     using fixture = createRendererStoreFixture({
       projects: [projectRecord({ path: "/cake", name: "Cake" })],
@@ -312,29 +312,22 @@ it.each([false, true])(
         <ProjectRail />
       </StoreProvider>,
     );
-    expect(screen.getByRole("img", { name: "Error in Cake" }).className).toContain(
-      "bg-destructive",
-    );
-    expect(screen.queryByRole("img", { name: "Unread sessions in Cake" })).toBeNull();
+    const project = within(screen.getByRole("button", { name: "Open Project Chat for Cake" }));
+    const badges = () => project.queryAllByRole("img").map((img) => img.getAttribute("aria-label"));
+    expect(badges()).toEqual(unread ? ["Unread sessions in Cake"] : []);
     expect(fixture.models.projectConversations).toHaveLength(0);
-    // Other ongoing project work keeps the existing running precedence.
-    act(() => {
-      fixture.models.projects.runningProjectPaths.push("/cake");
-    });
-    expect(screen.getByRole("img", { name: "Work running in Cake" })).toBeTruthy();
-    expect(screen.queryByRole("img", { name: "Error in Cake" })).toBeNull();
-    act(() => {
-      fixture.models.projects.runningProjectPaths.splice(0);
-    });
-    expect(screen.getByRole("img", { name: "Error in Cake" })).toBeTruthy();
+    act(() => fixture.models.projects.runningProjectPaths.push("/cake"));
+    expect(badges()).toEqual(["Work running in Cake"]);
+    act(() => fixture.models.projects.runningProjectPaths.splice(0));
+    expect(badges()).toEqual(unread ? ["Unread sessions in Cake"] : []);
     act(() => {
       fixture.models.sessionCatalog.find("failed")!.resolved = true;
     });
-    expect(screen.queryByRole("img", { name: "Error in Cake" })).toBeNull();
+    expect(badges()).toEqual([]);
   },
 );
 
-it.each(["child", "nested", "orphan"])(
+it.each(["direct", "child", "nested", "orphan"])(
   "ignores %s unread even when its parent is absent from the active project catalog",
   (unreadId) => {
     using fixture = createRendererStoreFixture({
@@ -350,19 +343,29 @@ it.each(["child", "nested", "orphan"])(
           projectPath: "/cake",
           familyParentSessionId: "owner",
           familyChildSessionIds: ["nested"],
+          purpose: "delegated",
           unread: unreadId === "child",
         }),
         sessionSummary({
           sessionId: "nested",
           projectPath: "/cake",
           familyParentSessionId: "child",
+          purpose: "delegated",
           unread: unreadId === "nested",
         }),
         sessionSummary({
           sessionId: "orphan",
           projectPath: "/cake",
           familyParentSessionId: "missing-parent",
+          purpose: "delegated",
           unread: unreadId === "orphan",
+        }),
+        sessionSummary({
+          sessionId: "direct",
+          projectPath: "/cake",
+          purpose: "delegated",
+          cakeChatLaunch: { requesterSessionId: `project-chat:${"a".repeat(64)}` },
+          unread: unreadId === "direct",
         }),
       ],
     });
@@ -390,6 +393,7 @@ it("preserves top-level unread behind child-only running and ignores child unrea
         sessionId: "child",
         projectPath: "/cake",
         familyParentSessionId: "owner",
+        purpose: "delegated",
         running: true,
       }),
       sessionSummary({ sessionId: "peer", projectPath: "/cake" }),
@@ -454,7 +458,7 @@ it("preserves top-level unread behind child-only running and ignores child unrea
   expect([...fixture.models.subagentCatalogs]).toEqual(subagentCatalogs);
 });
 
-it("includes Project Chat's own unread flag but not global or other-project chats", () => {
+it("does not count permanent chat unread as Project Session activity", () => {
   using fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: "/cake", name: "Cake" })],
   });
@@ -481,7 +485,7 @@ it("includes Project Chat's own unread flag but not global or other-project chat
   act(() => {
     home.unread = true;
   });
-  expect(green()).toBeTruthy();
+  expect(green()).toBeNull();
   act(() => {
     home.unread = false;
   });

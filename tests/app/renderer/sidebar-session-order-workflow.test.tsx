@@ -58,6 +58,7 @@ function familySessions(parentUnread = false): SessionSummaryFixture[] {
     ),
     sessionSummary({
       sessionId: "child",
+      purpose: "delegated",
       projectPath,
       familyId: "older",
       familyParentSessionId: "older",
@@ -68,6 +69,7 @@ function familySessions(parentUnread = false): SessionSummaryFixture[] {
     }),
     sessionSummary({
       sessionId: "grandchild",
+      purpose: "delegated",
       projectPath,
       familyId: "older",
       familyParentSessionId: "child",
@@ -360,8 +362,8 @@ for (const kind of ["project-session"] as const) {
         const collapsedOrder = ["newer", "previous", "older", "oldest"];
         expect(fixture.order()).toEqual(expandedOrder);
         expect(fixture.status("older")).toBeUndefined();
-        expect(fixture.status("child")).toBe("Ready, unread");
-        expect(fixture.status("grandchild")).toBe("Ready, unread");
+        expect(fixture.status("child")).toBeUndefined();
+        expect(fixture.status("grandchild")).toBeUndefined();
         await fixture.user.click(screen.getByRole("button", { name: "Collapse older" }));
         expect(fixture.order()).toEqual(collapsedOrder);
         expect(fixture.status("older")).toBeUndefined();
@@ -429,8 +431,8 @@ for (const kind of ["project-session"] as const) {
         );
         if (collapsed)
           await fixture.user.click(screen.getByRole("button", { name: "Expand older" }));
-        expect(fixture.status("child")).toBe("Ready, unread");
-        expect(fixture.status("grandchild")).toBe("Ready, unread");
+        expect(fixture.status("child")).toBeUndefined();
+        expect(fixture.status("grandchild")).toBeUndefined();
       },
     );
 

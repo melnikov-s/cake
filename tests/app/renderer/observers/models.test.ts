@@ -295,7 +295,8 @@ describe("Project Session composition observer", () => {
       expect(fixture.models.sessionCatalog.sessions).toHaveLength(0);
       expect(fixture.root.sessionMetadataStore.sessionActivity("alpha")).toBe("running");
       expect(fixture.root.conversationNavigatorStore.projectUnread("/other")).toBe(true);
-      expect(fixture.root.sidebarStore.sessionListStore.projectHasError("/other")).toBe(true);
+      expect(fixture.root.sessionMetadataStore.sessionActivity("beta")).toBe("unread");
+      expect(fixture.root.sessionMetadataStore.sessionWorkActivity("beta")).toBe("error");
       expect(fixture.root.conversationNavigatorStore.summaryCounts()).toMatchObject({
         running: 1,
         unread: 1,

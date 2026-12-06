@@ -159,7 +159,8 @@ describe("Conversation navigator session groups", () => {
     async (global) => {
       using view = renderGroups(
         [
-          ...myFamily,
+          { ...myFamily[0]!, unread: true },
+          ...myFamily.slice(1),
           ...delegatedFamily.map((session) => ({
             ...session,
             cakeChatLaunch: { requesterSessionId: "project-chat" },
@@ -234,8 +235,10 @@ describe("Conversation navigator session groups", () => {
   it("keeps a family with a user-owned member visible, including after a child moves to My sessions", () => {
     using view = renderGroups(delegatedFamily);
     expect(view.sessionIds()).toEqual([]);
-    view.publish({ ...delegatedFamily[1]!, purpose: "user" });
+    view.publish({ ...delegatedFamily[1]!, purpose: "user", unread: true });
     expect(view.sessionIds()).toEqual(["lead", "helper"]);
+    expect(view.fixture.root.conversationNavigatorStore.summaryCounts(projectPath).unread).toBe(1);
+    expect(view.fixture.root.conversationNavigatorStore.projectUnread(projectPath)).toBe(true);
     expect(view.count("My Sessions")).toBe("2");
     expect(view.count("Delegated")).toBe("0 delegated · 0 running");
   });
@@ -348,7 +351,7 @@ describe("Conversation navigator session groups", () => {
     await view.user.click(view.header("My Sessions"));
     expect(view.sessionIds()).toEqual(["mine-a"]);
     await view.user.click(view.header("Delegated"));
-    expect(view.sessionIds()).toEqual(["mine-a", "unread-work", "quiet-work"]);
+    expect(view.sessionIds()).toEqual(["mine-a", "quiet-work", "unread-work"]);
     expect(within(view.header("Delegated")).queryByRole("img", { hidden: true })).toBeNull();
   });
 

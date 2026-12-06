@@ -108,6 +108,7 @@ describe("Workspace Sessions running count", () => {
                 workingDirectory: session.workingDirectory,
                 running: session.running,
                 unread: session.unread,
+                purpose: session.purpose,
                 familyParentSessionId: session.familyParentSessionId,
               })),
           });
@@ -155,26 +156,27 @@ describe("Workspace Sessions running count", () => {
         setHomeRunning(false);
         home.unread = true;
       });
-      expectCounts(1, 2);
+      expectCounts(1, 1);
       expect(homeRow().dataset.working).toBe("true");
-      expect(within(homeRow()).getByRole("img", { name: "Ready, unread" })).toBeTruthy();
+      expect(within(homeRow()).getByRole("img", { name: "Running" })).toBeTruthy();
+      expect(within(homeRow()).queryByRole("img", { name: "Ready, unread" })).toBeNull();
       act(() => {
         for (const id of ["keyboard", "deep-child"]) models.sessionCatalog.find(id)!.running = true;
         publishSignals();
       });
-      expectCounts(3, 2);
+      expectCounts(3, 1);
 
       act(() => {
         setHomeRunning(true);
         root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID);
       });
-      expectCounts(3, 3, "All Sessions");
-      expect(tab().getAttribute("title")).toBe("3 running · 3 unread · 7 total in all projects");
+      expectCounts(3, 1, "All Sessions");
+      expect(tab().getAttribute("title")).toBe("3 running · 1 unread · 7 total in all projects");
       act(() => {
         models.sessionCatalog.find("elsewhere")!.running = true;
         publishSignals();
       });
-      expectCounts(4, 3, "All Sessions");
+      expectCounts(4, 1, "All Sessions");
       // Ordinary work-session badges still show their own status.
       const workRow = document.querySelector<HTMLElement>(
         '[data-slot="conversation-navigator-row"][data-session-id="layout"]',
@@ -256,7 +258,7 @@ describe("Workspace Sessions unread count", () => {
     act(() => {
       fixture.models.cakeChatCatalog.find(navigatorHomeId)!.unread = true;
     });
-    expectCounts(100, 101);
+    expectCounts(100, 100);
     act(() => {
       fixture.models.cakeChatCatalog.find(navigatorHomeId)!.unread = false;
       fixture.root.sidebarStore.sessionListStore.showMoreSessions(navigatorProjectPath);

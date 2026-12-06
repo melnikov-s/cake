@@ -472,7 +472,7 @@ describe("Workspace Sessions navigation workflow", () => {
       loadedIds: ["waiting", "running", "failed"],
       worktrees: [worktree],
     });
-    await fixture.selectSession("waiting");
+    await fixture.openSessionLink("waiting");
     await fixture.showSessions();
     expect(screen.getByRole("button", { name: new RegExp(`^${title} `) })).toBeDefined();
     expect(within(row("failed")).getByRole("img", { name: "Open worktree" })).toBeDefined();
@@ -532,7 +532,7 @@ describe("Workspace Sessions navigation workflow", () => {
       within(row("waiting")).getByRole("img", { name: "Waiting for your answer" }),
     ).toBeDefined();
     expect(within(row("running")).getByRole("img", { name: "Running" })).toBeDefined();
-    expect(within(row("failed")).getByRole("img", { name: "Error" })).toBeDefined();
+    expect(within(row("failed")).getByLabelText("Idle")).toBeTruthy();
     // Waiting still owns an active turn, so shares Working's priority below green.
     for (const id of ["waiting", "running", "failed"]) {
       if (id === "failed") {
@@ -548,7 +548,7 @@ describe("Workspace Sessions navigation workflow", () => {
   });
 
   it.each(["failed", "aborted"] as const)(
-    "shows the current turn after %s -> continue -> success, and a fresh failure reappears",
+    "shows work during %s -> continue -> success, without a failure badge",
     async (outcome) => {
       const failed = sidebarSummary("retry", 1, { latestTurnOutcome: outcome });
       using fixture = renderSidebarNavigation({
@@ -556,14 +556,11 @@ describe("Workspace Sessions navigation workflow", () => {
         sessions: [failed],
         loadedIds: ["retry"],
       });
-      await fixture.selectSession("retry");
+      await fixture.openSessionLink("retry");
       await fixture.showSessions();
-      if (outcome === "failed")
-        expect(within(row("retry")).getByRole("img", { name: "Error" })).toBeDefined();
-      // Viewing acknowledges unread content, never the current failure.
+      expect(within(row("retry")).getByLabelText("Idle")).toBeTruthy();
       await fixture.user.click(rowButton("retry"));
-      if (outcome === "failed")
-        expect(within(row("retry")).getByRole("img", { name: "Error" })).toBeDefined();
+      expect(within(row("retry")).getByLabelText("Idle")).toBeTruthy();
       // Live turn acceptance can reach the window before the catalog update.
       await fixture.publishEvent({
         _tag: "TurnAccepted",
@@ -583,7 +580,7 @@ describe("Workspace Sessions navigation workflow", () => {
       expect(within(row("retry")).queryByRole("img", { name: "Error" })).toBeNull();
       expect(within(row("retry")).queryByRole("img", { name: "Running" })).toBeNull();
       await fixture.publishSessions([{ ...failed, latestTurnOutcome: "failed" }]);
-      expect(within(row("retry")).getByRole("img", { name: "Error" })).toBeDefined();
+      expect(within(row("retry")).getByLabelText("Idle")).toBeTruthy();
     },
   );
 });

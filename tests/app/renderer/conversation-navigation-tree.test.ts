@@ -26,6 +26,7 @@ function treeFixture(projectPath: string) {
   const tree = buildConversationNavigationTree({
     projectPath,
     sessions: models.sessionCatalog.sessions,
+    isUserSession: (id) => models.sessionCatalog.find(id)?.purpose !== "delegated",
     cakeChats: models.cakeChatCatalog.sessions,
     conversations: models.discussionConversations,
   });
@@ -65,6 +66,7 @@ describe("conversation navigation projection", () => {
       const tree = buildConversationNavigationTree({
         projectPath: navigatorProjectPath,
         sessions: [session, session],
+        isUserSession: () => true,
         cakeChats: [],
         conversations: [],
       });
@@ -96,16 +98,17 @@ describe("conversation navigation projection", () => {
     const tree = buildConversationNavigationTree({
       projectPath: navigatorProjectPath,
       sessions: [...sessions, ...sessions],
+      isUserSession: (id) => id === "layout",
       cakeChats: fixture.models.cakeChatCatalog.sessions,
       conversations: [],
     });
     expect(tree.running).toBe(count);
     expect(tree.total).toBe(count + 1);
-    expect(tree.unread).toBe(count > 0 ? 2 : 1);
+    expect(tree.unread).toBe(count > 0 ? 1 : 0);
     expect(tree.roots[0]).toMatchObject({
       relationship: "home",
       running: homeRunning,
-      activity: homeRunning ? "running" : "unread",
+      activity: homeRunning ? "running" : undefined,
     });
     expect(tree.roots[0]!.children.map((node) => node.target.sessionId)).toEqual(
       count > 0 ? ["layout"] : [],
@@ -119,6 +122,7 @@ describe("conversation navigation projection", () => {
     const tree = buildConversationNavigationTree({
       projectPath: navigatorProjectPath,
       sessions: fixture.models.sessionCatalog.sessions,
+      isUserSession: (id) => fixture.models.sessionCatalog.find(id)?.purpose !== "delegated",
       cakeChats: fixture.models.cakeChatCatalog.sessions,
       conversations: [],
     });
@@ -128,7 +132,7 @@ describe("conversation navigation projection", () => {
     expect(tree.byKey.get(conversationNavigationKey(navigatorHomeId))!.activity).toBeUndefined();
   });
 
-  it("counts family roots once and excludes children even when their parent is outside the list", () => {
+  it("counts user ownership once and excludes delegates even when their parent is outside the list", () => {
     const parent = sessionSummary({
       sessionId: "parent",
       projectPath: navigatorProjectPath,
@@ -164,7 +168,13 @@ describe("conversation navigation projection", () => {
       }),
       sessionSummary({ sessionId: "other", projectPath: "/other", unread: true, running: true }),
     ];
-    const input = { projectPath: navigatorProjectPath, sessions, cakeChats: [], conversations: [] };
+    const input = {
+      projectPath: navigatorProjectPath,
+      sessions,
+      isUserSession: (id: string) => id === "parent",
+      cakeChats: [],
+      conversations: [],
+    };
     const tree = buildConversationNavigationTree(input);
     expect(tree.total).toBe(3);
     expect(tree.unread).toBe(1);
@@ -183,6 +193,8 @@ describe("conversation navigation projection", () => {
     fixture.models.cakeChatCatalog.find(CAKE_CHAT_SESSION_ID)!.unread = true;
     const input = {
       sessions: fixture.models.sessionCatalog.sessions,
+      isUserSession: (id: string) =>
+        fixture.models.sessionCatalog.find(id)?.purpose !== "delegated",
       cakeChats: fixture.models.cakeChatCatalog.sessions,
       conversations: [],
     };

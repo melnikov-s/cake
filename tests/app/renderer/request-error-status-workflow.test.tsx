@@ -20,6 +20,7 @@ import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 const projectPath = "/cake";
 const chatId = `project-chat:${"a".repeat(64)}`;
 const turnId = TurnId.make("10000000-0000-4000-8000-000000000001");
+const previousTurnId = TurnId.make("10000000-0000-4000-8000-000000000002");
 const failure = {
   id: "failure",
   kind: "notice" as const,
@@ -65,7 +66,7 @@ function renderStatus(kind: "session" | "project-chat", outcome: "failed" | "abo
   let revision = 0;
   const publish = (event: ConversationEvent) =>
     applyConversationUpdate(model, { _tag: "Event", revision: ++revision, event });
-  publish({ _tag: "TurnSettled", sessionId, turnId, outcome });
+  publish({ _tag: "TurnSettled", sessionId, turnId: previousTurnId, outcome });
   const view = render(
     <StoreProvider store={fixture.root}>
       <ProjectRail />
@@ -84,7 +85,7 @@ function renderStatus(kind: "session" | "project-chat", outcome: "failed" | "abo
           `[data-slot="conversation-navigator-row"][data-session-id="${sessionId}"]`,
         )!,
       ),
-    publish,
+    model,
     sessionId,
     acknowledge() {
       act(() => {
@@ -95,19 +96,21 @@ function renderStatus(kind: "session" | "project-chat", outcome: "failed" | "abo
       act(() => {
         publish({ _tag: "TurnAccepted", sessionId, turnId, delivery: "prompt" });
         fixture.models.projects.runningProjectPaths.push(projectPath);
-        if (kind === "session") {
-          const task = fixture.models.sessionCatalog.find(sessionId)!;
-          task.running = true;
-          task.latestTurnOutcome = undefined;
-        }
+        if (kind === "session") fixture.models.sessionCatalog.find(sessionId)!.running = true;
       });
     },
-    settle(outcome: "complete" | "aborted", parts: ConversationSnapshot["parts"]) {
+    settleLiveCompletion() {
+      act(() => {
+        fixture.models.sessionCatalog.find(sessionId)!.running = false;
+        publish({ _tag: "TurnSettled", sessionId, turnId, outcome: "complete" });
+      });
+    },
+    settle(outcome: "complete" | "aborted", parts: ConversationSnapshot["parts"], unread = true) {
       act(() => {
         applyConversationSnapshot(model, { ...snapshot, parts });
         publish({ _tag: "TurnSettled", sessionId, turnId, outcome });
         fixture.models.projects.runningProjectPaths.splice(0);
-        summary().unread = true;
+        summary().unread = unread;
         if (kind === "session") {
           const task = fixture.models.sessionCatalog.find(sessionId)!;
           task.running = false;
@@ -129,55 +132,62 @@ it.each([
   ["session", "aborted"],
   ["project-chat", "failed"],
   ["project-chat", "aborted"],
-] as const)(
-  "%s %s failure stays red despite unread/read, then running and success replace it",
-  (kind, outcome) => {
-    using status = renderStatus(kind, outcome);
-    const assertError = () => {
-      expect(status.row().getByRole("img", { name: "Error" }).className).toContain(
-        "bg-destructive",
-      );
-      expect(screen.getByRole("img", { name: "Error in Cake" }).className).toContain(
-        "bg-destructive",
-      );
-      expect(screen.queryByRole("img", { name: "Unread sessions in Cake" })).toBeNull();
-      expect(status.row().queryByRole("img", { name: "Ready, unread" })).toBeNull();
-    };
-    assertError();
-    // Read acknowledgement must not turn an unresolved failure green or idle.
-    status.acknowledge();
-    assertError();
-    status.running();
-    expect(status.row().getByRole("img", { name: "Running" }).className).toContain("bg-accent");
-    expect(screen.getByRole("img", { name: "Work running in Cake" })).toBeTruthy();
-    expect(screen.queryByRole("img", { name: "Error in Cake" })).toBeNull();
-    // A successful hidden continuation supersedes the retained error card.
-    status.settle("complete", [failure]);
+] as const)("%s %s failure leaves unread and running independent", (kind, outcome) => {
+  using status = renderStatus(kind, outcome);
+  const project = screen.getByRole("button", { name: "Open Project Chat for Cake" });
+  const assertIdle = () => {
+    expect(status.row().getByLabelText("Idle")).toBeTruthy();
+    expect(within(project).queryByRole("img")).toBeNull();
+  };
+  const assertUnread = () => {
     expect(status.row().getByRole("img", { name: "Ready, unread" }).className).toContain(
       "bg-success",
     );
-    expect(screen.getByRole("img", { name: "Unread sessions in Cake" }).className).toContain(
-      "bg-success",
-    );
-    expect(screen.queryByRole("img", { name: "Error in Cake" })).toBeNull();
-    status.acknowledge();
-    expect(status.row().queryByRole("img", { name: "Error" })).toBeNull();
-    expect(screen.queryByRole("img", { name: "Unread sessions in Cake" })).toBeNull();
-  },
-);
+    expect(within(project).getByRole("img", { name: "Unread sessions in Cake" })).toBeTruthy();
+  };
+  if (kind === "session") assertUnread();
+  else assertIdle();
+  status.acknowledge();
+  assertIdle();
 
-it.each(["session", "project-chat"] as const)(
-  "%s distinguishes a deliberate stop from a displayed aborted-request failure",
-  (kind) => {
-    using status = renderStatus(kind, "aborted");
-    status.settle("aborted", [
-      { id: "stopped", kind: "notice", tone: "info", title: "Stopped", detail: "Stopped by you" },
-    ]);
-    expect(status.row().queryByRole("img", { name: "Error" })).toBeNull();
-    expect(status.row().queryByRole("img", { name: "Ready, unread" })).toBeNull();
-    expect(screen.queryByRole("img", { name: "Error in Cake" })).toBeNull();
-    status.settle("aborted", [failure]);
-    expect(status.row().getByRole("img", { name: "Error" })).toBeTruthy();
-    expect(screen.getByRole("img", { name: "Error in Cake" })).toBeTruthy();
-  },
-);
+  // Work can arrive before the catalog clears the previous failure.
+  status.running();
+  expect(status.row().getByRole("img", { name: "Running" }).className).toContain("bg-accent");
+  expect(within(project).getByRole("img", { name: "Work running in Cake" })).toBeTruthy();
+
+  if (kind === "session") {
+    status.settleLiveCompletion();
+    expect(status.row().getByRole("img", { name: "Ready, unread" })).toBeTruthy();
+  }
+
+  // A stale diagnostic in refreshed transcript data is still available, not a badge.
+  status.settle("complete", [failure]);
+  expect(status.model.parts.map((part) => part.value)).toMatchObject([failure]);
+  if (kind === "session") assertUnread();
+  else assertIdle();
+  status.acknowledge();
+  assertIdle();
+});
+
+it("keeps a deliberate stop neutral, and preserves the actual failure as a work diagnostic", () => {
+  using status = renderStatus("session", "aborted");
+  status.settle(
+    "aborted",
+    [{ id: "stopped", kind: "notice", tone: "info", title: "Stopped", detail: "Stopped by you" }],
+    false,
+  );
+  expect(status.fixture.root.sessionMetadataStore.sessionActivity(status.sessionId)).toBe(
+    "stopped",
+  );
+  expect(status.row().queryByRole("img", { name: /^(Error|Ready, unread)$/ })).toBeNull();
+
+  status.settle("aborted", [failure], false);
+  expect(
+    status.fixture.root.sessionMetadataStore.sessionActivity(status.sessionId),
+  ).toBeUndefined();
+  expect(status.fixture.root.sessionMetadataStore.sessionWorkActivity(status.sessionId)).toBe(
+    "error",
+  );
+  expect(status.row().getByLabelText("Idle")).toBeTruthy();
+  expect(screen.queryByRole("img", { name: "Error in Cake" })).toBeNull();
+});

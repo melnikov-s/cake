@@ -19,6 +19,7 @@ export const navigatorSessions = [
   }),
   sessionSummary({
     sessionId: "keyboard",
+    purpose: "delegated",
     title: "Keyboard Editing & Navigation",
     projectPath: navigatorProjectPath,
     familyId: "layout",
@@ -29,6 +30,7 @@ export const navigatorSessions = [
   }),
   sessionSummary({
     sessionId: "deep-child",
+    purpose: "delegated",
     title: "Nested child implementation",
     projectPath: navigatorProjectPath,
     familyId: "layout",

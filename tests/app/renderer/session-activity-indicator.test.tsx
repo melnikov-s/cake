@@ -6,7 +6,7 @@ import { sessionActivityWithInheritedWorking } from "../../../src/renderer/lib/s
 
 afterEach(cleanup);
 
-it.each(["running", "waiting", "unread", "blocked", "error", "stopped"] as const)(
+it.each(["running", "waiting", "unread", "blocked", "stopped"] as const)(
   "preserves the parent's own %s indication over inherited working",
   (own) => {
     expect(sessionActivityWithInheritedWorking(own, true)).toBe(own);
@@ -25,7 +25,6 @@ it("transitions from idle to running, waiting, error, completion, read and stopp
   for (const [activity, label, color] of [
     ["running", "Running", "bg-accent"],
     ["waiting", "Waiting for your answer", "bg-attention"],
-    ["error", "Error", "bg-destructive"],
     ["unread", "Ready, unread", "bg-success"],
     ["running", "Running", "bg-accent"],
   ] as const) {
@@ -36,6 +35,8 @@ it("transitions from idle to running, waiting, error, completion, read and stopp
     expect(dot.classList).not.toContain("bg-primary");
   }
   view.rerender(<SessionActivityIndicator activity={undefined} />);
+  expect(screen.queryByRole("img")).toBeNull();
+  view.rerender(<SessionActivityIndicator activity="error" />);
   expect(screen.queryByRole("img")).toBeNull();
   view.rerender(<SessionActivityIndicator activity="stopped" />);
   expect(screen.queryByRole("img")).toBeNull();

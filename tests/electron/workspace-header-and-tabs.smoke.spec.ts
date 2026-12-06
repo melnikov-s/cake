@@ -204,6 +204,13 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
       projectSessions.getByText("Review release checklist", { exact: true }),
     ).toBeVisible();
     await expect(projectSessions.getByText("Verify build output", { exact: true })).toHaveCount(0);
+    const myRow = projectSessions.locator('.session-item[data-session-id="review-release"]');
+    await expect(myRow.getByRole("img", { name: "Ready, unread" })).toBeVisible();
+    await expect(
+      page
+        .getByRole("button", { name: "Open Project Chat for Widget workspace" })
+        .getByRole("img", { name: "Unread sessions in Widget workspace" }),
+    ).toBeVisible();
     await screenshot("project-sessions-wide.png");
     await split.press("Home");
     await expectGeometry(main, workspace);
@@ -214,6 +221,7 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     const sessionRows = mine.locator('[data-slot="conversation-navigator-row"]');
     await expect(sessionRows).toHaveCount(3);
     await expect(sessionRows.first()).toContainText("Review release checklist");
+    await expect(sessionRows.first().getByRole("img", { name: "Ready, unread" })).toBeVisible();
     await expect(
       sessionRows.locator('.session-title [data-slot="session-source"] [data-slot="avatar"]'),
     ).toHaveCount(3);

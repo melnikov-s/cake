@@ -77,13 +77,7 @@ export function conversationOwnedNavigation(
       readOnly: released,
       preview: released ? "Resources released" : worker.status,
       running,
-      activity: running
-        ? "running"
-        : worker.status === "error"
-          ? "error"
-          : worker.status === "aborted"
-            ? "stopped"
-            : undefined,
+      activity: running ? "running" : worker.status === "aborted" ? "stopped" : undefined,
       children: [],
     });
   }

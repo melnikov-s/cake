@@ -142,7 +142,9 @@ describe("Session catalog lifecycle workflows", () => {
 
   it.each([
     { outcome: "complete", unread: true, label: "Ready, unread" },
-    { outcome: "failed", unread: false, label: "Error" },
+    { outcome: "failed", unread: false, label: null },
+    { outcome: "failed", unread: true, label: "Ready, unread" },
+    { outcome: "aborted", unread: true, label: "Ready, unread" },
     { outcome: "aborted", unread: false, label: null },
   ] as const)(
     "preserves closed/reopened $outcome activity without loading a transcript",

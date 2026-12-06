@@ -21,7 +21,7 @@ function chunk(delta: object, finishReason: string | null = null) {
   })}\n\n`;
 }
 
-test("background family children show running activity and only offer Mark as Unread when idle and read", async () => {
+test("delegated family children show working but never unread activity on rows or the project rail", async () => {
   test.setTimeout(60_000);
   const temporaryRoot = await mkdtemp(join(tmpdir(), "cake-child-activity-"));
   const userData = join(temporaryRoot, "user-data");
@@ -347,6 +347,13 @@ test("background family children show running activity and only offer Mark as Un
       }
     }
 
+    const projectRailButton = page.getByRole("button", { name: "Open Project Chat for project" });
+    await expect(
+      projectRailButton.getByRole("img", { name: "Work running in project" }),
+    ).toBeVisible();
+    await page.mouse.move(450, 480);
+    await page.screenshot({ path: test.info().outputPath("delegate-running-row-and-rail.png") });
+
     // Inspect the real native menu without opening an OS popup in the hidden test window.
     await application.evaluate(({ Menu }) => {
       const build = Menu.buildFromTemplate.bind(Menu);
@@ -382,7 +389,16 @@ test("background family children show running activity and only offer Mark as Un
     childResponse!.end(chunk({}, "stop") + "data: [DONE]\n\n");
     await expect(childRow.locator('[aria-label="Running"]')).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Activity ·/ })).toHaveCount(0);
-    await expect(childRow.locator('[aria-label="Ready, unread"]')).toBeVisible();
+    await expect(
+      projectRailButton.getByRole("img", { name: "Work running in project" }),
+    ).toHaveCount(0);
+    await expect(childRow.locator('[data-slot="own-activity"]')).toHaveAttribute(
+      "aria-label",
+      "Idle",
+    );
+    await expect(projectRailButton.getByRole("img")).toHaveCount(0);
+    await page.mouse.move(450, 480);
+    await page.screenshot({ path: test.info().outputPath("delegate-settled-row-and-rail.png") });
     expect(await sessionMenu()).not.toContain("Mark as Unread");
 
     await childRow.locator(".session-row").click();
@@ -390,12 +406,11 @@ test("background family children show running activity and only offer Mark as Un
       "data-session-id",
       (await childRow.getAttribute("data-session-id"))!,
     );
-    // Reading preserves the unread lane; leaving acknowledges the visit.
-    await expect(childRow.locator('[aria-label="Ready, unread"]')).toBeVisible();
+    await expect(childRow.locator('[aria-label="Ready, unread"]')).toHaveCount(0);
     await page.locator(`.session-item[data-session-id="${parentId}"] .session-row`).click();
     await expect(parentPane).toHaveAttribute("data-session-id", parentId!);
     await expect(childRow.locator('[aria-label="Ready, unread"]')).toHaveCount(0);
-    expect(await sessionMenu()).toContain("Mark as Unread");
+    expect(await sessionMenu()).not.toContain("Mark as Unread");
   } finally {
     await application.close();
     server.closeAllConnections();

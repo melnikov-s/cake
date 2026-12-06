@@ -2,6 +2,7 @@ import {
   DEFAULT_CAPTURE_ANNOTATION_COLOR,
   type CaptureAnnotationColor,
 } from "../../utils/capture-annotation-colors";
+import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { speechRecognitionSettings } from "../../utils/speech-input-settings";
 import type { DictationStore } from "./DictationStore";
 import type { ArtifactPresentationContext } from "../../contracts/artifacts/artifact-presentation-context";
@@ -186,7 +187,8 @@ export class ScreenCaptureAttachmentStore extends Store<{
         };
         if (this.props.cakeChat().registry.find(session.sessionId)?.streaming)
           Object.assign(option, { activity: "running" });
-        else if (session.unread) Object.assign(option, { activity: "unread" });
+        else if (session.sessionId === CAKE_CHAT_SESSION_ID && session.unread)
+          Object.assign(option, { activity: "unread" });
         return option;
       }),
     };

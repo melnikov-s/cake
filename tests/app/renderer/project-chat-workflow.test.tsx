@@ -823,7 +823,7 @@ it("opens Project Chat from its project rail with VS Code and Terminal at the re
   expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toBeTruthy();
 });
 
-it("keeps own Project Chat and Session running/error states distinct while switching the focused conversation", async () => {
+it("shows running but not failed settlements on Project Chat and Session rows while switching focus", async () => {
   using f = await fixture();
   await f.user.click(screen.getByRole("button", { name: "Open Project Chat for zombies" }));
   await f.user.click(screen.getByRole("button", { name: "Open Workspace" }));
@@ -860,14 +860,10 @@ it("keeps own Project Chat and Session running/error states distinct while switc
         event: { _tag: "TurnSettled", sessionId: model.sessionId, turnId, outcome: "failed" },
       });
   });
-  for (const id of [projectId, "task"])
-    expect(within(row(id)).getByRole("img", { name: "Error" }).classList).toContain(
-      "bg-destructive",
-    );
+  for (const id of [projectId, "task"]) expect(within(row(id)).getByLabelText("Idle")).toBeTruthy();
   await f.user.click(within(row(projectId)).getByRole("button", { name: "zombies" }));
   expect(await screen.findByRole("combobox", { name: "Message Project Chat" })).toBeTruthy();
-  for (const id of [projectId, "task"])
-    expect(within(row(id)).getByRole("img", { name: "Error" })).toBeTruthy();
+  for (const id of [projectId, "task"]) expect(within(row(id)).getByLabelText("Idle")).toBeTruthy();
 });
 
 it("gives global and project chats their own Browser destinations and returns to the same composer", async () => {

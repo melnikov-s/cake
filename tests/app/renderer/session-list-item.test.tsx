@@ -286,16 +286,11 @@ describe("session row action track", () => {
     expect(onResolve).toHaveBeenLastCalledWith(props.session.sessionId, false);
   });
 
-  it.each([
-    ["blocked", "Needs your input"],
-    ["error", "Error"],
-  ] as const)("keeps the %s status accessible and allows Resolve", (activity, statusLabel) => {
+  it("keeps blocked recovery accessible and allows Resolve", () => {
     const onOpen = vi.fn();
     const onResolve = vi.fn();
-    render(
-      <SessionListItem {...props} activity={activity} onOpen={onOpen} onResolve={onResolve} />,
-    );
-    expect(screen.getByRole("img", { name: statusLabel })).toBeDefined();
+    render(<SessionListItem {...props} activity="blocked" onOpen={onOpen} onResolve={onResolve} />);
+    expect(screen.getByRole("img", { name: "Needs your input" })).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: `Resolve ${props.session.title}` }));
     expect(onResolve).toHaveBeenCalledExactlyOnceWith(props.session.sessionId, true);
     expect(onOpen).not.toHaveBeenCalled();
