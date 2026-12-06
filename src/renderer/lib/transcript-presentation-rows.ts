@@ -3,6 +3,7 @@ export interface TranscriptSectionView {
   start: boolean;
   key: string;
   expanded: boolean;
+  title?: string;
 }
 
 export interface TranscriptPresentationRow<T> {
@@ -27,15 +28,18 @@ export function transcriptPresentationRows<T>(
     const key = keys[index]!;
     const section = sections[index];
     const row = { item, index, section };
-    if (section?.start) {
-      rows.push({ ...row, key: `${key}:section-space`, kind: "section-space" });
-      stickyIndices.push(rows.length);
-      rows.push({ ...row, key: `${key}:task-heading`, kind: "task-heading" });
-    } else if (!section && sections[index - 1]) {
+    const sticky = section && !section.title;
+    const previous = sections[index - 1];
+    if (!sticky && previous && !previous.title) {
       // An empty sticky sentinel retires the previous label without attributing
       // the unlabelled messages to that task. Keep a measurable (1px) row.
       stickyIndices.push(rows.length);
       rows.push({ ...row, key: `${key}:section-end`, kind: "section-end" });
+    }
+    if (section?.start) {
+      rows.push({ ...row, key: `${key}:section-space`, kind: "section-space" });
+      if (sticky) stickyIndices.push(rows.length);
+      rows.push({ ...row, key: `${key}:task-heading`, kind: "task-heading" });
     }
     messageIndices.push(rows.length);
     rows.push({ ...row, key, kind: "message" });
@@ -70,6 +74,7 @@ function sameSection(
       next !== undefined &&
       previous.key === next.key &&
       previous.todoId === next.todoId &&
+      previous.title === next.title &&
       previous.start === next.start &&
       previous.expanded === next.expanded)
   );

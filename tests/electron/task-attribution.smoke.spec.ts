@@ -43,7 +43,7 @@ test("Project Chat preserves explicit attention context without overriding norma
       );
       return;
     }
-    expect(JSON.stringify(body)).toContain("For EVERY current human");
+    expect(JSON.stringify(body)).toContain("Per-turn transcript topics and to-do attribution");
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.flushHeaders();
     requests.push({ response, turnId, text });

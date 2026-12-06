@@ -113,6 +113,21 @@ the same focused conversation beside its tool surface; it is not an arbitrary
 multi-conversation split. Reuse these layouts rather than imposing a second shell.
 The global drop-down Cake Chat and Quake terminal retain their separate behavior.
 
+Shared Chat transcripts put a compact timeline in the left gutter. Ticks jump
+to topic headings, dots to messages, and outlined diamonds to tool activity.
+The rail pages its loaded marks independently of transcript scrolling; the
+existing transcript pager owns earlier history. Hover and keyboard focus reveal
+a label without moving the conversation. A header's To-do button reveals the
+actual linked item in Workspace; viewing or focusing it does not assign a task.
+Project and global Cake Chat (and their durable side chats) save subject changes
+from the same provider response as turn attribution, without creating a to-do.
+Unlabelled history gets one opening label when the real start is loaded and
+retains existing task sections. Ordinary Pi Project Sessions, the Session
+Assistant and other shared transcripts without that turn-attribution path have
+the rail and opening fallback, not inferred subject changes. An explicitly
+focused to-do keeps its existing single-task view without an overview rail;
+external terminals and non-Chat readers do not show this rail.
+
 Separate panes with single-pixel hairline borders (`border-border/65` to
 `border-border/75`) and interactive [ResizeHandle](src/renderer/components/ui/resize-handle.tsx)
 splitters rather than heavy margins or nested card boxes. Keep dense lists

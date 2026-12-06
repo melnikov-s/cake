@@ -7,6 +7,7 @@ import { IconButton } from "./icon-button";
 /** An unbordered task heading above the section's message rule. */
 export function MarginRail({
   title,
+  topicTitle,
   label,
   completion,
   start,
@@ -17,6 +18,7 @@ export function MarginRail({
   showRail = true,
 }: {
   title: string;
+  topicTitle?: string;
   label?: ReactNode;
   completion?: ReactNode;
   start: boolean;
@@ -43,8 +45,17 @@ export function MarginRail({
       {start && (
         <div
           data-slot="task-section-label"
-          className="group/task-heading col-start-1 row-start-1 mb-3 flex min-w-0 items-center gap-1.5 border-b border-hairline-subtle/75 pb-2"
+          className={cn(
+            "group/task-heading col-start-1 row-start-1 mb-3 flex min-w-0 items-center gap-1.5 border-b border-hairline-subtle/75 pb-2",
+            topicTitle &&
+              "@max-md/transcript:grid @max-md/transcript:grid-cols-[auto_auto_auto_auto_1fr]",
+          )}
         >
+          {topicTitle && (
+            <h3 className="col-span-full min-w-0 wrap-anywhere text-sm leading-snug font-semibold">
+              {topicTitle}
+            </h3>
+          )}
           {label}
           <Button
             variant="ghost"
@@ -55,9 +66,12 @@ export function MarginRail({
             }}
             title={`Show in To-do: ${title}`}
             aria-label={`Show in To-do: ${title}`}
-            className="h-auto min-w-0 justify-start whitespace-normal px-0 py-0.5 text-left text-xs font-medium leading-snug text-muted-foreground hover:bg-transparent hover:text-foreground hover:underline"
+            className={cn(
+              "h-auto min-w-0 justify-start whitespace-normal px-0 py-0.5 text-left text-xs font-medium leading-snug text-muted-foreground hover:bg-transparent hover:text-foreground hover:underline",
+              topicTitle && "shrink-0 rounded-sm border border-hairline-subtle px-1.5",
+            )}
           >
-            <span className="min-w-0 wrap-anywhere">{title}</span>
+            <span className="min-w-0 wrap-anywhere">{topicTitle ? "To-do" : title}</span>
           </Button>
           <IconButton
             iconSize="inline"

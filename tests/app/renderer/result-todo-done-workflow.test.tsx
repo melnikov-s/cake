@@ -874,12 +874,24 @@ it.each(chats)(
         ).parts;
         projectHistory();
       };
+      const topicTitles = () =>
+        Array.from(
+          f.view.container.querySelectorAll<HTMLElement>('[data-slot="task-section-header"]'),
+        )
+          .sort(
+            (a, b) => Number(a.dataset.transcriptItemIndex) - Number(b.dataset.transcriptItemIndex),
+          )
+          .map((heading) => heading.querySelector("h3")?.textContent);
+      const originalTopics = ["Research options", "Fix the build", "Research options"];
+      expect(topicTitles()).toEqual(originalTopics);
       await repair(A);
       await waitFor(() =>
         expect(
           screen.getAllByRole("button", { name: "Show in To-do: Research options" }),
-        ).toHaveLength(1),
+        ).toHaveLength(3),
       );
+      // Reattributing a turn changes its actual to-do link, not the saved topic boundaries.
+      expect(topicTitles()).toEqual(originalTopics);
       expect(screen.queryByRole("button", { name: "Show in To-do: Fix the build" })).toBeNull();
       await repair(B);
       await waitFor(() =>

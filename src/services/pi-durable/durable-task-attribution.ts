@@ -16,6 +16,7 @@ import { parseCrossSessionMessage } from "../../contracts/conversations/cross-se
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { visibleTaskAttributionContent } from "../pi/runtime/task-attribution-presentation";
 import { PendingTodoResponses } from "./durable-todo-responses";
+import { transcriptTitle } from "../../utils/transcript-title";
 
 /** Identity-only presentation metadata. Originals remain the only transcript. */
 export const TaskAttributionDoc = defineDoc<{
@@ -27,8 +28,11 @@ export const TaskAttributionDoc = defineDoc<{
       turnId?: string;
       responseStarted?: boolean;
       contextEnded?: boolean;
+      /** A title starts a topic; null continues it. Missing on legacy inputs. */
+      topicTitle?: string | null;
     }
   >;
+  topic?: { through: number; todoId: string | null };
 }>({
   kind: "cake.task-attribution",
   version: 1,
@@ -40,13 +44,30 @@ export const TaskAttributionDoc = defineDoc<{
 });
 
 export const TASK_ATTRIBUTION_INSTRUCTIONS =
-  '## Per-turn to-do attribution\nFor EVERY current human <cake-turn id="…"/>, use its <cake-task-context> when present. Mode selected is explicit assignment: use that existing to-do directly, skip attribution inference and to-do creation/title generation for this message; emit no attribution metadata. Mode continue keeps that task for coherent follow-ups; only a deliberate user new-topic transition may override it, with "newTopic":true in the metadata. A prior task or a report is not a new-topic request. Without task context, independently choose an existing matching open to-do or JSON null; reassess follow-ups, new topics and returns. Otherwise prefix the FIRST meaningful response text (including commentary) with exactly one hidden <cake-todo>{"turnId":"exact cake-turn id","todoId":"open to-do UUID or null"}</cake-todo>. Updating a to-do or launching a session does not replace this prefix. View-only transcript focus is not task selection. Only durable work warrants creation with normal tools before metadata/prose; do not create an item just to label a message. Never use completed/invented IDs, decide for historical turns or cross-session reports, or expose metadata in prose/fences. Never emit metadata-only commentary or extra calls/turns just for attribution.';
+  "## Per-turn transcript topics and to-do attribution\n" +
+  'For each current human <cake-turn id="…"/>, prefix the first meaningful response text (including commentary) with one hidden <cake-todo>{"turnId":"exact cake-turn id","todoId":null}</cake-todo>. Use an existing matching open to-do UUID instead of null when appropriate. For the first subject and any genuine subject change, add "newTopic":true and "topicTitle":"Short descriptive title" (up to 80 characters), even if both turns have no to-do. Compare with the previous human discussion, not an intervening tool, report, or automatic message. Keep refinements, follow-ups, and requests for examples under the same topic. On a return to an earlier subject after a different discussion, start a new section.\n' +
+  "Use <cake-task-context> when present. Mode selected explicitly assigns the existing to-do: skip attribution inference and to-do creation/title generation; emit no metadata for that message. Mode continue keeps that task unless the human genuinely changes subject (newTopic). View-only focus is not assignment. Updating a to-do or launching a session does not replace the prefix. Create a to-do with normal tools only for durable work, never just to label a topic. Never use invented/completed IDs, label historical turns or background inputs, expose the prefix, or make extra calls or metadata-only replies.";
 
 const Decision = Schema.Struct({
   turnId: Schema.String.check(Schema.isUUID(4)),
   todoId: Schema.NullOr(Schema.String.check(Schema.isUUID(4))),
   newTopic: Schema.optionalKey(Schema.Boolean),
+  topicTitle: Schema.optionalKey(Schema.String),
 });
+function previousLegacyAttribution(
+  inputs: Record<string, { pending: boolean; todoId: string | null }>,
+  entry: number,
+) {
+  // Only used on the first post-upgrade decision. Never replay original messages.
+  let previous: { through: number; todoId: string | null } | undefined;
+  for (const [key, input] of Object.entries(inputs)) {
+    const through = Number(key);
+    if (!input.pending && through < entry && (!previous || through > previous.through))
+      previous = { through, todoId: input.todoId };
+  }
+  return previous;
+}
+
 const visibleMessage = (message: AssistantMessage, streaming = false): AssistantMessage => ({
   ...message,
   content: visibleTaskAttributionContent(message.content, streaming),
@@ -63,7 +84,7 @@ export async function prepareTaskAttribution(options: {
 }) {
   const { conversation, harness, storage } = options;
   const live = await harness.snapshot(LiveDoc, conversation.id, BACKGROUND_CONTEXT);
-  const bound = new Map<string, { entry: EntryId; context?: DurableTaskContext }>();
+  const bound = new Map<string, { entry: EntryId; text: string; context?: DurableTaskContext }>();
   for (const id of live?.run?.inputs ?? []) {
     const submission = await storage.submission(id, BACKGROUND_CONTEXT);
     if (submission?.type !== "input" || submission.status !== "placed") continue;
@@ -86,6 +107,7 @@ export async function prepareTaskAttribution(options: {
       continue;
     bound.set(input.attribution.turnId, {
       entry: submission.entry,
+      text: input.text,
       ...(input.taskContext &&
       options
         .todos()
@@ -137,34 +159,66 @@ export async function prepareTaskAttribution(options: {
           const run = (await tx.doc(LiveDoc, conversation.id)).run;
           if (options.signal.aborted || !run || run.taskId !== live?.run?.taskId) return;
           const doc = await tx.doc(TaskAttributionDoc, conversation.id);
-          for (const [turnId, { entry, context }] of bound) {
+          // Publish a complete prefix immediately for task attribution, but settle topics
+          // together when prose starts, in original input order (including steered turns).
+          for (const [turnId, { entry, context, text: inputText }] of [...bound].sort(
+            ([, a], [, b]) => a.entry - b.entry,
+          )) {
             const candidates = decisions.get(turnId);
-            const decision = candidates?.length === 1 ? candidates[0] : undefined;
+            const decision =
+              candidates?.length === 1 && !context?.first ? candidates[0] : undefined;
             const current = doc.inputs[String(entry)];
-            if (!current?.pending || current.turnId !== turnId || current.responseStarted) continue;
-            if (
+            if (!current || current.turnId !== turnId || current.topicTitle !== undefined) continue;
+            const validTodo =
               decision &&
               (decision.todoId === null ||
                 options
                   .todos()
-                  .some((todo) => todo.id === decision.todoId && todo.state === "open"))
-            )
-              doc.inputs[String(entry)] = {
-                pending: false,
-                todoId: context && !decision.newTopic ? context.todoId : decision.todoId,
-                turnId,
-                ...(context && decision.newTopic ? { contextEnded: true } : null),
-              };
-            else if (responseStarted && context)
-              doc.inputs[String(entry)] = { pending: false, todoId: context.todoId, turnId };
-            else if (responseStarted)
-              // Omission is a final ungrouped display decision, not a continuation
-              // or a pending choice that a later tool round can retroactively fill.
-              doc.inputs[String(entry)] = {
-                pending: false,
-                todoId: null,
-                turnId,
-                responseStarted: true,
+                  .some((todo) => todo.id === decision.todoId && todo.state === "open"));
+            const settled = !current.pending
+              ? current
+              : validTodo && decision
+                ? {
+                    pending: false,
+                    todoId: context && !decision.newTopic ? context.todoId : decision.todoId,
+                    turnId,
+                    ...(context && decision.newTopic ? { contextEnded: true } : null),
+                  }
+                : responseStarted
+                  ? {
+                      pending: false,
+                      todoId: context?.todoId ?? null,
+                      turnId,
+                      ...(!context ? { responseStarted: true } : null),
+                    }
+                  : current;
+            if (!responseStarted) {
+              if (settled !== current) doc.inputs[String(entry)] = settled;
+              continue;
+            }
+            const previous = doc.topic ?? previousLegacyAttribution(doc.inputs, entry);
+            const forward = !previous || previous.through < entry;
+            // The existing explicit discussion marker already owns the heading.
+            const newTopic =
+              forward &&
+              !context?.first &&
+              (!previous ||
+                decision?.newTopic ||
+                (settled.todoId && previous.todoId && settled.todoId !== previous.todoId));
+            const title = newTopic
+              ? transcriptTitle(decision?.topicTitle ?? "") ||
+                options.todos().find((todo) => todo.id === settled.todoId)?.title ||
+                transcriptTitle(inputText) ||
+                "Conversation"
+              : null;
+            doc.inputs[String(entry)] = { ...settled, topicTitle: title };
+            if (forward)
+              doc.topic = {
+                through: entry,
+                todoId:
+                  newTopic || context?.first
+                    ? settled.todoId
+                    : (previous?.todoId ?? settled.todoId),
               };
           }
           // A generation can answer several steered inputs. Claim it only when

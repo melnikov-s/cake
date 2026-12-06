@@ -51,10 +51,11 @@ export function useTabInputFocus() {
       )
         return;
       const target = event.target;
+      // Once the reader enters the timeline, Tab moves within its marks.
       if (
         target instanceof Element &&
         target.closest(
-          `${nativeTabSelector}, [data-slot="hotkey-recorder"], [data-slot="model-picker"]`,
+          `${nativeTabSelector}, [data-slot="hotkey-recorder"], [data-slot="model-picker"], [data-slot="transcript-timeline"]`,
         )
       )
         return;

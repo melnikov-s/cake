@@ -43,7 +43,12 @@ import {
 import { transcriptItemParts, type TranscriptContentPart } from "./chat-transcript-items";
 import { ChatTranscriptItem, transcriptAnchorId } from "./chat-transcript-item";
 import { sameTranscriptItem, transcriptItemKeys } from "./chat-transcript-items";
-import { transcriptTaskSections } from "../lib/transcript-task-sections";
+import {
+  isTranscriptHumanTurn,
+  transcriptTaskSections,
+  transcriptTopicSections,
+} from "../lib/transcript-task-sections";
+import { TranscriptTimeline, type TimelineMark } from "./transcript-timeline";
 import { revealTranscriptSelection } from "../lib/transcript-selection-reveal";
 import {
   transcriptPresentationRows,
@@ -85,7 +90,10 @@ function revealMargin(list: LegendListRef, key: string) {
     // SAFETY: this ref belongs exclusively to LegendList<TranscriptRow> below.
     const row = state.data[i] as TranscriptRow;
     if (row.kind === "section-end") break;
-    if (row.kind === "task-heading") return selectionRevealMargin + state.sizeAtIndex(i);
+    if (row.kind === "task-heading")
+      return row.section?.title
+        ? selectionRevealMargin
+        : selectionRevealMargin + state.sizeAtIndex(i);
   }
   return selectionRevealMargin;
 }
@@ -298,19 +306,32 @@ export const ChatTranscript = observer(function ChatTranscript({
   });
   // Normal mode retains contiguous sections and their manual folding choices.
   // Filtering the view avoids zero-height rows in the virtualizer.
-  const sectionViews = taskSections?.sections.map((section, index) => {
-    const todoId = section.todoId;
-    if (!todoId || !behavior.todos?.value?.items.some((todo) => todo.id === todoId))
-      return undefined;
+  const availableTodos = new Map(
+    supportsTodoFocus ? behavior.todos?.value?.items.map((todo) => [todo.id, todo]) : undefined,
+  );
+  const sectionViews = transcriptTopicSections(
+    allItems,
+    taskSections?.sections.map((section) =>
+      section.todoId && availableTodos.has(section.todoId) ? section : undefined,
+    ),
+    Boolean(history?.hasMore || history?.loading),
+  ).map((section, index) => {
+    if (!section) return undefined;
+    const todoId =
+      section.todoId && availableTodos.has(section.todoId) ? section.todoId : undefined;
+    if (!todoId && !section.title) return undefined;
     const key = JSON.stringify([store.id, allItemKeys[section.startIndex], todoId]);
     return {
       ...section,
+      todoId,
       key,
       // Defer covered folding changes, including newly attributed sections.
       // Expanding previously hidden rows can also virtualize away the owner.
       expanded:
-        (presentedFullscreens ? uncoveredExpansion.current.get(allItemKeys[index]!) : undefined) ??
-        behavior.todos.transcriptSectionExpanded(key, todoId),
+        !todoId ||
+        ((presentedFullscreens ? uncoveredExpansion.current.get(allItemKeys[index]!) : undefined) ??
+          behavior.todos?.transcriptSectionExpanded(key, todoId) ??
+          true),
     };
   });
   useLayoutEffect(() => {
@@ -319,14 +340,17 @@ export const ChatTranscript = observer(function ChatTranscript({
       allItemKeys.map((key, index) => [key, sectionViews?.[index]?.expanded ?? true]),
     );
   });
+  const rowOwnsTodo = (index: number) => {
+    const section = sectionViews[index];
+    return !section?.title || taskSections?.sections[index]?.todoId === section.todoId;
+  };
   const revealMessageId = resultPartId ?? selectedMessageId;
-  const selectedHiddenSection = revealMessageId
-    ? sectionViews?.[
-        allItems.findIndex((item) =>
-          transcriptItemParts(item).some((part) => part.id === revealMessageId),
-        )
-      ]
-    : undefined;
+  const revealIndex = revealMessageId
+    ? allItems.findIndex((item) =>
+        transcriptItemParts(item).some((part) => part.id === revealMessageId),
+      )
+    : -1;
+  const selectedHiddenSection = rowOwnsTodo(revealIndex) ? sectionViews[revealIndex] : undefined;
   const revealSectionKey =
     !focused &&
     selectedHiddenSection &&
@@ -341,7 +365,9 @@ export const ChatTranscript = observer(function ChatTranscript({
   const visibleIndices = allItems.flatMap((item, index) => {
     if (!matchesFocus(item)) return [];
     const section = sectionViews?.[index];
-    return focused || !section || section.start || section.expanded ? [index] : [];
+    return focused || !section || section.start || section.expanded || !rowOwnsTodo(index)
+      ? [index]
+      : [];
   });
   const items = visibleIndices.map((index) => {
     const item = allItems[index]!;
@@ -380,6 +406,30 @@ export const ChatTranscript = observer(function ChatTranscript({
     itemKeys,
     visibleSectionViews,
   );
+  const timelineMarks: TimelineMark[] = [];
+  if (!focused && !presentedFullscreens) {
+    for (const row of rows) {
+      const { kind, item, key, section } = row;
+      if (kind === "task-heading" && (section?.title || isTranscriptHumanTurn(item))) {
+        timelineMarks.push({
+          key,
+          item,
+          kind: "topic",
+          title:
+            section?.title ??
+            (section?.todoId ? availableTodos.get(section.todoId)?.title : undefined),
+        });
+      } else if (
+        kind === "message" &&
+        (section?.expanded !== false || !rowOwnsTodo(visibleIndices[row.index]!))
+      ) {
+        if (item.kind === "text" || item.kind === "skill")
+          timelineMarks.push({ key, item, kind: "message" });
+        else if (item.kind === "tool" || item.kind === "activity-group")
+          timelineMarks.push({ key, item, kind: "tool" });
+      }
+    }
+  }
   const resultItemIndex = resultPartId
     ? items.findIndex((item) => transcriptItemParts(item).some((part) => part.id === resultPartId))
     : -1;
@@ -440,6 +490,22 @@ export const ChatTranscript = observer(function ChatTranscript({
     initiallyFollowing: !restoredScrollPosition || restoredScrollPosition.kind === "bottom",
   });
   const { followEnd, stopFollowing } = follow;
+  const jumpFromTimeline = (mark: TimelineMark) => {
+    if (mark.kind !== "topic") {
+      const part = transcriptItemParts(mark.item)[0];
+      if (part) store.transcriptInteraction.navigateToMessage(part.id);
+      return;
+    }
+    store.transcriptInteraction.clearMessageSelection();
+    store.transcriptInteraction.cancelResultReveal();
+    stopFollowing();
+    void listRef.current?.scrollToKey({
+      key: mark.key,
+      animated: false,
+      viewPosition: 0,
+      viewOffset: selectionRevealMargin,
+    });
+  };
   // The opening position belongs to this list's mount; later movement is the reader's or an
   // explicit navigation below.
   const opening = useRef<
@@ -715,12 +781,22 @@ export const ChatTranscript = observer(function ChatTranscript({
       return (
         <div
           aria-hidden
-          className={section?.expanded ? "h-8" : "h-1"}
+          className={
+            section?.title ? (index === 0 ? "h-px" : "h-4") : section?.expanded ? "h-8" : "h-1"
+          }
           data-slot="task-section-space"
         />
       );
     if (row.kind === "section-end")
       return <div aria-hidden className="h-px" data-slot="task-section-end" />;
+    if (row.kind === "task-heading" && section?.title && !section.todoId)
+      return (
+        <div data-slot="topic-section-header" className="mx-auto w-full max-w-3xl min-w-0 pb-3">
+          <h3 className="border-b border-hairline-subtle/75 pb-2 text-sm leading-snug font-semibold wrap-anywhere">
+            {section.title}
+          </h3>
+        </div>
+      );
     if (row.kind === "task-heading" && section?.todoId && behavior.todos)
       return (
         <div
@@ -736,6 +812,7 @@ export const ChatTranscript = observer(function ChatTranscript({
               todoId={section.todoId}
               start
               headingOnly
+              topicTitle={section.title}
               editable={behavior.todos.ownsConversation(store.id)}
               todos={behavior.todos}
               expanded={section.expanded}
@@ -756,7 +833,7 @@ export const ChatTranscript = observer(function ChatTranscript({
           behavior={item.id === latestMessageId ? latestMessageBehavior : transcriptBehavior}
           loadingStartedAt={loadingStartedAt}
           loadingLabel={loadingLabel}
-          taskSection={section}
+          taskSection={rowOwnsTodo(visibleIndices[index]!) ? section : undefined}
         />
       </FullscreenTranscriptContext>
     );
@@ -800,65 +877,70 @@ export const ChatTranscript = observer(function ChatTranscript({
     >
       {selectionOverlays}
       {showsList ? (
-        <LegendList<TranscriptRow>
-          ref={attachList}
-          // Clicking the transcript focuses it (not the body) so its pane keeps
-          // keyboard message selection and keyboard scrolling. Not a tab stop.
-          tabIndex={-1}
-          role="region"
-          aria-label="Conversation"
-          data-transcript-selection-owner={selectionOwnerId}
-          className={scrollerClassName}
-          contentContainerClassName="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-6 max-[620px]:px-4 in-[.chat-layout-compact]:px-3"
-          data={rows}
-          // The list retains the actual header node, not a second overlay. Its
-          // sticky origin is the transcript scrollport, below the workspace chrome.
-          stickyHeaderIndices={stickyIndices}
-          // Row inputs beyond the item (selection, behaviors, sections) change per render.
-          extraData={renderItem}
-          keyExtractor={(row) => row.key}
-          itemsAreEqual={transcriptRowsMatch}
-          getItemType={(row) =>
-            row.kind === "message"
-              ? row.item.kind === "text"
-                ? row.item.role
-                : row.item.kind
-              : row.kind
-          }
-          renderItem={renderItem}
-          recycleItems={false}
-          estimatedItemSize={120}
-          drawDistance={480}
-          {...(opening.current?.atEnd === false
-            ? {
-                initialScrollIndex: {
-                  index: opening.current.index,
-                  viewOffset: opening.current.viewOffset,
-                },
-              }
-            : { initialScrollAtEnd: true })}
-          maintainScrollAtEnd={follow.maintainScrollAtEnd}
-          maintainScrollAtEndThreshold={0}
-          maintainVisibleContentPosition={{ data: true, size: true }}
-          onUserScroll={() => {
-            readerApproached.current = true;
-            store.transcriptInteraction.cancelResultReveal();
-          }}
-          onStartReached={loadEarlier}
-          onScroll={recordPosition}
-          onItemSizeChanged={follow.update}
-          ListHeaderComponent={
-            <>
-              {historyHeader}
-              <div
-                aria-hidden
-                className="h-[42px] in-[.chat-layout-compact]:h-5"
-                data-slot="transcript-top-space"
-              />
-            </>
-          }
-          ListFooterComponent={<ChatTranscriptFooter footer={footer} error={error} />}
-        />
+        <div className="relative h-full min-h-0 min-w-0">
+          {timelineMarks.length > 0 && (
+            <TranscriptTimeline marks={timelineMarks} onJump={jumpFromTimeline} />
+          )}
+          <LegendList<TranscriptRow>
+            ref={attachList}
+            // Clicking the transcript focuses it (not the body) so its pane keeps
+            // keyboard message selection and keyboard scrolling. Not a tab stop.
+            tabIndex={-1}
+            role="region"
+            aria-label="Conversation"
+            data-transcript-selection-owner={selectionOwnerId}
+            className={scrollerClassName}
+            contentContainerClassName="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-6 ps-9 max-[620px]:pe-4 in-[.chat-layout-compact]:pe-3"
+            data={rows}
+            // The list retains the actual header node, not a second overlay. Its
+            // sticky origin is the transcript scrollport, below the workspace chrome.
+            stickyHeaderIndices={stickyIndices}
+            // Row inputs beyond the item (selection, behaviors, sections) change per render.
+            extraData={renderItem}
+            keyExtractor={(row) => row.key}
+            itemsAreEqual={transcriptRowsMatch}
+            getItemType={(row) =>
+              row.kind === "message"
+                ? row.item.kind === "text"
+                  ? row.item.role
+                  : row.item.kind
+                : row.kind
+            }
+            renderItem={renderItem}
+            recycleItems={false}
+            estimatedItemSize={120}
+            drawDistance={480}
+            {...(opening.current?.atEnd === false
+              ? {
+                  initialScrollIndex: {
+                    index: opening.current.index,
+                    viewOffset: opening.current.viewOffset,
+                  },
+                }
+              : { initialScrollAtEnd: true })}
+            maintainScrollAtEnd={follow.maintainScrollAtEnd}
+            maintainScrollAtEndThreshold={0}
+            maintainVisibleContentPosition={{ data: true, size: true }}
+            onUserScroll={() => {
+              readerApproached.current = true;
+              store.transcriptInteraction.cancelResultReveal();
+            }}
+            onStartReached={loadEarlier}
+            onScroll={recordPosition}
+            onItemSizeChanged={follow.update}
+            ListHeaderComponent={
+              <>
+                {historyHeader}
+                <div
+                  aria-hidden
+                  className="h-[42px] in-[.chat-layout-compact]:h-5"
+                  data-slot="transcript-top-space"
+                />
+              </>
+            }
+            ListFooterComponent={<ChatTranscriptFooter footer={footer} error={error} />}
+          />
+        </div>
       ) : (
         <div
           ref={setScroller}

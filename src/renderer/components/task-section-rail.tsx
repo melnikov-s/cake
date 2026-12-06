@@ -11,6 +11,7 @@ export const TaskSectionRail = observer(function TaskSectionRail({
   expanded,
   onToggle,
   headingOnly = false,
+  topicTitle,
   editable = false,
 }: {
   todoId: string;
@@ -19,6 +20,7 @@ export const TaskSectionRail = observer(function TaskSectionRail({
   expanded: boolean;
   onToggle?(): void;
   headingOnly?: boolean;
+  topicTitle?: string;
   editable?: boolean;
 }) {
   const item = todos.value?.items.find((todo) => todo.id === todoId);
@@ -27,6 +29,7 @@ export const TaskSectionRail = observer(function TaskSectionRail({
     <MarginRail
       showRail={!headingOnly}
       title={item.title}
+      topicTitle={topicTitle}
       label={
         start && (
           <ProjectTodoLabelPicker

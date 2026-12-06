@@ -2,7 +2,10 @@ import { expect, it } from "vitest";
 import { applySnapshot } from "r-state-tree";
 import { Message } from "../../../src/renderer/models/Message";
 import { messageSnapshots } from "../../../src/renderer/reducers/SessionPartReducer";
-import { transcriptTaskSections } from "../../../src/renderer/lib/transcript-task-sections";
+import {
+  transcriptTaskSections,
+  transcriptTopicSections,
+} from "../../../src/renderer/lib/transcript-task-sections";
 import { groupTranscriptParts } from "../../../src/renderer/components/chat-transcript-items";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { researchOrigin } from "../../fixtures/subagent-report";
@@ -21,6 +24,37 @@ function user(id: string, todoId?: string | null): Extract<UiPart, { kind: "text
 function answer(id: string): Extract<UiPart, { kind: "text" }> {
   return { kind: "text", id, role: "assistant", text: id, status: "complete" };
 }
+
+it("keeps background, pending inputs and follow-ups under their topic and never invents a paged-in start", () => {
+  const parts: UiPart[] = [
+    { ...user("first", null), topicTitle: "Copy" },
+    answer("Reply"),
+    { ...user("followup", null), topicTitle: null },
+    { ...user("report"), subagentReport: researchOrigin },
+    { ...user("pending"), taskAttributionPending: true },
+    { ...user("second", null), topicTitle: "Release" },
+    { ...user("same topic, now with a to-do", "A"), topicTitle: null },
+  ];
+  const starts = (page: UiPart[], hasEarlier: boolean) => {
+    const items = groupTranscriptParts(page);
+    return transcriptTopicSections(
+      items,
+      transcriptTaskSections(items).sections,
+      hasEarlier,
+    ).flatMap((section, index) =>
+      section?.start ? [[items[index]?.id, section.title, section.todoId]] : [],
+    );
+  };
+  expect(starts(parts, false)).toEqual([
+    ["first", "Copy", undefined],
+    ["second", "Release", "A"],
+  ]);
+  expect(starts(parts.slice(2), true)).toEqual([["second", "Release", "A"]]);
+  expect(starts(parts.slice(6), true)).toEqual([]);
+  const legacy = [user("Legacy opener"), answer("Reply"), user("Old follow-up")];
+  expect(starts(legacy, false)).toEqual([["Legacy opener", "Legacy opener", undefined]]);
+  expect(starts(legacy, true)).toEqual([]);
+});
 
 it("starts one section at each A → B → A transition, not on follow-ups or status updates", () => {
   const parts = [

@@ -164,12 +164,25 @@ export async function readDurableOriginalPage(
   activeTools: ReadonlyMap<string, number | null> = new Map(),
   presentationOverrides: Readonly<Record<string, boolean>> = {},
   activeInterviews: ReadonlyMap<string, InterviewEntry> = new Map(),
-  attributions: Readonly<Record<string, { pending: boolean; todoId: string | null }>> = {},
+  attributions: Readonly<
+    Record<
+      string,
+      {
+        pending: boolean;
+        todoId: string | null;
+        topicTitle?: string | null;
+      }
+    >
+  > = {},
   originalHistoryThrough?: number,
   liveResponse?: DurableLiveResponse,
 ): Promise<{ parts: UiPart[]; cursor?: string; live?: DurableLiveProjection }> {
   // SAFETY: the cursor holds a validated entry ID; Pi enforces the conversation's fork bounds.
   let next = cursor === undefined ? undefined : (decodeHistoryCursor(cursor) as EntryId);
+  let trackedFrom = Infinity;
+  for (const entryId in attributions)
+    if (attributions[entryId]?.topicTitle !== undefined)
+      trackedFrom = Math.min(trackedFrom, Number(entryId));
   do {
     const page = await readOriginalRecords(root, next);
     next = page.earlier;
@@ -423,12 +436,16 @@ export async function readDurableOriginalPage(
       if (part.kind !== "text" || !part.entryId) return part;
       // Held reports and source cards retain their own provenance, not the opened task's.
       if (discussions.has(part.entryId)) return part;
-      if (part.role !== "user") return { ...part, ...identities.get(part.entryId) };
+      const identity = identities.get(part.entryId);
+      const tracked = Number(part.entryId) >= trackedFrom;
+      if (part.role !== "user")
+        return { ...part, ...identity, ...(tracked ? { topicTitle: null } : null) };
       const origin = origins.get(part.entryId);
       const markdown = presentationOverrides[part.entryId];
       return {
         ...part,
-        ...identities.get(part.entryId),
+        ...identity,
+        ...(tracked ? { topicTitle: attributions[part.entryId]?.topicTitle ?? null } : null),
         ...(origin ? { subagentReport: origin } : null),
         renderAs:
           markdown === undefined

@@ -363,6 +363,8 @@ export const uiPartSchema = Schema.Union([
     taskTodoId: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isUUID(4)))),
     /** Unresolved human input starts ungrouped until the conversational agent decides. */
     taskAttributionPending: Schema.optionalKey(Schema.Boolean),
+    /** A title marks an original human topic start; null is within tracked history. */
+    topicTitle: Schema.optionalKey(Schema.NullOr(Schema.String)),
     queuedInput: Schema.optionalKey(
       Schema.Struct({
         itemId: Schema.String.check(Schema.isUUID(4)),

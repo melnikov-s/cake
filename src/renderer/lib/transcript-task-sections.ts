@@ -1,6 +1,81 @@
 import type { TranscriptItem } from "../components/chat-transcript-items";
 
-/** Contiguous presentation sections, not a regrouped/reordered transcript. */
+import { transcriptTitle } from "../../utils/transcript-title";
+
+interface TopicSection {
+  todoId: string | undefined;
+  start: boolean;
+  startIndex: number;
+  /** A conversational heading. Legacy to-do headings have no title override. */
+  title?: string;
+}
+
+export function isTranscriptHumanTurn(
+  item: TranscriptItem,
+): item is Extract<TranscriptItem, { kind: "text" }> & { role: "user" } {
+  return (
+    item.kind === "text" &&
+    item.role === "user" &&
+    !item.crossSession &&
+    !item.subagentReport &&
+    !item.agentSource &&
+    !item.scheduled
+  );
+}
+
+/** A loaded topic starts only at its original turn. A sliced-in continuation is not a new topic. */
+export function transcriptTopicSections(
+  items: readonly TranscriptItem[],
+  legacy: readonly (TopicSection | undefined)[] | undefined,
+  hasEarlier: boolean,
+): (TopicSection | undefined)[] {
+  const sections: (TopicSection | undefined)[] = [];
+  let firstHuman = !hasEarlier;
+  let tracked = false;
+  let topic: { title: string; startIndex: number; todoIds: Set<string> } | undefined;
+  const finish = () => {
+    if (!topic) return;
+    const { title, startIndex, todoIds } = topic;
+    const todoId = todoIds.size === 1 ? todoIds.values().next().value : undefined;
+    for (let i = startIndex; i < sections.length; i++)
+      sections[i] = { title, startIndex, todoId, start: i === startIndex };
+  };
+  items.forEach((item, index) => {
+    const human = isTranscriptHumanTurn(item);
+    if (item.kind === "text" && item.topicTitle !== undefined) tracked = true;
+    // Opening an explicit task discussion is navigation initiated by the user;
+    // its original, already-titled marker is not background activity.
+    const explicitTodo = item.kind === "context" ? item.taskTodoId : undefined;
+    const title = human
+      ? (item.topicTitle ?? undefined)
+      : explicitTodo && item.kind === "context"
+        ? item.text
+        : undefined;
+    if (title) {
+      finish();
+      topic = { title, startIndex: index, todoIds: new Set(explicitTodo ? [explicitTodo] : []) };
+      firstHuman = false;
+    }
+    if (topic && human && !item.taskAttributionPending && item.taskTodoId)
+      topic.todoIds.add(item.taskTodoId);
+    const historical = !tracked && legacy?.[index]?.todoId ? legacy[index] : undefined;
+    sections.push(
+      !topic && firstHuman && human && !historical
+        ? {
+            title: transcriptTitle(item.text) || "Conversation",
+            startIndex: index,
+            start: true,
+            todoId: undefined,
+          }
+        : historical,
+    );
+    if (human) firstHuman = false;
+  });
+  finish();
+  return sections;
+}
+
+/** Contiguous task attribution, not a regrouped/reordered transcript. */
 export function transcriptTaskSections(
   items: readonly TranscriptItem[],
   linkedTodo?: (item: TranscriptItem) => string | undefined,

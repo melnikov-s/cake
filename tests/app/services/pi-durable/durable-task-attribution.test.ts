@@ -484,7 +484,18 @@ it("uses only the normal conversation request for continuation, switch, explicit
   }
   const doc = await f.doc();
   expect(entries.map((entry) => doc?.inputs[entry])).toEqual(
-    decisions.map((todoId) => ({ pending: false, todoId, turnId: expect.any(String) })),
+    decisions.map((todoId, index) => ({
+      pending: false,
+      todoId,
+      turnId: expect.any(String),
+      topicTitle: [
+        "Startup investigation",
+        null,
+        "Improve navigation",
+        null,
+        "Startup investigation",
+      ][index],
+    })),
   );
   const page = await f.page();
   expect(
@@ -510,6 +521,64 @@ it("uses only the normal conversation request for continuation, switch, explicit
   expect(f.requests[1]?.messages.find((message) => message.role === "user")).toEqual(
     f.requests[0]?.messages.find((message) => message.role === "user"),
   );
+});
+
+it("persists first, continued and unlinked subject changes across pages and SQLite reopen without creating a to-do", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cake-topics-"));
+  cleanup.push(() => rm(directory, { recursive: true, force: true }));
+  const database = join(directory, "chat.sqlite");
+  const f = await fixture(database);
+  f.setTodos([]);
+  f.setResponse((request, index) =>
+    durableAnswer(
+      `<cake-todo>${JSON.stringify({
+        turnId: turnIds(request).at(-1),
+        todoId: null,
+        ...(index === 2
+          ? {}
+          : { newTopic: true, topicTitle: index === 1 ? "Button copy" : "Release timing" }),
+      })}</cake-todo>Answer`,
+    ),
+  );
+  await f.send("What should the button say?");
+  await f.send("Any other wording?");
+  // Force the first topic's reply and continuation across the original history boundary.
+  await f.engine.root.commit(async (tx) => {
+    for (let i = 0; i < 199; i++)
+      await tx.appendEntry(AssistantEntry, f.engine.root.id, {
+        model: [durableAnswer(`Activity ${i}`)],
+      });
+  }, context);
+  await f.send("When is the next release?");
+  expect(f.requests).toHaveLength(3);
+  expect(f.classify).not.toHaveBeenCalled();
+  expect(Object.values((await f.doc())?.inputs ?? {})).toMatchObject([
+    { todoId: null, topicTitle: "Button copy" },
+    { todoId: null, topicTitle: null },
+    { todoId: null, topicTitle: "Release timing" },
+  ]);
+  await f.close();
+  const reopened = await fixture(database);
+  const latest = await reopened.page();
+  expect(latest.cursor).toBeDefined();
+  const older = await readDurableOriginalPage(
+    reopened.engine.root,
+    latest.cursor,
+    undefined,
+    undefined,
+    undefined,
+    (await reopened.doc())?.inputs,
+  );
+  const headings = (parts: typeof latest.parts) =>
+    parts.flatMap((part) =>
+      part.kind === "text" && typeof part.topicTitle === "string"
+        ? [[part.role, part.topicTitle]]
+        : [],
+    );
+  expect(headings(older.parts)).toEqual([["user", "Button copy"]]);
+  expect(headings(latest.parts)).toEqual([["user", "Release timing"]]);
+  expect(latest.parts[0]).toMatchObject({ role: "assistant", topicTitle: null });
+  expect(reopened.requests).toHaveLength(0);
 });
 
 it("independently attributes repeated topic changes after omitted prefixes", async () => {

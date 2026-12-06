@@ -4158,6 +4158,66 @@ const compactTodoResponses: VisualCaptureScenario = {
   region: (page) => page.locator('[data-slot="side-chat-layout"]'),
 };
 
+const chatTopicTimeline: VisualCaptureScenario = {
+  name: "chat-topic-timeline",
+  description: "Left ticks for unlinked and linked topics, message dots and tool activity",
+  states: ["default", "expanded"],
+  async seed(paths, theme) {
+    await projectChatTodos.seed(paths, theme);
+    const file = join(paths.cakeHome, "state", "application.json");
+    const application = JSON.parse(await readFile(file, "utf8"));
+    const [todo] = application.data.projects[0].todos.items;
+    todo.title = "Restore focus when Workspace closes";
+    await writeFile(file, JSON.stringify(application));
+    const text = [
+      "Should the button say ‘Show sidebar’ or ‘Open Workspace’?",
+      "Use ‘Open Workspace’. It names the pane, not its position.",
+      "Even when the sidebar is on the right?",
+      "Yes. The label works on either side.",
+      "Where should Escape return focus when Workspace closes?",
+      "Restore focus to the Workspace button so the reader can reopen it with the keyboard.",
+      "When should we publish the release notes?",
+      "Publish them with the next release. Mention the keyboard fix.",
+    ];
+    const titles = [
+      "Workspace toggle copy",
+      null,
+      "Keyboard focus after closing Workspace",
+      "Release note timing",
+    ];
+    await seedDurableChat(
+      join(paths.cakeHome, "pi", "project-chats", sha256(paths.project)),
+      text,
+      [null, null, todo.id, null],
+      { titles, toolReplyIndex: 5 },
+    );
+    await seedDurableChat(
+      join(paths.cakeHome, "pi", "global-chat"),
+      [...text, ...Array.from({ length: 42 }, (_, index) => `Release follow-up ${index + 1}`)],
+      [...Array<string | null>(25).fill(null)],
+      { titles: [...titles, ...Array<null>(21).fill(null)] },
+    );
+  },
+  async prepare(page, state) {
+    await page
+      .getByRole("button", { name: /^Open Project Chat for / })
+      .first()
+      .click();
+    const timeline = page.getByRole("navigation", { name: "Transcript timeline" }).last();
+    const mark = timeline.getByRole("button", {
+      name: "Topic: Keyboard focus after closing Workspace",
+    });
+    await expect(
+      timeline.getByRole("button", { name: "Topic: Workspace toggle copy" }),
+    ).toBeVisible();
+    await expect(mark).toBeVisible();
+    if (state === "expanded") await mark.hover();
+    else await page.mouse.move(1, 1);
+    await page.waitForFunction(() => document.fonts.status === "loaded");
+  },
+  region: (page) => page.locator('[data-slot="chat"]').last(),
+};
+
 const stickyTaskHeadings: VisualCaptureScenario = {
   name: "project-chat-sticky-task-headings",
   description:
@@ -10701,6 +10761,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   userMessageContentOrderScenario,
   projectSetupScenario,
   chatFirstNavigation,
+  chatTopicTimeline,
   createSidebarSurfacesScenario(chatFirstNavigation),
   ...sidebarSessionGroupsScenarios,
   createProjectThumbnailsScenario(
@@ -10869,6 +10930,7 @@ async function seedDurableChat(
   directory: string,
   texts: readonly string[],
   taskIds?: readonly (string | null)[],
+  topics?: { titles: readonly (string | null)[]; toolReplyIndex?: number },
 ) {
   await mkdir(directory, { recursive: true });
   const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
@@ -10893,13 +10955,26 @@ async function seedDurableChat(
             (await tx.doc(TaskAttributionDoc, root.id)).inputs[String(entry.id)] = {
               pending: false,
               todoId,
+              ...(topics ? { topicTitle: topics.titles[index / 2] } : null),
             };
         } else {
           await tx.appendEntry(AssistantEntry, root.id, {
             model: [
               {
                 role: "assistant",
-                content: [{ type: "text", text }],
+                content: [
+                  ...(index === topics?.toolReplyIndex
+                    ? [
+                        {
+                          type: "toolCall" as const,
+                          id: "timeline-read",
+                          name: "read",
+                          arguments: { path: "workspace-panel.tsx" },
+                        },
+                      ]
+                    : []),
+                  { type: "text", text },
+                ],
                 timestamp: index,
                 api: "anthropic-messages",
                 provider: "anthropic",
@@ -10916,6 +10991,20 @@ async function seedDurableChat(
               },
             ],
           });
+          if (index === topics?.toolReplyIndex)
+            await tx.appendEntry(ToolResultEntry, root.id, {
+              model: [
+                {
+                  role: "toolResult",
+                  toolCallId: "timeline-read",
+                  toolName: "read",
+                  content: [{ type: "text", text: "Workspace button" }],
+                  isError: false,
+                  timestamp: index,
+                },
+              ],
+              data: { diagnostics: [] },
+            });
         }
       }
     }, BACKGROUND_CONTEXT);
