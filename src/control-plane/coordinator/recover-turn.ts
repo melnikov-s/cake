@@ -1,5 +1,10 @@
 import type { AgentRuntime } from "../../contracts/agent-runtime";
 
+/** Preserve the existing intent when the binding cannot prove the outcome. */
+export class RecoveryUncertainError extends Error {
+  override readonly name = "RecoveryUncertainError";
+}
+
 /** Reconcile the existing recovery intent against this binding. Only pending
  * input may be sent; a continuation never replays the original user message. */
 export async function recoverTurn<Result>(
@@ -18,7 +23,7 @@ export async function recoverTurn<Result>(
     case "settled":
       return actions.settled(evidence.result);
     case "uncertain":
-      throw new Error(evidence.reason);
+      throw new RecoveryUncertainError(evidence.reason);
     case "pending":
       if (!actions.pendingInstruction) return actions.sendPending();
       await actions.resume(actions.pendingInstruction);
@@ -28,5 +33,11 @@ export async function recoverTurn<Result>(
       break;
   }
   const after = runtime.inspect(turnId);
-  if (after.kind === "settled") actions.settled(after.result);
+  if (after.kind !== "settled")
+    throw new RecoveryUncertainError(
+      after.kind === "uncertain"
+        ? after.reason
+        : "Pi did not confirm a final response after recovery. Inspect the saved conversation before continuing.",
+    );
+  actions.settled(after.result);
 }

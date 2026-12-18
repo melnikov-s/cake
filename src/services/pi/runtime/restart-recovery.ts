@@ -34,6 +34,7 @@ const recoveryTurn = Schema.Struct({ turnId: Schema.String });
 
 export type RestartDecision =
   | { kind: "pending" }
+  | { kind: "uncertain"; reason: string }
   | { kind: "resume"; interruptedTools: readonly ToolCall[] }
   | { kind: "settled"; result: PiTurnResult };
 
@@ -45,7 +46,7 @@ export function restartDecision(entries: readonly SessionEntry[], turnId: string
       return Option.isSome(data) && data.value.turnId === turnId;
     }
     if (entry.type !== "custom" || entry.customType !== recoveryInputEntryType) return false;
-    const data = Schema.decodeUnknownOption(recoveryInputEntry)(entry.data);
+    const data = Schema.decodeUnknownOption(recoveryTurn)(entry.data);
     return Option.isSome(data) && data.value.turnId === turnId;
   });
   if (marker < 0) return { kind: "pending" };
@@ -66,26 +67,38 @@ export function restartDecision(entries: readonly SessionEntry[], turnId: string
     if (entry.type !== "message") continue;
     messages.push(entry.message);
     if (entry.message.role === "assistant")
-      answered = entry.message.stopReason === "stop" || entry.message.stopReason === "error";
+      answered =
+        entry.message.stopReason === "stop" ||
+        entry.message.stopReason === "error" ||
+        entry.message.stopReason === "length";
   }
   const markerEntry = entries[marker];
   const data =
     markerEntry?.type === "custom"
       ? Schema.decodeUnknownOption(recoveryInputEntry)(markerEntry.data)
       : Option.none();
-  // The marker is appended in Pi's pre-persistence user-message callback. No
-  // generation/tool can have started when that message is not yet on disk.
+  // A valid marker at EOF is Pi's pre-append crash window. A conflicting
+  // original or malformed marker is not proof that input was never delivered.
   if (
     markerEntry?.type !== "custom_message" &&
     (Option.isNone(data) ||
       messages[0]?.role !== "user" ||
       messages[0].timestamp !== data.value.timestamp)
-  )
-    return { kind: "pending" };
+  ) {
+    if (Option.isSome(data) && marker === entries.length - 1) return { kind: "pending" };
+    return {
+      kind: "uncertain",
+      reason:
+        "Pi's recovery receipt does not match its saved user message. The input was not resent.",
+    };
+  }
   const interruptedTools = unfinishedTools(runEntries);
   if (interruptedTools.length) return { kind: "resume", interruptedTools };
   const tail = messages.at(-1);
-  if (tail?.role === "assistant" && (tail.stopReason === "stop" || tail.stopReason === "error")) {
+  if (
+    tail?.role === "assistant" &&
+    (tail.stopReason === "stop" || tail.stopReason === "error" || tail.stopReason === "length")
+  ) {
     const latestUser =
       messages.findLast((message) => message.role === "user") ??
       entries

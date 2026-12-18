@@ -1,3 +1,4 @@
+import { RecoveryUncertainError } from "../../../control-plane/coordinator/recover-turn";
 import type { AgentRuntime, RuntimePrompt } from "../../../contracts/agent-runtime";
 import { randomUUID } from "node:crypto";
 import { parseScheduledMessage } from "../../../contracts/conversations/scheduled-message-envelope";
@@ -43,6 +44,7 @@ export interface CakeSessionRuntimeTurnController {
   readonly idleCompactionActive: () => boolean;
   readonly toolPruningActive: () => boolean;
   readonly cancellationPending: () => boolean;
+  readonly admissionGeneration: () => number;
   readonly waitForStop: () => Promise<void>;
   readonly bashParts: () => UiPart[];
   readonly withToolPruning: <T>(compact: () => Promise<T>) => Promise<T>;
@@ -265,10 +267,38 @@ export function createCakeSessionRuntimeTurnController(input: {
   // Extension handling has no user message or agent_settled. It can occur
   // during another run, or be deferred by Pi until after prompt() returns.
   // Started and queued input still require consumption and actual settlement.
-  const sendTracked = (prompt: RuntimePrompt, turnId?: string) =>
-    runtime.send(prompt, (receipt) => {
+  // Pi abort() can return while an input hook or model validation is still
+  // awaiting. Do not release the next run until those sends leave preflight.
+  const nativeSends = new Set<Promise<void>>();
+  const sendTracked = async (prompt: RuntimePrompt, turnId?: string) => {
+    const generation = abortGeneration;
+    let started = false;
+    let lateAbort: Promise<void> | undefined;
+    const sending = runtime.send(prompt, (receipt) => {
       if (turnId && receipt === "handled") turnCompletions.finishHandledInput(turnId);
+      if (receipt !== "started") return;
+      started = true;
+      // Pi calls this synchronously before agent.prompt(). Abort the newly
+      // active session here, not a possibly unrelated run after await.
+      if (generation !== abortGeneration) {
+        lateAbort = runtime.abort();
+        void lateAbort.catch(() => undefined);
+      }
     });
+    nativeSends.add(sending);
+    try {
+      await sending;
+    } finally {
+      nativeSends.delete(sending);
+    }
+    if (started && generation !== abortGeneration) {
+      // The correlation owns cancellation. Unkeyed commands and edits join
+      // native cleanup without rejecting a second, unrelated promise.
+      if (turnId)
+        turnCompletions.failHandledInput(turnId, new TurnCanceledError("Session was aborted"));
+      await lateAbort;
+    }
+  };
 
   const deliverPrompt = (
     content: string,
@@ -276,7 +306,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     renderUserMessageAsMarkdown: boolean,
   ) =>
     input.deliverTrackedUserMessage(content, renderUserMessageAsMarkdown, () =>
-      input.withResponseRetries(() => runtime.send({ text: content, images })),
+      input.withResponseRetries(() => sendTracked({ text: content, images })),
     );
 
   // Delivers messages that were submitted while compaction held the session.
@@ -352,6 +382,11 @@ export function createCakeSessionRuntimeTurnController(input: {
           // This flush is detached from the accepted-turn runner. Settle a failed
           // delivery explicitly rather than leaving its correlation alive forever.
           if (item.command) commandCompletions.failHandledInput(item.itemId, error);
+          if (item.turnId && generation !== queueGeneration)
+            turnCompletions.failHandledInput(
+              item.turnId,
+              new TurnCanceledError("Session was aborted"),
+            );
           if (!input.isDisposed() && generation === queueGeneration) {
             if (item.turnId) turnCompletions.failHandledInput(item.turnId, error);
             if (item.command) input.reportQueuedCommandError?.(item.command, error);
@@ -839,6 +874,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     input.cancelResponseRetries();
     if (session.isBashRunning) session.abortBash();
     await runtime.abort();
+    await Promise.allSettled([...nativeSends]);
     await bashCompletion;
     return abortedTurnIds;
   };
@@ -911,6 +947,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     idleCompactionActive: () => idleCompactionActive,
     toolPruningActive: () => toolPruningActive,
     cancellationPending: () => abortCleanup !== undefined,
+    admissionGeneration: () => abortGeneration,
     waitForStop: async () => {
       await abortCleanup;
     },
@@ -1352,18 +1389,33 @@ export function createCakeSessionRuntimeTurnController(input: {
     },
     async resume(turnId, content) {
       assertActive();
+      const generation = abortGeneration;
+      if (abortCleanup) {
+        await abortCleanup;
+        assertNotAborted(generation);
+      }
       input.recovery.onUserInput();
       const completion = turnCompletions.track(turnId, content);
-      turnCompletions.consume(content);
+      turnCompletions.consume(content, turnId);
+      const ownsRun = !session.isStreaming && !restoringRun;
       try {
-        if (!session.isStreaming && !restoringRun) {
+        if (ownsRun) {
           restoringRun = true;
-          await input.withResponseRetries(() => runtime.resume(turnId, content));
+          try {
+            await input.withResponseRetries(() => runtime.resume(turnId, content));
+          } catch (cause) {
+            assertNotAborted(generation);
+            if (cause instanceof TurnCanceledError) throw cause;
+            throw new RecoveryUncertainError(
+              "Pi recovery was interrupted before its outcome could be confirmed.",
+              { cause },
+            );
+          }
         }
         await completion;
       } finally {
         turnCompletions.forget(turnId);
-        restoringRun = false;
+        if (ownsRun) restoringRun = false;
       }
     },
     internalInput(content) {

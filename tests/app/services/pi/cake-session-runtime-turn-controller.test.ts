@@ -246,6 +246,51 @@ describe("CakeSessionRuntime turn controller", () => {
     expect(session.prompt).toHaveBeenCalledOnce();
   });
 
+  it("keeps a rejected native recovery unconfirmed rather than reporting terminal failure", async () => {
+    const { controller } = createFixture({
+      sendCustomMessage: async () => {
+        throw new Error("No acknowledgement");
+      },
+    });
+    await expect(controller.resume("turn", "Continue")).rejects.toMatchObject({
+      name: "RecoveryUncertainError",
+      cause: { message: "No acknowledgement" },
+    });
+    expect(controller.executingTurnIds()).toEqual([]);
+  });
+
+  it("a second Stop also fences a recovery continuation waiting for cleanup", async () => {
+    const cleanup = deferred();
+    const sendCustomMessage = vi.fn(async () => undefined);
+    const { controller } = createFixture({ abort: () => cleanup.promise, sendCustomMessage });
+    await controller.abort();
+    const resuming = controller.resume("turn", "Continue");
+    await controller.abort();
+    cleanup.resolve();
+    await expect(resuming).rejects.toBeInstanceOf(TurnCanceledError);
+    expect(sendCustomMessage).not.toHaveBeenCalled();
+    expect(controller.executingTurnIds()).toEqual([]);
+  });
+
+  it("cancels a started prompt even when Stop precedes user consumption", async () => {
+    const started = deferred();
+    const release = deferred();
+    const { controller } = createFixture({
+      prompt: async (_, options) => {
+        options?.preflightResult?.("started");
+        started.resolve();
+        await release.promise;
+      },
+      abort: async () => release.resolve(),
+    });
+    const sending = controller.prompt("Stop me", "prompt", [], false, "first");
+    await started.promise;
+    await controller.abort();
+    await expect(sending).rejects.toBeInstanceOf(TurnCanceledError);
+    await controller.waitForStop();
+    expect(controller.executingTurnIds()).toEqual([]);
+  });
+
   it("a second Stop prevents input waiting on cleanup from resuming", async () => {
     const cleanup = deferred();
     const { controller, session, abortSettled } = createFixture({ abort: () => cleanup.promise });

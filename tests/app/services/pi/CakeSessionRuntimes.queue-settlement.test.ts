@@ -1,3 +1,4 @@
+import { RecoveryUncertainError } from "../../../../src/control-plane/coordinator/recover-turn";
 import { bindLocalPi } from "../../../../src/adapters/local-pi/local-pi";
 import assert from "node:assert/strict";
 import { it } from "@effect/vitest";
@@ -88,6 +89,8 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
   setup: {
     stoppedRecord?: RuntimeRecoveryRecord;
     abortCleanup?: Deferred.Deferred<void>;
+    beforeSave?: Effect.Effect<void>;
+    recoverInput?: (value: RuntimeRecoveryInput) => Promise<void>;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -98,7 +101,10 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
       Layer.succeed(FileSystem.FileSystem, {
         ...fs,
         rename: (source, target) => {
-          if (!failNextSave) return fs.rename(source, target);
+          if (!failNextSave)
+            return (setup.beforeSave ?? Effect.void).pipe(
+              Effect.andThen(fs.rename(source, target)),
+            );
           failNextSave = false;
           return Effect.fail(
             PlatformError.systemError({
@@ -239,6 +245,8 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
           pendingMessages: controller.pendingMessages,
           pendingRecoveryInputs: controller.pendingRecoveryInputs,
           executingTurnIds: controller.executingTurnIds,
+          admissionGeneration: controller.admissionGeneration,
+          recoverInput: setup.recoverInput,
           hasConsumedInput: (id) => consumed.has(id),
           reorderPendingMessage: controller.reorderPendingMessage,
           updateQueuedMessage: controller.updateQueuedMessage,
@@ -300,6 +308,7 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
     settings,
     aborts: () => aborts,
     nextDelivery: () => Queue.take(deliveries),
+    nextActivity: () => Queue.take(activity),
     pollDelivery: () => Queue.poll(deliveries),
     nextRestoration: () => Queue.take(restorations),
     cleanupSettled: Deferred.await(cleanupSettled),
@@ -311,6 +320,88 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
 });
 
 describe("CakeSessionRuntimes queue settlement", () => {
+  it.effect.each(["submit", "recover"] as const)(
+    "Stop during %s intent persistence never starts Pi or leaves an active key",
+    (action) =>
+      Effect.gen(function* () {
+        const writing = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const f = yield* fixture({
+          beforeSave: Deferred.succeed(writing, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+          ),
+        });
+        const value = { ...input("race"), delivery: "prompt" as const };
+        const start =
+          action === "submit"
+            ? f.handle.submit(value).pipe(Effect.asVoid)
+            : f.handle.recover([value]);
+        const admission = yield* start.pipe(Effect.forkScoped);
+        yield* Deferred.await(writing);
+        const stop = yield* f.handle.abort({ by: "user" }).pipe(Effect.forkScoped);
+        yield* f.cleanupSettled;
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(stop);
+        yield* Fiber.join(admission);
+        yield* f.settled("race", "aborted");
+        assert.ok(Option.isNone(yield* f.pollDelivery()));
+        assert.deepEqual(yield* f.handle.currentTurnIds(), []);
+        const record = yield* f.reopened();
+        assert.equal(record?.state, "stopped");
+        assert.deepEqual(record.inputs, []);
+        assert.deepEqual(record.canceledInputIds, ["race"]);
+      }).pipe(Effect.provide(platform)),
+  );
+
+  it.effect(
+    "retains unresolved recovery input and surfaces the issue rather than settling it",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture({
+          recoverInput: async () => {
+            throw new RecoveryUncertainError("Unconfirmed continuation");
+          },
+        });
+        yield* f.handle.recover([input("unknown")]);
+        yield* f.nextActivity();
+        yield* f.nextActivity();
+        const record = yield* f.reopened();
+        assert.equal(record?.state, "blocked");
+        assert.equal(record.issue, "Unconfirmed continuation");
+        assert.deepEqual(
+          record.inputs.map((item) => item.turnId),
+          ["unknown"],
+        );
+        assert.deepEqual(f.outcomes, []);
+        assert.deepEqual(yield* f.handle.currentTurnIds(), []);
+        assert.ok(
+          (yield* f.handle.snapshot()).parts.some((part) => part.id === "restart-recovery"),
+        );
+      }).pipe(Effect.provide(platform)),
+  );
+
+  it.effect("stale recovery of an explicitly canceled input cannot restart it", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      const original = input("stopped");
+      yield* f.submit(original);
+      const held = input("still-held");
+      yield* f.submit(held);
+      yield* f.handle.abort({ by: "user" });
+      yield* f.settled(original.turnId, "aborted");
+      yield* f.handle.recover([original, held]);
+      assert.deepEqual(yield* f.handle.currentTurnIds(), [held.turnId]);
+      assert.ok(Option.isNone(yield* f.pollDelivery()));
+      const saved = yield* f.reopened();
+      assert.equal(saved?.state, "stopped");
+      assert.deepEqual(
+        saved.inputs.map(({ turnId }) => turnId),
+        [held.turnId],
+      );
+      yield* f.handle.clearQueue();
+      yield* f.settled(held.turnId, "aborted");
+    }).pipe(Effect.provide(platform)),
+  );
   it.effect("edits, steers and reorders mixed metadata queues through real recovery storage", () =>
     Effect.gen(function* () {
       const f = yield* fixture();

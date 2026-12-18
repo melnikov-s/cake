@@ -19,8 +19,10 @@ export function bindLocalPi(
   expandPromptTemplates: boolean,
 ): AgentRuntime<AgentSessionEvent, PiTurnResult> {
   const manager = session.sessionManager;
-  const hasConsumedInput = (turnId: string) =>
-    restartDecision(manager.getEntries(), turnId).kind !== "pending";
+  const hasConsumedInput = (turnId: string) => {
+    const evidence = restartDecision(manager.getEntries(), turnId);
+    return evidence.kind === "settled" || evidence.kind === "resume";
+  };
   return {
     sessionId: manager.getSessionId(),
     observe: (listener) => session.subscribe(listener),
@@ -50,7 +52,10 @@ export function bindLocalPi(
         return { kind: "resume", instruction: restartResumePrompt(decision.interruptedTools) };
       // An edit can move the active leaf. An original on another branch is
       // evidence against resending, not an answer on the current branch.
-      if (decision.kind === "pending" && hasConsumedInput(turnId))
+      if (
+        decision.kind === "pending" &&
+        restartDecision(manager.getEntries(), turnId).kind !== "pending"
+      )
         return {
           kind: "uncertain",
           reason: "Pi recorded this input on another branch. It was not resent.",
