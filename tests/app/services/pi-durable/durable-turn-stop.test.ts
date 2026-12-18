@@ -45,6 +45,27 @@ function fixture() {
 }
 
 describe("Durable immediate Stop", () => {
+  it("publishes lifecycle edges on reattach, completion and error without reviving stale activity", () => {
+    const f = fixture();
+    f.controller.project({ ...running, projectionRevision: 1 });
+    f.controller.project({ ...running, projectionRevision: 2, streaming: false });
+    f.controller.project({ ...running, projectionRevision: 1 });
+    f.controller.project({ ...running, projectionRevision: 3 });
+    f.controller.project({
+      ...running,
+      projectionRevision: 4,
+      streaming: false,
+      parts: [{ kind: "notice", id: "error", tone: "error", title: "Failure" }],
+    });
+    expect(f.onEvent.mock.calls.map(([event]) => event)).toEqual(
+      [true, false, true, false].map((streaming) => ({
+        type: "streaming",
+        sessionId: running.sessionId,
+        streaming,
+      })),
+    );
+  });
+
   it("acknowledges without joining a hung task, freezes output and retains an editable queue", async () => {
     const f = fixture();
     const live = running.parts[0]!;
@@ -52,7 +73,8 @@ describe("Durable immediate Stop", () => {
     f.controller.updateLiveParts([{ ...live, text: "Keep the latest delta" }], 1);
     await f.controller.abort();
     expect(f.stop).toHaveBeenCalledOnce();
-    const stopped = f.onEvent.mock.calls[0]![0].snapshot as ConversationSnapshot;
+    expect(f.onEvent.mock.calls[1]?.[0]).toMatchObject({ type: "streaming", streaming: false });
+    const stopped = f.onEvent.mock.calls[2]![0].snapshot as ConversationSnapshot;
     expect(stopped.streaming).toBe(false);
     expect(stopped.parts).toContainEqual(
       expect.objectContaining({ id: "reply", text: "Keep the latest delta", status: "complete" }),

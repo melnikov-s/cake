@@ -22,12 +22,24 @@ export function createDurableTurnStop(options: {
   let generation = 0;
   let cleanup: Promise<void> | undefined;
   let failed = false;
+  // Transcript snapshots do not update lifecycle observers. Publish edges from
+  // the same ordered projection, including initial reads during a running turn.
+  let reportedStreaming = false;
 
   const project = (snapshot: RuntimeConversationSnapshot): RuntimeConversationSnapshot => {
     if ((snapshot.projectionRevision ?? 0) >= latestRevision) {
       latest = snapshot;
       latestRevision = snapshot.projectionRevision ?? 0;
       latestLiveParts = [];
+    }
+    const streaming = !stopped && snapshot.streaming;
+    if (
+      !options.isDisposed() &&
+      streaming !== reportedStreaming &&
+      (stopped || (snapshot.projectionRevision ?? 0) >= latestRevision)
+    ) {
+      reportedStreaming = streaming;
+      options.onEvent({ type: "streaming", sessionId: snapshot.sessionId, streaming });
     }
     if (!stopped) return snapshot;
     return {

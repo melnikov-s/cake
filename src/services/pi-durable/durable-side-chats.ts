@@ -235,14 +235,6 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
     const task = await harness.snapshot(SideSessionDoc, conversation.id, BACKGROUND_CONTEXT);
     let disposed = false;
     let streaming = false;
-    let reportedStreaming = false;
-    const reportStreaming = (next: boolean) => {
-      // Discussion readers observe lifecycle separately and ignore the streaming
-      // flag in transcript snapshots. Publish only edges, not every text update.
-      if (disposed || next === reportedStreaming) return;
-      reportedStreaming = next;
-      options.onEvent({ type: "streaming", sessionId, streaming: next });
-    };
     let activeTurnIds: string[] = [];
     let agentConfiguration = await harness.snapshot(AgentDoc, conversation.id, BACKGROUND_CONTEXT);
     if (options.interviewOperations)
@@ -252,10 +244,7 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
       );
     const turnStop = createDurableTurnStop({
       stop: () => abortDurableActiveTurn(harness, conversation),
-      onEvent: (event) => {
-        if (event.type === "snapshot") reportStreaming(event.snapshot.streaming);
-        options.onEvent(event);
-      },
+      onEvent: options.onEvent,
       publish: () => publish(),
       isDisposed: () => disposed,
     });
@@ -460,9 +449,7 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
             tree: [],
           } satisfies ConversationSnapshot;
         }, BACKGROUND_CONTEXT);
-        const projected = turnStop.project(snapshot);
-        reportStreaming(projected.streaming);
-        return projected;
+        return turnStop.project(snapshot);
       },
       async prompt(
         text,

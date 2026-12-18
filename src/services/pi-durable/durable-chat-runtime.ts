@@ -675,13 +675,13 @@ export async function createDurableCakeChatRuntime(
   const turnStop = createDurableTurnStop({
     stop: () => abortDurableActiveTurn(engine.harness, engine.root),
     onEvent: (event) => {
-      snapshotInvalidation += 1;
-      if (event.type === "snapshot")
+      if (event.type === "snapshot") {
+        snapshotInvalidation += 1;
         options.onEvent({
           ...event,
           snapshot: { ...event.snapshot, projectionRevision: ++projectionRevision },
         });
-      else options.onEvent(event);
+      } else options.onEvent(event);
     },
     publish,
     isDisposed: () => disposed,
