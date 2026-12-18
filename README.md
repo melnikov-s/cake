@@ -14,7 +14,8 @@ Regular Pi integration belongs in `src/services/pi`; permanent Cake Chat uses
 Pi Durable through `src/services/pi-durable`. Legacy `src/agent` adapters are
 migration debt, not the boundary for new integration.
 
-See [Cake architecture](./docs/architecture/cake-architecture.md) for the product
+See the [Cake glossary](./docs/architecture/cake-vocabulary.md) for shared product terms,
+[Cake architecture](./docs/architecture/cake-architecture.md) for the product
 and ownership model, and the [documentation map](./docs/architecture/README.md)
 for focused contracts and documentation responsibilities.
 

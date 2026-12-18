@@ -1,7 +1,7 @@
 # Task-input attachments
 
 Task inputs are original, user-supplied material for a task, not published Artifacts,
-Artifact revisions, or Discussion Sessions. Shared Chat presents files, images and
+Artifact revisions, or Side Chats. Shared Chat presents files, images and
 large pasted text as attachments. Paste conversion uses a deterministic threshold
 (4,000 characters or 40 lines) before composer insertion; it never calls a model.
 Pasted text has an 8 MiB UTF-8 limit and retains whitespace/newlines exactly.
@@ -74,7 +74,7 @@ convention; `messageRefs` on create/send carries those links without inspecting 
 Reading an explicitly referenced message grants access only to attachment inputs its
 source is authorized to share. Pi Durable originals provide the same reference behavior
 for permanent Cake Chat; regular Pi preserves exact inactive/pre-compaction entries.
-See [message references](session-references.md#message-references).
+See [message references](session-references.md#exact-message-references).
 
 ## Retention and limits
 

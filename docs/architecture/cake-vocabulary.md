@@ -1,9 +1,54 @@
-# Cake architecture vocabulary
+# Cake glossary
 
-This document defines Cake's canonical architectural language. New contracts,
-services, domain modules, Stores, Models, events, and documentation use these
-terms consistently. Avoid the unqualified word `Session` where either Pi or
-Cake ownership could be meant.
+Use these terms in the UI, conversation, docs and new code. Keep exact labels and identifiers when quoting the product or describing an existing contract. The [architecture reference](#authority-and-state) below gives the ownership and implementation details.
+
+## Conversations and sessions
+
+- **Conversation** — The exchange you read and continue. Pi owns its transcript. Each materialized Session has one Conversation.
+- **Session** — The identity, context and lifecycle Cake gives a Conversation. Say **Cake Session** only to distinguish it from the underlying **Pi Session**.
+- **Permanent chats** — **Global Chat** works across projects; **Project Chat** is the ongoing home for one registered **Project** (a directory, not necessarily a Git repository). Each has its own Conversation and to-do list. Neither is resolved when a task ends. The UI also calls Global Chat **Cake Chat** or **Global Cake Chat**; `CakeChatSession` covers both scopes.
+- **Project Session** — A Session for specific work in a Project, from discussion to implementation. Both permanent chats and Project Sessions persist. A Project Session can be resolved and restored; a Project Chat stays available for the next task.
+- **Side Chat** — A Session a person opens from another Conversation, for example about a passage or a change under review. It has its own history. **Discussion Session** (`DiscussionSession`) is the internal name. A fork describes how context was inherited, not what kind of Session it is.
+- **Subagent** — A private worker owned by a parent Session, with its own Conversation and defined tools. A Subagent Session is not a Side Chat or a delegated Project Session.
+- **Purpose** — Who a Project Session works with. A **User Session** is for direct work with the person. A **Delegated Session** works on an assignment for a delegator. Purpose can change without replacing the Session; human steering alone does not change it. Purpose is not permission.
+
+## To-dos and conversation navigation
+
+- **To-do** — One tracked outcome, even if several Sessions contribute. Use **To-do** rather than _task_ for the list item (`todoId`). **Latest update** is its current summary, not a running log.
+- **Attribution** — Which to-do a human turn concerns. Pending is different from an explicit choice of none. Correcting attribution changes grouping, not the original words or the work linked to the to-do.
+- **Association** — A link from a to-do to work or evidence. A required Project Session can belong to only one to-do, even after completion. Subagents and **sources** (such as an exact report or file) support the work without controlling completion.
+- **Status** — A to-do is open or **Done**. Open items appear under **Needs attention** (a human decision or action), **Ready to Merge** (linked work is ready), **Active** or **Snoozed**. Snoozing hides work temporarily; it does not pause it. For session-linked work, resolving all required Sessions closes the item. Human **Mark done** first attempts those resolutions. [Lifecycle and exceptions](../agent/todo-details.md)
+- **Topic** — A titled stretch of conversation about one subject. It may cover no to-do, one or several. A **pinned header** stays visible while its section scrolls. Cake pins legacy to-do headings, not Topic titles.
+- **To-do section** — One uninterrupted stretch attributed to the same to-do. **Scroll Navigator** is the name for navigating these sections in Project Chat in reading order: A → B → A gives three stops, not two. The existing **Transcript timeline** marks topics, messages and activity; its marks are not a list of to-do sections.
+- **To-do Focus** — A view of the conversation for a to-do, including returns to it. Focus does not set the next message’s attribution. A to-do attachment supplies a snapshot as reply context. [Grouping and pane behavior](../agent/todo-pane.md)
+
+## Workspace and session lists
+
+- **Workspace modes** — **Chat** (also labeled **Main**), **VS Code**, **Browser** and **Canvas** (Project Canvas) change what you see, where available. **Terminal** opens separately. Changing modes does not change the Session’s **Working Directory**, where its tools run.
+- **Workspace Navigator** — Switches between **To-dos** and session lists. **Project Sessions** shows the current project; **All Sessions** spans projects. **My Sessions** is both the User Session group alongside **Delegated** and a cross-project list of User Sessions.
+- **Project rail** — Switches between Global Chat and projects. The **breadcrumb** shows the path back to the owning conversation or Project Chat.
+
+## Coordination and automation
+
+- **Delegation** — Assigning work to another Session. A **Session Family** relates independent Project Sessions as root, children and descendants. The root controls resolution and restoration. **Workboard** is the shared board for family assignments and updates, not the permanent chat’s to-do list.
+- **FYI** — Context delivered with the recipient’s next human message. It never wakes the recipient. Use a **prompt** for a request, **queue** for ordered work or **steer** for a correction. **Result delivery** separately specifies a reply, a background notification or no result. [Delivery rules](../agent/communication.md)
+- **Automation** — Configured work triggered by a schedule, event or webhook, or run manually. A **run** is one execution; an **Automation Session** hosts its Conversation and is not a Project Session. A **scheduled message** instead sends input to an existing Session, for example for a requested check-in.
+
+## Review and completion
+
+- **Worktree** — A Git checkout where a Session can work independently. Specify **Managed Worktree** when Cake’s lifecycle policy matters and **Git Worktree** when discussing Git’s authority over the checkout.
+- **Review** — Inspecting changes. A **review thread** keeps feedback tied to its subject. **Review Chat** is a Side Chat with review context. Feedback or a report is not approval to merge or resolve.
+- **Readiness** — A declaration that the assigned work is complete and scoped checks passed at a specific commit. It is neither repository-wide validation nor merge authorization.
+- **Merge** — Integrate committed changes into the target branch. **Auto-merge** is the project’s opt-in for eligible delegated work, subject to safety checks. **Resolve** closes a Session’s active work; **Restore** reopens it. Merge alone does not resolve, and resolution does not merge. Importing Side Chat dialogue into a parent is a separate history operation. [Landing policy](../agent/auto-merge.md)
+
+## Widgets and artifacts
+
+- **Widget** — An interactive surface, such as a form or diagram. An **Interview** collects a structured response and can use a widget without creating an Artifact.
+- **Artifact** — A reusable deliverable linked to Sessions or families. A **revision** records one version. A widget can be an Artifact with saved state; not every widget or formatted message is one. [Artifact policy](./s4-artifact-protocol.md#product-boundary-and-presentation)
+
+---
+
+The following architecture reference uses qualified names where ownership matters. In particular, **permanent Cake Chat** refers to the shared implementation of Global Chat and Project Chat unless a scope is specified.
 
 ## Authority and state
 
@@ -24,7 +69,7 @@ does not imply that an entity is currently materialized.
 A bounded value that identifies another independently owned entity, optionally
 with routing or display metadata. A Reference does not transfer ownership and
 must not copy the referenced entity's authoritative payload. Project Session
-workflows join Discussion Session, Subagent Session, review-thread, artifact-link,
+workflows join Side Chat, Subagent Session, review-thread, artifact-link,
 and Session Family references only at the focused surface that needs them.
 
 ### Handle
@@ -108,10 +153,11 @@ chat is renderer state and is neither a Conversation nor a Cake Session.
 
 ### Cake Session
 
-The abstract Cake domain entity for one conversational session:
+The abstract Cake domain entity for one conversational session. In existing implementation terms, the conceptual union is:
 
 ```ts
-type CakeSession = ProjectSession | CakeChatSession | DiscussionSession | SubagentSession;
+type CakeSession =
+  ProjectSession | CakeChatSession | DiscussionSession | SubagentSession | AutomationSession;
 ```
 
 Every materialized Cake Session has exactly one Conversation backed by exactly
@@ -124,13 +170,13 @@ for an explicitly ephemeral private worker.
 The top-level, Project-associated Cake Session aggregate root that users open
 from the sidebar. A Project Session **has one primary Conversation** and
 coordinates or references its Project, Working Directory, lifecycle,
-Discussion Sessions, Subagent Sessions, review threads, artifact links, and
+Side Chats, Subagent Sessions, review threads, artifact links, and
 Session Family membership. Those authorities remain focused: the aggregate
 projection joins bounded references and summaries rather than copying Pi
 transcripts, artifact payloads, Git state, or review storage into a god object.
 
 A renderer that knows the Project Session target subscribes directly through
-`conversations.observe`. Project, lifecycle, Review, Discussion, subagent,
+`conversations.observe`. Project, lifecycle, Review, Side Chat, subagent,
 artifact, Session Family, and scheduled-message facts remain in focused
 authorities and renderer Models instead of being copied into a Project
 Session-shaped payload. The renderer consumes these projections but does not
@@ -142,7 +188,7 @@ Both are normal Project Sessions, from sustained design through authorized codin
 Their persisted `purpose` describes the working relationship, not permissions,
 lifecycle, importance, pinning, family membership or creator identity.
 
-- **User Session** (UI: **My sessions**): created by a human, or explicitly on
+- **User Session** (UI: **My Sessions**): created by a human, or explicitly on
   their behalf for direct ongoing work. Discussion-context handoffs briefly greet
   and wait for the human, rather than starting an autonomous assignment; explicit
   human instructions to begin work take precedence. Launch intent may request
@@ -177,22 +223,21 @@ session links carry individual cues without classifying or reordering to-dos.
 
 ### Cake Chat Session
 
-A permanent conversational assistant, either the global Cake Chat or a Project Chat
+A permanent conversational assistant, either Global Chat or a Project Chat
 bound to one registered Project. Both use the same runtime, tools, conversation UI,
 and independently observed Conversation. Each scope owns separate Pi Durable
 originals, persisted inbox, checkpoints, OptMem tree, request inspection and side-chat
 Harness. Project Chat is not an ordinary task Project Session or a Session Family.
 
-Global Cake Chat retains its stable identity. A Project Chat's stable address derives
+Global Chat retains its stable identity. A Project Chat's stable address derives
 from the registered project path and is discoverable through sessions.list/app.state.
 Chats may message each other or delegate directly to independent Project Sessions;
 there is no mandatory routing hierarchy. Quiet digests, composing holds, read status,
 and delegated-task activity target the requesting chat, never a shared global inbox.
 
-The project header opens Project Chat. Its own status sits at the right, replaced by
-project actions on hover or keyboard focus. The plus action creates task sessions. In Activity view,
-started Project Chats sort alongside sessions by their own conversation activity;
-activity in delegated tasks does not bump the chat. Global Cake Chat remains global.
+The project rail opens Project Chat. The session list’s plus action creates a
+Project Session. Project Chat’s own conversation activity is distinct from
+activity in delegated Sessions.
 Project Chats offer VS Code and Terminal at the registered project root; Browser Mode
 is available to both scopes. Shared presentation Stores and workspace components own
 these surfaces. Ordinary project execution still belongs in task sessions or workers.
@@ -206,30 +251,26 @@ the toolbar explicitly discards that session's page after confirmation, without
 closing the conversation or changing cookies or other shared browser storage.
 
 Permanent chats have no resolve/delete/rename/split lifecycle. They remain separate
-from Project Session catalogs. Side chats branched from their messages are Discussion
-Sessions, not additional Cake Chat Sessions.
+from Project Session catalogs. Side Chats branched from their messages are not additional Cake Chat Sessions.
 
-### Discussion Session
+### Side Chat
 
-An exclusively human-created lightweight Cake Session whose Conversation is anchored to a parent Project
-Session's primary Conversation at session, assistant-message, review, or source
-scope. Cake owns the anchor and regenerates read-only parent context; Pi owns
-the Discussion Session's transcript. **Side chat** is UI copy only; domain code
-uses **Discussion Session**.
+A human-created Session anchored to a parent Conversation. In a Project
+Session the anchor can be at session, assistant-message, review or source scope. Cake owns the anchor and regenerates read-only parent context; Pi owns
+the Side Chat's transcript. Existing domain types and storage use `DiscussionSession`.
 
-The permanent Cake Chat can also parent Discussion Sessions, anchored to a whole
-message or a selected passage. A Cake Chat side chat is a native fork of Cake Chat's
-Durable conversation after the anchored exchange: it continues from Cake Chat's
-exact context, separately from Cake Chat, and keeps its quick-check tools. Both
+Either permanent chat can also parent Side Chats, anchored to a whole
+message or a selected passage. A permanent chat’s Side Chat is a native fork of the parent’s
+Durable conversation after the anchored exchange. It continues from the parent’s
+exact context, separately from the parent, and keeps its quick-check tools. Both
 native forks and regular sidecars inherit their originating conversation's applicable
 permissions and tools, preserving explicit user restrictions. Their
 own identity is used for messages; parent-scoped controls retain the originating authority.
 They can address the originating conversation with `sessionId: "parent"`.
 Permanent-chat forks share the actual parent's to-do list and can ask interview questions. To-do
-changes are immediate and do not require merging the conversation. Project Chat
-side chats share the project's list; global Cake Chat side chats share its separate
-list. They do not consume the parent's selection or reminder acknowledgments.
-When Cake Chat cannot fork there, creation fails visibly; no fallback conversation is created.
+changes are immediate and do not require merging the conversation. Forks from Project Chat
+share the project's list; forks from Global Chat share its separate list. They do not consume the parent's selection or reminder acknowledgments.
+When the parent cannot fork there, creation fails visibly; no fallback conversation is created.
 
 The user can merge new side-chat dialogue into the parent's Pi-owned history while
 both chats are idle. Each incremental import appears as a collapsed, attributed
@@ -251,7 +292,7 @@ end on explicit close, backend shutdown, or the first idle moment 30 minutes
 after creation; turns have no time limit. Pi owns their private on-disk history;
 Cake retains handles, recovery intents and compact receipts/reports, not a second transcript.
 `sessions.fork` creates this role with inherited settled parent context in a managed
-worktree. Context inheritance never creates a human Discussion/Side Chat. Fresh-context
+worktree. Context inheritance never creates a human Side Chat. Fresh-context
 investigators use `subagents.start`; coding uses `sessions.create`. Handles and result
 routing survive restart. Ordinary Project Session subagents retain their explicit-delegation policy.
 

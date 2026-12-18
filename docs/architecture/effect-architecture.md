@@ -134,13 +134,13 @@ workingDirectoryTerminals
 ```
 
 Shared conversation functions live in `conversations`; Project Sessions, Cake
-Chat Sessions, Discussion Sessions, and Subagent Sessions do not implement
+Chat Sessions, Side Chats, Automation Sessions and Subagent Sessions do not implement
 parallel Cake-owned conversation engines. Regular Pi and Pi Durable are distinct
 external backends behind these shared operations; their persistence and recovery
 guarantees remain different. Kind-specific modules own creation (`start`),
 lifecycle, catalog metadata, and the acquire options that attach Cake policy to
 the shared conversation hooks (`admitTurn`, `onSessionChanged`,
-`onTurnSettled`). Once a Project, Cake Chat, or Discussion Session exists, the
+`onTurnSettled`). Once a Project Session, permanent chat or Side Chat exists, the
 renderer prompts, queues, steers, stops, edits, and configures it through the
 one `sessionChats` group addressed by its Pi Session ID.
 
@@ -637,7 +637,7 @@ type ConversationUpdate =
 ```
 
 A Project Session's known target is sufficient to start the independent
-`conversations.observe` subscription for its primary Conversation. Discussion,
+`conversations.observe` subscription for its primary Conversation. Side Chat,
 subagent, scheduled-message, artifact, review, lifecycle, Project, and Session
 Family authorities are read or observed only by the focused surfaces that need
 them. Conversation and focused-authority updates never rebuild a Project
@@ -1055,7 +1055,7 @@ src/
 │   ├── artifacts/            # Artifact workflows and lifecycle policy
 │   ├── cake-chats/           # Cake Chat metadata, locations, runtime, lifecycle, and operations
 │   ├── conversations/        # Conversation operations and cross-session delivery policy
-│   ├── discussion-sessions/  # Discussion Session operations
+│   ├── discussion-sessions/  # Side Chat operations
 │   ├── model-presets/        # Model Preset operations and Cake model-selection policy
 │   ├── project-sessions/     # Project Session metadata, locations, runtime, lifecycle, and operations
 │   ├── projects/             # Project errors and operations

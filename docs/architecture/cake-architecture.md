@@ -3,7 +3,7 @@
 This document defines Cake's boundaries, ownership, and invariants. It is not a
 feature catalog or roadmap. Read feature behavior only when the task touches it;
 [focused references](#focused-references) route to those contracts and tests.
-[The vocabulary](./cake-vocabulary.md) defines canonical terms;
+[The Cake glossary](./cake-vocabulary.md) defines shared product and architecture terms;
 [Effect architecture](./effect-architecture.md) defines runtime implementation
 rules. This document is the single authority for renderer-state ownership,
 Model/Store organization, and shared-chat contracts; `AGENTS.md` links here rather
@@ -205,7 +205,7 @@ projections needed by a surface. References do not transfer ownership.
   or to-do-only workers. Parent-scoped Cake controls retain originating authority;
   cross-conversation messages carry the side chat's own sender identity and can use
   the explicit `parent` target. Receipts alone do not prove delivery visibility or execution.
-  User-created Project Chat and Cake Chat side chats can explicitly import their new
+  Side Chats from Project Chat and Global Chat can explicitly import their new
   dialogue into the parent's Pi-owned history. Imports are attributed historical
   groups at the merge point, not replayed requests; they start no turn, execute no
   tools, and do not close the source or merge code. Both conversations must be idle.
@@ -743,13 +743,16 @@ is a refactoring signal, not precedent.
   null). It updates settled identity-only attribution, never originals or the to-do itself;
   pending turns, non-user entries and entries outside the owning conversation are rejected.
   Known incoming session/subagent/exact-message associations are projected without a model call.
-  Task-switch headings read the current to-do title and completion state live, without a
+  A Topic can span several to-dos. Its title stays in the reading flow; it shows a to-do link
+  only when the Topic identifies a single to-do. The Scroll Navigator refers to chronological
+  to-do sections, not the existing Transcript timeline of topic, message and activity marks.
+  Legacy to-do sections use a pinned header. These headings read the current to-do title and completion state live, without a
   status subtitle, and sit above their messages,
   with a modest outdent from the centered reading column, bounded by the transcript's left inset,
   without a border alongside the heading. The continuation rule begins below
   the complete title heading at every width. Wrapping headings retain their height
   in the reading flow, and consecutive sections leave a gap in the rule. Wide artifacts/widgets
-  break the rule, not the heading. Revealing a task inspects its pane row without selecting
+  break the rule, not the heading. Revealing a to-do inspects its pane row without selecting
   view focus or attaching next-message context. Ordinary Project Sessions and secondary chats retain per-result controls.
   Their incoming message or source cards whose session, subagent or exact-message links
   match a to-do keep their association row visible, including historical updates, requests,

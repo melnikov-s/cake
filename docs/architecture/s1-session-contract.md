@@ -1,8 +1,8 @@
 # S1 Project Session and Conversation contract
 
 A **Cake Session** is the abstract Cake domain entity for one conversational
-session. Its concrete kinds are Project Session, Cake Chat Session, Discussion
-Session, and Subagent Session. Every materialized Cake Session has exactly one
+session. The [Cake glossary](./cake-vocabulary.md) distinguishes Project Sessions,
+permanent chats, Side Chats, Subagent Sessions and Automation Sessions. Every materialized Cake Session has exactly one
 **Conversation** backed by exactly one Pi Session; Pi remains the durable
 transcript authority. This common ownership does not imply one storage engine:
 Project and regular-Pi auxiliary sessions use coding-agent session files, while
@@ -12,7 +12,7 @@ not a replacement contract for that coordinator.
 
 A **Project Session** is the top-level Project-associated aggregate root users
 open from the sidebar. It has one primary Conversation and coordinates or
-references its Project, Working Directory, lifecycle, Discussion Sessions,
+references its Project, Working Directory, lifecycle, Side Chats,
 Subagent Sessions, review threads, artifact links, and Session Family
 membership. Related authorities stay separate: renderer workflows compose their focused
 projections without copying Pi transcripts, artifact payloads, Git state, or
@@ -47,7 +47,7 @@ target, preview, error, and persistence concepts remain `PiSession*` values.
 | Pi provider credentials and resources                                              | Pi                               | Pi storage/runtime; secrets never enter Cake projections                                               |
 | Project active turn and transient Pi queues                                        | Pi Session Runtime               | Runtime lifetime; turn admission follows Pi/Cake per-session serialization policy                      |
 | Cake Session kind, Project and Working Directory references, lifecycle             | Cake domain/storage              | Durable where declared by focused storage; lifecycle transitions serialize per authority               |
-| Discussion anchors and review-thread metadata                                      | Cake review/discussion authority | Durable focused records; Discussion Session transcripts remain in their own Pi Sessions                |
+| Side Chat anchors and review-thread metadata                                       | Cake review/discussion authority | Durable focused records; Side Chat transcripts remain in their own Pi Sessions                         |
 | Subagent ownership and activity                                                    | Cake subagent coordinator        | Parent Cake Session-owned; process/runtime lifetime and bounded concurrency                            |
 | Artifact lineage and payload                                                       | Cake artifact repository         | Globally durable; Project Sessions and Session Families hold links, never ownership or copied payloads |
 | Session Family membership                                                          | Cake Session Family storage      | Durable relation among independent Project Sessions; root owns family lifecycle                        |
@@ -64,11 +64,11 @@ tails Pi JSONL or persists a duplicate transcript/event log.
 The validated `conversations.observe` RPC carries only `ConversationUpdate`:
 one `ConversationSnapshot` followed by ordered `ConversationEvent` values. It
 updates the stable renderer `Conversation` Model and contains no Project,
-Working Directory, lifecycle, Discussion, Subagent, scheduled-message, review,
+Working Directory, lifecycle, Side Chat, Subagent, scheduled-message, review,
 artifact, family, or Cake-control payload.
 
 A known Project Session target starts Conversation observation directly.
-Focused Discussion, Subagent, scheduled-message, review, artifact, family,
+Focused Side Chat, Subagent, scheduled-message, review, artifact, family,
 lifecycle, Project, and catalog sources update only their own Models. None of
 those updates rebuilds a Project Session-shaped payload or replaces the
 Conversation projection.
@@ -95,8 +95,7 @@ completion bookkeeping.
 ## Relationship language
 
 - A Project Session **has a primary Conversation**.
-- A Discussion Session **is anchored to** that primary Conversation; “side
-  chat” is UI copy, not domain language.
+- A Side Chat (`DiscussionSession`) **is anchored to** its parent Conversation.
 - A Subagent Session **is owned by a parent Cake Session**.
 - An Artifact lineage **is linked to** a Cake Session or Session Family; it is
   not owned by either.

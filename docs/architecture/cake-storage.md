@@ -388,18 +388,14 @@ appears as a repair notice. Affected coordination and admissions fail rather tha
 acceptance, and unrestored worker handles report that recovery is paused. Repair the named file and restart to
 retry automatic recovery. Pi transcript files are never rewritten to repair Cake metadata.
 
-Discussion and other regular-Pi sidecar sessions use their narrower Pi roots.
+Project Session Side Chats and other regular-Pi sidecars use their narrower Pi roots.
 Cake stores review/message anchors and sidecar references, while sidecar replies
-remain only in their Pi Session files. Cake Chat side chats are Discussion
-Sessions whose parent is the permanent Cake Chat; their records use the same
-storage, keyed by Cake Chat's fixed identity and location. A side chat's
-transcript is normally a Pi Durable fork inside Cake Chat's own
+remain only in their Pi Session files. Side Chats from Global Chat or Project Chat use the same
+`DiscussionSession` records, keyed by the parent chat's identity and location.
+Their transcripts are Pi Durable forks inside the parent chat's
 `coordinator.sqlite` (see below): the record stores only the fork's session ID
-(`<Cake Chat ID>:side-chat:<conversation ID>`) and no transcript file. When
-Cake Chat cannot fork at the anchored message, the side chat falls back to a
-regular-Pi sidecar whose derived branch context (Cake Chat text through the
-anchored message) is written once when the side chat starts and is never
-regenerated, so later Cake Chat messages stay out of it.
+(`<Cake Chat ID>:side-chat:<conversation ID>`) and no transcript file. A failed fork does not create a Side Chat. Legacy regular-Pi sidecars
+retain the fixed branch context captured at creation, not later parent messages.
 
 An explicit side-chat merge imports only new dialogue into the owning permanent
 chat's Pi Durable history, including when the source is a regular-Pi sidecar.
@@ -505,13 +501,14 @@ Project Sessions use `project.settings.*` instead. All callers run the same back
 handler, so writes still require the Project's selected-project authorization
 (granted to every registered Project at startup and on registration).
 
-Side chats fork the coordinator conversation with Durable `fork()` after the
+Side Chats fork the coordinator conversation with Durable `fork()` after the
 completed reply that closes the anchored exchange. The fork inherits Cake Chat's
 exact model context and agent (prompt, model and tools) as of that entry, runs on
 the coordinator's own Harness (one process owns the database), and survives
-restart with it. Forks never write to the root conversation: the coordinator's
+restart with it. Side Chat dialogue stays separate unless the user explicitly imports it. The coordinator's
 run-boundary memory reset, memory index, message count and snapshots consider
-only root changes, and its `cake` tool refuses calls from a fork. Provider
+only root changes. Side Chats use their own sender identity for messages and the
+parent’s authority for shared controls. Provider
 requests from a fork carry Cake Chat's provider session identity, so their first
 request reads Cake Chat's prompt cache. Durable treats a head marker as dropping
 the system prompt and would re-send a complete baseline system message after it.
