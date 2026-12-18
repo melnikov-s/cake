@@ -774,15 +774,6 @@ export const SettingsPage = observer(function SettingsPage({
                         void providers.setPiSetting({ key: "anthropicExtraUsageWarning", value })
                       }
                     />
-                    <SettingsToggle
-                      id="setting-install-telemetry"
-                      label="Install telemetry"
-                      description="Send Pi’s anonymous version/update ping after detected updates."
-                      checked={pi.enableInstallTelemetry}
-                      onChange={(value) =>
-                        void providers.setPiSetting({ key: "enableInstallTelemetry", value })
-                      }
-                    />
                   </div>
                 ) : (
                   <p className="text-xs text-muted-foreground">{piSettingsStatus}</p>

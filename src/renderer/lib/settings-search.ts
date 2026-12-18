@@ -174,11 +174,6 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
             label: "Anthropic extra usage warning",
             targetId: "setting-anthropic-extra-usage-warning",
           },
-          {
-            label: "Install telemetry",
-            targetId: "setting-install-telemetry",
-            keywords: "update ping",
-          },
         ],
       },
     ],

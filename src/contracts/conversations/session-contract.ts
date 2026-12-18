@@ -80,7 +80,6 @@ export const piSettingsSchema = Schema.Struct({
   showCacheMissNotices: Schema.Boolean,
   collapseChangelog: Schema.Boolean,
   quietStartup: Schema.Boolean,
-  enableInstallTelemetry: Schema.Boolean,
   doubleEscapeAction: Schema.Literals(["fork", "tree", "none"]),
   treeFilterMode: Schema.Literals(["default", "no-tools", "user-only", "labeled-only", "all"]),
   anthropicExtraUsageWarning: Schema.Boolean,
@@ -131,7 +130,6 @@ export const piSettingUpdateSchema = Schema.Union([
   Schema.Struct({ key: Schema.Literal("showCacheMissNotices"), value: Schema.Boolean }),
   Schema.Struct({ key: Schema.Literal("collapseChangelog"), value: Schema.Boolean }),
   Schema.Struct({ key: Schema.Literal("quietStartup"), value: Schema.Boolean }),
-  Schema.Struct({ key: Schema.Literal("enableInstallTelemetry"), value: Schema.Boolean }),
   Schema.Struct({
     key: Schema.Literal("doubleEscapeAction"),
     value: Schema.Literals(["fork", "tree", "none"]),

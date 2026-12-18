@@ -47,17 +47,16 @@ export function projectPiSettings(
     httpIdleTimeoutMs: settingsManager.getHttpIdleTimeoutMs(),
     hideThinkingBlock: settingsManager.getHideThinkingBlock(),
     mermaidRenderingMode: settingsManager.getMermaidRenderingMode(),
-    showCacheMissNotices: settingsManager.getShowCacheMissNotices(),
+    showCacheMissNotices: settingsManager.getNotices().cacheMisses,
     collapseChangelog: settingsManager.getCollapseChangelog(),
     // Cake exposes the existing boolean control; Pi's "header" hides resource details too.
     quietStartup: settingsManager.getQuietStartup() !== false,
-    enableInstallTelemetry: settingsManager.getEnableInstallTelemetry(),
     doubleEscapeAction: settingsManager.getDoubleEscapeAction(),
     treeFilterMode: settingsManager.getTreeFilterMode(),
     anthropicExtraUsageWarning: settingsManager.getWarnings().anthropicExtraUsage ?? true,
     retryEnabled: globalSettings.retry?.enabled ?? true,
     defaultTools: globalSettings.defaultTools ?? null,
-    codemodeInlineBudget: globalSettings.codemode?.inlineBudget ?? 3000,
+    codemodeInlineBudget: globalSettings.codemode?.inlineBudget ?? 0,
     shellPath: globalSettings.shellPath ?? "",
     shellCommandPrefix: globalSettings.shellCommandPrefix ?? "",
     npmCommand: globalSettings.npmCommand ?? [],
@@ -122,11 +121,9 @@ export function applyPiSetting(settingsManager: SettingsManager, update: PiSetti
   else if (update.key === "mermaidRenderingMode")
     settingsManager.setMermaidRenderingMode(update.value);
   else if (update.key === "showCacheMissNotices")
-    settingsManager.setShowCacheMissNotices(update.value);
+    settingsManager.setNotice("cacheMisses", update.value);
   else if (update.key === "collapseChangelog") settingsManager.setCollapseChangelog(update.value);
   else if (update.key === "quietStartup") settingsManager.setQuietStartup(update.value);
-  else if (update.key === "enableInstallTelemetry")
-    settingsManager.setEnableInstallTelemetry(update.value);
   else if (update.key === "doubleEscapeAction") settingsManager.setDoubleEscapeAction(update.value);
   else if (update.key === "treeFilterMode") settingsManager.setTreeFilterMode(update.value);
   else if (update.key === "anthropicExtraUsageWarning")

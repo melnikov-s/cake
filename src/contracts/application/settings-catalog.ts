@@ -195,11 +195,6 @@ const piMetadata = {
     label: "Anthropic extra usage warning",
     description: "Warn before Anthropic extra-usage billing.",
   },
-  enableInstallTelemetry: {
-    category: "Network & privacy",
-    label: "Install telemetry",
-    description: "Send Pi's anonymous install/update ping.",
-  },
   mermaidRenderingMode: {
     category: "Pi terminal",
     label: "Mermaid rendering",

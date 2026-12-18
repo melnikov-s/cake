@@ -1062,7 +1062,7 @@ export async function openDurableChatEngine(options: {
         ["model_error", "interrupted", "restart_limit"].includes(live.runFailure.reason)
       ) {
         const boundary = await tx.doc(BoundaryDoc, root.id);
-        const submission = await root.submit(tx, { type: "continue" });
+        const submission = await root.admit(tx, { type: "continue" });
         boundary.resumed = { input: pending.input, submission };
         if (redoReset && pending.reset !== undefined) boundary.resumed.reset = pending.reset;
         if (!redoReset) boundary.input = pending.input;

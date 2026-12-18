@@ -26,7 +26,6 @@ export const piSettingSections = {
   showCacheMissNotices: "agent",
   collapseChangelog: "agent",
   quietStartup: "agent",
-  enableInstallTelemetry: "network",
   doubleEscapeAction: "agent",
   treeFilterMode: "agent",
   anthropicExtraUsageWarning: "network",

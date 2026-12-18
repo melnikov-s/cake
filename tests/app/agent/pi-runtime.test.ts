@@ -12,7 +12,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type CakeSessionRuntime,
@@ -3347,7 +3347,8 @@ describe("S1 Pi runtime", () => {
     });
     first.dispose();
     runtimes.splice(runtimes.indexOf(first), 1);
-    await mkdir(sessionDir, { recursive: true });
+    // Pi creates the session directory on first persist; this fixture writes the file itself.
+    await mkdir(dirname(first.sessionFile), { recursive: true });
     const timestamp = new Date().toISOString();
     await writeFile(
       first.sessionFile,

@@ -31,7 +31,6 @@ const persistenceUpdates = {
   showCacheMissNotices: { key: "showCacheMissNotices", value: false },
   collapseChangelog: { key: "collapseChangelog", value: true },
   quietStartup: { key: "quietStartup", value: true },
-  enableInstallTelemetry: { key: "enableInstallTelemetry", value: false },
   doubleEscapeAction: { key: "doubleEscapeAction", value: "none" },
   treeFilterMode: { key: "treeFilterMode", value: "labeled-only" },
   anthropicExtraUsageWarning: { key: "anthropicExtraUsageWarning", value: false },
@@ -110,6 +109,33 @@ describe("PiSettings", () => {
       );
     },
   );
+
+  it.effect("migrates the legacy cache notices flag and only edits cache misses", () => {
+    const stored = makeStoredSettings();
+    stored.state.document = JSON.stringify({
+      showCacheMissNotices: false,
+      notices: { reasoningDrops: true },
+    });
+    return runWithSettings(
+      stored.manager(),
+      Effect.gen(function* () {
+        const settings = yield* PiSettings;
+        const before = yield* settings.load();
+        expect(before.showCacheMissNotices).toBe(false);
+        expect(before.codemodeInlineBudget).toBe(0);
+        expect(JSON.parse(stored.state.document)).toHaveProperty("showCacheMissNotices", false);
+
+        const after = yield* settings.update({ key: "showCacheMissNotices", value: true });
+        expect(after.showCacheMissNotices).toBe(true);
+        expect(stored.manager().getNotices()).toEqual({
+          cacheMisses: true,
+          cacheWarming: false,
+          compactionCosts: false,
+          reasoningDrops: true,
+        });
+      }),
+    );
+  });
 
   it.effect("persists after repairing a settings document that previously failed to load", () => {
     const stored = makeStoredSettings();

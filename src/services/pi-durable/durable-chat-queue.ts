@@ -147,7 +147,7 @@ export function createDurableConversationQueue(options: {
       const { held } = await queueState(tx);
       assertCurrent?.();
       if (!held.paused && !held.items.length && !(await options.blocked?.(tx)))
-        return { id: await conversation.submit(tx, draft), resumed: false };
+        return { id: await conversation.admit(tx, draft), resumed: false };
       if (draft.requestId !== undefined) {
         const existing = await tx.submissionByRequest(conversationId, draft.requestId);
         if (existing) return { id: existing.id, resumed: false };
