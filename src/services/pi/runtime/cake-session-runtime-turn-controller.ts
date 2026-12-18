@@ -1,5 +1,5 @@
 import { RecoveryUncertainError } from "../../../control-plane/coordinator/recover-turn";
-import type { AgentRuntime, RuntimePrompt } from "../../../contracts/agent-runtime";
+import type { LocalPiRuntime, RuntimePrompt } from "../../../contracts/agent-runtime";
 import { randomUUID } from "node:crypto";
 import { parseScheduledMessage } from "../../../contracts/conversations/scheduled-message-envelope";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
@@ -121,7 +121,7 @@ export interface CakeSessionRuntimeTurnController {
 
 export function createCakeSessionRuntimeTurnController(input: {
   readonly session: AgentSession;
-  readonly runtime: Pick<AgentRuntime<unknown, unknown>, "send" | "enqueue" | "abort" | "resume">;
+  readonly runtime: Pick<LocalPiRuntime<unknown, unknown>, "send" | "enqueue" | "abort" | "resume">;
   readonly isDisposed: () => boolean;
   /** False for external automation: every input is literal text, including command prefixes. */
   readonly allowInputCommands: boolean;

@@ -1,4 +1,4 @@
-import type { AgentRuntime } from "../../../contracts/agent-runtime";
+import type { LocalPiRuntime } from "../../../contracts/agent-runtime";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import type { CakeSessionRuntimeOptions } from "./cake-session-runtime";
@@ -22,7 +22,7 @@ export function createCakeSessionRuntimeSubscription(input: {
   options: CakeSessionRuntimeOptions;
   session: AgentSession;
   runtime: Pick<
-    AgentRuntime<AgentSessionEvent, unknown>,
+    LocalPiRuntime<AgentSessionEvent, unknown>,
     "observe" | "sessionId" | "recordConsumption"
   >;
   turnController: CakeSessionRuntimeTurnController;

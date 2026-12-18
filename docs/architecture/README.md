@@ -32,6 +32,12 @@ evidence from the named effort, not a claim that those checks passed on every la
 checkout. Implementation observations and proposed changes should remain clearly
 distinguished from established policy.
 
+## Session authority and Cloud Agents
+
+[Session authority and Cloud Agents](./cloud-agents.md) distinguishes the
+shipping Local Pi binding from the proposed multiplayer provider protocol.
+It defines session attachment, authorization, ordered sync and delivery.
+
 ## Agent session targeting
 
 [Session references](./session-references.md) defines suffix-based agent identities,

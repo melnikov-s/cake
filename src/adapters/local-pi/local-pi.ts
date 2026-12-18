@@ -18,13 +18,15 @@ import {
 export function bindLocalPi(
   session: AgentSession,
   expandPromptTemplates: boolean,
-): AgentRuntime<AgentSessionEvent, PiTurnResult> {
+): Extract<AgentRuntime<AgentSessionEvent, PiTurnResult>, { authority: "pi" }> {
   const manager = session.sessionManager;
   const hasConsumedInput = (turnId: string) => {
     const evidence = restartDecision(manager.getEntries(), turnId);
     return evidence.kind === "settled" || evidence.kind === "resume";
   };
   return {
+    agentKind: "local",
+    authority: "pi",
     sessionId: manager.getSessionId(),
     observe: (listener) => session.subscribe(listener),
     send({ text, images, delivery }, admitted, preparation) {

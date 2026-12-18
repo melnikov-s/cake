@@ -1,6 +1,16 @@
+import type { ProviderSession } from "./cloud-agent";
+
+/** Agent kind describes integration/routing, never ownership or permissions.
+ * Narrow on authority before calling execution or synchronization operations.
+ * This is a backend type, not a wire format or a list of enabled integrations. */
+export type AgentRuntime<Event, Result> = {
+  readonly agentKind: "local" | "remote-cake" | "external";
+} & (LocalPiRuntime<Event, Result> | ProviderSession);
+
 /** A borrowed, single-session binding. The owner opens and closes the native
  * session. Events and recovery evidence belong to that binding only. */
-export interface AgentRuntime<Event, Result> {
+export interface LocalPiRuntime<Event, Result> {
+  readonly authority: "pi";
   readonly sessionId: string;
   readonly observe: (listener: (event: Event) => void) => () => void;
   /** Delivery may return after a whole run or just queue insertion. Neither

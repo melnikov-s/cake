@@ -1,4 +1,4 @@
-import type { AgentRuntime } from "../../contracts/agent-runtime";
+import type { LocalPiRuntime } from "../../contracts/agent-runtime";
 
 /** Preserve the existing intent when the binding cannot prove the outcome. */
 export class RecoveryUncertainError extends Error {
@@ -8,7 +8,7 @@ export class RecoveryUncertainError extends Error {
 /** Reconcile the existing recovery intent against this binding. Only pending
  * input may be sent; a continuation never replays the original user message. */
 export async function recoverTurn<Result>(
-  runtime: Pick<AgentRuntime<unknown, Result>, "inspect">,
+  runtime: Pick<LocalPiRuntime<unknown, Result>, "inspect">,
   turnId: string,
   actions: {
     /** Commands may already have had effects before a native user entry existed. */
