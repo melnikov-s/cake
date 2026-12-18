@@ -1,3 +1,4 @@
+import { bindLocalPi } from "../../../../src/adapters/local-pi/local-pi";
 import { SessionManager, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import { createCakeSessionRuntimeTurnController } from "../../../../src/services/pi/runtime/cake-session-runtime-turn-controller";
@@ -43,6 +44,7 @@ function fixture(
   const emitPart = vi.fn();
   const controller = createCakeSessionRuntimeTurnController({
     session,
+    runtime: bindLocalPi(session, true),
     isDisposed: () => false,
     allowInputCommands: true,
     beforeIdleTurn: async () => undefined,

@@ -1,3 +1,4 @@
+import { bindLocalPi } from "../../../../src/adapters/local-pi/local-pi";
 import assert from "node:assert/strict";
 import { it } from "@effect/vitest";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
@@ -176,6 +177,7 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
   } as unknown as AgentSession;
   const controller = createCakeSessionRuntimeTurnController({
     session,
+    runtime: bindLocalPi(session, false),
     isDisposed: () => false,
     allowInputCommands: false,
     beforeIdleTurn: async () => undefined,

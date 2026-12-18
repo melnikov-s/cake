@@ -222,6 +222,7 @@ export class CakeOperationRegistry {
   constructor(
     definitions: readonly CakeOperationDefinition[],
     private readonly projectResult?: (value: JsonValue, signal: AbortSignal) => Promise<JsonValue>,
+    private readonly boundSession?: () => string | undefined,
   ) {
     for (const definition of definitions) {
       if (this.operations.has(definition.command))
@@ -314,6 +315,13 @@ export class CakeOperationRegistry {
     envelopeInput: unknown,
     context: CakeOperationExecutionContext,
   ): Promise<CakeOperationInvocation> {
+    // The native caller, not the tool envelope, must match the session whose
+    // role-scoped definitions and permissions were captured at registration.
+    if (
+      this.boundSession &&
+      (!context.runtime.sessionId || context.runtime.sessionId !== this.boundSession())
+    )
+      throw new Error("Cake tool caller does not match the bound session");
     const envelope = Schema.decodeUnknownSync(cakeToolEnvelopeSchema)(envelopeInput);
     const command = envelope.command ?? "help";
     let acceptingUpdates = true;

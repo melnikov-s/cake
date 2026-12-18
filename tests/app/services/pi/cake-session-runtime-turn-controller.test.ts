@@ -1,3 +1,4 @@
+import { bindLocalPi } from "../../../../src/adapters/local-pi/local-pi";
 import {
   SessionManager,
   SettingsManager,
@@ -67,6 +68,7 @@ function createFixture(
   const emitPart = vi.fn();
   const controller = createCakeSessionRuntimeTurnController({
     session,
+    runtime: bindLocalPi(session, true),
     isDisposed: () => false,
     allowInputCommands: true,
     beforeIdleTurn,
@@ -84,6 +86,34 @@ function createFixture(
 }
 
 describe("CakeSessionRuntime turn controller", () => {
+  it("settles extension-handled input even while an unrelated run is streaming", async () => {
+    const { controller } = createFixture({
+      isStreaming: true,
+      prompt: async (_, options) => options?.preflightResult?.("handled"),
+    });
+    await controller.prompt("Extension input", "steer", [], false, "handled");
+    expect(controller.executingTurnIds()).toEqual([]);
+  });
+
+  it("never mistakes queued admission or an empty display queue for settlement", async () => {
+    const admitted = deferred();
+    const { controller } = createFixture({
+      prompt: async (_, options) => {
+        options?.preflightResult?.("queued");
+        admitted.resolve();
+      },
+    });
+    const settled = vi.fn();
+    const pending = controller.prompt("Next", "follow-up", [], false, "next").then(settled);
+    await admitted.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(settled).not.toHaveBeenCalled();
+    expect(controller.consumeUserMessage("Next")).toBe("next");
+    controller.settleTurn();
+    await pending;
+    expect(settled).toHaveBeenCalledOnce();
+  });
+
   it("holds only undispatched inputs when the agent has already claimed a queue head", async () => {
     const displayed = ["Already claimed", "Still waiting"];
     // Pi may pull a message before it publishes message_start/end and removes
@@ -315,7 +345,10 @@ describe("CakeSessionRuntime turn controller", () => {
     async (outcome) => {
       const navigation = deferred();
       const delivered = deferred();
-      const prompt = vi.fn<AgentSession["prompt"]>(async () => delivered.resolve());
+      const prompt = vi.fn<AgentSession["prompt"]>(async (_, options) => {
+        options?.preflightResult?.("handled");
+        delivered.resolve();
+      });
       const { controller, session } = createFixture({
         model: { ...durableModel, input: ["text", "image"] },
         prompt,
@@ -973,6 +1006,7 @@ describe("CakeSessionRuntime turn controller", () => {
     const { controller, session } = createFixture();
     const preparedController = createCakeSessionRuntimeTurnController({
       session,
+      runtime: bindLocalPi(session, true),
       isDisposed: () => false,
       allowInputCommands: true,
       beforeIdleTurn: () => preparation.promise,

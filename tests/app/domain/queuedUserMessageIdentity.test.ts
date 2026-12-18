@@ -1,3 +1,4 @@
+import { bindLocalPi } from "../../../src/adapters/local-pi/local-pi";
 import {
   SessionManager,
   SettingsManager,
@@ -88,6 +89,7 @@ function streamingQueue() {
     followUp,
     controller: createCakeSessionRuntimeTurnController({
       session,
+      runtime: bindLocalPi(session, true),
       isDisposed: () => false,
       allowInputCommands: true,
       beforeIdleTurn: async () => undefined,

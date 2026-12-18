@@ -1,3 +1,4 @@
+import { bindLocalPi } from "../../../../src/adapters/local-pi/local-pi";
 import type {
   AgentSession,
   AgentSessionEvent,
@@ -69,6 +70,7 @@ function fixture() {
   const subscription = createCakeSessionRuntimeSubscription({
     options,
     session,
+    runtime: bindLocalPi(session, true),
     turnController,
     projection,
     continuations,

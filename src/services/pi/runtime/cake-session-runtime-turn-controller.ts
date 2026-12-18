@@ -1,3 +1,4 @@
+import type { AgentRuntime, RuntimePrompt } from "../../../contracts/agent-runtime";
 import { randomUUID } from "node:crypto";
 import { parseScheduledMessage } from "../../../contracts/conversations/scheduled-message-envelope";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
@@ -118,6 +119,7 @@ export interface CakeSessionRuntimeTurnController {
 
 export function createCakeSessionRuntimeTurnController(input: {
   readonly session: AgentSession;
+  readonly runtime: Pick<AgentRuntime<unknown, unknown>, "send" | "enqueue" | "abort" | "resume">;
   readonly isDisposed: () => boolean;
   /** False for external automation: every input is literal text, including command prefixes. */
   readonly allowInputCommands: boolean;
@@ -141,7 +143,7 @@ export function createCakeSessionRuntimeTurnController(input: {
   readonly onAbortSignaled?: () => void;
   readonly onAbortSettled?: (error?: unknown) => void;
 }): CakeSessionRuntimeTurnController {
-  const { session } = input;
+  const { session, runtime } = input;
   const canceledScheduledInputs = new Set<string>();
   const assertScheduledInput = (turnId?: string) => {
     if (turnId && canceledScheduledInputs.has(turnId))
@@ -260,17 +262,21 @@ export function createCakeSessionRuntimeTurnController(input: {
       internal,
     });
 
-  const promptOptions = {
-    source: "interactive",
-    expandPromptTemplates: input.allowInputCommands,
-  } as const;
+  // Extension handling has no user message or agent_settled. It can occur
+  // during another run, or be deferred by Pi until after prompt() returns.
+  // Started and queued input still require consumption and actual settlement.
+  const sendTracked = (prompt: RuntimePrompt, turnId?: string) =>
+    runtime.send(prompt, (receipt) => {
+      if (turnId && receipt === "handled") turnCompletions.finishHandledInput(turnId);
+    });
+
   const deliverPrompt = (
     content: string,
     images: ReturnType<typeof imageContent>,
     renderUserMessageAsMarkdown: boolean,
   ) =>
     input.deliverTrackedUserMessage(content, renderUserMessageAsMarkdown, () =>
-      input.withResponseRetries(() => session.prompt(content, { ...promptOptions, images })),
+      input.withResponseRetries(() => runtime.send({ text: content, images })),
     );
 
   // Delivers messages that were submitted while compaction held the session.
@@ -338,22 +344,10 @@ export function createCakeSessionRuntimeTurnController(input: {
           await input.deliverTrackedUserMessage(content, item.renderUserMessageAsMarkdown, () =>
             input.withResponseRetries(() => {
               assertScheduledInput(item.turnId);
-              return session.prompt(content, {
-                images,
-                ...promptOptions,
-                streamingBehavior: delivery === "steer" ? "steer" : "followUp",
-              });
+              return sendTracked({ text: content, images, delivery }, item.turnId);
             }),
           );
           reconcileQueue();
-          if (
-            item.turnId &&
-            !session.isStreaming &&
-            !isCompacting() &&
-            session.getSteeringMessages().length === 0 &&
-            session.getFollowUpMessages().length === 0
-          )
-            turnCompletions.finishHandledInput(item.turnId);
         } catch (error) {
           // This flush is detached from the accepted-turn runner. Settle a failed
           // delivery explicitly rather than leaving its correlation alive forever.
@@ -523,13 +517,10 @@ export function createCakeSessionRuntimeTurnController(input: {
         await input.deliverTrackedUserMessage(content, renderUserMessageAsMarkdown, () =>
           input.withResponseRetries(() => {
             assertScheduledInput(turnId);
-            return session.prompt(content, {
-              images,
-              ...promptOptions,
-              ...(delivery === "steer"
-                ? { streamingBehavior: "steer" as const }
-                : { streamingBehavior: "followUp" as const }),
-            });
+            return sendTracked(
+              { text: content, images, delivery: delivery === "steer" ? "steer" : "follow-up" },
+              turnId,
+            );
           }),
         );
       } finally {
@@ -539,17 +530,6 @@ export function createCakeSessionRuntimeTurnController(input: {
         if (lane === "steering") notifySteeringQueued();
         input.syncQueuedParts();
       }
-      // Pi extensions may handle input without creating a user message or run.
-      if (
-        turnId &&
-        !compactionQueue.some((item) => item.turnId === turnId) &&
-        !claimedInputs.some((item) => item.turnId === turnId) &&
-        !session.isStreaming &&
-        !isCompacting() &&
-        session.getSteeringMessages().length === 0 &&
-        session.getFollowUpMessages().length === 0
-      )
-        turnCompletions.finishHandledInput(turnId);
       admitted();
       await completion;
     } finally {
@@ -703,10 +683,16 @@ export function createCakeSessionRuntimeTurnController(input: {
     try {
       session.clearQueue();
       // Queue primitives never start an idle turn if a response settles during an edit.
-      for (const item of queues.steering)
-        await session.steer(item.content, imageContent(item.attachments));
-      for (const item of queues["follow-up"])
-        await session.followUp(item.content, imageContent(item.attachments));
+      for (const lane of ["steering", "follow-up"] as const) {
+        for (const item of queues[lane]) {
+          const receipt = await runtime.enqueue({
+            text: item.content,
+            images: imageContent(item.attachments),
+            delivery: lane === "steering" ? "steer" : "follow-up",
+          });
+          if (item.turnId && receipt === "handled") turnCompletions.finishHandledInput(item.turnId);
+        }
+      }
     } finally {
       rebuildingQueue = false;
     }
@@ -852,7 +838,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     input.recovery.onAbort();
     input.cancelResponseRetries();
     if (session.isBashRunning) session.abortBash();
-    await session.abort();
+    await runtime.abort();
     await bashCompletion;
     return abortedTurnIds;
   };
@@ -1266,10 +1252,10 @@ export function createCakeSessionRuntimeTurnController(input: {
         selected.renderUserMessageAsMarkdown,
         () =>
           input.withResponseRetries(() =>
-            session.prompt(selected.content, {
-              images: imageContent(selected.attachments),
-              ...promptOptions,
-            }),
+            sendTracked(
+              { text: selected.content, images: imageContent(selected.attachments) },
+              selected.turnId,
+            ),
           ),
       );
       return { queued: await listQueuedMessages(), abortedTurnIds };
@@ -1372,17 +1358,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       try {
         if (!session.isStreaming && !restoringRun) {
           restoringRun = true;
-          await input.withResponseRetries(() =>
-            session.sendCustomMessage(
-              {
-                customType: "cake.restart-recovery",
-                content,
-                details: { turnId },
-                display: false,
-              },
-              { triggerTurn: true, deliverAs: "followUp" },
-            ),
-          );
+          await input.withResponseRetries(() => runtime.resume(turnId, content));
         }
         await completion;
       } finally {

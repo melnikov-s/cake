@@ -67,6 +67,23 @@ const tinyPng: CakeOperationImageContent = {
 };
 
 describe("Cake operation registry", () => {
+  it("requires the native caller to match the bound session before dispatch", async () => {
+    const execute = vi.fn(async () => ({ status: "ok" }));
+    const scoped = new CakeOperationRegistry(
+      registry(execute).definitions(),
+      undefined,
+      () => "one",
+    );
+    const envelope = { command: "context.compact", input: {} };
+    for (const runtime of [{}, { sessionId: "other" }]) {
+      await expect(scoped.invoke(envelope, { ...context(), runtime })).rejects.toThrow(
+        "bound session",
+      );
+    }
+    expect(execute).not.toHaveBeenCalled();
+    await scoped.invoke(envelope, { ...context(), runtime: { sessionId: "one" } });
+    expect(execute).toHaveBeenCalledOnce();
+  });
   it("cheap metadata dispatch is independent of an outstanding expensive operation", async () => {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
