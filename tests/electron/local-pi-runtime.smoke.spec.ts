@@ -12,6 +12,7 @@ import { windowState } from "../fixtures/window-state";
 import {
   fixtureCakeCall,
   fixtureDefaultPreset,
+  fixtureTextReply,
   startFixtureModelServer,
   writeFixtureModels,
 } from "./fixtures/fixture-model";
@@ -57,7 +58,9 @@ test("Local Pi streams a scoped Cake tool turn and reopens the same native entri
     assistant: (_body, step) =>
       step === 0
         ? fixtureCakeCall(toolCallId, { command: "project.settings.get", input: {} })
-        : undefined,
+        : step === 2
+          ? fixtureTextReply("Recovered after authentication.")
+          : undefined,
   });
   let app: ElectronApplication | undefined;
   const close = async () => {
@@ -167,7 +170,8 @@ test("Local Pi streams a scoped Cake tool turn and reopens the same native entri
         const path = join(dir, name);
         const bytes = await readFile(path, "utf8");
         const { data } = JSON.parse(bytes);
-        if (data.sessionId === id) return { path, bytes, state: data.state, inputs: data.inputs };
+        if (data.sessionId === id)
+          return { path, bytes, state: data.state, inputs: data.inputs, issue: data.issue };
       }
     };
     await page.getByRole("combobox", { name: "Message", exact: true }).fill(toolPrompt);
@@ -226,6 +230,55 @@ test("Local Pi streams a scoped Cake tool turn and reopens the same native entri
 
     await close();
     expect(model.assistantRequests).toHaveLength(2);
+
+    // The only copy of the next input is its durable intent. Start without
+    // credentials, then reopen with the isolated fixture credential restored.
+    const pending = JSON.parse(active.bytes);
+    const input = {
+      ...pending.data.inputs[0],
+      turnId: crypto.randomUUID(),
+      text: "Recover my saved request once.",
+    };
+    pending.data.inputs = [input];
+    await writeFile(active.path, JSON.stringify(pending));
+    const modelsFile = join(cakeHome, "pi", "models.json");
+    const models = JSON.parse(await readFile(modelsFile, "utf8"));
+    delete models.providers.fixture.apiKey;
+    await writeFile(modelsFile, JSON.stringify(models));
+    page = await launch();
+    await expect
+      .poll(async () => (await recovery(id))?.issue)
+      .toMatch(/No API key found for fixture/);
+    expect(await recovery(id)).toMatchObject({ state: "blocked", inputs: [input] });
+    await openSessionById(page, id);
+    await expect(exactResponse()).toHaveText(answer);
+    await close();
+    expect(model.assistantRequests).toHaveLength(2);
+    expect(await readFile(original.file, "utf8")).toBe(original.bytes);
+    await writeFixtureModels(cakeHome, { baseUrl: model.baseUrl });
+    page = await launch();
+    await expect.poll(async () => (await recovery(id))?.state).toBe("complete");
+    await openSessionById(page, id);
+    await expect(
+      pane().getByText("Recovered after authentication.", { exact: true }),
+    ).toBeVisible();
+    expect((await recovery(id))?.inputs).toEqual([]);
+    const restored = await readJournal();
+    expect(
+      messages(restored.entries, "user").filter((entry) => textOf(entry)?.includes(input.text)),
+    ).toHaveLength(1);
+    expect(
+      receipts(restored.entries, "cake.recovery-input").filter(
+        (entry) => entry.data?.turnId === input.turnId,
+      ),
+    ).toHaveLength(1);
+    expect(
+      request(2).messages.filter(
+        (message) => message.role === "user" && plainText(message.content)?.includes(input.text),
+      ),
+    ).toHaveLength(1);
+    await close();
+    expect(model.assistantRequests).toHaveLength(3);
   } finally {
     try {
       await close();

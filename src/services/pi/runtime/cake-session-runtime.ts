@@ -910,17 +910,29 @@ export async function createCakeSessionRuntime(
     async recoverInput(input) {
       assertModelAvailable();
       return recoverTurn(runtime, input.turnId, {
-        sendPending: () =>
-          turnController.prompt(
-            input.text,
-            input.delivery,
-            [...input.attachments],
-            input.markdown,
-            input.turnId,
-            input.presentationMode,
-            input.responseMode,
-            input.internal,
-          ),
+        sendPending: async () => {
+          try {
+            await turnController.prompt(
+              input.text,
+              input.delivery,
+              [...input.attachments],
+              input.markdown,
+              input.turnId,
+              input.presentationMode,
+              input.responseMode,
+              input.internal,
+            );
+          } catch (cause) {
+            if (cause instanceof TurnCanceledError) throw cause;
+            // A failed preflight (e.g. missing auth) must not consume the
+            // only copy of a pending input. Reinspect Pi on the next attach.
+            throw new RecoveryUncertainError(
+              "Pi could not confirm delivery of the saved input. " +
+                (cause instanceof Error ? cause.message : String(cause)),
+              { cause },
+            );
+          }
+        },
         pendingInstruction: /^[!/]/.test(input.text)
           ? restartResumePrompt([], input.text)
           : undefined,

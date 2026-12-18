@@ -274,17 +274,21 @@ export function createCakeSessionRuntimeTurnController(input: {
     const generation = abortGeneration;
     let started = false;
     let lateAbort: Promise<void> | undefined;
-    const sending = runtime.send(prompt, (receipt) => {
-      if (turnId && receipt === "handled") turnCompletions.finishHandledInput(turnId);
-      if (receipt !== "started") return;
-      started = true;
-      // Pi calls this synchronously before agent.prompt(). Abort the newly
-      // active session here, not a possibly unrelated run after await.
-      if (generation !== abortGeneration) {
-        lateAbort = runtime.abort();
-        void lateAbort.catch(() => undefined);
-      }
-    });
+    const sending = runtime.send(
+      prompt,
+      (receipt) => {
+        if (turnId && receipt === "handled") turnCompletions.finishHandledInput(turnId);
+        if (receipt !== "started") return;
+        started = true;
+        // Pi calls this synchronously before agent.prompt(). Abort the newly
+        // active session here, not a possibly unrelated run after await.
+        if (generation !== abortGeneration) {
+          lateAbort = runtime.abort();
+          void lateAbort.catch(() => undefined);
+        }
+      },
+      preparation.signal,
+    );
     nativeSends.add(sending);
     try {
       await sending;

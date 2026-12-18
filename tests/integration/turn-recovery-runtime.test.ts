@@ -155,18 +155,27 @@ describe("response retry and recovery", () => {
       }`,
     );
     const { runtime } = await createFixtureRuntime(directory);
+    await runtime.prompt("Accepted earlier", "prompt", [], false, "accepted");
     const first = runtime
       .prompt("Hold this", "prompt", [], false, "held")
       .catch((error: unknown) => error);
     await entered.promise;
     await runtime.abort({ by: "user" });
     const next = runtime.prompt("Next", "prompt", [], false, "next");
-    expect(provider.requestCount()).toBe(0);
+    expect(provider.requestCount()).toBe(1);
     release.resolve();
     expect(await first).toMatchObject({ name: "TurnCanceledError" });
     await next;
-    expect(provider.requestCount()).toBe(1);
-    expect(provider.requestBodies()[0]).toContain("Next");
+    expect(provider.requestCount()).toBe(2);
+    const body = provider.requestBodies()[1];
+    expect(body).toContain("Next");
+    expect(body).toContain("Accepted earlier");
+    expect(body).not.toContain("Hold this");
+    const saved = await readFile(runtime.sessionFile, "utf8");
+    expect(saved).toContain("Accepted earlier");
+    expect(saved).toContain("Next");
+    expect(saved).not.toContain("Hold this");
+    expect(runtime.hasConsumedInput?.("held")).toBe(false);
     expect(runtime.executingTurnIds?.()).toEqual([]);
   }, 15000);
 

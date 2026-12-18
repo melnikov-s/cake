@@ -8,6 +8,7 @@ export interface AgentRuntime<Event, Result> {
   readonly send: (
     input: RuntimePrompt,
     admitted?: (receipt: "started" | "queued" | "handled") => void,
+    preparation?: AbortSignal,
   ) => Promise<void>;
   /** Queue edits must never start a new run, even if the current one just ended. */
   readonly enqueue: (

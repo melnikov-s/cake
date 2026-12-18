@@ -4,6 +4,7 @@ import type {
   PromptOptions,
 } from "@earendil-works/pi-coding-agent";
 import type { AgentRuntime } from "../../contracts/agent-runtime";
+import { TurnCanceledError } from "../../services/pi/runtime/RuntimeTurnCompletion";
 import type { PiTurnResult } from "../../contracts/pi/turn-result-data";
 import {
   consumedInputAt,
@@ -26,10 +27,29 @@ export function bindLocalPi(
   return {
     sessionId: manager.getSessionId(),
     observe: (listener) => session.subscribe(listener),
-    send({ text, images, delivery }, admitted) {
+    send({ text, images, delivery }, admitted, preparation) {
       const options: PromptOptions = { images, source: "interactive", expandPromptTemplates };
       if (delivery) options.streamingBehavior = delivery === "steer" ? "steer" : "followUp";
-      if (admitted) options.preflightResult = admitted;
+      // In Pi 1.10 "started" runs synchronously just before Agent.prompt.
+      // Aborting there still appends the initial messages; throwing there skips
+      // Pi's finally. Reject only that invocation inside Pi's run cleanup.
+      options.preflightResult = (receipt) => {
+        if (receipt === "started" && preparation?.aborted) {
+          const agent = session.agent;
+          const original = agent.prompt;
+          const cancel = async () => {
+            agent.prompt = original;
+            throw new TurnCanceledError("Session was aborted before Pi admitted the prompt");
+          };
+          agent.prompt = cancel;
+          // Never leave a replacement on the instance if Pi itself fails
+          // between the synchronous receipt and the Agent call.
+          queueMicrotask(() => {
+            if (agent.prompt === cancel) agent.prompt = original;
+          });
+        }
+        admitted?.(receipt);
+      };
       return session.prompt(text, options);
     },
     enqueue: ({ text, images, delivery }) =>
