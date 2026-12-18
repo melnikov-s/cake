@@ -44,6 +44,51 @@ const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.provide(Layer.merge(messageBoardHarness().layer, familyLayer)));
 
 describe("Workboard policy", () => {
+  it.effect(
+    "ranks addressed current status by recipient and never drains older slots after intake",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const board = yield* boards.ensureBoard(family);
+          for (let n = 1; n <= 8; n++)
+            yield* boards.append("child", {
+              audience: n === 1 ? ["parent"] : ["sibling"],
+              topic: "area-" + n,
+              description: "Finding " + n,
+              body: "Detail " + n,
+            });
+          const root = yield* boards.readNew("parent", {}, true);
+          expect(root.entries.map((entry) => entry.sequence)).toEqual([1, 8, 7, 6]);
+          expect(
+            (yield* boards.readNew("sibling", {}, true)).entries.map((entry) => entry.sequence),
+          ).toEqual([8, 7, 6, 5]);
+          expect((yield* boards.readNew("child", {}, true)).entries).toEqual([]);
+          yield* boards.recordIntake("parent", board.lineageId, [1, 8, 7, 6], "notifiedAt");
+          expect((yield* boards.readNew("parent", {}, true)).entries).toEqual([]);
+          expect((yield* boards.current("parent", { view: "status" })).entries).toHaveLength(8);
+          yield* boards.append("child", {
+            audience: ["parent"],
+            topic: "area-1",
+            description: "Revised",
+            body: "New information",
+          });
+          expect(
+            (yield* boards.readNew("parent", {}, true)).entries.map((entry) => entry.sequence),
+          ).toEqual([9]);
+          expect(
+            (yield* boards.current("parent", { view: "status", topic: "area-1" })).entries.map(
+              (entry) => entry.sequence,
+            ),
+          ).toEqual([9]);
+          expect(
+            (yield* boards.current("parent", { view: "history", topic: "area-1" })).entries.map(
+              (entry) => entry.sequence,
+            ),
+          ).toEqual([1, 9]);
+        }),
+      ),
+  );
+
   it.effect("creates one family artifact and preserves concurrent appends in stable order", () =>
     run(
       Effect.gen(function* () {

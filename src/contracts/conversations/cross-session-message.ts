@@ -91,21 +91,23 @@ export function projectCrossSessionMessageForAgent(
 ): string {
   const parsed = parseCrossSessionMessage(content);
   if (!parsed) return content;
-  const { sender } = parsed.metadata;
+  const { sender, resultDelivery, sequence, maxMessages } = parsed.metadata;
   const ref = sessionReference(sender.sessionId, knownSessionIds);
-  const fallbackTitle =
-    sender.title === `Session ${sender.sessionId}` ||
-    sender.title === `Project Session ${sender.sessionId}`;
-  const noticePrefix = `Session ${sender.sessionId}`;
-  const text =
-    (parsed.metadata.generatedNotice || parsed.text.startsWith(`${noticePrefix} — `)) &&
-    parsed.text.startsWith(noticePrefix)
-      ? `Session ${ref}${parsed.text.slice(noticePrefix.length)}`
+  const description = describeCrossSessionMessage(parsed.text, parsed.metadata);
+  const role = description.outcome ?? description.relation;
+  const budget = maxMessages ? " " + sequence + "/" + maxMessages : "";
+  const body = parsed.metadata.generatedNotice
+    ? parsed.text.replace("Session " + sender.sessionId, "Session " + ref)
+    : description.outcome
+      ? description.body
       : parsed.text;
-  return encodeCrossSessionMessage(text, {
-    ...parsed.metadata,
-    sender: { ...sender, sessionId: ref, title: fallbackTitle ? `Session ${ref}` : sender.title },
-  });
+  // sessions.reply correlates the executing request. Retain an explicit
+  // selector for bounded threads where a caller may need disambiguation.
+  const selector =
+    maxMessages && parsed.metadata.expectsResponse
+      ? " replyToMessageId=" + parsed.metadata.messageId
+      : "";
+  return `[Agent ${ref} · ${role} · ${resultDelivery}${budget}${selector}]\n${body}`;
 }
 
 /** Result labels a session may attach to the report it hands back to its requester. */

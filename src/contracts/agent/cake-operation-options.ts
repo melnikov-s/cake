@@ -37,7 +37,7 @@ export interface ProjectSessionLivePolicyControl {
 /** Agent boundary only; internal operations continue to receive canonical identities. */
 export interface SessionReferenceControl {
   resolve(reference: string, signal: AbortSignal): Promise<string>;
-  project(value: JsonValue, signal: AbortSignal): Promise<JsonValue>;
+  project(value: JsonValue, signal: AbortSignal, command?: string): Promise<JsonValue>;
   ids(signal: AbortSignal): Promise<readonly string[]>;
 }
 

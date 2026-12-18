@@ -1,18 +1,12 @@
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import { childSessionStartup } from "../../../src/domain/session-families/childSessionStartup";
-import {
-  BoardAppendInput,
-  BoardCurrentInput,
-  BoardReadInput,
-} from "../../../src/contracts/artifacts/message-board";
+import { BoardAppendInput } from "../../../src/contracts/artifacts/message-board";
 import {
   ResultDelivery,
   resultDeliveryBehavior,
 } from "../../../src/contracts/conversations/result-delivery";
 import basics from "../../../docs/agent/family-startup.md?raw";
-import childTemplate from "../../../src/domain/project-sessions/prompts/child-session-family.md?raw";
-import { renderProjectSessionPrompt } from "../../../src/domain/project-sessions/projectSessionPromptTemplate";
 
 const launch = {
   familyId: "family-unique",
@@ -29,11 +23,6 @@ const launch = {
   },
 };
 
-const callsIn = (text: string) =>
-  [...text.matchAll(/`(\{"command":.+?\})`/g)].map(
-    (match) => JSON.parse(match[1]!) as { command: string; input: Record<string, unknown> },
-  );
-
 describe("self-contained child startup", () => {
   it("supplies authoritative basics and the exact inline task once without preliminary discovery", () => {
     const output = childSessionStartup(launch);
@@ -45,30 +34,16 @@ describe("self-contained child startup", () => {
     ).toBe(true);
   });
 
-  it("provides usable contract-valid calls with stable public addresses, not guessed suffixes", () => {
+  it("uses one valid addressed call and leaves identity to the authenticated binding", () => {
     const output = childSessionStartup(launch);
-    const calls = callsIn(output);
-    expect(calls.map((call) => call.command)).toEqual([
-      "boards.current",
-      "boards.read",
-      "boards.append",
-      "boards.append",
-      "boards.append",
-    ]);
-    expect(Schema.decodeUnknownSync(BoardCurrentInput)(calls[0]?.input)).toEqual({});
-    expect(Schema.decodeUnknownSync(BoardReadInput)(calls[1]?.input)).toEqual({ sequences: [42] });
-    const posts = calls
-      .slice(2)
-      .map((call) => Schema.decodeUnknownSync(BoardAppendInput)(call.input));
-    expect(posts.map((post) => post.event)).toEqual(["completion", undefined, "blocker"]);
-    for (const post of posts) {
-      expect(post.audience).toEqual([launch.parentSessionId]);
-      expect(post.topic).toBe(`result-${launch.childSessionId}`);
-      expect(post.body).toContain("Assignment #42");
-    }
-    expect(output).toContain(`Parent: ${launch.parentSessionId}`);
-    expect(output).toContain(`Root: ${launch.rootSessionId}`);
-    expect(output).toContain(`Fixed directory: ${launch.workingDirectory}`);
+    const example = /boards.append (.+)/.exec(output)?.[1];
+    const post = Schema.decodeUnknownSync(Schema.fromJsonString(BoardAppendInput))(example);
+    expect(post).toMatchObject({ event: "completion", resultKind: "ready", audience: ["parent"] });
+    expect(output).toContain("event blocker");
+    expect(output).toContain("Assignment #42");
+    expect(output).not.toContain(launch.parentSessionId);
+    expect(output).not.toContain(launch.childSessionId);
+    expect(output.length - launch.assignment.body.length).toBeLessThan(750);
   });
 
   it.each(ResultDelivery.literals)("renders only the effective %s completion behavior", (mode) => {
@@ -79,26 +54,12 @@ describe("self-contained child startup", () => {
       expect(output).not.toContain(resultDeliveryBehavior[other]);
   });
 
-  it("uses each launch's bindings and leaves optional operations progressively disclosed", () => {
+  it("binds the persisted sequence without exposing the board identity", () => {
     const output = childSessionStartup({
       ...launch,
-      familyId: "other-family",
-      parentSessionId: launch.childSessionId,
-      childSessionId: "30000000-0000-4000-8000-123456789abc",
-      workingDirectory: "/other-checkout",
       assignmentReceipt: { boardId: "other-board", sequence: 9 },
-      assignmentTopic: "child-other",
     });
-    expect(output).toContain("Family: other-family");
-    expect(output).toContain("Fixed directory: /other-checkout");
-    expect(output).toContain("board other-board, #9, topic child-other");
-    const child = renderProjectSessionPrompt(childTemplate, {
-      familyId: launch.familyId,
-      parentSessionId: launch.parentSessionId,
-      workingDirectory: launch.workingDirectory,
-    });
-    for (const value of [launch.familyId, launch.parentSessionId, launch.workingDirectory])
-      expect(child).toContain(value);
-    expect(child).not.toContain("{{");
+    expect(output).toContain("Assignment #9");
+    expect(output).not.toContain("other-board");
   });
 });

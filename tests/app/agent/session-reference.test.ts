@@ -38,18 +38,27 @@ describe("session references", () => {
     expect(sessionReference(c, ids)).toBe("87654321");
   });
 
-  it("extends suffixes on collision, ignoring duplicated catalog entries", () => {
-    expect(sessionReference(a, [...ids, a])).toBe("112345678");
-    expect(sessionReference(b, ids)).toBe("212345678");
+  it("uses stable eight-character collision alternatives and accepts legacy suffixes", () => {
+    const first = sessionReference(a, [...ids, a]);
+    const second = sessionReference(b, ids);
+    expect(first).toMatch(/^s[0-9a-z]{7}$/);
+    expect(first).toBe(sessionReference(a, [b, a]));
+    expect(second).not.toBe(first);
+    expect(resolveSessionReference(first, [a])).toEqual({ ok: true, sessionId: a });
+    expect(resolveSessionLinkReference(second, ids)).toEqual({ ok: true, sessionId: b });
     expect(resolveSessionReference("112345678", ids)).toEqual({ ok: true, sessionId: a });
     expect(resolveSessionReference("12345678", [a, a])).toEqual({ ok: true, sessionId: a });
   });
 
-  it("extends across UUID hyphens up to all 32 hex characters", () => {
+  it("resolves even a collision across all but the first UUID digit", () => {
     const left = "01957936-0000-7000-8000-000112345678";
     const right = "11957936-0000-7000-8000-000112345678";
     const ref = sessionReference(left, [left, right]);
-    expect(ref).toBe(`${left.replaceAll("-", "")}`);
+    expect(ref).toHaveLength(8);
+    expect(resolveSessionReference(left.replaceAll("-", ""), [left, right])).toEqual({
+      ok: true,
+      sessionId: left,
+    });
     expect(resolveSessionReference(ref, [left, right])).toEqual({ ok: true, sessionId: left });
   });
 
@@ -75,7 +84,7 @@ describe("session references", () => {
     const other = "project-chat:" + "b".repeat(56) + "12345678";
     const known = [...ids, chat, other];
     const ref = sessionReference(chat, known);
-    expect(ref).toBe("a12345678");
+    expect(ref).toHaveLength(8);
     expect(resolveSessionReference(ref, known)).toEqual({ ok: true, sessionId: chat });
     expect(resolveSessionReference("12345678", known).ok).toBe(false);
     expect(resolveSessionReference(sessionReference(a, known), known)).toEqual({
@@ -92,7 +101,7 @@ describe("session references", () => {
 
   it("never projects the full-UUID deepLink field to a short reference", () => {
     expect(projectSessionReferences({ sessionId: a, deepLink: sessionLink(a) }, ids)).toEqual({
-      sessionId: "112345678",
+      sessionId: sessionReference(a, ids),
       deepLink: `cake://session/${a}`,
     });
   });
@@ -144,24 +153,18 @@ describe("session references", () => {
     const owner = "01957936-0000-7000-8000-000100000001";
     expect(resolveSessionReference("00000001", [owner])).toEqual({ ok: true, sessionId: owner });
     expect(resolveSessionReference("10000001", ids).ok).toBe(false);
-    const projected = parseCrossSessionMessage(
-      projectCrossSessionMessageForAgent(
-        encodeCrossSessionMessage("Please review.", {
-          version: 1,
-          messageId: "00000000-0000-4000-8000-000000000001",
-          threadId: "00000000-0000-4000-8000-000000000001",
-          sequence: 1,
-          expectsResponse: true,
-          sender: { sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat", kind: "cake-chat" },
-        }),
-        ids,
-      ),
+    const projected = projectCrossSessionMessageForAgent(
+      encodeCrossSessionMessage("Please review.", {
+        version: 1,
+        messageId: "00000000-0000-4000-8000-000000000001",
+        threadId: "00000000-0000-4000-8000-000000000001",
+        sequence: 1,
+        expectsResponse: true,
+        sender: { sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat", kind: "cake-chat" },
+      }),
+      ids,
     );
-    expect(projected?.metadata.sender).toEqual({
-      sessionId: "cake-chat",
-      title: "Cake Chat",
-      kind: "cake-chat",
-    });
+    expect(projected).toBe("[Agent cake-chat · request · reply]\nPlease review.");
   });
 
   it("projects rosters, family identities, board audiences and receipts, not unrelated IDs or text", () => {
@@ -180,11 +183,11 @@ describe("session references", () => {
     };
     expect(projectSessionReferences(value, ids)).toEqual({
       ...value,
-      sessionId: "112345678",
-      rootSessionId: "212345678",
+      sessionId: sessionReference(a, ids),
+      rootSessionId: sessionReference(b, ids),
       familyChildSessionIds: ["87654321"],
-      audience: ["112345678"],
-      authorSessionId: "212345678",
+      audience: [sessionReference(a, ids)],
+      authorSessionId: sessionReference(b, ids),
     });
     expect(value.sessionId).toBe(a);
   });
@@ -193,10 +196,10 @@ describe("session references", () => {
     await expect(Effect.runPromise(resolveIn("112345678", roster))).resolves.toBe(a);
     await expect(Effect.runPromise(resolveIn("12345678", roster))).rejects.toThrow("Ambiguous");
     expect(projectIn({ audience: [b], sessionId: a }, roster)).toEqual({
-      audience: ["212345678"],
-      sessionId: "112345678",
+      audience: [sessionReference(b, ids)],
+      sessionId: sessionReference(a, ids),
     });
-    expect(labelIn(a, roster)).toBe("112345678 (Worker 0)");
+    expect(labelIn(a, roster)).toBe(`${sessionReference(a, ids)} (Worker 0)`);
   });
 
   it("projects message envelopes and generated notice headers only in agent context", () => {
@@ -209,12 +212,11 @@ describe("session references", () => {
       generatedNotice: true,
       sender: { sessionId: a, title: "Authentication review", kind: "project-session" },
     });
-    const projected = parseCrossSessionMessage(projectCrossSessionMessageForAgent(content, ids));
-    expect(projected?.metadata.sender).toMatchObject({
-      sessionId: "112345678",
-      title: "Authentication review",
-    });
-    expect(projected?.text).toBe("Session 112345678 stopped without replying.");
+    const projected = projectCrossSessionMessageForAgent(content, ids);
+    expect(projected).toContain(`Agent ${sessionReference(a, ids)} · notice · ignore`);
+    expect(projected).toContain(`Session ${sessionReference(a, ids)} stopped without replying.`);
+    expect(projected).not.toContain(a);
+    expect(projected).not.toContain("threadId");
     expect(parseCrossSessionMessage(content)?.metadata.sender.sessionId).toBe(a);
     expect(projectCrossSessionMessageForAgent("Ordinary user text", ids)).toBe(
       "Ordinary user text",
@@ -242,7 +244,7 @@ describe("session references", () => {
     );
     expect(registry.topicHelp("sessions")).toContain("sessions.list");
     const result = await registry.invoke({ command: "sessions.list" }, context);
-    expect(result.text).toContain("112345678");
+    expect(result.text).toContain(sessionReference(a, ids));
     expect(result.text).toContain("Worker 0");
     expect(result.structuredContent).toEqual({
       command: "sessions.list",

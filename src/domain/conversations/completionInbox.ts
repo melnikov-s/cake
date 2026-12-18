@@ -87,6 +87,9 @@ export const queueBoardResult = Effect.fn("CompletionInbox.queueBoardResult")(fu
   const child = family.children.find((member) => member.sessionId === entry.authorSessionId);
   if (!child || !entry.audience.includes(child.parentSessionId)) return;
   yield* queue({
+    // The board digest (or actionable wake) owns intake. Keep the decision
+    // record without also scheduling a timed coordinator turn.
+    notify: false,
     id: `board:${boardId}:${entry.sequence}`,
     coordinatorSessionId: child.parentSessionId,
     sessionId: child.sessionId,

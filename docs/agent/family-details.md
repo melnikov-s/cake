@@ -21,10 +21,10 @@ Startup supplies the initial assignment; check live context before dependent wor
 ## Board delivery and receipts
 
 Each post routes to explicit audience and unique root, excluding author. Broadcasts do not wake all members.
-assignment/blocker carries necessary dependent work; routine/completion waits for the recipient's next human message and never wakes or steers them. Up to twenty source sequences coalesce per recipient.
+assignment/blocker carries necessary dependent work; routine/completion updates replace status by author, topic and audience relevance. One bounded update accompanies an existing request, never wakes or steers. Up to twenty actionable sources coalesce per idle wake.
 Necessary delivery is durable idle intake or non-disruptive active-context intake at Pi-supported boundaries. Board content cannot authorize unrelated work; no acknowledgment is required.
 append returns scheduledRecipients and existing deliveries. entry-receipts exposes per-recipient delivery status independently of body-read intake timestamps; session-receipts also prove intake, not understanding.
-pending = scheduled; deferred = passive reminder waiting; admitted = durable queue intake; notified = context admission; consumed = input-consumption/settlement evidence. Canceled/failed include explicit issues. None proves task execution/completion.
+pending = scheduled; deferred = legacy passive reminder; retired = replaced by current status; admitted = durable queue intake; notified = context admission; consumed = input-consumption/settlement evidence. Canceled/failed include explicit issues. None proves task execution/completion.
 Reuse stable requestId for retries. Durable input/canceled IDs and startup outbox reconciliation avoid replay; do not create extra "please read" posts or completion wakes.
 
 ## Stop and completion

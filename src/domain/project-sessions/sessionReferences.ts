@@ -261,9 +261,18 @@ export const resolve = Effect.fn("SessionReferences.resolve")(function* (
   return yield* resolveIn(reference, yield* catalog());
 });
 
-/** Cosmetic result projection must not discover global storage. Scoped callers that already
- * own a roster can shorten with projectIn; general results keep canonical routing identities.
- */
-export const project = Effect.fn("SessionReferences.project")((value: JsonValue) =>
-  Effect.sync(() => projectSessionReferences(value)),
-);
+/** Only coordination results use the runtime's existing identity roster.
+ * Keep other operations independent of discovery, and all tool JSON canonical. */
+export const project = Effect.fn("SessionReferences.project")(function* (
+  value: JsonValue,
+  command?: string,
+  ids?: () => Promise<readonly string[]>,
+) {
+  const roster =
+    ids &&
+    command &&
+    /^(boards\.|sessions\.(create-child|list-family|completions|send-batch|reply)$)/.test(command)
+      ? yield* Effect.tryPromise(() => ids()).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      : undefined;
+  return projectSessionReferences(value, roster);
+});

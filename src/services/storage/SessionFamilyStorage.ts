@@ -720,7 +720,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
           update((document) => ({
             ...document,
             passiveNotices:
-              status === "canceled"
+              status === "canceled" || status === "retired"
                 ? (document.passiveNotices ?? []).map((notice) =>
                     notice.id === turnId ? { ...notice, delivered: true, text: "" } : notice,
                   )

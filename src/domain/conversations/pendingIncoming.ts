@@ -14,11 +14,17 @@ export function pendingIncomingParts(document: SessionFamilyDocument, sessionId:
     (item) => item.recipientSessionId === sessionId && !item.attentionTodoId,
   );
   const presentation = pendingReportPresentation(references);
+  const legacyBoardBatches = new Set(document.boardDeliveries?.map((item) => item.turnId));
   const notices = (document.passiveNotices ?? []).filter(
-    (item) => item.recipientSessionId === sessionId && !item.delivered,
+    (item) =>
+      item.recipientSessionId === sessionId && !item.delivered && !legacyBoardBatches.has(item.id),
   );
   const digest = (document.coordinatorDigest ?? [])
-    .filter((item) => (item.coordinatorSessionId ?? CAKE_CHAT_SESSION_ID) === sessionId)
+    .filter(
+      (item) =>
+        !item.id.startsWith("board:") &&
+        (item.coordinatorSessionId ?? CAKE_CHAT_SESSION_ID) === sessionId,
+    )
     .flatMap((item) => {
       const completion = document.completionInbox?.find((entry) => entry.id === item.id);
       const text = formatSessionDigestReminder({

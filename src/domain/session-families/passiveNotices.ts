@@ -13,7 +13,9 @@ export const takePassiveNotices = Effect.fn("PassiveNotices.take")(function* (
 ) {
   const storage = yield* SessionFamilyStorage;
   const passive: StoredPassiveNotice[] = [];
-  for (const notice of (yield* storage.state()).passiveNotices ?? []) {
+  const state = yield* storage.state();
+  const legacyBoardBatches = new Set(state.boardDeliveries?.map((item) => item.turnId));
+  for (const notice of state.passiveNotices ?? []) {
     if (notice.recipientSessionId !== sessionId || notice.delivered) continue;
     const turnId = notice.admissionTurnId;
     // Once the recovery input settles, Durable Pi's submission receipt still proves admission.
@@ -22,7 +24,7 @@ export const takePassiveNotices = Effect.fn("PassiveNotices.take")(function* (
       ((handle.inputReceipt && (yield* handle.inputReceipt(turnId))) ||
         (handle.hasAdmittedInput && (yield* handle.hasAdmittedInput(turnId))));
     if (turnId && admitted) yield* storage.markPassiveNoticeAdmission([notice.id], turnId, true);
-    else passive.push(notice);
+    else if (!legacyBoardBatches.has(notice.id)) passive.push(notice);
   }
   return passive;
 });

@@ -22,7 +22,12 @@ export const prepareUserMessage = Effect.fn("CakeChatDigest.prepareUserMessage")
   if (admitted.length) yield* storage.removeDigest(admitted);
   const state = yield* storage.state();
   const items = (state.coordinatorDigest ?? [])
-    .filter((item) => (item.coordinatorSessionId ?? CAKE_CHAT_SESSION_ID) === snapshot.sessionId)
+    // Older releases also copied board completions into this timed inbox.
+    .filter(
+      (item) =>
+        !item.id.startsWith("board:") &&
+        (item.coordinatorSessionId ?? CAKE_CHAT_SESSION_ID) === snapshot.sessionId,
+    )
     .slice(0, 20);
   const knownIds = [
     ...new Set([

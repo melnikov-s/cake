@@ -108,8 +108,10 @@ export function addReferenceNotifications(
 ): string {
   if (!reports.length) return text;
   const notifications = reports.map((item) => {
+    if (item.admissions)
+      return `Report ${item.id} · pending user-facing handling${item.source ? ` · worker ${item.source.handleId}` : ""}. Already supplied; sessions.reports.read for details.`;
     const linked = isReferenceNotification(item.text);
-    const budget = item.admissions ? 300 : 4000;
+    const budget = 4000;
     const body = item.text.slice(0, budget);
     const source = item.source
       ? ` · worker ${item.source.handleId} · Pi session ${item.source.sessionId} · ${item.source.status} · ${JSON.stringify(item.source.task.slice(0, 200)).replaceAll("<", "\\u003c")}`

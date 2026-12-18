@@ -275,10 +275,9 @@ describe("assignment-first child handoff", () => {
       assert.equal(message?.metadata.resultDelivery, "notification");
       assert.ok(message?.text.includes(input.assignment.body));
       assert.ok(message.text.includes(input.assignment.description));
-      assert.ok(message.text.includes(`board ${result.assignment?.boardId}, #1`));
-      assert.ok(message.text.includes(`topic child-${result.childSessionId}`));
-      assert.ok(message.text.includes("no initial board read needed"));
-      assert.ok(message.text.includes("Workboard calls (family board is automatic)"));
+      assert.ok(message.text.includes("Assignment #1"));
+      assert.ok(!message.text.includes(result.childSessionId));
+      assert.ok(message.text.includes("boards.append"));
       const receipts = yield* f.provide(boards.entryReceipts("parent", 1));
       assert.equal(
         receipts.receipts.find((receipt) => receipt.sessionId === result.childSessionId)?.readAt,
@@ -580,7 +579,7 @@ describe("assignment-first child handoff", () => {
         assert.equal(message.metadata.expectsResponse, mode !== "ignore");
         assert.ok(message.text.includes(`resultDelivery: ${mode}`));
         assert.ok(message.text.includes(resultDeliveryBehavior[mode]));
-        assert.ok(message.text.includes(`Session: ${result.childSessionId}`));
+        assert.equal(message.metadata.messageId, result.childSessionId);
         assert.ok(message.text.includes('"audience":["parent"]'));
         const receipts = yield* f.provide(boards.entryReceipts("parent", 1));
         assert.equal(
@@ -631,10 +630,16 @@ describe("assignment-first child handoff", () => {
       const message = parseCrossSessionMessage(f.bootstrap());
       assert.ok(message);
       assert.equal(message.metadata.sender.sessionId, parent.childSessionId);
-      assert.ok(message.text.includes(`Parent: ${parent.childSessionId}`));
-      assert.ok(message.text.includes("Root: parent"));
-      assert.ok(message.text.includes(`"audience":["${parent.childSessionId}"]`));
-      assert.ok(message.text.includes(", #2, topic"));
+      assert.ok(message.text.includes('"audience":["parent"]'));
+      assert.ok(message.text.includes("Assignment #2"));
+      const posted = yield* f.provide(
+        boards.append(nested.childSessionId, {
+          audience: ["parent"],
+          description: "Question",
+          body: "Which path?",
+        }),
+      );
+      assert.deepEqual(posted.entry.audience, [parent.childSessionId]);
       assert.equal(f.starts(), 2);
     }),
   );

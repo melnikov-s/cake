@@ -10,6 +10,7 @@ export const BoardDelivery = Schema.Struct({
   status: Schema.Literals([
     "pending",
     "deferred",
+    "retired",
     "admitted",
     "notified",
     "consumed",

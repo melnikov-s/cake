@@ -350,14 +350,19 @@ describe("default board-driven execution", () => {
         yield* f.runPass();
         yield* f.runPass();
         assert.deepEqual(f.lanes, []);
-        assert.equal((yield* f.state()).boardDeliveries?.[0]?.status, "deferred");
-        assert.equal((yield* f.state()).passiveNotices?.length, 1);
+        assert.deepEqual((yield* f.state()).boardDeliveries ?? [], []);
+        assert.deepEqual((yield* f.state()).passiveNotices ?? [], []);
+        assert.deepEqual((yield* f.state()).coordinatorDigest ?? [], []);
+        assert.equal((yield* f.state()).completionInbox?.length, 1);
         const deferredReads = f.boardReads();
         const deferredDiscovery = f.discoveryReads();
         yield* f.runPass();
         assert.equal(f.boardReads(), deferredReads);
         assert.equal(f.discoveryReads(), deferredDiscovery);
-        assert.deepEqual((yield* f.provide(boards.readNew("parent", {}, true))).entries, []);
+        assert.equal(
+          (yield* f.provide(boards.readNew("parent", {}, true))).entries[0]?.description,
+          "Optional review ready",
+        );
         assert.equal((yield* f.provide(boards.readNew("parent"))).entries.length, 1);
         yield* f.post("necessary-follow-up");
         yield* f.runPass();
@@ -380,9 +385,34 @@ describe("default board-driven execution", () => {
             body: "Evidence.",
           }),
         );
-        yield* f.runPass();
-        const id = (yield* f.state()).boardDeliveries?.[0]?.turnId;
-        assert.ok(id);
+        // Recreate the pre-upgrade passive batch, including its matched notice.
+        const id = crypto.randomUUID();
+        yield* f.provide(
+          Effect.gen(function* () {
+            const storage = yield* SessionFamilyStorage;
+            yield* storage.recordBoardDelivery({
+              turnId: id,
+              boardId: boards.boardIdFor("family"),
+              recipientSessionId: "parent",
+              status: "deferred",
+              sequences: [1],
+              through: 1,
+            });
+            yield* storage.deferPassiveNotice({
+              id,
+              recipientSessionId: "parent",
+              text: "Old batch",
+              crossSession: {
+                version: 1,
+                messageId: id,
+                threadId: id,
+                sequence: 1,
+                expectsResponse: false,
+                sender: { sessionId: "child", title: "Family Workboard", kind: "project-session" },
+              },
+            });
+          }),
+        );
         yield* f.provide(
           Effect.gen(function* () {
             const storage = yield* SessionFamilyStorage;
@@ -397,6 +427,7 @@ describe("default board-driven execution", () => {
         assert.equal(state.boardDeliveries?.[0]?.status, stop ? "canceled" : "notified");
         assert.equal(state.passiveNotices?.[0]?.delivered, true);
         assert.equal(state.passiveNotices?.[0]?.text, "");
+        assert.deepEqual((yield* f.provide(boards.readNew("parent", {}, true))).entries, []);
         assert.deepEqual(f.lanes, []);
       }),
   );
@@ -486,6 +517,25 @@ describe("default board-driven execution", () => {
         assert.deepEqual(f.recipients, ["child"]);
       }).pipe(Effect.scoped),
   );
+  it.effect("idle fallback carries only actions not already supplied during work", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture({ busy: true });
+      const post = yield* f.post("first");
+      yield* f.post("second");
+      yield* f.runPass();
+      yield* f.provide(boards.recordIntake("child", post.boardId, [1], "notifiedAt"));
+      f.setBusy(false);
+      yield* f.runPass();
+      yield* Deferred.await(f.started);
+      assert.deepEqual(f.admitted[0]?.internal, {
+        _tag: "WorkboardDelivery",
+        boardId: post.boardId,
+        sequences: [2],
+      });
+      assert.ok(f.admitted[0]?.text.includes('"sequences":[2]'));
+    }),
+  );
+
   it.effect("bounds active batches to twenty and carries newer posts into the next batch", () =>
     Effect.gen(function* () {
       const f = yield* fixture({ busy: true });
@@ -589,7 +639,7 @@ describe("default board-driven execution", () => {
         const records = (yield* f.state()).boardDeliveries;
         assert.deepEqual(
           records?.find((item) => item.recipientSessionId === "parent")?.sequences,
-          [1, 2],
+          [1],
         );
         assert.deepEqual(
           records?.find((item) => item.recipientSessionId === "child")?.sequences,
@@ -598,7 +648,7 @@ describe("default board-driven execution", () => {
         const rootInbox = yield* f.provide(boards.readNew("parent", {}, true));
         assert.deepEqual(
           rootInbox.entries.map((entry) => entry.sequence),
-          [1],
+          [1, 2],
         );
       }),
   );
@@ -646,6 +696,70 @@ describe("default board-driven execution", () => {
         yield* f.runPass();
         assert.equal(f.lanes.length, 1);
       }),
+  );
+
+  it.effect(
+    "coalesces 200 updates without a queue, wake or replay and recovers a later blocker",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture();
+        for (let n = 1; n <= 200; n++) {
+          const post = yield* f.provide(
+            boards.append("child", {
+              audience: ["parent"],
+              topic: "progress",
+              description: "Update " + n,
+              body: "Evidence " + n,
+            }),
+          );
+          assert.deepEqual(post.scheduledRecipients, []);
+        }
+        yield* f.runPass();
+        assert.equal(f.acquireAttempts(), 0);
+        assert.deepEqual(f.lanes, []);
+        const state = yield* f.state();
+        assert.deepEqual(state.passiveNotices ?? [], []);
+        assert.deepEqual(state.boardDeliveries ?? [], []);
+        assert.deepEqual(state.coordinatorDigest ?? [], []);
+        const page = yield* f.provide(boards.readNew("parent", {}, true));
+        assert.deepEqual(
+          page.entries.map((entry) => entry.sequence),
+          [200],
+        );
+        assert.equal(
+          (yield* f.provide(boards.current("parent", { view: "history" }))).hasMore,
+          true,
+        );
+        yield* f.provide(boards.recordIntake("parent", page.boardId, [200], "notifiedAt"));
+        yield* f.provide(
+          boards.append("child", {
+            audience: ["parent"],
+            topic: "progress",
+            description: "Update 200",
+            body: "Evidence 200",
+          }),
+        );
+        yield* f.provide(
+          boards.append("child", {
+            audience: ["parent"],
+            event: "blocker",
+            description: "Need decision",
+            body: "Pick A or B",
+          }),
+        );
+        const reopened = yield* fixture({ familyFiles: f.familyFiles, boardFiles: f.boardFiles });
+        yield* reopened.runPass();
+        yield* Deferred.await(reopened.started);
+        assert.deepEqual(reopened.recipients, ["parent"]);
+        assert.deepEqual(
+          (yield* reopened.provide(boards.readNew("parent", {}, true))).entries.map(
+            (entry) => entry.sequence,
+          ),
+          [202],
+        );
+        assert.deepEqual((yield* reopened.state()).boardDeliveries?.[0]?.sequences, [202]);
+      }),
+    30000,
   );
 
   it.effect("board/outbox crash gaps and restart keep one stable admitted batch", () =>

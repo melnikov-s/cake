@@ -277,11 +277,6 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   const relationshipPrompt =
     family && member?.parentSessionId
       ? renderProjectSessionPrompt(childSessionFamilyPromptTemplate, {
-          familyId: family.familyId,
-          // The binding already supplies the authoritative identity. A short ref
-          // would require global discovery to exclude suffix collisions, blocking
-          // cold opens on unrelated projects and archived sessions.
-          parentSessionId: member.parentSessionId,
           workingDirectory: member.workingDirectory,
         })
       : renderProjectSessionPrompt(parentSessionFamilyPromptTemplate);
@@ -363,7 +358,8 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
           reference === "parent" && sideChatSessionId
             ? Promise.resolve(sessionId)
             : run(sessionReferences.resolve(reference, sessionId), { signal }),
-        project: (value, signal) => run(sessionReferences.project(value), { signal }),
+        project: (value, signal, command) =>
+          run(sessionReferences.project(value, command, sessionReferenceIds), { signal }),
         ids: () => sessionReferenceIds(),
       },
       agentControl: agentControl(getRuntimeOptions, location.workingDirectory),

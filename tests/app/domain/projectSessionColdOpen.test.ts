@@ -7,7 +7,6 @@ import { performance } from "node:perf_hooks";
 import { Effect, FileSystem, Layer, Path, Stream } from "effect";
 import { expect, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
-import { resolveSessionReference } from "../../../src/contracts/project-sessions/session-reference";
 import { observeConversation } from "../../../src/domain/project-sessions/projectSessionOperations";
 import { lookup, open } from "../../../src/domain/project-sessions/projectSessionMetadata";
 import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
@@ -370,13 +369,10 @@ it.effect.each([0, 1000, 5000])(
           expect(reads.length).toBeLessThanOrEqual(8);
         }
         const prompt = prompts[1] ?? "";
-        const reference = /Parent: ([^. ]+)/.exec(prompt)?.[1] ?? "";
-        expect(resolveSessionReference(reference, [parent, child, collision])).toEqual({
-          ok: true,
-          sessionId: parent,
-        });
+        expect(prompt).toContain("Address immediate parent as parent");
         expect(prompt).toContain(f.workingDirectory);
-        expect(prompt).toContain(f.family.familyId);
+        expect(prompt).not.toContain(f.family.familyId);
+        expect(prompt).not.toContain(collision);
       }).pipe(Effect.provide(dependencies));
     }).pipe(Effect.provide(PlatformLive)),
   30000,

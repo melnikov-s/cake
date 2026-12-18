@@ -2157,7 +2157,7 @@ describe("automatic spawned-session reporting", () => {
     });
 
   it.effect(
-    "Workboard results retain a separate quiet grouped notice with completion decisions",
+    "Workboard status owns the only notice while completion decisions remain available",
     () =>
       Effect.gen(function* () {
         const f = yield* fixture();
@@ -2179,13 +2179,20 @@ describe("automatic spawned-session reporting", () => {
             );
             yield* Deferred.await(f.received);
             const text = f.transcript[0]!;
-            assert.equal(text.split("Cake session updates").length - 1, 1);
-            assert.equal(splitContextReminders(text).text, "My current question");
-            assert.match(text, /Answer the user first/);
-            assert.match(text, /ready/);
-            assert.match(text, /blocked/);
-            assert.match(text, /pending decisions: review, merge, resolve, next-step/);
-            assert.match(text, /no merge\/resolve approval/);
+            assert.equal(text, "My current question");
+            const status = yield* boards.readNew(parentId, {}, true);
+            assert.deepEqual(
+              status.entries.map((entry) => entry.event),
+              ["blocker", "completion"],
+            );
+            assert.equal(status.entries[1]?.resultKind, "ready");
+            assert.deepEqual((yield* completionInbox.list(parentId)).items[0]?.decisions, [
+              "review",
+              "merge",
+              "resolve",
+              "next-step",
+            ]);
+            assert.deepEqual((yield* f.storage.state()).coordinatorDigest ?? [], []);
             assert.equal((yield* completionInbox.list(parentId)).total, 2);
             const first = (yield* completionInbox.list(parentId)).items[0]!;
             yield* completionInbox.update("other-recipient", { id: first.id, state: "dismissed" });

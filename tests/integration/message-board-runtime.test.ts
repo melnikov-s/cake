@@ -34,6 +34,7 @@ import {
   MESSAGE_BOARD_REMINDER,
   observeMessageBoardRequests,
 } from "../../src/services/pi/runtime/message-board-extension";
+import { sessionReference } from "../../src/contracts/project-sessions/session-reference";
 import type { MessageBoardControl } from "../../src/contracts/artifacts/message-board-control";
 import type { SessionReferenceControl } from "../../src/contracts/agent/cake-operation-options";
 import {
@@ -397,8 +398,8 @@ describe("message-board intake in real Pi", () => {
       await fixture.control.recordIntake("family-board-test", [1], "readAt");
       await fixture.session.prompt("Continue work");
       const request = JSON.stringify(fixture.requests[0]);
-      expect(request).toContain("012345678");
-      expect(request).toContain("112345678");
+      expect(request).toContain(sessionReference(author, [author, recipient]));
+      expect(request).toContain(sessionReference(recipient, [author, recipient]));
       expect(request).toContain("Topic output");
       expect(request).toContain("Supersedes #1");
       expect(request).not.toContain(author);
@@ -536,7 +537,8 @@ describe("message-board intake in real Pi", () => {
       expect(JSON.stringify(fixture.requests[1])).not.toContain("Finding 11");
       await fixture.session.prompt("Continue");
       expect(fixture.requests).toHaveLength(3);
-      expect(fixture.receipts.filter((receipt) => receipt.notifiedAt)).toHaveLength(25);
+      expect(fixture.receipts.filter((receipt) => receipt.notifiedAt)).toHaveLength(15);
+      expect(JSON.stringify(fixture.requests[2]).match(/New Workboard entries/g)).toHaveLength(1);
       await fixture.session.prompt("Continue again");
       expect(fixture.requests).toHaveLength(4);
       expect(fixture.receipts.filter((receipt) => receipt.notifiedAt)).toHaveLength(25);
@@ -548,7 +550,9 @@ describe("message-board intake in real Pi", () => {
       );
       expect(batches.map((batch) => batch.length)).toEqual([10, 10, 5]);
       expect(batches.flat()).toEqual(Array.from({ length: 25 }, (_, index) => index + 1));
-      expect(fixture.receipts.map((receipt) => receipt.sequence)).toEqual(batches.flat());
+      expect(fixture.receipts.map((receipt) => receipt.sequence).sort((a, b) => a - b)).toEqual(
+        batches.flat(),
+      );
       expect(fixture.session.getSteeringMessages()).toEqual([]);
       expect(fixture.session.getFollowUpMessages()).toEqual([]);
     } finally {
@@ -791,10 +795,51 @@ describe("message-board intake in real Pi", () => {
 });
 
 describe("message-board disk recovery with a recreated Pi session and storage runtime", () => {
+  it("200 routine posts produce one bounded current digest, no queue, wake or replay", async () => {
+    const { cwd, backend } = await seedPersistedBoard();
+    const fixture = await harness({ persisted: { cwd, control: backend.control } });
+    const queues: string[] = [];
+    const unsubscribe = fixture.session.subscribe((event) => {
+      if (event.type === "queue_update") queues.push(event.type);
+    });
+    try {
+      for (let n = 1; n <= 200; n++)
+        await backend.control.append({
+          audience: ["child"],
+          topic: "progress",
+          description: `Progress ${n}: ` + "x".repeat(450),
+          body: `Private detail ${n}`,
+        });
+      expect(fixture.requests).toHaveLength(0);
+      expect(fixture.session.getSteeringMessages()).toEqual([]);
+      expect(fixture.session.getFollowUpMessages()).toEqual([]);
+      await fixture.session.prompt("Answer my question first");
+      expect(fixture.requests).toHaveLength(1);
+      const request = JSON.stringify(fixture.requests[0]);
+      expect(request).toContain("Answer my question first");
+      expect(request.match(/New Workboard entries/g)).toHaveLength(1);
+      expect(request).toContain("Progress 200:");
+      expect(request).not.toContain("Progress 199:");
+      expect(request).not.toContain("Private detail");
+      const digest = persistedReminders(fixture.manager);
+      expect(digest).toHaveLength(1);
+      expect(Buffer.byteLength(JSON.stringify(digest[0]?.content))).toBeLessThan(1250);
+      await fixture.session.prompt("Next question");
+      expect(fixture.requests).toHaveLength(2);
+      expect(JSON.stringify(fixture.requests[1])).not.toContain("New Workboard entries");
+      expect(queues).toEqual([]);
+      expect((await backend.control.read([1])).entries[0]?.body).toBe("Private detail 1");
+    } finally {
+      unsubscribe();
+      fixture.session.dispose();
+      await backend.runtime.dispose();
+    }
+  }, 30000);
+
   it("reloads entries and independent receipts without staging or stamping duplicate notifications", async () => {
     const seeded = await seedPersistedBoard();
     let backend = seeded.backend;
-    // Routine posts are passive; assignment/blocker descriptions enter automatic context.
+    // Routine status joins the same digest as actionable notices, without its own wake.
     await backend.control.append({
       audience: ["child"],
       event: "assignment",
@@ -834,6 +879,7 @@ describe("message-board disk recovery with a recreated Pi session and storage ru
           readAt: expect.any(String),
         },
         { sequence: 2, sessionId: "child", notifiedAt: expect.any(String) },
+        { sequence: 3, sessionId: "child", notifiedAt: expect.any(String) },
       ]);
       const remindersBefore = persistedReminders(fixture.manager);
       expect(remindersBefore).toHaveLength(1);
@@ -871,6 +917,7 @@ describe("message-board disk recovery with a recreated Pi session and storage ru
       await fixture.session.prompt("Continue after recreation");
       expect(fixture.requests).toHaveLength(1);
       expect(persistedReminders(fixture.manager)).toEqual(remindersBefore);
+      expect(JSON.stringify(fixture.requests[0])).not.toContain("Routine finding");
       expect(await backend.runtime.runPromise(backend.storage.receipts(boardId))).toEqual(
         receiptsBefore,
       );
@@ -947,7 +994,7 @@ describe("message-board disk recovery with a recreated Pi session and storage ru
       expect(context.match(/Finding 2/g)).toHaveLength(1);
       expect(context).not.toContain("Full evidence");
       const deliveredReceipts = await backend.runtime.runPromise(backend.storage.receipts(boardId));
-      expect(deliveredReceipts).toEqual([
+      expect([...deliveredReceipts].sort((a, b) => a.sequence - b.sequence)).toEqual([
         { sequence: 1, sessionId: "child", notifiedAt: expect.any(String) },
         { sequence: 2, sessionId: "child", notifiedAt: expect.any(String) },
       ]);

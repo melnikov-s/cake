@@ -24,7 +24,7 @@ export const createMessageBoardOperations = (
     topic: "boards",
     summary: "Post family coordination",
     guidance: [
-      "Family posts reach audience plus root, not author. Routine/completion posts batch passively (user input/5 minutes). assignment/blocker delivers dependent work; no steering unrelated work or acknowledgments. Retry requestId; posting is not execution. Honor stops/cancel/resolve.",
+      "Family posts reach audience plus root, not author. Routine/completion updates replace current status by author/topic; no wake. assignment/blocker delivers dependent work; no steering unrelated work or acknowledgments. Retry requestId; posting is not execution. Honor stops/cancel/resolve.",
       "Declare event: completion for a quiet result, blocker only for necessary unblocking, and resultKind: ready or investigation. Typed completion facts retain quiet decisions. Never duplicate a board result with a private report.",
     ],
     inputSchema: BoardAppendInput,
@@ -47,7 +47,7 @@ export const createMessageBoardOperations = (
     result:
       "Cake-stamped entry, scheduledRecipients and existing per-recipient batch deliveries. pending is scheduled; admitted is queue intake; notified is confirmed model-request intake—not successful work. entry-receipts shows updated status.",
     limitations: [
-      "Audience is required: target affected owners using session references. Use workgroup only for genuinely shared decisions. Only workgroup members may append or be targeted.",
+      'Audience is required: ["parent"] targets the immediate family parent. Otherwise target affected owners using session references. Use workgroup only for genuinely shared decisions. Only workgroup members may append or be targeted.',
       "Post information that changes another member's work. No routine progress, tool diaries, acknowledgments or duplicate completion reports.",
       "Entries are immutable. Use topic plus supersedes: [sequence, ...] for corrections within the same topic (untagged originals may acquire a topic through a correction). Supersession is recipient-specific; include everyone affected by the old decision. Agent decisions are not user authorization.",
       "Establish types, signatures, file ownership, dependencies and acceptance criteria before dependent implementation. Post changes/discoveries, not repeated contract negotiation.",
@@ -85,7 +85,7 @@ export const createMessageBoardOperations = (
     outputSchema: BoardDescriptionPage,
     examples: [{ input: { topic: "editor-origin", limit: 20 } }],
     result:
-      "A bounded page of non-superseded descriptions, independent of read receipts. Bodies remain opt-in through boards.read.",
+      "Default: non-superseded descriptions. view: status for current routed updates by author/topic; history for all originals. Bodies remain opt-in through boards.read.",
     limitations: [
       "Current means not explicitly superseded, not verified or agreed. Multiple live proposals may coexist. Targeted replacements only supersede for their recipients; original entries remain inspectable.",
       "Supply nextAfter as after to continue paging. Query without after to refresh current decisions after compaction. No read receipt is recorded by this query.",

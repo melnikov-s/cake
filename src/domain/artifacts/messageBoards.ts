@@ -6,6 +6,8 @@ import { ClientEvents } from "../../services/clients/ClientEvents";
 import { ArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
 import {
   MessageBoardError,
+  actionableBoardEntry,
+  type BoardEntry,
   boardDescription,
   boardRelevant,
   boardDeliveryRelevant,
@@ -108,7 +110,13 @@ export const append = Effect.fn("MessageBoards.append")(function* (
   if (input.audience !== "workgroup") {
     const resolved: string[] = [];
     for (const reference of input.audience) {
-      const result = resolveSessionReference(reference, members);
+      const target =
+        reference === "parent"
+          ? (family.children.find((child) => child.sessionId === sessionId)?.parentSessionId ??
+            (members.includes(reference) ? reference : undefined))
+          : reference;
+      if (!target) return yield* failure("append", "No immediate family parent");
+      const result = resolveSessionReference(target, members);
       if (!result.ok) return yield* failure("append", result.error);
       resolved.push(result.sessionId);
     }
@@ -120,8 +128,10 @@ export const append = Effect.fn("MessageBoards.append")(function* (
   return {
     boardId: id,
     entry: boardDescription(entry),
-    scheduledRecipients: members.filter((recipient) =>
-      boardDeliveryRelevant(entry, recipient, family.parentSessionId),
+    scheduledRecipients: members.filter(
+      (recipient) =>
+        actionableBoardEntry(entry) &&
+        boardDeliveryRelevant(entry, recipient, family.parentSessionId),
     ),
     deliveries: ((yield* (yield* SessionFamilyStorage).state()).boardDeliveries ?? []).filter(
       (item) => item.boardId === id && item.sequences.includes(entry.sequence),
@@ -167,6 +177,43 @@ export const deliveryExclusions = Effect.fn("MessageBoards.deliveryExclusions")(
   };
 });
 
+// A status slot is replaced, not drained. Keep results separate from routine
+// progress and never collapse obligations. Original posts remain addressable.
+function currentStatus(entries: readonly BoardEntry[], sessionId: string, family: SessionFamily) {
+  const child = family.children.find((item) => item.sessionId === sessionId);
+  const initial =
+    child?.assignmentTopic &&
+    entries.find((entry) =>
+      child.assignmentSequence !== undefined
+        ? entry.sequence === child.assignmentSequence
+        : entry.topic === child.assignmentTopic && entry.authorSessionId === child.parentSessionId,
+    );
+  const relevant = entries.filter(
+    (entry) => entry !== initial && boardDeliveryRelevant(entry, sessionId, family.parentSessionId),
+  );
+  // A recipient's own correction can supersede a status without notifying itself.
+  const replaced = new Set(
+    entries.flatMap((entry) =>
+      boardRelevant(entry, sessionId) || family.parentSessionId === sessionId
+        ? (entry.supersedes ?? [])
+        : [],
+    ),
+  );
+  const slots = new Map<string, BoardEntry>();
+  for (const entry of relevant) {
+    if (actionableBoardEntry(entry) || replaced.has(entry.sequence)) continue;
+    const direct = entry.audience !== "workgroup" && entry.audience.includes(sessionId);
+    slots.set(JSON.stringify([entry.authorSessionId, entry.topic, entry.event, direct]), entry);
+  }
+  return [...relevant.filter(actionableBoardEntry), ...slots.values()];
+}
+
+const priority = (entry: BoardEntry, recipient: string) =>
+  actionableBoardEntry(entry)
+    ? 0
+    : (entry.audience !== "workgroup" && entry.audience.includes(recipient) ? 0 : 2) +
+      (entry.event === "completion" ? 1 : 2);
+
 export const readNew = Effect.fn("MessageBoards.readNew")(function* (
   sessionId: string,
   input: BoardPageInput = {},
@@ -182,25 +229,70 @@ export const readNew = Effect.fn("MessageBoards.readNew")(function* (
   const policy = notificationOnly ? yield* deliveryExclusions(sessionId) : undefined;
   for (const sequence of policy?.sequences ?? []) excluded.add(sequence);
   const all = yield* storage.entries(id);
-  const entries = (notificationOnly ? all : boardCurrentEntries(all, sessionId))
-    .filter((entry) => {
-      if (
-        policy?.paused ||
-        (notificationOnly && entry.event !== "assignment" && entry.event !== "blocker") ||
-        excluded.has(entry.sequence) ||
-        entry.authorSessionId === sessionId ||
-        !(notificationOnly
-          ? boardDeliveryRelevant(entry, sessionId, family.parentSessionId)
-          : boardRelevant(entry, sessionId))
+  const seen = new Set(
+    receipts
+      .filter(
+        (receipt) =>
+          receipt.sessionId === sessionId &&
+          (receipt.readAt !== undefined || (notificationOnly && receipt.notifiedAt !== undefined)),
       )
-        return false;
-      const receipt = receipts.find(
-        (value) => value.sequence === entry.sequence && value.sessionId === sessionId,
-      );
-      return (
-        receipt?.readAt === undefined && (!notificationOnly || receipt?.notifiedAt === undefined)
-      );
-    })
+      .map((receipt) => receipt.sequence),
+  );
+  if (notificationOnly) {
+    const state = yield* (yield* SessionFamilyStorage).state();
+    for (const result of state.completionInbox ?? []) {
+      if (
+        result.coordinatorSessionId === sessionId &&
+        result.id.startsWith(`board:${id}:`) &&
+        result.state !== "pending"
+      )
+        seen.add(Number(result.id.split(":").at(-1)));
+    }
+    for (const batch of state.boardDeliveries ?? []) {
+      if (
+        batch.boardId === id &&
+        batch.recipientSessionId === sessionId &&
+        (batch.status === "notified" || batch.status === "consumed")
+      )
+        for (const sequence of batch.sequences) seen.add(sequence);
+    }
+  }
+  const signature = (entry: BoardEntry) =>
+    JSON.stringify([
+      entry.authorSessionId,
+      entry.topic,
+      entry.event,
+      entry.resultKind,
+      entry.description,
+      entry.body,
+    ]);
+  const surfaced = new Set(
+    notificationOnly
+      ? all
+          .filter((entry) => seen.has(entry.sequence) && !actionableBoardEntry(entry))
+          .map(signature)
+      : [],
+  );
+  const candidates = notificationOnly
+    ? currentStatus(all, sessionId, family).sort(
+        (a, b) =>
+          priority(a, sessionId) - priority(b, sessionId) ||
+          (actionableBoardEntry(a) ? a.sequence - b.sequence : b.sequence - a.sequence),
+      )
+    : boardCurrentEntries(all, sessionId);
+  // Select the same routine window before removing receipts: another model
+  // request must not drain the next page of yesterday's activity.
+  let routineSlots = 0;
+  const entries = candidates
+    .filter((entry) => !notificationOnly || actionableBoardEntry(entry) || ++routineSlots <= 4)
+    .filter(
+      (entry) =>
+        !policy?.paused &&
+        entry.authorSessionId !== sessionId &&
+        !excluded.has(entry.sequence) &&
+        !seen.has(entry.sequence) &&
+        (!notificationOnly || actionableBoardEntry(entry) || !surfaced.has(signature(entry))),
+    )
     .map(boardDescription);
   return { boardId: id, ...page(entries, input) };
 });
@@ -210,8 +302,15 @@ export const current = Effect.fn("MessageBoards.current")(function* (
   sessionId: string,
   input: BoardCurrentInput = {},
 ) {
-  const { id } = yield* callerBoard(sessionId);
-  const entries = boardCurrentEntries(yield* (yield* MessageBoardStorage).entries(id), sessionId)
+  const { id, family } = yield* callerBoard(sessionId);
+  const all = yield* (yield* MessageBoardStorage).entries(id);
+  const selected =
+    input.view === "history"
+      ? all
+      : input.view === "status"
+        ? currentStatus(all, sessionId, family).sort((a, b) => a.sequence - b.sequence)
+        : boardCurrentEntries(all, sessionId);
+  const entries = selected
     .filter((entry) => input.topic === undefined || entry.topic === input.topic)
     .map(boardDescription);
   return { boardId: id, ...page(entries, input) };

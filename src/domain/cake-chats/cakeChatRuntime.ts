@@ -726,7 +726,8 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           reference === "parent" && sideChatSessionId
             ? Promise.resolve(target.sessionId)
             : run(sessionReferences.resolve(reference, target.sessionId), { signal }),
-        project: (value, signal) => run(sessionReferences.project(value), { signal }),
+        project: (value, signal, command) =>
+          run(sessionReferences.project(value, command, sessionReferenceIds), { signal }),
         ids: () => sessionReferenceIds(),
       },
       agentDir: configuration.agentDirectory,

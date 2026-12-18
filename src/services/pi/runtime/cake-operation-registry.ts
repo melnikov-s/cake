@@ -221,7 +221,11 @@ export class CakeOperationRegistry {
 
   constructor(
     definitions: readonly CakeOperationDefinition[],
-    private readonly projectResult?: (value: JsonValue, signal: AbortSignal) => Promise<JsonValue>,
+    private readonly projectResult?: (
+      value: JsonValue,
+      signal: AbortSignal,
+      command: string,
+    ) => Promise<JsonValue>,
   ) {
     for (const definition of definitions) {
       if (this.operations.has(definition.command))
@@ -385,7 +389,7 @@ export class CakeOperationRegistry {
       enter("project");
       const presented =
         this.projectResult && !operation.canonicalSessionIds
-          ? await this.projectResult(result, context.signal)
+          ? await this.projectResult(result, context.signal, command)
           : result;
       context.signal.throwIfAborted();
       enter("format");

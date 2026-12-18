@@ -74,6 +74,7 @@ export const BoardPageInput = Schema.Struct({
 export interface BoardPageInput extends Schema.Schema.Type<typeof BoardPageInput> {}
 export const BoardCurrentInput = Schema.Struct({
   ...BoardPageInput.fields,
+  view: Schema.optionalKey(Schema.Literals(["status", "history"])),
   topic: Schema.optionalKey(BoardTopic),
 });
 export interface BoardCurrentInput extends Schema.Schema.Type<typeof BoardCurrentInput> {}
@@ -113,6 +114,9 @@ export class MessageBoardError extends Schema.TaggedError<MessageBoardError>()(
     message: Schema.String,
   },
 ) {}
+
+export const actionableBoardEntry = (entry: BoardDescription) =>
+  entry.event === "assignment" || entry.event === "blocker";
 
 /** Only the family root receives broadcasts automatically; explicit audiences route other members. */
 export const boardDeliveryRelevant = (

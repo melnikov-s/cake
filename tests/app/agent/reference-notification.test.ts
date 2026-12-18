@@ -183,6 +183,7 @@ describe("passive reference notifications", () => {
       reports.slice(0, 5).map((item) => ({ ...item, admissions: 2 })),
     );
     expect(replay.length).toBeLessThan(4_000);
+    expect(replay).not.toContain("INLINE_FINDING_");
     expect(replay).toContain("sessions.reports.acknowledge");
   });
   it("names the shown and total length plus the exact original when a pending report is cut", () => {

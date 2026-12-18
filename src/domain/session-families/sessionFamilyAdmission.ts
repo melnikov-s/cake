@@ -336,14 +336,8 @@ export const createChild = Effect.fn("SessionFamilies.createChild")(
       return yield* failure("Cannot render child startup without its persisted assignment topic");
     const initialMessage = encodeCrossSessionMessage(
       childSessionStartup({
-        familyId: identity.familyId,
-        childSessionId: identity.childSessionId,
-        parentSessionId,
-        rootSessionId: prepared.family.parentSessionId,
-        workingDirectory: identity.workingDirectory,
         resultDelivery: identity.resultDelivery,
         assignmentReceipt: prepared.assignmentReceipt,
-        assignmentTopic,
         assignment,
       }),
       {

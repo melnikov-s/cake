@@ -18,23 +18,27 @@ const hex = (id: string) => id.replaceAll("-", "").toLowerCase();
 const referenceHex = (id: string) =>
   uuid.test(id) ? hex(id) : /^project-chat:([0-9a-f]{64})$/i.exec(id)?.[1]?.toLowerCase();
 
+// A disjoint namespace keeps existing long suffixes valid. Resolve against
+// the authorized roster even if the original suffix collision later disappears.
+const alternatePattern = /^s[0-9a-z]{7}$/;
+function alternateReference(id: string) {
+  let hash = 2166136261;
+  for (const char of id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  return "s" + (hash >>> 0).toString(36).padStart(7, "0");
+}
+
 /** Agent-facing identity only. UUIDv7 prefixes are not sufficiently distinctive. */
 export function sessionReference(sessionId: string, knownSessionIds: readonly string[]): string {
   if (sessionId === CAKE_CHAT_SESSION_ID) return CAKE_CHAT_REFERENCE;
   const value = referenceHex(sessionId);
   if (!value) return sessionId;
-  const others = knownSessionIds
-    .filter((id) => id !== CAKE_CHAT_SESSION_ID && id !== sessionId)
-    .flatMap((id) => {
-      const other = referenceHex(id);
-      return other && other !== value ? [other] : [];
-    });
-  let length = 8;
-  while (length < value.length && others.some((other) => other.endsWith(value.slice(-length))))
-    length++;
-  return others.some((other) => other.endsWith(value.slice(-length)))
+  const suffix = value.slice(-8);
+  const others = knownSessionIds.filter((id) => id !== sessionId && id !== CAKE_CHAT_SESSION_ID);
+  if (!others.some((id) => id === suffix || referenceHex(id)?.endsWith(suffix))) return suffix;
+  const alternate = alternateReference(sessionId);
+  return others.some((id) => id === alternate || alternateReference(id) === alternate)
     ? sessionId
-    : value.slice(-length);
+    : alternate;
 }
 
 export type SessionReferenceResolution =
@@ -57,9 +61,14 @@ export function resolveSessionReference(
   )
     return { ok: true, sessionId: reference };
   const suffix = shortReference.exec(reference)?.[1]?.toLowerCase();
-  if (!suffix) return { ok: false, error: `Unknown session reference: ${reference}` };
+  const alternate = alternatePattern.test(reference);
+  if (!alternate && !suffix) return { ok: false, error: `Unknown session reference: ${reference}` };
   const matches = [...new Set(knownSessionIds)].filter(
-    (id) => id !== CAKE_CHAT_SESSION_ID && referenceHex(id)?.endsWith(suffix),
+    (id) =>
+      id !== CAKE_CHAT_SESSION_ID &&
+      (suffix
+        ? referenceHex(id)?.endsWith(suffix)
+        : referenceHex(id) && alternateReference(id) === reference),
   );
   const [match] = matches;
   if (matches.length === 1 && match !== undefined) return { ok: true, sessionId: match };
@@ -79,7 +88,8 @@ export function resolveSessionLinkReference(
   knownSessionIds: readonly string[],
 ): SessionReferenceResolution {
   if (knownSessionIds.includes(reference)) return { ok: true, sessionId: reference };
-  if (shortReference.test(reference)) return resolveSessionReference(reference, knownSessionIds);
+  if (shortReference.test(reference) || alternatePattern.test(reference))
+    return resolveSessionReference(reference, knownSessionIds);
   return { ok: true, sessionId: reference };
 }
 
