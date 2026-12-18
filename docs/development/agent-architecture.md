@@ -145,9 +145,7 @@ guidance retain their distinct existing routing.
 
 ## Core ownership rules
 
-- Pi owns session history, model/provider state and execution for the shipping
-  bindings. The [Cloud Agent contract](../architecture/cloud-agents.md) covers
-  a proposed separate authority. Route by authority, not the agent kind.
+- Pi owns agent sessions, transcript history, model/provider state, and execution.
   Regular Project Sessions use Pi's coding agent and JSONL history, branching,
   and compaction. Permanent Cake Chat intentionally uses Pi Durable's SDK-owned
   SQLite originals, inbox, checkpoints, and recovery; shared presentation does
@@ -156,9 +154,7 @@ guidance retain their distinct existing routing.
   projections, window and workflow state, artifacts, reviews, and other
   GUI-specific persistence. Never create a second Cake-owned copy of
   a Pi transcript.
-- `src/services/pi` owns regular-Pi session lifetime. Its
-  [Local Pi adapter](../../src/adapters/local-pi/local-pi.ts) borrows the same
-  session for admission, observation and recovery; `src/services/pi-durable`
+- `src/services/pi` is the regular-Pi Service boundary; `src/services/pi-durable`
   contains the permanent coordinator's Durable adapter. Other Cake modules use
   Cake-owned values and domain operations rather than raw SDK objects.
 - The shared backend owns Pi runtimes, filesystem access, and persistence.

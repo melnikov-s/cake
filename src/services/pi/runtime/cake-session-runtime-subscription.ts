@@ -1,5 +1,4 @@
-import type { LocalPiRuntime } from "../../../contracts/agent-runtime";
-import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import type { CakeSessionRuntimeOptions } from "./cake-session-runtime";
 import type { CakeSessionRuntimeTurnController } from "./cake-session-runtime-turn-controller";
@@ -15,16 +14,13 @@ import {
   userMessagePresentationEntryType,
 } from "./session-projection";
 import { textFromContent } from "./tool-projection";
+import { recoveryInputEntryType } from "./restart-recovery";
 import type { installPiTranscriptTopics } from "./pi-transcript-topics";
 
 /** One Pi listener and its consumption bookkeeping, owned and disposed by the runtime. */
 export function createCakeSessionRuntimeSubscription(input: {
   options: CakeSessionRuntimeOptions;
   session: AgentSession;
-  runtime: Pick<
-    LocalPiRuntime<AgentSessionEvent, unknown>,
-    "observe" | "sessionId" | "recordConsumption"
-  >;
   turnController: CakeSessionRuntimeTurnController;
   projection: RuntimeEventProjection;
   continuations: CakeSessionRuntimeContinuations;
@@ -42,7 +38,7 @@ export function createCakeSessionRuntimeSubscription(input: {
     abortPresentation,
     emitSnapshotInBackground,
   } = input;
-  const cakeSessionId = input.runtime.sessionId;
+  const cakeSessionId = session.sessionManager.getSessionId();
   let initialTranscriptPublished = !options.newSession;
   let automaticTitleForNextMessage = true;
   const captureTurnResult = createTurnResultCapture(
@@ -54,7 +50,7 @@ export function createCakeSessionRuntimeSubscription(input: {
         .findLast((entry) => entry.type === "message" && entry.message === message)?.id,
     () => session.model,
   );
-  const unsubscribe = input.runtime.observe((event) => {
+  const unsubscribe = session.subscribe((event) => {
     if (input.isDisposed()) return;
     captureTurnResult(event);
     if (event.type === "tool_execution_end") reportSlowCakeToolExecution("pi", event);
@@ -111,7 +107,12 @@ export function createCakeSessionRuntimeSubscription(input: {
         });
       const consumedTurnId = turnController.consumeUserMessage(content);
       if (consumedTurnId && !options.ephemeral)
-        input.runtime.recordConsumption(consumedTurnId, event.message.timestamp);
+        session.sessionManager.appendCustomEntry(recoveryInputEntryType, {
+          turnId: consumedTurnId,
+          timestamp: event.message.timestamp,
+          // Queue timestamps describe admission; this callback is Pi agent-loop consumption.
+          consumedAt: Date.now(),
+        });
       const presentation = projection.consumeUserPresentation(content);
       if (consumedTurnId || presentation) input.topics?.consume(event.message, internal);
       if (presentation?.renderUserMessageAsMarkdown)

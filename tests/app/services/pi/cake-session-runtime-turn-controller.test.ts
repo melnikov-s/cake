@@ -1,4 +1,3 @@
-import { bindLocalPi } from "../../../../src/adapters/local-pi/local-pi";
 import {
   SessionManager,
   SettingsManager,
@@ -68,7 +67,6 @@ function createFixture(
   const emitPart = vi.fn();
   const controller = createCakeSessionRuntimeTurnController({
     session,
-    runtime: bindLocalPi(session, true),
     isDisposed: () => false,
     allowInputCommands: true,
     beforeIdleTurn,
@@ -86,34 +84,6 @@ function createFixture(
 }
 
 describe("CakeSessionRuntime turn controller", () => {
-  it("settles extension-handled input even while an unrelated run is streaming", async () => {
-    const { controller } = createFixture({
-      isStreaming: true,
-      prompt: async (_, options) => options?.preflightResult?.("handled"),
-    });
-    await controller.prompt("Extension input", "steer", [], false, "handled");
-    expect(controller.executingTurnIds()).toEqual([]);
-  });
-
-  it("never mistakes queued admission or an empty display queue for settlement", async () => {
-    const admitted = deferred();
-    const { controller } = createFixture({
-      prompt: async (_, options) => {
-        options?.preflightResult?.("queued");
-        admitted.resolve();
-      },
-    });
-    const settled = vi.fn();
-    const pending = controller.prompt("Next", "follow-up", [], false, "next").then(settled);
-    await admitted.promise;
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(settled).not.toHaveBeenCalled();
-    expect(controller.consumeUserMessage("Next")).toBe("next");
-    controller.settleTurn();
-    await pending;
-    expect(settled).toHaveBeenCalledOnce();
-  });
-
   it("holds only undispatched inputs when the agent has already claimed a queue head", async () => {
     const displayed = ["Already claimed", "Still waiting"];
     // Pi may pull a message before it publishes message_start/end and removes
@@ -246,51 +216,6 @@ describe("CakeSessionRuntime turn controller", () => {
     expect(session.prompt).toHaveBeenCalledOnce();
   });
 
-  it("keeps a rejected native recovery unconfirmed rather than reporting terminal failure", async () => {
-    const { controller } = createFixture({
-      sendCustomMessage: async () => {
-        throw new Error("No acknowledgement");
-      },
-    });
-    await expect(controller.resume("turn", "Continue")).rejects.toMatchObject({
-      name: "RecoveryUncertainError",
-      cause: { message: "No acknowledgement" },
-    });
-    expect(controller.executingTurnIds()).toEqual([]);
-  });
-
-  it("a second Stop also fences a recovery continuation waiting for cleanup", async () => {
-    const cleanup = deferred();
-    const sendCustomMessage = vi.fn(async () => undefined);
-    const { controller } = createFixture({ abort: () => cleanup.promise, sendCustomMessage });
-    await controller.abort();
-    const resuming = controller.resume("turn", "Continue");
-    await controller.abort();
-    cleanup.resolve();
-    await expect(resuming).rejects.toBeInstanceOf(TurnCanceledError);
-    expect(sendCustomMessage).not.toHaveBeenCalled();
-    expect(controller.executingTurnIds()).toEqual([]);
-  });
-
-  it("cancels a started prompt even when Stop precedes user consumption", async () => {
-    const started = deferred();
-    const release = deferred();
-    const { controller } = createFixture({
-      prompt: async (_, options) => {
-        options?.preflightResult?.("started");
-        started.resolve();
-        await release.promise;
-      },
-      abort: async () => release.resolve(),
-    });
-    const sending = controller.prompt("Stop me", "prompt", [], false, "first");
-    await started.promise;
-    await controller.abort();
-    await expect(sending).rejects.toBeInstanceOf(TurnCanceledError);
-    await controller.waitForStop();
-    expect(controller.executingTurnIds()).toEqual([]);
-  });
-
   it("a second Stop prevents input waiting on cleanup from resuming", async () => {
     const cleanup = deferred();
     const { controller, session, abortSettled } = createFixture({ abort: () => cleanup.promise });
@@ -390,10 +315,7 @@ describe("CakeSessionRuntime turn controller", () => {
     async (outcome) => {
       const navigation = deferred();
       const delivered = deferred();
-      const prompt = vi.fn<AgentSession["prompt"]>(async (_, options) => {
-        options?.preflightResult?.("handled");
-        delivered.resolve();
-      });
+      const prompt = vi.fn<AgentSession["prompt"]>(async () => delivered.resolve());
       const { controller, session } = createFixture({
         model: { ...durableModel, input: ["text", "image"] },
         prompt,
@@ -1051,7 +973,6 @@ describe("CakeSessionRuntime turn controller", () => {
     const { controller, session } = createFixture();
     const preparedController = createCakeSessionRuntimeTurnController({
       session,
-      runtime: bindLocalPi(session, true),
       isDisposed: () => false,
       allowInputCommands: true,
       beforeIdleTurn: () => preparation.promise,

@@ -48,9 +48,8 @@ export function createCakeToolDefinition(
   definitions: readonly CakeOperationDefinition[],
   onRegistry?: (registry: CakeOperationRegistry) => void,
   projectResult?: (value: JsonValue, signal: AbortSignal) => Promise<JsonValue>,
-  boundSession?: () => string | undefined,
 ): ToolDefinition {
-  const registry = new CakeOperationRegistry(definitions, projectResult, boundSession);
+  const registry = new CakeOperationRegistry(definitions, projectResult);
   onRegistry?.(registry);
   return {
     name: "cake",
@@ -91,7 +90,6 @@ export function createCakeToolDefinition(
 
 function createCakeGatewayExtension(
   definitions: (pi: CakeOperationHost) => CakeOperationDefinition[],
-  boundSession: () => string | undefined,
   onRegistry?: (registry: CakeOperationRegistry) => void,
   projectResult?: (value: JsonValue, signal: AbortSignal) => Promise<JsonValue>,
 ): InlineExtension {
@@ -101,9 +99,7 @@ function createCakeGatewayExtension(
       on: (event, handler) =>
         pi.on(event, (input) => handler({ systemPrompt: input.systemPrompt })),
     };
-    pi.registerTool(
-      createCakeToolDefinition(definitions(host), onRegistry, projectResult, boundSession),
-    );
+    pi.registerTool(createCakeToolDefinition(definitions(host), onRegistry, projectResult));
   };
 }
 
@@ -237,7 +233,6 @@ export async function createCakeSessionRuntimeCapabilities(input: {
             ({ provider, id }) => ({ provider, id }),
           ),
       }) ?? [],
-    () => runtimeIdentity.sessionId,
     captureOperationRegistry,
     options.sessionReferences?.project,
   );

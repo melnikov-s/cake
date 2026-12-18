@@ -481,7 +481,6 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         shared: SharedRuntime,
         input: RuntimeRecoveryInput,
         paused = false,
-        generation?: number,
       ) {
         const profile = shared.profile;
         if (profile === "DiscussionSession") return;
@@ -494,9 +493,6 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         yield* recoveryGate.withPermit(
           Effect.gen(function* () {
             const previous = yield* recoveryStorage.get(shared.runtime.sessionId);
-            // A Stop that won this gate must not be overwritten by a late
-            // admission. The runner will settle the canceled key without Pi.
-            if (generation !== shared.runtime.admissionGeneration?.()) return;
             yield* recoveryStorage.update({
               sessionId: shared.runtime.sessionId,
               workingDirectory: shared.workingDirectory,

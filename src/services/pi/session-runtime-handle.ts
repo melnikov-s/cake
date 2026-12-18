@@ -42,7 +42,6 @@ import {
   type PiSessionUpdate,
 } from "./CakeSessionRuntimes";
 import type { CakeSessionRuntime } from "./runtime/cake-session-runtime";
-import { RecoveryUncertainError } from "../../control-plane/coordinator/recover-turn";
 import { TurnCanceledError, TurnDetachedError } from "./runtime/RuntimeTurnCompletion";
 import type { SharedRuntime } from "./session-runtime-registry";
 import {
@@ -82,7 +81,6 @@ export function createSessionRuntimeHandle(input: {
     shared: SharedRuntime,
     input: RuntimeRecoveryInput,
     paused?: boolean,
-    generation?: number,
   ) => Effect.Effect<void, unknown>;
   readonly removeRecoveryInput: (
     sessionId: string,
@@ -114,9 +112,7 @@ export function createSessionRuntimeHandle(input: {
         ? recovered.failure.message
         : record?.state === "blocked"
           ? (record.issue ?? "Cannot resume this session")
-          : record?.state === "stopped"
-            ? record.issue
-            : undefined;
+          : undefined;
     if (!issue) return value;
     return {
       ...value,
@@ -279,7 +275,6 @@ export function createSessionRuntimeHandle(input: {
     );
 
   const startTurnUnlocked = Effect.fn("CakeSessionRuntimes.startTurnUnlocked")(function* (
-    generation: number | undefined,
     delivery: "prompt" | "steer" | "follow-up",
     text: string,
     attachments: ReadonlyArray<Attachment>,
@@ -392,44 +387,18 @@ export function createSessionRuntimeHandle(input: {
         return next;
       });
       retained.turnResults.delete(turnId);
-      yield* Effect.logWarning("Accepted input has no confirmed outcome", {
+      yield* Effect.logWarning("Runtime closed before its accepted input settled", {
         sessionId: retained.runtime.sessionId,
         turnId,
         message,
       });
       yield* options.onTurnActivityChanged ?? Effect.void;
     });
-    const blockRecovery = Effect.fn("CakeSessionRuntimes.blockRecovery")(function* (
-      message: string,
-    ) {
-      yield* recoveryGate
-        .withPermit(
-          Effect.gen(function* () {
-            const record = yield* recoveryStorage.get(retained.runtime.sessionId);
-            if (record?.inputs.some((item) => item.turnId === turnId))
-              yield* recoveryStorage.update({
-                ...record,
-                state: record.state === "stopped" ? "stopped" : "blocked",
-                issue: message,
-              });
-          }),
-        )
-        .pipe(
-          Effect.catch((error) =>
-            Effect.logError("Could not save recovery issue", { turnId, error }),
-          ),
-          Effect.ensuring(detach(message)),
-        );
-    });
     const finished = yield* Deferred.make<void, PiSessionError>();
     // Input the user withdrew (abort, removed queue row, cleared queue) is a
     // cancellation of accepted work, not a failure of the session.
     const run = Effect.tryPromise({
       try: () => {
-        // Stop must not wait for admission I/O. Check again inside the fork,
-        // after the intent write and immediately before crossing into Pi.
-        if (generation !== retained.runtime.admissionGeneration?.())
-          throw new TurnCanceledError("Session was aborted during admission");
         return paused && retained.runtime.restoreInput
           ? retained.runtime.restoreInput(
               recovered ?? {
@@ -460,21 +429,19 @@ export function createSessionRuntimeHandle(input: {
       Effect.matchEffect({
         onSuccess: () => settle("complete"),
         onFailure: (cause) =>
-          cause instanceof RecoveryUncertainError
-            ? blockRecovery(cause.message)
-            : cause instanceof TurnDetachedError
-              ? detach(cause.message)
-              : (cause instanceof TurnCanceledError
-                  ? settle("aborted")
-                  : settle("failed", messageOf(cause))
-                ).pipe(
-                  Effect.andThen(
-                    Deferred.fail(
-                      finished,
-                      new PiSessionError({ operation: delivery, message: messageOf(cause) }),
-                    ),
+          cause instanceof TurnDetachedError
+            ? detach(cause.message)
+            : (cause instanceof TurnCanceledError
+                ? settle("aborted")
+                : settle("failed", messageOf(cause))
+              ).pipe(
+                Effect.andThen(
+                  Deferred.fail(
+                    finished,
+                    new PiSessionError({ operation: delivery, message: messageOf(cause) }),
                   ),
                 ),
+              ),
       }),
       Effect.ensuring(Scope.close(turnScope, Exit.void)),
     );
@@ -519,7 +486,6 @@ export function createSessionRuntimeHandle(input: {
             ...(automaticTitle === undefined ? null : { automaticTitle }),
           },
           paused,
-          generation,
         ).pipe(sessionError(delivery));
         if (delivery !== "follow-up") {
           const alreadyWorking =
@@ -648,12 +614,10 @@ export function createSessionRuntimeHandle(input: {
   });
 
   const recoverInputs = Effect.fn("CakeSessionRuntimes.recoverInputs")(function* (
-    generation: number | undefined,
     inputs: ReadonlyArray<RuntimeRecoveryInput>,
     paused = false,
   ) {
-    if (generation !== shared.runtime.admissionGeneration?.()) return;
-    const recovery = yield* recoveryGate
+    yield* recoveryGate
       .withPermit(
         Effect.gen(function* () {
           const record = yield* recoveryStorage.get(shared.runtime.sessionId);
@@ -662,17 +626,11 @@ export function createSessionRuntimeHandle(input: {
               ...Struct.omit(record, ["issue"]),
               state: paused ? "stopped" : "active",
             });
-          return record;
         }),
       )
       .pipe(sessionError("recover"));
-    // A stale startup snapshot cannot unpause a newer Stop.
-    if (shared.runtime.admissionGeneration && recovery?.state === "stopped" && !paused) return;
-    for (const input of inputs) {
-      if (generation !== shared.runtime.admissionGeneration?.()) break;
-      if (recovery?.canceledInputIds?.includes(input.turnId)) continue;
+    for (const input of inputs)
       yield* startTurn(
-        generation,
         paused ? "follow-up" : input.delivery,
         input.text,
         input.attachments,
@@ -683,11 +641,9 @@ export function createSessionRuntimeHandle(input: {
         input,
         paused,
       );
-    }
   });
 
-  const deliverLocked = Effect.fn("CakeSessionRuntimes.deliverInput")(function* (
-    generation: number | undefined,
+  const deliverInput = Effect.fn("CakeSessionRuntimes.deliverInput")(function* (
     delivery: "prompt" | "steer" | "follow-up",
     text: string,
     attachments: ReadonlyArray<Attachment>,
@@ -710,10 +666,9 @@ export function createSessionRuntimeHandle(input: {
     ) {
       // Continue the original turns and their reporting obligations. A
       // continuation is not a user stop and must not publish an abort.
-      yield* recoverInputs(generation, record.inputs);
+      yield* recoverInputs(record.inputs);
     }
     return yield* startTurn(
-      generation,
       delivery,
       text,
       attachments,
@@ -727,18 +682,7 @@ export function createSessionRuntimeHandle(input: {
       internal,
       resumeQueue,
     );
-  });
-
-  // Capture before waiting for the edit permit: Stop bypasses that permit.
-  const withAdmission =
-    <Args extends unknown[], A, E>(
-      run: (generation: number | undefined, ...args: Args) => Effect.Effect<A, E>,
-    ) =>
-    (...args: Args) =>
-      Effect.suspend(() =>
-        shared.queueEdits.withPermit(run(shared.runtime.admissionGeneration?.(), ...args)),
-      );
-  const deliverInput = withAdmission(deliverLocked);
+  }, shared.queueEdits.withPermit);
 
   return {
     modelSwitchStatus: () =>
@@ -864,13 +808,7 @@ export function createSessionRuntimeHandle(input: {
                       );
                       receipt.stage = "continue";
                       if (running) {
-                        receipt.turnId = yield* startTurnUnlocked(
-                          shared.runtime.admissionGeneration?.(),
-                          "prompt",
-                          "Continue.",
-                          [],
-                          false,
-                        );
+                        receipt.turnId = yield* startTurnUnlocked("prompt", "Continue.", [], false);
                       }
                       yield* (options.onSessionChanged ?? Effect.void).pipe(
                         sessionError("switchModel.publish"),
@@ -913,7 +851,8 @@ export function createSessionRuntimeHandle(input: {
         input.internal,
         input.resumeQueue,
       ),
-    recover: withAdmission(recoverInputs),
+    recover: (inputs, paused = false) =>
+      recoverInputs(inputs, paused).pipe(shared.queueEdits.withPermit),
     currentTurnIds: () =>
       Ref.get(shared.activeTurns).pipe(Effect.map((turns) => [...turns.keys()])),
     profile: shared.profile,

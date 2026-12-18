@@ -1,7 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { bindLocalPi } from "../../../src/adapters/local-pi/local-pi";
-import { recoverTurn } from "../../../src/control-plane/coordinator/recover-turn";
-import type { AgentSession, SessionEntry } from "@earendil-works/pi-coding-agent";
+import { describe, expect, it } from "vitest";
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { encodeCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import {
@@ -65,85 +63,6 @@ const result = () =>
   });
 
 describe("restart transcript reconciliation", () => {
-  it("does not resubmit a malformed or conflicting native receipt", async () => {
-    for (const entries of [
-      [{ ...marker(), data: { turnId: "turn" } }, user()],
-      [marker(), message({ role: "user", content: "another", timestamp: 42 })],
-      [marker(), assistant()],
-    ]) {
-      const sessionManager = { getSessionId: () => "session", getBranch: () => entries };
-      const runtime = bindLocalPi({ sessionManager } as unknown as AgentSession, true);
-      const actions = { sendPending: vi.fn(), resume: vi.fn(), settled: vi.fn() };
-      await expect(recoverTurn(runtime, "turn", actions)).rejects.toThrow("not resent");
-      expect(actions.sendPending).not.toHaveBeenCalled();
-      expect(actions.resume).not.toHaveBeenCalled();
-      expect(actions.settled).not.toHaveBeenCalled();
-    }
-  });
-
-  it.each(["pending", "resume", "uncertain"] as const)(
-    "requires terminal evidence after resume, not %s",
-    async (kind) => {
-      const after = { kind, instruction: "continue", reason: "unconfirmed branch" };
-      const inspect = vi
-        .fn()
-        .mockReturnValueOnce({ kind: "resume", instruction: "check" })
-        .mockReturnValue(after);
-      const actions = { sendPending: vi.fn(), resume: vi.fn(), settled: vi.fn() };
-      await expect(recoverTurn({ inspect }, "turn", actions)).rejects.toMatchObject({
-        name: "RecoveryUncertainError",
-      });
-      expect(actions.resume).toHaveBeenCalledExactlyOnceWith("check");
-      expect(actions.sendPending).not.toHaveBeenCalled();
-      expect(actions.settled).not.toHaveBeenCalled();
-    },
-  );
-
-  it("keeps a token-limited answer attached to its original failed turn", () => {
-    const cutOff = assistant({ stopReason: "length" });
-    expect(
-      restartDecision([marker(), user(), cutOff, marker("next"), user(), assistant()], "turn"),
-    ).toMatchObject({
-      kind: "settled",
-      result: { entryId: cutOff.id, stopReason: "length" },
-    });
-  });
-
-  it("never resends a consumed input from a different native branch", async () => {
-    const sessionManager = {
-      getSessionId: () => "session",
-      getBranch: () => [],
-      getEntries: () => [marker(), user(), assistant()],
-    };
-    const runtime = bindLocalPi({ sessionManager } as unknown as AgentSession, true);
-    const actions = { sendPending: vi.fn(), resume: vi.fn(), settled: vi.fn() };
-    await expect(recoverTurn(runtime, "turn", actions)).rejects.toThrow("another branch");
-    expect(actions.sendPending).not.toHaveBeenCalled();
-    expect(actions.resume).not.toHaveBeenCalled();
-    expect(actions.settled).not.toHaveBeenCalled();
-  });
-
-  it("hands uncertain tool effects to a continuation once and reuses the persisted answer", async () => {
-    const branch = [marker(), user(), call()];
-    const sessionManager = { getSessionId: () => "session", getBranch: () => branch };
-    const runtime = bindLocalPi({ sessionManager } as unknown as AgentSession, true);
-    const actions = {
-      sendPending: vi.fn(),
-      resume: vi.fn(async () => {
-        branch.push(result(), assistant());
-      }),
-      settled: vi.fn(),
-    };
-    await recoverTurn(runtime, "turn", actions);
-    await recoverTurn(runtime, "turn", actions);
-    expect(actions.sendPending).not.toHaveBeenCalled();
-    expect(actions.resume).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("mutate"));
-    expect(actions.settled).toHaveBeenCalledTimes(2);
-    expect(actions.settled).toHaveBeenLastCalledWith(
-      expect.objectContaining({ text: "Done", entryId: branch.at(-1)?.id }),
-    );
-  });
-
   it("requires Pi consumption metadata plus the persisted input, and preserves delivery time across restart", () => {
     const consumed: SessionEntry = {
       ...marker(),

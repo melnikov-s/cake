@@ -103,17 +103,16 @@ import {
   activeCompactionNotice,
   createCakeSessionRuntimeEventProjection,
 } from "./cake-session-runtime-event-projection";
-import { bindLocalPi } from "../../../adapters/local-pi/local-pi";
-import { TurnCanceledError } from "./RuntimeTurnCompletion";
-import {
-  recoverTurn,
-  RecoveryUncertainError,
-} from "../../../control-plane/coordinator/recover-turn";
 import { projectCakeSessionRuntimeSnapshot } from "./cake-session-runtime-snapshot";
 import { createCakeSessionRuntimeTurnController } from "./cake-session-runtime-turn-controller";
 import { createCakeSessionRuntimeRecovery } from "./cake-session-runtime-recovery";
 import type { RuntimeRecoveryInput } from "../../storage/RuntimeRecoveryStorage";
-import { restartResumePrompt, unfinishedTools } from "./restart-recovery";
+import {
+  consumedInputAt,
+  restartDecision,
+  restartResumePrompt,
+  unfinishedTools,
+} from "./restart-recovery";
 import type { ScheduledInputReceipt } from "../../../contracts/scheduled-messages/scheduled-input-receipt";
 import {
   createCakeSessionRuntimeResourceLifecycle,
@@ -282,8 +281,6 @@ export interface CakeSessionRuntime {
   /** Returns Pi's live turn state without assembling a ConversationSnapshot. */
   readonly streaming: boolean;
   executingTurnIds?(): ReadonlyArray<string>;
-  /** Changes synchronously on Stop, even before Pi starts a run. */
-  admissionGeneration?(): number;
   recoverInput?(input: RuntimeRecoveryInput): Promise<void>;
   restoreInput?(input: RuntimeRecoveryInput): Promise<void>;
   hasConsumedInput?(turnId: string): boolean;
@@ -507,8 +504,7 @@ export async function createCakeSessionRuntime(
   );
   if (options.messageBoardControl)
     observeMessageBoardRequests(session, options.messageBoardControl);
-  const runtime = bindLocalPi(session, !options.reportOnly);
-  const cakeSessionId = runtime.sessionId;
+  const cakeSessionId = session.sessionManager.getSessionId();
   configurationState.attachModel(session.model);
   configurationState.attachSession(session.sessionManager);
   if (launch) {
@@ -693,7 +689,6 @@ export async function createCakeSessionRuntime(
 
   const turnController = createCakeSessionRuntimeTurnController({
     session,
-    runtime,
     isDisposed: () => disposed,
     allowInputCommands: !options.reportOnly,
     onTurnStarted: () => {
@@ -759,7 +754,9 @@ export async function createCakeSessionRuntime(
       } else {
         if (!resources.commandCatalog().some((item) => item.name === name))
           throw new Error(`Command /${name} is no longer available`);
-        await recovery.withResponseRetries(() => runtime.send({ text: command, images: [] }));
+        await recovery.withResponseRetries(() =>
+          session.prompt(command, { source: "interactive" }),
+        );
       }
     },
   });
@@ -800,7 +797,6 @@ export async function createCakeSessionRuntime(
     options,
     topics,
     session,
-    runtime,
     turnController,
     projection,
     continuations,
@@ -886,59 +882,48 @@ export async function createCakeSessionRuntime(
       return exportRegularSideChatHistory(cakeSessionId, session.sessionManager.getBranch());
     },
     snapshot: () => makeSnapshot(),
-    async restoreInput(input) {
-      // A crash between persisting Stop and removing its executing key can
-      // leave both that key and genuine queued drafts in the stopped record.
-      const evidence = runtime.inspect(input.turnId);
-      if (evidence.kind === "settled") {
-        options.onTurnResult?.(input.turnId, evidence.result);
-        return;
-      }
-      if (evidence.kind === "uncertain") throw new RecoveryUncertainError(evidence.reason);
-      if (evidence.kind === "resume") throw new TurnCanceledError("Session was stopped");
-      return turnController.restorePending({ ...input, attachments: [...input.attachments] });
-    },
+    restoreInput: (input) =>
+      turnController.restorePending({ ...input, attachments: [...input.attachments] }),
     pendingRecoveryInputs: turnController.pendingRecoveryInputs,
     cancelScheduledInput: (turnId) => turnController.cancelScheduledInput(turnId),
     async scheduledInputReceipt(turnId) {
-      const consumedAt = runtime.consumedAt(turnId);
+      const consumedAt = consumedInputAt(session.sessionManager.getEntries(), turnId);
       return consumedAt === undefined ? undefined : { status: "consumed", consumedAt };
     },
-    hasConsumedInput: runtime.hasConsumedInput,
+    hasConsumedInput(turnId) {
+      return restartDecision(session.sessionManager.getEntries(), turnId).kind !== "pending";
+    },
     hasAdmittedInput: async (turnId) =>
       hasAntigravityAdmission(session.sessionManager.getEntries(), turnId),
     async recoverInput(input) {
       assertModelAvailable();
-      return recoverTurn(runtime, input.turnId, {
-        sendPending: async () => {
-          try {
-            await turnController.prompt(
-              input.text,
-              input.delivery,
-              [...input.attachments],
-              input.markdown,
-              input.turnId,
-              input.presentationMode,
-              input.responseMode,
-              input.internal,
-            );
-          } catch (cause) {
-            if (cause instanceof TurnCanceledError) throw cause;
-            // A failed preflight (e.g. missing auth) must not consume the
-            // only copy of a pending input. Reinspect Pi on the next attach.
-            throw new RecoveryUncertainError(
-              "Pi could not confirm delivery of the saved input. " +
-                (cause instanceof Error ? cause.message : String(cause)),
-              { cause },
-            );
-          }
-        },
-        pendingInstruction: /^[!/]/.test(input.text)
-          ? restartResumePrompt([], input.text)
-          : undefined,
-        resume: (instruction) => turnController.resume(input.turnId, instruction),
-        settled: (result) => options.onTurnResult?.(input.turnId, result),
-      });
+      const decision = restartDecision(session.sessionManager.getBranch(), input.turnId);
+      if (decision.kind === "settled") {
+        options.onTurnResult?.(input.turnId, decision.result);
+        return;
+      }
+      if (decision.kind === "pending" && !/^[!/]/.test(input.text)) {
+        await turnController.prompt(
+          input.text,
+          input.delivery,
+          [...input.attachments],
+          input.markdown,
+          input.turnId,
+          input.presentationMode,
+          input.responseMode,
+          input.internal,
+        );
+        return;
+      }
+      await turnController.resume(
+        input.turnId,
+        restartResumePrompt(
+          decision.kind === "resume" ? decision.interruptedTools : [],
+          decision.kind === "pending" ? input.text : undefined,
+        ),
+      );
+      const settled = restartDecision(session.sessionManager.getBranch(), input.turnId);
+      if (settled.kind === "settled") options.onTurnResult?.(input.turnId, settled.result);
     },
     compact: native(turnController.compact),
     compactIfIdle: (instructions) =>
@@ -1031,7 +1016,6 @@ export async function createCakeSessionRuntime(
     },
     assertModelAvailable,
     executingTurnIds: turnController.executingTurnIds,
-    admissionGeneration: turnController.admissionGeneration,
     async prompt(
       text,
       delivery,
@@ -1051,8 +1035,7 @@ export async function createCakeSessionRuntime(
       const interruptedTools = !session.isStreaming
         ? unfinishedTools(session.sessionManager.getBranch())
         : [];
-      if (interruptedTools.length) {
-        const generation = turnController.admissionGeneration();
+      if (interruptedTools.length)
         await session.sendCustomMessage(
           {
             customType: "cake.restart-recovery",
@@ -1061,9 +1044,6 @@ export async function createCakeSessionRuntime(
           },
           { triggerTurn: false },
         );
-        if (generation !== turnController.admissionGeneration())
-          throw new TurnCanceledError("Session was aborted");
-      }
       return turnController.prompt(
         text,
         delivery,
@@ -1193,7 +1173,7 @@ export async function createCakeSessionRuntime(
       });
       disposePromise = shutdownDiagnostics.promise("pi.dispose", resource, async () => {
         try {
-          await shutdownDiagnostics.promise("pi.abort", resource, () => runtime.abort());
+          await shutdownDiagnostics.promise("pi.abort", resource, () => session.abort());
           // An already-running reload owns its own shutdown. Let it retire
           // before shutting down the final extension runtime.
           await shutdownDiagnostics.promise("pi.drainReloads", resource, () =>

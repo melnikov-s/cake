@@ -44,11 +44,6 @@ APIs, queue durability, or restart behavior. Cake Chat's bounded summary memory
 uses the same Durable SDK storage authority; regular Project Session execution
 remains with the coding agent.
 
-The [Cloud Agent contract](./cloud-agents.md) separates integration kind
-from conversation authority. Its provider-owned session is a proposed
-additional binding, not a Pi provider, a remote desktop connection, or an
-enabled product feature. The table below describes shipping authorities.
-
 ## Sources of truth
 
 Every durable fact has exactly one authority. Identity, runtime lifetime, and
@@ -81,9 +76,8 @@ projections needed by a surface. References do not transfer ownership.
 
 ### Conversation invariants
 
-- Every materialized Cake Session has exactly one Conversation and one history
-  authority. All shipping bindings use one Pi Session. Releasing a runtime or
-  observation does not delete it.
+- Every materialized Cake Session has exactly one Conversation backed by exactly
+  one Pi Session. Releasing a runtime or observation does not delete it.
 - Transcript scroll ownership belongs to the reader. Every chat surface renders
   `ChatTranscript` on Legend List (`@legendapp/list`, unpatched). The list does
   the scrolling: `maintainScrollAtEnd` pins the end while following, and

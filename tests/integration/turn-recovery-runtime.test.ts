@@ -127,58 +127,6 @@ async function createFixtureRuntime(
 }
 
 describe("response retry and recovery", () => {
-  it("Stop during a real Pi input hook cancels late admission before model execution and releases the next prompt", async () => {
-    const directory = await createTemporaryDirectory();
-    const provider = await registerFixtureProvider(directory, (_index, response) => {
-      response.writeHead(200, { "content-type": "text/event-stream" });
-      response.write(sseChunk({ role: "assistant", content: "Next answer" }));
-      response.write(sseChunk({}, "stop"));
-      response.end("data: [DONE]\\n\\n");
-    });
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    cleanupReleases.push(release.resolve);
-    const gate = createServer((_request, response) => {
-      entered.resolve();
-      void release.promise.then(() => response.end("ok"));
-    });
-    servers.push(gate);
-    await new Promise<void>((resolve) => gate.listen(0, "127.0.0.1", resolve));
-    const port = (gate.address() as AddressInfo).port;
-    await writeFile(
-      join(directory, ".pi", "extensions", "hold-input.ts"),
-      `export default function(pi) {
-        pi.on("input", async event => {
-          if (event.text.includes("Hold this")) await fetch("http://127.0.0.1:${port}/");
-          return {action:"continue"};
-        });
-      }`,
-    );
-    const { runtime } = await createFixtureRuntime(directory);
-    await runtime.prompt("Accepted earlier", "prompt", [], false, "accepted");
-    const first = runtime
-      .prompt("Hold this", "prompt", [], false, "held")
-      .catch((error: unknown) => error);
-    await entered.promise;
-    await runtime.abort({ by: "user" });
-    const next = runtime.prompt("Next", "prompt", [], false, "next");
-    expect(provider.requestCount()).toBe(1);
-    release.resolve();
-    expect(await first).toMatchObject({ name: "TurnCanceledError" });
-    await next;
-    expect(provider.requestCount()).toBe(2);
-    const body = provider.requestBodies()[1];
-    expect(body).toContain("Next");
-    expect(body).toContain("Accepted earlier");
-    expect(body).not.toContain("Hold this");
-    const saved = await readFile(runtime.sessionFile, "utf8");
-    expect(saved).toContain("Accepted earlier");
-    expect(saved).toContain("Next");
-    expect(saved).not.toContain("Hold this");
-    expect(runtime.hasConsumedInput?.("held")).toBe(false);
-    expect(runtime.executingTurnIds?.()).toEqual([]);
-  }, 15000);
-
   it.each([
     "play",
     "play while busy",
@@ -445,36 +393,6 @@ describe("response retry and recovery", () => {
       expect(provider.requestCount()).toBe(2);
     },
   );
-  it("Stop interrupts a running recovery without reporting completion or restoring consumed input as a draft", async () => {
-    const directory = await createTemporaryDirectory();
-    const started = Promise.withResolvers<void>();
-    const provider = await registerFixtureProvider(directory, (_, response) => {
-      response.writeHead(200, { "content-type": "text/event-stream" });
-      response.write(sseChunk({ role: "assistant", content: "Inspecting" }));
-      started.resolve();
-    });
-    const { runtime } = await createFixtureRuntime(directory);
-    const input = {
-      turnId: "uncertain-command",
-      text: "!echo uncertain",
-      delivery: "prompt" as const,
-      attachments: [],
-      markdown: false,
-    };
-    const recovering = runtime.recoverInput!(input).catch((error: unknown) => error);
-    await started.promise;
-    expect(runtime.executingTurnIds?.()).toEqual([input.turnId]);
-    await runtime.abort({ by: "user" });
-    await runtime.waitForStop?.();
-    expect(await recovering).toMatchObject({ name: "TurnCanceledError" });
-    await expect(runtime.restoreInput?.(input)).rejects.toMatchObject({
-      name: "TurnCanceledError",
-    });
-    expect(runtime.pendingRecoveryInputs?.()).toEqual([]);
-    expect(runtime.executingTurnIds?.()).toEqual([]);
-    expect(provider.requestCount()).toBe(1);
-  });
-
   for (const shutdown of ["clean quit", "crash"] as const) {
     it(`recovers ${shutdown} once from the saved Pi branch without duplicating the user input`, async () => {
       const directory = await createTemporaryDirectory();
@@ -543,11 +461,6 @@ describe("response retry and recovery", () => {
       runtimes.push(reopened);
       // Opening/observing a session does not admit a turn.
       expect((await reopened.snapshot()).streaming).toBe(false);
-      expect(provider.requestCount()).toBe(1);
-      await expect(reopened.restoreInput?.(input)).rejects.toMatchObject({
-        name: "TurnCanceledError",
-      });
-      expect(reopened.pendingRecoveryInputs?.()).toEqual([]);
       expect(provider.requestCount()).toBe(1);
       await reopened.recoverInput?.(input);
       expect(provider.requestCount()).toBe(3);
