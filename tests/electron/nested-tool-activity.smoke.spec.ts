@@ -120,7 +120,7 @@ export default (pi) => {
     const configuration = page.getByRole("button", { name: "Model configuration", exact: true });
     await configuration.click();
     await page.getByLabel("Search presets and models").fill("Fixture");
-    await page.getByRole("button", { name: "Fixture fixture", exact: true }).click();
+    await page.getByRole("button", { name: "Fixture nested-fixture/fixture", exact: true }).click();
     await page.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(configuration).toContainText("Fixture");
     await composer.click();

@@ -3,6 +3,7 @@ import type { PresetContext } from "../../contracts/model-presets/preset-context
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { observer } from "r-state-tree/react";
 import { cn } from "@/lib/utils";
+import { modelSearchTerms, rankModelMatches } from "@/lib/model-picker-search";
 import type {
   ModelOption,
   ModelPreset,
@@ -197,7 +198,8 @@ export const ModelPicker = observer(function ModelPicker({
     !configuration.fastMode,
   );
 
-  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const searchTerms = useMemo(() => modelSearchTerms(query), [query]);
+  const searching = searchTerms.length > 0;
   const filteredPresets = useMemo((): PresetEntry[] => {
     if (!open || view !== "models") return [];
     const entries: PresetEntry[] = presets.map((preset) => ({
@@ -220,32 +222,29 @@ export const ModelPicker = observer(function ModelPicker({
         fastMode: false,
         active: utilityActive,
       });
-    return entries.filter(
-      (entry) =>
-        !isRetiredModel(entry) &&
-        `${entry.name} ${entry.provider} ${entry.modelId} ${entry.thinkingLevel}`
-          .toLocaleLowerCase()
-          .includes(normalizedQuery),
-    );
-  }, [open, view, presets, activePreset?.id, utilityModel, utilityActive, normalizedQuery]);
+    const available = entries.filter((entry) => !isRetiredModel(entry));
+    return searchTerms.length
+      ? rankModelMatches(available, searchTerms, (entry) => ({
+          names: [entry.name, entry.modelId],
+          qualifiers: [entry.provider, entry.thinkingLevel],
+        }))
+      : available;
+  }, [open, view, presets, activePreset?.id, utilityModel, utilityActive, searchTerms]);
 
-  // Runtime labels and IDs can change without changing the group reference.
-  // Read them in the observer on each search render, not behind a React memo.
-  const filteredGroups =
-    !open || view !== "models"
-      ? emptyGroups
-      : !normalizedQuery
-        ? visibleGroups
-        : visibleGroups
-            .map((group) => ({
-              ...group,
-              models: group.models.filter((model) =>
-                `${model.name} ${pickerModelId(model)} ${group.name}`
-                  .toLocaleLowerCase()
-                  .includes(normalizedQuery),
-              ),
-            }))
-            .filter((group) => group.models.length > 0);
+  let filteredGroups = open && view === "models" ? visibleGroups : emptyGroups;
+  if (searching && filteredGroups.length) {
+    // Read runtime labels and IDs in the observer: they can change without a new group reference.
+    const candidates = visibleGroups.flatMap((group) =>
+      group.models.map((model) => ({ model, group })),
+    );
+    const matches = rankModelMatches(candidates, searchTerms, ({ model, group }) => ({
+      names: [model.name, pickerModelId(model)],
+      qualifiers: [group.name, model.provider],
+    }));
+    filteredGroups = matches.length
+      ? [{ id: "search-results", name: "Models", models: matches.map(({ model }) => model) }]
+      : emptyGroups;
+  }
 
   const activeName =
     (isRetiredModel(configuration) ? retiredModelName : undefined) ??
@@ -593,9 +592,9 @@ export const ModelPicker = observer(function ModelPicker({
                       const modelId = pickerModelId(model);
                       return (
                         <NavItem
-                          key={modelId}
+                          key={searching ? modelKey(model.provider, modelId) : modelId}
                           label={model.name}
-                          description={modelId}
+                          description={searching ? modelKey(model.provider, modelId) : modelId}
                           onClick={() => configureModel(model)}
                           trailing={
                             <span aria-hidden="true" className="text-muted-foreground">

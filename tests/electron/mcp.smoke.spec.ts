@@ -156,7 +156,9 @@ export default (pi) => {
       const selectFixture = async () => {
         await configuration.click();
         await page.getByLabel("Search presets and models").fill("Fixture");
-        await page.getByRole("button", { name: "Fixture fixture", exact: true }).click();
+        await page
+          .getByRole("button", { name: "Fixture mcp-fixture/fixture", exact: true })
+          .click();
         await page.getByRole("button", { name: "Apply", exact: true }).click();
         await expect(configuration).toContainText("Fixture");
       };

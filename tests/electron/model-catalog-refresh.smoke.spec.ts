@@ -125,7 +125,10 @@ for (const retired of [false, true])
         const sessionSearch = page.getByRole("dialog", { name: "Search sessions" });
         await sessionSearch.getByRole("combobox").fill("Refresh fixture chat");
         await sessionSearch.getByRole("option", { name: /Refresh fixture chat/ }).click();
-        await expect(page.locator(".transcript").getByText("Open before refresh")).toBeVisible();
+        const originalPrompt = page
+          .getByRole("article")
+          .getByText("Open before refresh", { exact: true });
+        await expect(originalPrompt).toBeVisible();
 
         const configuration = page.getByRole("button", {
           name: "Model configuration",
@@ -144,7 +147,7 @@ for (const retired of [false, true])
           if (await change.isVisible()) await change.click();
         };
         const fetchedModel = dialog.getByRole("button", {
-          name: `${model.name} ${model.id}`,
+          name: `${model.name} ${provider}/${model.id}`,
           exact: true,
         });
         await openPicker();
@@ -193,14 +196,14 @@ for (const retired of [false, true])
         // Switch away before selecting the preset so this is a second model change.
         await openPicker();
         await search.fill("gpt-4o");
-        await dialog.getByRole("button", { name: / gpt-4o$/ }).click();
+        await dialog.getByRole("button", { name: / openai\/gpt-4o$/ }).click();
         await dialog.getByRole("button", { name: "Apply", exact: true }).click();
         await expect(configuration).not.toContainText(model.name);
         await openPicker();
         await search.fill("Refreshed preset");
         await dialog.getByRole("button", { name: /Refreshed preset/ }).click();
         await expect(configuration).toContainText("Refreshed preset");
-        await expect(page.locator(".transcript").getByText("Open before refresh")).toBeVisible();
+        await expect(originalPrompt).toBeVisible();
         await page.screenshot({ path: info.outputPath("refreshed-preset-applied.png") });
       } finally {
         await app.close();

@@ -158,9 +158,10 @@ test("shared model and session reference pickers preserve composer input and foc
       await search.getByRole("option", { name: new RegExp(title) }).click();
     };
     await openSession("Picker source");
-    await expect(
-      page.locator(".transcript").getByText("Model picker fixture ready", { exact: true }),
-    ).toBeVisible();
+    const originalPrompt = page
+      .getByRole("article")
+      .getByText("Model picker fixture ready", { exact: true });
+    await expect(originalPrompt).toBeVisible();
     const composer = page.getByRole("combobox", { name: "Message", exact: true });
     const composerValue = () => composer.evaluate((element: ComposerInputElement) => element.value);
     // Real keyboard input only: replace the draft by selecting all and typing, and select
@@ -263,7 +264,7 @@ test("shared model and session reference pickers preserve composer input and foc
     // An outside press still dismisses the passive preview without consuming a literal #.
     await page.keyboard.press("Shift+Digit3");
     await expect(preview).toBeVisible();
-    await page.getByText("Model picker fixture ready", { exact: true }).click();
+    await originalPrompt.click();
     await expect(preview).toBeHidden();
     await expect(composer).toHaveValue("Search here#");
 
@@ -278,6 +279,7 @@ test("shared model and session reference pickers preserve composer input and foc
     const dialog = page.getByRole("dialog", { name: "Model configuration" });
     await expect(dialog).toBeVisible();
     const search = page.getByLabel("Search presets and models");
+    const fixtureSearchHit = "Fixture model picker-fixture-provider/fixture-model";
     const change = dialog.getByRole("button", { name: /Change model/ });
     await expect(search.or(change)).toBeVisible();
     if (await change.isVisible()) await change.click();
@@ -286,9 +288,7 @@ test("shared model and session reference pickers preserve composer input and foc
     await expect(search).toHaveValue("Fixture");
     await expect(search).toBeFocused();
     await expect(dialog.getByRole("button", { name: /Fixture preset/ })).toBeVisible();
-    await expect(
-      dialog.getByRole("button", { name: "Fixture model fixture-model", exact: true }),
-    ).toBeVisible();
+    await expect(dialog.getByRole("button", { name: fixtureSearchHit, exact: true })).toBeVisible();
     await expect(dialog.getByRole("button", { name: /Locked fixture model/ })).toHaveCount(0);
     await search.press("Escape");
     await expect(dialog).toBeHidden();
@@ -306,7 +306,7 @@ test("shared model and session reference pickers preserve composer input and foc
     if (await change.isVisible()) await change.click();
     await search.click();
     await search.pressSequentially("Fixture model");
-    await dialog.getByRole("button", { name: "Fixture model fixture-model", exact: true }).click();
+    await dialog.getByRole("button", { name: fixtureSearchHit, exact: true }).click();
     await dialog.getByRole("button", { name: "High", exact: true }).click();
     await dialog.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(dialog).toBeHidden();
@@ -449,9 +449,7 @@ test("shared model and session reference pickers preserve composer input and foc
     expect(linked).toBe(prefix + link + suffix);
     await composer.pressSequentially(" session retained");
     await expect.poll(composerValue).toBe(prefix + link + " session retained" + suffix);
-    await expect(
-      page.locator(".transcript").getByText("Model picker fixture ready", { exact: true }),
-    ).toBeVisible();
+    await expect(originalPrompt).toBeVisible();
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     const draftWithLink = await composerValue();
     await chooseFromComposerMenu("Insert session reference");
@@ -524,7 +522,7 @@ test("shared model and session reference pickers preserve composer input and foc
     await expect(reference.getByRole("button", { name: /Fixture preset/ })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(
-      reference.getByRole("button", { name: "Fixture model fixture-model", exact: true }),
+      reference.getByRole("button", { name: fixtureSearchHit, exact: true }),
     ).toBeFocused();
     await page.keyboard.press("Enter");
     await reference.getByRole("button", { name: "High", exact: true }).click();
@@ -596,7 +594,7 @@ test("shared model and session reference pickers preserve composer input and foc
     await expect(movingInput).toHaveValue("A draft to move, not send and review");
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await expect(
-      page.locator(".transcript").getByText("Draft destination fixture", { exact: true }),
+      page.getByRole("article").getByText("Draft destination fixture", { exact: true }),
     ).toBeVisible();
     // Later edits must not be erased by Undo.
     await page.getByRole("button", { name: "Undo", exact: true }).click();

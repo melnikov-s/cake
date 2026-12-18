@@ -340,7 +340,12 @@ describe("Chat configuration workflow", () => {
     expect(entries.deepReview.getAttribute("aria-current")).toBe("page");
     expect(entries.utility.getAttribute("aria-current")).toBeNull();
 
-    await fixture.user.click(entries.utility);
+    await fixture.user.type(
+      screen.getByRole("textbox", { name: "Search presets and models" }),
+      "med utlity",
+    );
+    expect(screen.queryByRole("button", { name: "Deep review anthropic/claude-opus" })).toBeNull();
+    await fixture.user.click(screen.getByRole("button", { name: "Utility openai/gpt-5" }));
     await waitFor(() => expect(applyConfiguration).toHaveBeenCalledOnce());
     expect(applyConfiguration).toHaveBeenCalledWith(
       {

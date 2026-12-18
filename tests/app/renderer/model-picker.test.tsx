@@ -150,9 +150,9 @@ it("refreshes matches and row labels with an unchanged search query and provider
 
   fixture.publish(configurationSnapshot("first", [current, { ...other, name: "Nova" }]));
   expect(configuration.connectedModelsByProvider).toBe(connected);
-  expect(dialog.getByRole("button", { name: "Nova other" })).toBeDefined();
+  expect(dialog.getByRole("button", { name: "Nova openai/other" })).toBeDefined();
   fixture.publish(configurationSnapshot("first", [current, other]));
   expect(configuration.connectedModelsByProvider).toBe(connected);
-  expect(dialog.queryByRole("button", { name: "Nova other" })).toBeNull();
+  expect(dialog.queryByRole("button", { name: "Nova openai/other" })).toBeNull();
   expect(dialog.getByText("No matching models")).toBeDefined();
 });
