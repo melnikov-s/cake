@@ -33,6 +33,7 @@ import { openDurableChatEngine } from "../../../../src/services/pi-durable/durab
 import {
   prepareTaskAttribution,
   TaskAttributionDoc,
+  prepareProjectWork,
   TASK_ATTRIBUTION_INSTRUCTIONS,
 } from "../../../../src/services/pi-durable/durable-task-attribution";
 import { taskAttributionOperations } from "../../../../src/services/pi-durable/durable-task-attribution-operations";
@@ -81,7 +82,11 @@ const turnIds = (request: Context) =>
 const metadata = (turnId: string, todoId: string | null) =>
   `<cake-todo>${JSON.stringify({ turnId, todoId })}</cake-todo>`;
 
-async function fixture(database?: string, attach?: AttachTodoResponse) {
+async function fixture(
+  database?: string,
+  attach?: AttachTodoResponse,
+  projectWork?: "create" | "automatic" | "reuse" | "lookup",
+) {
   let decision: string | null | undefined = A;
   let response: ((request: Context, index: number) => AssistantMessage) | undefined;
   let items = [todo(A), todo(B)];
@@ -102,7 +107,26 @@ async function fixture(database?: string, attach?: AttachTodoResponse) {
     parameters: Type.Object({}),
     replay: "safe",
     execute: async () => {
-      items.push(todo(B));
+      if (projectWork) {
+        const command = projectWork === "create" ? "todos.create" : "sessions.create";
+        const work = await prepareProjectWork(
+          engine.root,
+          engine.harness,
+          engine.storage,
+          () => items,
+          command,
+        );
+        if (projectWork === "create") {
+          items.push(todo(B));
+          await work?.bind({ id: B, committed: true });
+        } else if (projectWork === "automatic") {
+          items.push({
+            ...todo(B),
+            associations: [{ kind: "session", sessionId: "new", title: "Build" }],
+          });
+          await work?.bind({ sessionId: "new" });
+        } else if (projectWork === "reuse") await work?.bind({ todoId: A, sessionId: "existing" });
+      } else items.push(todo(B));
       return { output: [{ type: "text", text: JSON.stringify(todo(B)) }] };
     },
   });
@@ -119,6 +143,7 @@ async function fixture(database?: string, attach?: AttachTodoResponse) {
     memory: { budget: () => 4000, summarize: async () => "memory" },
     contextLimitTokens: () => contextLimit,
     todos: () => items,
+    projectChat: !!projectWork,
     ...(attach ? { todoResponses: { sessionId: CAKE_CHAT_SESSION_ID, attach } } : null),
     onChanged: vi.fn(),
     onReport: vi.fn(),
@@ -708,6 +733,51 @@ it("projects a newly admitted input pending while an old group exists, even befo
     (await f.page()).parts.findLast((part) => part.kind === "text" && part.role === "user"),
   ).toMatchObject({ taskTodoId: B });
 });
+
+it.each(["create", "automatic", "reuse", "lookup"] as const)(
+  "binds the original Project Chat input and replies after early commentary: %s",
+  async (mode) => {
+    const directory = await mkdtemp(join(tmpdir(), "cake-project-passage-"));
+    cleanup.push(() => rm(directory, { recursive: true, force: true }));
+    const database = join(directory, "chat.sqlite");
+    const f = await fixture(database, undefined, mode);
+    const items = [todo(A)];
+    f.setTodos(items);
+    f.setResponse((request, index) => {
+      const turn = turnIds(request).at(-1)!;
+      if (index === 1)
+        return durableAnswer("", [
+          { type: "text", text: metadata(turn, null) + "Checking the project." },
+          { type: "toolCall", id: "work", name: "create_task", arguments: {} },
+        ]);
+      return durableAnswer(
+        (mode === "lookup" ? metadata(turn, A) : "") + "The implementation is underway.",
+      );
+    });
+    const sent = await f.send("Build the navigation fix");
+    const expected = mode === "create" || mode === "automatic" ? B : A;
+    expect((await f.doc())?.inputs[String(sent.entry)]?.todoId).toBe(expected);
+    expect(
+      (await f.page()).parts.flatMap((p) => (p.kind === "text" ? [p.taskTodoId] : [])),
+    ).toEqual([expected, expected, expected]);
+    expect(items).toHaveLength(expected === A ? 1 : 2);
+    expect(f.requests).toHaveLength(2);
+    f.setResponse(() => durableAnswer("It is Tuesday."));
+    await f.send("What day is it?");
+    expect(
+      (await f.page()).parts
+        .filter((p) => p.kind === "text")
+        .slice(-2)
+        .map((p) => p.taskTodoId),
+    ).toEqual([null, null]);
+    await f.close();
+    const reopened = await fixture(database);
+    expect(
+      (await reopened.page()).parts.flatMap((p) => (p.kind === "text" ? [p.taskTodoId] : [])),
+    ).toEqual([expected, expected, expected, null, null]);
+    expect(reopened.requests).toHaveLength(0);
+  },
+);
 
 it("supports a new to-do created mid-response without an attribution-only model/tool round", async () => {
   const f = await fixture();

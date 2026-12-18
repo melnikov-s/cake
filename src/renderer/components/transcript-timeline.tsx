@@ -1,35 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronIcon } from "./ui/icons";
-import { transcriptTitle } from "../../utils/transcript-title";
-import type { TranscriptItem } from "./chat-transcript-items";
-
 export interface TimelineMark {
   key: string;
-  kind: "topic" | "message" | "tool";
-  item: TranscriptItem;
-  title?: string;
-}
-
-function nameFor({ kind, item, title }: TimelineMark) {
-  if (kind === "topic") return { prefix: "Topic", label: title ?? "Conversation" };
-  if (kind === "tool") {
-    return {
-      prefix: "Tool",
-      label: item.kind === "tool" ? item.name : "Tool activity",
-    };
-  }
-  if (item.kind === "text") {
-    return {
-      prefix:
-        item.crossSession || item.subagentReport || item.agentSource
-          ? "Incoming"
-          : item.role === "user"
-            ? "You"
-            : "Assistant",
-      label: transcriptTitle(item.text, 64) || "Message",
-    };
-  }
-  return { prefix: "Message", label: "Message" };
+  title: string;
 }
 
 /** A fixed left-gutter overview, independent of the measured transcript rows and scrolling. */
@@ -89,25 +62,19 @@ export function TranscriptTimeline({
             </button>
           )}
           {marks.slice(start, start + size).map((mark) => {
-            const { label, prefix } = nameFor(mark);
+            const label = mark.title;
             return (
               <button
                 key={mark.key}
                 type="button"
-                aria-label={`${prefix}: ${label}`}
-                data-timeline-mark={mark.kind}
+                aria-label={`To-do: ${label}`}
+                data-timeline-mark="todo"
                 className={`${button} group pointer-events-auto hover:z-10`}
                 onClick={() => onJump(mark)}
               >
                 <span
                   aria-hidden
-                  className={
-                    mark.kind === "topic"
-                      ? "h-0.5 w-3 origin-left rounded-full bg-muted-foreground/80 transition-transform group-hover:scale-x-125 group-focus-visible:scale-x-125 motion-reduce:transition-none"
-                      : mark.kind === "tool"
-                        ? "size-1.5 rotate-45 rounded-[1px] border border-muted-foreground/70"
-                        : "size-1 rounded-full bg-muted-foreground/55"
-                  }
+                  className="h-0.5 w-3 origin-left rounded-full bg-muted-foreground/80 transition-transform group-hover:scale-x-125 group-focus-visible:scale-x-125 motion-reduce:transition-none"
                 />
                 <span
                   aria-hidden

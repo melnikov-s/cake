@@ -114,12 +114,13 @@ the same focused conversation beside its tool surface; it is not an arbitrary
 multi-conversation split. Reuse these layouts rather than imposing a second shell.
 The global drop-down Cake Chat and Quake terminal retain their separate behavior.
 
-Shared Chat transcripts put a compact timeline in the left gutter. Ticks jump
-to topic headings, dots to messages, and outlined diamonds to tool activity.
-The rail pages its loaded marks independently of transcript scrolling; the
-existing transcript pager owns earlier history. Hover and keyboard focus reveal
-a label without moving the conversation. A header's To-do button reveals the
-actual linked item in Workspace; viewing or focusing it does not assign a task.
+Only permanent Project Chat has a left-gutter timeline. Each tick jumps to one
+contiguous to-do discussion in loaded history; returning to a task adds another
+tick. Hover and keyboard focus reveal the actual to-do title. The same title
+stays pinned across topic changes and background reports until the discussion
+changes or a human turn is unassigned. The rail pages independently of scrolling;
+the existing transcript pager owns earlier history. Viewing or focusing a to-do
+does not assign it.
 A genuine subject change starts a topic whether or not it has a linked to-do.
 Follow-ups stay under the same heading. Topic detection uses the normal reply;
 it does not create or assign a to-do. Project and global Cake Chat, their native

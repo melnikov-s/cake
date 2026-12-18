@@ -75,6 +75,49 @@ export function transcriptTopicSections(
   return sections;
 }
 
+/** Project Chat navigation follows human discussions, not topic titles or linked
+ * source cards. Only an off-page opener needs a reply to recover its identity. */
+export function projectChatPassages(items: readonly TranscriptItem[], hasEarlier: boolean) {
+  let current: string | undefined;
+  let startIndex = 0;
+  let continuation = hasEarlier;
+  let firstHuman = !hasEarlier;
+  return items.map((item, index): TopicSection | undefined => {
+    let todoId = current;
+    let title: string | undefined;
+    if (isTranscriptHumanTurn(item)) {
+      continuation = false;
+      todoId =
+        item.deliveryState || item.taskAttributionPending
+          ? undefined
+          : (item.taskTodoId ?? undefined);
+      if (!todoId)
+        title =
+          item.topicTitle ??
+          (firstHuman && item.topicTitle === undefined ? transcriptTitle(item.text) : undefined);
+      firstHuman = false;
+    } else if (item.kind === "context" && item.taskTodoId) {
+      continuation = false;
+      firstHuman = false;
+      todoId = item.taskTodoId;
+    } else if (
+      continuation &&
+      item.kind === "text" &&
+      item.role === "assistant" &&
+      !item.crossSession &&
+      !item.subagentReport &&
+      !item.agentSource &&
+      item.taskTodoId !== undefined
+    ) {
+      continuation = false;
+      todoId = item.taskTodoId ?? undefined;
+    }
+    if (current !== todoId || title) startIndex = index;
+    current = todoId;
+    return todoId || title ? { todoId, startIndex, start: index === startIndex, title } : undefined;
+  });
+}
+
 /** Contiguous task attribution, not a regrouped/reordered transcript. */
 export function transcriptTaskSections(
   items: readonly TranscriptItem[],

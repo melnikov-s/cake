@@ -308,6 +308,9 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
       await expect(page.getByText(`Finished ${text}`, { exact: true })).toBeVisible();
     };
     await send("CREATE_LINKED");
+    await expect(
+      page.getByRole("button", { name: "To-do: Implement startup improvement", exact: true }),
+    ).toHaveCount(1);
     expect(latestToolResult()).toContain('"committed": true');
     await send("LINK_SOURCE");
     // The seeded row already carries this exact link, so the update commits without a new
@@ -323,8 +326,12 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
       .locator("[data-todo-id]")
       .filter({ has: page.getByRole("button", { name: "Implement startup improvement" }) });
     await linked
-      .getByRole("button", { name: "Show 1 link for Implement startup improvement" })
+      .getByRole("button", { name: "Show 2 links for Implement startup improvement" })
       .click();
+    await expect(linked.getByRole("link", { name: "Agent response" })).toHaveAttribute(
+      "href",
+      /^cake:\/\/session\/project-chat.*\?message=/,
+    );
     await expect(linked.getByRole("link", { name: "First implementation" })).toHaveAttribute(
       "href",
       "cake://session/linked-a",

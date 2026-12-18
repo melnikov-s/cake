@@ -217,6 +217,7 @@ export async function openDurableChatEngine(options: {
   onReport(error: unknown): void;
   onInputConsumed?(text: string, signal: AbortSignal): Promise<void>;
   todos?(): readonly ProjectTodo[];
+  projectChat?: boolean;
   todoResponses?: { sessionId: string; attach: AttachTodoResponse };
 }) {
   const closing = new AbortController();
@@ -715,6 +716,7 @@ export async function openDurableChatEngine(options: {
             storage: options.storage,
             signal,
             todos: options.todos,
+            projectChat: options.projectChat,
             linkResponses: options.todoResponses !== undefined,
           });
           const requestedAt = now();

@@ -7,7 +7,7 @@ import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenario
 
 const repository = resolve(import.meta.dirname, "../..");
 
-test("Left ticks navigate shared transcripts without moving them on reveal", async ({}, info) => {
+test("Project Chat ticks jump to each A → B → A passage without moving on reveal", async ({}, info) => {
   test.setTimeout(90_000);
   const root = await mkdtemp(join(tmpdir(), "cake-topic-timeline-"));
   const paths = {
@@ -36,18 +36,30 @@ test("Left ticks navigate shared transcripts without moving them on reveal", asy
     const timeline = page.getByRole("navigation", { name: "Transcript timeline" }).last();
     const chat = page.locator('[data-slot="chat"]').last();
     const transcript = chat.getByRole("region", { name: "Conversation" });
-    // Ordinary Pi sessions share navigation and get one legacy opening title.
     await findVisualCaptureScenario("assistant-markdown-code")!.prepare(page, "default");
-    await expect(
-      timeline.getByRole("button", { name: "Topic: How should agents capture Cake UI changes?" }),
-    ).toBeVisible();
+    await expect(timeline).toHaveCount(0);
     await scenario.prepare(page, "default");
-    await expect(timeline.locator('[data-timeline-mark="topic"]')).toHaveCount(3);
-    await expect(timeline.locator('[data-timeline-mark="tool"]')).toHaveCount(1);
-    const first = timeline.getByRole("button", { name: "Topic: Workspace toggle copy" });
-    const linked = timeline.getByRole("button", {
-      name: "Topic: Keyboard focus after closing Workspace",
-    });
+    const marks = timeline.locator("[data-timeline-mark]");
+    await expect(marks).toHaveCount(3);
+    const first = marks.nth(0);
+    const linked = marks.nth(1);
+    const last = marks.nth(2);
+    for (const tick of [first, last])
+      await expect(tick).toHaveAccessibleName("To-do: Name the Workspace toggle");
+    await expect(linked).toHaveAccessibleName("To-do: Restore focus when Workspace closes");
+    for (const tick of [last, first, linked, last, first]) {
+      await tick.click();
+      await expect(
+        transcript.getByRole("heading", {
+          name:
+            tick === first
+              ? "Workspace toggle copy"
+              : tick === last
+                ? "Workspace tooltip"
+                : "Keyboard focus after closing Workspace",
+        }),
+      ).toBeInViewport();
+    }
     const linkedHeading = transcript.getByRole("heading", {
       name: "Keyboard focus after closing Workspace",
     });
@@ -81,9 +93,7 @@ test("Left ticks navigate shared transcripts without moving them on reveal", asy
       if (name === "desktop") await linked.hover();
       else {
         // Arrive with keyboard modality; the popover is also the focus affordance.
-        await timeline
-          .getByRole("button", { name: "Assistant: Yes. The label works on either side." })
-          .press("Tab");
+        await first.press("Tab");
         await expect(linked).toBeFocused();
       }
       await expect(reveal).toHaveCSS("opacity", "1");
@@ -100,13 +110,20 @@ test("Left ticks navigate shared transcripts without moving them on reveal", asy
       name: "Show in To-do: Restore focus when Workspace closes",
     });
     await expect(todo).toBeVisible();
-    const dot = timeline.getByRole("button", {
-      name: "You: When should we publish the release notes?",
+    await expect(todo).toHaveText("Restore focus when Workspace closes");
+    await transcript.evaluate((element) => {
+      element.scrollTop += 250;
     });
-    await dot.click();
-    await expect(
-      transcript.locator('[data-slot="transcript-item"][aria-current="true"]'),
-    ).toContainText("When should we publish");
+    await expect
+      .poll(async () =>
+        Math.round(
+          (await transcript
+            .locator('[data-slot="task-section-label"]')
+            .filter({ hasText: "Restore focus when Workspace closes" })
+            .boundingBox())!.y - (await transcript.boundingBox())!.y,
+        ),
+      )
+      .toBe(0);
     await todo.click();
     await expect(
       page
@@ -114,29 +131,18 @@ test("Left ticks navigate shared transcripts without moving them on reveal", asy
         .getByRole("button", { name: "Restore focus when Workspace closes", exact: true }),
     ).toBeVisible();
 
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    await transcript
+      .getByRole("button", { name: "Focus to-do: Restore focus when Workspace closes" })
+      .click();
+    await expect(timeline).toHaveCount(0);
+    await page.getByRole("button", { name: "Clear to-do focus", exact: true }).click();
+    await expect(marks).toHaveCount(3);
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     // Leave the dynamic project sidebar; it intentionally overlays this gutter on hover.
     await page.mouse.move(360, 100);
-    await expect(first).toBeVisible();
-    const earlier = timeline.getByRole("button", { name: "Earlier timeline marks" });
-    const later = timeline.getByRole("button", { name: "Later timeline marks" });
-    await later.focus();
-    await expect(page.locator('[data-slot="project-rail"]')).toHaveAttribute(
-      "data-expanded",
-      "false",
-    );
-    await expect(earlier).toHaveAttribute("aria-disabled", "true");
-    expect(await timeline.locator("[data-timeline-mark]").count()).toBeLessThanOrEqual(24);
-    const globalPosition = await geometry();
-    await later.press("Enter");
-    await expect(earlier).toHaveAttribute("aria-disabled", "false");
-    await expect(first).toHaveCount(0);
-    expect(await geometry()).toEqual(globalPosition);
-    await earlier.click();
-    await first.click();
-    await expect(
-      transcript.getByRole("heading", { name: "Workspace toggle copy" }),
-    ).toBeInViewport();
+    await expect(page.getByRole("combobox", { name: "Message Cake Chat" })).toBeVisible();
+    await expect(timeline).toHaveCount(0);
   } finally {
     await app?.close();
     await rm(root, { recursive: true, force: true });

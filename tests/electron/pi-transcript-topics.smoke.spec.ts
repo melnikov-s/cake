@@ -94,11 +94,9 @@ test("an ordinary managed Project Session saves subject changes without creating
   };
   const checkTopics = async (surface: Locator, labels = titles) => {
     const rail = surface.getByRole("navigation", { name: "Transcript timeline" });
-    await expect(rail.locator('[data-timeline-mark="topic"]')).toHaveCount(labels.length);
+    await expect(rail).toHaveCount(0);
     for (const title of labels)
-      await expect(
-        rail.getByRole("button", { name: `Topic: ${title}`, exact: true }),
-      ).toBeVisible();
+      await expect(surface.getByRole("heading", { name: title, exact: true })).toBeVisible();
     await expect(surface.getByRole("button", { name: /Show in To-do:/ })).toHaveCount(0);
   };
   try {
@@ -192,13 +190,10 @@ test("an ordinary managed Project Session saves subject changes without creating
     await page.setViewportSize({ width: 1440, height: 1050 });
     await openSession(page, prompts[0]!);
     await checkTopics(chat());
-    const timeline = chat().getByRole("navigation", { name: "Transcript timeline" });
     for (const [index, title] of titles.entries()) {
-      const tick = timeline.getByRole("button", { name: `Topic: ${title}`, exact: true });
-      await tick.click();
-      await expect(chat().getByRole("heading", { name: title, exact: true })).toBeInViewport();
-      await page.mouse.move(360, 100);
-      await tick.blur();
+      const heading = chat().getByRole("heading", { name: title, exact: true });
+      await heading.scrollIntoViewIfNeeded();
+      await expect(heading).toBeInViewport();
       await chat().screenshot({
         path: info.outputPath(
           index === 0 ? "managed-project-first-topic.png" : "managed-project-topics.png",

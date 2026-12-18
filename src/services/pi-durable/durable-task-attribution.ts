@@ -8,7 +8,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { AssistantMessage, AssistantMessageEvent } from "@earendil-works/pi-durable-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ProjectTodo } from "../../contracts/projects/project-todos";
+import { projectTodoSessionIds, type ProjectTodo } from "../../contracts/projects/project-todos";
 import { durableInputPresentation, type DurableTaskContext } from "./durable-input-presentation";
 import { isTopicHumanInput } from "../pi/runtime/internal-input-projection";
 import {
@@ -48,6 +48,62 @@ export const TASK_ATTRIBUTION_INSTRUCTIONS =
   'For each current human <cake-turn id="…"/>, prefix the first meaningful response text (including commentary) with one hidden <cake-todo>{"turnId":"exact cake-turn id","todoId":null}</cake-todo>. Use an existing matching open to-do UUID instead of null when appropriate. For the first subject and any genuine subject change, add "newTopic":true and "topicTitle":"Short descriptive title" (up to 80 characters), even if both turns have no to-do. Compare with the previous human discussion, not an intervening tool, report, or automatic message. Keep refinements, follow-ups, and requests for examples under the same topic. On a return to an earlier subject after a different discussion, start a new section.\n' +
   "Use <cake-task-context> when present. Mode selected explicitly assigns the existing to-do: skip attribution inference and to-do creation/title generation; emit no metadata for that message. Mode continue keeps that task unless the human genuinely changes subject (newTopic). View-only focus is not assignment. Updating a to-do or launching a session does not replace the prefix. Create a to-do with normal tools only for durable work, never just to label a topic. Never use invented/completed IDs, label historical turns or background inputs, expose the prefix, or make extra calls or metadata-only replies.";
 
+export const PROJECT_WORK_INSTRUCTIONS =
+  "For substantial Project Chat work, find the matching open outcome before starting. Check todos.list if the preview is incomplete. Reuse its todoId through investigation, implementation and review. If none exists, use todos.create once or let sessions.create track the new outcome, never both. If commentary preceded discovery, prefix the next prose after tools with the same turn ID and the resolved todoId. Leave unrelated one-offs unassigned; never create for them.";
+
+/** Capture the single originating human input before dispatch. A tool receipt
+ * may fill an empty attribution, never replace selection or another task. */
+export async function prepareProjectWork(
+  conversation: Conversation,
+  harness: Harness,
+  storage: Storage,
+  todos: () => readonly ProjectTodo[],
+  command: string,
+) {
+  const live = await harness.snapshot(LiveDoc, conversation.id, BACKGROUND_CONTEXT);
+  const run = live?.run;
+  if (!run || run.inputs.length !== 1) return;
+  const submission = await storage.submission(run.inputs[0]!, BACKGROUND_CONTEXT);
+  if (submission?.type !== "input" || submission.status !== "placed") return;
+  const key = String(submission.entry);
+  const doc = await harness.snapshot(TaskAttributionDoc, conversation.id, BACKGROUND_CONTEXT);
+  const input = doc?.inputs[key];
+  if (!input?.turnId) return;
+  const todoId = input.todoId;
+  return {
+    todoId,
+    async bind(result: unknown, requestedId?: unknown) {
+      if (todoId || !result || typeof result !== "object" || ("ok" in result && !result.ok)) return;
+      const id =
+        command === "todos.create" && "id" in result
+          ? result.id
+          : "todoId" in result
+            ? result.todoId
+            : requestedId;
+      const sessionId =
+        command === "sessions.create" && "sessionId" in result ? result.sessionId : undefined;
+      const matching = todos().filter(
+        (todo) =>
+          todo.state === "open" &&
+          (id
+            ? todo.id === id
+            : typeof sessionId === "string" && projectTodoSessionIds(todo).includes(sessionId)),
+      );
+      const owner = matching.length === 1 ? matching[0] : undefined;
+      if (!owner) return;
+      await conversation.commit(async (tx) => {
+        const active = (await tx.doc(LiveDoc, conversation.id)).run;
+        if (active?.taskId !== run.taskId) return;
+        const attribution = await tx.doc(TaskAttributionDoc, conversation.id);
+        const current = attribution.inputs[key];
+        if (!current || current.turnId !== input.turnId || current.todoId) return;
+        attribution.inputs[key] = { ...current, pending: false, todoId: owner.id };
+        if (attribution.topic?.through === submission.entry) attribution.topic.todoId = owner.id;
+      }, BACKGROUND_CONTEXT);
+    },
+  };
+}
+
 function previousLegacyAttribution(
   inputs: Record<string, { pending: boolean; todoId: string | null }>,
   entry: number,
@@ -75,6 +131,7 @@ export async function prepareTaskAttribution(options: {
   signal: AbortSignal;
   todos?(): readonly ProjectTodo[];
   linkResponses?: boolean;
+  projectChat?: boolean;
 }) {
   const { conversation, harness, storage } = options;
   const todos = () => options.todos?.() ?? [];
@@ -124,7 +181,7 @@ export async function prepareTaskAttribution(options: {
     const message =
       event.type === "done" ? event.message : event.type === "error" ? event.error : event.partial;
     if (message && bound.size && !responseStarted && !options.signal.aborted) {
-      // Only the structured prefix can assign a turn. Missing/invalid metadata never
+      // Only a structured prefix can assign a turn from prose. Missing/invalid metadata never
       // delays prose, and a late trailer must not move an already-streaming header.
       responseStarted = visibleMessage(message, true).content.some(
         (block) => block.type === "text" && block.text.trim().length > 0,
@@ -145,11 +202,20 @@ export async function prepareTaskAttribution(options: {
             const decision =
               candidates?.length === 1 && !context?.first ? candidates[0] : undefined;
             const current = doc.inputs[String(entry)];
-            if (!current || current.turnId !== turnId || current.topicTitle !== undefined) continue;
+            if (!current || current.turnId !== turnId) continue;
             const validTodo =
               decision &&
               (decision.todoId === null ||
                 todos().some((todo) => todo.id === decision.todoId && todo.state === "open"));
+            if (current.topicTitle !== undefined) {
+              // Only a fresh prefix on a later provider round can fill the gap
+              // after discovery. Never accept trailers or replace an assignment.
+              if (options.projectChat && !current.todoId && validTodo && decision?.todoId) {
+                current.todoId = decision.todoId;
+                if (doc.topic?.through === entry) doc.topic.todoId = decision.todoId;
+              }
+              continue;
+            }
             const settled = !current.pending
               ? current
               : validTodo && decision

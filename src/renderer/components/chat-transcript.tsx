@@ -45,6 +45,7 @@ import { ChatTranscriptItem, transcriptAnchorId } from "./chat-transcript-item";
 import { sameTranscriptItem, transcriptItemKeys } from "./chat-transcript-items";
 import {
   isTranscriptHumanTurn,
+  projectChatPassages,
   transcriptTaskSections,
   transcriptTopicSections,
 } from "../lib/transcript-task-sections";
@@ -309,13 +310,18 @@ export const ChatTranscript = observer(function ChatTranscript({
   const availableTodos = new Map(
     supportsTodoFocus ? behavior.todos?.value?.items.map((todo) => [todo.id, todo]) : undefined,
   );
-  const sectionViews = transcriptTopicSections(
-    allItems,
-    taskSections?.sections.map((section) =>
-      section.todoId && availableTodos.has(section.todoId) ? section : undefined,
-    ),
-    Boolean(history?.hasMore || history?.loading),
-  ).map((section, index) => {
+  const projectChat = isProjectChatSessionId(store.id);
+  const hasEarlier = Boolean(history?.hasMore || history?.loading);
+  const sections = projectChat
+    ? projectChatPassages(allItems, hasEarlier)
+    : transcriptTopicSections(
+        allItems,
+        taskSections?.sections.map((section) =>
+          section.todoId && availableTodos.has(section.todoId) ? section : undefined,
+        ),
+        hasEarlier,
+      );
+  const sectionViews = sections.map((section, index) => {
     if (!section) return undefined;
     const todoId =
       section.todoId && availableTodos.has(section.todoId) ? section.todoId : undefined;
@@ -342,7 +348,11 @@ export const ChatTranscript = observer(function ChatTranscript({
   });
   const rowOwnsTodo = (index: number) => {
     const section = sectionViews[index];
-    return !section?.title || taskSections?.sections[index]?.todoId === section.todoId;
+    return (
+      (!projectChat && !section?.title) ||
+      !section?.todoId ||
+      taskSections?.sections[index]?.todoId === section.todoId
+    );
   };
   const revealMessageId = resultPartId ?? selectedMessageId;
   const revealIndex = revealMessageId
@@ -407,27 +417,11 @@ export const ChatTranscript = observer(function ChatTranscript({
     visibleSectionViews,
   );
   const timelineMarks: TimelineMark[] = [];
-  if (!focused && !presentedFullscreens) {
-    for (const row of rows) {
-      const { kind, item, key, section } = row;
-      if (kind === "task-heading" && (section?.title || isTranscriptHumanTurn(item))) {
-        timelineMarks.push({
-          key,
-          item,
-          kind: "topic",
-          title:
-            section?.title ??
-            (section?.todoId ? availableTodos.get(section.todoId)?.title : undefined),
-        });
-      } else if (
-        kind === "message" &&
-        (section?.expanded !== false || !rowOwnsTodo(visibleIndices[row.index]!))
-      ) {
-        if (item.kind === "text" || item.kind === "skill")
-          timelineMarks.push({ key, item, kind: "message" });
-        else if (item.kind === "tool" || item.kind === "activity-group")
-          timelineMarks.push({ key, item, kind: "tool" });
-      }
+  if (projectChat && !focused && !presentedFullscreens) {
+    for (const { kind, key, section } of rows) {
+      if (kind !== "task-heading" || !section?.todoId) continue;
+      const todo = availableTodos.get(section.todoId);
+      if (todo) timelineMarks.push({ key, title: todo.title });
     }
   }
   const resultItemIndex = resultPartId
@@ -491,11 +485,6 @@ export const ChatTranscript = observer(function ChatTranscript({
   });
   const { followEnd, stopFollowing } = follow;
   const jumpFromTimeline = (mark: TimelineMark) => {
-    if (mark.kind !== "topic") {
-      const part = transcriptItemParts(mark.item)[0];
-      if (part) store.transcriptInteraction.navigateToMessage(part.id);
-      return;
-    }
     store.transcriptInteraction.clearMessageSelection();
     store.transcriptInteraction.cancelResultReveal();
     stopFollowing();
@@ -503,7 +492,7 @@ export const ChatTranscript = observer(function ChatTranscript({
       key: mark.key,
       animated: false,
       viewPosition: 0,
-      viewOffset: selectionRevealMargin,
+      viewOffset: 0,
     });
   };
   // The opening position belongs to this list's mount; later movement is the reader's or an
@@ -823,6 +812,19 @@ export const ChatTranscript = observer(function ChatTranscript({
       );
     return (
       <FullscreenTranscriptContext value={fullscreenTranscript}>
+        {projectChat &&
+          section?.todoId &&
+          section.expanded &&
+          isTranscriptHumanTurn(item) &&
+          item.topicTitle &&
+          item.topicTitle !== availableTodos.get(section.todoId)?.title && (
+            <h3
+              data-slot="topic-section-header"
+              className="mx-auto w-full max-w-3xl min-w-0 pb-3 text-sm leading-snug font-semibold wrap-anywhere"
+            >
+              {item.topicTitle}
+            </h3>
+          )}
         <ChatTranscriptItem
           itemKey={key}
           item={item}

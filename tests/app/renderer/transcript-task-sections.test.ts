@@ -3,6 +3,7 @@ import { applySnapshot } from "r-state-tree";
 import { Message } from "../../../src/renderer/models/Message";
 import { messageSnapshots } from "../../../src/renderer/reducers/SessionPartReducer";
 import {
+  projectChatPassages,
   transcriptTaskSections,
   transcriptTopicSections,
 } from "../../../src/renderer/lib/transcript-task-sections";
@@ -54,6 +55,41 @@ it("keeps background, pending inputs and follow-ups under their topic and never 
   const legacy = [user("Legacy opener"), answer("Reply"), user("Old follow-up")];
   expect(starts(legacy, false)).toEqual([["Legacy opener", "Legacy opener", undefined]]);
   expect(starts(legacy, true)).toEqual([]);
+});
+
+it("keeps Project Chat passages independent of topic changes and incoming reports, including page edges", () => {
+  const parts: UiPart[] = [
+    { ...user("start", "A"), topicTitle: "First topic" },
+    { ...answer("paged reply"), taskTodoId: "A" },
+    { ...user("report", "B"), subagentReport: researchOrigin },
+    answer("automatic reply"),
+    { ...user("subtopic", "A"), topicTitle: "Second topic" },
+    { ...user("switch", "B"), topicTitle: null },
+    { ...user("return", "A"), topicTitle: null },
+    user("one-off", null),
+    answer("one-off reply"),
+    user("another return", "A"),
+  ];
+  const sections = projectChatPassages(groupTranscriptParts(parts), false);
+  expect(sections.map((s) => s?.todoId)).toEqual([
+    "A",
+    "A",
+    "A",
+    "A",
+    "A",
+    "B",
+    "A",
+    undefined,
+    undefined,
+    "A",
+  ]);
+  expect(sections.flatMap((s, i) => (s?.start ? [i] : []))).toEqual([0, 5, 6, 9]);
+  const page = projectChatPassages(groupTranscriptParts(parts.slice(1)), true);
+  expect(page[0]).toMatchObject({ start: true, todoId: "A" });
+  expect(page.slice(1, 4).every((s) => !s?.start)).toBe(true);
+  expect(projectChatPassages(groupTranscriptParts(parts.slice(2, 4)), true).every((s) => !s)).toBe(
+    true,
+  );
 });
 
 it("starts one section at each A → B → A transition, not on follow-ups or status updates", () => {

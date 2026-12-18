@@ -67,7 +67,12 @@ import { subagentCompletionMessage } from "../../contracts/subagents/subagent-re
 import { durableModels } from "./durable-models";
 import type { RequestInspection } from "./request-inspection";
 import { openDurableChatEngine } from "./durable-chat-engine";
-import { TaskAttributionDoc, TASK_ATTRIBUTION_INSTRUCTIONS } from "./durable-task-attribution";
+import {
+  TaskAttributionDoc,
+  TASK_ATTRIBUTION_INSTRUCTIONS,
+  PROJECT_WORK_INSTRUCTIONS,
+  prepareProjectWork,
+} from "./durable-task-attribution";
 import { TOPIC_ONLY_INSTRUCTIONS } from "../pi/runtime/task-attribution-presentation";
 import {
   assertRecommendationReadOnly,
@@ -195,6 +200,7 @@ export async function createDurableCakeChatRuntime(
       options.cakeChatSystemPrompt?.(scope),
       commands.instructions(),
       options.cakeChatTodos ? TASK_ATTRIBUTION_INSTRUCTIONS : TOPIC_ONLY_INSTRUCTIONS,
+      projectChat && !scope ? PROJECT_WORK_INSTRUCTIONS : "",
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -350,7 +356,29 @@ export async function createDurableCakeChatRuntime(
             envelope.command !== "messages.read"
           )
             await assertRecommendationReadOnly(engine.root, engine.harness, storage);
-          const result = await operations.invoke(input, {
+          const work =
+            projectChat &&
+            options.cakeChatTodos &&
+            envelope.command &&
+            ["todos.create", "sessions.create", "sessions.fork", "subagents.start"].includes(
+              envelope.command,
+            )
+              ? await prepareProjectWork(
+                  engine.root,
+                  engine.harness,
+                  storage,
+                  options.cakeChatTodos,
+                  envelope.command,
+                )
+              : undefined;
+          const request =
+            work?.todoId &&
+            envelope.command === "sessions.create" &&
+            envelope.input &&
+            !envelope.input.todoId
+              ? { ...envelope, input: { ...envelope.input, todoId: work.todoId } }
+              : input;
+          const result = await operations.invoke(request, {
             signal,
             toolCallId: api.callId,
             runtime: {
@@ -362,6 +390,12 @@ export async function createDurableCakeChatRuntime(
               void api.details(copyJson(value), context).catch(() => undefined);
             },
           });
+          // A committed mutation must not appear to fail (and be retried)
+          // because its presentation metadata could not be written.
+          if (work && !signal.aborted)
+            await work
+              .bind(result.json, envelope.input?.todoId)
+              .catch((error) => diagnostics.push(String(error)));
           return { output: result.content, details: copyJson(result.details) };
         },
       );
@@ -612,6 +646,7 @@ export async function createDurableCakeChatRuntime(
       preferences.preferences().contextLimitTokens ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS,
     onInputConsumed: options.onCakeChatInputConsumed,
     todos: options.cakeChatTodos,
+    projectChat,
     todoResponses: options.onCakeChatTodoResponse
       ? { sessionId, attach: options.onCakeChatTodoResponse }
       : undefined,
