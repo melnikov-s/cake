@@ -44,6 +44,9 @@ export const AppOverlayHost = observer(function AppOverlayHost({
       : presentation.embeddedEditorStore;
     return (
       <>
+        {root.extensionUiStore.request?.sessionId === "integration-plugins" && (
+          <ExtensionRequestDialog />
+        )}
         <AppNotifications
           maxWidth={companion.chatSidebarVisible ? companion.chatSidebarWidth - 32 : undefined}
         />

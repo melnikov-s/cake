@@ -216,7 +216,15 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     return workingDirectory !== this.projectOpenStore.pendingAuthorizationPath;
   }
 
+  integrationUnavailable(sessionId: string) {
+    return this.props.catalog.integrationUnavailable(
+      sessionId,
+      this.sessionRegistry.peekSession(sessionId)?.model.integration,
+    );
+  }
+
   canSubmitSession(sessionId: string) {
+    if (this.integrationUnavailable(sessionId)) return false;
     if (!this.isActiveSession(sessionId) || this.sessionRegistry.isForkPreview(sessionId))
       return false;
     const session = this.sessionRegistry.findSession(sessionId);
@@ -616,6 +624,12 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
       this.activateLoadedSession(sessionId);
       phase("selected");
       return;
+    }
+    if (this.integrationUnavailable(sessionId)) {
+      if (!existingSession) this.sessionRegistry.load(sessionId, workspacePath);
+      if (!restoring) this.activateLoadedSession(sessionId);
+      phase("selected");
+      return true;
     }
     if (!hydrated && existingSession) this.sessionRegistry.observationRetention.retain(sessionId);
     this.openingSession = { sessionId, sourceSessionId };

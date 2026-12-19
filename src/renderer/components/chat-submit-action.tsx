@@ -14,6 +14,7 @@ export const ChatSubmitAction = observer(function ChatSubmitAction({
   store: ChatStore;
 }) {
   const activatingDraft = store.isDraftSession && !store.editingMessage;
+  const stopOnly = store.canStop && store.configuration?.supportsQueue === false;
   const hasInput =
     store.draft.trim().length > 0 || store.attachments.length > 0 || store.annotations.length > 0;
 
@@ -28,26 +29,41 @@ export const ChatSubmitAction = observer(function ChatSubmitAction({
           <PlayIcon />
         </IconButton>
       )}
-      {(activatingDraft || !store.loading || hasInput) && (!store.queuePaused || hasInput) && (
-        <ComposerSubmitButton
-          data-cake-hint-key="u"
-          tooltip={
-            activatingDraft
-              ? "Activate draft"
-              : store.submitsAsDraft
-                ? store.isDraftSession
-                  ? "Save draft"
-                  : "Create draft"
-                : store.editingMessage && !store.isDraftSession
-                  ? "Save and regenerate"
-                  : store.isDraftSession
-                    ? "Activate draft"
-                    : "Send"
-          }
-          disabled={activatingDraft ? !store.canActivateDraft : !store.canSubmitDraft(store.draft)}
-        />
+      {store.canSteerDraft && hasInput && (
+        <Button
+          size="sm"
+          type="button"
+          variant="outline"
+          disabled={!store.canSubmitDraft(store.draft)}
+          onClick={() => void store.submit(store.draft, { steer: true, composer: "other" })}
+        >
+          Steer
+        </Button>
       )}
-      {store.canStop && (!hasInput || store.queuePaused) && !activatingDraft && (
+      {!stopOnly &&
+        (activatingDraft || !store.loading || hasInput) &&
+        (!store.queuePaused || hasInput) && (
+          <ComposerSubmitButton
+            data-cake-hint-key="u"
+            tooltip={
+              activatingDraft
+                ? "Activate draft"
+                : store.submitsAsDraft
+                  ? store.isDraftSession
+                    ? "Save draft"
+                    : "Create draft"
+                  : store.editingMessage && !store.isDraftSession
+                    ? "Save and regenerate"
+                    : store.isDraftSession
+                      ? "Activate draft"
+                      : "Send"
+            }
+            disabled={
+              activatingDraft ? !store.canActivateDraft : !store.canSubmitDraft(store.draft)
+            }
+          />
+        )}
+      {store.canStop && (stopOnly || !hasInput || store.queuePaused) && !activatingDraft && (
         <StopAction key={store.id} store={store} />
       )}
     </>

@@ -13,6 +13,8 @@ import { UtilityModelContext } from "./context/UtilityModelContext";
 
 export interface ChatConfigurationStoreProps {
   session(): Conversation | undefined;
+  integration?(): string | undefined;
+  allowIntegrationSelection?: boolean;
   operations: {
     start(owner?: string): string;
     finish(operationId: string): void;
@@ -49,8 +51,46 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   get fastMode() {
     return this.fastModeOverride ?? this.session?.fastMode ?? false;
   }
+  get integration() {
+    return (
+      (this.deferred
+        ? this.effectiveConfiguration?.integration
+        : (this.session?.integration ?? this.props.integration?.())) ?? "pi"
+    );
+  }
+
+  get canSelectIntegration() {
+    return this.deferred && Boolean(this.props.allowIntegrationSelection);
+  }
+
+  get capabilities() {
+    if (this.integration === "pi") return undefined;
+    return (
+      this.session?.integrationCapabilities ??
+      this.catalog.integrations.available(this.integration)?.capabilities
+    );
+  }
+
+  get supportsAttachments() {
+    return this.integration === "pi" || Boolean(this.capabilities?.attachments);
+  }
+
+  get supportsQueue() {
+    return this.integration === "pi" || Boolean(this.capabilities?.queue);
+  }
+
+  get supportsSteering() {
+    return this.integration === "pi" || Boolean(this.capabilities?.steer);
+  }
+
+  get canConfigure() {
+    return this.deferred || this.integration === "pi" || Boolean(this.capabilities?.configure);
+  }
+
   get presets() {
-    return this.props.presets();
+    return this.props
+      .presets()
+      .filter((preset) => (preset.integration ?? "pi") === this.integration);
   }
   get activePreset() {
     const id = this.deferred ? this.effectiveConfiguration?.preset?.id : this.session?.preset?.id;
@@ -58,7 +98,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   }
   /** Offered after the presets; choosing it applies the configuration to this chat only. */
   get utilityModel() {
-    return UtilityModelContext.consume(this)?.();
+    return this.integration === "pi" ? UtilityModelContext.consume(this)?.() : undefined;
   }
   get activeOperations() {
     return this.props.operations.active(this.props.operationOwner);
@@ -76,12 +116,14 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
 
   @computed
   private get runtimeModelOptions() {
-    return this.session?.modelOptions;
+    return this.integration === "pi" ? this.session?.modelOptions : undefined;
   }
 
   private groupModels(connectedOnly: boolean) {
     const options = this.runtimeModelOptions;
-    const models = options?.length ? options : this.catalog.models;
+    const models = options?.length
+      ? options
+      : this.catalog.models.filter((model) => (model.integration ?? "pi") === this.integration);
     const groups = new Map<
       string,
       { name: string; models: (ModelOption | RuntimeModelOption)[] }
@@ -112,7 +154,10 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     const selected = this.effectiveConfiguration;
     return this.deferred && selected
       ? this.catalog.models.find(
-          (model) => model.provider === selected.provider && model.id === selected.modelId,
+          (model) =>
+            (model.integration ?? "pi") === this.integration &&
+            model.provider === selected.provider &&
+            model.id === selected.modelId,
         )?.name
       : undefined;
   }
@@ -125,7 +170,39 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     return this.props.effectiveConfiguration?.();
   }
 
+  async selectIntegration(integration: string) {
+    if (!this.canSelectIntegration || integration === this.integration) return;
+    if (integration === "pi") {
+      const model = this.catalog.models.find(
+        (model) =>
+          (model.integration ?? "pi") === "pi" && model.authenticated && model.available !== false,
+      );
+      if (!model) {
+        this.reportError(new Error("Connect a Pi provider in Settings to select a model."));
+        return;
+      }
+      await this.selectConfiguration({
+        provider: model.provider,
+        modelId: model.id,
+        thinkingLevel: "off",
+        fastMode: false,
+      });
+    } else if (this.catalog.integrations.available(integration)) {
+      await this.selectConfiguration({
+        integration,
+        provider: "",
+        modelId: "",
+        thinkingLevel: "off",
+        fastMode: false,
+      });
+    }
+  }
+
   async selectModel(value: string) {
+    if (!this.canConfigure) {
+      this.reportError(new Error("This integration does not support changing models."));
+      return;
+    }
     const separator = value.indexOf("/");
     if (separator < 1) return;
     const provider = value.slice(0, separator);
@@ -135,6 +212,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     if (this.deferred) {
       const base = this.effectiveConfiguration;
       await this.writePendingConfiguration({
+        ...(base?.integration ? { integration: base.integration } : null),
         thinkingLevel: base?.thinkingLevel ?? "off",
         fastMode: base?.fastMode ?? false,
         provider,
@@ -146,9 +224,18 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   }
 
   async selectConfiguration(configuration: ChatConfiguration) {
+    if (
+      !this.canConfigure ||
+      (!this.canSelectIntegration && (configuration.integration ?? "pi") !== this.integration)
+    ) {
+      this.reportError(new Error("This session’s integration cannot be changed."));
+      return;
+    }
     if (this.deferred) {
       // Presets carry presentation fields; persist only the runtime contract.
       await this.writePendingConfiguration({
+        ...(configuration.integration ? { integration: configuration.integration } : null),
+        ...(configuration.options ? { options: configuration.options } : null),
         provider: configuration.provider,
         modelId: configuration.modelId,
         thinkingLevel: configuration.thinkingLevel,

@@ -165,7 +165,7 @@ export class RootStore extends Store<{
       artifactMenu: () => this.artifactMenuStore,
       automationSessions: () => this.automationSessionsStore,
       automations: () => this.automationsStore,
-      defaultAutomationConfiguration: () => this.settingsStore.modelPresets.defaultConfiguration,
+      defaultAutomationConfiguration: () => this.settingsStore.modelPresets.piDefaultConfiguration,
     });
   }
   @child
@@ -289,7 +289,7 @@ export class RootStore extends Store<{
 
   [ProjectIdentityContext.provide]() {
     return () => ({
-      presets: this.settingsStore.modelPresets.presets,
+      presets: this.settingsStore.modelPresets.piPresets,
       defaultPresetId: this.settingsStore.modelPresets.defaultPresetId,
       utilityModel: this.settingsStore.utilityModel.model,
     });
@@ -950,8 +950,10 @@ export class RootStore extends Store<{
   /** Retained Project Session targets for lifecycle and catalogs, not transcript demand. */
   get projectSessionObservationTargets() {
     return this.sessionRegistry.observationRetention.sessions
-      .filter((session) =>
-        this.projectWorkbenchStore.canObserveWorkingDirectory(session.workspacePath),
+      .filter(
+        (session) =>
+          !this.projectWorkbenchStore.integrationUnavailable(session.sessionId) &&
+          this.projectWorkbenchStore.canObserveWorkingDirectory(session.workspacePath),
       )
       .map((session) => {
         const allowCreate = this.sessionRegistry.pendingSessions.canCreateRuntime(
@@ -1361,8 +1363,8 @@ export class RootStore extends Store<{
       discussionSessionModel: (sessionId, workingDirectory, parentSessionId) =>
         this.props.projection.discussionConversation(sessionId, workingDirectory, parentSessionId),
       tools: () => this.applicationControlStore.tools(),
-      modelPresets: () => this.settingsStore.modelPresets.presets,
-      defaultConfiguration: () => this.settingsStore.modelPresets.defaultConfiguration,
+      modelPresets: () => this.settingsStore.modelPresets.piPresets,
+      defaultConfiguration: () => this.settingsStore.modelPresets.piDefaultConfiguration,
       openModelPresetSettings: () => this.navigationStore.showModelPresetSettings(),
     });
   }

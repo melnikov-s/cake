@@ -174,6 +174,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
           <>
             {part.text.trim() && <CopyButton getText={async () => part.text} />}
             {part.entryId &&
+              behavior.store.nativeControls &&
               behavior.store.transcriptInteraction.canToggleUserMessageMarkdown &&
               !hasArtifactReference &&
               !part.draft && (

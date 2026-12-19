@@ -9,12 +9,12 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
   providerGroups,
 }: {
   providers: ProviderSettingsStore;
-  providerGroups: ProviderSettingsStore["catalog"]["allModelsByProvider"];
+  providerGroups: ProviderSettingsStore["catalog"]["providerAccounts"];
 }) {
   const sortedProviderGroups = providerGroups.toSorted(
     (left, right) =>
-      Number(right.models.some((model) => model.authenticated)) -
-      Number(left.models.some((model) => model.authenticated)),
+      Number(right.account?.authenticated ?? right.models.some((model) => model.authenticated)) -
+      Number(left.account?.authenticated ?? left.models.some((model) => model.authenticated)),
   );
   return (
     <section className="grid gap-1.5" aria-labelledby="providers-title">
@@ -33,6 +33,16 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
           {providers.catalog.loading ? "Refreshing…" : "Refresh models"}
         </Button>
       </header>
+      {providers.catalog.catalogs.map(
+        (info) =>
+          info.error && (
+            <ErrorNotice
+              key={info.integration}
+              title={`Could not load ${info.name}`}
+              message={info.error}
+            />
+          ),
+      )}
       {providers.catalog.error && (
         <ErrorNotice title="Could not load models" {...providers.catalog.error} />
       )}
@@ -43,18 +53,26 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
           </p>
         ) : (
           sortedProviderGroups.map((provider) => {
-            const authenticated = provider.models.some((model) => model.authenticated);
+            const authenticated =
+              provider.account?.authenticated ??
+              provider.models.some((model) => model.authenticated);
             const authenticatedModel = provider.models.find((model) => model.authenticated);
-            const authSource = authenticatedModel?.authSource;
+            const authSource = authenticatedModel?.authSource ?? provider.account?.authSource;
             const connectionLabel =
               authenticatedModel?.authLabel ??
+              provider.account?.authLabel ??
               (authSource === "environment" ? "environment" : undefined);
-            const authTypes = [...new Set(provider.models.flatMap((model) => model.authTypes))];
-            const operation = providers.providerOperation(provider.id);
+            const authTypes = [
+              ...new Set([
+                ...(provider.account?.authTypes ?? []),
+                ...provider.models.flatMap((model) => model.authTypes),
+              ]),
+            ];
+            const operation = providers.providerOperation(provider.key);
             return (
               <article
                 className="flex flex-wrap items-center justify-between gap-4 px-3.5 py-2.5"
-                key={provider.id}
+                key={provider.key}
               >
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   <span className="grid size-7 shrink-0 place-items-center rounded-sm border border-border bg-card font-mono text-xs font-bold text-accent">
@@ -62,6 +80,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                   </span>
                   <span className="min-w-0">
                     <strong className="block truncate text-xs font-medium text-foreground">
+                      {provider.integration && `${provider.integration} · `}
                       {provider.name}
                     </strong>
                     <small className="block truncate text-xs text-muted-foreground">
@@ -92,7 +111,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                         type="button"
                         className="rounded-sm"
                         disabled={Boolean(operation)}
-                        onClick={() => void providers.logout(provider.id)}
+                        onClick={() => void providers.logout(provider.id, provider.integration)}
                       >
                         {operation === "logout" ? "Disconnecting…" : "Disconnect"}
                       </Button>
@@ -113,7 +132,9 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                         type="button"
                         className="rounded-sm"
                         disabled={Boolean(operation)}
-                        onClick={() => void providers.authenticate(provider.id, authType)}
+                        onClick={() =>
+                          void providers.authenticate(provider.id, authType, provider.integration)
+                        }
                       >
                         {operation === "login"
                           ? "Connecting…"
@@ -124,16 +145,16 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                     ))
                   )}
                 </div>
-                {providers.authNotices[provider.id] && (
+                {providers.authNotices[provider.key] && (
                   <div className="w-full basis-full break-all rounded-sm border border-border bg-card p-3 text-xs text-foreground">
-                    {providers.authNotices[provider.id]?.type === "auth_url" ? (
+                    {providers.authNotices[provider.key]?.type === "auth_url" ? (
                       <>
                         <p className="mb-2 break-normal">
-                          {providers.authNotices[provider.id]?.instructions ??
+                          {providers.authNotices[provider.key]?.instructions ??
                             "Complete sign-in on this device. If redirected to a server callback URL, paste that URL into the authentication form."}
                         </p>
                         <p className="select-text font-mono">
-                          {providers.authNotices[provider.id]?.url}
+                          {providers.authNotices[provider.key]?.url}
                         </p>
                         <Button
                           variant="outline"
@@ -142,23 +163,23 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                           className="mt-2 rounded-sm"
                           onClick={() =>
                             void providers.openAuthUrl(
-                              providers.authNotices[provider.id]?.url ?? "",
+                              providers.authNotices[provider.key]?.url ?? "",
                             )
                           }
                         >
                           Open sign-in page on this device
                         </Button>
                       </>
-                    ) : providers.authNotices[provider.id]?.type === "device_code" ? (
+                    ) : providers.authNotices[provider.key]?.type === "device_code" ? (
                       <>
                         <p className="mb-2">
                           Open the verification page on this device and enter this code:
                         </p>
                         <p className="select-text font-mono">
-                          {providers.authNotices[provider.id]?.userCode}
+                          {providers.authNotices[provider.key]?.userCode}
                         </p>
                         <p className="select-text font-mono">
-                          {providers.authNotices[provider.id]?.verificationUri}
+                          {providers.authNotices[provider.key]?.verificationUri}
                         </p>
                         <Button
                           variant="outline"
@@ -167,7 +188,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                           className="mt-2 rounded-sm"
                           onClick={() =>
                             void providers.openAuthUrl(
-                              providers.authNotices[provider.id]?.verificationUri ?? "",
+                              providers.authNotices[provider.key]?.verificationUri ?? "",
                             )
                           }
                         >
@@ -175,7 +196,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                         </Button>
                       </>
                     ) : (
-                      <p className="select-text">{providers.authNotices[provider.id]?.message}</p>
+                      <p className="select-text">{providers.authNotices[provider.key]?.message}</p>
                     )}
                   </div>
                 )}

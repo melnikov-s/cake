@@ -22,6 +22,9 @@ import { ExtensionUi } from "./ExtensionUi";
 export class Conversation extends Model {
   @id sessionId = "";
   sessionFile = "";
+  integration: string | undefined;
+  @transient options: ConversationSnapshot["options"];
+  integrationCapabilities: ConversationSnapshot["integrationCapabilities"];
   /** Window-local marker for an active, complete Conversation snapshot. */
   @transient observedSnapshotRevision = 0;
   /** At least one snapshot or preview from the current transcript subscription. */

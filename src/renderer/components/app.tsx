@@ -41,6 +41,7 @@ export const App = observer(function App({ browserMode = false }: { browserMode?
     !phone &&
     (root.appShellStore.surface === "workbench" || root.appShellStore.surface === "cake-chat") &&
     session &&
+    !workbench.integrationUnavailable(session.sessionId) &&
     !workbench.activeSessionResolved
       ? session.presentationMode === "browser" && presentation.browserStore.visible
         ? "browser"

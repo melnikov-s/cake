@@ -247,7 +247,7 @@ const harness = {
   }) => run(withClient((client) => client.application.attachWidget(input))),
   detachWidget: (id: string) =>
     run(withClient((client) => client.application.detachWidget({ id }))),
-  listModels: () => run(withClient((client) => client.models.list())),
+  listModels: async () => (await run(withClient((client) => client.models.list()))).models,
   listModelPresets: () => run(withClient((client) => client.modelPresets.list())),
   readModelPresetPrompt: (id: string) =>
     run(withClient((client) => client.modelPresets.readPrompt({ id }))),

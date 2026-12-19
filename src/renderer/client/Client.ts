@@ -97,6 +97,8 @@ import type {
   SpeechOutputRequest,
 } from "../../contracts/speech/speech-output-data";
 
+import type { IntegrationCatalogInfo } from "../../contracts/models/catalog";
+
 export interface ClientCommandOptions {
   readonly signal?: AbortSignal;
 }
@@ -733,16 +735,25 @@ export interface Client {
   readonly backendConnection: CommandGroup<CakeIpcClientService["backendConnection"]>;
   readonly application: CommandGroup<CakeIpcClientService["application"]>;
   readonly windowState: CommandGroup<CakeIpcClientService["windowState"]>;
+  readonly integrationPlugins: CommandGroup<CakeIpcClientService["integrationPlugins"]>;
   readonly nonChatModels: CommandGroup<CakeIpcClientService["nonChatModels"]>;
   readonly models: {
-    readonly list: (options?: ClientCommandOptions) => Promise<ReadonlyArray<ModelOption>>;
+    readonly list: (
+      options?: ClientCommandOptions & {
+        onIntegrations?(entries: readonly IntegrationCatalogInfo[]): void;
+      },
+    ) => Promise<ReadonlyArray<ModelOption>>;
     readonly refresh: (options?: ClientCommandOptions) => Promise<void>;
     readonly login: (
-      input: { readonly provider: string; readonly authType: "api_key" | "oauth" },
+      input: {
+        readonly integration?: string;
+        readonly provider: string;
+        readonly authType: "api_key" | "oauth";
+      },
       options?: ClientCommandOptions,
     ) => Promise<void>;
     readonly logout: (
-      input: { readonly provider: string },
+      input: { readonly integration?: string; readonly provider: string },
       options?: ClientCommandOptions,
     ) => Promise<void>;
   };

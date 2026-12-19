@@ -1,4 +1,6 @@
-import { Store, batch, observable } from "r-state-tree";
+import type { IntegrationCatalogInfo } from "../../contracts/models/catalog";
+import { IntegrationsStore } from "./IntegrationsStore";
+import { Store, batch, child, createStore, observable } from "r-state-tree";
 import type { ModelOption } from "../../contracts/conversations/session-contract";
 import type { PiNonChatModel } from "../../contracts/pi/model-data";
 import { describeError } from "../lib/error-details";
@@ -6,6 +8,11 @@ import { ClientContext } from "./context/ClientContext";
 
 /** Window-owned directory catalog. Runtime capabilities stay on each Conversation. */
 export class ModelCatalogStore extends Store {
+  @child get integrations(): IntegrationsStore {
+    return createStore(IntegrationsStore);
+  }
+
+  readonly catalogs: IntegrationCatalogInfo[] = observable([]);
   readonly models: ModelOption[] = observable([]);
   readonly nonChatModels: PiNonChatModel[] = observable([]);
   loading = true;
@@ -19,18 +26,59 @@ export class ModelCatalogStore extends Store {
   }
 
   get modelsByProvider() {
-    return this.groupModels(this.models);
+    return this.groupsFor("pi");
+  }
+
+  groupsFor(integration: string) {
+    return this.groupModels(
+      this.models.filter((model) => (model.integration ?? "pi") === integration),
+    );
+  }
+
+  get providerAccounts() {
+    const owners = new Set([
+      "pi",
+      ...this.models.map((model) => model.integration ?? "pi"),
+      ...this.catalogs.map((info) => info.integration),
+    ]);
+    return [...owners].flatMap((owner) => {
+      const groups = owner === "pi" ? this.allModelsByProvider : this.groupsFor(owner);
+      const providers = this.catalogs.find((info) => info.integration === owner)?.providers ?? [];
+      const ids = new Set([
+        ...groups.map((group) => group.id),
+        ...providers.map((provider) => provider.id),
+      ]);
+      return [...ids].map((id) => {
+        const group = groups.find((item) => item.id === id);
+        const account = providers.find((provider) => provider.id === id);
+        return {
+          id,
+          name: group?.name ?? account?.name ?? id,
+          models: group?.models ?? [],
+          account,
+          integration: owner === "pi" ? undefined : owner,
+          key: owner === "pi" ? id : JSON.stringify([owner, id]),
+        };
+      });
+    });
   }
 
   get allModelsByProvider() {
-    return this.groupModels([...this.models, ...this.nonChatModels]);
+    return this.groupModels([
+      ...this.models.filter((model) => (model.integration ?? "pi") === "pi"),
+      ...this.nonChatModels,
+    ]);
+  }
+
+  invalidate() {
+    if (this.loaded || this.pending) void this.reload();
   }
 
   /** Share initial loading; picker opens never retain or reload a private copy. */
   ensureLoaded(): Promise<void> {
     if (this.pending) return this.pending;
     if (this.loaded || this.signal.aborted) return Promise.resolve();
-    return this.reload();
+    return Promise.all([this.integrations.load(), this.reload()]).then(() => undefined);
   }
 
   /** Re-read after an authority change such as provider login or logout. */
@@ -65,14 +113,22 @@ export class ModelCatalogStore extends Store {
           }
         }
         if (signal.aborted) return;
+        let catalogs: readonly IntegrationCatalogInfo[] = [];
         const [models, nonChatModels] = await Promise.allSettled([
-          this.client.models.list({ signal }),
+          this.client.models.list({
+            signal,
+            onIntegrations: (entries) => {
+              catalogs = entries;
+            },
+          }),
           this.client.nonChatModels.list({ signal }),
         ]);
         if (signal.aborted) return;
         batch(() => {
-          if (models.status === "fulfilled")
+          if (models.status === "fulfilled") {
+            this.catalogs.splice(0, this.catalogs.length, ...catalogs);
             this.models.splice(0, this.models.length, ...models.value);
+          }
           if (nonChatModels.status === "fulfilled")
             this.nonChatModels.splice(0, this.nonChatModels.length, ...nonChatModels.value);
           this.loaded = models.status === "fulfilled" && nonChatModels.status === "fulfilled";

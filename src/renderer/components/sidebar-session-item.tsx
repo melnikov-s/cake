@@ -51,6 +51,7 @@ export const SidebarSessionItem = observer(function SidebarSessionItem({
   return (
     <SessionListItem
       {...row}
+      integrationUnavailable={store.integrationUnavailable(session.sessionId)}
       activateOnMouseDown={management}
       revealWhenSelected={management}
       onResolve={management ? (session.draft ? (id) => onDelete(id) : row.onResolve) : undefined}

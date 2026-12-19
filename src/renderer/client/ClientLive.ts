@@ -430,6 +430,7 @@ export function makeClient(
         ),
     },
     windowState: commands("windowState"),
+    integrationPlugins: commands("integrationPlugins"),
     nonChatModels: commands("nonChatModels"),
     models: {
       ...commands("models"),
@@ -438,14 +439,15 @@ export function makeClient(
           "models.list",
           withClient((client) =>
             client.models.list().pipe(
-              Effect.map((models) =>
-                models.map(({ supportedThinkingLevels, input, authTypes, ...model }) => ({
+              Effect.map(({ models, integrations }) => {
+                options?.onIntegrations?.(integrations);
+                return models.map(({ supportedThinkingLevels, input, authTypes, ...model }) => ({
                   ...model,
                   availableThinkingLevels: [...supportedThinkingLevels],
                   input: [...input],
                   authTypes: [...authTypes],
-                })),
-              ),
+                }));
+              }),
             ),
           ),
           options,

@@ -1,0 +1,94 @@
+import { useState } from "react";
+import { observer } from "r-state-tree/react";
+import type { IntegrationsStore } from "../stores/IntegrationsStore";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { ErrorNotice } from "./error-notice";
+
+export const SettingsIntegrationsSection = observer(function SettingsIntegrationsSection({
+  integrations,
+  browserMode,
+}: {
+  browserMode: boolean;
+  integrations: IntegrationsStore;
+}) {
+  const [path, setPath] = useState("");
+  return (
+    <section className="grid gap-1.5" aria-labelledby="installed-integrations">
+      <h2 id="installed-integrations" className="px-0.5 text-xs font-semibold text-foreground">
+        Installed integrations
+      </h2>
+      <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+        {integrations.entries.map((entry) => (
+          <article
+            key={entry.id}
+            className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+          >
+            <div className="min-w-0">
+              <strong className="font-medium">{entry.name}</strong>
+              {!entry.builtin && (
+                <span className="ml-2 font-mono text-muted-foreground">{entry.id}</span>
+              )}
+              {entry.path && (
+                <p className="select-text break-all text-muted-foreground">{entry.path}</p>
+              )}
+              {entry.error && (
+                <p className="break-words text-destructive">Unavailable: {entry.error}</p>
+              )}
+            </div>
+            {entry.builtin ? (
+              <span className="text-muted-foreground">Built in</span>
+            ) : (
+              !browserMode && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={integrations.saving}
+                  aria-label={`Remove ${entry.id}`}
+                  onClick={() => void integrations.change({ id: entry.id })}
+                >
+                  Remove
+                </Button>
+              )
+            )}
+          </article>
+        ))}
+        {browserMode ? (
+          <p className="px-3.5 py-2.5 text-xs text-muted-foreground">
+            Use Cake desktop to install or remove integrations.
+          </p>
+        ) : (
+          <form
+            className="grid gap-2 px-3.5 py-2.5"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (path.trim() && (await integrations.change({ path: path.trim() }))) setPath("");
+            }}
+          >
+            <label htmlFor="integration-path" className="text-xs font-medium">
+              Integration path
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <Input
+                id="integration-path"
+                className="min-w-40 flex-1 font-mono text-xs"
+                value={path}
+                onChange={(event) => setPath(event.target.value)}
+                disabled={integrations.saving}
+                placeholder="/path/to/integration.ts"
+              />
+              <Button size="sm" type="submit" disabled={!path.trim() || integrations.saving}>
+                Install integration
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Only install TypeScript files you trust. They run with Cake’s access to files,
+              credentials and the network.
+            </p>
+          </form>
+        )}
+      </div>
+      {integrations.error && <ErrorNotice title="Integration error" {...integrations.error} />}
+    </section>
+  );
+});

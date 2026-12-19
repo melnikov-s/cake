@@ -48,6 +48,7 @@ import { SettingsToggle } from "./settings/settings-toggle";
 import { SettingsDesktopSharingSection } from "./settings-desktop-sharing-section";
 import { SettingsAppearanceSection } from "./settings-appearance-section";
 import { SettingsHotkeysSection } from "./settings-hotkeys-section";
+import { SettingsIntegrationsSection } from "./settings-integrations-section";
 import { SettingsProvidersSection } from "./settings-providers-section";
 import type { SettingsStore } from "../stores/SettingsStore";
 import { LabelSettings } from "./label-settings";
@@ -335,9 +336,15 @@ export const SettingsPage = observer(function SettingsPage({
             />
           )}
 
+          {activePage === "integrations" && (
+            <SettingsIntegrationsSection
+              integrations={providers.catalog.integrations}
+              browserMode={browserMode}
+            />
+          )}
           {activePage === "models" && (
             <div className="grid gap-5">
-              {configuration?.session?.model && (
+              {configuration?.session?.model && configuration.canConfigure && (
                 <section className="grid gap-1.5" aria-labelledby="pi-settings-title">
                   <h2
                     id="pi-settings-title"
@@ -936,7 +943,7 @@ export const SettingsPage = observer(function SettingsPage({
           {activePage === "providers" && (
             <SettingsProvidersSection
               providers={providers}
-              providerGroups={providers.catalog.allModelsByProvider}
+              providerGroups={providers.catalog.providerAccounts}
             />
           )}
           {activePage === "voice" &&

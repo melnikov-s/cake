@@ -57,6 +57,14 @@ export class SettingsStore extends Store<SettingsStoreProps> {
       const page = this.props.visible() ? this.activePage : undefined;
       // Page entry owns refresh; request state must not retrigger activation.
       untracked(() => {
+        if (page === "integrations") void this.providers.catalog.integrations.load();
+        else if (
+          page &&
+          ["models", "providers", "images", "classifiers", "cake-chat"].includes(page)
+        )
+          void this.providers.hydrate();
+        else if (page && ["agent", "runtime", "network"].includes(page))
+          void this.providers.ensureSettings();
         if (page === "mcp") {
           void this.localMcp.load();
           void this.mcp.load();

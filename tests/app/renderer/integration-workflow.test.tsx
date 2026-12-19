@@ -1,0 +1,404 @@
+/** @vitest-environment jsdom */
+import { StoreProvider } from "r-state-tree/react";
+import { ProjectConversationSurface } from "../../../src/renderer/components/project-conversation-surface";
+import { TurnId } from "../../../src/contracts/conversations/conversation-data";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { defaultApplicationState } from "../../../src/contracts/application/application-data";
+import type { Client } from "../../../src/renderer/client/Client";
+import { SettingsPage } from "../../../src/renderer/components/settings-page";
+import { ChatConfigurationSelector } from "../../../src/renderer/components/chat-configuration-selector";
+import { ChatSubmitAction } from "../../../src/renderer/components/chat-submit-action";
+import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
+import { renderChatSurface } from "./chat-surface-workflow-fixture";
+import { configurationModel, configurationSnapshot } from "./chat-configuration-workflow-fixture";
+import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
+import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-fixture";
+
+const pi = { id: "pi", name: "Pi", builtin: true };
+const plugin = { id: "scripted", name: "Scripted", builtin: false, capabilities: { tools: true } };
+const base = configurationModel();
+const model = configurationModel({
+  ...base,
+  integration: plugin.id,
+  name: "Scripted model",
+  options: [{ id: "tone", type: "select", label: "Tone", choices: ["brief", "long"] }],
+});
+const preset = {
+  id: "00000000-0000-4000-8000-000000000001",
+  name: "Scripted preset",
+  integration: plugin.id,
+  options: { tone: "brief" },
+  provider: base.provider,
+  modelId: base.id,
+  thinkingLevel: "high" as const,
+  fastMode: false,
+};
+const project = projectRecord({ path: "/project" });
+const bound = {
+  ...sessionSummary({ sessionId: "bound", projectPath: project.path }),
+  integration: plugin.id,
+};
+const list = async () => [pi, plugin];
+afterEach(cleanup);
+
+describe("Integration settings and project sessions", () => {
+  it("opens unavailable metadata without acquiring a runtime and resumes the same ID on reinstallation", async () => {
+    const open = vi.fn<Client["projectSessions"]["open"]>();
+    const missing = { ...bound, integrationUnavailable: true };
+    using f = createRendererStoreFixture({
+      projects: [project],
+      sessions: [missing],
+      client: { projectSessions: { open }, integrationPlugins: { list } },
+    });
+    const { root } = f;
+    await root.navigationStore.openSession(bound.sessionId);
+    expect(open).not.toHaveBeenCalled();
+    expect(root.projectSessionObservationTargets).toEqual([]);
+    using _view = unmountOnDispose(
+      render(
+        <StoreProvider store={root}>
+          <ProjectConversationSurface browserMode={false} />
+        </StoreProvider>,
+      ),
+    );
+    expect(screen.getByText("Integration unavailable")).toBeTruthy();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    await act(async () => root.modelCatalogStore.integrations.load());
+    expect(screen.queryByText("Integration unavailable")).toBeNull();
+    expect(root.projectSessionObservationTargets.map((entry) => entry.sessionId)).toEqual([
+      bound.sessionId,
+    ]);
+  });
+
+  it("skips Pi command discovery for a named default and when relocating its draft", async () => {
+    const loadStagedSlashCommands = vi.fn<Client["workspaces"]["loadStagedSlashCommands"]>(
+      async () => [],
+    );
+    using f = createRendererStoreFixture({
+      projects: [project],
+      client: { workspaces: { loadStagedSlashCommands } },
+    });
+    const { root } = f;
+    root.settingsStore.applyApplicationState(0, {
+      ...defaultApplicationState(),
+      modelPresets: [preset],
+      defaultModelPresetId: preset.id,
+    });
+    const session = root.sessionRegistry.pendingSessions.prepareStaged(project.path, "staged");
+    await root.projectSessionCreationStore.loadStagedCommands("staged");
+    root.sessionRegistry.pendingSessions.relocate("staged", "/other");
+    expect(loadStagedSlashCommands).not.toHaveBeenCalled();
+    expect(session.conversationSessionStore.chatStore.commands).toEqual([]);
+  });
+
+  it("keeps management actions on desktop when viewing integrations in the browser", async () => {
+    using f = createRendererStoreFixture({ client: { integrationPlugins: { list } } });
+    const { root } = f;
+    await root.modelCatalogStore.integrations.load();
+    root.settingsStore.selectPage("integrations");
+    using _view = unmountOnDispose(
+      render(<SettingsPage settings={root.settingsStore} browserMode />),
+    );
+    expect(screen.getByText("Scripted")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove scripted" })).toBeNull();
+    expect(screen.queryByLabelText("Integration path")).toBeNull();
+  });
+
+  it("uses the native steering command for a steer-only integration, never queued promotion", async () => {
+    const steer = vi.fn<Client["sessionChats"]["steer"]>(async () =>
+      TurnId.make("10000000-0000-4000-8000-000000000001"),
+    );
+    const prompt = vi.fn<Client["sessionChats"]["prompt"]>();
+    using fixture = renderChatSurface({
+      snapshot: {
+        streaming: true,
+        integration: plugin.id,
+        integrationCapabilities: { steer: true },
+      },
+      client: { sessionChats: { steer, prompt } },
+    });
+    await fixture.user.type(screen.getByRole("combobox"), "change direction");
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(fixture.chat.canSteerQueuedPrompt).toBe(false);
+    await fixture.user.click(screen.getByRole("button", { name: "Steer" }));
+    await waitFor(() =>
+      expect(steer).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "change direction" }),
+        expect.anything(),
+      ),
+    );
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it("shows auth-only accounts and isolates catalog errors", async () => {
+    const user = userEvent.setup();
+    const login = vi.fn<Client["models"]["login"]>(async () => {});
+    using f = createRendererStoreFixture({
+      client: {
+        integrationPlugins: { list },
+        models: {
+          login,
+          list: async (options) => {
+            options?.onIntegrations?.([
+              { integration: "disabled", name: "Offline", providers: [], error: "Catalog failed" },
+              {
+                integration: "scripted",
+                name: "Scripted",
+                providers: [
+                  { id: "openai", name: "OpenAI", authTypes: ["oauth"], authenticated: false },
+                ],
+              },
+            ]);
+            return [base];
+          },
+        },
+      },
+    });
+    const { root } = f;
+    await root.modelCatalogStore.ensureLoaded();
+    root.settingsStore.selectPage("providers");
+    using _view = unmountOnDispose(render(<SettingsPage settings={root.settingsStore} />));
+    expect(screen.getByText("Catalog failed")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    expect(login).toHaveBeenCalledWith(
+      { provider: "openai", integration: "scripted", authType: "oauth" },
+      expect.anything(),
+    );
+  });
+
+  it("routes sign-in codes to their integration and requesting dialog despite a Pi provider collision", async () => {
+    using fixture = createRendererStoreFixture({
+      client: { models: { list: async () => [base, model] }, integrationPlugins: { list } },
+    });
+    const { root } = fixture;
+    await root.modelCatalogStore.ensureLoaded();
+    const settings = root.settingsStore;
+    settings.selectPage("providers");
+    const notice = {
+      type: "device_code" as const,
+      verificationUri: "https://example.com",
+      userCode: "123456",
+    };
+    settings.providers.receiveAuthNotice({
+      provider: base.provider,
+      integration: plugin.id,
+      notice,
+    });
+    expect(
+      settings.providers.authNoticeForRequest({
+        sessionId: "provider-settings:2:a",
+        title: "Provider authentication · openai",
+      }),
+    ).toBeUndefined();
+    expect(
+      settings.providers.authNoticeForRequest({
+        sessionId: "provider-settings:2:b",
+        title: "Provider authentication · scripted · openai",
+      }),
+    ).toEqual(notice);
+    using _view = unmountOnDispose(render(<SettingsPage settings={settings} />));
+    expect(screen.getByText("123456").closest("article")?.textContent).toContain("scripted");
+  });
+
+  it("restores live plugin options without offering Pi reasoning or speed controls", async () => {
+    const user = userEvent.setup();
+    using f = createRendererStoreFixture({
+      projects: [project],
+      sessions: [bound],
+      client: { integrationPlugins: { list }, models: { list: async () => [model] } },
+    });
+    const session = f.root.sessionRegistry.load(bound.sessionId, project.path);
+    applyConversationUpdate(session.model, {
+      _tag: "Snapshot",
+      revision: 1,
+      snapshot: {
+        ...configurationSnapshot(bound.sessionId, [model]),
+        integration: plugin.id,
+        integrationCapabilities: { configure: true },
+        options: { tone: "long" },
+      },
+    });
+    const config = session.conversationSessionStore.configurationStore;
+    using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
+    await user.click(screen.getByRole("button", { name: "Model configuration" }));
+    expect(screen.queryByLabelText("Reasoning effort")).toBeNull();
+    await user.click(screen.getByText("Change model"));
+    expect(screen.queryByLabelText("Integration")).toBeNull();
+    await user.click(await screen.findByRole("button", { name: /Scripted model.*gpt-5/ }));
+    expect(screen.getByLabelText("Tone")).toHaveProperty("value", "long");
+  });
+
+  it("does not fetch a catalog on startup, waits for approval, and only changes availability from authority", async () => {
+    const user = userEvent.setup();
+    const models = vi.fn(async () => [model]);
+    const remove = vi
+      .fn<Client["integrationPlugins"]["remove"]>()
+      .mockRejectedValueOnce(new Error("Removal declined"))
+      .mockResolvedValueOnce([pi]);
+    const install = vi.fn<Client["integrationPlugins"]["install"]>(list);
+    using f = createRendererStoreFixture({
+      projects: [project],
+      sessions: [bound],
+      client: { integrationPlugins: { list, remove, install }, models: { list: models } },
+    });
+    const { root } = f;
+    await root.initialize();
+    const directory = root.modelCatalogStore.integrations;
+    root.settingsStore.selectPage("integrations");
+    root.navigationStore.showSettings();
+    using _view = unmountOnDispose(render(<SettingsPage settings={root.settingsStore} />));
+    expect(models).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Remove pi" })).toBeNull();
+    const button = await screen.findByRole("button", { name: "Remove scripted" });
+    await user.click(button);
+    expect(await screen.findByText("Removal declined")).toBeTruthy();
+    expect(root.projectWorkbenchStore.integrationUnavailable(bound.sessionId)).toBe(false);
+    await user.click(button);
+    await waitFor(() =>
+      expect(root.projectWorkbenchStore.integrationUnavailable(bound.sessionId)).toBe(true),
+    );
+    expect(root.sessionCatalogStore.find(bound.sessionId)?.integration).toEqual(plugin.id);
+    await user.type(screen.getByLabelText("Integration path"), "/trusted.ts");
+    await user.click(screen.getByRole("button", { name: "Install integration" }));
+    expect(install).toHaveBeenCalledWith(
+      { path: "/trusted.ts" },
+      expect.objectContaining({ signal: expect.anything() }),
+    );
+    await waitFor(() => expect(directory.available(plugin.id)?.name).toBe("Scripted"));
+    expect(root.projectWorkbenchStore.integrationUnavailable(bound.sessionId)).toBe(false);
+    expect(models).not.toHaveBeenCalled();
+  });
+
+  it("keeps model identities and capabilities separate, refuses in-place switches and leaves Stop available", async () => {
+    const apply = vi.fn<Client["sessionChats"]["applyConfiguration"]>();
+    using f = createRendererStoreFixture({
+      projects: [project],
+      sessions: [bound],
+      client: {
+        integrationPlugins: { list },
+        models: { list: async () => [base, model] },
+        sessionChats: { applyConfiguration: apply },
+      },
+    });
+    const { root, models } = f;
+    await root.modelCatalogStore.ensureLoaded();
+    const accountGroups = root.modelCatalogStore.providerAccounts;
+    expect(accountGroups.map((group) => group.models.map((entry) => entry.name))).toEqual([
+      [base.name],
+      [model.name],
+    ]);
+    const owner = root.sessionRegistry.load(bound.sessionId, project.path);
+    const other = root.sessionRegistry.load("other", project.path);
+    applyConversationUpdate(models.projectConversation(bound.sessionId, project.path), {
+      _tag: "Snapshot",
+      revision: 1,
+      snapshot: {
+        ...configurationSnapshot(bound.sessionId, [model]),
+        integration: plugin.id,
+        integrationCapabilities: plugin.capabilities,
+        streaming: true,
+      },
+    });
+    applyConversationUpdate(models.projectConversation("other", project.path), {
+      _tag: "Snapshot",
+      revision: 1,
+      snapshot: configurationSnapshot("other", [base]),
+    });
+    expect(other.model.model?.name).toEqual(base.name);
+    expect(owner.model.model?.name).toEqual(model.name);
+    const { chatStore: chat, configurationStore: config } = owner.conversationSessionStore;
+    expect(chat.canPasteImages).toBe(false);
+    expect(chat.canSteerQueuedPrompt).toBe(false);
+    expect(chat.canEditQueuedPrompt).toBe(false);
+    expect(chat.modelPickerVisible).toBe(false);
+    await config.selectConfiguration({
+      provider: base.provider,
+      modelId: base.id,
+      thinkingLevel: "off",
+      fastMode: false,
+    });
+    expect(apply).not.toHaveBeenCalled();
+    expect(config.error).toMatch(/cannot be changed/);
+    await config.selectModel("openai/gpt-5");
+    expect(config.error).toMatch(/does not support changing models/);
+    chat.setDraft("wait for idle");
+    using _view = unmountOnDispose(render(<ChatSubmitAction store={chat} />));
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(other.conversationSessionStore.chatStore.canSteerQueuedPrompt).toBe(true);
+  });
+
+  it("allows choosing an integration only before first send and keeps preset options in the pending request", async () => {
+    const user = userEvent.setup();
+    using f = createRendererStoreFixture({
+      projects: [project],
+      client: { integrationPlugins: { list }, models: { list: async () => [base, model] } },
+    });
+    const { root } = f;
+    root.settingsStore.applyApplicationState(0, {
+      ...defaultApplicationState(),
+      modelPresets: [preset],
+    });
+    const session = root.sessionRegistry.pendingSessions.prepareStaged(project.path, "draft");
+    const config = session.conversationSessionStore.configurationStore;
+    using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
+    await user.click(screen.getByRole("button", { name: "Model configuration" }));
+    await user.selectOptions(await screen.findByLabelText("Integration"), plugin.id);
+    expect(config.connectedModelsByProvider[0]?.models.map((entry) => entry.name)).toEqual([
+      model.name,
+    ]);
+    await user.click(screen.getByText(preset.name));
+    expect(root.projectSessionCreationStore.request("draft")?.configuration).toEqual({
+      integration: plugin.id,
+      options: preset.options,
+      provider: base.provider,
+      modelId: base.id,
+      thinkingLevel: "high",
+      fastMode: false,
+      preset: { id: preset.id },
+    });
+  });
+
+  it("creates a default-model preset with instructions and integration options without changing Pi-only defaults", async () => {
+    const user = userEvent.setup();
+    const create = vi.fn<Client["modelPresets"]["create"]>(async (input) => ({
+      presets: [{ ...input, id: preset.id }],
+    }));
+    using f = createRendererStoreFixture({
+      client: {
+        integrationPlugins: { list },
+        models: {
+          list: async () => [
+            base,
+            { ...model, defaults: { provider: base.provider, modelId: base.id } },
+          ],
+        },
+        modelPresets: { create },
+      },
+    });
+    const { root } = f;
+    await root.modelCatalogStore.ensureLoaded();
+    using _view = unmountOnDispose(render(<SettingsPage settings={root.settingsStore} />));
+    await user.click(screen.getByRole("button", { name: "New preset" }));
+    await user.type(screen.getByLabelText("Name"), "Custom");
+    await user.selectOptions(screen.getByLabelText("Integration"), plugin.id);
+    await user.selectOptions(screen.getByLabelText("Tone"), "brief");
+    await user.type(screen.getByLabelText(/^Prompt/), "Respond briefly.");
+    await user.click(screen.getByRole("button", { name: "Save preset" }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          integration: plugin.id,
+          provider: "",
+          modelId: "",
+          options: { tone: "brief" },
+          prompt: "Respond briefly.",
+        }),
+        expect.anything(),
+      ),
+    );
+    expect(root.settingsStore.modelPresets.piPresets).toHaveLength(0);
+  });
+});

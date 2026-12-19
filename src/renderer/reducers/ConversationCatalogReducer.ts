@@ -20,7 +20,7 @@ export function applyConversationCatalog(
   batch(() => {
     const models = new Map(root.llmModels.map((model) => [model.id, model]));
     for (const record of [...snapshot.models, ...(snapshot.model ? [snapshot.model] : [])]) {
-      const id = modelOptionKey(record);
+      const id = modelOptionKey(record, snapshot.integration);
       const existing = models.get(id);
       if (existing) {
         // Previews know the persisted identity, not its catalog display name.

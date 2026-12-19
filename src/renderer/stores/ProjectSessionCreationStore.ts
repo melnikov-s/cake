@@ -212,6 +212,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
   loadStagedCommands(sessionId: string) {
     const session = this.registry.findSession(sessionId);
     if (!session || !this.pending.isTemporary(sessionId)) return;
+    if ((this.request(sessionId)?.configuration?.integration ?? "pi") !== "pi") return;
     const choice = this.choice(sessionId);
     const candidate =
       choice.kind === "reuse"
@@ -340,7 +341,8 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
         ...(prepared.name !== undefined ? { name: prepared.name } : null),
         ...(labelIds.length > 0 ? { labelIds } : null),
       };
-      const skill = firstSkillCommand(input.text);
+      const pi = (prepared.configuration?.integration ?? "pi") === "pi";
+      const skill = pi && firstSkillCommand(input.text);
       if (skill && !(await this.validateFirstSkill(sessionId, prepared.path, skill))) {
         namingController.abort();
         this.pending.cancelSubmission(sessionId);
@@ -350,7 +352,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
       // Attach the scoped observation first, rather than relying on the turn's
       // temporary lease to survive the start RPC / renderer promotion handoff.
       // A skill is prompt input; start acquires Pi and sends it in the same operation.
-      if (input.text.startsWith("/") && !skill) {
+      if (pi && input.text.startsWith("/") && !skill) {
         this.registry.observationRetention.materialize(sessionId);
         const runtimeReady = await this.waitForRuntime(sessionId);
         if (this.signal.aborted) {

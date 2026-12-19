@@ -51,11 +51,13 @@ export class ProviderSettingsStore extends Store<ProviderSettingsStoreProps> {
     return ModelCatalogContext.consume(this)!;
   }
 
-  hydrate() {
-    this.hydration ??= Promise.all([this.catalog.ensureLoaded(), this.loadSettings()]).then(
-      () => undefined,
-    );
+  ensureSettings() {
+    this.hydration ??= this.loadSettings();
     return this.hydration;
+  }
+
+  hydrate() {
+    return Promise.all([this.catalog.ensureLoaded(), this.ensureSettings()]).then(() => undefined);
   }
 
   async setPiSetting(update: PiSettingUpdate) {
@@ -131,8 +133,21 @@ export class ProviderSettingsStore extends Store<ProviderSettingsStoreProps> {
     });
   }
 
-  receiveAuthNotice(event: { readonly provider: string; readonly notice: ProviderAuthNotice }) {
-    if (!this.signal.aborted) this.authNotices[event.provider] = event.notice;
+  private readonly authTitles = observable(new Map<string, string>());
+
+  receiveAuthNotice(event: {
+    readonly integration?: string;
+    readonly provider: string;
+    readonly notice: ProviderAuthNotice;
+  }) {
+    if (this.signal.aborted) return;
+    const owner = event.integration && event.integration !== "pi" ? event.integration : undefined;
+    const key = owner ? JSON.stringify([owner, event.provider]) : event.provider;
+    this.authTitles.set(
+      key,
+      `Provider authentication · ${owner ? owner + " · " : ""}${event.provider}`,
+    );
+    this.authNotices[key] = event.notice;
   }
 
   /** Auth dialogs use an operation scope, not the currently selected Pi session. */
@@ -142,7 +157,7 @@ export class ProviderSettingsStore extends Store<ProviderSettingsStoreProps> {
   }): ProviderAuthNotice | undefined {
     if (!/^provider-settings:\d+:[^:]+$/.test(request.sessionId)) return undefined;
     return Object.entries(this.authNotices).find(
-      ([provider]) => request.title === `Provider authentication · ${provider}`,
+      ([key]) => request.title === (this.authTitles.get(key) ?? `Provider authentication · ${key}`),
     )?.[1];
   }
 
@@ -169,14 +184,19 @@ export class ProviderSettingsStore extends Store<ProviderSettingsStoreProps> {
     }
   }
 
-  async authenticate(provider: string, authType: "api_key" | "oauth") {
-    if (this.providerOperation(provider) || this.signal.aborted) return;
-    delete this.authNotices[provider];
+  async authenticate(provider: string, authType: "api_key" | "oauth", integration?: string) {
+    const key = integration ? JSON.stringify([integration, provider]) : provider;
+    if (this.providerOperation(key) || this.signal.aborted) return;
+    delete this.authNotices[key];
+    this.authTitles.delete(key);
     const operationId = this.startOperation();
     const section = this.props.providerPage();
-    this.providerOperations[operationId] = { provider, kind: "login" };
+    this.providerOperations[operationId] = { provider: key, kind: "login" };
     try {
-      await this.client.models.login({ provider, authType }, { signal: this.signal });
+      await this.client.models.login(
+        { provider, authType, ...(integration ? { integration } : null) },
+        { signal: this.signal },
+      );
       if (!this.signal.aborted) await this.catalog.reload();
     } catch (error) {
       if (!this.signal.aborted) this.reportError(error, section);
@@ -186,14 +206,19 @@ export class ProviderSettingsStore extends Store<ProviderSettingsStoreProps> {
     }
   }
 
-  async logout(provider: string) {
-    if (this.providerOperation(provider) || this.signal.aborted) return;
-    delete this.authNotices[provider];
+  async logout(provider: string, integration?: string) {
+    const key = integration ? JSON.stringify([integration, provider]) : provider;
+    if (this.providerOperation(key) || this.signal.aborted) return;
+    delete this.authNotices[key];
+    this.authTitles.delete(key);
     const operationId = this.startOperation();
     const section = this.props.providerPage();
-    this.providerOperations[operationId] = { provider, kind: "logout" };
+    this.providerOperations[operationId] = { provider: key, kind: "logout" };
     try {
-      await this.client.models.logout({ provider }, { signal: this.signal });
+      await this.client.models.logout(
+        { provider, ...(integration ? { integration } : null) },
+        { signal: this.signal },
+      );
       if (!this.signal.aborted) await this.catalog.reload();
     } catch (error) {
       if (!this.signal.aborted) this.reportError(error, section);

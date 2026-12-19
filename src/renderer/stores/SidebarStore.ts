@@ -65,6 +65,10 @@ export class SidebarStore extends Store<SidebarStoreProps> {
     return !this.hidden;
   }
 
+  integrationUnavailable(sessionId: string) {
+    return this.props.catalog.integrationUnavailable(sessionId);
+  }
+
   managedWorktree(workingDirectory: string) {
     return this.props.catalog.managedWorktree(workingDirectory);
   }

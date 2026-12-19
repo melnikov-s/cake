@@ -182,8 +182,6 @@ const stopSavedDrafts = observeSavedDrafts(
   },
 );
 async function initialize(rootStore: ReturnType<typeof mountRootStore>) {
-  void rootStore.modelCatalogStore.ensureLoaded();
-  void rootStore.settingsStore.providers.hydrate();
   try {
     await rootStore.sessionRegistry.pendingSessions.refreshSavedDrafts();
   } catch (error) {

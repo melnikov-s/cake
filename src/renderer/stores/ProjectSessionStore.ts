@@ -57,6 +57,7 @@ export interface ProjectSessionStoreProps extends SessionTarget {
   reviews(): ReviewsStore;
   isActive(): boolean;
   isForkPreview?(): boolean;
+  integration?(): string | undefined;
   worktreeOperation: WorktreeStoreProps["operation"];
   projectName(): string;
   familyId(): string | undefined;
@@ -225,7 +226,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
     return (
       this.isForkPreview ||
       this.pending.isTemporary(this.sessionId) ||
-      Boolean(this.model.sessionFile)
+      Boolean(this.model.sessionFile || (this.model.integration && this.model.transcriptCurrent))
     );
   }
 
@@ -572,6 +573,8 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
       },
       configuration: {
         deferredNewSession: () => pending.isTemporary(this.sessionId),
+        integration: this.props.integration,
+        allowIntegrationSelection: true,
         effectiveConfiguration: () => creation.request(this.sessionId)?.configuration,
         setPendingConfiguration: (configuration) =>
           pending.setConfiguration(this.sessionId, configuration),
@@ -584,7 +587,9 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
           : undefined,
         commands: () =>
           pending.isTemporary(this.sessionId)
-            ? this.stagedCommandStore.commands
+            ? (creation.request(this.sessionId)?.configuration?.integration ?? "pi") === "pi"
+              ? this.stagedCommandStore.commands
+              : []
             : this.model.commands,
         placeholder: () =>
           this.isStreaming

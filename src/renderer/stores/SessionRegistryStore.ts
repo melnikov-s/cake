@@ -104,6 +104,7 @@ export class SessionRegistryStore extends Store<SessionRegistryStoreProps> {
       ...target,
       model: this.props.sessionModel(target.sessionId, target.workspacePath),
       isForkPreview: () => this.isForkPreview(target.sessionId),
+      integration: () => this.props.catalog?.find(target.sessionId)?.integration,
       discussionCatalog: this.props.discussionCatalog(target.sessionId),
       subagentCatalog: this.props.subagentCatalog(target.sessionId),
       scheduledMessageCatalog: this.props.scheduledMessageCatalog(target.sessionId),

@@ -146,6 +146,13 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return (
       (DeliveryAvailabilityContext.consume(this)?.() ?? true) &&
       !this.model.usage?.cakeChatMemoryPause &&
+      (this.configurationStore.supportsQueue ||
+        (this.streaming && this.configurationStore.supportsSteering) ||
+        (!this.streaming &&
+          !this.model.activeTurnIds.length &&
+          !this.composerStore.deliveryStore.activeOperations.length)) &&
+      (this.configurationStore.supportsAttachments ||
+        !this.composerStore.draftStore.submissionAttachments.length) &&
       this.props.canSubmit() &&
       this.composerStore.draftStore.hasContent
     );
@@ -288,7 +295,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       canSubmit: () => this.canSubmit,
       submit: (_draft, options) =>
         this.composerStore.submit(
-          undefined,
+          options?.steer ? "steer" : undefined,
           options?.renderUserMessageAsMarkdown ?? false,
           options?.onSubmitted,
           options?.resumeQueue,
@@ -411,6 +418,10 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   }
 
   private async deliver(input: ComposerDeliveryInput) {
+    if (input.delivery === "steer" && !this.configurationStore.supportsSteering)
+      throw new Error("This integration does not support steering.");
+    if (input.attachments.length && !this.configurationStore.supportsAttachments)
+      throw new Error("This integration does not support attachments.");
     if (this.props.configuration.deferredNewSession?.() && this.props.startSession)
       return this.props.startSession(input);
     const active = await this.prepareForCommand();

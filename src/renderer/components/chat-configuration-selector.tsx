@@ -1,5 +1,6 @@
 import { observer } from "r-state-tree/react";
 import type { ChatConfigurationStore } from "../stores/ChatConfigurationStore";
+import { IntegrationChoice } from "./integration-choice";
 import { ModelPicker } from "./model-picker";
 
 export const ChatConfigurationSelector = observer(function ChatConfigurationSelector({
@@ -9,10 +10,14 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
   configuration: ChatConfigurationStore;
   className?: string;
 }) {
+  if (!configuration.canConfigure) return null;
   const session = configuration.session;
+  const integration = configuration.integration;
+  const plugin = integration !== "pi";
   const selectedModel = session?.model;
   const sessionConfiguration = selectedModel
     ? {
+        options: session?.options,
         provider: selectedModel.provider,
         modelId: selectedModel.modelId,
         thinkingLevel: session?.thinkingLevel,
@@ -27,6 +32,22 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
   return (
     <ModelPicker
       className={className}
+      integrationOptions={plugin}
+      configureOptions={plugin}
+      integrationChoice={
+        configuration.canSelectIntegration && (
+          <IntegrationChoice
+            integrations={configuration.catalog.integrations}
+            value={integration}
+            onChange={(next) => void configuration.selectIntegration(next)}
+          />
+        )
+      }
+      placeholder={
+        plugin
+          ? (configuration.catalog.integrations.available(integration)?.name ?? integration)
+          : undefined
+      }
       groups={() => configuration.connectedModelsByProvider}
       currentModelName={
         effectiveConfiguration?.provider === selectedModel?.provider &&
@@ -35,7 +56,7 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
           : configuration.deferredModelName
       }
       onOpen={() => {
-        if (configuration.deferred) void configuration.catalog.ensureLoaded();
+        if (configuration.deferred || plugin) void configuration.catalog.ensureLoaded();
       }}
       presets={configuration.presets}
       activePreset={configuration.activePreset}
@@ -49,7 +70,9 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
         configuration.canOpenPresetSettings ? () => configuration.openPresetSettings() : undefined
       }
       onSelect={(next) => {
-        if (
+        if (plugin) {
+          void configuration.selectConfiguration({ ...next, integration });
+        } else if (
           selectedModel &&
           next.provider === selectedModel.provider &&
           next.modelId === selectedModel.modelId &&

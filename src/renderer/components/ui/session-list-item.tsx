@@ -43,6 +43,7 @@ export interface SessionListItemProps {
   /** Scroll the row into view when it becomes (or mounts) selected; navigation lists opt in. */
   revealWhenSelected?: boolean;
   /** Advisory to-do association; never replaces actual selection. */
+  integrationUnavailable?: boolean;
   associated?: boolean;
   resolved: boolean;
   activity?: SessionActivity;
@@ -136,6 +137,7 @@ export const SessionListItem = observer(function SessionListItem({
   selected,
   activateOnMouseDown = false,
   revealWhenSelected = false,
+  integrationUnavailable,
   associated = false,
   resolved,
   activity,
@@ -330,6 +332,9 @@ export const SessionListItem = observer(function SessionListItem({
                 </span>
               )}
               <span className="truncate">{session.title}</span>
+              {integrationUnavailable && (
+                <span className="shrink-0 text-xs text-muted-foreground">Unavailable</span>
+              )}
               {titleSource && <span className="sr-only"> {titleSource.name}</span>}
               {session.purpose && <SessionPurposeIndicator purpose={session.purpose} />}
             </span>

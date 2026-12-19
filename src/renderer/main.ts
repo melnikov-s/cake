@@ -268,14 +268,6 @@ async function mountDesktop(
         message: error instanceof Error ? error.message : String(error),
       }),
   );
-  rendererStartupTiming("model-provider-hydration-start");
-  void Promise.allSettled([
-    rootStore.modelCatalogStore.ensureLoaded(),
-    rootStore.settingsStore.providers.hydrate(),
-  ]).then(() => {
-    if (!rootStore.signal.aborted) rendererStartupTiming("model-provider-hydration-settled");
-  });
-  rendererStartupTiming("model-provider-hydration-scheduled");
   // Saved Draft observation is current-first and already reconciles interrupted claims.
   // A second startup list duplicated that work and unnecessarily gated app controls.
   // Navigation and persisted composer drafts were hydrated before mounting the Store.

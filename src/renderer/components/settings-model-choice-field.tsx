@@ -30,7 +30,7 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   const store = settings.cakeChat;
   const fallback: CakeModelChoice = cakeChatModelSettingDefaults[setting];
   const stored = store.preferences[setting] ?? fallback;
-  const presets = settings.modelPresets.presets;
+  const presets = settings.modelPresets.piPresets;
   const defaultPreset = presets.find(
     (preset) => preset.id === settings.modelPresets.defaultPresetId,
   );

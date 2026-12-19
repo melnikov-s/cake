@@ -176,6 +176,7 @@ export function applyConversationSnapshot(
     };
     if (!retainOptions) snapshot.modelOptions = modelOptions;
     applySnapshot(model, snapshot);
+    model.options = parsed.options;
     // A matching projection ID also fixes the LLM identity. Rewriting that
     // reference would notify provider readers even with the same target.
     if (retainOptions)
@@ -299,17 +300,28 @@ function conversationSnapshot(
   return {
     sessionId: parsed.sessionId,
     sessionFile: parsed.sessionFile,
+    integration: parsed.integration,
+    integrationCapabilities: parsed.integrationCapabilities,
     historyCursor: parsed.historyCursor,
     parts: messageSnapshotChanges(parsed.parts, parsed.sessionId, model.parts),
-    model: parsed.model ? { id: modelOptionKey(parsed.model) } : undefined,
+    model: parsed.model ? { id: modelOptionKey(parsed.model, parsed.integration) } : undefined,
     preset: parsed.preset,
     fastMode: parsed.fastMode ?? false,
     fastModeAvailable: parsed.fastModeAvailable ?? false,
-    modelOptions: parsed.models.map(({ provider, id, ...option }) => ({
-      ...option,
-      id: projectionId(parsed.sessionId, modelOptionKey({ provider, id })),
-      llmModel: { id: modelOptionKey({ provider, id }) },
-    })),
+    modelOptions: parsed.models.map(
+      ({
+        provider,
+        id,
+        integration: _integration,
+        options: _options,
+        defaults: _defaults,
+        ...option
+      }) => ({
+        ...option,
+        id: projectionId(parsed.sessionId, modelOptionKey({ provider, id }, parsed.integration)),
+        llmModel: { id: modelOptionKey({ provider, id }, parsed.integration) },
+      }),
+    ),
     thinkingLevel: parsed.thinkingLevel,
     availableThinkingLevels: [...parsed.availableThinkingLevels],
     piSettings: parsed.piSettings,

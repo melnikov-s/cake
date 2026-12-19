@@ -106,6 +106,7 @@ export interface ChatStoreProps {
     draft: string,
     options?: {
       renderUserMessageAsMarkdown?: boolean;
+      steer?: boolean;
       /** The Store consumed and projected this input, before asynchronous delivery. */
       onSubmitted?(): void;
       resumeQueue?: boolean;
@@ -216,7 +217,7 @@ export class ChatStore extends Store<ChatStoreProps> {
 
   get canContinueSentMessage() {
     return (
-      !this.queuePaused &&
+      this.canSteerQueuedPrompt &&
       this.pendingImagePastes === 0 &&
       (this.submittingLocally || this.composerIsEmpty())
     );
@@ -458,7 +459,11 @@ export class ChatStore extends Store<ChatStoreProps> {
     return this.props.editingMessage?.() ?? false;
   }
   get canEditLastUserMessage() {
-    return Boolean(this.props.editLastUserMessage) && !this.liveWorkPossible;
+    return (
+      Boolean(this.props.editLastUserMessage) &&
+      !this.liveWorkPossible &&
+      (this.nativeControls || Boolean(this.configuration?.deferred))
+    );
   }
   @computed
   get lastEditableUserEntryId() {
@@ -478,7 +483,7 @@ export class ChatStore extends Store<ChatStoreProps> {
     return this.canAbort && (this.loading || (this.props.stoppable?.() ?? false));
   }
   get canPasteText() {
-    return Boolean(this.props.addPastedText);
+    return this.configuration?.supportsAttachments !== false && Boolean(this.props.addPastedText);
   }
   addPastedText(text: string) {
     this.props.addPastedText?.(text);
@@ -515,7 +520,7 @@ export class ChatStore extends Store<ChatStoreProps> {
   }
 
   get canPasteImages() {
-    return Boolean(this.props.addPastedImages);
+    return this.configuration?.supportsAttachments !== false && Boolean(this.props.addPastedImages);
   }
   get canSuggestFiles() {
     return Boolean(this.props.suggestFiles);
@@ -525,8 +530,16 @@ export class ChatStore extends Store<ChatStoreProps> {
     return this.props.queuePaused?.() ?? false;
   }
 
+  get nativeControls() {
+    return (this.configuration?.integration ?? "pi") === "pi";
+  }
+
   get canPauseQueue() {
-    return Boolean(this.props.setQueuePaused) && this.queuedPrompts.some((entry) => !entry.pending);
+    return (
+      this.nativeControls &&
+      Boolean(this.props.setQueuePaused) &&
+      this.queuedPrompts.some((entry) => !entry.pending)
+    );
   }
 
   async setQueuePaused(paused: boolean) {
@@ -542,26 +555,37 @@ export class ChatStore extends Store<ChatStoreProps> {
       ...prompts.filter((entry) => entry.state === "queued"),
     ];
   }
+  get canSteerDraft() {
+    return (
+      !this.nativeControls &&
+      this.streaming &&
+      Boolean(this.configuration?.supportsSteering) &&
+      !this.queuePaused
+    );
+  }
+
   get canSteerQueuedPrompt() {
-    return !this.queuePaused && Boolean(this.props.steerQueuedPrompt);
+    return this.nativeControls && !this.queuePaused && Boolean(this.props.steerQueuedPrompt);
   }
   get canStopAndSendQueuedPrompt() {
-    return !this.queuePaused && Boolean(this.props.stopAndSendQueuedPrompt);
+    return this.nativeControls && !this.queuePaused && Boolean(this.props.stopAndSendQueuedPrompt);
   }
   get canReorderQueuedPrompt() {
-    return Boolean(this.props.reorderQueuedPrompt);
+    return this.nativeControls && Boolean(this.props.reorderQueuedPrompt);
   }
   get canEditQueuedPrompt() {
-    return Boolean(this.props.editQueuedPrompt);
+    return this.nativeControls && Boolean(this.props.editQueuedPrompt);
   }
   get canRemoveQueuedPrompt() {
-    return Boolean(this.props.removeQueuedPrompt);
+    return this.configuration?.supportsQueue !== false && Boolean(this.props.removeQueuedPrompt);
   }
   get composerVisible() {
     return this.props.composerVisible?.() ?? true;
   }
   get modelPickerVisible() {
-    return this.props.modelPickerVisible?.() ?? true;
+    return (
+      this.configuration?.canConfigure !== false && (this.props.modelPickerVisible?.() ?? true)
+    );
   }
   get hideThinking() {
     return (
@@ -575,7 +599,7 @@ export class ChatStore extends Store<ChatStoreProps> {
     return this.props.annotations?.() ?? [];
   }
   get canAnnotate() {
-    return Boolean(this.props.addAnnotation);
+    return this.configuration?.supportsAttachments !== false && Boolean(this.props.addAnnotation);
   }
   get focusRequestRevision() {
     return this.props.focusRequestRevision?.();
@@ -584,7 +608,7 @@ export class ChatStore extends Store<ChatStoreProps> {
     return this.props.focusRequestIsExplicit?.() ?? false;
   }
   get contextInspector() {
-    return this.props.contextInspector;
+    return this.nativeControls ? this.props.contextInspector : undefined;
   }
 
   get usage() {
@@ -750,6 +774,7 @@ export class ChatStore extends Store<ChatStoreProps> {
 
   canSendQueuedToSideChat(entry: QueuedPrompt) {
     return (
+      this.nativeControls &&
       Boolean(this.props.sendQueuedToSideChat) &&
       !entry.pending &&
       entry.editable !== false &&
@@ -779,6 +804,7 @@ export class ChatStore extends Store<ChatStoreProps> {
     value = this.draft,
     options?: {
       renderUserMessageAsMarkdown?: boolean;
+      steer?: boolean;
       enterContinuation?: number;
       /** Only the composer owns this target; programmatic submits do not replace it. */
       composer?: "enter" | "other" | "voice";
@@ -793,11 +819,17 @@ export class ChatStore extends Store<ChatStoreProps> {
         this.cancelEnterContinuation();
       return false;
     }
+    if (
+      options?.steer
+        ? !this.canSteerDraft
+        : this.loading && this.configuration?.supportsQueue === false
+    )
+      return false;
     if (value !== this.draft) this.setDraft(value);
     const dictation = DictationContext.consume(this)?.();
     const empty = this.composerIsEmpty(value);
     if (empty) {
-      if (this.queuePaused || options?.composer !== "enter" || !this.lastComposerTurnId)
+      if (!this.canSteerQueuedPrompt || options?.composer !== "enter" || !this.lastComposerTurnId)
         return false;
       // After focus has moved, a deliberate empty Enter in the input may resume
       // the exact turn, but cannot choose a different row or wait for a missing one.
@@ -863,6 +895,7 @@ export class ChatStore extends Store<ChatStoreProps> {
       const submitted = await this.props.submit(value, {
         renderUserMessageAsMarkdown:
           options?.renderUserMessageAsMarkdown ?? shouldRenderMarkdown(value),
+        ...(options?.steer ? { steer: true } : null),
         onSubmitted: revealSubmission,
         postProcessPrompt: Boolean(
           composerSubmission && options?.composer !== "voice" && !this.isDraftSession,

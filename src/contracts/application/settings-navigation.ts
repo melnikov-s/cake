@@ -5,6 +5,7 @@ export const SettingsPageId = Schema.Literals([
   "mcp",
   "widget-packages",
   "models",
+  "integrations",
   "providers",
   "images",
   "classifiers",

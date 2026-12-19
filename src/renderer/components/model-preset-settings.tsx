@@ -5,6 +5,8 @@ import type { ModelPresetCreateInput } from "../../contracts/model-presets/model
 import { isRetiredModel, retiredModelName } from "../../contracts/model-presets/retired-model";
 import { modelPresetDragType } from "../lib/model-preset-drag";
 import { cn } from "../lib/utils";
+import { IntegrationChoice } from "./integration-choice";
+import { IntegrationOptions } from "./integration-options";
 import { ModelPicker, reasoningLabel } from "./model-picker";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -40,9 +42,30 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
 }: {
   settings: ModelPresetSettingsStore;
 }) {
-  const groups = settings.catalog.modelsByProvider;
   const [editingId, setEditingId] = useState<string | "new" | undefined>();
   const [draft, setDraft] = useState(emptyDraft);
+  const integration = draft.integration ?? "pi";
+  const groups = settings.catalog.groupsFor(integration);
+  const plugin = integration !== "pi";
+  const models = groups.flatMap((group) => group.models);
+  const selected = models.find(
+    (model) => model.provider === draft.provider && model.id === draft.modelId,
+  );
+  const catalog = settings.catalog.catalogs.find((info) => info.integration === integration);
+  const defaults = catalog?.defaults ?? models[0]?.defaults;
+  const optionModel =
+    selected ??
+    (!draft.modelId &&
+      models.find(
+        (model) => model.provider === defaults?.provider && model.id === defaults?.modelId,
+      ));
+  const fields = (optionModel && optionModel.options) || catalog?.options;
+  const canSave = Boolean(
+    draft.name.trim() &&
+    (plugin || (draft.provider && draft.modelId)) &&
+    !settings.saving &&
+    !settings.catalog.integrations.unavailable(integration),
+  );
   const [draggedId, setDraggedId] = useState<string>();
   const [dropTargetId, setDropTargetId] = useState<string>();
 
@@ -63,13 +86,12 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!draft.name.trim() || !draft.provider || !draft.modelId) return;
+    if (!canSave) return;
     const value = { ...draft, name: draft.name.trim() };
     if (editingId === "new") void settings.createPreset(value);
     else if (editingId) void settings.updatePreset({ ...value, id: editingId });
     setEditingId(undefined);
   };
-  const modelValue = draft.provider && draft.modelId ? `${draft.provider}/${draft.modelId}` : "";
 
   return (
     <section className="grid gap-1.5" aria-labelledby="model-presets-title">
@@ -100,7 +122,7 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
         )}
         {settings.presets.map((preset) => {
           const status = settings.resolutionStatus(preset);
-          const retired = isRetiredModel(preset);
+          const retired = (preset.integration ?? "pi") === "pi" && isRetiredModel(preset);
           const unavailable = retired ? retiredModelName : unresolvedLabel(status);
           const isDefault = settings.defaultPresetId === preset.id;
           return (
@@ -155,7 +177,14 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                     {preset.name}
                   </strong>
                   <small className="block truncate font-mono text-xs text-muted-foreground">
-                    {preset.provider}/{preset.modelId} · {reasoningLabel(preset.thinkingLevel)}
+                    {preset.integration &&
+                      preset.integration !== "pi" &&
+                      `${preset.integration} · `}
+                    {preset.modelId
+                      ? preset.integration && preset.integration !== "pi"
+                        ? `${preset.provider}/${preset.modelId}`
+                        : `${preset.provider}/${preset.modelId} · ${reasoningLabel(preset.thinkingLevel)}`
+                      : "Integration default"}
                     {preset.fastMode ? " · Fast" : ""}
                   </small>
                   {unavailable && (
@@ -223,39 +252,90 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
               onChange={(event) => setDraft({ ...draft, name: event.target.value })}
             />
           </label>
-          <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm">
-            <span className="text-xs font-medium text-foreground">Model & thinking</span>
-            <ModelPicker
-              ariaLabel="Preset model"
-              placeholder="Choose model & thinking"
-              groups={() => groups}
-              currentModelName={
-                groups
-                  .find((group) => group.id === draft.provider)
-                  ?.models.find((model) => model.id === draft.modelId)?.name
-              }
-              showFastMode
-              value={
-                draft.provider && draft.modelId
-                  ? {
-                      provider: draft.provider,
-                      modelId: draft.modelId,
-                      thinkingLevel: draft.thinkingLevel,
-                      fastMode: draft.fastMode,
-                    }
-                  : undefined
-              }
-              onSelect={({ provider, modelId, thinkingLevel, fastMode }) => {
-                setDraft({
-                  ...draft,
-                  provider,
-                  modelId,
-                  thinkingLevel,
-                  fastMode,
-                });
-              }}
-            />
-          </div>
+          {(plugin ||
+            settings.catalog.integrations.entries.some(
+              (entry) => !entry.builtin && !entry.error,
+            )) && (
+            <div className="px-3.5 py-2.5">
+              <IntegrationChoice
+                integrations={settings.catalog.integrations}
+                value={integration}
+                onChange={(next) => {
+                  const { integration: _owner, options: _options, ...metadata } = draft;
+                  setDraft({
+                    ...metadata,
+                    provider: "",
+                    modelId: "",
+                    thinkingLevel: "off",
+                    fastMode: false,
+                    ...(next === "pi" ? null : { integration: next }),
+                  });
+                }}
+              />
+            </div>
+          )}
+          {(!plugin || models.length > 0) && (
+            <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm">
+              <span className="text-xs font-medium text-foreground">
+                {plugin ? "Model" : "Model & thinking"}
+              </span>
+              <ModelPicker
+                ariaLabel="Preset model"
+                placeholder={plugin ? "Integration default" : "Choose model & thinking"}
+                allowClear={plugin}
+                onClear={() => {
+                  const { options: _options, ...rest } = draft;
+                  setDraft({
+                    ...rest,
+                    provider: "",
+                    modelId: "",
+                    thinkingLevel: "off",
+                    fastMode: false,
+                  });
+                }}
+                groups={() => groups}
+                currentModelName={
+                  groups
+                    .find((group) => group.id === draft.provider)
+                    ?.models.find((model) => model.id === draft.modelId)?.name
+                }
+                integrationOptions={plugin}
+                showFastMode
+                value={
+                  draft.provider && draft.modelId
+                    ? {
+                        provider: draft.provider,
+                        modelId: draft.modelId,
+                        thinkingLevel: draft.thinkingLevel,
+                        fastMode: draft.fastMode,
+                      }
+                    : undefined
+                }
+                onSelect={({ provider, modelId, thinkingLevel, fastMode }) => {
+                  const { options, ...rest } = draft;
+                  setDraft({
+                    ...rest,
+                    ...(options && draft.provider === provider && draft.modelId === modelId
+                      ? { options }
+                      : null),
+                    provider,
+                    modelId,
+                    thinkingLevel,
+                    fastMode,
+                  });
+                }}
+              />
+            </div>
+          )}
+          {plugin && Boolean(fields?.length) && (
+            <div className="grid gap-2 px-3.5 py-2.5">
+              <IntegrationOptions
+                fields={fields}
+                options={draft.options}
+                onChange={(options) => setDraft({ ...draft, options })}
+              />
+            </div>
+          )}
           <div className="grid gap-1.5 px-3.5 py-2.5">
             {draft.promptFile && (
               <p className="break-all font-mono text-xs text-muted-foreground">
@@ -281,12 +361,7 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
             >
               Cancel
             </Button>
-            <Button
-              size="sm"
-              type="submit"
-              className="rounded-sm"
-              disabled={!draft.name.trim() || !modelValue || settings.saving}
-            >
+            <Button size="sm" type="submit" className="rounded-sm" disabled={!canSave}>
               Save preset
             </Button>
           </div>

@@ -10,6 +10,8 @@ export function projectTranscriptBehaviorFor(
 ): ChatTranscriptBehavior {
   const store = root.projectWorkbenchStore;
   const extensionUi = root.extensionUiStore;
+  const configuration = paneSession.conversationSessionStore.configurationStore;
+  const plugin = configuration.integration !== "pi";
   const interviews = paneSession.conversationSessionStore.interviewStore;
   const resolved =
     paneSession.isForkPreview ||
@@ -24,16 +26,18 @@ export function projectTranscriptBehaviorFor(
     workspacePath: paneSession.workspacePath,
     projectPath,
     messageReferenceSessionId: paneSession.sessionId,
-    onFork: resolved
-      ? undefined
-      : (entryId: string) => {
-          void store.sessionContinuationStore.forkAt(entryId);
-        },
-    onTree: resolved
-      ? undefined
-      : (entryId: string) => {
-          store.commandPaneStore.requestNavigation(entryId);
-        },
+    onFork:
+      resolved || (plugin && !configuration.capabilities?.fork)
+        ? undefined
+        : (entryId: string) => {
+            void store.sessionContinuationStore.forkAt(entryId);
+          },
+    onTree:
+      resolved || plugin
+        ? undefined
+        : (entryId: string) => {
+            store.commandPaneStore.requestNavigation(entryId);
+          },
     openSourceLocation: resolved
       ? undefined
       : (location: SourceLocation) => {

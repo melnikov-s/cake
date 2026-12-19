@@ -1,3 +1,4 @@
+import { IntegrationOptions } from "./integration-options";
 import { isRetiredModel, retiredModelName } from "../../contracts/model-presets/retired-model";
 import type { PresetContext } from "../../contracts/model-presets/preset-context";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -5,6 +6,7 @@ import { observer } from "r-state-tree/react";
 import { cn } from "@/lib/utils";
 import { modelSearchTerms, rankModelMatches } from "@/lib/model-picker-search";
 import type {
+  ChatConfiguration,
   ModelOption,
   ModelPreset,
   ThinkingLevel,
@@ -25,7 +27,7 @@ import { SegmentedControlGroup, SegmentedControlButton } from "./ui/segmented-co
 
 type PickerCatalogModel = Pick<
   ModelOption,
-  "id" | "provider" | "name" | "availableThinkingLevels" | "fastMode"
+  "id" | "provider" | "name" | "availableThinkingLevels" | "fastMode" | "options"
 >;
 type PickerModel = PickerCatalogModel | RuntimeModelOption;
 
@@ -41,6 +43,7 @@ interface ModelIdentity {
 }
 
 interface ModelConfigurationValue extends ModelIdentity {
+  options?: ChatConfiguration["options"];
   preset?: PresetContext;
   thinkingLevel?: ThinkingLevel;
   fastMode?: boolean;
@@ -64,7 +67,10 @@ export interface ModelPickerProps {
   activePreset?: ModelPreset;
   /** Listed as "Utility" after the presets; selecting it applies this configuration via onSelect. */
   utilityModel?: UtilityModel;
+  integrationOptions?: boolean;
+  configureOptions?: boolean;
   onSelect(value: {
+    options?: ChatConfiguration["options"];
     preset?: PresetContext;
     provider: string;
     modelId: string;
@@ -80,6 +86,7 @@ export interface ModelPickerProps {
   ariaLabel?: string;
   className?: string;
   error?: string;
+  integrationChoice?: ReactNode;
   triggerTrailing?: ReactNode;
 }
 
@@ -148,6 +155,9 @@ export const ModelPicker = observer(function ModelPicker({
   className,
   error,
   triggerTrailing,
+  integrationChoice,
+  integrationOptions,
+  configureOptions,
 }: ModelPickerProps) {
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
@@ -160,6 +170,7 @@ export const ModelPicker = observer(function ModelPicker({
   const [draftIdentity, setDraftIdentity] = useState<ModelIdentity>();
   const [draftThinkingLevel, setDraftThinkingLevel] = useState<ThinkingLevel>();
   const [draftFastMode, setDraftFastMode] = useState(false);
+  const [draftOptions, setDraftOptions] = useState<ChatConfiguration["options"]>();
   const searchRef = useRef<HTMLInputElement>(null);
   const configureBackRef = useRef<HTMLButtonElement>(null);
 
@@ -179,7 +190,7 @@ export const ModelPicker = observer(function ModelPicker({
   const draftModel =
     requestedView === "configure" ? findPickerModel(visibleGroups, draftIdentity) : undefined;
   const view = requestedView === "configure" && !draftModel ? "models" : requestedView;
-  const draftLevels = draftModel?.availableThinkingLevels;
+  const draftLevels = integrationOptions ? undefined : draftModel?.availableThinkingLevels;
   const draftLevel =
     draftThinkingLevel &&
     (draftThinkingLevel === "off" || draftLevels?.includes(draftThinkingLevel))
@@ -222,14 +233,25 @@ export const ModelPicker = observer(function ModelPicker({
         fastMode: false,
         active: utilityActive,
       });
-    const available = entries.filter((entry) => !isRetiredModel(entry));
+    const available = integrationOptions
+      ? entries
+      : entries.filter((entry) => !isRetiredModel(entry));
     return searchTerms.length
       ? rankModelMatches(available, searchTerms, (entry) => ({
           names: [entry.name, entry.modelId],
           qualifiers: [entry.provider, entry.thinkingLevel],
         }))
       : available;
-  }, [open, view, presets, activePreset?.id, utilityModel, utilityActive, searchTerms]);
+  }, [
+    open,
+    view,
+    presets,
+    activePreset?.id,
+    utilityModel,
+    utilityActive,
+    searchTerms,
+    integrationOptions,
+  ]);
 
   let filteredGroups = open && view === "models" ? visibleGroups : emptyGroups;
   if (searching && filteredGroups.length) {
@@ -247,13 +269,13 @@ export const ModelPicker = observer(function ModelPicker({
   }
 
   const activeName =
-    (isRetiredModel(configuration) ? retiredModelName : undefined) ??
+    (!integrationOptions && isRetiredModel(configuration) ? retiredModelName : undefined) ??
     activePreset?.name ??
     currentModelName ??
     selectedModel?.name ??
     (configuration?.modelId ? configuration.modelId : placeholder);
-  const displayThinking = configuration?.thinkingLevel;
-  const displayFast = Boolean(configuration?.fastMode);
+  const displayThinking = integrationOptions ? undefined : configuration?.thinkingLevel;
+  const displayFast = !integrationOptions && Boolean(configuration?.fastMode);
   const hasValue = Boolean(configuration?.provider && configuration.modelId);
   const thinkingText =
     hasValue && displayThinking && displayThinking !== "off"
@@ -304,12 +326,13 @@ export const ModelPicker = observer(function ModelPicker({
     const { provider } = model;
     const modelId = pickerModelId(model);
     const isCurrent = configuration?.provider === provider && configuration.modelId === modelId;
-    const levels = model.availableThinkingLevels;
+    const levels = integrationOptions ? undefined : model.availableThinkingLevels;
     const supportedCurrentLevel =
       isCurrent && configuration?.thinkingLevel && levels?.includes(configuration.thinkingLevel)
         ? configuration.thinkingLevel
         : undefined;
     setDraftIdentity({ provider, modelId });
+    setDraftOptions(isCurrent ? configuration.options : undefined);
     setDraftThinkingLevel(supportedCurrentLevel ?? (levels?.length === 1 ? levels[0] : "off"));
     setDraftFastMode(Boolean(isCurrent && model.fastMode && configuration?.fastMode));
     setView("configure");
@@ -379,7 +402,7 @@ export const ModelPicker = observer(function ModelPicker({
           )
             return;
           const controls = event.currentTarget.querySelectorAll<HTMLElement>(
-            'input:not(:disabled), button:not(:disabled):not([tabindex="-1"])',
+            'input:not(:disabled), select:not(:disabled), button:not(:disabled):not([tabindex="-1"])',
           );
           const first = controls[0];
           const last = controls[controls.length - 1];
@@ -419,44 +442,51 @@ export const ModelPicker = observer(function ModelPicker({
                   <span aria-hidden="true">›</span>
                 </Button>
               </header>
-              {selectedModel && (selectedModel.availableThinkingLevels?.length ?? 0) > 0 && (
-                <section className="mt-3 grid gap-1.5" aria-label="Reasoning effort">
-                  <span>
-                    <strong className="block text-xs font-medium text-foreground">Reasoning</strong>
-                    <small className="block text-xs text-muted-foreground">
-                      Choose how much time this model spends thinking.
-                    </small>
-                  </span>
-                  <SegmentedControlGroup
-                    size="sm"
-                    className="w-full flex"
-                    aria-label="Reasoning level"
-                  >
-                    {selectedModel.availableThinkingLevels?.map((level) => (
-                      <SegmentedControlButton
-                        type="button"
-                        size="sm"
-                        className="flex-1"
-                        active={(configuration?.thinkingLevel ?? "off") === level}
-                        key={level}
-                        onClick={() => {
-                          close();
-                          onSelect({
-                            provider: configuration!.provider,
-                            modelId: configuration!.modelId,
-                            ...(configuration?.preset ? { preset: configuration.preset } : null),
-                            thinkingLevel: level,
-                            fastMode: Boolean(configuration?.fastMode),
-                          });
-                        }}
-                      >
-                        {reasoningLabel(level)}
-                      </SegmentedControlButton>
-                    ))}
-                  </SegmentedControlGroup>
-                </section>
-              )}
-              {showFastMode && selectedModel?.fastMode && (
+              {!integrationOptions &&
+                selectedModel &&
+                (selectedModel.availableThinkingLevels?.length ?? 0) > 0 && (
+                  <section className="mt-3 grid gap-1.5" aria-label="Reasoning effort">
+                    <span>
+                      <strong className="block text-xs font-medium text-foreground">
+                        Reasoning
+                      </strong>
+                      <small className="block text-xs text-muted-foreground">
+                        Choose how much time this model spends thinking.
+                      </small>
+                    </span>
+                    <SegmentedControlGroup
+                      size="sm"
+                      className="w-full flex"
+                      aria-label="Reasoning level"
+                    >
+                      {selectedModel.availableThinkingLevels?.map((level) => (
+                        <SegmentedControlButton
+                          type="button"
+                          size="sm"
+                          className="flex-1"
+                          active={(configuration?.thinkingLevel ?? "off") === level}
+                          key={level}
+                          onClick={() => {
+                            close();
+                            onSelect({
+                              ...(configuration?.options
+                                ? { options: configuration.options }
+                                : null),
+                              provider: configuration!.provider,
+                              modelId: configuration!.modelId,
+                              ...(configuration?.preset ? { preset: configuration.preset } : null),
+                              thinkingLevel: level,
+                              fastMode: Boolean(configuration?.fastMode),
+                            });
+                          }}
+                        >
+                          {reasoningLabel(level)}
+                        </SegmentedControlButton>
+                      ))}
+                    </SegmentedControlGroup>
+                  </section>
+                )}
+              {!integrationOptions && showFastMode && selectedModel?.fastMode && (
                 <section
                   className="mt-3 flex items-center justify-between gap-2"
                   aria-label="Fast mode setting"
@@ -471,6 +501,7 @@ export const ModelPicker = observer(function ModelPicker({
                     enabled={Boolean(configuration?.fastMode)}
                     onToggle={(enabled) => {
                       onSelect({
+                        ...(configuration?.options ? { options: configuration.options } : null),
                         provider: configuration!.provider,
                         modelId: configuration!.modelId,
                         thinkingLevel: configuration?.thinkingLevel ?? "off",
@@ -507,6 +538,7 @@ export const ModelPicker = observer(function ModelPicker({
                   <span className="text-xs text-muted-foreground">Press Tab to search</span>
                 )}
               </header>
+              {integrationChoice}
               <div className="relative">
                 <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground">
                   <SearchIcon size={13} />
@@ -540,7 +572,11 @@ export const ModelPicker = observer(function ModelPicker({
                             {entry.name}
                           </span>
                         }
-                        description={`${entry.provider}/${entry.modelId}`}
+                        description={
+                          entry.modelId
+                            ? `${entry.provider}/${entry.modelId}`
+                            : "Integration default"
+                        }
                         onClick={() => {
                           close();
                           const preset = entry.preset;
@@ -564,16 +600,18 @@ export const ModelPicker = observer(function ModelPicker({
                             });
                         }}
                         trailing={
-                          <div className="flex shrink-0 items-center gap-1 font-mono text-xs">
-                            <Badge variant="outline" className="text-xs font-medium">
-                              {reasoningLabel(entry.thinkingLevel)}
-                            </Badge>
-                            {entry.fastMode && (
-                              <Badge variant="accent" className="text-xs font-semibold">
-                                Fast
+                          !integrationOptions && (
+                            <div className="flex shrink-0 items-center gap-1 font-mono text-xs">
+                              <Badge variant="outline" className="text-xs font-medium">
+                                {reasoningLabel(entry.thinkingLevel)}
                               </Badge>
-                            )}
-                          </div>
+                              {entry.fastMode && (
+                                <Badge variant="accent" className="text-xs font-semibold">
+                                  Fast
+                                </Badge>
+                              )}
+                            </div>
+                          )
                         }
                       />
                     ))}
@@ -608,7 +646,9 @@ export const ModelPicker = observer(function ModelPicker({
                 ))}
                 {filteredPresets.length === 0 && filteredGroups.length === 0 && (
                   <p className="p-3 text-center text-xs text-muted-foreground">
-                    No matching models
+                    {integrationOptions && !query
+                      ? "Using the integration default"
+                      : "No matching models"}
                   </p>
                 )}
               </div>
@@ -690,7 +730,7 @@ export const ModelPicker = observer(function ModelPicker({
                   </SegmentedControlGroup>
                 </section>
               )}
-              {showFastMode && draftModel.fastMode && (
+              {!integrationOptions && showFastMode && draftModel.fastMode && (
                 <section
                   className="mt-3 flex items-center justify-between gap-2"
                   aria-label="Fast mode setting"
@@ -704,6 +744,17 @@ export const ModelPicker = observer(function ModelPicker({
                   <FastModeToggle enabled={draftFastMode} onToggle={setDraftFastMode} />
                 </section>
               )}
+              {configureOptions &&
+                "options" in draftModel &&
+                Boolean(draftModel.options?.length) && (
+                  <div className="grid max-h-48 gap-2 overflow-auto">
+                    <IntegrationOptions
+                      fields={draftModel.options}
+                      options={draftOptions}
+                      onChange={setDraftOptions}
+                    />
+                  </div>
+                )}
               {draftNeedsThinkingLevel && (
                 <Callout variant="warning" className="mt-2 p-2">
                   Choose a reasoning level to continue.
@@ -720,6 +771,7 @@ export const ModelPicker = observer(function ModelPicker({
                     close();
                     onSelect({
                       ...draftIdentity,
+                      ...(configureOptions && draftOptions ? { options: draftOptions } : null),
                       thinkingLevel: draftLevel ?? "off",
                       fastMode: draftModel.fastMode ? draftFastMode : false,
                     });

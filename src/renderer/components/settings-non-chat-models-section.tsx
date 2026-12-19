@@ -24,7 +24,9 @@ export const SettingsNonChatModelsSection = observer(function SettingsNonChatMod
   const selected = models.find((model) => modelValue(model) === value);
   const groups = providers.catalog.allModelsByProvider.flatMap((group) => {
     const entries = group.models.filter((model) => "type" in model && model.type === type);
-    return entries.length ? [{ ...group, models: entries }] : [];
+    return entries.length
+      ? [{ ...group, models: entries, key: group.id, integration: undefined, account: undefined }]
+      : [];
   });
   const label = type === "image" ? "image" : "classifier";
   return (

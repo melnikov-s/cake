@@ -47,7 +47,7 @@ export const AutomationTaskFields = observer(function AutomationTaskFields() {
             groups={() => root.modelCatalogStore.modelsByProvider}
             onOpen={() => void root.modelCatalogStore.ensureLoaded()}
             value={task.configuration}
-            presets={root.settingsStore.modelPresets.presets}
+            presets={root.settingsStore.modelPresets.piPresets}
             utilityModel={root.settingsStore.utilityModel.model}
             onSelect={(configuration) => editor.patch({ task: { ...task, configuration } })}
             onSelectPreset={(preset) =>

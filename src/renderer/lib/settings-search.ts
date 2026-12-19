@@ -35,6 +35,18 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
         ],
       },
       {
+        page: "integrations",
+        label: "Integrations",
+        description: "Install and remove integrations",
+        settings: [
+          {
+            label: "Installed integrations",
+            targetId: "installed-integrations",
+            keywords: "add remove install plugin TypeScript",
+          },
+        ],
+      },
+      {
         page: "images",
         label: "Images",
         description: "Generation preferences",

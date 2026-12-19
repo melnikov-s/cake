@@ -1,6 +1,7 @@
 import { observer, useStore } from "r-state-tree/react";
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { ConversationBreadcrumb } from "./conversation-breadcrumb";
+import { Button } from "./ui/button";
 import { ErrorNotice } from "@/components/error-notice";
 import { LoadingState } from "@/components/ui/loading-state";
 import { FocusedConversationLayout } from "@/components/focused-conversation-layout";
@@ -138,6 +139,27 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
           <div className="flex h-full min-h-0 min-w-0 flex-col">
             <ProjectTodoSelectionBar todos={session.todos} />
             <div className="min-h-0 flex-1">{conversation}</div>
+          </div>
+        ) : store.integrationUnavailable(session.sessionId) ? (
+          <div
+            role="status"
+            className="grid h-full place-items-center content-center gap-2 p-6 text-center"
+          >
+            <h2 className="text-sm font-semibold">Integration unavailable</h2>
+            <p className="text-xs text-muted-foreground">
+              Reinstall {root.sessionCatalogStore.find(session.sessionId)?.integration} to reopen
+              this session.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                settings.selectPage("integrations");
+                root.navigationStore.showSettings();
+              }}
+            >
+              Open Integrations
+            </Button>
           </div>
         ) : (
           conversation

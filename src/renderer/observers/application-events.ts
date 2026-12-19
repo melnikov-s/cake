@@ -54,6 +54,11 @@ export const observeApplicationEvents = (
         void root.conversationModeStore.exit();
         return;
       }
+      if (event.type === "integration-plugins-changed") {
+        void root.modelCatalogStore.integrations.load();
+        root.modelCatalogStore.invalidate();
+        return;
+      }
       if (event.type === "pi-settings-changed") {
         root.settingsStore.providers.piSettings = event.settings;
         return;
@@ -83,7 +88,7 @@ export const observeApplicationEvents = (
           root.toastStore.show({
             title: "Provider authentication",
             message: "Open Settings → Providers to continue authentication on this device.",
-            coalesceKey: `provider-auth:${event.provider}`,
+            coalesceKey: `provider-auth:${event.integration ?? "pi"}:${event.provider}`,
           });
         }
         return;

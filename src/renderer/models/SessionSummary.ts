@@ -2,6 +2,8 @@ import { Model, id } from "r-state-tree";
 import type { ProjectSessionSummary } from "../../contracts/project-sessions/project-session-data";
 export class SessionSummary extends Model {
   @id sessionId = "";
+  integration: string | undefined;
+  integrationUnavailable: boolean | undefined;
   title = "";
   purpose: "user" | "delegated" = "user";
   createdAt = "";

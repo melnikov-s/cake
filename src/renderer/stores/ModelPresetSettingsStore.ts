@@ -26,6 +26,8 @@ const samePresetProjection = (left: ModelPresetProjection, right: ModelPresetPro
       candidate !== undefined &&
       preset.id === candidate.id &&
       preset.name === candidate.name &&
+      preset.integration === candidate.integration &&
+      JSON.stringify(preset.options) === JSON.stringify(candidate.options) &&
       preset.provider === candidate.provider &&
       preset.modelId === candidate.modelId &&
       preset.thinkingLevel === candidate.thinkingLevel &&
@@ -91,22 +93,43 @@ export class ModelPresetSettingsStore extends Store {
   }
 
   resolutionStatus(preset: ModelPreset): ModelPresetResolutionStatus {
+    const integration = preset.integration ?? "pi";
+    if (this.catalog.integrations.unavailable(integration)) return "unavailable";
+    if (integration !== "pi" && !preset.provider && !preset.modelId) return "available";
     const model = this.catalog.models.find(
-      (candidate) => candidate.provider === preset.provider && candidate.id === preset.modelId,
+      (candidate) =>
+        (candidate.integration ?? "pi") === integration &&
+        candidate.provider === preset.provider &&
+        candidate.id === preset.modelId,
     );
     if (!model) return "unknown";
     if (!model.authenticated) return "unauthenticated";
     if (model.available === false) return "unavailable";
-    if (!model.availableThinkingLevels.includes(preset.thinkingLevel))
+    if (integration !== "pi") return "available";
+    if (
+      model.availableThinkingLevels.length &&
+      !model.availableThinkingLevels.includes(preset.thinkingLevel)
+    )
       return "unsupported-thinking-level";
     if (preset.fastMode && !model.fastMode) return "unsupported-fast-mode";
     return "available";
+  }
+
+  get piPresets() {
+    return this.presets.filter((preset) => (preset.integration ?? "pi") === "pi");
+  }
+
+  get piDefaultConfiguration() {
+    const selection = this.defaultConfiguration;
+    return (selection?.integration ?? "pi") === "pi" ? selection : undefined;
   }
 
   get defaultConfiguration() {
     const preset = this.presets.find((candidate) => candidate.id === this.defaultPresetId);
     if (preset)
       return {
+        ...(preset.integration ? { integration: preset.integration } : null),
+        ...(preset.options ? { options: preset.options } : null),
         provider: preset.provider,
         modelId: preset.modelId,
         thinkingLevel: preset.thinkingLevel,
@@ -124,6 +147,8 @@ export class ModelPresetSettingsStore extends Store {
     const current = this.lastUsedConfiguration;
     if (
       current &&
+      current.integration === configuration.integration &&
+      JSON.stringify(current.options) === JSON.stringify(configuration.options) &&
       current.provider === configuration.provider &&
       current.modelId === configuration.modelId &&
       current.thinkingLevel === configuration.thinkingLevel &&
@@ -197,6 +222,8 @@ export class ModelPresetSettingsStore extends Store {
     if (!contents) return;
     return this.createPreset({
       name: `${source.name} copy`,
+      ...(source.integration ? { integration: source.integration } : null),
+      ...(source.options ? { options: source.options } : null),
       provider: source.provider,
       modelId: source.modelId,
       thinkingLevel: source.thinkingLevel,

@@ -8,10 +8,13 @@ import type {
 } from "../../contracts/worktrees/managed-worktree-data";
 import { compareSessionSummariesForSidebar } from "../../utils/session-summary-order";
 import { resolveSessionReference } from "../../contracts/project-sessions/session-reference";
+import { ModelCatalogContext } from "./context/ModelCatalogContext";
 import { ClientContext } from "./context/ClientContext";
 import { applySessionCatalogGroupUpdate } from "../reducers/CatalogReducer";
 
 export interface PendingSessionSummary {
+  integration?: string;
+  integrationUnavailable?: boolean;
   purpose?: "user" | "delegated";
   sessionId: string;
   title: string;
@@ -121,6 +124,16 @@ export class SessionCatalogStore extends Store<{
 
   get backgroundSignalsLoaded() {
     return this.props.model.signals.loaded;
+  }
+
+  integrationUnavailable(sessionId: string, liveIntegration?: string) {
+    const summary = this.find(sessionId);
+    const integration = summary?.integration ?? liveIntegration;
+    if (!integration || integration === "pi") return false;
+    return ModelCatalogContext.consume(this)!.integrations.unavailable(
+      integration,
+      summary?.integrationUnavailable,
+    );
   }
 
   find(sessionId: string) {
