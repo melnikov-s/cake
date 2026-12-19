@@ -99,6 +99,7 @@ export const makeRemoteMainLive = (
         process.arch === "arm64" &&
         Number.parseInt(release(), 10) >= 23,
       options.dictationHelperPath,
+      speechKeyEncryption(safeStorage),
     ),
     VsCodeViewsLive.pipe(Layer.provide(Layer.merge(Clients, Native))),
     makeDesktopHostLive(options.application, options.userData, host),

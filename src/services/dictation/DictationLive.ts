@@ -6,26 +6,19 @@ import {
 } from "../../contracts/dictation/vocabulary";
 import { join } from "node:path";
 import { rm } from "node:fs/promises";
-import {
-  Clock,
-  Config,
-  Effect,
-  Layer,
-  Option,
-  Queue,
-  Semaphore,
-  Stream,
-  SubscriptionRef,
-} from "effect";
+import { Clock, Effect, Layer, Queue, Schema, Semaphore, Stream, SubscriptionRef } from "effect";
 import {
   DICTATION_PREPARATION_TIMEOUT_MS,
   DictationError,
   speakerPreparationMessage,
+  VoiceEnrollment,
   type DictationAudio,
   type DictationState,
   type SpeechDetectionAudio,
 } from "../../contracts/dictation/dictation-data";
 import { Dictation } from "./Dictation";
+import type { SpeechKeyEncryption } from "../speech/SpeechOutputStorageLive";
+import { voiceProfiles, publicVoices, type VoiceProfile } from "./voice-profiles";
 import {
   helperAvailable,
   installParakeet,
@@ -40,6 +33,27 @@ import {
   type InstallProgress,
 } from "./local-parakeet";
 
+const validRecording = (base64: string) => {
+  const pcm = Buffer.from(base64, "base64");
+  if (
+    pcm.length < 128_000 ||
+    pcm.length > 512_000 ||
+    pcm.length % 4 !== 0 ||
+    pcm.toString("base64") !== base64
+  )
+    return false;
+  for (let offset = 0; offset < pcm.length; offset += 4) {
+    if (!Number.isFinite(pcm.readFloatLE(offset))) return false;
+  }
+  return true;
+};
+
+const selectionError = () =>
+  new DictationError({
+    code: "speaker-preparation-failed",
+    message: "Record or select voices in Voice & Dictation settings, then retry dictation.",
+  });
+
 const failure = (error: unknown) =>
   error instanceof DictationError
     ? error
@@ -49,24 +63,22 @@ const failure = (error: unknown) =>
       });
 
 /** Installation, model changes and inference serialize; a warm process lives until disabled or main exits. */
-export const makeDictationLive = (root: string, supported: boolean, helperPath: string) =>
+export const makeDictationLive = (
+  root: string,
+  supported: boolean,
+  helperPath: string,
+  encryption: SpeechKeyEncryption,
+) =>
   Layer.effect(
     Dictation,
     Effect.gen(function* () {
       const managedModelPath = join(root, "model");
-      const separatorDirectory = Option.getOrUndefined(
-        yield* Config.option(Config.String("CAKE_DICTATION_TRIAL")).pipe(
-          Effect.orElseSucceed(Option.none),
-        ),
-      );
-      const reportSeparator = (status: "ready" | "fallback" | "enrolled" | undefined) =>
-        status === "fallback"
-          ? Effect.logWarning(
-              "Dictation TV trial unavailable; using the stock first-speaker filter",
-            )
-          : status
-            ? Effect.logInfo("Dictation TV trial", { status })
-            : Effect.void;
+      const profiles = voiceProfiles(root, encryption);
+      let preparedIds: readonly string[] = [];
+      const matchesSelection = (ids: readonly string[]) =>
+        ids.length > 0 &&
+        ids.length === preparedIds.length &&
+        ids.every((id, index) => id === preparedIds[index]);
       const state = yield* SubscriptionRef.make<DictationState>({
         supported,
         status: "missing",
@@ -98,6 +110,7 @@ export const makeDictationLive = (root: string, supported: boolean, helperPath: 
         clearRound();
         worker?.close();
         worker = undefined;
+        preparedIds = [];
         vocabularyPrepared = false;
       };
       yield* Effect.addFinalizer(() => Effect.sync(stop));
@@ -184,6 +197,86 @@ export const makeDictationLive = (root: string, supported: boolean, helperPath: 
         ),
         Effect.forkScoped,
       );
+
+      const prepare = Effect.fn("Dictation.prepare")(function* () {
+        const requestedAt = yield* Clock.currentTimeMillis;
+        yield* guarded(
+          Effect.gen(function* () {
+            const acquiredAt = yield* Clock.currentTimeMillis;
+            const current = yield* SubscriptionRef.get(state);
+            if (worker) {
+              const active = worker;
+              yield* native(() => active.prepare());
+              if (
+                !vocabularyPrepared &&
+                current.vocabularyCount > 0 &&
+                current.vocabularyInstalled
+              ) {
+                yield* native(() => active.prepareVocabulary());
+                vocabularyPrepared = true;
+              }
+              const finishedAt = yield* Clock.currentTimeMillis;
+              if (finishedAt - requestedAt >= 1000)
+                yield* Effect.logInfo("Dictation warm preparation delayed", {
+                  queueMs: acquiredAt - requestedAt,
+                  prepareMs: finishedAt - acquiredAt,
+                  workerReused: true,
+                });
+              return;
+            }
+            // A healthy warm worker needs neither another executable filesystem probe nor
+            // another vocabulary preparation command on every focus/capture generation.
+            yield* requireSupported();
+            if (!current.modelPath || !current.engineAvailable)
+              return yield* new DictationError({
+                code: "configuration",
+                message: "Install Parakeet in Settings → Voice & Dictation first.",
+              });
+            yield* patch({ status: "loading", message: "Preparing dictation…" });
+            const loadStarted = Date.now();
+            yield* Effect.logInfo("Dictation model load started");
+            const next = new ParakeetWorker(helperPath, current.modelPath, join(root, "ctc"));
+            worker = next;
+            yield* native(async (signal) => {
+              const cancel = () => next.close();
+              signal.addEventListener("abort", cancel, { once: true });
+              try {
+                await next.prepare();
+                if (current.vocabularyCount > 0 && current.vocabularyInstalled)
+                  await next.prepareVocabulary();
+              } finally {
+                signal.removeEventListener("abort", cancel);
+              }
+            });
+            vocabularyPrepared = current.vocabularyCount > 0 && current.vocabularyInstalled;
+            yield* patch({ status: "ready", message: undefined });
+            yield* Effect.logInfo("Dictation engine ready", {
+              loadMs: Date.now() - loadStarted,
+            });
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: DICTATION_PREPARATION_TIMEOUT_MS,
+              orElse: () =>
+                Effect.fail(
+                  new DictationError({
+                    code: "engine-timeout",
+                    message: "Dictation preparation timed out. Retry dictation.",
+                  }),
+                ),
+            }),
+          ),
+          false,
+        );
+      });
+      const saveProfiles = Effect.fn("Dictation.saveProfiles")(function* (
+        voices: readonly VoiceProfile[],
+        changedId?: string,
+      ) {
+        yield* native(() => profiles.save(voices));
+        // The helper retains the actual embeddings. Drop it on replacement or deletion.
+        if (changedId && preparedIds.includes(changedId)) yield* resetAfterInterruption(false);
+        return publicVoices(voices);
+      }, Effect.uninterruptible);
 
       return Dictation.of({
         listVocabulary: Effect.fn("Dictation.listVocabulary")(function* (input) {
@@ -293,93 +386,90 @@ export const makeDictationLive = (root: string, supported: boolean, helperPath: 
             }),
           );
         }),
-        prepare: Effect.fn("Dictation.prepare")(function* () {
-          const requestedAt = yield* Clock.currentTimeMillis;
-          yield* guarded(
+        prepare,
+        listVoices: Effect.fn("Dictation.listVoices")(function* () {
+          return publicVoices(yield* lock.withPermits(1)(native(profiles.load)));
+        }),
+        renameVoice: Effect.fn("Dictation.renameVoice")(function* ({ id, name }) {
+          return yield* lock.withPermits(1)(
             Effect.gen(function* () {
-              const acquiredAt = yield* Clock.currentTimeMillis;
-              const current = yield* SubscriptionRef.get(state);
-              if (worker) {
-                const active = worker;
-                yield* native(() => active.prepare());
-                if (
-                  !vocabularyPrepared &&
-                  current.vocabularyCount > 0 &&
-                  current.vocabularyInstalled
-                ) {
-                  yield* native(() => active.prepareVocabulary());
-                  vocabularyPrepared = true;
-                }
-                const finishedAt = yield* Clock.currentTimeMillis;
-                if (finishedAt - requestedAt >= 1000)
-                  yield* Effect.logInfo("Dictation warm preparation delayed", {
-                    queueMs: acquiredAt - requestedAt,
-                    prepareMs: finishedAt - acquiredAt,
-                    workerReused: true,
-                  });
-                return;
-              }
-              // A healthy warm worker needs neither another executable filesystem probe nor
-              // another vocabulary preparation command on every focus/capture generation.
-              yield* requireSupported();
-              if (!current.modelPath || !current.engineAvailable)
-                return yield* new DictationError({
-                  code: "configuration",
-                  message: "Install Parakeet in Settings → Voice & Dictation first.",
-                });
-              yield* patch({ status: "loading", message: "Preparing dictation…" });
-              const loadStarted = Date.now();
-              yield* Effect.logInfo("Dictation model load started");
-              const next = new ParakeetWorker(
-                helperPath,
-                current.modelPath,
-                join(root, "ctc"),
-                separatorDirectory,
+              const current = yield* native(profiles.load);
+              if (!current.some((voice) => voice.id === id)) return yield* selectionError();
+              return yield* saveProfiles(
+                current.map((voice) => (voice.id === id ? { ...voice, name: name.trim() } : voice)),
               );
-              worker = next;
-              yield* native(async (signal) => {
-                const cancel = () => next.close();
-                signal.addEventListener("abort", cancel, { once: true });
-                try {
-                  await next.prepare();
-                  if (current.vocabularyCount > 0 && current.vocabularyInstalled)
-                    await next.prepareVocabulary();
-                } finally {
-                  signal.removeEventListener("abort", cancel);
-                }
-              });
-              vocabularyPrepared = current.vocabularyCount > 0 && current.vocabularyInstalled;
-              yield* patch({ status: "ready", message: undefined });
-              yield* Effect.logInfo("Dictation engine ready", {
-                loadMs: Date.now() - loadStarted,
-              });
-            }).pipe(
-              Effect.timeoutOrElse({
-                duration: DICTATION_PREPARATION_TIMEOUT_MS,
-                orElse: () =>
-                  Effect.fail(
+            }),
+          );
+        }),
+        deleteVoice: Effect.fn("Dictation.deleteVoice")(function* (id) {
+          return yield* lock.withPermits(1)(
+            Effect.gen(function* () {
+              const current = yield* native(profiles.load);
+              const next = current.filter((voice) => voice.id !== id);
+              return yield* saveProfiles(next, id);
+            }),
+          );
+        }),
+        enrollVoice: Effect.fn("Dictation.enrollVoice")(function* (input) {
+          if (!Schema.is(VoiceEnrollment)(input) || !input.samples.every(validRecording))
+            return yield* new DictationError({
+              code: "configuration",
+              message: "Record one voice sample of 2 to 8 seconds.",
+            });
+          yield* prepare();
+          return yield* guarded(
+            Effect.gen(function* () {
+              const current = yield* native(profiles.load);
+              const active = worker;
+              if (!active)
+                return yield* new DictationError({
+                  code: "engine-not-ready",
+                  message: "The speech model is not ready. Retry voice recording.",
+                });
+              const { id, name } = input;
+              const existing = current.find((voice) => voice.id === id);
+              const embedding = yield* native(() => active.enroll(input.samples)).pipe(
+                Effect.mapError(
+                  () =>
                     new DictationError({
-                      code: "engine-timeout",
-                      message: "Dictation preparation timed out. Retry dictation.",
+                      code: "configuration",
+                      message:
+                        "Could not recognize one clear voice. Try recording again in a quiet room.",
                     }),
-                  ),
-              }),
-            ),
+                ),
+              );
+              const replacement = { id, name: name.trim(), embedding };
+              const next = existing
+                ? current.map((voice) => (voice.id === id ? replacement : voice))
+                : [...current, replacement];
+              return yield* saveProfiles(next, id);
+            }),
             false,
           );
         }),
-        prepareSpeaker: Effect.fn("Dictation.prepareSpeaker")(function* () {
+        prepareSpeaker: Effect.fn("Dictation.prepareSpeaker")(function* (voiceIds) {
           return yield* guarded(
             Effect.gen(function* () {
+              if (!voiceIds.length) return yield* selectionError();
+              const voices = yield* native(profiles.load);
+              const embeddings: (readonly number[])[] = [];
+              for (const id of voiceIds) {
+                const voice = voices.find((voice) => voice.id === id);
+                if (!voice) return yield* selectionError();
+                embeddings.push(voice.embedding);
+              }
               const active = worker;
               if (!active)
                 return yield* new DictationError({
                   code: "engine-not-ready",
                   message: "The speech model is not ready. Retry dictation.",
                 });
-              const { reused, separator, separationTrial } = yield* native(() =>
-                active.prepareSpeaker(),
-              ).pipe(
+              if (round && !matchesSelection(voiceIds)) {
+                const previous = round.id;
+                yield* native(() => active.endRound(previous));
+                clearRound();
+              }
+              const result = yield* native(() => active.prepareSpeaker(embeddings)).pipe(
                 Effect.mapError((error) => {
                   const timeout = error.code === "engine-timeout";
                   return new DictationError({
@@ -388,8 +478,8 @@ export const makeDictationLive = (root: string, supported: boolean, helperPath: 
                   });
                 }),
               );
-              yield* reportSeparator(separator);
-              return { reused, ...(separationTrial && { separationTrial }) };
+              preparedIds = [...voiceIds];
+              return result;
             }),
             false,
           );
@@ -423,7 +513,7 @@ export const makeDictationLive = (root: string, supported: boolean, helperPath: 
             Effect.gen(function* () {
               const active = worker;
               if (!active || round?.id !== id) return;
-              yield* reportSeparator(yield* native(() => active.endRound(id)));
+              yield* native(() => active.endRound(id));
               if (round?.passedSpeech === false) yield* reportSpeakerResult(id, false);
               clearRound();
             }),
@@ -437,6 +527,12 @@ export const makeDictationLive = (root: string, supported: boolean, helperPath: 
             Effect.gen(function* () {
               const id = audio.speakerRoundId;
               if (id && document?.aborted) return "";
+              if (
+                id
+                  ? !audio.voiceIds || !matchesSelection(audio.voiceIds)
+                  : audio.voiceIds !== undefined
+              )
+                return yield* selectionError();
               const active = worker;
               if (!active)
                 return yield* new DictationError({
@@ -463,7 +559,6 @@ export const makeDictationLive = (root: string, supported: boolean, helperPath: 
                   .transcribe(audio, installed && vocabulary ? vocabulary.entries : [])
                   .finally(() => signal.removeEventListener("abort", cancel));
               });
-              yield* reportSeparator(result.separator);
               if (activeRound && round === activeRound && activeRound.passedSpeech !== true) {
                 activeRound.passedSpeech = result.speakerPassedSpeech;
                 if (result.speakerPassedSpeech) yield* reportSpeakerResult(activeRound.id, true);

@@ -8,6 +8,9 @@ import type {
   DictationAudio,
   DictationError,
   DictationState,
+  DictationVoiceList,
+  VoiceEnrollment,
+  DictationVoice,
   SpeechDetectionAudio,
 } from "../../contracts/dictation/dictation-data";
 
@@ -30,10 +33,17 @@ export class Dictation extends Context.Service<
     readonly setModelPath: (path: string) => Effect.Effect<void, DictationError>;
     readonly remove: () => Effect.Effect<void, DictationError>;
     readonly prepare: () => Effect.Effect<void, DictationError>;
-    readonly prepareSpeaker: () => Effect.Effect<
-      { reused: boolean; separationTrial?: true },
-      DictationError
-    >;
+    readonly listVoices: () => Effect.Effect<DictationVoiceList, DictationError>;
+    readonly enrollVoice: (
+      input: VoiceEnrollment,
+    ) => Effect.Effect<DictationVoiceList, DictationError>;
+    readonly renameVoice: (
+      voice: DictationVoice,
+    ) => Effect.Effect<DictationVoiceList, DictationError>;
+    readonly deleteVoice: (id: string) => Effect.Effect<DictationVoiceList, DictationError>;
+    readonly prepareSpeaker: (
+      voiceIds: readonly string[],
+    ) => Effect.Effect<{ reused: boolean }, DictationError>;
     readonly release: () => Effect.Effect<void, DictationError>;
     readonly endRound: (id: string) => Effect.Effect<void, DictationError>;
     readonly transcribe: (

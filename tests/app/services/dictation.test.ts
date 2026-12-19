@@ -6,6 +6,8 @@ import type { DictationVocabulary } from "../../../src/contracts/dictation/vocab
 import {
   DICTATION_PREPARATION_TIMEOUT_MS,
   DictationError,
+  DictationAudio,
+  VoiceEnrollment,
   DictationState,
   DictationTrace,
 } from "../../../src/contracts/dictation/dictation-data";
@@ -22,6 +24,7 @@ const native = vi.hoisted(() => ({
   availableChecks: vi.fn(),
   ready: () => Promise.resolve(),
   prepareVocabulary: vi.fn(async () => {}),
+  enroll: vi.fn(async (): Promise<number[]> => Array(256).fill(0.75)),
   prepareSpeaker: vi.fn(async () => ({ reused: false })),
   transcribe: vi.fn(async (): Promise<{ text: string; speakerPassedSpeech?: boolean }> => ({
     text: "hello",
@@ -35,7 +38,30 @@ const native = vi.hoisted(() => ({
   >(async () => {}),
   remove: vi.fn(async () => {}),
 }));
-vi.mock("node:fs/promises", () => ({ rm: native.remove }));
+const sample = Buffer.alloc(128_000).toString("base64");
+const registration = { id: "me", name: "Private name", samples: [sample] };
+const me = { id: "me", name: "Private name", embedding: Array(256).fill(0.5) };
+const other = {
+  id: "58253b00-6df6-4036-9675-d69a26591fa4",
+  name: "Other",
+  embedding: Array(256).fill(0.25),
+};
+const selection = { voiceIds: ["me"] };
+let stored: string;
+const encryption = {
+  available: async () => true,
+  encrypt: vi.fn(async (value: string) => Buffer.from(value)),
+  decrypt: async (value: Uint8Array) => Buffer.from(value).toString(),
+};
+vi.mock("node:fs/promises", () => ({
+  rm: native.remove,
+  mkdir: async () => {},
+  readFile: async () => Buffer.from(stored),
+  writeFile: async (_path: string, contents: Buffer) => {
+    stored = contents.toString();
+  },
+  rename: async () => {},
+}));
 vi.mock("../../../src/services/dictation/local-parakeet", () => ({
   helperAvailable: async () => {
     native.availableChecks();
@@ -72,6 +98,7 @@ vi.mock("../../../src/services/dictation/local-parakeet", () => ({
       await this.ready;
     }
     prepareVocabulary = native.prepareVocabulary;
+    enroll = native.enroll;
     prepareSpeaker = native.prepareSpeaker;
     transcribe = native.transcribe;
     endRound = native.endRound;
@@ -81,6 +108,7 @@ vi.mock("../../../src/services/dictation/local-parakeet", () => ({
 }));
 beforeEach(() => {
   vi.clearAllMocks();
+  stored = JSON.stringify({ version: 1, voices: [me, other] });
   native.path = "/external/model";
   native.available = true;
   native.vocabulary = { revision: 0, entries: [] };
@@ -92,7 +120,7 @@ beforeEach(() => {
   });
 });
 const live = (supported = true) =>
-  makeDictationLive("/fixture", supported, "/bundle/cake-dictation");
+  makeDictationLive("/fixture", supported, "/bundle/cake-dictation", encryption);
 const state = (service: Dictation["Service"]) =>
   service.observeState().pipe(
     Stream.take(1),
@@ -100,15 +128,148 @@ const state = (service: Dictation["Service"]) =>
     Effect.map((values) => values[0]!),
   );
 
+it.effect("projects only names and IDs, and prepares the requested embeddings in order", () =>
+  Effect.gen(function* () {
+    const service = yield* Dictation;
+    expect(yield* dictationHandlers["dictation.listVoices"]()).toEqual({
+      voices: [
+        { id: me.id, name: me.name },
+        { id: other.id, name: other.name },
+      ],
+    });
+    yield* service.prepare();
+    yield* service.prepareSpeaker([other.id, me.id]);
+    expect(native.prepareSpeaker).toHaveBeenCalledExactlyOnceWith([other.embedding, me.embedding]);
+    const audio = {
+      utteranceId: "a",
+      pcm: "",
+      final: false,
+      speakerRoundId: "round",
+      ...selection,
+    };
+    expect((yield* Effect.flip(service.transcribe(audio))).code).toBe("speaker-preparation-failed");
+    expect(native.transcribe).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(live())),
+);
+
+it.effect("never falls back to Everyone on empty or missing selections", () =>
+  Effect.gen(function* () {
+    const service = yield* Dictation;
+    for (const ids of [[], ["me", "bf93746c-e6ad-44e3-8562-2ce9022793cd"]]) {
+      yield* service.prepare();
+      expect((yield* Effect.flip(service.prepareSpeaker(ids))).code).toBe(
+        "speaker-preparation-failed",
+      );
+    }
+    expect(native.prepareSpeaker).not.toHaveBeenCalled();
+    const audio = { utteranceId: "a", pcm: "", final: false };
+    expect(Schema.is(DictationAudio)({ ...audio, speakerRoundId: "r" })).toBe(false);
+    expect(Schema.is(DictationAudio)({ ...audio, ...selection })).toBe(false);
+  }).pipe(Effect.provide(live())),
+);
+
+it.effect("re-record and deletion revoke the prepared voice before more audio", () =>
+  Effect.gen(function* () {
+    const service = yield* Dictation;
+    yield* service.prepare();
+    yield* service.prepareSpeaker(["me"]);
+    const result = yield* dictationHandlers["dictation.enrollVoice"](registration);
+    expect(result.voices[0]).toEqual({ id: "me", name: "Private name" });
+    expect(native.enroll).toHaveBeenCalledExactlyOnceWith(registration.samples);
+    expect(encryption.encrypt.mock.calls[0]?.[0]).not.toContain(sample);
+    expect(native.close).toHaveBeenCalledOnce();
+    const audio = {
+      utteranceId: "a",
+      pcm: "",
+      final: false,
+      speakerRoundId: "round",
+      ...selection,
+    };
+    yield* service.prepare();
+    yield* Effect.flip(service.transcribe(audio));
+    yield* service.prepare();
+    yield* service.prepareSpeaker(["me"]);
+    expect(native.prepareSpeaker).toHaveBeenLastCalledWith([Array(256).fill(0.75)]);
+    expect(yield* dictationHandlers["dictation.deleteVoice"]({ id: "me" })).toEqual({
+      voices: [{ id: other.id, name: other.name }],
+    });
+    yield* service.prepare();
+    yield* Effect.flip(service.transcribe(audio));
+    expect(native.transcribe).not.toHaveBeenCalled();
+    yield* service.prepare();
+    yield* Effect.flip(service.prepareSpeaker(["me"]));
+  }).pipe(Effect.provide(live())),
+);
+
+it.effect("adds, renames and disables individual samples without changing existing matches", () =>
+  Effect.gen(function* () {
+    const service = yield* Dictation;
+    const id = "bf93746c-e6ad-44e3-8562-2ce9022793cd";
+    yield* service.enrollVoice({ ...registration, id });
+    yield* service.prepareSpeaker(["me", id]);
+    expect(native.prepareSpeaker).toHaveBeenLastCalledWith([me.embedding, Array(256).fill(0.75)]);
+    const renamed = yield* dictationHandlers["dictation.renameVoice"]({ id, name: "Quiet" });
+    expect(renamed.voices.at(-1)).toEqual({ id, name: "Quiet" });
+    expect(yield* service.listVoices()).toEqual(renamed);
+    expect(native.close).not.toHaveBeenCalled();
+    yield* service.prepareSpeaker(["me"]);
+    expect(native.prepareSpeaker).toHaveBeenLastCalledWith([me.embedding]);
+    yield* service.deleteVoice(id);
+    expect(native.close).not.toHaveBeenCalled();
+    expect(
+      yield* service.transcribe({
+        utteranceId: "a",
+        pcm: "",
+        final: false,
+        speakerRoundId: "round",
+        ...selection,
+      }),
+    ).toBe("hello");
+  }).pipe(Effect.provide(live())),
+);
+
+it.effect("keeps an existing sample when native rejects a contaminated replacement", () =>
+  Effect.gen(function* () {
+    const service = yield* Dictation;
+    const original = stored;
+    native.enroll.mockRejectedValueOnce(new Error("PRIVATE"));
+    const error = yield* Effect.flip(service.enrollVoice(registration));
+    expect(error.message).toMatch(/one clear voice/);
+    expect(error.message).not.toContain("PRIVATE");
+    expect(stored).toBe(original);
+    expect(encryption.encrypt).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(live())),
+);
+
+it.effect("rejects malformed, short, nonfinite or oversized samples before inference", () =>
+  Effect.gen(function* () {
+    const service = yield* Dictation;
+    expect(Schema.is(VoiceEnrollment)({ ...registration, id: "unknown" })).toBe(false);
+    expect(Schema.is(VoiceEnrollment)({ ...registration, samples: [sample, sample] })).toBe(false);
+    for (const bad of [
+      "bad",
+      Buffer.alloc(127_999),
+      Buffer.alloc(128_000, 255),
+      Buffer.alloc(512_004),
+    ]) {
+      const samples = [typeof bad === "string" ? bad : bad.toString("base64")];
+      yield* Effect.flip(service.enrollVoice({ ...registration, samples }));
+    }
+    expect(native.enroll).not.toHaveBeenCalled();
+    expect(encryption.encrypt).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(live())),
+);
+
 it.effect(
   "ending a round only clears its own state; losing the active document drops the worker",
   () =>
     Effect.gen(function* () {
       const service = yield* Dictation;
       yield* service.prepare();
+      yield* service.prepareSpeaker(selection.voiceIds);
       const first = new AbortController();
       const second = new AbortController();
-      const input = { utteranceId: "utterance", pcm: "", final: false };
+      const input = { ...selection, utteranceId: "utterance", pcm: "", final: false };
       yield* service.transcribe({ ...input, speakerRoundId: "first" }, first.signal);
       yield* service.endRound("first");
       expect(native.endRound).toHaveBeenCalledExactlyOnceWith("first");
@@ -138,7 +299,7 @@ it.effect(
       const service = yield* Dictation;
       yield* service.prepare();
       const document = new AbortController();
-      const filtered = yield* dictationHandlers["dictation.prepareSpeaker"]().pipe(
+      const filtered = yield* dictationHandlers["dictation.prepareSpeaker"](selection).pipe(
         Effect.provideService(RendererDocumentLifetime, document.signal),
         Effect.flip,
         Effect.forkChild,
@@ -163,9 +324,9 @@ it.effect("reports actionable speaker preparation errors without exposing native
     );
     const service = yield* Dictation;
     yield* service.prepare();
-    const error = yield* Effect.flip(service.prepareSpeaker());
+    const error = yield* Effect.flip(service.prepareSpeaker(selection.voiceIds));
     expect(error.code).toBe("speaker-preparation-timeout");
-    expect(error.message).toMatch(/First-speaker filter preparation timed out.*turn off/);
+    expect(error.message).toMatch(/Voice filter preparation timed out.*selected voices/);
     expect(error.message).not.toContain("PRIVATE");
     expect(native.close).toHaveBeenCalledOnce();
   }).pipe(Effect.provide(live())),
@@ -176,11 +337,11 @@ it.effect("logs only whether each filtered round passed speech, never recognitio
   return Effect.gen(function* () {
     const service = yield* Dictation;
     yield* service.prepare();
-    yield* service.prepareSpeaker();
+    yield* service.prepareSpeaker(selection.voiceIds);
     const audio = { utteranceId: "span", pcm: "AAAAAA==", final: false };
     const send = (id: string, passed: boolean) => {
       native.transcribe.mockResolvedValueOnce({ text: "PRIVATE", speakerPassedSpeech: passed });
-      return service.transcribe({ ...audio, speakerRoundId: id });
+      return service.transcribe({ ...audio, ...selection, speakerRoundId: id });
     };
     yield* send("roundA01", false);
     yield* send("roundA01", true);

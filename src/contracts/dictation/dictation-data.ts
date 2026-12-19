@@ -4,7 +4,7 @@ import { Schema } from "effect";
 export const DICTATION_PREPARATION_TIMEOUT_MS = 180_000;
 export const DICTATION_SPEAKER_PREPARATION_TIMEOUT_MS = 30_000;
 export const speakerPreparationMessage = (timeout: boolean) =>
-  `First-speaker filter ${timeout ? "preparation timed out" : "could not prepare"}. Retry dictation or turn off first-speaker filtering in Voice & Dictation settings.`;
+  `Voice filter ${timeout ? "preparation timed out" : "could not prepare"}. Retry dictation or check your selected voices in Voice & Dictation settings.`;
 
 export const TextProcessingMode = Schema.Literals(["raw", "utility"]);
 export type TextProcessingMode = typeof TextProcessingMode.Type;
@@ -58,6 +58,32 @@ export interface SpeechRecognitionSettings extends Schema.Schema.Type<
   typeof SpeechRecognitionSettings
 > {}
 
+export const DictationVoiceId = Schema.Union([
+  Schema.Literal("me"),
+  Schema.String.check(Schema.isUUID()),
+]);
+export const DictationVoiceIds = Schema.Array(DictationVoiceId).check(Schema.isUnique());
+export const DictationVoice = Schema.Struct({
+  id: DictationVoiceId,
+  name: Schema.String.check(Schema.isMaxLength(80), Schema.isPattern(/\S/)),
+});
+export interface DictationVoice extends Schema.Schema.Type<typeof DictationVoice> {}
+export const DictationVoiceList = Schema.Struct({ voices: Schema.Array(DictationVoice) });
+export interface DictationVoiceList extends Schema.Schema.Type<typeof DictationVoiceList> {}
+
+/** One independent 2–8 second recording. Only the derived embedding is persisted. */
+export const VoiceEnrollment = Schema.Struct({
+  ...DictationVoice.fields,
+  samples: Schema.Array(
+    Schema.String.check(
+      Schema.isMinLength(170_668),
+      Schema.isMaxLength(682_668),
+      Schema.isPattern(/^[A-Za-z0-9+/]*={0,2}$/),
+    ),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(1)),
+});
+export interface VoiceEnrollment extends Schema.Schema.Type<typeof VoiceEnrollment> {}
+
 export const SpeakerRoundId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100));
 
 /** Bounded mono, 16 kHz, little-endian float32 PCM. Never persisted.
@@ -67,8 +93,13 @@ export const DictationAudio = Schema.Struct({
   pcm: Schema.String.check(Schema.isMaxLength(854_000), Schema.isPattern(/^[A-Za-z0-9+/]*={0,2}$/)),
   final: Schema.Boolean,
   speakerRoundId: Schema.optionalKey(SpeakerRoundId),
+  voiceIds: Schema.optionalKey(DictationVoiceIds),
   settings: Schema.optionalKey(SpeechRecognitionSettings),
-});
+}).check(
+  Schema.makeFilter(
+    (audio) => (audio.speakerRoundId === undefined) === (audio.voiceIds === undefined),
+  ),
+);
 export interface DictationAudio extends Schema.Schema.Type<typeof DictationAudio> {}
 
 /** One detector frame (at most 256 ms), scoped to a microphone capture generation.

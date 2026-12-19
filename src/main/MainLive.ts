@@ -44,6 +44,7 @@ export const makeMainLive = (options: MainLiveOptions) => {
       process.arch === "arm64" &&
       Number.parseInt(release(), 10) >= 23,
     options.dictationHelperPath,
+    speechKeyEncryption(safeStorage),
   );
   // One home directory for backend services and window endpoints alike.
   const backendOptions = { paths: options.paths, homeDirectory };

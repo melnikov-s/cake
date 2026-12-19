@@ -10,6 +10,11 @@ import {
   DictationError,
   DictationState,
   DictationTrace,
+  DictationVoiceId,
+  DictationVoiceIds,
+  DictationVoiceList,
+  VoiceEnrollment,
+  DictationVoice,
   SpeechDetectionAudio,
   SpeakerRoundId,
 } from "../../contracts/dictation/dictation-data";
@@ -35,11 +40,25 @@ export const DictationRpc = RpcGroup.make(
   }),
   Rpc.make("dictation.remove", { success: Schema.Void, error: DictationError }),
   Rpc.make("dictation.prepare", { success: Schema.Void, error: DictationError }),
+  Rpc.make("dictation.listVoices", { success: DictationVoiceList, error: DictationError }),
+  Rpc.make("dictation.enrollVoice", {
+    payload: VoiceEnrollment,
+    success: DictationVoiceList,
+    error: DictationError,
+  }),
+  Rpc.make("dictation.renameVoice", {
+    payload: DictationVoice,
+    success: DictationVoiceList,
+    error: DictationError,
+  }),
+  Rpc.make("dictation.deleteVoice", {
+    payload: { id: DictationVoiceId },
+    success: DictationVoiceList,
+    error: DictationError,
+  }),
   Rpc.make("dictation.prepareSpeaker", {
-    success: Schema.Struct({
-      reused: Schema.Boolean,
-      separationTrial: Schema.optionalKey(Schema.Literal(true)),
-    }),
+    payload: { voiceIds: DictationVoiceIds },
+    success: Schema.Struct({ reused: Schema.Boolean }),
     error: DictationError,
   }),
   Rpc.make("dictation.release", { success: Schema.Void, error: DictationError }),

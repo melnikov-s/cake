@@ -4,6 +4,22 @@ import { Dictation } from "../../services/dictation/Dictation";
 import { DictationRpc } from "../protocol/DictationRpc";
 import { RendererDocumentLifetime } from "../protocol/RendererConnectionMiddleware";
 
+const withConsent = <A>(operation: Effect.Effect<A, DictationError, Dictation>) =>
+  Effect.gen(function* () {
+    const document = Option.getOrUndefined(yield* Effect.serviceOption(RendererDocumentLifetime));
+    if (!document) return yield* operation;
+    const stopped = new DictationError({ code: "stopped", message: "Dictation stopped" });
+    if (document.aborted) return yield* stopped;
+    // Navigating or crashing can lose the renderer before it sends an RPC interrupt.
+    const abandoned = Effect.callback<never, DictationError>((resume) => {
+      const abort = () => resume(Effect.fail(stopped));
+      if (document.aborted) abort();
+      else document.addEventListener("abort", abort, { once: true });
+      return Effect.sync(() => document.removeEventListener("abort", abort));
+    });
+    return yield* Effect.raceFirst(operation, abandoned);
+  });
+
 export const dictationHandlers = DictationRpc.of({
   "dictation.listVocabulary": (input) =>
     Effect.flatMap(Dictation, (service) => service.listVocabulary(input)),
@@ -18,22 +34,15 @@ export const dictationHandlers = DictationRpc.of({
     Effect.flatMap(Dictation, (service) => service.setModelPath(path)),
   "dictation.remove": () => Effect.flatMap(Dictation, (service) => service.remove()),
   "dictation.prepare": () => Effect.flatMap(Dictation, (service) => service.prepare()),
-  "dictation.prepareSpeaker": () =>
-    Effect.gen(function* () {
-      const service = yield* Dictation;
-      const document = Option.getOrUndefined(yield* Effect.serviceOption(RendererDocumentLifetime));
-      if (!document) return yield* service.prepareSpeaker();
-      const stopped = new DictationError({ code: "stopped", message: "Dictation stopped" });
-      if (document.aborted) return yield* stopped;
-      // Navigating or crashing can lose the renderer before it sends an RPC interrupt.
-      const abandoned = Effect.callback<never, DictationError>((resume) => {
-        const abort = () => resume(Effect.fail(stopped));
-        if (document.aborted) abort();
-        else document.addEventListener("abort", abort, { once: true });
-        return Effect.sync(() => document.removeEventListener("abort", abort));
-      });
-      return yield* Effect.raceFirst(service.prepareSpeaker(), abandoned);
-    }),
+  "dictation.listVoices": () => Effect.flatMap(Dictation, (service) => service.listVoices()),
+  "dictation.renameVoice": (voice) =>
+    Effect.flatMap(Dictation, (service) => service.renameVoice(voice)),
+  "dictation.deleteVoice": ({ id }) =>
+    Effect.flatMap(Dictation, (service) => service.deleteVoice(id)),
+  "dictation.enrollVoice": (input) =>
+    withConsent(Effect.flatMap(Dictation, (service) => service.enrollVoice(input))),
+  "dictation.prepareSpeaker": ({ voiceIds }) =>
+    withConsent(Effect.flatMap(Dictation, (service) => service.prepareSpeaker(voiceIds))),
   "dictation.release": () => Effect.flatMap(Dictation, (service) => service.release()),
   "dictation.claim": ({ owner }) => Effect.flatMap(Dictation, (service) => service.claim(owner)),
   "dictation.setMuted": ({ muted }) =>

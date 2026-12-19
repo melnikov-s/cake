@@ -22,7 +22,7 @@ import {
   type VocabularyEntry,
 } from "../../contracts/dictation/vocabulary";
 import vadManifest from "../../../native/dictation/vad-manifest.json";
-import { LocalSeparator } from "./local-separator";
+import { VoiceEmbedding } from "./voice-profiles";
 import {
   DICTATION_PREPARATION_TIMEOUT_MS,
   DICTATION_SPEAKER_PREPARATION_TIMEOUT_MS,
@@ -59,6 +59,7 @@ export interface InstallProgress {
   totalBytes: number;
 }
 const WorkerReply = Schema.Union([
+  Schema.Struct({ embedding: VoiceEmbedding }),
   Schema.Struct({ ready: Schema.Literal(true) }),
   Schema.Struct({ prepared: Schema.Literal(true) }),
   Schema.Struct({ speakerPrepared: Schema.Literal(true), reused: Schema.Boolean }),
@@ -247,17 +248,9 @@ export class ParakeetWorker {
   };
   private failure?: Error;
   private errors = "";
-  private separator?: LocalSeparator;
-  private attemptedSeparator = false;
-  private separatorSpan?: { utteranceId: string; roundId: string };
   readonly ready: Promise<void>;
 
-  constructor(
-    executable: string,
-    modelPath: string,
-    vocabularyPath: string,
-    private readonly separatorDirectory?: string,
-  ) {
+  constructor(executable: string, modelPath: string, vocabularyPath: string) {
     this.process = spawn(
       executable,
       [modelPath, join(dirname(executable), vadManifest.model), vocabularyPath],
@@ -307,7 +300,6 @@ export class ParakeetWorker {
   }
 
   private fail(error: Error) {
-    this.dropSeparator();
     this.failure = error;
     this.pending?.reject(error);
     this.pending = undefined;
@@ -348,93 +340,40 @@ export class ParakeetWorker {
     const reply = await response;
     if (!("prepared" in reply)) throw new Error("Invalid native vocabulary preparation response");
   }
-  private async startSeparator() {
-    if (!this.separatorDirectory || this.attemptedSeparator) return;
-    this.attemptedSeparator = true;
-    try {
-      const separator = new LocalSeparator(this.separatorDirectory);
-      this.separator = separator;
-      await separator.ready;
-      return "ready" as const;
-    } catch {
-      return this.dropSeparator();
-    }
-  }
-  private dropSeparator() {
-    this.separator?.close();
-    this.separator = undefined;
-    this.separatorSpan = undefined;
-    return "fallback" as const;
-  }
-  async prepareSpeaker() {
+  async enroll(samples: readonly string[]) {
     if (this.failure) throw this.failure;
     const response = this.response(DICTATION_SPEAKER_PREPARATION_TIMEOUT_MS);
-    this.process.stdin.write(`${JSON.stringify({ operation: "prepareSpeaker" })}\n`);
-    // Keep the existing filter ready for fallback; warm the trial under its own shorter deadline.
-    const [reply, separator] = await Promise.all([response, this.startSeparator()]);
+    this.process.stdin.write(`${JSON.stringify({ operation: "enroll", samples })}\n`);
+    const reply = await response;
+    if (!("embedding" in reply)) throw new Error("Invalid native enrollment response");
+    return reply.embedding;
+  }
+  async prepareSpeaker(embeddings: readonly (readonly number[])[]) {
+    if (this.failure) throw this.failure;
+    const response = this.response(DICTATION_SPEAKER_PREPARATION_TIMEOUT_MS);
+    this.process.stdin.write(`${JSON.stringify({ operation: "prepareSpeaker", embeddings })}\n`);
+    const reply = await response;
     if (!("speakerPrepared" in reply))
       throw new Error("Invalid native speaker preparation response");
-    return {
-      reused: reply.reused,
-      ...(this.separator && { separationTrial: true as const }),
-      ...(separator && { separator }),
-    };
-  }
-  private async resetSeparator() {
-    this.separatorSpan = undefined;
-    try {
-      await this.separator?.reset();
-    } catch {
-      return this.dropSeparator();
-    }
+    return { reused: reply.reused };
   }
   async transcribe(audio: DictationAudio, vocabulary: readonly VocabularyEntry[] = []) {
     if (this.failure) throw this.failure;
-    let pcm = audio.pcm;
-    let speakerPreprocessed: true | undefined;
-    let separator: "enrolled" | "fallback" | undefined;
-    if (this.separator && audio.speakerRoundId) {
-      const fresh =
-        this.separatorSpan?.utteranceId !== audio.utteranceId ||
-        this.separatorSpan.roundId !== audio.speakerRoundId;
-      try {
-        const result = await this.separator.process(pcm, audio.final, fresh);
-        pcm = result.pcm;
-        speakerPreprocessed = true;
-        this.separatorSpan = audio.final
-          ? undefined
-          : {
-              utteranceId: audio.utteranceId,
-              roundId: audio.speakerRoundId,
-            };
-        if (result.enrolled) separator = "enrolled";
-      } catch {
-        // Keep the transcript and round. Only the current unprocessed batch goes to
-        // the stock filter; do not retry failed sidecar inference or pass raw PCM through.
-        separator = this.dropSeparator();
-      }
-    } else if (this.separatorSpan) {
-      separator = await this.resetSeparator();
-    }
-    if (this.failure) throw this.failure;
+    const { utteranceId, pcm, final, speakerRoundId, settings } = audio;
     const response = this.response(30_000);
     this.process.stdin.write(
-      `${JSON.stringify({ operation: "transcribe", ...audio, pcm, vocabulary, speakerPreprocessed })}\n`,
+      `${JSON.stringify({ operation: "transcribe", utteranceId, pcm, final, speakerRoundId, settings, vocabulary })}\n`,
     );
     const reply = await response;
     if (!("text" in reply)) throw new Error("Invalid native transcription response");
-    return { ...reply, ...(separator && { separator }) };
+    return reply;
   }
   async endRound(speakerRoundId: string) {
     if (this.failure) throw this.failure;
     const response = this.response(30_000);
     this.process.stdin.write(`${JSON.stringify({ operation: "endRound", speakerRoundId })}\n`);
-    const [reply, separator] = await Promise.all([
-      response,
-      this.separatorSpan?.roundId === speakerRoundId ? this.resetSeparator() : undefined,
-    ]);
+    const reply = await response;
     if (!("roundEnded" in reply)) throw new Error("Invalid native dictation round response");
-    return separator;
   }
   async detectSpeech(audio: SpeechDetectionAudio) {
     if (this.failure) throw this.failure;

@@ -173,7 +173,9 @@ export const makeElectronRpcServerProtocolLive = (group: {
             ? undefined
             : message.tag === "browser.open-browser"
               ? document.lifetime
-              : message.tag === "dictation.prepareSpeaker" || message.tag === "dictation.transcribe"
+              : message.tag === "dictation.enrollVoice" ||
+                  message.tag === "dictation.prepareSpeaker" ||
+                  message.tag === "dictation.transcribe"
                 ? document.consent
                 : undefined;
         connectionIds.add(connectionId);
