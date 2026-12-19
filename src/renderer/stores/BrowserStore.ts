@@ -282,6 +282,13 @@ export class BrowserStore extends Store<BrowserStoreProps> {
   suspend() {
     this.cancelOpen();
     this.visible = false;
+    // The native view isn't clipped by React. Release it before navigation does
+    // destination work, even inside a batch that defers the bounds reaction.
+    // Reopening reclaims the same Chromium page once main confirms activation.
+    if (this.openedSessionId) {
+      void this.pushBounds();
+      this.openedSessionId = undefined;
+    }
   }
 
   private cancelOpen() {

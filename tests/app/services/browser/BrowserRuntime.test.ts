@@ -426,6 +426,9 @@ describe("BrowserRuntime fullscreen presentation", () => {
     await open();
     runtime.updateBounds(7, bounds());
     await open(7, "two");
+    // Activation alone must not inherit the previous container's visibility.
+    expect(viewAt(0).setVisible).toHaveBeenLastCalledWith(false);
+    expect(viewAt(1).setVisible).toHaveBeenLastCalledWith(false);
     runtime.updateBounds(7, bounds("two"));
     runtime.updateBounds(7, bounds("one", false));
     runtime.updateBounds(7, bounds("one", true));

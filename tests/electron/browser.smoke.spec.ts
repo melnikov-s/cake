@@ -8,6 +8,7 @@ import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/ses
 import { windowState } from "../fixtures/window-state";
 
 import {
+  openProjectChat,
   openProjectSettings,
   openSession,
   showCompanionSessions,
@@ -428,8 +429,60 @@ test("Browser Mode embeds persistent Chromium, navigates, and attaches inspected
     await expect.poll(nativeBrowserVisible).toBe(true);
     await expect.poll(nativeBrowserBounds).toEqual(originalBounds);
 
+    // Compare main's actual native visibility change with the first renderer
+    // frame without the viewport, not the time Playwright finishes the click.
+    const switchAway = async (navigate: () => Promise<void>) => {
+      const native = await application.evaluateHandle(({ BrowserWindow }, url) => {
+        const view = BrowserWindow.getAllWindows()
+          .flatMap((window) => window.contentView.children)
+          .find((child) => "webContents" in child && child.webContents.getURL() === url);
+        if (!view?.getVisible()) throw new Error("Expected a visible browser");
+        const timing = { hidden: 0 };
+        const original = view.setVisible.bind(view);
+        view.setVisible = (visible) => {
+          original(visible);
+          if (!view.getVisible()) {
+            timing.hidden = Date.now();
+            view.setVisible = original;
+          }
+        };
+        return timing;
+      }, `${origin}/second`);
+      const renderer = await page.getByLabel("Browser viewport").evaluateHandle((viewport) => {
+        const timing = { removed: 0, firstFrame: 0 };
+        const observer = new MutationObserver(() => {
+          if (viewport.isConnected) return;
+          observer.disconnect();
+          timing.removed = Date.now();
+          requestAnimationFrame(() => {
+            timing.firstFrame = Date.now();
+          });
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        return timing;
+      });
+      await navigate();
+      await expect.poll(() => renderer.evaluate((t) => t.firstFrame)).toBeGreaterThan(0);
+      const { removed, firstFrame } = await renderer.jsonValue();
+      const { hidden } = await native.jsonValue();
+      console.log("Browser switch (ms)", { hidden, removed, firstFrame });
+      expect(hidden).toBeGreaterThan(0);
+      expect(hidden).toBeLessThanOrEqual(firstFrame);
+      await native.dispose();
+      await renderer.dispose();
+    };
+
+    await switchAway(() => openProjectChat(page, "project"));
+    await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toBeVisible();
+    await expect.poll(nativeBrowserVisible).toBe(false);
+    await showSessions(page);
+    await page.locator(`.session-item[data-session-id="${sessionId}"]`).click();
+    await expect.poll(nativeBrowserVisible).toBe(true);
+
     await showCompanionSessions(page);
-    await page.locator(`.session-item[data-session-id="${otherSessionId}"]`).click();
+    await switchAway(() =>
+      page.locator(`.session-item[data-session-id="${otherSessionId}"]`).click(),
+    );
     await expect(
       page.locator(".transcript article").getByText("Other browser fixture"),
     ).toBeVisible();

@@ -162,6 +162,11 @@ describe("BrowserStore native presentation boundaries", () => {
         if (nextSessionId) root.navigationStore.selectProjectSession(nextSessionId);
         else root.navigationStore.showEmptyWorkbench();
         root.projectWorkbenchStore.presentationStore.suspend();
+        // Neither the destination nor React's layout cleanup has run yet.
+        expect(browser.updateBounds).toHaveBeenCalledWith(
+          expect.objectContaining({ sessionId: "session-1", visible: false }),
+          expect.any(Object),
+        );
         store.setMeasuredBounds(undefined);
       });
       expect(browser.updateBounds).toHaveBeenLastCalledWith(

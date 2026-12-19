@@ -497,7 +497,8 @@ export class BrowserRuntime {
       Boolean(
         active &&
         !this.fullscreenOwners.has(entry.ownerId) &&
-        bounds?.visible &&
+        bounds?.sessionId === entry.sessionId &&
+        bounds.visible &&
         hasGeometry(bounds),
       ),
     );
