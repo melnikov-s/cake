@@ -1,5 +1,10 @@
 import { Schema } from "effect";
 import {
+  InstallIntegration,
+  IntegrationPluginsList,
+  RemoveIntegration,
+} from "../integrations/plugins";
+import {
   WidgetPackageInstall,
   WidgetPackageRemove,
   WidgetPackageName,
@@ -203,6 +208,32 @@ const settingsCatalogOperations = [
 export const agentSettingsOperations = [
   ...settingsCatalogOperations,
   ...widgetPackageSettingsOperations,
+  setting(
+    "settings.integrations.list",
+    empty,
+    "List built-in and installed integrations, capabilities, source paths and load errors.",
+    {},
+    IntegrationPluginsList,
+  ),
+  setting(
+    "settings.integrations.install",
+    InstallIntegration,
+    "Ask the user to trust and install a TypeScript integration on the backend.",
+    { path: "/absolute/path/to/integration.ts" },
+    IntegrationPluginsList,
+    [
+      "Pass an absolute path to a standalone .ts file default-exporting a CakeIntegration (type-only imports from cake/integration-sdk and node: builtins).",
+      "Requires interactive user confirmation. Code runs with full backend privileges. Cake saves the approved source; remove and reinstall to update.",
+    ],
+  ),
+  setting(
+    "settings.integrations.remove",
+    RemoveIntegration,
+    "Ask the user to remove an installed integration. Its sessions stay unavailable until reinstalled.",
+    { id: "example" },
+    IntegrationPluginsList,
+    ["Requires interactive user confirmation. Cannot remove built-in Pi."],
+  ),
   setting(
     "settings.pi.reload",
     empty,
