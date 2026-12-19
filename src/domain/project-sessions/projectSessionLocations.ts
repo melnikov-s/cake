@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { forkSessionToWorkingDirectory, locateSessionFile } from "../../services/pi/PiWorkflows";
+import { forkOriginal } from "../../services/integrations/history-sources";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -99,22 +99,18 @@ export const forkToWorkingDirectory = Effect.fn("ProjectSessions.forkToWorkingDi
     readonly destination: ProjectSessionLocation;
   }) {
     const access = yield* ProjectAccess;
-    const configuration = yield* ProjectSessionConfiguration;
-    const sourceFile = yield* locateSessionFile(
-      input.source.workingDirectory,
-      input.sessionId,
-      input.source.sessionDirectory,
+    const forked = yield* forkOriginal(
+      {
+        sessionId: input.sessionId,
+        workingDirectory: input.source.workingDirectory,
+        sessionDirectory: input.source.sessionDirectory,
+      },
+      {
+        messageId: input.entryId,
+        destinationWorkingDirectory: input.destination.workingDirectory,
+        title: input.title,
+      },
     );
-    if (!sourceFile)
-      return yield* Effect.fail(new Error("Cake could not find the Project Session to fork"));
-    const forked = yield* forkSessionToWorkingDirectory({
-      sourceFile,
-      sourceWorkingDirectory: input.source.workingDirectory,
-      entryId: input.entryId,
-      destinationWorkingDirectory: input.destination.workingDirectory,
-      sessionDirectory: configuration.sessionDirectory,
-      title: input.title,
-    });
     yield* access.rememberSessionLocation(input.destination.workingDirectory, forked.sessionId);
     return forked;
   },

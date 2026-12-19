@@ -1,6 +1,5 @@
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { openExisting } from "./runtime/session-history";
 import { Effect } from "effect";
-import { dirname } from "node:path";
 import type { MessageListInput } from "../../contracts/conversations/message-reference";
 import { SessionChatError } from "../../contracts/conversations/conversation-data";
 import { findSessionFileById } from "../storage/session-files";
@@ -22,7 +21,7 @@ const openOriginal = Effect.fn("PiMessageHistory.openOriginal")(function* (targe
         root: target.sessionDirectory,
       });
       if (!path) throw new Error("The original Pi session is missing or inaccessible");
-      return SessionManager.open(path, dirname(path), target.workingDirectory);
+      return openExisting(path, target.workingDirectory, target.sessionId);
     },
     catch: (cause) =>
       new SessionChatError({

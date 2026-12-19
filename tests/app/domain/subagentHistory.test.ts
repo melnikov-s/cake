@@ -29,6 +29,7 @@ import { it } from "@effect/vitest";
 import { Effect, FileSystem, Layer, Stream } from "effect";
 import { expect, vi } from "vitest";
 
+import { fakePiModels } from "../../helpers/fakes/piModels";
 import { PiSessionError } from "../../../src/services/pi/CakeSessionRuntimes";
 import {
   cakeWorkspaceSessionDirectory,
@@ -101,6 +102,7 @@ const fixture = Effect.fn("SubagentHistoryTest.fixture")(function* () {
         resolvedRoot: `${root}/resolved`,
       }).pipe(Layer.provide(platform)),
       Layer.mock(SubagentEnvironment, {}),
+      fakePiModels(),
       fakeCakeSessionRuntimes({
         inspect: (target, options) =>
           Effect.tryPromise({

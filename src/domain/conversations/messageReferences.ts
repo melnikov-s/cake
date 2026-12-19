@@ -12,7 +12,7 @@ import {
   messageNavigationTarget,
 } from "../../contracts/conversations/message-reference";
 import { SessionChatError } from "../../contracts/conversations/conversation-data";
-import * as PiMessageHistory from "../../services/pi/PiMessageHistory";
+import { listOriginals, readOriginal } from "../../services/integrations/history-sources";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import {
@@ -53,7 +53,7 @@ const projectMessageTarget = Effect.fn("MessageReferences.projectTarget")(functi
   };
 });
 
-/** Resolve the target through the existing catalog; Pi remains the message authority. */
+/** Resolve the target through the existing catalog; the selected integration owns the originals. */
 export const list = Effect.fn("MessageReferences.list")(
   function* (input: MessageListInput) {
     const decoded = yield* Schema.decodeUnknownEffect(MessageListInput)(input);
@@ -71,14 +71,14 @@ export const list = Effect.fn("MessageReferences.list")(
               ...decoded,
               kind: "messages-list",
             })
-          : yield* PiMessageHistory.list(yield* projectMessageTarget(sessionId), decoded);
+          : yield* listOriginals(yield* projectMessageTarget(sessionId), { ...decoded, sessionId });
     return yield* Schema.decodeUnknownEffect(MessageListResult)(value);
   },
   Effect.scoped,
   asError("messages.list"),
 );
 
-/** No search or current-context fallback: the source entry must still exist in Pi. */
+/** No search or current-context fallback: the source entry must still exist. */
 export const read = Effect.fn("MessageReferences.read")(
   function* (input: MessageReadInput) {
     const decoded = yield* Schema.decodeUnknownEffect(MessageReadInput)(input);
@@ -101,7 +101,7 @@ export const read = Effect.fn("MessageReferences.read")(
               ...query,
               kind: "messages-read",
             })
-          : yield* PiMessageHistory.read(yield* projectMessageTarget(target.sessionId), query);
+          : yield* readOriginal(yield* projectMessageTarget(target.sessionId), query);
     return yield* Schema.decodeUnknownEffect(MessageReadResult)(value);
   },
   Effect.scoped,
@@ -168,7 +168,7 @@ const publicSubagentMetadata = (
 export const describeSubagentOriginal = Effect.fn("MessageReferences.describeSubagentOriginal")(
   function* (ref: string) {
     const { worker, target } = yield* subagentOriginalTarget(ref, "messages.forward");
-    const page = yield* PiMessageHistory.list(target, {
+    const page = yield* listOriginals(target, {
       sessionId: target.sessionId,
       branch: "all",
       entryId: worker.messageId,
@@ -178,7 +178,7 @@ export const describeSubagentOriginal = Effect.fn("MessageReferences.describeSub
     if (!metadata)
       return yield* new SessionChatError({
         operation: "messages.forward",
-        message: "The referenced Pi message does not exist in this subagent",
+        message: "The referenced message does not exist in this subagent",
       });
     return publicSubagentMetadata(worker, metadata);
   },
@@ -189,7 +189,7 @@ const readSubagentOriginal = Effect.fn("MessageReferences.readSubagentOriginal")
   input: MessageReadInput,
 ) {
   const { worker, target } = yield* subagentOriginalTarget(input.ref, "messages.read");
-  const page = yield* PiMessageHistory.read(target, {
+  const page = yield* readOriginal(target, {
     entryId: worker.messageId,
     offset: input.offset,
     maxChars: input.maxChars,

@@ -69,8 +69,8 @@ export function labelIn(sessionId: string, roster: readonly SessionReferenceEntr
 }
 
 /** Identity-only roster, not a sidebar catalog. Never open transcripts just to resolve a suffix.
- * Resolved sessions stay in their Pi directory; archived project metadata also retains identities
- * whose worktree no longer exists. Include inactive family bindings without acquiring runtimes.
+ * The history service merges integration bindings with legacy identities; archived project
+ * metadata also retains identities whose worktree no longer exists. Never acquire runtimes here.
  */
 export const discover = Effect.fn("SessionReferences.discover")(
   function* (projectPath?: string) {

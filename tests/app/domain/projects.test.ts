@@ -28,10 +28,6 @@ import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
 
-vi.mock("../../../src/services/pi/PiWorkflows", () => ({
-  locateSessionFile: vi.fn(),
-  forkSessionToWorkingDirectory: vi.fn(),
-}));
 // Keep real workspace-selection policy; replace only the OS lookups.
 vi.mock("node:fs/promises", async (importOriginal) => ({
   ...(await importOriginal<typeof FileSystemPromises>()),

@@ -1,0 +1,146 @@
+import { join } from "node:path";
+import { Effect, Schema, Stream } from "effect";
+import type { IntegrationHistory, SessionBinding } from "../../integration-sdk";
+import { MessageListInput } from "../../contracts/conversations/message-reference";
+import type { CakeSessionRuntimes, PiSessionQuery, PiSessionTarget } from "./CakeSessionRuntimes";
+import { piAgentDirectory } from "./PiPaths";
+import * as originals from "./PiMessageHistory";
+import { piMessages, piJson, piPresentation } from "./integration-projection";
+import {
+  findSessionFile,
+  forkWorkspaceSession,
+  loadWorkspacePiSessionPreview,
+  streamWorkspaceSessionIds,
+  streamWorkspaceSessions,
+  type WorkspacePiSessionPreviewOptions,
+} from "./runtime/session-discovery";
+
+const listQuery = Schema.Struct({
+  ...MessageListInput.fields,
+  entryId: Schema.optionalKey(Schema.NonEmptyString),
+});
+const readQuery = Schema.Struct({
+  entryId: Schema.NonEmptyString,
+  offset: Schema.optionalKey(Schema.Int),
+  maxChars: Schema.optionalKey(Schema.Int),
+});
+
+/** The regular and Durable adapters keep the native history, render provenance and
+ * one-observation handoff. Only serializable projections leave the integration. */
+export function makePiHistory(
+  native?: CakeSessionRuntimes["Service"],
+  sessionDirectory = join(piAgentDirectory(), "sessions"),
+  context?: {
+    readonly target?: PiSessionTarget;
+    readonly directory?: PiSessionQuery;
+    readonly options?: WorkspacePiSessionPreviewOptions;
+    readonly signal?: AbortSignal;
+  },
+) {
+  const targetFor = (binding: SessionBinding, workingDirectory: string) => ({
+    ...context?.target,
+    sessionId: binding.nativeRef,
+    workingDirectory,
+    sessionDirectory,
+  });
+  const history: IntegrationHistory = {
+    async inspect(binding, workingDirectory) {
+      const target = targetFor(binding, workingDirectory);
+      const preview = native
+        ? await Effect.runPromise(native.inspect(target, context?.options), {
+            signal: context?.signal,
+          })
+        : await loadWorkspacePiSessionPreview(
+            workingDirectory,
+            target.sessionId,
+            sessionDirectory,
+            target.direct,
+            context?.options,
+          );
+      if (!preview) return undefined;
+      return {
+        streaming: false,
+        messages: piMessages(preview.parts),
+        model: preview.currentModel,
+        presentation: piPresentation({
+          sessionFile: preview.sessionFile,
+          parts: preview.parts,
+          contextMetadata: preview.contextMetadata,
+        }),
+      };
+    },
+    async *discover(workingDirectory, options) {
+      const query = {
+        ...context?.directory,
+        workingDirectory,
+        sessionDirectory,
+        excludedSessionIds: options?.exclude ?? [],
+      };
+      if (options?.identitiesOnly) {
+        const ids = native
+          ? native.sessionIds(query)
+          : streamWorkspaceSessionIds(workingDirectory, sessionDirectory, query);
+        for await (const nativeRef of Stream.toAsyncIterable(ids)) yield { nativeRef };
+        return;
+      }
+      const sessions = native
+        ? native.catalog(query)
+        : streamWorkspaceSessions(workingDirectory, sessionDirectory, query);
+      for await (const entry of Stream.toAsyncIterable(sessions)) {
+        yield {
+          nativeRef: entry.id,
+          title: entry.title,
+          createdAt: entry.created,
+          modifiedAt: entry.modified,
+          presentation: piPresentation(entry),
+        };
+      }
+    },
+    async listMessages(binding, workingDirectory, query) {
+      const target = targetFor(binding, workingDirectory);
+      const input = Schema.decodeUnknownSync(listQuery)({ ...query, sessionId: target.sessionId });
+      return piJson(
+        await Effect.runPromise(originals.list(target, input), { signal: context?.signal }),
+      );
+    },
+    async readMessage(binding, workingDirectory, query) {
+      const target = targetFor(binding, workingDirectory);
+      return piJson(
+        await Effect.runPromise(
+          originals.read(target, Schema.decodeUnknownSync(readQuery)(query)),
+          { signal: context?.signal },
+        ),
+      );
+    },
+    async fork(binding, workingDirectory, request) {
+      const file = await findSessionFile(workingDirectory, binding.nativeRef, sessionDirectory);
+      if (!file) throw new Error("Cake could not find the Project Session to fork");
+      const fork = forkWorkspaceSession(
+        file,
+        workingDirectory,
+        request.messageId,
+        request.destinationWorkingDirectory,
+        sessionDirectory,
+        request.title,
+        binding.nativeRef,
+      );
+      return {
+        nativeRef: fork.sessionId,
+        artifactPointers: fork.artifactPointers.map(piPresentation),
+      };
+    },
+  };
+  return {
+    ...history,
+    forDirectory(directory: PiSessionQuery): IntegrationHistory {
+      return makePiHistory(native, directory.sessionDirectory, { directory });
+    },
+    forTarget(
+      target: PiSessionTarget,
+      options?: WorkspacePiSessionPreviewOptions,
+      signal?: AbortSignal,
+    ): IntegrationHistory {
+      return makePiHistory(native, target.sessionDirectory, { target, options, signal });
+    },
+  };
+}

@@ -23,7 +23,7 @@ export class SessionHistoryHandoff {
 
   prepare(file: string, cwd: string, sessionId: string): SessionManager {
     const version = transcriptVersion(file);
-    const manager = openExisting(file, cwd, sessionId);
+    const manager = openVerifiedFile(file, cwd, sessionId);
     if (!this.#closed) this.#history = { file, cwd, sessionId, version, manager };
     return manager;
   }
@@ -38,7 +38,7 @@ export class SessionHistoryHandoff {
       history.sessionId === sessionId &&
       history.version === version
       ? history.manager
-      : openExisting(file, cwd, sessionId);
+      : openVerifiedFile(file, cwd, sessionId);
   }
 
   clear(): void {
@@ -47,7 +47,13 @@ export class SessionHistoryHandoff {
   }
 }
 
-function openExisting(file: string, cwd: string, sessionId: string): SessionManager {
+export function openExisting(file: string, cwd: string, sessionId: string): SessionManager {
+  // Pi initializes an empty path on open. A cold read must never repair or create history.
+  transcriptVersion(file);
+  return openVerifiedFile(file, cwd, sessionId);
+}
+
+function openVerifiedFile(file: string, cwd: string, sessionId: string): SessionManager {
   const manager = SessionManager.open(file, dirname(file), cwd);
   if (manager.getSessionId() !== sessionId)
     throw new Error(`Pi Session transcript ID does not match ${sessionId}: ${file}`);

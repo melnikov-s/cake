@@ -20,7 +20,7 @@ import { projectArtifactPointers } from "./session-projection";
 import { sessionTitleFromFile } from "./session-title";
 import { projectSessionContextMetadata } from "./session-context-metadata";
 import { savedSessionModel } from "./saved-session-model";
-import type { SessionHistoryHandoff } from "./session-history";
+import { openExisting, type SessionHistoryHandoff } from "./session-history";
 import {
   findSessionFileMetadataById,
   findSessionFileById,
@@ -76,8 +76,12 @@ export function forkWorkspaceSession(
   destinationCwd: string,
   sessionRoot: string,
   title: string,
+  sourceSessionId?: string,
 ) {
-  const source = SessionManager.open(sourceFile, dirname(sourceFile), sourceCwd);
+  const source =
+    sourceSessionId === undefined
+      ? SessionManager.open(sourceFile, dirname(sourceFile), sourceCwd)
+      : openExisting(sourceFile, sourceCwd, sourceSessionId);
   const displayProvenance = captureForkDisplayProvenance(
     projectConversationForkDisplay(source, entryId),
   );
@@ -211,7 +215,7 @@ export async function loadWorkspacePiSessionPreview(
   if (!target || (options.sessionFile !== undefined && !existsSync(target))) return undefined;
   const manager = options.historyHandoff
     ? options.historyHandoff.prepare(target, cwd, sessionId)
-    : SessionManager.open(target, dirname(target), cwd);
+    : openExisting(target, cwd, sessionId);
   const model = savedSessionModel(manager.getBranch());
   return {
     workspacePath: cwd,
