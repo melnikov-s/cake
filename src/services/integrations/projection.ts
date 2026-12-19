@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import type {
   IntegrationCapabilities,
+  IntegrationInput,
   IntegrationSnapshot,
   SessionBinding,
 } from "../../integration-sdk";
@@ -19,6 +20,7 @@ export function projectSnapshot(
   snapshot: IntegrationSnapshot,
   capabilities?: IntegrationCapabilities,
   workspacePath = "",
+  queue: readonly IntegrationInput[] = [],
 ): ConversationSnapshot {
   const { model, messages, presentation } = snapshot;
   const parts =
@@ -55,7 +57,33 @@ export function projectSnapshot(
       : null),
     ...(snapshot.cursor ? { historyCursor: snapshot.cursor } : null),
     ...presentation,
-    parts,
+    ...(snapshot.queuePaused !== undefined ? { queuePaused: snapshot.queuePaused } : null),
+    parts:
+      queue.length && Array.isArray(parts)
+        ? [
+            ...parts,
+            ...queue.map((item) => {
+              const cross = parseCrossSessionMessage(item.text);
+              const text = cross?.text ?? item.text;
+              return {
+                kind: "text",
+                id: item.turnId,
+                role: "user",
+                text,
+                status: "complete",
+                ...(cross ? { crossSession: cross.metadata } : null),
+                deliveryState: item.delivery === "steer" ? "steering" : "queued",
+                queuedInput: {
+                  itemId: item.turnId,
+                  turnId: item.turnId,
+                  text,
+                  attachments: item.attachments ?? [],
+                  renderUserMessageAsMarkdown: item.metadata?.markdown === true,
+                },
+              };
+            }),
+          ]
+        : parts,
     sessionId: binding.sessionId,
     streaming: snapshot.streaming,
     ...(binding.integrationId === "pi"

@@ -41,7 +41,14 @@ export const validationCommands = {
   "lint:knip": { priority: 1, steps: [["knip"]] },
   "lint:oxlint": {
     priority: 0,
-    steps: [["oxlint", "src", "tests/fixtures/scripted-integration.ts"]],
+    steps: [
+      [
+        "oxlint",
+        "src",
+        "tests/fixtures/scripted-integration.ts",
+        "tests/fixtures/queued-integration.ts",
+      ],
+    ],
   },
   "lint:anti-slop:audit": { priority: 1, steps: [["oxlint", "."]] },
   "theme:build": {

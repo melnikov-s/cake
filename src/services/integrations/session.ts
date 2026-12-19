@@ -84,7 +84,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const { integrationId } = binding;
   let sessionId = binding.sessionId;
   const { runtime } = options;
-  const capabilities = integration.capabilities;
+  let capabilities = integration.capabilities;
   const updates = yield* PubSub.unbounded<SessionRuntimeUpdate>();
   const lifecycle = yield* PubSub.unbounded<ConversationLifecycle>();
   const events = yield* Queue.unbounded<IntegrationEvent>();
@@ -106,8 +106,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const active = () => Array.from(turns.keys());
   let executingIds: readonly string[] = [];
   let configuration = runtime.initialConfiguration;
-  const project = (value: IntegrationSnapshot): ConversationSnapshot =>
-    projectSnapshot({ ...binding, sessionId }, value, capabilities, runtime.cwd);
+  const project = (
+    value: IntegrationSnapshot,
+    queue?: readonly IntegrationInput[],
+  ): ConversationSnapshot =>
+    projectSnapshot({ ...binding, sessionId }, value, capabilities, runtime.cwd, queue);
   const hydrate = (value: IntegrationSnapshot) => {
     executingIds = value.activeTurnIds ?? (value.streaming ? active() : []);
     status = { ...status, streaming: value.streaming, pending: turns.size > 0 };
@@ -143,7 +146,26 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       }),
   );
   if (!runtime.sessionId && session.nativeRef && !retain) sessionId = session.nativeRef;
-  const snapshot = () => run("snapshot", async () => project(hydrate(await session.snapshot())));
+  const queue = retain && capabilities?.queue ? session.queue : undefined;
+  if (queue)
+    capabilities = {
+      ...capabilities,
+      queueEdit: !!queue.edit,
+      queueMove: !!queue.move,
+      queuePause: !!queue.pause,
+      queueSteer: !!queue.steer,
+      queueSendNow: !!queue.sendNow,
+    };
+  const projectLive = async (value: IntegrationSnapshot) => project(value, await queue?.list());
+  const snapshot = () =>
+    run("snapshot", async () => projectLive(hydrate(await session.snapshot())));
+  const refreshQueue = queue
+    ? run("queueSnapshot", () => session.snapshot()).pipe(
+        Effect.flatMap((snapshot) => Queue.offer(events, { type: "snapshot" as const, snapshot })),
+        Effect.asVoid,
+        Effect.catch((error) => Effect.logError("Queue projection refresh failed", error)),
+      )
+    : Effect.void;
   const presentation = (raw: Extract<IntegrationEvent, { type: "presentation" }>["event"]) => {
     const event = Schema.decodeUnknownSync(PresentationEvent)(raw);
     if (event.type === "snapshot-updated")
@@ -162,10 +184,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const publish = Effect.fn("Integrations.publish")(function* (event: IntegrationEvent) {
     switch (event.type) {
       case "snapshot": {
-        const snapshot = yield* Effect.try({
-          try: () => project(event.snapshot),
-          catch: (error) => runtimeError("snapshot", error),
-        });
+        const snapshot = yield* run("snapshot", () => projectLive(event.snapshot));
         if (status.streaming !== snapshot.streaming)
           yield* PubSub.publish(lifecycle, {
             _tag: "StreamingChanged",
@@ -425,6 +444,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         delivery,
       });
       yield* activity;
+      if (delivery !== "prompt") yield* refreshQueue;
     });
     const serialized = admissions.withPermit(admit);
     const admission = options.admitTurn
@@ -470,7 +490,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   };
   const { configure, history, receipt, recover, fork } = session;
   const handle: CakeSessionHandle = {
-    ...sessionCommands(session, binding, host, storage, active, changed),
+    ...sessionCommands(session, binding, host, storage, active, changed, refreshQueue),
     ...(!session.extensions?.includes("notifySubagentCompletion")
       ? {
           notifySubagentCompletion: (value: Schema.Json, completionId?: string) => {

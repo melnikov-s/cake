@@ -1,3 +1,4 @@
+import queuedIntegration from "../../../fixtures/queued-integration";
 import { it } from "@effect/vitest";
 import { expect } from "vitest";
 import { Deferred, Effect, Layer, Scope, Stream } from "effect";
@@ -273,6 +274,65 @@ it.effect(
       expect(open.status()).toMatchObject({ pending: false, streaming: false });
     }).pipe(Effect.provide(storage));
   },
+);
+
+it.effect(
+  "a public-only queued owner publishes edits and delivers queued and direct steering through updates",
+  () =>
+    Effect.gen(function* () {
+      const { handle } = yield* openIntegrationSession({
+        integration: queuedIntegration,
+        binding: { ...binding, integrationId: queuedIntegration.id },
+        storage: yield* SessionBindingStorage,
+        cleanupScope: yield* Scope.Scope,
+        host,
+        retain: () => Effect.void,
+        options: options(),
+      });
+      const subscribed = yield* Deferred.make<void>();
+      const edited = yield* Deferred.make<void>();
+      const output = yield* Deferred.make<void>();
+      yield* handle.updates.pipe(
+        Stream.runForEach((update) =>
+          Effect.gen(function* () {
+            if (update._tag === "Snapshot") {
+              yield* Deferred.succeed(subscribed, undefined);
+              return;
+            }
+            if (update.event.type !== "snapshot-updated") return;
+            for (const part of update.event.snapshot.parts) {
+              if (part.kind !== "text") continue;
+              if (part.deliveryState === "queued" && part.text === "edited")
+                yield* Deferred.succeed(edited, undefined);
+              if (part.role === "assistant" && part.text === "direct")
+                yield* Deferred.succeed(output, undefined);
+            }
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(subscribed);
+      const id = yield* handle.followUp("queued");
+      expect(yield* handle.snapshot()).toMatchObject({
+        integrationCapabilities: { queueEdit: true, queueSteer: true, queueSendNow: false },
+        parts: [{ id, text: "queued", queuedInput: { turnId: id, itemId: id } }],
+      });
+      yield* handle.updateQueuedMessage(id, "edited");
+      yield* Deferred.await(edited);
+      yield* handle.setQueuePaused(true);
+      expect((yield* handle.snapshot()).queuePaused).toBe(true);
+      yield* handle.setQueuePaused(false);
+      yield* handle.steerQueuedMessage(id);
+      const next = yield* handle.steer("direct");
+      yield* Deferred.await(output);
+      expect(yield* handle.snapshot()).toMatchObject({
+        parts: [
+          { text: "edited", responseToTurnIds: [id] },
+          { text: "direct", responseToTurnIds: [next] },
+        ],
+      });
+      expect(yield* handle.listQueuedMessages()).toEqual({ followUp: [], steering: [] });
+    }).pipe(Effect.provide(metadata)),
 );
 
 it.effect("a disconnect requests eviction instead of leaving a dead cached lease", () =>

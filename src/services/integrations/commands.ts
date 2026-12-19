@@ -104,6 +104,7 @@ export function sessionCommands(
   storage: SessionBindingStorage["Service"],
   active: () => string[],
   changed: Effect.Effect<void, unknown>,
+  refreshQueue: Effect.Effect<void>,
 ): Commands {
   const { queue } = session;
   const supports = (action: IntegrationAction) => session.extensions?.includes(action) === true;
@@ -144,10 +145,18 @@ export function sessionCommands(
     operation?: () => Promise<void>,
   ) =>
     operation
-      ? run(action, operation).pipe(Effect.andThen(queued))
+      ? run(action, operation).pipe(
+          Effect.tap(() => refreshQueue),
+          Effect.andThen(queued),
+        )
       : command(action, PiQueuedMessages, args);
   const change = (action: string, operation?: () => Promise<void>) =>
-    operation ? run(action, operation).pipe(Effect.andThen(queued)) : unsupported(action);
+    operation
+      ? run(action, operation).pipe(
+          Effect.tap(() => refreshQueue),
+          Effect.andThen(queued),
+        )
+      : unsupported(action);
   const clear = (steering: boolean) =>
     update(
       steering ? "cancelSteering" : "clearQueue",
@@ -183,7 +192,7 @@ export function sessionCommands(
       supports("cancelScheduledInput")
         ? send("cancelScheduledInput", id)
         : queue
-          ? run("cancelScheduledInput", () => queue.remove(id))
+          ? run("cancelScheduledInput", () => queue.remove(id)).pipe(Effect.tap(() => refreshQueue))
           : unsupported("cancelScheduledInput"),
     scheduledInputReceipt: (id) =>
       supports("scheduledInputReceipt")
@@ -209,19 +218,24 @@ export function sessionCommands(
         ? command("reorderPendingMessage", PiPendingMessages, [input])
         : queue?.move
           ? run("reorderPendingMessage", async () => {
-              const rest = (await queue.list()).filter((i) => i.turnId !== input.itemId);
+              const items = await queue.list();
+              const lane = items.find((i) => i.turnId === input.itemId)?.delivery;
+              if (!lane) throw new Error("That input is no longer queued");
+              const rest = items.filter((i) => i.delivery === lane && i.turnId !== input.itemId);
               await queue.move?.(input.itemId, rest[input.position - 1]?.turnId);
               return pending(await queue.list());
-            })
+            }).pipe(Effect.tap(() => refreshQueue))
           : unsupported("reorderPendingMessage"),
     clearQueue: () => clear(false),
     cancelSteering: () => clear(true),
     updateQueuedMessage: (id, text) =>
       change("updateQueuedMessage", queue?.edit?.bind(queue, id, text)),
     setQueuePaused: (paused) =>
-      queue?.pause ? run("pause", queue.pause.bind(queue, paused)) : unsupported("pause"),
+      queue?.pause
+        ? run("pause", queue.pause.bind(queue, paused)).pipe(Effect.tap(() => refreshQueue))
+        : unsupported("pause"),
     removeQueuedMessage: (id) => change("removeQueuedMessage", queue?.remove.bind(queue, id)),
-    steerQueuedMessage: (id) => update("steerQueuedMessage", [id]),
+    steerQueuedMessage: (id) => update("steerQueuedMessage", [id], queue?.steer?.bind(queue, id)),
     sendQueuedMessageNow: (id) =>
       update("sendQueuedMessageNow", [id], id ? queue?.sendNow?.bind(queue, id) : undefined),
     editMessage: (...args) => send("editMessage", ...args),

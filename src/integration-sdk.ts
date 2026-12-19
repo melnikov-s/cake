@@ -18,6 +18,12 @@ export interface IntegrationCapabilities {
   readonly tools?: boolean;
   readonly steer?: boolean;
   readonly queue?: boolean;
+  /** Live actions are also checked against the methods actually returned by open(). */
+  readonly queueEdit?: boolean;
+  readonly queuePause?: boolean;
+  readonly queueMove?: boolean;
+  readonly queueSendNow?: boolean;
+  readonly queueSteer?: boolean;
   readonly fork?: boolean;
   readonly attachments?: boolean;
   readonly configure?: boolean;
@@ -163,6 +169,8 @@ export interface IntegrationSnapshot {
   readonly model?: ModelSelection;
   readonly cursor?: string;
   readonly activeTurnIds?: readonly string[];
+  /** Include the live pause state when queue.pause is supported. */
+  readonly queuePaused?: boolean;
 }
 export type IntegrationEvent =
   | { readonly type: "presentation"; readonly event: Options }
@@ -175,12 +183,16 @@ export type IntegrationEvent =
       readonly result?: string;
     }
   | { readonly type: "disconnected"; readonly message: string };
+/** One owner. Return only inputs that have not been consumed, with the same IDs as submit.
+ * Emit a snapshot when the queue changes independently, and settled/aborted for withdrawn inputs. */
 export interface IntegrationQueue {
   list(): Promise<readonly IntegrationInput[]>;
   remove(turnId: string): Promise<void>;
   pause?(paused: boolean): Promise<void>;
   edit?(turnId: string, text: string): Promise<void>;
   move?(turnId: string, beforeTurnId?: string): Promise<void>;
+  /** Promote an already queued turn. This is distinct from submitting a new steer. */
+  steer?(turnId: string): Promise<void>;
   sendNow?(turnId: string): Promise<void>;
 }
 export interface IntegrationSession {
