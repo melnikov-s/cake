@@ -178,6 +178,12 @@ export const SessionListItem = observer(function SessionListItem({
     !isFamilyChild &&
     Boolean(onResolve) &&
     (session.draft || resolved || !isActiveSessionActivity(activity));
+  const familyResolveHint =
+    !resolved &&
+    !session.draft &&
+    (isFamilyParent || session.familyParentSessionId === session.sessionId)
+      ? "Resolve the family and cancel any requests paused by Stop. Resume them first to keep working."
+      : undefined;
   const canSetLabels = !session.draft && !resolved && Boolean(onSetLabels);
   const branch = session.draft
     ? undefined
@@ -440,7 +446,12 @@ export const SessionListItem = observer(function SessionListItem({
                         ? "text-sidebar-selection-foreground/80 opacity-100 hover:bg-sidebar-hover hover:text-sidebar-selection-foreground"
                         : "text-muted-foreground opacity-0 hover:bg-sidebar-hover hover:text-foreground group-hover/session:opacity-100 group-focus-within/session:opacity-100",
                     )}
-                    tooltip={session.draft ? "Delete" : resolved ? "Restore" : "Resolve"}
+                    tooltip={
+                      familyResolveHint ??
+                      (session.draft ? "Delete" : resolved ? "Restore" : "Resolve")
+                    }
+                    wrapTooltip={Boolean(familyResolveHint)}
+                    aria-description={familyResolveHint}
                     ariaLabel={`${session.draft ? "Delete" : resolved ? "Restore" : "Resolve"} ${session.title}`}
                     onClick={(event) => {
                       event.stopPropagation();

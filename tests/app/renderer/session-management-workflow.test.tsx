@@ -558,6 +558,7 @@ describe("Session management workflow", () => {
       }),
       projectSession("child", {
         title: "Family child",
+        latestTurnOutcome: "aborted",
         familyId: "10000000-0000-4000-8000-000000000003",
         familyParentSessionId: "parent",
         familyChildOrder: 1,
@@ -570,6 +571,10 @@ describe("Session management workflow", () => {
     });
     expect(region().getByText("Family child")).toBeDefined();
     expect(region().queryByRole("button", { name: "Resolve Family child" })).toBeNull();
+    const button = region().getByRole("button", { name: "Resolve Family parent" });
+    expect(button.getAttribute("aria-description")).toContain("cancel any requests paused by Stop");
+    await fixture.user.hover(button);
+    expect(await screen.findByText(/Resume them first to keep working/)).toBeDefined();
     await fixture.user.click(region().getByRole("button", { name: "Resolve Family parent" }));
     await fixture.user.click(region().getByRole("button", { name: "Resolve Family parent" }));
     expect(resolve).toHaveBeenCalledOnce();
@@ -578,7 +583,9 @@ describe("Session management workflow", () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     await fixture.publishSessions(family.map((session) => ({ ...session, resolved: true })));
+    expect(screen.queryByText("Family resolved")).toBeNull();
     await act(async () => pending.resolve());
+    expect(await screen.findByText(/Restoring the family won’t restart them/)).toBeDefined();
     expect(region().getAllByText("Family parent")).toEqual([
       region(true).getByText("Family parent"),
     ]);

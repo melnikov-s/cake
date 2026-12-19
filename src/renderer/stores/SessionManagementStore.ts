@@ -109,11 +109,16 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
     if (this.transitioningSessionIds.has(transitionSessionId)) return false;
     this.transitioningSessionIds.add(transitionSessionId);
     const familyId = "familyId" in session ? session.familyId : undefined;
-    const resolutionSessionIds = familyId
-      ? this.props.catalog.sessions
-          .filter((member) => member.familyId === familyId)
-          .map((member) => member.sessionId)
-      : [sessionId];
+    const family = familyId
+      ? this.props.catalog.sessions.filter((member) => member.familyId === familyId)
+      : undefined;
+    const resolutionSessionIds = family?.map((member) => member.sessionId) ?? [sessionId];
+    const resolvingStoppedFamily =
+      resolved &&
+      origin === "user" &&
+      family?.some(
+        (member) => "latestTurnOutcome" in member && member.latestTurnOutcome === "aborted",
+      );
     try {
       if (this.signal.aborted) return false;
       const target = {
@@ -124,6 +129,13 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
       if (resolved) await this.client.projectSessions.resolve(target, { signal: this.signal });
       else await this.client.projectSessions.restore(target, { signal: this.signal });
       if (this.signal.aborted) return false;
+      if (resolvingStoppedFamily)
+        ToastContext.consume(this)!.show({
+          title: "Family resolved",
+          message:
+            "Any requests paused by Stop were canceled. Restoring the family won’t restart them.",
+          coalesceKey: `resolve:${sessionId}`,
+        });
       if (resolved) await onResolved?.(resolutionSessionIds);
       return !this.signal.aborted;
     } catch (error) {
