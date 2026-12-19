@@ -1,17 +1,18 @@
-import { createHash } from "node:crypto";
+import {
+  pi,
+  scripted,
+  piReply,
+  seedColdMetadata,
+  restoreObligation,
+  type Call,
+} from "../fixtures/integration-acceptance";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
-import {
-  fixtureCakeCall,
-  fixtureDefaultPreset,
-  fixtureTextReply,
-  startFixtureModelServer,
-  writeFixtureModels,
-} from "./fixtures/fixture-model";
+import { startFixtureModelServer, writeFixtureModels } from "./fixtures/fixture-model";
 import {
   createSessionInProject,
   leaveRail,
@@ -20,37 +21,6 @@ import {
 } from "./fixtures/workspace-navigation";
 
 const repository = resolve(import.meta.dirname, "../..");
-const pi = fixtureDefaultPreset({ name: "Local Pi" }).modelPresets[0];
-const scripted = {
-  ...pi,
-  id: "00000000-0000-4000-8000-0000000000f2",
-  name: "Scripted fixture",
-  integration: "scripted",
-};
-
-// Only the built-in integration talks to the local model server. Inspect the latest input,
-// not the whole conversation, which contains prior requests and tool calls.
-function piReply(body: string) {
-  const { messages } = JSON.parse(body);
-  const last = messages.at(-1);
-  const text = JSON.stringify(last.content);
-  if (last.role === "tool") return fixtureTextReply("Requested scripted worker");
-  if (text.includes("SCRIPTED_RESULT")) return fixtureTextReply("Pi received scripted result");
-  if (text.includes("Delegate to scripted"))
-    return fixtureCakeCall("spawn-scripted", {
-      command: "sessions.create-child",
-      input: {
-        title: "Scripted worker",
-        model: scripted.name,
-        resultDelivery: "reply",
-        assignment: { description: "Scripted worker", body: "SCRIPTED_WORKER" },
-      },
-    });
-  if (text.includes("PI_WORKER"))
-    return fixtureTextReply("PI_RESULT: completed the assigned Pi check.");
-  return fixtureTextReply("Unexpected Pi turn");
-}
-
 async function integrations(page: Page) {
   await openSettings(page);
   await leaveRail(page);
@@ -81,12 +51,6 @@ async function currentSession(page: Page) {
   return id;
 }
 
-interface Call {
-  operation: string;
-  nativeRef?: string;
-  turnId?: string;
-  status?: string;
-}
 async function isolated(
   defaultPreset: string,
   run: (fixture: {
@@ -195,32 +159,6 @@ async function isolated(
   }
 }
 
-async function seedColdMetadata(cakeHome: string, project: string) {
-  // No native sessions exist for these rows. Even an attempted fetch is recorded by the plugin.
-  await Promise.all(
-    Array.from({ length: 128 }, async (_, index) => {
-      const sessionId = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
-      const hash = createHash("sha256").update(sessionId).digest("hex");
-      await writeFile(
-        join(cakeHome, "state/session-bindings", `${hash}.json`),
-        JSON.stringify({
-          version: 1,
-          data: {
-            sessionId,
-            integration: scripted.integration,
-            nativeRef: `unopened:${index}`,
-            workingDirectory: project,
-            sessionDirectory: join(cakeHome, "pi/sessions"),
-            name: `Unopened row ${index}`,
-            createdAt: index + 1,
-            messageCount: 2,
-          },
-        }),
-      );
-    }),
-  );
-}
-
 test("scripted session streams, reconnects and stops; cold catalog and reinstall retain the exact binding", async () => {
   await isolated(
     scripted.id,
@@ -298,27 +236,6 @@ test("scripted session streams, reconnects and stops; cold catalog and reinstall
     },
   );
 });
-
-// Recreate the crash window after the requester durably accepted its result but
-// before Cake retired the outbox entry. Keep the actual family and child turn IDs.
-async function restoreObligation(journal: string, parentId: string, text: string) {
-  const document = JSON.parse(await readFile(journal, "utf8"));
-  const [family] = document.data.families;
-  expect(family.children).toHaveLength(1);
-  const [{ sessionId }] = family.children;
-  document.data.turns.push({
-    sessionId,
-    senderSessionId: parentId,
-    turnId: sessionId,
-    requestMessageId: sessionId,
-    threadId: family.familyId,
-    resultDelivery: "reply",
-    reported: false,
-    outcome: "complete",
-    report: { outcome: "result", text },
-  });
-  await writeFile(journal, JSON.stringify(document));
-}
 
 for (const parent of [pi, scripted]) {
   test(`${parent.name} delegates across integrations with colliding model IDs and receives one result`, async () => {
