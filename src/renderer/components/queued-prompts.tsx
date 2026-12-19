@@ -36,7 +36,7 @@ const provenanceLabel = {
 
 const queueRowKey = (entry: QueuedPrompt) => entry.turnId ?? entry.itemId ?? entry.id;
 
-/** One sender-neutral pending list above the composer: steering, then queued Pi delivery
+/** One sender-neutral pending list above the composer: steering, then queued delivery
  * lanes, then Cake-owned scheduled messages. */
 export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store: ChatStore }) {
   const [openedPrompt, setOpenedPrompt] = useState<{
@@ -178,20 +178,33 @@ export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store:
                               }
                             />
                           )}
-                          {entry.state === "steering" && store.canStopAndSendQueuedPrompt && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 px-2 font-normal"
-                              disabled={entry.pending}
-                              title="Stop current response and send now"
-                              aria-label={`Stop and send now: ${label}`}
-                              aria-description="Stops the current response and sends this message immediately."
-                              onClick={() => void store.stopAndSendQueuedPrompt(entry.id)}
-                            >
-                              Send now
-                            </Button>
-                          )}
+                          {(entry.state === "steering" || !store.nativeControls) &&
+                            store.canStopAndSendQueuedPrompt && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2 font-normal"
+                                disabled={entry.pending}
+                                title={
+                                  store.nativeControls
+                                    ? "Stop current response and send now"
+                                    : "Send now"
+                                }
+                                aria-label={
+                                  store.nativeControls
+                                    ? `Stop and send now: ${label}`
+                                    : `Send now: ${label}`
+                                }
+                                aria-description={
+                                  store.nativeControls
+                                    ? "Stops the current response and sends this message immediately."
+                                    : undefined
+                                }
+                                onClick={() => void store.stopAndSendQueuedPrompt(entry.id)}
+                              >
+                                Send now
+                              </Button>
+                            )}
                           {entry.state === "queued" &&
                             store.canSteerQueuedPrompt &&
                             !entry.command && (

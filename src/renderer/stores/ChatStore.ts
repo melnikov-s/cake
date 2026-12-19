@@ -534,15 +534,26 @@ export class ChatStore extends Store<ChatStoreProps> {
     return (this.configuration?.integration ?? "pi") === "pi";
   }
 
-  get canPauseQueue() {
+  // Queue mutation support belongs to the opened owner, not to the catalog.
+  // Direct steering does not imply promotion of a previously admitted input.
+  private queueAction(
+    action: "queuePause" | "queueSteer" | "queueSendNow" | "queueMove" | "queueEdit",
+  ) {
     return (
-      this.nativeControls &&
-      Boolean(this.props.setQueuePaused) &&
-      this.queuedPrompts.some((entry) => !entry.pending)
+      this.nativeControls || this.configuration?.session?.integrationCapabilities?.[action] === true
     );
   }
 
+  get canChangeQueuePause() {
+    return this.queueAction("queuePause") && Boolean(this.props.setQueuePaused);
+  }
+
+  get canPauseQueue() {
+    return this.canChangeQueuePause && this.queuedPrompts.some((entry) => !entry.pending);
+  }
+
   async setQueuePaused(paused: boolean) {
+    if (!this.canChangeQueuePause) return;
     this.cancelEnterContinuation();
     this.lastComposerTurnId = undefined;
     await this.props.setQueuePaused?.(paused);
@@ -565,16 +576,22 @@ export class ChatStore extends Store<ChatStoreProps> {
   }
 
   get canSteerQueuedPrompt() {
-    return this.nativeControls && !this.queuePaused && Boolean(this.props.steerQueuedPrompt);
+    return (
+      this.queueAction("queueSteer") && !this.queuePaused && Boolean(this.props.steerQueuedPrompt)
+    );
   }
   get canStopAndSendQueuedPrompt() {
-    return this.nativeControls && !this.queuePaused && Boolean(this.props.stopAndSendQueuedPrompt);
+    return (
+      this.queueAction("queueSendNow") &&
+      !this.queuePaused &&
+      Boolean(this.props.stopAndSendQueuedPrompt)
+    );
   }
   get canReorderQueuedPrompt() {
-    return this.nativeControls && Boolean(this.props.reorderQueuedPrompt);
+    return this.queueAction("queueMove") && Boolean(this.props.reorderQueuedPrompt);
   }
   get canEditQueuedPrompt() {
-    return this.nativeControls && Boolean(this.props.editQueuedPrompt);
+    return this.queueAction("queueEdit") && Boolean(this.props.editQueuedPrompt);
   }
   get canRemoveQueuedPrompt() {
     return this.configuration?.supportsQueue !== false && Boolean(this.props.removeQueuedPrompt);
@@ -955,15 +972,19 @@ export class ChatStore extends Store<ChatStoreProps> {
   }
 
   steerQueuedPrompt(id: string) {
+    if (!this.canSteerQueuedPrompt) return false;
     return this.props.steerQueuedPrompt?.(id);
   }
   stopAndSendQueuedPrompt(id: string) {
+    if (!this.canStopAndSendQueuedPrompt) return;
     return this.props.stopAndSendQueuedPrompt?.(id);
   }
   reorderQueuedPrompt(id: string, position: number) {
+    if (!this.canReorderQueuedPrompt) return;
     return this.props.reorderQueuedPrompt?.(id, position);
   }
   editQueuedPrompt(id: string, text: string) {
+    if (!this.canEditQueuedPrompt) return Promise.resolve(false);
     return this.props.editQueuedPrompt?.(id, text) ?? Promise.resolve(false);
   }
   removeQueuedPrompt(id: string) {

@@ -2,7 +2,8 @@
 import { StoreProvider } from "r-state-tree/react";
 import { ProjectConversationSurface } from "../../../src/renderer/components/project-conversation-surface";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { projectSnapshot } from "../../../src/services/integrations/projection";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -11,7 +12,7 @@ import { SettingsPage } from "../../../src/renderer/components/settings-page";
 import { ChatConfigurationSelector } from "../../../src/renderer/components/chat-configuration-selector";
 import { ChatSubmitAction } from "../../../src/renderer/components/chat-submit-action";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
-import { renderChatSurface } from "./chat-surface-workflow-fixture";
+import { chatSessionId, renderChatSurface } from "./chat-surface-workflow-fixture";
 import { configurationModel, configurationSnapshot } from "./chat-configuration-workflow-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-fixture";
@@ -43,7 +44,94 @@ const bound = {
 const list = async () => [pi, plugin];
 afterEach(cleanup);
 
+const queuedSnapshot = (actions: Parameters<typeof projectSnapshot>[2]) =>
+  projectSnapshot(
+    { sessionId: chatSessionId, integrationId: plugin.id, nativeRef: "external:thread" },
+    { messages: [], streaming: true },
+    { queue: true, ...actions },
+    project.path,
+    ["First", "Second"].map((text, index) => ({
+      turnId: `40000000-0000-4000-8000-00000000000${index}`,
+      text,
+      delivery: "follow-up",
+    })),
+  );
+
 describe("Integration settings and project sessions", () => {
+  it("uses projected turn identities to edit, move, pause, promote and send through the owner's queue", async () => {
+    const snapshot = queuedSnapshot({
+      queueSteer: true,
+      queueEdit: true,
+      queuePause: true,
+      queueMove: true,
+      queueSendNow: true,
+    });
+    const update = vi.fn<Client["sessionChats"]["updateQueuedMessage"]>(async () => ({
+      followUp: ["First revised", "Second"],
+      steering: [],
+    }));
+    const move = vi.fn<Client["sessionChats"]["reorderQueuedMessage"]>();
+    const pause = vi.fn<Client["sessionChats"]["setQueuePaused"]>();
+    const promote = vi.fn<Client["sessionChats"]["steerQueuedMessage"]>();
+    const sendNow = vi.fn<Client["sessionChats"]["sendQueuedMessageNow"]>();
+    const steer = vi.fn<Client["sessionChats"]["steer"]>();
+    using f = renderChatSurface({
+      snapshot,
+      client: {
+        sessionChats: {
+          updateQueuedMessage: update,
+          reorderQueuedMessage: move,
+          setQueuePaused: pause,
+          steerQueuedMessage: promote,
+          sendQueuedMessageNow: sendNow,
+          steer,
+        },
+      },
+    });
+    const click = (name: string) => f.user.click(screen.getByRole("button", { name }));
+    const first = { sessionId: chatSessionId, partId: "40000000-0000-4000-8000-000000000000" };
+    await click("Edit queued prompt: First");
+    const editor = within(screen.getByRole("dialog", { name: "Queued message" }));
+    await f.user.type(editor.getByRole("textbox"), " revised");
+    await f.user.click(editor.getByRole("button", { name: "Save" }));
+    expect(update).toHaveBeenCalledWith({ ...first, text: "First revised" }, expect.anything());
+    await f.user.keyboard("{Escape}");
+    await click("Move up: Second");
+    expect(move).toHaveBeenCalledWith(
+      { sessionId: chatSessionId, itemId: "40000000-0000-4000-8000-000000000001", position: 1 },
+      expect.anything(),
+    );
+    await click("Send now as steering: First");
+    expect(promote).toHaveBeenCalledWith(first, expect.anything());
+    expect(steer).not.toHaveBeenCalled();
+    await click("Send now: First");
+    expect(sendNow).toHaveBeenCalledWith(first, expect.anything());
+    await f.user.pointer({
+      keys: "[MouseRight]",
+      target: screen.getByRole("button", { name: "Stop" }),
+    });
+    await click("Pause queue");
+    expect(pause).toHaveBeenCalledWith(
+      { sessionId: chatSessionId, paused: true },
+      expect.anything(),
+    );
+    f.publish([...snapshot.parts], true, true);
+    expect(screen.queryByRole("button", { name: "Send now as steering: First" })).toBeNull();
+    await click("Resume queue");
+    expect(pause).toHaveBeenLastCalledWith(
+      { sessionId: chatSessionId, paused: false },
+      expect.anything(),
+    );
+  });
+
+  it("does not infer queued promotion or other optional actions from direct steering and an editable queue", () => {
+    using f = renderChatSurface({ snapshot: queuedSnapshot({ queueEdit: true, steer: true }) });
+    expect(screen.getByRole("button", { name: "Edit queued prompt: First" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Send now/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Move up/ })).toBeNull();
+    expect(f.chat.canPauseQueue).toBe(false);
+    expect(f.chat.canSteerDraft).toBe(true);
+  });
   it("opens unavailable metadata without acquiring a runtime and resumes the same ID on reinstallation", async () => {
     const open = vi.fn<Client["projectSessions"]["open"]>();
     const missing = { ...bound, integrationUnavailable: true };

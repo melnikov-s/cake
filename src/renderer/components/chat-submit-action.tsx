@@ -20,7 +20,7 @@ export const ChatSubmitAction = observer(function ChatSubmitAction({
 
   return (
     <>
-      {store.queuePaused && !activatingDraft && (
+      {store.queuePaused && store.canChangeQueuePause && !activatingDraft && (
         <IconButton
           className="size-8 rounded-full"
           tooltip="Resume queue"
