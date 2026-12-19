@@ -21,6 +21,7 @@ import {
   type ChatTranscriptFooterError,
 } from "./chat-transcript-footer";
 import { ConversationMarkdownProvider } from "./conversation-markdown-provider";
+import { TranscriptSelectionActions } from "./transcript-selection-actions";
 import { TranscriptVisibilityContext } from "./transcript-visibility-context";
 import { FullscreenTranscriptContext } from "./fullscreen-transcript-context";
 import { Button } from "@/components/ui/button";
@@ -30,8 +31,6 @@ import { SideChatContext } from "@/components/side-chat-context";
 import type { ChatStore, TranscriptScrollPosition } from "../stores/ChatStore";
 import {
   ErrorNotice,
-  captureTranscriptSelection,
-  transcriptSelectionSurface,
   chatWorkIsActive,
   errorNoticeFollowsUser,
   groupTranscriptParts,
@@ -183,12 +182,10 @@ export const ChatTranscript = observer(function ChatTranscript({
     listRef.current = list;
     setScroller(list?.getScrollableNode() ?? null);
   }, []);
-  const pendingSelectionRef = useRef<TranscriptSelectionCapture | undefined>(undefined);
   useLayoutEffect(() => {
     selectionOwner.active = true;
     return () => {
       selectionOwner.active = false;
-      pendingSelectionRef.current = undefined;
     };
   }, [selectionOwner]);
   const restoredScrollPosition = useMemo(
@@ -680,15 +677,11 @@ export const ChatTranscript = observer(function ChatTranscript({
     errorKey && store.dismissedFooterNotice !== errorKey
       ? { ...reportedError, onDismiss: () => store.dismissFooterNotice(errorKey) }
       : undefined;
-  // Right-clicking any selection inside this conversation keeps the native
-  // Electron edit menu. The capture is held until that menu sends its
-  // "Chat about this" action back to this transcript.
   const messageComments = behavior.messageComments;
   const openSelectionDraft = useCallback(
     (capture: TranscriptSelectionCapture) => {
       if (!messageComments || !sideChat) return;
       messageComments.prepareDraft(capture.selection);
-      pendingSelectionRef.current = undefined;
       const draft = messageComments.draftChatStore;
       sideChat.open({
         key: `selection-draft:${store.id}`,
@@ -700,65 +693,19 @@ export const ChatTranscript = observer(function ChatTranscript({
     },
     [messageComments, sideChat, store.id],
   );
-  useEffect(() => {
-    const showContextMenu = behavior.showSelectionContextMenu;
-    const canChat = Boolean(messageComments && sideChat);
-    const canAnnotate = Boolean(store.canAnnotate);
-    if ((!canChat && !canAnnotate) || !showContextMenu || !scroller) return;
-    // An outgoing transcript can remain mounted but inert while navigation loads.
-    const isCurrent = () =>
+  // An outgoing transcript can remain mounted but inert while navigation loads.
+  const isCurrent = useCallback(
+    () =>
       selectionOwner.active &&
       !store.signal.aborted &&
-      scroller.isConnected &&
-      !scroller.closest("[inert]");
-    const handler = (event: MouseEvent) => {
-      const target = event.target;
-      if (event.defaultPrevented || !isCurrent() || !(target instanceof Node)) return;
-      const surface = transcriptSelectionSurface(target);
-      if (
-        surface?.dataset.transcriptSelectionOwner !== selectionOwnerId ||
-        surface.closest("[inert]")
-      )
-        return;
-      pendingSelectionRef.current = undefined;
-      const targetElement = target instanceof Element ? target : target.parentElement;
-      // Editing surfaces retain the ordinary native edit menu and cannot start
-      // a transcript-selection workflow.
-      if (
-        targetElement?.closest(
-          'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
-        )
-      )
-        return;
-      const capture = captureTranscriptSelection(store.parts, surface);
-      if (!capture) return;
-      event.preventDefault();
-      pendingSelectionRef.current = capture;
-      void showContextMenu({ canChat, canAnnotate })
-        .then((action) => {
-          if (pendingSelectionRef.current !== capture) return;
-          pendingSelectionRef.current = undefined;
-          if (!isCurrent() || !surface.isConnected) return;
-          if (action === "chat-about-selection" && canChat) openSelectionDraft(capture);
-          else if (action === "add-annotation" && canAnnotate)
-            setAnnotationDraft({ owner: selectionOwner, capture, isCurrent });
-        })
-        .catch(() => {
-          if (pendingSelectionRef.current === capture) pendingSelectionRef.current = undefined;
-        });
-    };
-    document.addEventListener("contextmenu", handler);
-    return () => document.removeEventListener("contextmenu", handler);
-  }, [
-    behavior.showSelectionContextMenu,
-    messageComments,
-    openSelectionDraft,
-    scroller,
-    selectionOwner,
-    selectionOwnerId,
-    sideChat,
-    store,
-  ]);
+      Boolean(scroller?.isConnected && !scroller.closest("[inert]")),
+    [scroller, selectionOwner, store],
+  );
+  const openAnnotation = useCallback(
+    (capture: TranscriptSelectionCapture) =>
+      setAnnotationDraft({ owner: selectionOwner, capture, isCurrent }),
+    [selectionOwner, isCurrent],
+  );
   const selectionOverlays = annotationDraft?.owner === selectionOwner && (
     <AnnotationDraftPopover
       anchor={annotationDraft.capture.rect}
@@ -886,6 +833,17 @@ export const ChatTranscript = observer(function ChatTranscript({
       projectPath={behavior.projectPath}
       stateSessionId={behavior.messageReferenceSessionId}
     >
+      {behavior.showSelectionContextMenu && scroller && (
+        <TranscriptSelectionActions
+          key={store.id}
+          store={store}
+          ownerId={selectionOwnerId}
+          isCurrent={isCurrent}
+          showContextMenu={behavior.showSelectionContextMenu}
+          onChat={messageComments && sideChat ? openSelectionDraft : undefined}
+          onAnnotate={store.canAnnotate ? openAnnotation : undefined}
+        />
+      )}
       {selectionOverlays}
       {showsList ? (
         <div className="relative h-full min-h-0 min-w-0">

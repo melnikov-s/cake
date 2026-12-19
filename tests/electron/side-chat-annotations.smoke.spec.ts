@@ -128,7 +128,11 @@ for (const parent of ["Cake Chat", "Project Chat"] as const) {
         (await chosenNativeMenuLabels(app!)).filter(
           (label) => label === "Add annotation" || label === "Chat about this",
         );
-      const selectWord = async (content: ReturnType<typeof page.locator>, word: string) => {
+      const selectWord = async (
+        content: ReturnType<typeof page.locator>,
+        word: string,
+        canChat: boolean,
+      ) => {
         await content.scrollIntoViewIfNeeded();
         const target = await content.evaluate((element, word) => {
           const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -147,10 +151,16 @@ for (const parent of ["Cake Chat", "Project Chat"] as const) {
         await expect
           .poll(() => page.evaluate(() => window.getSelection()?.toString().trim()))
           .toBe(word);
+        const pill = page.getByRole("group", { name: "Text selection" });
+        await expect(pill.getByRole("button", { name: "Add annotation" })).toBeVisible();
+        await expect(pill.getByRole("button", { name: "Chat about this" })).toHaveCount(
+          canChat ? 1 : 0,
+        );
         await page.mouse.click(target.x, target.y, { button: "right" });
+        await expect(pill).toHaveCount(0);
       };
       await chooseNextNativeMenuItem(app, "Chat about this");
-      await selectWord(parentProse, "migration");
+      await selectWord(parentProse, "migration", true);
       let side = page.getByRole("complementary", { name: "Side chat" });
       const input = side.getByRole("combobox");
       await expect(input).toBeFocused();
@@ -182,7 +192,7 @@ for (const parent of ["Cake Chat", "Project Chat"] as const) {
         [code, "SideChatPreferences", "Check the interface"],
       ] as const) {
         await chooseNextNativeMenuItem(app, "Add annotation");
-        await selectWord(content, word);
+        await selectWord(content, word, false);
         // Inside a Side Chat, selection offers no nested "Chat about this".
         expect(await selectionActions()).toEqual(["Add annotation"]);
         const annotationInput = page.getByRole("textbox", { name: "Annotation comment" });

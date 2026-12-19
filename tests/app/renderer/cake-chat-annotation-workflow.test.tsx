@@ -72,7 +72,12 @@ it("propagates rejected annotation submission so a full collection cannot close 
   expect(store.annotations).toHaveLength(100);
 });
 
-it("adds a selected Cake Chat passage as a composer annotation sent with the next message", async () => {
+it.each(["native menu", "pill", "pill chat"] as const)(
+  "routes the selected Cake Chat passage via %s",
+  verifySelectionAction,
+);
+
+async function verifySelectionAction(source: "native menu" | "pill" | "pill chat") {
   const user = userEvent.setup();
   const showTranscriptSelectionContextMenu = vi.fn<
     Client["electron"]["showTranscriptSelectionContextMenu"]
@@ -125,14 +130,32 @@ it("adds a selected Cake Chat passage as a composer annotation sent with the nex
   range.setEnd(textNode, start + "database migration".length);
   window.getSelection()!.removeAllRanges();
   window.getSelection()!.addRange(range);
+  // Inject the incoming native selection to verify workflow routing only. The
+  // Electron suite owns drag, focus, placement and native menu behavior.
   await act(async () => {
-    content.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    document.dispatchEvent(new Event("selectionchange"));
   });
-  // Cake Chat offers both selection workflows: side chat and annotation.
-  expect(showTranscriptSelectionContextMenu).toHaveBeenCalledWith(
-    { canChat: true, canAnnotate: true },
-    expect.anything(),
-  );
+  const pill = within(await screen.findByRole("group", { name: "Text selection" }));
+  if (source === "native menu") {
+    await act(async () => {
+      content.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    expect(showTranscriptSelectionContextMenu).toHaveBeenCalledWith(
+      { canChat: true, canAnnotate: true },
+      expect.anything(),
+    );
+  } else {
+    const name = source === "pill" ? "Add annotation" : "Chat about this";
+    await user.click(pill.getByRole("button", { name }));
+    expect(showTranscriptSelectionContextMenu).not.toHaveBeenCalled();
+    if (source === "pill chat") {
+      const side = await screen.findByRole("complementary", { name: "Side chat" });
+      expect(side.querySelector('[data-slot="message-content"]')?.textContent).toBe(
+        "database migration",
+      );
+      return;
+    }
+  }
 
   await user.type(
     await screen.findByRole("textbox", { name: "Annotation comment" }),
@@ -204,4 +227,4 @@ it("adds a selected Cake Chat passage as a composer annotation sent with the nex
     expect(view.container.querySelector('[data-part-id^="optimistic-user-"]')).toBeNull(),
   );
   expectAnnotationOnlyMessage();
-});
+}

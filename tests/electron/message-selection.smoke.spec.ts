@@ -17,7 +17,10 @@ test("focuses annotation input and opens a responsive, resizable selection side 
 test("keeps annotation highlights in transcript and fullscreen readers", () =>
   verifyMessageSelection(true));
 
-async function verifyMessageSelection(highlightsOnly: boolean) {
+test("offers annotation and chat after a transcript selection", () =>
+  verifyMessageSelection(false, true));
+
+async function verifyMessageSelection(highlightsOnly: boolean, pillOnly = false) {
   const temporaryRoot = await mkdtemp(join(tmpdir(), "cake-message-selection-smoke-"));
   const userData = join(temporaryRoot, "user-data");
   const project = join(temporaryRoot, "project");
@@ -202,6 +205,73 @@ async function verifyMessageSelection(highlightsOnly: boolean) {
       ).some((token) => token.style.getPropertyValue("--sdm-c") !== "inherit"),
     );
 
+    if (pillOnly) {
+      const pill = page.getByRole("group", { name: "Text selection" });
+      const prose = page.getByText("The unconfigured state stays empty.");
+      const lines = await prose.evaluate((element) => {
+        element.scrollIntoView({ block: "start" });
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return Array.from(range.getClientRects())
+          .filter((rect) => rect.width > 100)
+          .map((rect) => ({ left: rect.left, right: rect.right, y: rect.top + rect.height / 2 }));
+      });
+      const start = lines[3]!;
+      const end = lines[5]!;
+      const drag = async () => {
+        await page.mouse.move(start.left + 24, start.y);
+        await expect(pill).toHaveCount(0);
+        await page.mouse.down();
+        await page.mouse.move(end.right - 3, end.y, { steps: 8 });
+        await expect(pill).toHaveCount(0);
+        await page.mouse.up();
+        await expect(pill).toBeVisible();
+      };
+      await drag();
+      const selected = await pill.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const selection = window.getSelection()!;
+        const range = selection.getRangeAt(0);
+        const bounds = range.getBoundingClientRect();
+        return {
+          text: selection.toString(),
+          lines: range.getClientRects().length,
+          clear: rect.top > bounds.bottom || rect.bottom < bounds.top,
+          onScreen:
+            rect.left > 0 && rect.right < innerWidth && rect.top > 0 && rect.bottom < innerHeight,
+          right: rect.right,
+          expectedRight: Math.min(innerWidth - 8, bounds.right + rect.width / 2),
+        };
+      });
+      expect(selected.lines).toBeGreaterThan(1);
+      expect(selected.clear && selected.onScreen).toBe(true);
+      expect(Math.abs(selected.right - selected.expectedRight)).toBeLessThan(14);
+      await page.screenshot({ path: test.info().outputPath("selection-actions.png") });
+      await page.keyboard.press("Escape");
+      await expect(pill).toHaveCount(0);
+      await expect
+        .poll(() => page.evaluate(() => window.getSelection()?.toString()))
+        .toBe(selected.text);
+      await page.mouse.click(start.left, start.y);
+      await drag();
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
+      await expect(pill).toHaveCount(0);
+      await drag();
+      await pill.getByRole("button", { name: "Add annotation" }).click();
+      const annotation = page.getByLabel("Annotation comment");
+      await expect(annotation).toBeFocused();
+      await annotation.press("Escape");
+      await expect(annotation).toHaveCount(0);
+      await page.mouse.click(start.left, start.y);
+      await drag();
+      await pill.getByRole("button", { name: "Chat about this" }).click();
+      const side = page.getByRole("complementary", { name: "Side chat" });
+      await expect(side.locator('[data-slot="message-content"]').first()).toHaveText(
+        selected.text.trim(),
+      );
+      await expect(page.getByLabel("Message about selected text")).toBeFocused();
+      return;
+    }
     await page.getByRole("button", { name: "View response fullscreen" }).click({ force: true });
     const fullscreen = page.getByRole("dialog", { name: "Cake" });
     await expect(fullscreen).toBeVisible();
