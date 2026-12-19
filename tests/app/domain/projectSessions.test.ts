@@ -1773,10 +1773,38 @@ describe("Project Sessions domain", () => {
       });
 
     it.effect(
-      "withdraws a saved request without waking either session, including on restore and restart",
+      "withdraws only the saved follow-up in an eleven-member family without waking it on restore or restart",
       () =>
         Effect.gen(function* () {
           const { storage, recovery } = yield* seed;
+          const root = yield* recovery.get("parent");
+          assert.ok(root);
+          yield* recovery.update({ ...root, canceledInputIds: ["first", "second", "third"] });
+          for (let index = 0; index < 9; index++) {
+            const sessionId = `sibling-${index}`;
+            yield* storage.addChild({
+              familyId: "family",
+              parentSessionId: "parent",
+              parentWorkingDirectory: "/project",
+              childSessionId: sessionId,
+              childWorkingDirectory: "/project",
+              requestId: `request-${index}`,
+              projectPath: "/project",
+              createdAt: "2026-01-01T00:00:00.000Z",
+            });
+            yield* recovery.update({
+              ...root,
+              sessionId,
+              state: index === 8 ? "complete" : "stopped",
+            });
+          }
+          const unaffected = recovery
+            .list()
+            .pipe(
+              Effect.map((records) => records.filter((record) => record.sessionId !== "child")),
+            );
+          const before = yield* unaffected;
+          assert.equal(before.length, 10);
           assert.ok((yield* resolve(false).pipe(Effect.flip)) instanceof ResolutionRejected);
           assert.deepEqual((yield* recovery.get("child"))?.inputs, [input]);
           assert.deepEqual((yield* storage.state()).turns, [turn]);
@@ -1791,8 +1819,10 @@ describe("Project Sessions domain", () => {
           assert.deepEqual(saved?.canceledInputIds, ["older", turn.turnId]);
           assert.equal(saved?.lastCompletedAt, 123);
           assert.equal(saved?.transcriptPersisted, true);
+          assert.deepEqual(yield* unaffected, before);
           yield* projectSessionUserLifecycle.setResolved({ sessionId: "parent" }, false);
           yield* runtimeRecovery.initialize();
+          assert.deepEqual(yield* unaffected, before);
           assert.deepEqual((yield* storage.state()).turns, []);
           assert.deepEqual((yield* recovery.get("child"))?.inputs, []);
         }).pipe(
