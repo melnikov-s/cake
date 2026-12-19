@@ -1,3 +1,4 @@
+import { integrationCatalogFields } from "../models/integration-model-data";
 import { PresetContext } from "../model-presets/preset-context";
 import { EditorDiffDocument } from "../editor/editor-selection";
 import { Effect, Schema } from "effect";
@@ -499,6 +500,7 @@ export const uiPartSchema = Schema.Union([
 ]);
 
 export const modelOptionSchema = Schema.Struct({
+  ...integrationCatalogFields,
   provider: stringMax(256),
   providerName: ipcProjectionString(512),
   id: stringMax(512),
@@ -759,6 +761,8 @@ export interface ModelPreset extends ChatConfiguration {
   readonly name: string;
 }
 export interface ChatConfiguration {
+  readonly integration?: string;
+  readonly options?: Schema.JsonObject;
   readonly preset?: PresetContext;
   readonly provider: string;
   readonly modelId: string;

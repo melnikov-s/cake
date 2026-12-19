@@ -1,4 +1,5 @@
 import { ArtifactPresentationContext } from "../artifacts/artifact-presentation-context";
+import { integrationSelectionFields } from "../models/integration-model-data";
 import { PresetContext } from "../model-presets/preset-context";
 import { Schema } from "effect";
 import { ReviewChatContext } from "../reviews/review-chat-context";
@@ -23,6 +24,7 @@ export interface ConversationHistoryPage extends Schema.Schema.Type<
 > {}
 
 export const SessionChatConfiguration = Schema.Struct({
+  ...integrationSelectionFields,
   preset: Schema.optionalKey(PresetContext),
   provider: Schema.String,
   modelId: Schema.String,
