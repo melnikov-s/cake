@@ -274,6 +274,13 @@ export function createSessionRuntimeHandle(input: {
       Effect.andThen(PubSub.publish(runtime.events, event)),
     );
 
+  const nativeReceipt = (turnId: string) =>
+    shared.runtime.inputReceipt
+      ? call("inputReceipt", async (runtime) => runtime.inputReceipt?.(turnId))
+      : Effect.succeed(
+          shared.runtime.hasConsumedInput?.(turnId) ? ("consumed" as const) : undefined,
+        );
+
   const startTurnUnlocked = Effect.fn("CakeSessionRuntimes.startTurnUnlocked")(function* (
     delivery: "prompt" | "steer" | "follow-up",
     text: string,
@@ -287,6 +294,7 @@ export function createSessionRuntimeHandle(input: {
     admissionId?: string,
     internal = recovered?.internal,
     resumeQueue?: boolean,
+    human = false,
   ) {
     const coordination = parseCrossSessionMessage(text);
     const turnId =
@@ -294,7 +302,7 @@ export function createSessionRuntimeHandle(input: {
     if ((yield* Ref.get(shared.activeTurns)).has(turnId) || shared.settledInputIds.has(turnId))
       return turnId;
     if (!recovered && (coordination || admissionId)) {
-      if (shared.runtime.hasConsumedInput?.(turnId)) return turnId;
+      if (yield* nativeReceipt(turnId)) return turnId;
       const record = yield* recoveryStorage
         .get(shared.runtime.sessionId)
         .pipe(sessionError(delivery));
@@ -306,6 +314,7 @@ export function createSessionRuntimeHandle(input: {
       // A stable admission id also belongs to human input carrying reminders.
       // Only automatic work must wait for a person to resume a stopped session.
       if (
+        (!human || coordination) &&
         internal?._tag !== "UserWithReminders" &&
         (record?.state === "blocked" || (record?.state === "stopped" && record.inputs.length > 0))
       )
@@ -617,7 +626,7 @@ export function createSessionRuntimeHandle(input: {
     inputs: ReadonlyArray<RuntimeRecoveryInput>,
     paused = false,
   ) {
-    yield* recoveryGate
+    const canceled = yield* recoveryGate
       .withPermit(
         Effect.gen(function* () {
           const record = yield* recoveryStorage.get(shared.runtime.sessionId);
@@ -626,10 +635,12 @@ export function createSessionRuntimeHandle(input: {
               ...Struct.omit(record, ["issue"]),
               state: paused ? "stopped" : "active",
             });
+          return new Set(record?.canceledInputIds);
         }),
       )
       .pipe(sessionError("recover"));
-    for (const input of inputs)
+    for (const input of inputs) {
+      if (canceled.has(input.turnId)) continue;
       yield* startTurn(
         paused ? "follow-up" : input.delivery,
         input.text,
@@ -641,6 +652,7 @@ export function createSessionRuntimeHandle(input: {
         input,
         paused,
       );
+    }
   });
 
   const deliverInput = Effect.fn("CakeSessionRuntimes.deliverInput")(function* (
@@ -654,6 +666,7 @@ export function createSessionRuntimeHandle(input: {
     admissionId?: string,
     internal?: RuntimeRecoveryInput["internal"],
     resumeQueue?: boolean,
+    human = false,
   ) {
     const record = yield* recoveryStorage
       .get(shared.runtime.sessionId)
@@ -681,10 +694,12 @@ export function createSessionRuntimeHandle(input: {
       admissionId,
       internal,
       resumeQueue,
+      human,
     );
   }, shared.queueEdits.withPermit);
 
   return {
+    ...(options.runtime.sessionId === undefined ? { nativeRef: shared.runtime.sessionId } : null),
     modelSwitchStatus: () =>
       Effect.sync(() => (shared.modelSwitch ? { ...shared.modelSwitch } : undefined)),
     switchModel: Effect.fn("CakeSessionRuntimes.switchModel")(
@@ -850,6 +865,7 @@ export function createSessionRuntimeHandle(input: {
         input.turnId,
         input.internal,
         input.resumeQueue,
+        input.human,
       ),
     recover: (inputs, paused = false) =>
       recoverInputs(inputs, paused).pipe(shared.queueEdits.withPermit),
@@ -906,7 +922,8 @@ export function createSessionRuntimeHandle(input: {
           .get(shared.runtime.sessionId)
           .pipe(sessionError("inputReceipt"));
         if (record?.canceledInputIds?.includes(turnId)) return "canceled" as const;
-        if (shared.runtime.hasConsumedInput?.(turnId)) return "consumed" as const;
+        const receipt = yield* nativeReceipt(turnId);
+        if (receipt) return receipt;
         if (record?.inputs.some((item) => item.turnId === turnId)) return "pending" as const;
         return undefined;
       }),
@@ -999,7 +1016,8 @@ export function createSessionRuntimeHandle(input: {
         return runtime.history(cursor);
       }),
     listQueuedMessages: () => call("listQueuedMessages", (runtime) => runtime.listQueuedMessages()),
-    pendingMessages: () => call("pendingMessages", (runtime) => runtime.pendingMessages()),
+    pendingMessages: (includeTransport) =>
+      call("pendingMessages", (runtime) => runtime.pendingMessages(includeTransport)),
     reorderPendingMessage: (input) =>
       editQueue("reorderPendingMessage", (runtime) => runtime.reorderPendingMessage(input)),
     clearQueue: () => editQueue("clearQueue", (runtime) => runtime.clearQueue()),

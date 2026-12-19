@@ -19,6 +19,10 @@ import {
   options,
 } from "../../helpers/piRuntimeFixture";
 
+import { makePiIntegration } from "../../../../src/services/pi/integration";
+import { PiModels } from "../../../../src/services/pi/PiModels";
+import { ProjectSessionConfiguration } from "../../../../src/services/project-sessions/ProjectSessionConfiguration";
+
 const projectChatId = `project-chat:${"a".repeat(64)}`;
 const globalControl = { tools: [], invoke: async () => ({ ok: true }) };
 
@@ -83,16 +87,40 @@ describe("CakeSessionRuntimes engine dispatch", () => {
         );
         const context = yield* Layer.build(layer);
         const sessions = Context.get(context, CakeSessionRuntimes);
-        yield* sessions.acquire({
+        const pi = yield* makePiIntegration(sessions).pipe(
+          Effect.provide(Layer.mock(PiModels, {})),
+          Effect.provideService(ProjectSessionConfiguration, {
+            agentDirectory: "/agent",
+            sessionDirectory: "/sessions",
+            resolvedSessionDirectory: "/resolved",
+          }),
+        );
+        const requested = {
           ...options({
             sessionId: item.sessionId,
-            ...(item.inheritGlobalControl ? { globalControl } : {}),
+            ...(item.inheritGlobalControl ? { globalControl } : null),
           }),
           profile: item.profile,
-        });
+        };
+        const host = { resources: async () => ({ instructions: "Test context" }) };
+        const scoped = pi.forSession(requested, yield* Effect.scope);
+        assert.deepEqual(yield* Ref.get(calls), []);
+        const session = yield* Effect.promise(() =>
+          scoped.open({
+            integrationId: "pi",
+            sessionId: item.sessionId,
+            nativeRef: item.sessionId,
+            workingDirectory: "/project",
+            host,
+            emit: () => {},
+          }),
+        );
+        yield* sessions.acquire(requested);
+        yield* Effect.promise(() => session.close());
         const actual = yield* Ref.get(calls);
         assert.equal(actual.length, 1);
         assert.equal(actual[0]?.engine, item.expected);
+        assert.equal(actual[0]?.options.integrationHost, host);
         assert.equal(actual[0]?.options.sessionId, item.sessionId);
         assert.equal(
           actual[0]?.options.globalControl,

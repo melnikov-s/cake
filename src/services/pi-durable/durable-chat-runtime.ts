@@ -48,8 +48,8 @@ import {
   type ExplicitCakeModelSelection,
   type CakeModelLaunch,
 } from "../../contracts/model-presets/cake-model-selection";
-import { CakeOperationRegistry } from "../pi/runtime/cake-operation-registry";
-import { withCakeOperationDeadline } from "../pi/runtime/cake-operation-deadline";
+import { CakeOperationRegistry } from "../agent/runtime/cake-operation-registry";
+import { withCakeOperationDeadline } from "../agent/runtime/cake-operation-deadline";
 import { scheduledInputReceipt } from "./durable-scheduled-inputs";
 import { AntigravityAdmissionDoc } from "./durable-antigravity-entries";
 import { shutdownDiagnostics, shutdownResource } from "../diagnostics/shutdown-diagnostics";
@@ -105,7 +105,7 @@ import { coreChatOperations } from "./core-chat-operations";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { PresetContextDoc, presetContextSection, PresetState } from "./durable-preset-context";
 import { resolvePresetContext } from "../storage/load-preset-context";
-import { cakeAgentDocumentationDirectory } from "../pi/runtime/cake-agent-documentation";
+import { cakeAgentDocumentationDirectory } from "../agent/runtime/cake-agent-documentation";
 import { createDurableChatCommands } from "./durable-chat-commands";
 import { abortDurableActiveTurn, createDurableConversationQueue } from "./durable-chat-queue";
 import { createDurableTurnStop } from "./durable-turn-stop";
@@ -1257,6 +1257,8 @@ export async function createDurableCakeChatRuntime(
       publish();
     },
     async applyConfiguration(configuration: ChatConfiguration) {
+      if (configuration.integration !== undefined && configuration.integration !== "pi")
+        throw new Error("Changing a session's integration requires a new session");
       if (companion)
         throw new Error("The companion follows the utility model configured in Settings");
       const { provider, modelId } = configuration;

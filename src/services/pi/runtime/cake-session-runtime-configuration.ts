@@ -189,6 +189,8 @@ export function createCakeSessionRuntimeConfiguration(input: {
 
   const setOperationModel = async (selection: CakeModelSelection) => {
     const configuration = resolveModelSelection(selection);
+    if (configuration.integration !== undefined && configuration.integration !== "pi")
+      throw new Error("Changing a session's integration requires a new session");
     const model = modelRuntime.getModel(configuration.provider, configuration.modelId);
     if (!model) throw new Error(`Unknown model ${configuration.provider}/${configuration.modelId}`);
     const supportedThinkingLevels = getSupportedThinkingLevels(model);
@@ -229,6 +231,8 @@ export function createCakeSessionRuntimeConfiguration(input: {
       await emitSnapshot();
     },
     async applyConfiguration(configuration) {
+      if (configuration.integration !== undefined && configuration.integration !== "pi")
+        throw new Error("Changing a session's integration requires a new session");
       const model = modelRuntime.getModel(configuration.provider, configuration.modelId);
       if (!model)
         throw new Error(`Unknown model ${configuration.provider}/${configuration.modelId}`);

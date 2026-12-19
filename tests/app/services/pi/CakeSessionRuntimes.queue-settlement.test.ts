@@ -37,6 +37,10 @@ import { addResponseModeReminder } from "../../../../src/contracts/conversations
 import { passiveNoticeContext } from "../../../../src/contracts/conversations/passive-notice";
 import type { InternalInput } from "../../../../src/contracts/conversations/internal-input";
 
+import { currentPiOptions, makePiIntegration } from "../../../../src/services/pi/integration";
+import { PiModels } from "../../../../src/services/pi/PiModels";
+import { ProjectSessionConfiguration } from "../../../../src/services/project-sessions/ProjectSessionConfiguration";
+
 type Settlement = Parameters<NonNullable<CakeSessionRuntimeAcquireOptions["onTurnSettled"]>>[0];
 const platform = Layer.merge(NodeFileSystem.layer, NodePath.layer);
 const input = (turnId: string): RuntimeRecoveryInput => ({
@@ -285,6 +289,7 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
       Effect.provide(Layer.fresh(storageLayer)),
     );
   return {
+    sessions,
     handle,
     submit,
     settled,
@@ -309,6 +314,132 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
 });
 
 describe("CakeSessionRuntimes queue settlement", () => {
+  it.effect(
+    "Pi SDK reopens an active session, steers and edits one queue, and never recovers withdrawn input",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture();
+        const { sessions } = f;
+        const pi = yield* makePiIntegration(sessions).pipe(
+          Effect.provide(Layer.mock(PiModels, {})),
+          Effect.provideService(ProjectSessionConfiguration, {
+            agentDirectory: "/agent",
+            sessionDirectory: "/sessions",
+            resolvedSessionDirectory: "/resolved",
+          }),
+        );
+        const blocked = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const scoped = pi.forSession(
+          {
+            ...(yield* currentPiOptions(sessions, "session-1")),
+            admitTurn: (input, accept) =>
+              input.text !== "timed out"
+                ? accept
+                : Deferred.succeed(blocked, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                    Effect.andThen(accept),
+                  ),
+          },
+          yield* Effect.scope,
+        );
+        const open = () =>
+          Effect.promise(() =>
+            scoped.open({
+              sessionId: "session-1",
+              nativeRef: "session-1",
+              integrationId: "pi",
+              host: { resources: async () => ({ instructions: "" }) },
+              workingDirectory: "/project",
+              emit: () => {},
+            }),
+          );
+        const first = yield* open();
+        const timeout = new AbortController();
+        const expired = first
+          .submit(
+            { turnId: crypto.randomUUID(), delivery: "prompt", text: "timed out" },
+            timeout.signal,
+          )
+          .then(
+            () => false,
+            () => true,
+          );
+        yield* Deferred.await(blocked);
+        timeout.abort();
+        yield* Deferred.succeed(release, undefined);
+        assert.equal(yield* Effect.promise(() => expired), true);
+        assert.equal(yield* f.reopened(), undefined);
+        assert.ok(Option.isNone(yield* f.pollDelivery()));
+        const active = {
+          turnId: crypto.randomUUID(),
+          delivery: "prompt" as const,
+          text: "running",
+        };
+        assert.equal(yield* Effect.promise(() => first.submit(active)), active.turnId);
+        assert.equal(yield* f.nextDelivery(), "running");
+        yield* Effect.promise(() => first.close());
+        const session = yield* open();
+        const { queue, receipt, recover, observe } = session;
+        assert.ok(queue && receipt && recover && observe);
+        const abort = new AbortController();
+        const events = observe("lifecycle", abort.signal)[Symbol.asyncIterator]();
+        const initial = yield* Effect.promise(() => events.next());
+        assert.ok(!initial.done && initial.value.type === "presentation");
+        assert.deepEqual(initial.value.event.activeTurnIds, [active.turnId]);
+        abort.abort();
+        assert.equal((yield* Effect.promise(() => events.next())).done, true);
+        yield* Effect.promise(() => session.submit(active));
+        assert.equal(yield* Effect.promise(() => receipt(active.turnId)), "consumed");
+        const steer = {
+          turnId: crypto.randomUUID(),
+          delivery: "steer" as const,
+          text: "change course",
+        };
+        const follow = {
+          turnId: crypto.randomUUID(),
+          delivery: "follow-up" as const,
+          text: "next",
+        };
+        for (const value of [steer, follow]) {
+          yield* Effect.promise(() => session.submit(value));
+          assert.equal(yield* f.nextDelivery(), value.text);
+          assert.equal(
+            yield* Effect.promise((): ReturnType<typeof receipt> => receipt(value.turnId)),
+            "pending",
+          );
+        }
+        const listed = yield* Effect.promise(() => queue.list());
+        assert.deepEqual(
+          listed.map(({ turnId, text, delivery }) => ({ turnId, text, delivery })),
+          [steer, follow],
+        );
+        assert.ok(!session.extensions?.includes("pendingMessages"));
+        const steerItem = listed[0]?.metadata?.itemId;
+        const followPart = listed[1]?.metadata?.partId;
+        assert.equal(listed[1]?.metadata?.queueText, follow.text);
+        assert.ok(typeof steerItem === "string" && typeof followPart === "string");
+        const edit = queue.edit;
+        assert.ok(edit);
+        yield* Effect.promise(() => edit(followPart, "revised"));
+        assert.equal(
+          (yield* f.reopened())?.inputs.find((item) => item.turnId === follow.turnId)?.text,
+          "revised",
+        );
+        yield* Effect.promise(() => queue.remove(steerItem));
+        assert.equal(yield* Effect.promise(() => receipt(steer.turnId)), "canceled");
+        yield* Effect.promise(() => session.stop());
+        assert.equal((yield* f.reopened())?.state, "stopped");
+        yield* Effect.promise(() => recover([steer], true));
+        const restored = yield* Effect.promise(() => queue.list());
+        assert.deepEqual(
+          restored.map(({ turnId, text, delivery }) => ({ turnId, text, delivery })),
+          [{ ...follow, text: "revised" }],
+        );
+        assert.equal(restored[0]?.metadata?.queueText, "revised");
+        yield* Effect.promise(() => session.close());
+      }).pipe(Effect.provide(platform)),
+  );
   it.effect("edits, steers and reorders mixed metadata queues through real recovery storage", () =>
     Effect.gen(function* () {
       const f = yield* fixture();

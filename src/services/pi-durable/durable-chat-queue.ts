@@ -28,6 +28,7 @@ import {
 
 type QueueOperations = Pick<
   CakeSessionRuntime,
+  | "inputReceipt"
   | "setQueuePaused"
   | "listQueuedMessages"
   | "pendingMessages"
@@ -220,6 +221,23 @@ export function createDurableConversationQueue(options: {
     return { steering: lane("steer"), followUp: lane("followUp") };
   };
   const operations: QueueOperations = {
+    async inputReceipt(turnId) {
+      const submission = await storage.submissionByRequest(
+        conversationId,
+        turnId,
+        BACKGROUND_CONTEXT,
+      );
+      if (!submission) return undefined;
+      // Once an input has entered a run, retrying it must not repeat Cake's
+      // admission and settlement hooks. Scheduled consumption has its own stricter boundary.
+      if (submission.status === "queued") return "pending";
+      if (
+        submission.status === "unanswered" &&
+        (submission.reason === "aborted" || !submission.entry)
+      )
+        return "canceled";
+      return "consumed";
+    },
     async setQueuePaused(paused) {
       await conversation.commit(async (tx) => {
         const { held, native } = await queueState(tx);
@@ -237,7 +255,7 @@ export function createDurableConversationQueue(options: {
       if (!paused) harness.resume();
     },
     listQueuedMessages: queued,
-    async pendingMessages() {
+    async pendingMessages(includeTransport = false) {
       const items = (await inbox()).filter((item) => item.mode !== "write");
       return {
         items: await Promise.all(
@@ -246,6 +264,9 @@ export function createDurableConversationQueue(options: {
             const text = durableQueuedText(item.content);
             return {
               itemId: id,
+              ...(includeTransport
+                ? { inputId: id, queueText: durableQueuedDisplayText(item.content) }
+                : null),
               ...(parseScheduledMessage(text) ? { turnId: id } : null),
               partId: `queued-${id}`,
               lane: item.mode === "steer" ? ("steering" as const) : ("follow-up" as const),

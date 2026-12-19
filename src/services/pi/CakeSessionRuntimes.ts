@@ -45,6 +45,7 @@ import type {
 import {
   type CakeSessionRuntime,
   type CakeSessionRuntimeEvent,
+  type NativePendingMessages,
   type CakeSessionRuntimeOptions,
 } from "./runtime/cake-session-runtime";
 import type { ConversationLifecycle } from "../../contracts/conversations/conversation-data";
@@ -192,6 +193,7 @@ import type { SideChatHistory, SideChatHistoryImport } from "./side-chat-history
 import type { SessionModelSwitchStatus } from "../../contracts/conversations/session-model-switch";
 
 export interface CakeSessionHandle {
+  readonly nativeRef?: string;
   readonly switchModel: (
     configuration: ChatConfiguration,
     afterToolCallId?: string,
@@ -208,7 +210,7 @@ export interface CakeSessionHandle {
   ) => Effect.Effect<void, PiSessionError>;
   /** Admit a new input with its owner's durable ID; unlike recover, this is explicit continuation. */
   readonly submit: (
-    input: RuntimeRecoveryInput & { resumeQueue?: boolean },
+    input: RuntimeRecoveryInput & { resumeQueue?: boolean; human?: boolean },
   ) => Effect.Effect<string, PiSessionError>;
   /** Permanent-chat receipt metadata; other profiles do not expose a digest inbox. */
   readonly admittedDigestIds?: () => Effect.Effect<ReadonlyArray<string>, PiSessionError>;
@@ -251,7 +253,9 @@ export interface CakeSessionHandle {
     cursor: string,
   ) => Effect.Effect<{ parts: UiPart[]; cursor?: string }, PiSessionError>;
   readonly listQueuedMessages: () => Effect.Effect<PiQueuedMessages, PiSessionError>;
-  readonly pendingMessages: () => Effect.Effect<PiPendingMessages, PiSessionError>;
+  readonly pendingMessages: (
+    includeTransport?: boolean,
+  ) => Effect.Effect<NativePendingMessages, PiSessionError>;
   readonly reorderPendingMessage: (
     input: PiPendingMessageReorder,
   ) => Effect.Effect<PiPendingMessages, PiSessionError>;
@@ -419,6 +423,11 @@ export class CakeSessionRuntimes extends Context.Service<
     readonly acquire: (
       options: CakeSessionRuntimeAcquireOptions,
     ) => Effect.Effect<CakeSessionHandle, PiSessionError, Scope.Scope>;
+    /** Reopen a retained turn through the integration using its exact original profile. */
+    readonly currentOptions?: (
+      sessionId: string,
+      target?: Pick<PiSessionTarget, "workingDirectory" | "sessionDirectory">,
+    ) => Effect.Effect<CakeSessionRuntimeAcquireOptions, PiSessionError>;
     readonly acquireCurrent: (
       target: Pick<PiSessionTarget, "workingDirectory" | "sessionId" | "sessionDirectory">,
     ) => Effect.Effect<CakeSessionHandle, PiSessionError, Scope.Scope>;
@@ -789,7 +798,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         },
       );
 
-      const acquireCurrent = Effect.fn("CakeSessionRuntimes.acquireCurrent")(function* (
+      const optionsAt = Effect.fn("CakeSessionRuntimes.optionsAt")(function* (
         target: Pick<PiSessionTarget, "workingDirectory" | "sessionId" | "sessionDirectory">,
       ) {
         const options = [...activeRuntimes].find(
@@ -803,10 +812,10 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
             operation: "acquireCurrent",
             message: `Pi Session ${target.sessionId} is not currently acquired`,
           });
-        return yield* acquire(options);
+        return options;
       });
 
-      const acquireSession = Effect.fn("CakeSessionRuntimes.acquireSession")(function* (
+      const optionsById = Effect.fn("CakeSessionRuntimes.optionsById")(function* (
         sessionId: string,
       ) {
         const matches = [...activeRuntimes].filter(
@@ -845,7 +854,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
             },
           );
         }
-        return yield* acquire(oldest.acquireOptions);
+        return oldest.acquireOptions;
       });
 
       const hasCurrent = Effect.fn("CakeSessionRuntimes.hasCurrent")(
@@ -1062,8 +1071,10 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         firstTurnEvidence: readFirstTurnEvidence,
         inspect,
         acquire,
-        acquireCurrent,
-        acquireSession,
+        currentOptions: (sessionId, target) =>
+          target ? optionsAt({ ...target, sessionId }) : optionsById(sessionId),
+        acquireCurrent: (target) => optionsAt(target).pipe(Effect.flatMap(acquire)),
+        acquireSession: (sessionId) => optionsById(sessionId).pipe(Effect.flatMap(acquire)),
         hasCurrent,
         currentStatus,
         cancelStoppedInputs,

@@ -1,3 +1,4 @@
+import type { NativePendingMessages } from "./cake-session-runtime";
 import { randomUUID } from "node:crypto";
 import { parseScheduledMessage } from "../../../contracts/conversations/scheduled-message-envelope";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
@@ -79,7 +80,7 @@ export interface CakeSessionRuntimeTurnController {
     onSettled?: () => void,
   ) => Promise<{ itemId: string; status: "queued" }>;
   readonly listQueuedMessages: () => Promise<{ steering: string[]; followUp: string[] }>;
-  readonly pendingMessages: () => Promise<PiPendingMessages>;
+  readonly pendingMessages: (includeTransport?: boolean) => Promise<NativePendingMessages>;
   readonly reorderPendingMessage: (input: PiPendingMessageReorder) => Promise<PiPendingMessages>;
   readonly clearQueue: () => Promise<{ steering: string[]; followUp: string[] }>;
   readonly cancelSteering: () => Promise<{ steering: string[]; followUp: string[] }>;
@@ -632,7 +633,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     ],
   });
 
-  const pendingMessages = async (): Promise<PiPendingMessages> => {
+  const pendingMessages = async (includeTransport = false): Promise<NativePendingMessages> => {
     reconcileQueue();
     const laneItems = (lane: QueueLane) => {
       const delivery = lane === "steering" ? "steer" : "follow-up";
@@ -671,6 +672,7 @@ export function createCakeSessionRuntimeTurnController(input: {
         const internal = item.turnId ? turnCompletions.internalInputById(item.turnId) : undefined;
         return {
           itemId: item.itemId,
+          ...(includeTransport ? { inputId: item.turnId, queueText: item.content } : null),
           ...(parseScheduledMessage(visibleContent) && item.turnId
             ? { turnId: item.turnId }
             : null),

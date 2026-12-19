@@ -2,6 +2,8 @@ import {
   isRetiredModel,
   retiredModelMessage,
 } from "../../../contracts/model-presets/retired-model";
+import type { IntegrationHost } from "../../../integration-sdk";
+import { createSubagentParentTool } from "../subagent-parent-tool";
 import { retiredSessionModel } from "./retired-session-model";
 import type {
   CakeChatMemoryHealRequest,
@@ -219,6 +221,8 @@ export interface CakeSessionRuntimeOptions {
   isolatedSystemPrompt?: string;
   /** Explicit SDK tools available only to this runtime. */
   customTools?: ToolDefinition[];
+  messageParent?: (text: string) => Promise<void>;
+  integrationHost?: IntegrationHost;
   /** In-memory Pi history; never creates or resumes a persisted session. */
   ephemeral?: boolean;
   /** Fresh project resources/MCP with investigation-only instructions and no edit/write tools. */
@@ -273,6 +277,15 @@ export interface CakeSessionRuntimeOptions {
 import type { SideChatHistory, SideChatHistoryImport } from "../side-chat-history";
 import { exportRegularSideChatHistory } from "./side-chat-history";
 
+/** Transport and admission identity are only requested by the integration queue.
+ * The public pending-message view omits hidden reminders and unscheduled IDs. */
+export interface NativePendingMessages {
+  readonly items: readonly (PiPendingMessages["items"][number] & {
+    readonly inputId?: string;
+    readonly queueText?: string;
+  })[];
+}
+
 export interface CakeSessionRuntime {
   exportSideChatHistory?(): Promise<SideChatHistory>;
   importSideChatHistory?(input: SideChatHistoryImport): Promise<{ importedMessages: number }>;
@@ -284,6 +297,7 @@ export interface CakeSessionRuntime {
   recoverInput?(input: RuntimeRecoveryInput): Promise<void>;
   restoreInput?(input: RuntimeRecoveryInput): Promise<void>;
   hasConsumedInput?(turnId: string): boolean;
+  inputReceipt?(turnId: string): Promise<"consumed" | "canceled" | "pending" | undefined>;
   hasAdmittedInput?(turnId: string): Promise<boolean>;
   assertModelAvailable?(): void;
   scheduledInputReceipt?(turnId: string): Promise<ScheduledInputReceipt | undefined>;
@@ -313,7 +327,7 @@ export interface CakeSessionRuntime {
     resumeQueue?: boolean,
   ): Promise<void>;
   listQueuedMessages(): Promise<{ steering: string[]; followUp: string[] }>;
-  pendingMessages(): Promise<PiPendingMessages>;
+  pendingMessages(includeTransport?: boolean): Promise<NativePendingMessages>;
   reorderPendingMessage(input: PiPendingMessageReorder): Promise<PiPendingMessages>;
   clearQueue(): Promise<{ steering: string[]; followUp: string[] }>;
   cancelSteering(): Promise<{ steering: string[]; followUp: string[] }>;
@@ -492,7 +506,16 @@ export async function createCakeSessionRuntime(
     resourceLoader: capabilities.resourceLoader,
     settingsManager,
     sessionManager,
-    ...(!options.reportOnly && options.customTools ? { customTools: options.customTools } : null),
+    ...(!options.reportOnly && (options.customTools || options.messageParent)
+      ? {
+          customTools: [
+            ...(options.customTools ?? []),
+            ...(options.messageParent
+              ? [createSubagentParentTool({ send: options.messageParent })]
+              : []),
+          ],
+        }
+      : null),
     ...(options.projectInvestigation ? { excludeTools: ["edit", "write"] } : null),
   };
   const { session, extensionsResult } = await createAgentSession(

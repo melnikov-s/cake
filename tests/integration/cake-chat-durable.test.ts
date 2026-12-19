@@ -501,6 +501,71 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
   };
 }
 
+it("retains Durable root and side-chat receipts across reopen without repeating admission or settlement", async () => {
+  const f = await fixture();
+  const chat = await f.open();
+  await chat.runtime.prompt("Original question", "prompt", [], false, ids.first);
+  const fork = await chat.runtime.fork(
+    entryOf(await chat.runtime.snapshot(), "Original question"),
+    "Discussion",
+  );
+  const side = await f.openSideChat(fork.sessionId);
+  await side.runtime.prompt("Side question", "prompt", [], false, ids.second);
+  await side.close();
+  await chat.close();
+  const reopened = await f.open();
+  const discussion = await f.openSideChat(fork.sessionId);
+  const callbacks: string[] = [];
+  for (const [opened, turnId] of [
+    // The root owns the shared storage; release its side chat first.
+    [discussion, ids.second],
+    [reopened, ids.first],
+  ] as const) {
+    const layer = makeCakeSessionRuntimesLayer({
+      sessionIds: () => Stream.empty,
+      catalog: () => Stream.empty,
+      catalogEntry: () => Effect.succeed(undefined),
+      inspect: () => Effect.succeed(undefined),
+      changelog: () => Effect.succeed(""),
+      createRuntime: () => Effect.succeed({ ...opened.runtime, dispose: opened.close }),
+    }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const handle = yield* (yield* CakeSessionRuntimes).acquire({
+          ...runtimeOptions({
+            sessionId: opened.runtime.sessionId,
+            globalControl: { tools: [], invoke: async () => ({}) },
+          }),
+          profile:
+            opened === reopened ? { _tag: "CakeChatSession" } : { _tag: "DiscussionSession" },
+          admitTurn: (_, accept) =>
+            Effect.sync(() => {
+              callbacks.push("admit");
+            }).pipe(Effect.andThen(accept)),
+          onTurnSettled: () =>
+            Effect.sync(() => {
+              callbacks.push("settle");
+            }),
+        });
+        if (!handle.inputReceipt) return yield* Effect.die("Missing input receipts");
+        expect(yield* handle.inputReceipt(turnId)).toBe("consumed");
+        expect(
+          yield* handle.submit({
+            turnId,
+            text: "retry",
+            delivery: "prompt",
+            attachments: [],
+            markdown: false,
+          }),
+        ).toBe(turnId);
+        expect(yield* handle.currentTurnIds()).toEqual([]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+  }
+  expect(callbacks).toEqual([]);
+  expect(f.requests).toHaveLength(2);
+});
+
 it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/streaming")])(
   "constructs and publishes no historical rows for 14 generation deltas with 32 prior messages (%s)",
   async (sessionId) => {
