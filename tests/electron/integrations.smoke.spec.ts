@@ -144,6 +144,7 @@ async function isolated(
     await Promise.all([
       mkdir(project),
       mkdir(native),
+      mkdir(join(root, "user-data")),
       mkdir(join(cakeHome, "state"), { recursive: true }),
       copyFile(join(repository, "tests/fixtures/scripted-integration.ts"), plugin),
       writeFixtureModels(cakeHome, { baseUrl: server.baseUrl }),
@@ -182,12 +183,10 @@ async function isolated(
       project,
     });
   } catch (error) {
-    await test
-      .info()
-      .attach("scripted-calls", {
-        body: await readFile(trace, "utf8").catch(() => ""),
-        contentType: "text/plain",
-      });
+    await test.info().attach("scripted-calls", {
+      body: await readFile(trace, "utf8").catch(() => ""),
+      contentType: "text/plain",
+    });
     throw error;
   } finally {
     await app?.close();
