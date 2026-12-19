@@ -215,12 +215,16 @@ export interface IntegrationHistory {
     binding: SessionBinding,
     workingDirectory: string,
   ): Promise<IntegrationSnapshot | undefined>;
+  /** Metadata only. Identity lookups need neither titles nor conversation bodies. */
   discover?(
     workingDirectory: string,
+    options?: { readonly identitiesOnly?: boolean; readonly exclude?: readonly string[] },
   ): AsyncIterable<{
     readonly nativeRef: string;
     readonly title?: string;
+    readonly createdAt?: string;
     readonly modifiedAt?: string;
+    readonly presentation?: Options;
   }>;
   receipt?(
     binding: SessionBinding,
