@@ -5,8 +5,8 @@ import { agentSettingsOperations, settingsOperationGuidance } from "./agent-sett
 
 const deviceSetting = (name: string) =>
   ["settings.mcp.native", "settings.providers.login", "settings.open"].includes(name) ||
-  ["settings.desktop.", "settings.dictation.", "settings.speech."].some((prefix) =>
-    name.startsWith(prefix),
+  ["settings.integrations.", "settings.desktop.", "settings.dictation.", "settings.speech."].some(
+    (prefix) => name.startsWith(prefix),
   );
 
 const backendSettings: ReadonlySet<string> = new Set(

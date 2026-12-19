@@ -24,6 +24,7 @@ export interface ClientEventsService {
       | "provider-auth-notice"
       | "agent-action-notice"
       | "auto-merge-landed"
+      | "integration-plugins-changed"
       | "pi-settings-changed"
       | "extension-ui-intent"
       | "project-session-control-requested"

@@ -79,6 +79,8 @@ export function assertWidgetCommand(command: string) {
       (contract) => contract.command === command && command !== "widgets.attachments",
     ) ||
     [
+      "settings.integrations.install",
+      "settings.integrations.remove",
       "settings.widgets.install",
       "settings.widgets.remove",
       "settings.mcp.update",

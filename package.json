@@ -4,6 +4,12 @@
   "private": true,
   "type": "module",
   "main": "out/main/main.js",
+  "exports": {
+    ".": "./out/main/main.js",
+    "./integration-sdk": {
+      "types": "./src/integration-sdk.ts"
+    }
+  },
   "scripts": {
     "build": "node scripts/validation-run.mjs build",
     "build:slim": "node scripts/validation-run.mjs build:slim",

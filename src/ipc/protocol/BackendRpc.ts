@@ -17,6 +17,7 @@ import { CakeChatRpc } from "./CakeChatRpc";
 import { ConversationRpc } from "./ConversationRpc";
 import { FoundationRpc } from "./FoundationRpc";
 import { ModelRpc } from "./ModelRpc";
+import { IntegrationPluginsRpc } from "./IntegrationPluginsRpc";
 import { McpSettingsRpc } from "./McpSettingsRpc";
 import { WidgetPackageRpc } from "./WidgetPackageRpc";
 import { PiSettingsRpc } from "./PiSettingsRpc";
@@ -52,6 +53,7 @@ export const BackendRpc = ApplicationRpc.merge(
   FoundationRpc,
   ModelRpc,
   PiSettingsRpc,
+  IntegrationPluginsRpc,
   McpSettingsRpc,
   WidgetPackageRpc,
   ProviderAuthRpc,

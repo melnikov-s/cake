@@ -203,6 +203,7 @@ const cakeEventSchemas = {
   }),
   "provider-auth-notice": Schema.Struct({
     type: Schema.Literal("provider-auth-notice"),
+    integration: Schema.optionalKey(Schema.String),
     provider: bounded(1, 256),
     sessionId: Schema.optionalKey(bounded(1, 256)),
     notice: Schema.Union([
@@ -226,6 +227,9 @@ const cakeEventSchemas = {
     type: Schema.Literal("extension-ui-intent"),
     sessionId: stringMax(256),
     intent: extensionUiIntentSchema,
+  }),
+  "integration-plugins-changed": Schema.Struct({
+    type: Schema.Literal("integration-plugins-changed"),
   }),
   "pi-settings-changed": Schema.Struct({
     type: Schema.Literal("pi-settings-changed"),
@@ -356,6 +360,7 @@ export const applicationEventSchema = Schema.Union([
   cakeEventSchemas["window-control-requested"],
   cakeEventSchemas["agent-action-notice"],
   cakeEventSchemas["pi-settings-changed"],
+  cakeEventSchemas["integration-plugins-changed"],
   cakeEventSchemas["interview-requested"],
   cakeEventSchemas["interview-closed"],
   cakeEventSchemas["screen-capture-requested"],
@@ -425,6 +430,7 @@ export const cakeEventSchema = Schema.Union([
   cakeEventSchemas["window-state-flush-requested"],
   cakeEventSchemas["agent-action-notice"],
   cakeEventSchemas["pi-settings-changed"],
+  cakeEventSchemas["integration-plugins-changed"],
   cakeEventSchemas["artifact-state-invalidated"],
   cakeEventSchemas["artifact-execution-invalidated"],
   cakeEventSchemas["screen-capture-requested"],

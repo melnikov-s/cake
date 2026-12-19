@@ -19,6 +19,8 @@ import {
 import { SubagentRpc } from "../protocol/SubagentRpc";
 import { DiscussionRpc } from "../protocol/DiscussionRpc";
 import { CakeChatRpc } from "../protocol/CakeChatRpc";
+import { IntegrationPluginsRpc } from "../protocol/IntegrationPluginsRpc";
+import { ProjectSessionRpc } from "../protocol/ProjectSessionRpc";
 import { ProjectTodoRpc } from "../protocol/ProjectTodoRpc";
 import { applicationStateHandlers } from "./ApplicationStateHandlers";
 import { artifactHandlers } from "./ArtifactHandlers";
@@ -28,6 +30,7 @@ import { makeCakeChatHandlers } from "./CakeChatHandlers";
 import { makeConversationHandlers } from "./ConversationHandlers";
 import { makeFoundationHandlers } from "./FoundationHandlers";
 import { modelHandlers } from "./ModelHandlers";
+import { integrationPluginsHandlers } from "./IntegrationPluginsHandlers";
 import { mcpSettingsHandlers } from "./McpSettingsHandlers";
 import { widgetPackageHandlers } from "./WidgetPackageHandlers";
 import { piSettingsHandlers } from "./PiSettingsHandlers";
@@ -49,7 +52,13 @@ export const makeBackendRpcHandlersLive = (
   cakeChatConfiguration: CakeChatRuntimeConfiguration,
 ) => {
   // Existing feature groups bound handler inference while preserving BackendRpc's middleware contract.
-  const separateGroups = SubagentRpc.merge(DiscussionRpc, CakeChatRpc, ProjectTodoRpc);
+  const separateGroups = SubagentRpc.merge(
+    DiscussionRpc,
+    CakeChatRpc,
+    ProjectTodoRpc,
+    IntegrationPluginsRpc,
+    ProjectSessionRpc,
+  );
   const separateTags = [...separateGroups.requests.values()].map((rpc) => rpc._tag);
   const handlers = BackendRpc.omit(...separateTags).toLayer({
     ...automationHandlers,
@@ -72,7 +81,6 @@ export const makeBackendRpcHandlersLive = (
     ...mcpSettingsHandlers,
     ...widgetPackageHandlers,
     ...providerAuthHandlers,
-    ...projectSessionHandlers,
     ...projectWorkflowHandlers,
     ...projectCanvasHandlers,
     ...scheduledMessageHandlers,
@@ -83,6 +91,10 @@ export const makeBackendRpcHandlersLive = (
   return Layer.mergeAll(
     handlers.pipe(Layer.provide(WidgetPolls.layer)),
     SubagentRpc.middleware(RendererConnectionMiddleware).toLayer(subagentHandlers),
+    IntegrationPluginsRpc.middleware(RendererConnectionMiddleware).toLayer(
+      integrationPluginsHandlers,
+    ),
+    ProjectSessionRpc.middleware(RendererConnectionMiddleware).toLayer(projectSessionHandlers),
     ProjectTodoRpc.middleware(RendererConnectionMiddleware).toLayer(projectTodoHandlers),
     DiscussionRpc.middleware(RendererConnectionMiddleware).toLayer(discussionHandlers),
     CakeChatRpc.middleware(RendererConnectionMiddleware).toLayer(

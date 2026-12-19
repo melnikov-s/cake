@@ -38,6 +38,9 @@ import { McpSettings } from "../../../src/services/pi/McpSettings";
 import { LocalMcpServer } from "../../../src/services/local-mcp/LocalMcpServer";
 import { LocalMcpSettings } from "../../../src/services/storage/LocalMcpSettings";
 import { PiSettings } from "../../../src/services/pi/PiSettings";
+import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
+import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
+import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
 import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
 import { WorkspaceFiles } from "../../../src/services/filesystem/WorkspaceFiles";
@@ -73,6 +76,9 @@ export const unusedEndpointServices = Layer.mergeAll(
   fakeRendererRequestCoordinator(),
   Layer.mock(ArtifactStorage, {}),
   Layer.mock(ProjectCanvasStorage, {}),
+  Layer.mock(IntegrationPlugins, {}),
+  Layer.mock(IntegrationRegistry, {}),
+  Layer.mock(SessionBindingStorage, {}),
   Layer.mock(WidgetPackages, { directory: "/backend/widget-packages" }),
   Layer.mock(MessageBoardStorage, {}),
   Layer.mock(SavedDraftStorage, {}),

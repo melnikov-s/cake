@@ -86,6 +86,12 @@ async function executeAgentSettings(
         navigation: "requested",
       };
     }
+    case "settings.integrations.list":
+      return client.integrationPlugins.list({}, options);
+    case "settings.integrations.install":
+      return client.integrationPlugins.install(invocation.arguments, options);
+    case "settings.integrations.remove":
+      return client.integrationPlugins.remove(invocation.arguments, options);
     case "settings.providers.login": {
       await client.models.login(invocation.arguments, options);
       return { provider: invocation.arguments.provider, authorized: true };

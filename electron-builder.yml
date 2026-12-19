@@ -10,6 +10,7 @@ npmRebuild: false
 files:
   - out/**/*
   - package.json
+  - src/integration-sdk.ts
   - "!out/server/**"
   - "!out/renderer/rpc-test-harness.html"
   # Optional inspector entry points/types and the unpacked extension are development-only.
