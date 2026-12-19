@@ -246,7 +246,8 @@ class Helper:
         line = self.process.stdout.readline()
         reply = json.loads(line) if line else {}
         if "error" in reply or expected not in reply:
-            raise RuntimeError(f"Expected native reply {expected}: {reply or 'helper closed stdout'}")
+            # A mismatched response could contain an embedding or recognized speech.
+            raise RuntimeError(f"Missing native reply: {expected}")
         return reply[expected]
 
     def request(self, operation, expected, **kwargs):
