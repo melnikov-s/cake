@@ -1,0 +1,290 @@
+import { Clock, Effect, Equal, Exit, Hash, Layer, RcMap, Scope } from "effect";
+import { resolveIntegrationModel } from "../domain/model-preferences/integration-models";
+import {
+  IntegrationRegistry,
+  makeIntegrationRegistry,
+} from "../services/integrations/IntegrationRegistry";
+import { makeIntegrationHistory } from "../services/integrations/history";
+import { run, runtimeError } from "../services/integrations/commands";
+import { openIntegrationSession, selection } from "../services/integrations/session";
+import {
+  CakeSessionRuntimes,
+  type CakeSessionRuntimeAcquireOptions,
+  type PiSessionError,
+  type PiSessionTarget,
+} from "../services/pi/CakeSessionRuntimes";
+import { currentPiOptions, makePiIntegration } from "../services/pi/integration";
+import { SessionBindingStorage } from "../services/storage/SessionBindingStorage";
+import { makeIntegrationHost } from "./IntegrationHost";
+
+export const IntegrationRegistryLive = Layer.effect(
+  IntegrationRegistry,
+  Effect.gen(function* () {
+    const native = yield* CakeSessionRuntimes;
+    return makeIntegrationRegistry(yield* makePiIntegration(native));
+  }),
+);
+
+type Target = Pick<PiSessionTarget, "sessionId" | "workingDirectory" | "sessionDirectory">;
+class SessionKey implements Equal.Equal {
+  constructor(
+    readonly sessionId: string,
+    readonly integration: string,
+    readonly options: CakeSessionRuntimeAcquireOptions,
+  ) {}
+  [Equal.symbol](that: Equal.Equal): boolean {
+    return (
+      that instanceof SessionKey &&
+      that.sessionId === this.sessionId &&
+      that.integration === this.integration
+    );
+  }
+  [Hash.symbol]() {
+    return Hash.string(this.sessionId);
+  }
+}
+type OpenSession = Effect.Success<ReturnType<typeof openIntegrationSession>>;
+
+/** Construct the backend's only session service. The embedded runtime owns its own
+ * retained leases; for independent modules we share one open across observers and turns. */
+export const IntegrationSessionsLive = Layer.effect(
+  CakeSessionRuntimes,
+  Effect.gen(function* () {
+    const native = yield* CakeSessionRuntimes;
+    const registry = yield* IntegrationRegistry;
+    const storage = yield* SessionBindingStorage;
+    const history = yield* makeIntegrationHistory(native);
+    const context = yield* Effect.context<IntegrationRegistry>();
+    const cleanupScope = yield* Scope.Scope;
+    const live = new Map<
+      string,
+      { key: SessionKey; session: OpenSession; scope: Scope.Closeable }
+    >();
+    const disconnect = (key: SessionKey): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        const record = live.get(key.sessionId);
+        if (record?.key !== key) return Effect.void;
+        return Scope.close(record.scope, Exit.void).pipe(
+          Effect.andThen(RcMap.invalidate(sessions, key)),
+        );
+      });
+    const open = Effect.fn("Integrations.openBound")(
+      function* (key: SessionKey, retain?: () => Effect.Effect<unknown, unknown, Scope.Scope>) {
+        const { sessionId, integration: integrationId } = key;
+        const scope = yield* Scope.Scope;
+        const integration = yield* registry.forSession(integrationId, key.options, scope);
+        let options = key.options;
+        const { runtime } = options;
+        const workingDirectory = runtime.cwd;
+        const sessionDirectory = runtime.sessionDir;
+        let nativeRef = sessionId;
+        if (retain) {
+          const row = yield* storage.get(sessionId);
+          if (row) {
+            if (
+              row.integration !== integrationId ||
+              row.deleted ||
+              row.workingDirectory !== workingDirectory ||
+              row.sessionDirectory !== sessionDirectory
+            )
+              return yield* runtimeError("acquire", "Session binding or workspace mismatch");
+            nativeRef = row.nativeRef;
+            if (row.configuration)
+              options = {
+                ...options,
+                runtime: { ...runtime, initialConfiguration: row.configuration },
+              };
+          } else {
+            if (!runtime.newSession)
+              return yield* runtimeError(
+                "acquire",
+                "An existing session cannot change integration",
+              );
+            if (yield* native.hasTranscript({ sessionId, workingDirectory, sessionDirectory }))
+              return yield* runtimeError(
+                "acquire",
+                "Session ID already belongs to an existing session",
+              );
+            const initial = runtime.initialConfiguration;
+            const configuration = initial
+              ? yield* resolveIntegrationModel(initial).pipe(Effect.provide(context))
+              : undefined;
+            if (configuration)
+              options = {
+                ...options,
+                runtime: { ...runtime, initialConfiguration: configuration },
+              };
+            const create = integration.create?.bind(integration);
+            if (create)
+              nativeRef = yield* run("create", () =>
+                create({
+                  sessionId,
+                  workingDirectory,
+                  ...(configuration ? { model: selection(configuration) } : null),
+                }),
+              );
+            if (!nativeRef)
+              return yield* runtimeError(
+                "create",
+                "Integration returned an empty native reference",
+              );
+            yield* storage.bind({
+              sessionId,
+              integration: integrationId,
+              nativeRef,
+              ...(configuration ? { configuration } : null),
+              workingDirectory,
+              sessionDirectory,
+              createdAt: yield* Clock.currentTimeMillis,
+            });
+          }
+          if (options.onRelease)
+            yield* Effect.addFinalizer(
+              () =>
+                options.onRelease?.pipe(Effect.catch((error) => Effect.logError(error))) ??
+                Effect.void,
+            );
+          if (options.onInitialize) yield* options.onInitialize;
+        }
+        const host = yield* makeIntegrationHost(options, integration);
+        const opened = yield* openIntegrationSession({
+          options,
+          cleanupScope,
+          disconnect: disconnect(key),
+          integration,
+          binding: { sessionId, integrationId, nativeRef },
+          host,
+          storage,
+          ...(retain ? { retain } : null),
+        });
+        if (retain && runtime.newSession && options.onSessionCreated)
+          yield* options.onSessionCreated;
+        return opened;
+      },
+      Effect.mapError((error) => runtimeError("acquire", error)),
+    );
+    const acquireLease = (
+      key: SessionKey,
+    ): Effect.Effect<OpenSession, PiSessionError, Scope.Scope> => RcMap.get(sessions, key);
+    const sessions = yield* RcMap.make({
+      lookup: Effect.fn("Integrations.retain")(function* (key: SessionKey) {
+        const scope = yield* Scope.fork(yield* Scope.Scope);
+        const session = yield* open(key, () => acquireLease(key)).pipe(
+          Effect.provideService(Scope.Scope, scope),
+        );
+        if (!(yield* registry.has(key.integration)))
+          return yield* runtimeError("open", "Integration removed");
+        const record = { key, session, scope };
+        live.set(key.sessionId, record);
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.sync(() => {
+            if (live.get(key.sessionId) === record) live.delete(key.sessionId);
+          }),
+        );
+        return session;
+      }),
+    });
+    yield* registry.onRemove((id) =>
+      Effect.forEach(
+        [...live.values()].filter((row) => row.key.integration === id),
+        ({ scope, key }) =>
+          Scope.close(scope, Exit.void).pipe(Effect.andThen(RcMap.invalidate(sessions, key))),
+        { discard: true },
+      ),
+    );
+    const acquire = Effect.fn("Integrations.acquire")(
+      function* (options: CakeSessionRuntimeAcquireOptions) {
+        const { runtime } = options;
+        const sessionId = runtime.sessionId ?? crypto.randomUUID();
+        const row = runtime.sessionId ? yield* storage.get(sessionId) : undefined;
+        const explicit = runtime.initialConfiguration?.integration;
+        if (
+          row &&
+          (row.deleted ||
+            (explicit !== undefined && explicit !== row.integration) ||
+            row.workingDirectory !== runtime.cwd ||
+            row.sessionDirectory !== runtime.sessionDir)
+        )
+          return yield* runtimeError("acquire", "Cannot change an existing session binding");
+        const id = row?.integration ?? explicit ?? "pi";
+        const key = new SessionKey(sessionId, id, options);
+        const opened = yield* id === "pi" ? open(key) : acquireLease(key);
+        yield* opened.adopt();
+        return opened.handle;
+      },
+      Effect.mapError((error) => runtimeError("acquire", error)),
+    );
+    const current = Effect.fn("Integrations.current")(
+      function* (sessionId: string, target?: Target) {
+        const row = yield* storage.resolve(sessionId);
+        if (row.integration === "pi")
+          return yield* acquire(yield* currentPiOptions(native, sessionId, target));
+        const active = live.get(sessionId);
+        if (
+          !active ||
+          (target &&
+            (target.workingDirectory !== active.key.options.runtime.cwd ||
+              target.sessionDirectory !== active.key.options.runtime.sessionDir))
+        )
+          return yield* runtimeError(
+            "acquireCurrent",
+            `Session ${sessionId} has not been assembled`,
+          );
+        return (yield* acquireLease(active.key)).handle;
+      },
+      Effect.mapError((error) => runtimeError("acquireCurrent", error)),
+    );
+    const active = (target: Target) => {
+      const row = live.get(target.sessionId);
+      return row?.key.options.runtime.cwd === target.workingDirectory &&
+        row.key.options.runtime.sessionDir === target.sessionDirectory
+        ? row.session
+        : undefined;
+    };
+    return CakeSessionRuntimes.of({
+      ...native,
+      ...history,
+      acquire,
+      acquireCurrent: (target) => current(target.sessionId, target),
+      acquireSession: (id) => current(id),
+      hasCurrent: (target) =>
+        Effect.suspend(() => (active(target) ? Effect.succeed(true) : native.hasCurrent(target))),
+      currentStatus: (target) =>
+        Effect.suspend(() => {
+          const state = active(target);
+          return state ? Effect.succeed(state.status()) : native.currentStatus(target);
+        }),
+      currentTurnIds: (target) =>
+        Effect.suspend(() => {
+          const state = active(target);
+          return state ? Effect.succeed(state.active()) : native.currentTurnIds(target);
+        }),
+      executingTurnIds: (target) =>
+        Effect.suspend(() => {
+          const state = active(target);
+          return state ? Effect.succeed(state.executing()) : native.executingTurnIds(target);
+        }),
+      turnSettlement: (target, id) =>
+        Effect.suspend(() => {
+          const state = active(target);
+          return state ? Effect.succeed(state.settlement(id)) : native.turnSettlement(target, id);
+        }),
+      activeWorkingDirectories: () =>
+        native
+          .activeWorkingDirectories()
+          .pipe(
+            Effect.map((dirs) =>
+              Array.from(
+                new Set([
+                  ...dirs,
+                  ...[...live.values()]
+                    .filter((row) => row.session.active().length > 0)
+                    .map((row) => row.key.options.runtime.cwd),
+                ]),
+              ),
+            ),
+          ),
+    });
+  }),
+);

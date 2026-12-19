@@ -68,6 +68,7 @@ import {
   updateCakeChatInstructions,
   setSessionFastMode,
 } from "../application/application";
+import type { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import { PiModels } from "../../services/pi/PiModels";
 import { ProjectSessionRuntimeHost } from "../../services/pi/ProjectSessionRuntimeHost";
 import {
@@ -258,6 +259,7 @@ export type CakeChatRuntimeServices =
   | ModelPresetPrompts
   | ProjectSessionRuntimeHost
   | PiModels
+  | IntegrationRegistry
   | CakeSessionRuntimes
   | RendererRequestCoordinator
   | SessionArchiveStorage
@@ -1098,7 +1100,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                         error:
                           "Task forks originate from permanent Project Chat or global Cake Chat, not a Side Session or Companion",
                       }
-                    : Option.isNone(durable) || !subagentEnvironment.seedContext
+                    : Option.isNone(durable) || !subagentEnvironment.prepareContextFork
                       ? {
                           ok: false,
                           error: "Agent-owned context forks are unavailable in this runtime",

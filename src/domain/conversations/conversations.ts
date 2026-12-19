@@ -41,6 +41,8 @@ export const projectQueuedMessages = (queued: PiQueuedMessages): QueuedConversat
 });
 
 export const projectPreviewSnapshot = (preview: {
+  readonly integration?: string;
+  readonly integrationCapabilities?: NonNullable<ConversationSnapshot["integrationCapabilities"]>;
   readonly sessionId: string;
   readonly sessionFile: string;
   readonly parts: ReadonlyArray<unknown>;
@@ -50,6 +52,12 @@ export const projectPreviewSnapshot = (preview: {
   const model = preview.model ?? preview.currentModel;
   const projected: ConversationSnapshot = {
     sessionId: preview.sessionId,
+    ...(preview.integration
+      ? {
+          integration: preview.integration,
+          integrationCapabilities: preview.integrationCapabilities ?? {},
+        }
+      : null),
     sessionFile: preview.sessionFile,
     parts: preview.parts.map(toJsonValue),
     models: [],
@@ -73,7 +81,14 @@ export const projectPreviewSnapshot = (preview: {
 const projectSnapshot = (snapshot: RuntimeConversationSnapshot): ConversationSnapshot => {
   const projected: ConversationSnapshot = {
     sessionId: snapshot.sessionId,
+    ...(snapshot.integration
+      ? {
+          integration: snapshot.integration,
+          integrationCapabilities: snapshot.integrationCapabilities ?? {},
+        }
+      : null),
     sessionFile: snapshot.sessionFile,
+    ...(snapshot.options ? { options: snapshot.options } : null),
     parts: snapshot.parts.map(toJsonValue),
     models: snapshot.models.map(toJsonValue),
     thinkingLevel: snapshot.thinkingLevel,

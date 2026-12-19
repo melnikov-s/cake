@@ -1,0 +1,579 @@
+import { refreshIntegrationHost } from "../agent/runtime/agent-resources";
+import { subagentCompletionInput } from "../../contracts/subagents/subagent-report";
+import { Clock, Effect, Exit, PubSub, Queue, Schema, Scope, Semaphore, Stream } from "effect";
+import { ConversationLifecycle, TurnId } from "../../contracts/conversations/conversation-data";
+import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import type { TurnStop } from "../../contracts/conversations/turn-stop";
+import type {
+  ChatConfiguration,
+  ConversationSnapshot,
+} from "../../contracts/conversations/session-contract";
+import { artifactPointerSchema } from "../../contracts/artifacts/artifact-contract";
+import type {
+  CakeIntegration,
+  IntegrationEvent,
+  IntegrationHost,
+  IntegrationInput,
+  IntegrationSnapshot,
+  ModelSelection,
+  SessionBinding,
+} from "../../integration-sdk";
+import type {
+  CakeSessionHandle,
+  CakeSessionRuntimeAcquireOptions,
+  CakeSessionRuntimeStatus,
+  PiSessionUpdate,
+} from "../pi/CakeSessionRuntimes";
+import type { RuntimeRecoveryInput } from "../storage/RuntimeRecoveryStorage";
+import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
+import { run, runtimeError, sessionCommands, unsupported } from "./commands";
+import { PresentationEvent, projectSnapshot } from "./projection";
+import { toJsonValue } from "../../utils/to-json-value";
+
+const object = <A>(value: A) => Schema.decodeUnknownSync(Schema.JsonObject)(toJsonValue(value));
+export const selection = ({
+  provider,
+  modelId,
+  options,
+  thinkingLevel,
+  fastMode,
+  preset,
+  integration,
+}: ChatConfiguration): ModelSelection => ({
+  ...(provider ? { provider } : null),
+  ...(modelId ? { modelId } : null),
+  ...(integration && integration !== "pi"
+    ? options
+      ? { options }
+      : null
+    : { options: object({ thinkingLevel, fastMode, preset, ...options }) }),
+});
+
+type Admission = RuntimeRecoveryInput & { human?: boolean; resumeQueue?: boolean };
+function sdkInput(input: Admission): IntegrationInput {
+  const { turnId, delivery, text, attachments, ...metadata } = input;
+  return {
+    turnId,
+    delivery,
+    text,
+    metadata: object(metadata),
+    ...(attachments.length ? { attachments: attachments.map(object) } : null),
+  };
+}
+interface OpenContext {
+  readonly options: CakeSessionRuntimeAcquireOptions;
+  readonly integration: CakeIntegration;
+  readonly binding: SessionBinding;
+  readonly host: IntegrationHost;
+  readonly storage: SessionBindingStorage["Service"];
+  /** Integrations which do not retain their own runtime keep a lease for each accepted turn. */
+  readonly cleanupScope: Scope.Scope;
+  readonly disconnect?: Effect.Effect<void>;
+  readonly retain?: () => Effect.Effect<unknown, unknown, Scope.Scope>;
+}
+export const openIntegrationSession = Effect.fn("Integrations.open")(function* ({
+  options,
+  integration,
+  binding,
+  host,
+  storage,
+  retain,
+  cleanupScope,
+  disconnect,
+}: OpenContext) {
+  const { integrationId } = binding;
+  let sessionId = binding.sessionId;
+  const { runtime } = options;
+  const capabilities = integration.capabilities;
+  const updates = yield* PubSub.unbounded<PiSessionUpdate>();
+  const lifecycle = yield* PubSub.unbounded<ConversationLifecycle>();
+  const events = yield* Queue.unbounded<IntegrationEvent>();
+  const turns = new Map<string, { lease?: Scope.Closeable; sender?: string; stop?: TurnStop }>();
+  const admissions = yield* Semaphore.make(1);
+  if (retain)
+    for (const turn of (yield* storage.get(sessionId))?.pendingTurns ?? [])
+      turns.set(turn.turnId, turn);
+  const savePending = () =>
+    storage.updateMetadata(sessionId, {
+      pendingTurns: Array.from(turns, ([turnId, { sender }]) => ({
+        turnId,
+        ...(sender ? { sender } : null),
+      })),
+    });
+  const outcomes = new Map<string, "complete" | "failed" | "aborted">();
+  let status: CakeSessionRuntimeStatus = { streaming: false, pending: false, persisted: true };
+  let closed = false;
+  const active = () => Array.from(turns.keys());
+  let executingIds: readonly string[] = [];
+  let configuration = runtime.initialConfiguration;
+  const project = (value: IntegrationSnapshot): ConversationSnapshot =>
+    projectSnapshot({ ...binding, sessionId }, value, capabilities, runtime.cwd);
+  const hydrate = (value: IntegrationSnapshot) => {
+    executingIds = value.activeTurnIds ?? (value.streaming ? active() : []);
+    status = { ...status, streaming: value.streaming, pending: turns.size > 0 };
+    return value;
+  };
+  const changed = options.onSessionChanged ?? Effect.void;
+  const activity = options.onTurnActivityChanged ?? Effect.void;
+  const session = yield* Effect.acquireRelease(
+    run("open", () =>
+      integration.open({
+        ...binding,
+        workingDirectory: runtime.cwd,
+        host,
+        ...(runtime.initialConfiguration
+          ? { model: selection(runtime.initialConfiguration) }
+          : null),
+        emit: (event) => {
+          if (!closed) Queue.offerUnsafe(events, event);
+        },
+      }),
+    ),
+    (value) =>
+      Effect.gen(function* () {
+        closed = true;
+        yield* Queue.shutdown(events);
+        yield* PubSub.shutdown(updates);
+        yield* PubSub.shutdown(lifecycle);
+        yield* run("close", () => value.close()).pipe(
+          Effect.catch((error) => Effect.logError(error)),
+        );
+        for (const { lease } of turns.values()) if (lease) yield* Scope.close(lease, Exit.void);
+        turns.clear();
+      }),
+  );
+  if (!runtime.sessionId && session.nativeRef && !retain) sessionId = session.nativeRef;
+  const snapshot = () => run("snapshot", async () => project(hydrate(await session.snapshot())));
+  const presentation = (raw: Extract<IntegrationEvent, { type: "presentation" }>["event"]) => {
+    const event = Schema.decodeUnknownSync(PresentationEvent)(raw);
+    if (event.type === "snapshot-updated")
+      return {
+        ...event,
+        snapshot: {
+          ...event.snapshot,
+          sessionId,
+          ...(retain
+            ? { integration: integrationId, integrationCapabilities: capabilities ?? {} }
+            : null),
+        },
+      };
+    return { ...event, sessionId };
+  };
+  const publish = Effect.fn("Integrations.publish")(function* (event: IntegrationEvent) {
+    switch (event.type) {
+      case "snapshot": {
+        const snapshot = yield* Effect.try({
+          try: () => project(event.snapshot),
+          catch: (error) => runtimeError("snapshot", error),
+        });
+        if (status.streaming !== snapshot.streaming)
+          yield* PubSub.publish(lifecycle, {
+            _tag: "StreamingChanged",
+            sessionId,
+            streaming: snapshot.streaming,
+          });
+        hydrate(event.snapshot);
+        yield* PubSub.publish(updates, {
+          _tag: "Event",
+          event: { type: "snapshot-updated", snapshot },
+        });
+        return;
+      }
+      case "presentation": {
+        const value = yield* Effect.try({
+          try: () => presentation(event.event),
+          catch: (error) => runtimeError("event", error),
+        });
+        yield* PubSub.publish(updates, { _tag: "Event", event: value });
+        return;
+      }
+      case "disconnected": {
+        status = { ...status, recoveryIssue: event.message };
+        closed = true;
+        if (disconnect) yield* disconnect.pipe(Effect.forkIn(cleanupScope));
+        yield* PubSub.shutdown(updates);
+        yield* PubSub.shutdown(lifecycle);
+        return;
+      }
+      case "settled": {
+        const { turnId, outcome, message, result } = event;
+        if (outcomes.has(turnId)) return;
+        const turn = yield* admissions.withPermit(Effect.sync(() => turns.get(turnId)));
+        if (!turn) return;
+        executingIds = executingIds.filter((id) => id !== turnId);
+        const lastCompletedAt = yield* Clock.currentTimeMillis;
+        status = {
+          ...status,
+          streaming: executingIds.length > 0,
+          latestTurnOutcome: outcome,
+          lastCompletedAt,
+          pending: turns.size > 1,
+        };
+        const details = {
+          sessionId,
+          outcome,
+          ...(message === undefined ? null : { message }),
+          ...(turn?.stop ? { stopped: true } : null),
+        };
+        yield* PubSub.publish(updates, {
+          _tag: "Event",
+          event: { type: "turn-settled", turnId, ...details },
+        });
+        yield* PubSub.publish(lifecycle, {
+          _tag: "TurnSettled",
+          turnId: TurnId.make(turnId),
+          ...details,
+        });
+        // Settlement is one transition even if the user closed every pane after sending.
+        const finish = Effect.gen(function* () {
+          yield* activity;
+          if (options.onTurnSettled)
+            yield* options.onTurnSettled({
+              turnId,
+              ...details,
+              ...(turn?.stop ? { stop: turn.stop } : null),
+              ...(result === undefined
+                ? null
+                : {
+                    result: {
+                      text: result,
+                      stopReason: outcome === "complete" ? "stop" : outcome,
+                      ...(turn?.sender ? { respondsToSessionId: turn.sender } : null),
+                    },
+                  }),
+            });
+          const current = hydrate(yield* run("snapshot", () => session.snapshot()));
+          yield* storage.updateMetadata(sessionId, {
+            modifiedAt: lastCompletedAt,
+            messageCount: current.messages.length,
+          });
+          yield* changed;
+        });
+        yield* finish.pipe(
+          Effect.ensuring(
+            Effect.gen(function* () {
+              yield* admissions.withPermit(
+                Effect.gen(function* () {
+                  turns.delete(turnId);
+                  outcomes.set(turnId, outcome);
+                  yield* savePending().pipe(
+                    Effect.catch((error) =>
+                      Effect.logError("Could not persist integration settlement", error),
+                    ),
+                  );
+                }),
+              );
+              if (outcomes.size > 64)
+                for (const id of outcomes.keys()) {
+                  outcomes.delete(id);
+                  break;
+                }
+              if (turn?.lease)
+                yield* Scope.close(turn.lease, Exit.void).pipe(Effect.forkIn(cleanupScope));
+            }),
+          ),
+        );
+      }
+    }
+  });
+  const observe = session.observe?.bind(session);
+  const feed = (channel: "updates" | "lifecycle") =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const controller = yield* Effect.acquireRelease(
+          Effect.sync(() => new AbortController()),
+          (c) => Effect.sync(() => c.abort()),
+        );
+        if (!observe) return Stream.empty;
+        return Stream.fromAsyncIterable(observe(channel, controller.signal), (error) =>
+          runtimeError(channel, error),
+        );
+      }),
+    );
+  if (retain) {
+    // Reconcile only this explicitly opened owner. A receipt alone does not prove a final answer.
+    if (turns.size) {
+      const state = hydrate(yield* run("reconnect", () => session.snapshot()));
+      for (const id of turns.keys()) {
+        if (executingIds.includes(id)) continue;
+        const result = state.messages.findLast(
+          (item) => item.role === "assistant" && item.turnId === id,
+        );
+        const receipt = yield* run("receipt", async () => session.receipt?.(id));
+        if (receipt === "canceled")
+          yield* Queue.offer(events, { type: "settled", turnId: id, outcome: "aborted" });
+        else if (receipt === "consumed" && result && !state.streaming)
+          yield* Queue.offer(events, {
+            type: "settled",
+            turnId: id,
+            outcome: "complete",
+            result: result.text,
+          });
+      }
+    }
+    yield* Stream.fromQueue(events).pipe(
+      Stream.runForEach((event) =>
+        publish(event).pipe(
+          Effect.catch((error) => Effect.logError("Integration event failed", error)),
+        ),
+      ),
+      Effect.forkScoped,
+    );
+    // Independent subscriptions must also settle headless turns, without a renderer consumer.
+    if (observe)
+      yield* feed("updates").pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.catch((error) =>
+          Queue.offer(events, { type: "disconnected", message: error.message }),
+        ),
+        Effect.forkScoped,
+      );
+  }
+  const updateStream: CakeSessionHandle["updates"] =
+    observe && !retain
+      ? feed("updates").pipe(
+          Stream.mapEffect((event) =>
+            Effect.try({
+              try: (): PiSessionUpdate => {
+                if (event.type === "snapshot")
+                  return { _tag: "Snapshot", snapshot: project(event.snapshot) };
+                if (event.type === "presentation")
+                  return { _tag: "Event", event: presentation(event.event) };
+                throw new Error(event.message ?? "Unexpected event");
+              },
+              catch: (error) => runtimeError("updates", error),
+            }),
+          ),
+        )
+      : Stream.unwrap(
+          Effect.gen(function* () {
+            const subscription = yield* PubSub.subscribe(updates);
+            const first: PiSessionUpdate = { _tag: "Snapshot", snapshot: yield* snapshot() };
+            return Stream.succeed(first).pipe(Stream.concat(Stream.fromSubscription(subscription)));
+          }),
+        );
+  const lifecycleStream: CakeSessionHandle["lifecycle"] =
+    observe && !retain
+      ? feed("lifecycle").pipe(
+          Stream.mapEffect((event) =>
+            Schema.decodeUnknownEffect(ConversationLifecycle)(
+              event.type === "presentation" ? event.event : undefined,
+            ),
+          ),
+          Stream.mapError((error) => runtimeError("lifecycle", error)),
+        )
+      : Stream.unwrap(
+          Effect.gen(function* () {
+            const subscription = yield* PubSub.subscribe(lifecycle);
+            const state = hydrate(yield* run("lifecycle", () => session.snapshot()));
+            return Stream.succeed<ConversationLifecycle>({
+              _tag: "Runtime",
+              sessionId,
+              ready: true,
+              streaming: state.streaming,
+              activeTurnIds: (state.activeTurnIds ?? active()).map((id) => TurnId.make(id)),
+            }).pipe(Stream.concat(Stream.fromSubscription(subscription)));
+          }),
+        );
+  const submit = Effect.fn("Integrations.submit")(function* (input: Admission) {
+    const { delivery, turnId, text, internal } = input;
+    if (closed) return yield* unsupported("sending to a closed session");
+    if (delivery === "steer" && !capabilities?.steer) return yield* unsupported("steer");
+    if (delivery === "follow-up" && !capabilities?.queue) return yield* unsupported("queue");
+    if (input.attachments.length && !capabilities?.attachments)
+      return yield* unsupported("attachments");
+    const accept = run("submit", (signal) => session.submit(sdkInput(input), signal));
+    if (!retain) return (yield* accept) ?? turnId;
+    if (turns.has(turnId) || outcomes.has(turnId)) return turnId;
+    const checkReceipt = () => run("receipt", async () => session.receipt?.(turnId));
+    if (!input.human && session.receipt && (yield* checkReceipt())) return turnId;
+    const sender = parseCrossSessionMessage(text)?.metadata.sender.sessionId;
+    const lease = yield* Scope.make();
+    let accepted = false;
+    const admit = Effect.gen(function* () {
+      if (turns.has(turnId) || outcomes.has(turnId)) return;
+      yield* retain().pipe(
+        Effect.provideService(Scope.Scope, lease),
+        Effect.mapError((e) => runtimeError("retain", e)),
+      );
+      turns.set(turnId, { lease, ...(sender ? { sender } : null) });
+      const response = yield* accept.pipe(
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            const receipt = yield* checkReceipt();
+            if (receipt !== "consumed" && receipt !== "pending") return yield* error;
+            return turnId;
+          }),
+        ),
+      );
+      if (response && response !== turnId)
+        return yield* runtimeError("submit", "Wrong turn ID returned by integration");
+      accepted = true;
+      yield* savePending().pipe(
+        Effect.catch((error) => Effect.logError("Could not persist accepted turn metadata", error)),
+      );
+      status = { ...status, workingStartedAt: yield* Clock.currentTimeMillis, pending: true };
+      yield* PubSub.publish(updates, {
+        _tag: "Event",
+        event: { type: "turn-accepted", sessionId, turnId, delivery },
+      });
+      yield* PubSub.publish(lifecycle, {
+        _tag: "TurnAccepted",
+        sessionId,
+        turnId: TurnId.make(turnId),
+        delivery,
+      });
+      yield* activity;
+    });
+    const serialized = admissions.withPermit(admit);
+    const admission = options.admitTurn
+      ? options.admitTurn(
+          { turnId, text, delivery, ...(internal ? { internal } : null) },
+          serialized,
+        )
+      : serialized;
+    yield* admission.pipe(
+      Effect.onExit(() =>
+        !accepted
+          ? Effect.gen(function* () {
+              if (turns.get(turnId)?.lease === lease) turns.delete(turnId);
+              yield* Scope.close(lease, Exit.void);
+            })
+          : Effect.void,
+      ),
+      Effect.mapError((e) => runtimeError("admit", e)),
+    );
+    return turnId;
+  });
+  const send = (
+    delivery: Admission["delivery"],
+    text: string,
+    attachments: Admission["attachments"] = [],
+    markdown = false,
+    presentationMode?: Admission["presentationMode"],
+    automaticTitle?: boolean,
+    responseMode?: Admission["responseMode"],
+  ) => {
+    const id = parseCrossSessionMessage(text)?.metadata.messageId;
+    return submit({
+      turnId: id ?? crypto.randomUUID(),
+      human: !id,
+      delivery,
+      text,
+      attachments,
+      markdown,
+      ...(presentationMode ? { presentationMode } : null),
+      ...(automaticTitle === undefined ? null : { automaticTitle }),
+      ...(responseMode ? { responseMode } : null),
+    });
+  };
+  const { configure, history, receipt, recover, fork } = session;
+  const handle: CakeSessionHandle = {
+    ...sessionCommands(session, binding, host, storage, active, changed),
+    ...(!session.extensions?.includes("notifySubagentCompletion")
+      ? {
+          notifySubagentCompletion: (value: Schema.Json, completionId?: string) => {
+            const input = subagentCompletionInput(value, completionId);
+            return submit({
+              turnId: completionId ?? crypto.randomUUID(),
+              text: input.text,
+              attachments: [],
+              markdown: false,
+              delivery: capabilities?.queue ? "follow-up" : "prompt",
+              internal: input.internal,
+            }).pipe(Effect.asVoid);
+          },
+        }
+      : null),
+    profile: options.profile._tag,
+    reviewChat: options.profile._tag === "DiscussionSession" && runtime.reportOnly === true,
+    snapshot,
+    updates: updateStream,
+    lifecycle: lifecycleStream,
+    submit,
+    prompt: (...args) => send("prompt", ...args),
+    followUp: (text, files, markdown, mode, response) =>
+      send("follow-up", text, files, markdown, mode, undefined, response),
+    steer: (text, files, markdown, mode, response) =>
+      send("steer", text, files, markdown, mode, undefined, response),
+    abort: (stop) =>
+      run("stop", async () => {
+        if (stop) for (const item of turns.values()) item.stop = stop;
+        await session.stop(stop ? object(stop) : undefined);
+      }),
+    ...(receipt
+      ? { inputReceipt: (id: string) => run("receipt", () => receipt.call(session, id)) }
+      : null),
+    recover: (inputs, paused = false) =>
+      recover
+        ? run("recover", () => recover.call(session, inputs.map(sdkInput), paused))
+        : unsupported("recovery"),
+    applyConfiguration: Effect.fn("Integrations.configure")(
+      function* (next) {
+        if ((next.integration ?? "pi") !== integrationId)
+          return yield* unsupported("changing an existing session integration");
+        if (!configure) return yield* unsupported("configuration");
+        yield* run("configure", () => configure.call(session, selection(next)));
+        if (retain) {
+          configuration = next;
+          yield* storage.updateMetadata(sessionId, { configuration });
+          yield* refreshIntegrationHost(host, configuration);
+        }
+      },
+      Effect.mapError((error) => runtimeError("configure", error)),
+    ),
+    ...(history
+      ? {
+          history: (cursor: string) =>
+            run("history", async () => {
+              const page = await history.call(session, cursor);
+              return {
+                parts: [...project(page).parts],
+                ...(page.cursor ? { cursor: page.cursor } : null),
+              };
+            }),
+        }
+      : null),
+    fork: Effect.fn("Integrations.fork")(
+      function* (id, title) {
+        if (!fork) return yield* unsupported("fork");
+        const result = yield* run("fork", () => fork.call(session, id, title));
+        const childId = retain ? crypto.randomUUID() : result.nativeRef;
+        if (retain)
+          yield* storage.bind({
+            sessionId: childId,
+            integration: integrationId,
+            ...(configuration ? { configuration } : null),
+            nativeRef: result.nativeRef,
+            createdAt: yield* Clock.currentTimeMillis,
+            sessionDirectory: runtime.sessionDir,
+            workingDirectory: runtime.cwd,
+            name: title,
+          });
+        const artifactPointers = yield* Schema.decodeUnknownEffect(
+          Schema.Array(artifactPointerSchema),
+        )(result.artifactPointers ?? []);
+        return { sessionId: childId, sessionFile: result.location ?? "", artifactPointers };
+      },
+      Effect.mapError((error) => runtimeError("fork", error)),
+    ),
+  };
+  const adopt = Effect.fn("Integrations.adopt")(function* () {
+    if (!retain) return;
+    for (const turn of turns.values()) {
+      if (turn.lease) continue;
+      const lease = yield* Scope.make();
+      turn.lease = lease;
+      yield* retain().pipe(Effect.provideService(Scope.Scope, lease));
+    }
+  }, admissions.withPermit);
+  return {
+    handle,
+    status: () => status,
+    active,
+    adopt,
+    executing: () => executingIds,
+    settlement: (id: string) =>
+      turns.has(id) ? ("running" as const) : (outcomes.get(id) ?? ("unknown" as const)),
+  };
+});

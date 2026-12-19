@@ -41,6 +41,12 @@ import { makeMcpSettingsLayer } from "../services/pi/McpSettings";
 import { makePiSettingsLive } from "../services/pi/live/PiSettingsLive";
 import { makeWidgetPackagesLive } from "../services/widgets/WidgetPackagesLive";
 import { makeCakeChatDurableLive } from "../services/pi-durable/CakeChatDurable";
+import { IntegrationRegistryLive, IntegrationSessionsLive } from "../layers/IntegrationSessions";
+import { IntegrationPluginsLive } from "../services/integrations/plugins/IntegrationPlugins";
+import {
+  makeSessionBindingStorageLive,
+  SessionBindingStorage,
+} from "../services/storage/SessionBindingStorage";
 import { makeCakeSessionRuntimesLive } from "../services/pi/CakeSessionRuntimes";
 import {
   createProjectSessionRuntime,
@@ -149,7 +155,9 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
   const applicationStorage = makeApplicationStorageLive(paths.state, paths.prompts);
   const scheduledMessageStorage = makeScheduledMessageStorageLive(paths.state);
   const automationStorage = makeAutomationStorageLive(paths.state);
+  const BindingsLive = makeSessionBindingStorageLive(paths.state);
   const StorageLive = Layer.mergeAll(
+    BindingsLive,
     applicationStorage,
     makeActivityHistoryLive(paths.state),
     makeProjectCanvasStorageLive(paths.state),
@@ -172,7 +180,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     makeSessionArchiveStorageLive(paths.resolvedProjectMetadata, {
       activeRoot: paths.piSessions,
       resolvedRoot: paths.piResolvedSessions,
-    }),
+    }).pipe(Layer.provide(BindingsLive)),
     makeArtifactStorageLive(paths.artifacts),
     makeWidgetBrowserOutputsLive(join(paths.artifacts, "browser-outputs")),
     makeMessageBoardStorageLive(paths.artifacts),
@@ -184,24 +192,37 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     CakeChatComposerPresence.layer,
   ).pipe(Layer.provide(BootstrapLive));
 
+  const ModelsLive = makePiModelsLive(paths.piAgent);
+  const DurableLive = makeCakeChatDurableLive(
+    createCoordinatorRuntime,
+    configureCakeSessionRuntime,
+  ).pipe(Layer.provide(StorageLive));
+  const NativeLive = makeCakeSessionRuntimesLive(createProjectSessionRuntime).pipe(
+    Layer.provide(Layer.merge(DurableLive, StorageLive)),
+  );
+  const RegistryLive = IntegrationRegistryLive.pipe(
+    Layer.provide(Layer.mergeAll(PlatformLive, ModelsLive, NativeLive)),
+  );
+  const PluginsLive = IntegrationPluginsLive(paths.state).pipe(
+    Layer.provide(Layer.merge(RegistryLive, BootstrapLive)),
+  );
+  const GitLive = makeGitLive();
   const PiLive = Layer.mergeAll(
-    makePiModelsLive(paths.piAgent),
+    ModelsLive,
+    DurableLive,
+    RegistryLive,
+    PluginsLive,
+    IntegrationSessionsLive.pipe(
+      Layer.provide(Layer.mergeAll(RegistryLive, StorageLive, NativeLive, GitLive)),
+    ),
     makeWidgetPackagesLive({ directory: join(paths.home, "widget-packages") }).pipe(
       Layer.provide(BootstrapLive),
     ),
     makePiSettingsLive(paths.piAgent).pipe(Layer.provide(BootstrapLive)),
     makeMcpSettingsLayer(paths.piAgent),
     makePiAgentResourcesLive(paths.piAgent),
-    makeCakeSessionRuntimesLive(createProjectSessionRuntime).pipe(
-      Layer.provideMerge(
-        makeCakeChatDurableLive(createCoordinatorRuntime, configureCakeSessionRuntime),
-      ),
-      Layer.provide(StorageLive),
-    ),
     AgentAvailability.layer,
   );
-
-  const GitLive = makeGitLive();
   const ManagedWorktreesCapabilityLive = ManagedWorktreesLive.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -363,8 +384,19 @@ export const makeBackendLive = <HostServices, HostError>(
         yield* startupDiagnostics.mark("backend-recovery-paused");
         return;
       }
-      const recoverable = (sessionId: string, turnId?: string) =>
-        recovery
+      const bindings = yield* SessionBindingStorage;
+      const recoverable = Effect.fn("Backend.recoverable")(function* (
+        sessionId: string,
+        turnId?: string,
+      ) {
+        const binding = yield* bindings.get(sessionId);
+        if (binding)
+          return (
+            binding.pendingTurns?.some(
+              (input) => turnId === undefined || input.turnId === turnId,
+            ) ?? false
+          );
+        return yield* recovery
           .get(sessionId)
           .pipe(
             Effect.map(
@@ -373,6 +405,7 @@ export const makeBackendLive = <HostServices, HostError>(
                 false,
             ),
           );
+      });
       yield* startupDiagnostics.measure(
         "session-families-initialize",
         sessionFamilies

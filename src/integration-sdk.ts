@@ -92,7 +92,11 @@ export interface IntegrationModels {
     readonly refresh?: boolean;
     readonly signal?: AbortSignal;
   }): Promise<IntegrationCatalog>;
-  validate?(selection: ModelSelection, signal?: AbortSignal): Promise<void>;
+  validate?(
+    selection: ModelSelection,
+    signal?: AbortSignal,
+    catalog?: IntegrationCatalog,
+  ): Promise<void>;
   authenticate?(request: {
     readonly provider: string;
     readonly action: "login" | "logout";
@@ -108,13 +112,17 @@ export interface IntegrationTool {
   readonly parameters: Options;
   execute(input: Options, signal?: AbortSignal): Promise<Json>;
 }
-export interface IntegrationHost {
+export interface IntegrationResources {
   readonly instructions: string;
   readonly skills?: readonly {
     readonly name: string;
     readonly description: string;
     readonly path: string;
   }[];
+}
+export interface IntegrationHost {
+  /** Read before each turn to pick up the current instructions and skill index. */
+  resources(): Promise<IntegrationResources>;
   readonly tools?: readonly IntegrationTool[];
   readonly workspace?: IntegrationWorkspace;
 }
@@ -176,9 +184,12 @@ export interface IntegrationQueue {
   sendNow?(turnId: string): Promise<void>;
 }
 export interface IntegrationSession {
+  /** Resolved native identity when the host did not request a specific session. */
+  readonly nativeRef?: string;
   /** Lazy feeds are an alternative to host.emit. Subscribe before yielding the initial state. */
   observe?(channel: "updates" | "lifecycle", signal: AbortSignal): AsyncIterable<IntegrationEvent>;
   /** Optional integration-specific extensions, distinct from standard session capabilities. */
+  readonly extensions?: readonly string[];
   invoke?(
     operation: string,
     args: readonly Json[],
@@ -186,7 +197,7 @@ export interface IntegrationSession {
   ): Promise<Json | undefined>;
   snapshot(): Promise<IntegrationSnapshot>;
   /** Resolve on durable acceptance, not completion. Reject unsupported delivery modes. */
-  submit(input: IntegrationInput): Promise<void | string>;
+  submit(input: IntegrationInput, signal?: AbortSignal): Promise<void | string>;
   stop(reason?: Options): Promise<void>;
   close(): Promise<void>;
   readonly queue?: IntegrationQueue;

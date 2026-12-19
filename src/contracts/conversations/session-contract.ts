@@ -715,7 +715,11 @@ export const extensionUiIntentSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("editor-text"), ...extensionEditorTextSchema.fields }),
 ]);
 
+import { IntegrationCapabilities } from "../integrations/plugins";
 export const conversationSnapshotSchema = Schema.Struct({
+  integration: Schema.optionalKey(Schema.String),
+  integrationCapabilities: Schema.optionalKey(IntegrationCapabilities),
+  options: Schema.optionalKey(Schema.JsonObject),
   workspacePath: stringMax(4_096),
   sessionId: stringRange(1, 256),
   sessionFile: stringMax(4_096),
@@ -773,6 +777,8 @@ export type PiSettings = typeof piSettingsSchema.Type;
 export type PiSettingUpdate = typeof piSettingUpdateSchema.Type;
 export type ConversationSnapshot = typeof conversationSnapshotSchema.Type;
 export interface PiSessionPreview {
+  readonly integration?: string;
+  readonly integrationCapabilities?: typeof IntegrationCapabilities.Type;
   readonly workspacePath: string;
   readonly sessionId: string;
   readonly sessionFile: string;
@@ -781,6 +787,8 @@ export interface PiSessionPreview {
   readonly contextMetadata?: SessionContextMetadata;
 }
 export interface PiSessionSummary {
+  readonly integration?: string;
+  readonly integrationUnavailable?: boolean;
   /** Request-local routing evidence from the catalog; not a public Session reference. */
   readonly sessionFile?: string;
   readonly id: string;

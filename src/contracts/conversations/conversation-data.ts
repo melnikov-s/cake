@@ -86,7 +86,11 @@ export const CakeSessionIdentity = Schema.TaggedUnion({
 export type CakeSessionIdentity = Schema.Schema.Type<typeof CakeSessionIdentity>;
 
 /** Complete validated renderer projection for one Conversation observation boundary. */
+import { IntegrationCapabilities } from "../integrations/plugins";
 export const ConversationSnapshot = Schema.Struct({
+  integration: Schema.optionalKey(Schema.String),
+  integrationCapabilities: Schema.optionalKey(IntegrationCapabilities),
+  options: Schema.optionalKey(Schema.JsonObject),
   sessionId: boundedId,
   sessionFile: Schema.String,
   sessionListed: Schema.optionalKey(Schema.Boolean),

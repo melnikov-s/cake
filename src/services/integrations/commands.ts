@@ -1,0 +1,282 @@
+import { Effect, Schema } from "effect";
+import { CakeChatMemoryHealResult } from "../../contracts/cake-chats/memory-heal";
+import { IdleCompactionResult } from "../../contracts/project-sessions/session-compaction";
+import {
+  PiPendingMessages,
+  PiQueuedMessages,
+} from "../../contracts/conversations/pending-message-data";
+import { SessionModelSwitchStatus } from "../../contracts/conversations/session-model-switch";
+import { QueuedSessionCommandReceipt } from "../../contracts/conversations/session-query-data";
+import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { SideChatHistory } from "../pi/side-chat-history";
+import { PiSessionError, type CakeSessionHandle } from "../pi/CakeSessionRuntimes";
+import { toJsonValue } from "../../utils/to-json-value";
+import type {
+  IntegrationSession,
+  IntegrationHost,
+  SessionBinding,
+  IntegrationInput,
+} from "../../integration-sdk";
+import type { IntegrationAction } from "./actions";
+import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
+
+export function runtimeError(operation: string, cause: unknown) {
+  return cause instanceof PiSessionError
+    ? cause
+    : new PiSessionError({
+        operation,
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+}
+export function run<A>(operation: string, f: (signal: AbortSignal) => Promise<A>) {
+  return Effect.tryPromise({ try: f, catch: (error) => runtimeError(operation, error) });
+}
+export const unsupported = (operation: string) =>
+  Effect.fail(runtimeError(operation, `This integration does not support ${operation}`));
+
+const scheduledReceipt = Schema.UndefinedOr(
+  Schema.Union([
+    Schema.Struct({ status: Schema.Literal("consumed"), consumedAt: Schema.Number }),
+    Schema.Struct({ status: Schema.Literal("pending") }),
+    Schema.Struct({ status: Schema.Literal("canceled") }),
+    Schema.Struct({ status: Schema.Literal("failed"), message: Schema.String }),
+  ]),
+);
+const reviewContext = Schema.Struct({
+  sessionId: Schema.String,
+  sessionFile: Schema.String,
+  leafId: Schema.optionalKey(Schema.String),
+  systemPrompt: Schema.optionalKey(Schema.String),
+  activeTools: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+  model: Schema.optionalKey(Schema.Struct({ provider: Schema.String, id: Schema.String })),
+});
+const invocation = Schema.Struct({
+  json: Schema.Json,
+  text: Schema.String,
+  content: Schema.mutable(
+    Schema.Array(
+      Schema.Union([
+        Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+        Schema.Struct({
+          type: Schema.Literal("image"),
+          data: Schema.String,
+          mimeType: Schema.Literals(["image/png", "image/jpeg", "image/webp", "image/gif"]),
+        }),
+      ]),
+    ),
+  ),
+  details: Schema.Json,
+  structuredContent: Schema.Json,
+});
+
+function pending(items: readonly IntegrationInput[]): PiPendingMessages {
+  return Schema.decodeUnknownSync(PiPendingMessages)({
+    items: items.map(({ text, delivery, turnId, metadata }, i) => {
+      const cross = parseCrossSessionMessage(text);
+      return {
+        itemId: turnId,
+        ...(metadata?.itemId ? null : { turnId, partId: turnId }),
+        position: i + 1,
+        state: "queued",
+        ...(cross ? { crossSession: cross.metadata } : null),
+        ...metadata,
+        text,
+        lane: delivery === "steer" ? "steering" : "follow-up",
+      };
+    }),
+  });
+}
+
+type Commands = Pick<
+  CakeSessionHandle,
+  | Exclude<IntegrationAction, "setRuntimeSetting">
+  | "setPiSetting"
+  | "listQueuedMessages"
+  | "pendingMessages"
+  | "setQueuePaused"
+  | "updateQueuedMessage"
+  | "removeQueuedMessage"
+>;
+export function sessionCommands(
+  session: IntegrationSession,
+  binding: SessionBinding,
+  host: IntegrationHost,
+  storage: SessionBindingStorage["Service"],
+  active: () => string[],
+  changed: Effect.Effect<void, unknown>,
+): Commands {
+  const { queue } = session;
+  const supports = (action: IntegrationAction) => session.extensions?.includes(action) === true;
+  const command = <A>(
+    action: IntegrationAction,
+    schema: Schema.Decoder<A>,
+    args: readonly unknown[],
+  ) => {
+    const invoke = session.invoke?.bind(session);
+    if (!invoke || !supports(action)) return unsupported(action);
+    return run(action, (signal) =>
+      invoke(
+        action,
+        args.map((value) => (value === undefined ? null : toJsonValue(value))),
+        signal,
+      ),
+    ).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(schema)),
+      Effect.mapError((error) => runtimeError(action, error)),
+    );
+  };
+  const send = (action: IntegrationAction, ...args: readonly unknown[]) =>
+    command(action, Schema.Void, args);
+  const list = () =>
+    queue ? run("queue", () => queue.list()) : Effect.succeed<readonly IntegrationInput[]>([]);
+  const visible = (item: IntegrationInput) =>
+    Schema.is(Schema.String)(item.metadata?.queueText) ? item.metadata.queueText : item.text;
+  const queued = () =>
+    list().pipe(
+      Effect.map((items) => ({
+        steering: items.filter((i) => i.delivery === "steer").map(visible),
+        followUp: items.filter((i) => i.delivery === "follow-up").map(visible),
+      })),
+    );
+  const update = (
+    action: IntegrationAction,
+    args: readonly unknown[],
+    operation?: () => Promise<void>,
+  ) =>
+    operation
+      ? run(action, operation).pipe(Effect.andThen(queued))
+      : command(action, PiQueuedMessages, args);
+  const change = (action: string, operation?: () => Promise<void>) =>
+    operation ? run(action, operation).pipe(Effect.andThen(queued)) : unsupported(action);
+  const clear = (steering: boolean) =>
+    update(
+      steering ? "cancelSteering" : "clearQueue",
+      [],
+      queue && !supports(steering ? "cancelSteering" : "clearQueue")
+        ? async () => {
+            for (const item of await queue.list())
+              if (!steering || item.delivery === "steer") await queue.remove(item.turnId);
+          }
+        : undefined,
+    );
+
+  return {
+    switchModel: (...args) => command("switchModel", SessionModelSwitchStatus, args),
+    modelSwitchStatus: () =>
+      supports("modelSwitchStatus")
+        ? command("modelSwitchStatus", Schema.UndefinedOr(SessionModelSwitchStatus), []).pipe(
+            Effect.orDie,
+          )
+        : Effect.succeed(undefined),
+    exportSideChatHistory: () => command("exportSideChatHistory", SideChatHistory, []),
+    importSideChatHistory: (input) =>
+      command("importSideChatHistory", Schema.Struct({ importedMessages: Schema.Int }), [input]),
+    currentTurnIds: () =>
+      supports("currentTurnIds")
+        ? command("currentTurnIds", Schema.Array(Schema.String), []).pipe(Effect.orDie)
+        : Effect.sync(active),
+    admittedDigestIds: () =>
+      supports("admittedDigestIds")
+        ? command("admittedDigestIds", Schema.Array(Schema.String), [])
+        : Effect.succeed([]),
+    cancelScheduledInput: (id) =>
+      supports("cancelScheduledInput")
+        ? send("cancelScheduledInput", id)
+        : queue
+          ? run("cancelScheduledInput", () => queue.remove(id))
+          : unsupported("cancelScheduledInput"),
+    scheduledInputReceipt: (id) =>
+      supports("scheduledInputReceipt")
+        ? command("scheduledInputReceipt", scheduledReceipt, [id])
+        : run("scheduledInputReceipt", async () => {
+            if (!session.receipt)
+              throw new Error("This integration cannot verify scheduled input receipts");
+            const status = await session.receipt(id);
+            return !status
+              ? undefined
+              : status === "consumed"
+                ? { status, consumedAt: Date.now() }
+                : { status };
+          }),
+    hasAdmittedInput: (id) =>
+      supports("hasAdmittedInput")
+        ? command("hasAdmittedInput", Schema.Boolean, [id])
+        : run("hasAdmittedInput", async () => !!(await session.receipt?.(id))),
+    listQueuedMessages: queued,
+    pendingMessages: () => list().pipe(Effect.map(pending)),
+    reorderPendingMessage: (input) =>
+      supports("reorderPendingMessage")
+        ? command("reorderPendingMessage", PiPendingMessages, [input])
+        : queue?.move
+          ? run("reorderPendingMessage", async () => {
+              const rest = (await queue.list()).filter((i) => i.turnId !== input.itemId);
+              await queue.move?.(input.itemId, rest[input.position - 1]?.turnId);
+              return pending(await queue.list());
+            })
+          : unsupported("reorderPendingMessage"),
+    clearQueue: () => clear(false),
+    cancelSteering: () => clear(true),
+    updateQueuedMessage: (id, text) =>
+      change("updateQueuedMessage", queue?.edit?.bind(queue, id, text)),
+    setQueuePaused: (paused) =>
+      queue?.pause ? run("pause", queue.pause.bind(queue, paused)) : unsupported("pause"),
+    removeQueuedMessage: (id) => change("removeQueuedMessage", queue?.remove.bind(queue, id)),
+    steerQueuedMessage: (id) => update("steerQueuedMessage", [id]),
+    sendQueuedMessageNow: (id) =>
+      update("sendQueuedMessageNow", [id], id ? queue?.sendNow?.bind(queue, id) : undefined),
+    editMessage: (...args) => send("editMessage", ...args),
+    setUserMessageMarkdown: (...args) => send("setUserMessageMarkdown", ...args),
+    queueCommand: (input) => command("queueCommand", QueuedSessionCommandReceipt, [input]),
+    inspectSession: (query) => command("inspectSession", Schema.Json, [query]),
+    executeCommand: (...args) => command("executeCommand", Schema.UndefinedOr(Schema.String), args),
+    setModel: (provider, modelId) =>
+      !supports("setModel") && session.configure
+        ? run("configure", session.configure.bind(session, { provider, modelId }))
+        : send("setModel", provider, modelId),
+    setFastMode: (enabled) => send("setFastMode", enabled),
+    setThinkingLevel: (level) => send("setThinkingLevel", level),
+    setPiSetting: (update) => send("setRuntimeSetting", update),
+    navigate: (...args) => send("navigate", ...args),
+    compact: (...args) => send("compact", ...args),
+    compactMemory: () => send("compactMemory"),
+    retryMemory: () => send("retryMemory"),
+    memoryHeal: (request) => command("memoryHeal", CakeChatMemoryHealResult, [request]),
+    trimMemoryContext: (drop) => send("trimMemoryContext", drop),
+    compactIfIdle: (...args) => command("compactIfIdle", IdleCompactionResult, args),
+    toolPruneIfIdle: () => command("toolPruneIfIdle", IdleCompactionResult, []),
+    rename: (name, onlyIfUnnamed) =>
+      supports("rename")
+        ? send("rename", name, onlyIfUnnamed)
+        : Effect.gen(function* () {
+            if (onlyIfUnnamed && (yield* storage.get(binding.sessionId))?.name) return;
+            yield* storage.updateMetadata(binding.sessionId, { name });
+            yield* changed;
+          }).pipe(Effect.mapError((error) => runtimeError("rename", error))),
+    toolPrune: (id) =>
+      command(
+        "toolPrune",
+        Schema.Struct({ sessionId: Schema.String, sessionFile: Schema.String }),
+        [id],
+      ),
+    reviewParentContext: () => command("reviewParentContext", reviewContext, []),
+    notifySubagentCompletion: (...args) => send("notifySubagentCompletion", ...args),
+    reload: () => send("reload"),
+    publishSessionChanged: () =>
+      supports("publishSessionChanged")
+        ? send("publishSessionChanged")
+        : changed.pipe(Effect.mapError((error) => runtimeError("publishSessionChanged", error))),
+    callCakeOperation: (name, input) => {
+      if (supports("callCakeOperation"))
+        return command("callCakeOperation", Schema.Json, [name, input]);
+      const cake = host.tools?.find((tool) => tool.name === "cake");
+      return cake
+        ? run("callCakeOperation", (signal) => cake.execute({ command: name, input }, signal)).pipe(
+            Effect.map(toJsonValue),
+          )
+        : unsupported("callCakeOperation");
+    },
+    callCakeTool: (...args) => command("callCakeTool", invocation, args),
+    dispatchExtensionCompanionAction: (...args) =>
+      send("dispatchExtensionCompanionAction", ...args),
+  };
+}
