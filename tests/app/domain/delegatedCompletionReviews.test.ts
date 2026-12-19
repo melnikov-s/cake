@@ -20,6 +20,7 @@ import {
   WorktreeLandingCoordinator,
   WorktreeLandingCoordinatorLive,
 } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
+import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 
@@ -98,6 +99,7 @@ function fixture(items: readonly ProjectTodo[], relationships: readonly SessionR
       sessionDirectory: "/sessions",
       resolvedSessionDirectory: "/resolved",
     }),
+    fakeManagedWorktrees(),
     WorktreeLandingCoordinatorLive,
   );
   return {

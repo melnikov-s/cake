@@ -3458,6 +3458,8 @@ const projectChatTodos: VisualCaptureScenario = {
       name: "Focus to-do: Startup investigation",
       exact: true,
     });
+    // The row action pill accepts pointer events only while hovered or focused.
+    await workspace.getByRole("button", { name: "Startup investigation", exact: true }).hover();
     await selected.click();
     await expect(selected).toHaveAttribute("aria-pressed", "true");
     if (state === "reply-context") {
@@ -3849,12 +3851,24 @@ const projectChatAttentionResults: VisualCaptureScenario = {
   name: "project-chat-attention-results",
   description:
     "Needs attention rows titled by to-do, hiding generic held-result reasons and keeping custom ones",
-  states: ["panel", "pills"],
+  states: ["panel", "pills", "merge-details"],
   async seed(paths, theme) {
     await projectChatAttention.seed(paths, theme);
     const file = join(paths.cakeHome, "state", "application.json");
     const application = JSON.parse(await readFile(file, "utf8"));
     const items = application.data.projects[0].todos.items;
+    items.push({
+      id: "00000000-0000-4000-8000-000000000020",
+      title: "Reduce startup time",
+      description: "Cached project settings. Startup dropped from 4.2 to 1.8 seconds.",
+      status: "",
+      state: "open",
+      needsAttention: true,
+      attentionReason:
+        "Task completed without automatic landing. No validated merge readiness was declared. If the task should land, complete fresh validation and declare readiness in a new turn.",
+      revision: 0,
+      associations: [{ kind: "source", ref: "README.md", title: "Startup benchmarks" }],
+    });
     for (const [suffix, title, attentionReason] of [
       ["21", "Clean up title-bar icons", "Open linked result"],
       ["22", "Queued attention items", "Open result: Queued attention items"],
@@ -3873,16 +3887,24 @@ const projectChatAttentionResults: VisualCaptureScenario = {
       });
     await writeFile(file, JSON.stringify(application));
   },
-  async prepare(page) {
+  async prepare(page, state) {
     await projectChatTodos.prepare(page, "open");
     const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
     await expect(
       workspace.locator('[data-todo-id][data-todo-section="Needs attention"]'),
-    ).toHaveCount(4);
+    ).toHaveCount(5);
+    const row = workspace.locator('[data-todo-id="00000000-0000-4000-8000-000000000020"]');
+    await expect(row.getByText(/Cached project settings/)).toBeVisible();
+    const reason = row.getByText(/No validated merge readiness/);
+    await expect(reason).toHaveCount(0);
+    if (state === "merge-details") {
+      await row.getByRole("button", { name: "Reduce startup time", exact: true }).click();
+      await expect(reason).toBeVisible();
+    }
     await page.mouse.move(1, 1);
   },
   region: (page, state) =>
-    state === "panel"
+    state !== "pills"
       ? page.getByRole("complementary", { name: "Workspace", exact: true })
       : page.locator('[data-slot="side-chat-layout"]'),
 };

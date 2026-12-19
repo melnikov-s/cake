@@ -12,6 +12,7 @@ import { ContextMenu, type ContextMenuItem } from "@/components/ui/context-menu"
 import { formatSnoozeDeadline, snoozeTimeZone } from "../lib/project-todo-snooze";
 import { ProjectTodoWorkLink } from "./project-todo-work-link";
 import { ProjectTodoSnoozePicker } from "./project-todo-snooze-picker";
+import { isRoutineMergeReview } from "../../contracts/worktrees/completion-review";
 import { ProjectTodoAttentionEditor } from "./project-todo-attention-editor";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "./ai-elements/markdown";
@@ -364,6 +365,14 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
             </Markdown>
           </div>
         )}
+        {expanded &&
+          attention &&
+          item.attentionReason &&
+          isRoutineMergeReview(item.attentionReason.trim()) && (
+            <p className="mt-1.5 min-w-0 break-words text-xs leading-4 text-muted-foreground">
+              {item.attentionReason}
+            </p>
+          )}
         {attentionDetail && (
           <p className="mt-1.5 min-w-0 break-words rounded-md bg-attention/15 px-2 py-1 text-xs leading-4 text-foreground">
             {attentionDetail}

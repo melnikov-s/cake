@@ -604,7 +604,7 @@ export function planDelegatedReviews(state: ApplicationStateValue) {
 export const reviewDelegatedResult = Effect.fn("ProjectTodos.reviewDelegatedResult")(function* <
   E,
   R,
->(plan: DelegatedReviewPlan, isOutstanding: Effect.Effect<boolean, E, R>) {
+>(plan: DelegatedReviewPlan, assess: Effect.Effect<"skip" | "review" | "clean", E, R>) {
   const application = yield* ApplicationState;
   const { input, owner } = plan;
   const { sessionId, id, reason } = input;
@@ -618,13 +618,9 @@ export const reviewDelegatedResult = Effect.fn("ProjectTodos.reviewDelegatedResu
   const matches = (item: ProjectTodo) =>
     item === owner.item ||
     (projectTodoSessionIds(item).includes(sessionId) && matchesCompletionReview(item, input));
-  if (
-    !current ||
-    current.scope !== owner.scope ||
-    !matches(current.item) ||
-    !(yield* isOutstanding)
-  )
-    return;
+  if (!current || current.scope !== owner.scope || !matches(current.item)) return;
+  const disposition = yield* assess;
+  if (disposition === "skip") return;
   yield* change(owner.scope, (value, current) => {
     const latest = ownership(current);
     if (!latest || latest.scope !== owner.scope || !matches(latest.item))
@@ -632,9 +628,11 @@ export const reviewDelegatedResult = Effect.fn("ProjectTodos.reviewDelegatedResu
     const updated = commit(
       latest.item,
       {
-        needsAttention: true,
-        attentionReason: reason,
-        attentionRequestId: id,
+        // Record a clean decision once so unrelated snapshot changes don't recheck Git
+        // or attribute later work in this checkout to the completed task.
+        ...(disposition === "review"
+          ? { needsAttention: true, attentionReason: reason, attentionRequestId: id }
+          : null),
         completionReviews: { ...latest.item.completionReviews, [sessionId]: id },
       },
       "agent",

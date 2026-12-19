@@ -119,6 +119,7 @@ function fixture(
     afterGitWait?: Effect.Effect<void>;
     cancelWait?: Effect.Effect<void, ManagedWorktreeError>;
     statusWait?: Effect.Effect<void>;
+    checkout?: "clean" | "dirty" | "merging" | "rebasing" | "error";
     queue?: Effect.Success<ReturnType<typeof makeWorktreeLandingQueue>>;
     failStorageWrites?: () => boolean;
     /** The owner's User/Delegated purpose; Project Chat launches are delegated. */
@@ -279,19 +280,23 @@ function fixture(
     }),
     fakeManagedWorktrees({
       status: () =>
-        Effect.succeed({
-          record: currentRecord,
-          targetBranch: "main",
-          dirtyCount: 0,
-          aheadCount: options.recovery ? 0 : 1,
-          behindCount: 0,
-          merged: false,
-          targetDirty: false,
-          targetOnBranch: true,
-          merging: false,
-          rebasing: false,
-          squashMessageReady: false,
-        }).pipe(Effect.tap(() => options.statusWait ?? Effect.void)),
+        options.checkout === "error"
+          ? Effect.fail(
+              new ManagedWorktreeError({ operation: "status", message: "Git unavailable" }),
+            )
+          : Effect.succeed({
+              record: currentRecord,
+              targetBranch: "main",
+              dirtyCount: options.checkout === "dirty" ? 1 : 0,
+              aheadCount: options.checkout || options.recovery ? 0 : 1,
+              behindCount: 0,
+              merged: false,
+              targetDirty: false,
+              targetOnBranch: true,
+              merging: options.checkout === "merging",
+              rebasing: options.checkout === "rebasing",
+              squashMessageReady: false,
+            }).pipe(Effect.tap(() => options.statusWait ?? Effect.void)),
       headState: () => Effect.sync(() => ({ head, changedFiles, merging: false, rebasing: false })),
       records: () =>
         Effect.sync(() => [
@@ -986,6 +991,42 @@ it.effect("flags a prolonged source-idle wait, not exhausted result delivery", (
       "waiting for the worktree to become available",
     );
     expect(test.events).toEqual([]);
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect.each(["clean", "dirty", "merging", "rebasing", "error"] as const)(
+  "delivers a diagnostic result and skips merge attention only for a verified clean checkout (%s)",
+  (checkout) => {
+    const test = fixture({ checkout });
+    return Effect.gen(function* () {
+      yield* trackOwner;
+      const storage = yield* SessionFamilyStorage;
+      yield* storage.recordTurn(launchTurn);
+      yield* (yield* ownerTurnHooks()).onTurnSettled(taskAnswer);
+      yield* test.reconcile;
+      yield* retainNotification((yield* storage.state()).turns[0]!);
+      yield* test.reconcile;
+      expect((yield* storage.state()).completionInbox?.[0]?.summary).toBe(taskAnswer.result.text);
+      const item = yield* tracked;
+      expect(item.needsAttention).toBe(checkout !== "clean");
+      if (checkout === "clean") {
+        expect(item.attentionReason).toBeUndefined();
+        expect(item.completionReviews?.owner).toBe("delegated-completion:turn");
+      }
+    }).pipe(Effect.provide(test.layer));
+  },
+);
+
+it.effect("skips a manual merge prompt for a clean declaration while auto-merge is off", () => {
+  const test = fixture({ checkout: "clean" });
+  return Effect.gen(function* () {
+    yield* trackOwner;
+    yield* (yield* SessionFamilyStorage).recordTurn(launchTurn);
+    yield* report(target, readiness);
+    yield* (yield* ownerTurnHooks()).onTurnSettled(taskAnswer);
+    yield* test.reconcile;
+    expect((yield* tracked).needsAttention).toBe(false);
+    expect((yield* requests)[0]?.readyToMerge).toBe(true);
   }).pipe(Effect.provide(test.layer));
 });
 

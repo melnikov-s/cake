@@ -1156,6 +1156,25 @@ it("labels Needs attention rows by title and shows only informative reasons bene
   expect(custom).toContain("Choose sidebar or tabs");
 });
 
+it("keeps saved merge instructions behind the row disclosure without hiding the summary", async () => {
+  const item = {
+    ...todo(100),
+    needsAttention: true,
+    description: "Startup now takes 2 seconds.",
+    attentionReason:
+      "Task completed without automatic landing. No validated merge readiness was declared. If the task should land, complete fresh validation and declare readiness in a new turn.",
+  };
+  using fixture = renderTodos(false, {
+    todos: { ...emptyProjectTodos(), items: [item] },
+    sessions: [],
+  });
+  const list = todoSection("Needs attention to-dos");
+  expect(list.getByText(item.description)).toBeDefined();
+  expect(screen.queryByText(item.attentionReason)).toBeNull();
+  await fixture.user.click(list.getByRole("button", { name: item.title }));
+  expect(list.getByText(item.attentionReason)).toBeDefined();
+});
+
 it("places Focus above the other four sections without duplicating focused rows", async () => {
   using fixture = renderTodos(false, {
     todos: {

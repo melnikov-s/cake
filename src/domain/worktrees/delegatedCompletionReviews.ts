@@ -4,6 +4,8 @@ import type {
   SessionFamilyDocument,
   SessionRelationship,
 } from "../../contracts/session-families/session-family-document";
+import { completionPrefix, mergeReview } from "../../contracts/worktrees/completion-review";
+import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
@@ -37,6 +39,7 @@ interface ReviewDecision {
   readonly workspacePath: string;
   readonly settledAt: string | null;
   readonly reason: string;
+  readonly checkForChanges: boolean;
   readonly availableAt?: number;
 }
 
@@ -66,14 +69,13 @@ function decision(
           : undefined);
     const reason =
       declaration?.message ??
-      (block
-        ? `Auto-merge unavailable: ${block}.`
-        : "No validated merge readiness was declared. If the task should land, complete fresh validation and declare readiness in a new turn.");
+      (block ? `Auto-merge unavailable: ${block}.` : mergeReview.missingReadiness);
     return {
       id: `delegated-completion:${taskCompletion.turnId}`,
       workspacePath: taskCompletion.workspacePath,
       settledAt: taskCompletion.settledAt,
-      reason: `Task completed without automatic landing. ${reason}`,
+      reason: completionPrefix + reason,
+      checkForChanges: !declaration?.outcome && declaration?.state !== "failed",
     };
   }
   const latest = requests.at(-1);
@@ -138,19 +140,12 @@ function decision(
       "Auto-merge repair was interrupted before fresh validated readiness. Inspect the worktree before retrying.";
   else if (request.state === "failed" || request.state === "canceled")
     reason = `Review the worktree before proceeding. ${request.outcome?.message ?? request.message ?? "Automatic landing did not finish."}`;
-  else if (project.settings?.worktreeLanding === "pull-request")
-    reason =
-      "Review the completed work and follow the project’s pull request process; Cake cannot merge it.";
-  else if (request.runId !== landing.autoMergeRunId)
-    reason =
-      "Review the worktree. Auto-merge authorization expired at restart; fresh readiness is required for automatic landing.";
+  else if (project.settings?.worktreeLanding === "pull-request") reason = mergeReview.pullRequest;
+  else if (request.runId !== landing.autoMergeRunId) reason = mergeReview.expired;
   else if (!isDirectProjectChatDelegation(document, request, projectChatSessionId(projectPath)))
-    reason =
-      "Review and merge manually if appropriate; this task was not directly delegated by Project Chat.";
-  else if (!preference?.enabled)
-    reason = "Auto-merge is off. Review the changes and merge manually if appropriate.";
-  else if (request.epoch !== preference.epoch)
-    reason = "Review the worktree. Auto-merge authorization changed; fresh readiness is required.";
+    reason = mergeReview.indirect;
+  else if (!preference?.enabled) reason = mergeReview.disabled;
+  else if (request.epoch !== preference.epoch) reason = mergeReview.changed;
   else if (
     settledAt !== null &&
     (request.message === "Waiting for session to become idle" ||
@@ -158,8 +153,7 @@ function decision(
   ) {
     availableAt = Date.parse(settledAt) + LANDING_GRACE_MS;
     if (!Number.isFinite(availableAt)) return;
-    reason =
-      "Review the completed work; auto-merge is still waiting for the worktree to become available.";
+    reason = mergeReview.waiting;
   }
   return reason
     ? {
@@ -167,6 +161,7 @@ function decision(
         workspacePath: request.workspacePath,
         settledAt,
         reason,
+        checkForChanges: request.state === "ready" && !request.outcome && availableAt === undefined,
         ...(availableAt === undefined ? null : { availableAt }),
       }
     : undefined;
@@ -209,7 +204,7 @@ function planReviews({ document, application, landing }: ReviewInputs) {
     if (!review) return [];
     plan ??= planDelegatedReviews(application);
     const todo = plan({ ...review, sessionId: owner.sessionId });
-    return todo ? [{ review, todo }] : [];
+    return todo ? [{ review, todo, projectPath: owner.projectPath }] : [];
   });
 }
 
@@ -237,7 +232,7 @@ export function makeReconciler() {
     const remaining: typeof pending = [];
     let next = Infinity;
     for (const candidate of unchanged ? pending : planReviews(inputs)) {
-      const { review, todo } = candidate;
+      const { review, todo, projectPath } = candidate;
       const { sessionId } = todo.input;
       if (review.availableAt !== undefined && now < review.availableAt) {
         next = Math.min(next, review.availableAt);
@@ -258,15 +253,33 @@ export function makeReconciler() {
           ) {
             // Archive visibility is independent of these snapshots. Retry just this candidate.
             retry = true;
-            return false;
+            return "skip" as const;
           }
+          // Only suppress new merge prompts. Failures and outstanding requests still need review.
+          const status =
+            review.checkForChanges && !todo.owner.item.needsAttention
+              ? yield* (yield* ManagedWorktrees)
+                  .status(review.workspacePath)
+                  .pipe(Effect.catch(() => Effect.succeed(undefined)))
+              : undefined;
+          const disposition =
+            status &&
+            status.record.projectPath === projectPath &&
+            status.record.worktreePath === review.workspacePath &&
+            status.aheadCount === 0 &&
+            status.dirtyCount === 0 &&
+            !status.merging &&
+            !status.rebasing &&
+            !status.landingOperationId
+              ? ("clean" as const)
+              : ("review" as const);
           const latest = yield* storage.state();
           const currentInputs = {
             document: latest,
             application: application.snapshot(),
             landing: yield* landingState(),
           };
-          if (sameInputs(inputs, currentInputs)) return true;
+          if (sameInputs(inputs, currentInputs)) return disposition;
           // A new assignment, resolution, or landing may have won during the archive lookup.
           const relationship = latest.sessionPurposes?.find((item) => item.sessionId === sessionId);
           const current =
@@ -278,11 +291,14 @@ export function makeReconciler() {
               currentInputs.application,
               currentInputs.landing,
             );
-          return (
+          return relationship?.projectPath === projectPath &&
             current?.id === review.id &&
+            current.workspacePath === review.workspacePath &&
+            current.checkForChanges === review.checkForChanges &&
             current.reason === review.reason &&
             (current.availableAt === undefined || current.availableAt <= now)
-          );
+            ? disposition
+            : ("skip" as const);
         }),
       ).pipe(
         Effect.catch((error) => {

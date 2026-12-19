@@ -1,4 +1,5 @@
 import { DateTime, Option, Schema } from "effect";
+import { completionPrefix, isRoutineMergeReview } from "../worktrees/completion-review";
 import { parseCanvasLink } from "../project-canvas/canvas-link";
 import { SubagentReference, parseSubagentLink } from "../subagents/subagent-reference";
 import { AgentListInput } from "../agent/agent-list-data";
@@ -140,7 +141,8 @@ export const projectTodoAttentionDetail = (
   item: Pick<ProjectTodo, "title" | "attentionReason">,
 ) => {
   const reason = item.attentionReason?.trim();
-  if (!reason) return undefined;
+  if (!reason || isRoutineMergeReview(reason)) return undefined;
+  if (reason.startsWith(completionPrefix)) return reason.slice(completionPrefix.length);
   if (/^open (?:linked )?results?\.?$/i.test(reason)) return undefined;
   const named = /^open (?:linked )?results?:\s*(.*?)(…|\.\.\.)?$/i.exec(reason);
   if (!named) return reason;
@@ -197,7 +199,7 @@ export const ProjectTodo = Schema.Struct({
   attentionReason: Schema.optionalKey(ProjectTodoAttentionReason),
   /** Stable explicit request/result identity, retained after opening or dismissal. */
   attentionRequestId: Schema.optionalKey(ProjectTodoAttentionRequestId),
-  /** Last application-owned completion surfaced for each linked session. Survives later human edits. */
+  /** Last application-owned completion assessed for each linked session. Survives later human edits. */
   completionReviews: Schema.optionalKey(
     Schema.Record(Schema.String, ProjectTodoAttentionRequestId),
   ),
