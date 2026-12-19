@@ -130,6 +130,8 @@ if (nativeBuildMode() === "slim") {
       await promisify(execFile)("uv", [
         "run",
         "--no-project",
+        // --no-project still reads private package indexes from the user's uv.toml.
+        "--no-config",
         "--script",
         join(packagePath, "convert-separator.py"),
         weights,
