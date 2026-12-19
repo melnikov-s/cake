@@ -210,7 +210,7 @@ export const agentSettingsOperations = [
   ...widgetPackageSettingsOperations,
   setting(
     "settings.integrations.list",
-    empty,
+    empty.check(Schema.isMaxProperties(0)),
     "List built-in and installed integrations, capabilities, source paths and load errors.",
     {},
     IntegrationPluginsList,
