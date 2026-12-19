@@ -98,10 +98,10 @@ export const ChatComposer = observer(function ChatComposer({
             >
               {!inline && (
                 <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
-                  {accessoryNode}
                   {dictationNode}
                   {toolbarLeading}
                   <ComposerVoiceSample />
+                  {accessoryNode}
                   {configuration && <ChatConfigurationSelector configuration={configuration} />}
                 </div>
               )}

@@ -42,7 +42,8 @@ async function fixturePCM(root: string, librispeech: string) {
     decode("6930-75918-0002"),
   ]);
   const gap = Buffer.alloc(32_000);
-  const enrollment = await decode("6930-75918-0003");
+  // Same held-out normal sample as the offline benchmark and worker restart test.
+  const enrollment = await decode("6930-75918-0006");
   return {
     pcm: Buffer.concat([a, gap, b, gap, aAgain, Buffer.alloc(128_000)]).toString("base64"),
     enrollment: enrollment.subarray(0, 16_000 * 4 * 6).toString("base64"),
@@ -64,7 +65,7 @@ for (const filtered of [false, true]) {
     const fixture = await dictationFixture({ silentOutput: true });
     try {
       const { pcm, enrollment } = await fixturePCM(fixture.root, librispeech);
-      const application = await fixture.launch({ helper, model });
+      let application = await fixture.launch({ helper, model });
       const timing = async () =>
         (await readFile(join(fixture.cakeHome, "logs", "desktop.log"), "utf8").catch(() => ""))
           .split("\n")
@@ -75,33 +76,35 @@ for (const filtered of [false, true]) {
           )
           .join("\n");
       try {
-        const page = await application.firstWindow();
+        let page = await application.firstWindow();
         await openSession(page, "Explain this");
         // Replace only the input device. Actual audio reaches Cake's microphone worklet,
         // renderer, RPC and native models via a virtual MediaStream at microphone speed.
-        const playback = await page.evaluateHandle(() => {
-          const context = new AudioContext({ sampleRate: 16_000 });
-          let input: MediaStreamAudioDestinationNode | undefined;
-          navigator.mediaDevices.getUserMedia = async () => {
-            input = context.createMediaStreamDestination();
-            input.channelCount = 1;
-            return input.stream;
-          };
-          return async (encoded: string) => {
-            const pcm = new Float32Array(Uint8Array.fromBase64(encoded).buffer);
-            const audio = context.createBuffer(1, pcm.length, 16_000);
-            audio.copyToChannel(pcm, 0);
-            if (!input) throw new Error("Dictation did not open the virtual microphone");
-            await context.resume();
-            const source = context.createBufferSource();
-            source.buffer = audio;
-            source.connect(input);
-            source.start();
-            await new Promise<void>((resolve) => {
-              source.onended = () => resolve();
-            });
-          };
-        });
+        const virtualMicrophone = () =>
+          page.evaluateHandle(() => {
+            const context = new AudioContext({ sampleRate: 16_000 });
+            let input: MediaStreamAudioDestinationNode | undefined;
+            navigator.mediaDevices.getUserMedia = async () => {
+              input = context.createMediaStreamDestination();
+              input.channelCount = 1;
+              return input.stream;
+            };
+            return async (encoded: string) => {
+              const pcm = new Float32Array(Uint8Array.fromBase64(encoded).buffer);
+              const audio = context.createBuffer(1, pcm.length, 16_000);
+              audio.copyToChannel(pcm, 0);
+              if (!input) throw new Error("Dictation did not open the virtual microphone");
+              await context.resume();
+              const source = context.createBufferSource();
+              source.buffer = audio;
+              source.connect(input);
+              source.start();
+              await new Promise<void>((resolve) => {
+                source.onended = () => resolve();
+              });
+            };
+          });
+        let playback = await virtualMicrophone();
         await page.getByRole("button", { name: "Settings", exact: true }).click();
         await page.getByRole("button", { name: /Voice & Dictation/ }).click();
         const filter = page.getByRole("button", { name: "Only my voice", exact: true });
@@ -116,9 +119,18 @@ for (const filtered of [false, true]) {
           await playback.evaluate((play, s) => play(s), enrollment);
           if (await stop.isVisible()) await stop.click();
           await page.getByRole("button", { name: "Save sample" }).click();
-          await expect(page.getByRole("switch", { name: "Include My voice" })).toBeVisible({
+          await expect(page.getByRole("switch", { name: "Include My voice" })).toBeChecked({
             timeout: 60_000,
           });
+          await page.getByRole("button", { name: "Back to chat" }).click();
+          await application.close();
+          application = await fixture.launch({ helper, model });
+          page = await application.firstWindow();
+          await openSession(page, "Explain this");
+          playback = await virtualMicrophone();
+          await page.getByRole("button", { name: "Settings", exact: true }).click();
+          await page.getByRole("button", { name: /Voice & Dictation/ }).click();
+          await expect(page.getByRole("switch", { name: "Include My voice" })).toBeChecked();
         }
         await page.getByRole("switch", { name: "Dictation mode" }).click();
         await page.getByRole("button", { name: "Back to chat" }).click();
