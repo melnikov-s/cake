@@ -1,9 +1,12 @@
 import { Deferred, Effect } from "effect";
 import { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
 import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
-import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoveryStorage";
+import type { SubagentRecord } from "../../services/storage/SubagentStorage";
+import {
+  RuntimeRecoveryStorage,
+  type RuntimeRecoveryRecord,
+} from "../../services/storage/RuntimeRecoveryStorage";
 import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
-import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
 import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
 import { locations } from "../project-sessions/projectSessionLocations";
 import { acquireOptions as projectOptions } from "../project-sessions/projectSessionRuntime";
@@ -12,15 +15,38 @@ import * as chatLocations from "../cake-chats/cakeChatLocations";
 import { makeSubagentParent, type SubagentControlRequirements } from "./subagentControl";
 import { restore } from "./subagents";
 
-/** Restore capabilities/handles before parent continuations can refer to them. Opening a parent
- * for configuration does not submit work or wake an idle conversation. */
+/** A crash can leave the worker checkpoint behind a committed runtime stop/removal. */
+export function recoverWorkerIntent(
+  record: SubagentRecord,
+  intent: RuntimeRecoveryRecord | undefined,
+): SubagentRecord {
+  if (!intent || (record.status !== "running" && record.status !== "queued")) return record;
+  const pendingInputs = record.pendingInputs.filter(
+    (input) => !intent.canceledInputIds?.includes(input.turnId),
+  );
+  if (intent.state === "stopped" || intent.state === "blocked" || pendingInputs.length === 0) {
+    const blocked = intent.state === "blocked";
+    return {
+      ...record,
+      status: blocked ? "error" : "aborted",
+      error: blocked
+        ? (intent.issue ?? "Review interrupted worker activity before continuing.")
+        : "Worker input withdrawn",
+      pendingInputs: [],
+      completionDisposition: "waited",
+    };
+  }
+  return { ...record, pendingInputs };
+}
+
+/** Restore handle metadata before continuations can refer to it. Settled handles hydrate on demand. */
 export const initialize = Effect.fn("SubagentRecovery.initialize")(function* () {
   const coordinator = yield* SubagentCoordinator;
   const activated = yield* Deferred.make<void>();
   const recovery = yield* RuntimeRecoveryStorage;
-  const availableLocations = yield* locations();
+  const availableLocations = yield* Effect.cached(locations());
   const context = yield* Effect.context<SubagentControlRequirements>();
-  const run = makePiCallbackExecutor(context);
+  const run = Effect.runPromiseWith(context);
   for (const record of yield* coordinator.storage.list()) {
     const result = yield* Effect.result(
       Effect.gen(function* () {
@@ -46,7 +72,7 @@ export const initialize = Effect.fn("SubagentRecovery.initialize")(function* () 
                 });
               })
             : yield* Effect.gen(function* () {
-                const location = availableLocations.find(
+                const location = (yield* availableLocations).find(
                   (item) =>
                     item.workingDirectory === record.parentWorkingDirectory &&
                     item.sessionDirectory === record.parentSessionDirectory,
@@ -69,7 +95,7 @@ export const initialize = Effect.fn("SubagentRecovery.initialize")(function* () 
         );
         const intent = yield* recovery.get(record.privateSessionId);
         yield* restore(
-          record,
+          recoverWorkerIntent(record, intent),
           parent,
           intent?.transcriptPersisted === true ||
             (record.status !== "queued" && record.status !== "running"),

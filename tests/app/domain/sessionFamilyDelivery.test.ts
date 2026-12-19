@@ -737,6 +737,64 @@ describe("Session Family outcome delivery", () => {
       }),
   );
 
+  it.effect(
+    "parks a result behind a busy queue-less integration, then admits it once with the report ID",
+    () =>
+      Effect.gen(function* () {
+        const received = yield* Deferred.make<void>();
+        let streaming = true;
+        const messages: string[] = [];
+        yield* Effect.gen(function* () {
+          const storage = yield* SessionFamilyStorage;
+          yield* storage.addChild(reservation);
+          yield* storage.recordTurn(outcome);
+          yield* Effect.scoped(deliver(outcome));
+          assert.equal((yield* storage.state()).turns[0]?.deliveryTurnId, undefined);
+          streaming = false;
+          yield* Effect.scoped(deliver(outcome));
+          yield* Deferred.await(received);
+          const id = parseCrossSessionMessage(messages[0] ?? "")?.metadata.messageId;
+          assert.ok(id);
+          assert.equal((yield* storage.state()).turns[0]?.deliveryTurnId, id);
+          yield* Effect.scoped(deliver(outcome));
+          assert.equal(messages.length, 1);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              familyStorageHarness().layer,
+              environment,
+              fakeSessionArchiveStorage({ locate: () => Effect.succeed("active" as const) }),
+              makeCakeSessionRuntimesLayer({
+                sessionIds: () => Stream.empty,
+                catalog: () => Stream.empty,
+                catalogEntry: () => Effect.succeed(undefined),
+                inspect: () => Effect.succeed(undefined),
+                changelog: () => Effect.succeed(""),
+                createRuntime: (runtimeOptions) =>
+                  Effect.succeed({
+                    ...fakeRuntime(runtimeOptions, () => undefined),
+                    snapshot: async () => ({
+                      ...snapshot,
+                      streaming,
+                      integration: "scripted",
+                      integrationCapabilities: { receipts: true },
+                    }),
+                    hasConsumedInput: (id) =>
+                      messages.some(
+                        (text) => parseCrossSessionMessage(text)?.metadata.messageId === id,
+                      ),
+                    prompt: async (text: string, delivery: string) => {
+                      messages.push(text);
+                      assert.equal(delivery, "prompt");
+                      Deferred.doneUnsafe(received, Effect.void);
+                    },
+                  }),
+              }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer())),
+            ),
+          ),
+        );
+      }),
+  );
   it.effect("queues a notice behind active parent work without steering it", () =>
     Effect.gen(function* () {
       const received = yield* Deferred.make<void>();

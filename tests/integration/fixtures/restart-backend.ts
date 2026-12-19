@@ -279,7 +279,7 @@ try {
           const restored = (yield* SubscriptionRef.get(coordinator.state)).handles.get(
             record.handleId,
           );
-          assert.ok(restored?.piHandle);
+          assert.ok(restored?.runtimeHandle);
           const reference = record.inputReferences[0];
           const ref = record.messageReferences[0];
           const attachmentAccess = restored.attachmentAccess;
@@ -304,7 +304,7 @@ try {
               catch: (cause) => cause,
             }),
           );
-          const snapshot = yield* restored.piHandle.snapshot();
+          const snapshot = yield* restored.runtimeHandle.snapshot();
           console.log(
             JSON.stringify({
               marker: "private-worker-result",

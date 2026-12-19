@@ -1,4 +1,5 @@
 import * as subagents from "../../src/domain/subagents/subagents";
+import { IntegrationRegistry } from "../../src/services/integrations/IntegrationRegistry";
 import type { SubagentParentRuntime } from "../../src/domain/subagents/subagentTaskPreparation";
 import * as subagentData from "../../src/contracts/subagents/subagent-data";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -184,6 +185,7 @@ async function setUp(work: (afterTool: boolean) => Reply) {
     }),
   );
   const layer = Layer.mergeAll(
+    Layer.mock(IntegrationRegistry, {}),
     fakeTaskInputStorage(),
     application,
     makeCakeSessionRuntimesLayer({

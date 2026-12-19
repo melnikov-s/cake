@@ -1,4 +1,16 @@
-import { Cause, Deferred, Effect, Option, Ref, Schema, SubscriptionRef } from "effect";
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Option,
+  Ref,
+  Schedule,
+  Schema,
+  Stream,
+  SubscriptionRef,
+} from "effect";
+import { CakeChatComposerPresence } from "../../services/session-catalogs/CakeChatComposerPresence";
+import { supportsDelivery } from "../session-families/automaticDelivery";
 import type { ConversationSnapshot } from "../../contracts/conversations/session-contract";
 import * as projectTodoAttention from "../projects/projectTodoAttention";
 import * as projectTodoUpdates from "../projects/projectTodoUpdates";
@@ -60,7 +72,7 @@ type ParentHandle = Pick<SubagentHandleState, "parentSessionId"> & {
 };
 
 /** Parent-facing projection: Cake Chat keeps only the final answer (never child tool activity),
- * and every parent receives the exact ref to that answer's full text in the worker's Pi session. */
+ * and every parent receives the exact ref to that answer's full text in the worker's native session. */
 const parentProjection = (
   handle: ParentHandle,
   result: SubagentResult,
@@ -211,15 +223,61 @@ export const deliverCompletion = Effect.fn("Subagents.deliverCompletion")(functi
       )
       .pipe(asError("completion"));
   } else {
-    const delivered = handle.parentPiHandle
-      ? handle.parentPiHandle
-          .notifySubagentCompletion(
-            completionResult(handle, handle.result),
-            handle.recovery.completionId,
-          )
-          .pipe(asError("completion"))
-      : Effect.void;
-    yield* delivered;
+    const parent = handle.parentRuntime;
+    if (!parent)
+      return yield* new SubagentError({
+        operation: "completion",
+        message: "Parent unavailable for worker handoff",
+      });
+    const completionId = handle.recovery.completionId;
+    const receipt = parent.inputReceipt
+      ? yield* parent.inputReceipt(completionId).pipe(asError("completion"))
+      : undefined;
+    if (!receipt) {
+      const snapshot = yield* parent.snapshot().pipe(asError("completion"));
+      if (!supportsDelivery(snapshot, "queue")) {
+        // A settled event need not be followed by a final idle snapshot. Re-read
+        // native activity at each boundary; only the settling ID may still be
+        // present until the bridge finishes publishing its settlement.
+        const presence = yield* Effect.serviceOption(CakeChatComposerPresence);
+        const idle = yield* parent.updates.pipe(
+          Stream.filter(
+            (update) =>
+              update._tag === "Snapshot" ||
+              update.event.type === "snapshot-updated" ||
+              update.event.type === "streaming" ||
+              update.event.type === "turn-settled",
+          ),
+          Stream.filterEffect((update) =>
+            Effect.gen(function* () {
+              if (Option.isSome(presence))
+                yield* presence.value
+                  .holdsInterrupts(handle.parentSessionId)
+                  .pipe(
+                    Effect.repeat({ schedule: Schedule.spaced("1 second"), while: (held) => held }),
+                  );
+              const settled =
+                update._tag === "Event" && update.event.type === "turn-settled"
+                  ? update.event.turnId
+                  : undefined;
+              const state = yield* parent.snapshot();
+              return (
+                !state.streaming &&
+                !state.queuePaused &&
+                !(yield* parent.pendingMessages()).items.length &&
+                !(yield* parent.currentTurnIds()).some((id) => id !== settled)
+              );
+            }),
+          ),
+          Stream.runHead,
+          asError("completion"),
+        );
+        if (Option.isNone(idle)) return;
+      }
+      yield* parent
+        .notifySubagentCompletion(completionResult(handle, result), completionId)
+        .pipe(asError("completion"));
+    }
   }
   // For continuation:none, notified means the durable reporting inbox owns the handoff,
   // not that the parent model (or the user) has received or handled it.
@@ -259,6 +317,6 @@ export const failHandle = Effect.fn("Subagents.failHandle")(function* (
     error: boundedError(aborted ? "Subagent aborted" : message),
   };
   if (handle.projectPath) Object.assign(result, { projectPath: handle.projectPath });
-  if (!aborted && !handle.piHandle) Object.assign(result, { failurePhase: "start" });
+  if (!aborted && !handle.runtimeHandle) Object.assign(result, { failurePhase: "start" });
   yield* completeHandle(handleId, result);
 });

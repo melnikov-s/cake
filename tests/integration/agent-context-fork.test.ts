@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { Harness, MemoryStorage, createRegistry } from "@earendil-works/pi-durable";
 import { SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
+import { CakeChatDurable } from "../../src/services/pi-durable/CakeChatDurable";
 import { expect, it } from "vitest";
 import { createDurableSideChats } from "../../src/services/pi-durable/durable-side-chats";
 import { makeSubagentEnvironmentLive } from "../../src/layers/SubagentEnvironmentLive";
@@ -47,15 +48,23 @@ it("smoke: settled Durable context becomes private Pi history, survives reload, 
     await Effect.runPromise(
       Effect.gen(function* () {
         const environment = yield* SubagentEnvironment;
-        if (!environment.seedContext) throw new Error("Missing fork capability");
-        yield* environment.seedContext(directory, sessionId, inherited);
+        if (!environment.prepareContextFork) throw new Error("Missing fork capability");
+        const fork = yield* environment.prepareContextFork("cake-chat");
+        expect(fork.entryId).toBe(inherited.entryId);
+        yield* fork.seed(directory, sessionId);
       }).pipe(
         Effect.provide(
           makeSubagentEnvironmentLive({
             homeDirectory: directory,
             agentDirectory: directory,
             sessionDirectory: join(directory, "private"),
-          }),
+          }).pipe(
+            Layer.provide(
+              Layer.mock(CakeChatDurable, {
+                taskContext: () => Effect.succeed(inherited),
+              }),
+            ),
+          ),
         ),
       ),
     );

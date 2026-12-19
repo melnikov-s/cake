@@ -47,10 +47,10 @@ export interface SubagentHandleState {
   readonly inputAdmission: Semaphore.Semaphore;
   readonly completion: Deferred.Deferred<SubagentResult, SubagentError>;
   readonly runtimeOptions: CakeSessionRuntimeAcquireOptions;
-  readonly parentPiHandle?: CakeSessionHandle;
+  readonly parentRuntime?: CakeSessionHandle;
   /** Terminal workers acquire Pi resources only when their own transcript or handle is used. */
   readonly hydrate?: Effect.Effect<void, SubagentError>;
-  readonly piHandle?: CakeSessionHandle;
+  readonly runtimeHandle?: CakeSessionHandle;
   readonly privateSessionId?: string;
   readonly attachmentAccess?: SubagentAttachmentAccess;
   readonly inputReferences: readonly TaskInputReference[];

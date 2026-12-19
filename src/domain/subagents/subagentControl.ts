@@ -1,3 +1,4 @@
+import type { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import * as subagents from "./subagents";
 import * as subagentInputs from "./subagentInputs";
 import * as subagentLifetime from "./subagentLifetime";
@@ -23,6 +24,7 @@ import type { ApplicationState } from "../../services/storage/ApplicationState";
 import type { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 
 export type SubagentControlRequirements =
+  | IntegrationRegistry
   | ApplicationState
   | CakeSessionRuntimes
   | SubagentCoordinator
@@ -102,7 +104,7 @@ export const makeSubagentParent = (
   }),
 });
 
-/** Adapts Cake's Subagent domain operations to the callback API consumed by Pi. */
+/** Adapts Cake's Subagent domain operations to the runtime callback API. */
 export const makeSubagentControl =
   ({ runEffect }: SubagentControlOptions) =>
   (

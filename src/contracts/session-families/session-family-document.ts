@@ -168,6 +168,8 @@ export const UpdateBatch = Schema.Struct({
   openedAt: Schema.String,
   dueAt: Schema.String,
   turnId: Schema.optionalKey(BoundedId),
+  digestIds: Schema.optionalKey(Schema.Array(BoundedId)),
+  reportIds: Schema.optionalKey(Schema.Array(BoundedId)),
 });
 export interface UpdateBatch extends Schema.Schema.Type<typeof UpdateBatch> {}
 /**

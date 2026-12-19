@@ -689,6 +689,54 @@ describe("timed batch delivery", () => {
     }),
   );
 
+  it.effect("reconciles an accepted batch by exact page IDs without a native digest index", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const f = yield* fixture();
+      const digest = yield* f.result("Finished before disconnect");
+      yield* f.provide(
+        f.storage.deferReferenceNotice({
+          id: "report-a",
+          recipientSessionId: "parent",
+          text: "First report",
+        }),
+      );
+      const turnId = crypto.randomUUID();
+      yield* f.provide(
+        f.storage.saveUpdateBatch({
+          recipientSessionId: "parent",
+          openedAt: new Date(START).toISOString(),
+          dueAt: new Date(START).toISOString(),
+          turnId,
+          digestIds: [digest],
+          reportIds: ["report-a"],
+        }),
+      );
+      const restarted = yield* fixture({
+        familyFiles: f.familyFiles,
+        records: [
+          {
+            sessionId: "parent",
+            workingDirectory: "/project",
+            sessionDirectory: "/cake/sessions",
+            profile: "ProjectSession",
+            transcriptPersisted: true,
+            state: "active",
+            inputs: [
+              { turnId, text: "accepted", delivery: "prompt", attachments: [], markdown: false },
+            ],
+          },
+        ],
+      });
+      yield* restarted.pass();
+      yield* restarted.pass();
+      const state = yield* restarted.state();
+      assert.equal(state.deferredReferences?.[0]?.admissions, 1);
+      assert.deepEqual(state.coordinatorDigest, []);
+      assert.equal(yield* restarted.batch(), undefined);
+      assert.equal(restarted.admitted.length, 0);
+    }),
+  );
   it.effect("quiet worker reports join the batch once and stay pending until acknowledged", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(START);

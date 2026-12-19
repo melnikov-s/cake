@@ -42,7 +42,12 @@ import {
 } from "../../../src/contracts/conversations/message-reference";
 import type { SubagentAttachmentFactory } from "../../../src/contracts/subagents/subagent-attachments";
 import { createAgentControlOperations } from "../../../src/domain/subagents/cake-subagent-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
+import {
+  IntegrationRegistry,
+  makeIntegrationRegistry,
+} from "../../../src/services/integrations/IntegrationRegistry";
+import { createSubagentParentTool } from "../../../src/services/pi/subagent-parent-tool";
 import { createCakeToolDefinition } from "../../../src/services/pi/runtime/cake-session-runtime-capabilities";
 import { configureCakeSessionRuntime } from "../../../src/layers/CakeOperations";
 import type { SubagentControlRequirements } from "../../../src/domain/subagents/subagentControl";
@@ -84,7 +89,7 @@ import {
 } from "../../../src/services/pi/CakeSessionRuntimes";
 import type { CakeSessionRuntimeSetup } from "../../../src/services/pi/CakeSessionRuntimes";
 import type { CakeSessionRuntime } from "../../../src/services/pi/runtime/cake-session-runtime";
-import { subagentSystemPrompt } from "../../../src/services/pi/subagent-system-prompt";
+import { subagentSystemPrompt } from "../../../src/services/agent/subagent-system-prompt";
 import {
   SubagentCoordinator,
   SubagentCoordinatorLive,
@@ -167,6 +172,7 @@ const applicationLayer = Layer.effect(
 
 interface Fixture {
   readonly layer: Layer.Layer<
+    | IntegrationRegistry
     | ApplicationState
     | CakeSessionRuntimes
     | SubagentCoordinator
@@ -456,6 +462,7 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
     changelog: () => Effect.succeed("# Changelog"),
   };
   const layer = Layer.mergeAll(
+    Layer.mock(IntegrationRegistry, {}),
     fakeTaskInputStorage(),
     applicationLayer,
     makeCakeSessionRuntimesLayer(adapter).pipe(
@@ -981,14 +988,7 @@ describe("subagent exact message references", () => {
           Effect.succeed([]),
         );
         yield* Effect.gen(function* () {
-          const context = yield* Effect.context<
-            | ApplicationState
-            | CakeSessionRuntimes
-            | SubagentCoordinator
-            | SubagentEnvironment
-            | TaskInputStorage
-            | SessionFamilyStorage
-          >();
+          const context = yield* Effect.context<SubagentControlRequirements>();
           const caller = cakeChatParent(fixture);
           const options = {
             ...caller.options,
@@ -1093,14 +1093,7 @@ describe("subagent attachment references", () => {
         );
         const storage = fakeTaskInputStorage({ authorizeForward, grant });
         yield* Effect.gen(function* () {
-          const context = yield* Effect.context<
-            | ApplicationState
-            | CakeSessionRuntimes
-            | SubagentCoordinator
-            | SubagentEnvironment
-            | TaskInputStorage
-            | SessionFamilyStorage
-          >();
+          const context = yield* Effect.context<SubagentControlRequirements>();
           const caller = cakeChatParent(fixture);
           const control = makeSubagentControl({
             runEffect: (effect, signal) =>
@@ -1689,22 +1682,22 @@ describe("agent-owned context forks", () => {
               }).pipe(
                 Effect.provideService(SubagentEnvironment, {
                   ...environment,
-                  seedContext: (directory, recipient, context) =>
-                    Effect.sync(() => {
-                      seeds.push({ directory, recipient, context });
-                    }),
+                  prepareContextFork: (source) => {
+                    assert.equal(source, sessionId);
+                    return Effect.succeed({
+                      entryId: inherited.entryId,
+                      seed: (directory, recipient) =>
+                        Effect.sync(() => {
+                          seeds.push({ directory, recipient, context: inherited });
+                        }),
+                    });
+                  },
                 }),
               );
             }).pipe(
               Effect.provide(
                 Layer.mergeAll(
                   fixture.layer,
-                  Layer.mock(CakeChatDurable, {
-                    taskContext: (source) => {
-                      assert.equal(source, sessionId);
-                      return Effect.succeed(inherited);
-                    },
-                  }),
                   fakeProjectAccess({
                     isAllowed: () => Effect.succeed(true),
                     allow: () => Effect.void,
@@ -2608,13 +2601,35 @@ describe("Subagents", () => {
           assert.ok(saved);
           return saved;
         }).pipe(Effect.provide(original.layer));
-        for (const access of ["wait", "observe", "close"] as const) {
+        for (const access of ["wait", "observe", "close", "reinstall"] as const) {
           const fixture = yield* makeFixture(false, [record]);
           yield* Effect.gen(function* () {
             const paused = yield* Effect.flip(subagents.wait("parent", record.handleId));
             assert.match(paused.message, /has not been restored/);
-            yield* subagents.restore(record, parent(fixture), true);
+            const sessions = yield* CakeSessionRuntimes;
+            let available = access !== "reinstall";
+            yield* subagents.restore(record, parent(fixture), true).pipe(
+              Effect.provideService(CakeSessionRuntimes, {
+                ...sessions,
+                acquire: (options) =>
+                  available
+                    ? sessions.acquire(options)
+                    : Effect.fail(
+                        new PiSessionError({
+                          operation: "acquire",
+                          message: "Integration unavailable",
+                        }),
+                      ),
+              }),
+            );
             assert.deepEqual(yield* Ref.get(fixture.constructedOptions), []);
+            if (!available) {
+              const failure = yield* Effect.flip(subagents.wait("parent", record.handleId));
+              assert.match(failure.message, /Integration unavailable/);
+              available = true;
+              yield* subagents.wait("parent", record.handleId);
+              assert.equal(yield* Ref.get(fixture.constructions), 1);
+            }
             if (access === "wait") {
               const results = yield* Effect.all(
                 [
@@ -2922,6 +2937,128 @@ describe("Subagents", () => {
     }),
   );
 
+  it.effect(
+    "validates named private models and rejects unsupported updates before checkpointing",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture();
+        const registry = makeIntegrationRegistry({
+          id: "scripted",
+          name: "Scripted",
+          open: async () => {
+            throw new Error("Runtime provided by fixture");
+          },
+          models: {
+            catalog: async () => ({
+              providers: [{ id: "test", name: "Test" }],
+              models: [
+                {
+                  provider: "test",
+                  id: "model",
+                  name: "Model",
+                  options: [{ id: "tier", label: "Tier", type: "string" }],
+                },
+              ],
+            }),
+          },
+        });
+        yield* Effect.gen(function* () {
+          const worker = yield* subagents.start(
+            {
+              task: "Named worker",
+              model: {
+                prefer: "exact",
+                integration: "scripted",
+                options: { tier: "fast" },
+                provider: "test",
+                modelId: "model",
+              },
+            },
+            parent(fixture),
+          );
+          const id = yield* Queue.take(fixture.childStarted);
+          assert.equal(worker.resolvedModel.integration, "scripted");
+          const options = (yield* Ref.get(fixture.constructedOptions)).find(
+            (o) => o.sessionId === id,
+          );
+          assert.deepEqual(options?.initialConfiguration?.options, { tier: "fast" });
+          const error = yield* subagentInputs
+            .prompt("parent", worker.handleId, "Later", "follow-up", true)
+            .pipe(Effect.flip);
+          assert.match(error.message, /does not support queuing/);
+          const saved = yield* (yield* SubagentCoordinator).storage.get(worker.handleId);
+          assert.equal(saved?.pendingInputs.length, 1);
+          yield* completeChild(fixture, id);
+          yield* Queue.take(fixture.reports);
+        }).pipe(
+          Effect.provideService(IntegrationRegistry, registry),
+          Effect.provide(fixture.layer),
+        );
+      }),
+  );
+
+  it.effect(
+    "a queue-less parent receives a completion after settlement without an idle snapshot event",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture();
+        yield* Effect.gen(function* () {
+          const worker = yield* subagents.start({ task: "Check completion" }, parent(fixture));
+          const id = yield* Queue.take(fixture.childStarted);
+          const coordinator = yield* SubagentCoordinator;
+          const handle = (yield* SubscriptionRef.get(coordinator.state)).handles.get(
+            worker.handleId,
+          );
+          assert.ok(handle?.parentRuntime);
+          const runtime = handle.parentRuntime;
+          let streaming = true;
+          const snapshot = () => ({
+            ...parentSnapshot,
+            streaming,
+            integration: "scripted",
+            integrationCapabilities: {},
+          });
+          yield* SubscriptionRef.update(coordinator.state, (state) => ({
+            ...state,
+            handles: new Map(state.handles).set(worker.handleId, {
+              ...handle,
+              parentRuntime: {
+                ...runtime,
+                snapshot: () => Effect.sync(snapshot),
+                updates: Stream.make(
+                  { _tag: "Snapshot" as const, snapshot: snapshot() },
+                  {
+                    _tag: "Event" as const,
+                    event: {
+                      type: "turn-settled" as const,
+                      sessionId: "parent",
+                      turnId: "human",
+                      outcome: "complete" as const,
+                    },
+                  },
+                ).pipe(
+                  Stream.tap((update) =>
+                    Effect.sync(() => {
+                      if (update._tag === "Event") streaming = false;
+                    }),
+                  ),
+                ),
+                currentTurnIds: () => Effect.succeed(["human"]),
+                notifySubagentCompletion: (result, completionId) =>
+                  Effect.gen(function* () {
+                    assert.equal(streaming, false);
+                    yield* runtime.notifySubagentCompletion(result, completionId);
+                  }),
+              },
+            }),
+          }));
+          yield* completeChild(fixture, id);
+          yield* Queue.take(fixture.reports);
+          assert.equal((yield* Ref.get(fixture.completions)).length, 1);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
   it.effect("queues a human follow-up before the worker acquires its slot", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture();
@@ -3087,10 +3224,12 @@ describe("Subagents", () => {
         );
         assert.ok(childOptions);
         assert.deepEqual(childOptions.tools, ["read", "bash", "edit", "write", "message_parent"]);
-        assert.deepEqual(
-          childOptions.customTools?.map((tool) => tool.name),
-          ["message_parent"],
+        assert.ok(childOptions.messageParent);
+        assert.equal(
+          createSubagentParentTool({ send: childOptions.messageParent }).name,
+          "message_parent",
         );
+        assert.equal(childOptions.customTools, undefined);
         assert.equal(childOptions.agentControl, undefined);
         assert.equal(childOptions.additionalSystemPrompt, undefined);
         const guidance = yield* Effect.promise(() => childOptions.personalInstructions!());
@@ -3123,10 +3262,8 @@ describe("Subagents", () => {
         const childOptions = (yield* Ref.get(fixture.constructedOptions)).find(
           (options) => options.sessionId === childId,
         );
-        const tool = childOptions?.customTools?.find(
-          (candidate) => candidate.name === "message_parent",
-        );
-        assert.ok(tool);
+        assert.ok(childOptions?.messageParent);
+        const tool = createSubagentParentTool({ send: childOptions.messageParent });
 
         yield* Effect.promise(() =>
           tool.execute("message-call", { text } as never, undefined, undefined, {} as never),
@@ -3378,8 +3515,8 @@ describe("Subagents", () => {
           const handle = (yield* SubscriptionRef.get(coordinator.state)).handles.get(
             started.handleId,
           );
-          assert.ok(handle?.piHandle);
-          const runtime = handle.piHandle;
+          assert.ok(handle?.runtimeHandle);
+          const runtime = handle.runtimeHandle;
           const submitting = yield* Deferred.make<void>();
           const releaseSubmit = yield* Deferred.make<void>();
           const snapshotting = yield* Deferred.make<void>();
@@ -3390,7 +3527,7 @@ describe("Subagents", () => {
             ...state,
             handles: new Map(state.handles).set(handle.handleId, {
               ...handle,
-              piHandle: {
+              runtimeHandle: {
                 ...runtime,
                 submit: (input) =>
                   Effect.gen(function* () {
@@ -3472,13 +3609,13 @@ describe("Subagents", () => {
           const handle = (yield* SubscriptionRef.get(coordinator.state)).handles.get(
             started.handleId,
           );
-          assert.ok(handle?.piHandle);
-          const runtime = handle.piHandle;
+          assert.ok(handle?.runtimeHandle);
+          const runtime = handle.runtimeHandle;
           yield* SubscriptionRef.update(coordinator.state, (state) => ({
             ...state,
             handles: new Map(state.handles).set(handle.handleId, {
               ...handle,
-              piHandle: {
+              runtimeHandle: {
                 ...runtime,
                 submit: () =>
                   Effect.fail(
@@ -3491,6 +3628,10 @@ describe("Subagents", () => {
             subagentInputs.prompt("parent", started.handleId, "Update", "follow-up", true),
           );
           assert.match(rejected.message, /Admission rejected/);
+          const steer = yield* Effect.flip(
+            subagentInputs.steer("parent", started.handleId, "Correction"),
+          );
+          assert.match(steer.message, /Admission rejected/);
           const saved = yield* coordinator.storage.get(started.handleId);
           assert.equal(saved?.pendingInputs.length, 1);
           assert.equal(saved?.status, "running");

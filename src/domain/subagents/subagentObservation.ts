@@ -66,7 +66,7 @@ const historyActivity = Effect.fn("Subagents.historyActivity")(function* (record
     ...(preview._tag === "Failure"
       ? {
           error: boundedError(
-            `The saved subagent conversation could not be loaded: ${preview.failure.message}. Its handle mapping is retained; restore the Pi transcript to read it.`,
+            `The saved subagent conversation could not be loaded: ${preview.failure.message}. Its handle mapping is retained; restore the native transcript to read it.`,
           ),
         }
       : null),
@@ -75,7 +75,7 @@ const historyActivity = Effect.fn("Subagents.historyActivity")(function* (record
 
 const sameMetadata = Schema.toEquivalence(Schema.Array(SubagentMetadata));
 
-/** Ownership/activity catalog only: no Pi hydration or historical transcript inspection. */
+/** Ownership/activity catalog only: no runtime hydration or historical transcript inspection. */
 export const observeMetadata = Effect.fn("Subagents.observeMetadata")(function* (
   parentSessionId: string,
 ) {
@@ -126,7 +126,7 @@ export const observeWorker = Effect.fn("Subagents.observeWorker")(function* ({
   return Stream.unwrap(
     Effect.gen(function* () {
       const initial = (yield* SubscriptionRef.get(coordinator.state)).handles.get(handleId);
-      if (initial?.parentSessionId === parentSessionId && initial.hydrate && !initial.piHandle)
+      if (initial?.parentSessionId === parentSessionId && initial.hydrate && !initial.runtimeHandle)
         yield* initial.hydrate;
 
       // changes() starts with the latest state, including any changes made during hydration.

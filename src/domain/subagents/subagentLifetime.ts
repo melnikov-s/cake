@@ -44,8 +44,8 @@ const abortDirectChildren = Effect.fn("Subagents.abortDirectChildren")(function*
         streaming: false,
       })).pipe(
         Effect.andThen(
-          child.piHandle
-            ? child.piHandle.abort().pipe(asError("abort"), Effect.asVoid)
+          child.runtimeHandle
+            ? child.runtimeHandle.abort().pipe(asError("abort"), Effect.asVoid)
             : FiberMap.remove(coordinator.fibers, child.handleId),
         ),
       ),
@@ -80,7 +80,7 @@ export const abort = Effect.fn("Subagents.abort")(function* (
     streaming: false,
   }));
   yield* checkpoint(handle.handleId);
-  if (handle.status === "queued" || !handle.piHandle) {
+  if (handle.status === "queued" || !handle.runtimeHandle) {
     yield* FiberMap.remove(coordinator.fibers, handle.handleId);
     // A queued fiber can be interrupted before its supervisor begins. Complete
     // the handle independently, without waiting for the parent's notification turn.
@@ -89,7 +89,7 @@ export const abort = Effect.fn("Subagents.abort")(function* (
       handle.handleId,
       failHandle(handle.handleId, Cause.interrupt()),
     );
-  } else yield* handle.piHandle.abort().pipe(asError("abort"));
+  } else yield* handle.runtimeHandle.abort().pipe(asError("abort"));
 });
 
 const releaseHandle = Effect.fn("Subagents.releaseHandle")(function* (
@@ -97,7 +97,7 @@ const releaseHandle = Effect.fn("Subagents.releaseHandle")(function* (
 ): Effect.fn.Return<void, SubagentError, SubagentCoordinator | CakeSessionRuntimes> {
   const coordinator = yield* SubagentCoordinator;
   if (handle.privateSessionId) yield* releaseDirectChildren(handle.privateSessionId);
-  if (handle.piHandle) yield* handle.piHandle.abort().pipe(asError("close"));
+  if (handle.runtimeHandle) yield* handle.runtimeHandle.abort().pipe(asError("close"));
   yield* Deferred.fail(
     handle.completion,
     new SubagentError({ operation: "close", message: "The subagent was closed" }),
@@ -105,7 +105,7 @@ const releaseHandle = Effect.fn("Subagents.releaseHandle")(function* (
   yield* coordinator.checkpoints.withPermit(
     Effect.gen(function* () {
       // History membership resolves every release path (explicit, idle, parent and descendants).
-      // Commit it before dropping any recovery/capability evidence; Pi history stays on disk.
+      // Commit it before dropping any recovery/capability evidence; native history remains authoritative.
       const current =
         (yield* SubscriptionRef.get(coordinator.state)).handles.get(handle.handleId) ?? handle;
       const history: SubagentHistory = {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Layer, Stream } from "effect";
 import { describe } from "vitest";
+import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
 import { createChild } from "../../../src/domain/session-families/sessionFamilyAdmission";
 import { parseCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
@@ -47,6 +48,87 @@ const modelLayer = fakePiModels({ resolve: (selection) => Effect.succeed(selecti
 const archiveLayer = fakeSessionArchiveStorage({ locate: () => Effect.succeed(undefined) });
 
 describe("Session Family creation", () => {
+  it.effect(
+    "resolves a colliding model under its own integration, without fallback after removal",
+    () =>
+      Effect.gen(function* () {
+        const registry = yield* IntegrationRegistry;
+        const selection = { ...input.model, integration: "scripted", options: { tier: "slow" } };
+        yield* registry.register({
+          id: "scripted",
+          name: "Scripted",
+          open: async () => {
+            throw new Error("Runtime acquisition is provided by the fixture");
+          },
+          models: {
+            catalog: async () => ({
+              providers: [{ id: "test", name: "Test" }],
+              models: [
+                {
+                  provider: "test",
+                  id: "test",
+                  name: "Test",
+                  options: [{ id: "tier", label: "Tier", type: "string" }],
+                },
+              ],
+            }),
+          },
+        });
+        const factory = (id: string) =>
+          Effect.succeed(
+            options({ cwd: location.workingDirectory, sessionId: id, newSession: true }),
+          );
+        const first = yield* createChild(
+          "parent",
+          location,
+          { ...input, model: selection },
+          factory,
+        );
+        assert.equal(first.launch.status, "accepted");
+        yield* registry.remove("scripted");
+        const failure = yield* createChild(
+          "parent",
+          location,
+          { ...input, requestId: "after-removal", model: selection },
+          factory,
+        ).pipe(Effect.flip);
+        assert.match(String(failure), /Integration unavailable: scripted/);
+        assert.equal(
+          (yield* (yield* SessionFamilyStorage).familyForMember("parent"))?.children.length,
+          1,
+        );
+      }).pipe(
+        Effect.provide(projectTodoLayer()),
+        Effect.provide(
+          Layer.mergeAll(
+            familyStorageHarness().layer,
+            messageBoardHarness().layer,
+            modelLayer,
+            archiveLayer,
+            SessionCatalogChanges.layer,
+            makeCakeSessionRuntimesLayer({
+              sessionIds: () => Stream.empty,
+              catalog: () => Stream.empty,
+              catalogEntry: () => Effect.succeed(undefined),
+              inspect: () => Effect.succeed(undefined),
+              changelog: () => Effect.succeed(""),
+              createRuntime: (runtimeOptions) =>
+                Effect.sync(() => {
+                  assert.deepEqual(runtimeOptions.initialConfiguration, {
+                    ...input.model,
+                    integration: "scripted",
+                    options: { tier: "slow" },
+                  });
+                  return {
+                    ...fakeRuntime(runtimeOptions, () => undefined),
+                    sessionId: runtimeOptions.sessionId ?? "missing",
+                  };
+                }),
+            }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer())),
+          ),
+        ),
+      ),
+  );
   for (const association of ["none", "explicit", "historical"] as const) {
     it.effect.each(["active", "blocked", "complete", "failed", "stopped"] as const)(
       `retries a %s child across restart without new tasks, preserving ${association} associations`,

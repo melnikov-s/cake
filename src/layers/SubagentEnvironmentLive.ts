@@ -1,10 +1,10 @@
-import { Effect, type Layer } from "effect";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { appendAgentContextFork } from "../services/pi/runtime/agent-context-fork";
-import { workingDirectorySessionPath } from "../services/storage/session-files";
-import { SubagentEnvironmentError } from "../services/subagents/SubagentEnvironment";
-import type { SubagentEnvironment } from "../services/subagents/SubagentEnvironment";
-import { makeSubagentEnvironmentLayer } from "../services/subagents/SubagentEnvironment";
+import { Effect, Layer } from "effect";
+import { seedWorkerContext } from "../services/pi/subagent-context";
+import { CakeChatDurable } from "../services/pi-durable/CakeChatDurable";
+import {
+  SubagentEnvironment,
+  SubagentEnvironmentError,
+} from "../services/subagents/SubagentEnvironment";
 
 export interface SubagentEnvironmentLiveOptions {
   readonly homeDirectory: string;
@@ -12,31 +12,38 @@ export interface SubagentEnvironmentLiveOptions {
   readonly sessionDirectory: string;
 }
 
-export const makeSubagentEnvironmentLive = (
-  options: SubagentEnvironmentLiveOptions,
-): Layer.Layer<SubagentEnvironment> =>
-  makeSubagentEnvironmentLayer({
-    seedContext: (workingDirectory, sessionId, context) =>
-      Effect.try({
-        try: () => {
-          const session = SessionManager.create(
-            workingDirectory,
-            workingDirectorySessionPath(workingDirectory, options.sessionDirectory),
-            { id: sessionId },
-          );
-          appendAgentContextFork(session, context);
-        },
-        catch: (error) =>
-          new SubagentEnvironmentError({
-            operation: "seedContext",
-            message: error instanceof Error ? error.message : String(error),
+export const makeSubagentEnvironmentLive = (options: SubagentEnvironmentLiveOptions) =>
+  Layer.effect(
+    SubagentEnvironment,
+    Effect.gen(function* () {
+      const durable = yield* CakeChatDurable;
+      return SubagentEnvironment.of({
+        prepareContextFork: Effect.fn("SubagentEnvironment.prepareContextFork")(
+          function* (parentSessionId, entryId) {
+            // Keep native messages between the permanent chat and its private worker adapter.
+            const context = yield* durable.taskContext(parentSessionId, entryId).pipe(
+              Effect.mapError(
+                (error) =>
+                  new SubagentEnvironmentError({
+                    operation: "prepareContextFork",
+                    message: error.message,
+                  }),
+              ),
+            );
+            return {
+              entryId: context.entryId,
+              seed: (workingDirectory, sessionId) =>
+                seedWorkerContext(options.sessionDirectory, workingDirectory, sessionId, context),
+            };
+          },
+        ),
+        location: Effect.fn("SubagentEnvironment.location")((workingDirectory) =>
+          Effect.succeed({
+            workingDirectory: workingDirectory ?? options.homeDirectory,
+            agentDirectory: options.agentDirectory,
+            sessionDirectory: options.sessionDirectory,
           }),
-      }),
-    location: Effect.fn("SubagentEnvironment.location")((workingDirectory) =>
-      Effect.succeed({
-        workingDirectory: workingDirectory ?? options.homeDirectory,
-        agentDirectory: options.agentDirectory,
-        sessionDirectory: options.sessionDirectory,
-      }),
-    ),
-  });
+        ),
+      });
+    }),
+  );

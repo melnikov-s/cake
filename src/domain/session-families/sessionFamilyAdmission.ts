@@ -11,7 +11,7 @@ import { MessageBoardStorage } from "../../services/storage/MessageBoardStorage"
 import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoveryStorage";
 import { DateTime, Effect, Exit, Schema } from "effect";
 import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
-import { PiModels } from "../../services/pi/PiModels";
+import { resolveIntegrationModel } from "../model-preferences/integration-models";
 import {
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
@@ -120,12 +120,11 @@ export const createChild = Effect.fn("SessionFamilies.createChild")(
   ) {
     const storage = yield* SessionFamilyStorage;
     const sessions = yield* CakeSessionRuntimes;
-    const models = yield* PiModels;
     const archive = yield* SessionArchiveStorage;
     const catalogs = yield* SessionCatalogChanges;
     // Validate even backend-direct callers before creating a reservation or runtime.
     const assignment = yield* Schema.decodeUnknownEffect(ChildSessionAssignment)(input.assignment);
-    const configuration = yield* models.resolve(input.model);
+    const configuration = yield* resolveIntegrationModel(input.model);
     const archiveLocation = (workingDirectory: string) => ({
       cwd: workingDirectory,
       activeRoot: location.sessionDirectory,
@@ -217,7 +216,7 @@ export const createChild = Effect.fn("SessionFamilies.createChild")(
             },
             family.parentSessionId,
           )
-          .pipe(Effect.catchTag("PiSessionError", () => Effect.succeed(undefined)));
+          .pipe(Effect.catch(() => Effect.succeed(undefined)));
         const child = family.children.find((item) => item.requestId === requestId);
         if (!child)
           return yield* new SessionFamilyStorageError({
@@ -285,9 +284,23 @@ export const createChild = Effect.fn("SessionFamilies.createChild")(
             const options = yield* runtimeOptions(child.sessionId, childLocation, !archived);
             options.runtime.initialConfiguration = configuration;
             const handle = yield* sessions.acquire(options);
-            yield* handle.applyConfiguration(configuration);
+            // An SDK owner may have durably accepted before Cake observed the
+            // receipt. Never rename, reconfigure or resubmit a withdrawn turn.
+            const receipt =
+              retriedChild && handle.inputReceipt
+                ? yield* handle.inputReceipt(child.sessionId)
+                : undefined;
+            if (receipt) return { receipt };
+            // Immutable integrations receive their model at open; configuration
+            // after acquisition is a separate, optional capability.
+            if (
+              !configuration.integration ||
+              configuration.integration === "pi" ||
+              (yield* handle.snapshot()).integrationCapabilities?.configure
+            )
+              yield* handle.applyConfiguration(configuration);
             yield* handle.rename(input.title);
-            return handle;
+            return { handle };
           }),
         );
         if (acquired._tag === "Failure") {
@@ -306,7 +319,9 @@ export const createChild = Effect.fn("SessionFamilies.createChild")(
           family,
           child,
           childLocation,
-          handle: acquired.success,
+          handle: acquired.success.handle,
+          admissionState:
+            acquired.success.receipt === "canceled" ? "stopped" : acquired.success.receipt,
           assignmentReceipt: assigned.success,
         };
       }),
@@ -360,7 +375,15 @@ export const createChild = Effect.fn("SessionFamilies.createChild")(
     const handle = prepared.handle;
     // Family children support their parent's outcome; only independent session
     // admission creates automatic to-dos. Retries must not backfill child tasks either.
-    const launched = yield* Effect.result(handle.prompt(initialMessage, [], false));
+    const launched = yield* Effect.result(
+      handle.submit({
+        turnId: prepared.child.sessionId,
+        delivery: "prompt",
+        text: initialMessage,
+        attachments: [],
+        markdown: false,
+      }),
+    );
     if (launched._tag === "Failure") {
       return {
         ...identity,

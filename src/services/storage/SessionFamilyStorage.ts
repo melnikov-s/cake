@@ -260,6 +260,7 @@ export class SessionFamilyStorage extends Context.Service<
     /** Cancels the recipient's batch timer after its items were delivered. */
     readonly closeUpdateBatch: (
       recipientSessionId: string,
+      admittedTurnId?: string,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
     /** Drops everything still waiting for a resolved conversation, including its batch timer. */
     readonly discardUpdates: (
@@ -1682,28 +1683,29 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
             }),
           })),
       );
-      const markReferenceAdmissions = Effect.fn("SessionFamilyStorage.markReferenceAdmissions")(
-        (ids: ReadonlyArray<string>) =>
-          update((document) => {
-            const selected = new Set(ids);
-            const presented = new Set(
-              document.deferredReferences
-                ?.filter((item) => selected.has(item.id))
-                .map((item) =>
-                  reportPresentationKey(item.recipientSessionId, pendingReportRef(item)),
-                )
-                .filter((key) => key !== undefined),
-            );
-            return {
-              ...document,
-              deferredReferences: document.deferredReferences?.map((item) => {
-                const key = reportPresentationKey(item.recipientSessionId, pendingReportRef(item));
-                return selected.has(item.id) || (key && presented.has(key))
-                  ? { ...item, admissions: (item.admissions ?? 0) + 1 }
-                  : item;
-              }),
-            };
+      const withReferenceAdmissions = (
+        document: SessionFamilyDocument,
+        ids: readonly string[],
+      ): SessionFamilyDocument => {
+        const selected = new Set(ids);
+        const presented = new Set(
+          document.deferredReferences
+            ?.filter((item) => selected.has(item.id))
+            .map((item) => reportPresentationKey(item.recipientSessionId, pendingReportRef(item)))
+            .filter((key) => key !== undefined),
+        );
+        return {
+          ...document,
+          deferredReferences: document.deferredReferences?.map((item) => {
+            const key = reportPresentationKey(item.recipientSessionId, pendingReportRef(item));
+            return selected.has(item.id) || (key && presented.has(key))
+              ? { ...item, admissions: (item.admissions ?? 0) + 1 }
+              : item;
           }),
+        };
+      };
+      const markReferenceAdmissions = Effect.fn("SessionFamilyStorage.markReferenceAdmissions")(
+        (ids: readonly string[]) => update((document) => withReferenceAdmissions(document, ids)),
       );
       const restoreAttentionReports = Effect.fn("SessionFamilyStorage.restoreAttentionReports")(
         (recipientSessionId: string, ids: readonly string[], todoId?: string) =>
@@ -1834,17 +1836,32 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
           })),
       );
       const closeUpdateBatch = Effect.fn("SessionFamilyStorage.closeUpdateBatch")(
-        (recipientSessionId: string) =>
-          update((document) =>
-            document.updateBatches?.some((item) => item.recipientSessionId === recipientSessionId)
-              ? {
-                  ...document,
-                  updateBatches: document.updateBatches.filter(
-                    (item) => item.recipientSessionId !== recipientSessionId,
-                  ),
-                }
-              : document,
-          ),
+        (recipientSessionId: string, admittedTurnId?: string) =>
+          update((document) => {
+            const batch = document.updateBatches?.find(
+              (item) => item.recipientSessionId === recipientSessionId,
+            );
+            if (!batch || (admittedTurnId && batch.turnId !== admittedTurnId)) return document;
+            // Settle exactly the attempted page and drop its timer in one commit.
+            // New arrivals and unacknowledged report bodies remain in the inbox.
+            const admitted =
+              admittedTurnId && batch.reportIds?.length
+                ? withReferenceAdmissions(document, batch.reportIds)
+                : document;
+            return {
+              ...admitted,
+              ...(admittedTurnId && batch.digestIds?.length && document.coordinatorDigest
+                ? {
+                    coordinatorDigest: document.coordinatorDigest.filter(
+                      (item) => !batch.digestIds?.includes(item.id),
+                    ),
+                  }
+                : null),
+              updateBatches: document.updateBatches?.filter(
+                (item) => item.recipientSessionId !== recipientSessionId,
+              ),
+            };
+          }),
       );
       const discardUpdates = Effect.fn("SessionFamilyStorage.discardUpdates")(
         (recipientSessionId: string) =>

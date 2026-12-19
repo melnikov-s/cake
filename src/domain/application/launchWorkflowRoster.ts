@@ -27,8 +27,8 @@ const meaningful = (title: string | undefined) =>
     ? brief(title, 96)
     : undefined;
 
-/** Deliberately does not use the Pi catalog/preview APIs: even title discovery there
- * can open JSONL. Only launch/decision/lifecycle metadata and existing runtime facts
+/** Deliberately does not use native catalog/preview APIs: even title discovery there
+ * can open a transcript. Only launch/decision/lifecycle metadata and existing runtime facts
  * participate. Reading this projection never acquires a runtime or checks out Git. */
 export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster")(function* (
   input: AgentSessionListInput,

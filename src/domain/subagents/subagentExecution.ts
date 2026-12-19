@@ -2,6 +2,7 @@ import { personalInstructions } from "../../contracts/application/personal-instr
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import {
   Deferred,
+  Duration,
   Effect,
   Exit,
   Fiber,
@@ -29,11 +30,10 @@ import {
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
 } from "../../services/pi/CakeSessionRuntimes";
-import { createSubagentParentTool } from "../../services/pi/subagent-parent-tool";
 import {
   subagentSystemPrompt,
   researchSystemPrompt,
-} from "../../services/pi/subagent-system-prompt";
+} from "../../services/agent/subagent-system-prompt";
 import {
   SubagentCoordinator,
   insertHandle,
@@ -75,8 +75,8 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
   recovering = false,
 ) {
   const handle = yield* requireHandleById(handleId);
-  const piHandle = handle.piHandle;
-  if (!piHandle)
+  const runtimeHandle = handle.runtimeHandle;
+  if (!runtimeHandle)
     return yield* new SubagentError({
       operation: delivery,
       message: "The subagent is still starting",
@@ -90,7 +90,7 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
     { outcome: string; message?: string },
     SubagentError
   >();
-  const consume = piHandle.updates.pipe(
+  const consume = runtimeHandle.updates.pipe(
     Stream.runForEach((update) =>
       Effect.gen(function* () {
         if (update._tag === "Snapshot") {
@@ -187,7 +187,7 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
       }),
     ),
   );
-  // Turns have no time limit. They end only when Pi settles them, when the worker is
+  // Turns have no time limit. They end only when the integration settles them, when the worker is
   // aborted or closed, or when its runtime stops publishing updates (e.g. backend exit).
   const stopped = new SubagentError({
     operation: delivery,
@@ -201,7 +201,7 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
   );
   yield* Deferred.await(ready);
   yield* checkpoint(handleId);
-  // Handoff includes inputs accepted while waiting for a slot or assembling Pi.
+  // Handoff includes inputs accepted while waiting for a slot or assembling the runtime.
   const coordinator = yield* SubagentCoordinator;
   yield* handle.inputAdmission.withPermit(
     Effect.gen(function* () {
@@ -224,9 +224,8 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
           operation: "recover",
           message: "Worker has no accepted input to recover",
         });
-      yield* (
-        recovering || inputs.length > 1 ? piHandle.recover(inputs) : piHandle.submit(firstInput)
-      ).pipe(asError(delivery));
+      if (recovering) yield* runtimeHandle.recover(inputs).pipe(asError(delivery));
+      else for (const input of inputs) yield* runtimeHandle.submit(input).pipe(asError(delivery));
       yield* Ref.set(target, Option.some(turnId));
     }),
   );
@@ -243,7 +242,7 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
   );
   const settlement = yield* Effect.raceFirst(drained, Deferred.await(targetSettled));
   yield* Fiber.interrupt(observer);
-  const finalSnapshot = yield* piHandle.snapshot().pipe(asError(delivery));
+  const finalSnapshot = yield* runtimeHandle.snapshot().pipe(asError(delivery));
   const current = yield* requireHandleById(handleId);
   const status =
     settlement.outcome === "complete"
@@ -268,42 +267,32 @@ const executeInitial = Effect.fn("Subagents.executeInitial")(function* (
     Effect.gen(function* () {
       const current = yield* requireHandleById(handleId);
       const sessions = yield* CakeSessionRuntimes;
-      const piHandle =
-        current.piHandle ??
+      const runtimeHandle =
+        current.runtimeHandle ??
         (yield* sessions
           .acquire(current.runtimeOptions)
           .pipe(Effect.provideService(Scope.Scope, current.scope), asError("start")));
-      yield* mutateHandle(handleId, (value) => ({ ...value, piHandle }));
-      const initial = yield* piHandle.snapshot().pipe(asError("start"));
+      yield* mutateHandle(handleId, (value) => ({ ...value, runtimeHandle }));
+      const initial = yield* runtimeHandle.snapshot().pipe(asError("start"));
       yield* mutateHandle(handleId, (value) => ({
         ...value,
         privateSessionId: initial.sessionId,
         streaming: initial.streaming,
         parts: projectParts(initial.parts),
       }));
-      const selected =
-        initial.model?.provider === prepared.resolvedModel.provider &&
-        initial.model.id === prepared.resolvedModel.modelId &&
-        initial.thinkingLevel === prepared.resolvedModel.thinkingLevel;
-      if (!selected) {
-        yield* piHandle
-          .setModel(prepared.resolvedModel.provider, prepared.resolvedModel.modelId)
-          .pipe(asError("start"));
-        yield* piHandle
-          .setThinkingLevel(prepared.resolvedModel.thinkingLevel)
-          .pipe(asError("start"));
-      }
-      if (prepared.input.preset)
-        yield* piHandle
-          .applyConfiguration({
-            provider: prepared.resolvedModel.provider,
-            modelId: prepared.resolvedModel.modelId,
-            thinkingLevel: prepared.resolvedModel.thinkingLevel,
-            fastMode: prepared.input.fastMode,
-            preset: prepared.input.preset,
-          })
-          .pipe(asError("start"));
-      else if (prepared.input.fastMode) yield* piHandle.setFastMode(true).pipe(asError("start"));
+      const configuration = current.runtimeOptions.runtime.initialConfiguration;
+      // Initial selection is supplied at open even for fixed-model owners.
+      if (
+        configuration &&
+        (!initial.integration || initial.integrationCapabilities?.configure) &&
+        (configuration.preset ||
+          configuration.fastMode ||
+          configuration.options ||
+          initial.model?.provider !== configuration.provider ||
+          initial.model.id !== configuration.modelId ||
+          initial.thinkingLevel !== configuration.thinkingLevel)
+      )
+        yield* runtimeHandle.applyConfiguration(configuration).pipe(asError("start"));
       const result = yield* observeTurn(handleId, "prompt", restored !== undefined);
       yield* completeHandle(handleId, result);
     }),
@@ -343,10 +332,12 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         asError("start"),
       );
     const completion = yield* Deferred.make<SubagentResult, SubagentError>();
-    const acquireParent = yield* Effect.cached(
-      sessions
-        .acquire(prepared.parent.options)
-        .pipe(Effect.provideService(Scope.Scope, scope), asError("start")),
+    const acquireParent = yield* Effect.cachedWithTTL(
+      Effect.suspend(() => sessions.acquire(prepared.parent.options)).pipe(
+        Effect.provideService(Scope.Scope, scope),
+        asError("start"),
+      ),
+      (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
     );
     const parentHandle = lazy ? undefined : yield* acquireParent;
     const parentMessage = (text: string) =>
@@ -411,6 +402,10 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
       profile: { _tag: "SubagentSession" },
       runtime: {
         initialConfiguration: {
+          ...(prepared.resolvedModel.integration
+            ? { integration: prepared.resolvedModel.integration }
+            : null),
+          ...(prepared.resolvedModel.options ? { options: prepared.resolvedModel.options } : null),
           provider: prepared.resolvedModel.provider,
           modelId: prepared.resolvedModel.modelId,
           thinkingLevel: prepared.resolvedModel.thinkingLevel,
@@ -434,7 +429,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
               allowMutations: prepared.input.allowMutations,
             }
           : { tools: [...tools] }),
-        customTools: [createSubagentParentTool({ send: parentMessage })],
+        messageParent: parentMessage,
         slashCommands: [],
         isolatedSystemPrompt: prepared.input.projectPath
           ? undefined
@@ -493,21 +488,21 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
       },
     ];
     const hydrate = lazy
-      ? yield* Effect.cached(
-          Effect.fn("Subagents.hydrate")(function* () {
+      ? yield* Effect.cachedWithTTL(
+          Effect.gen(function* () {
             const current = (yield* SubscriptionRef.get(coordinator.state)).handles.get(handleId);
-            if (!current || current.piHandle) return;
-            const parentPiHandle = yield* acquireParent;
-            const piHandle = yield* sessions
+            if (!current || current.runtimeHandle) return;
+            const parentRuntime = yield* acquireParent;
+            const runtimeHandle = yield* sessions
               .acquire(runtimeOptions)
               .pipe(Effect.provideService(Scope.Scope, scope), asError("restore"));
-            const snapshot = yield* piHandle.snapshot().pipe(asError("restore"));
+            const snapshot = yield* runtimeHandle.snapshot().pipe(asError("restore"));
             const result = snapshotResult(current, snapshot, current.status, current.error);
             yield* SubscriptionRef.update(coordinator.state, (state) =>
               updateHandle(state, handleId, (value) => ({
                 ...value,
-                parentPiHandle,
-                piHandle,
+                parentRuntime,
+                runtimeHandle,
                 result,
                 parts: result.parts,
                 usage: result.usage,
@@ -515,7 +510,8 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
               })),
             );
             yield* Deferred.succeed(completion, result);
-          })(),
+          }).pipe(Effect.withSpan("Subagents.hydrate")),
+          (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
         )
       : undefined;
     const handle: SubagentHandleState = {
@@ -567,7 +563,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
       inputAdmission: yield* Semaphore.make(1),
       completion,
       runtimeOptions,
-      parentPiHandle: parentHandle,
+      parentRuntime: parentHandle,
       attachmentAccess,
       inputReferences,
       messageAccess,
@@ -602,7 +598,9 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         ? yield* sessions.acquire(runtimeOptions).pipe(
             Effect.provideService(Scope.Scope, scope),
             asError("restore"),
-            Effect.tap((piHandle) => mutateHandle(handleId, (value) => ({ ...value, piHandle }))),
+            Effect.tap((runtimeHandle) =>
+              mutateHandle(handleId, (value) => ({ ...value, runtimeHandle })),
+            ),
             Effect.exit,
           )
         : undefined;

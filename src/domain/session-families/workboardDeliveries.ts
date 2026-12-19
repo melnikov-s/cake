@@ -1,3 +1,4 @@
+import { supportsDelivery } from "./automaticDelivery";
 import { Effect, Option } from "effect";
 import {
   actionableBoardEntry,
@@ -179,7 +180,7 @@ const processRecipient = Effect.fn("WorkboardDeliveries.processRecipient")(funct
           yield* storage.setBoardDeliveryPaused(recipient, true);
         return;
       }
-      // Intake at Pi's request boundary is sufficient to avoid an extra wake, but never
+      // Intake at the request boundary is sufficient to avoid an extra wake, but never
       // claims that the agent understood, completed, or agreed with the board content.
       const receipts = yield* (yield* MessageBoardStorage).receipts(id);
       const remaining = actions
@@ -210,8 +211,10 @@ const processRecipient = Effect.fn("WorkboardDeliveries.processRecipient")(funct
       if (receipt === "pending" || current.status === "admitted") return;
       // Active/queued work receives the existing context-only inbox at before_agent_start
       // or turn_end. If no later request consumes it, the idle pass admits this stable batch.
+      const snapshot = yield* handle.snapshot();
       if (
-        (yield* handle.snapshot()).streaming ||
+        snapshot.streaming ||
+        snapshot.queuePaused ||
         (yield* handle.currentTurnIds()).length ||
         (yield* handle.pendingMessages()).items.length
       ) {
@@ -228,7 +231,7 @@ const processRecipient = Effect.fn("WorkboardDeliveries.processRecipient")(funct
         .map((sequences) => "boards.read " + JSON.stringify({ sequences }));
       yield* handle.submit({
         turnId: current.turnId,
-        delivery: "follow-up",
+        delivery: supportsDelivery(snapshot, "queue") ? "follow-up" : "prompt",
         attachments: [],
         markdown: false,
         internal: {

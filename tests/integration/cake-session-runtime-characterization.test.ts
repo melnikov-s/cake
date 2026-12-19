@@ -1,9 +1,9 @@
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { personalInstructions } from "../../src/contracts/application/personal-instructions";
 import { projectSessionPurposePrompt } from "../../src/domain/project-sessions/projectSessionPurposePrompt";
-import { projectInvestigationSystemPrompt } from "../../src/services/pi/subagent-system-prompt";
-import mutationPolicy from "../../src/services/pi/runtime/prompts/worker-mutations.md?raw";
-import investigationOnlyPolicy from "../../src/services/pi/runtime/prompts/worker-investigation-only.md?raw";
+import { projectInvestigationSystemPrompt } from "../../src/services/agent/subagent-system-prompt";
+import mutationPolicy from "../../src/services/agent/runtime/prompts/worker-mutations.md?raw";
+import investigationOnlyPolicy from "../../src/services/agent/runtime/prompts/worker-investigation-only.md?raw";
 import type { PiTurnResult } from "../../src/contracts/pi/turn-result-data";
 import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
 import type { AttachmentReferenceControl } from "../../src/contracts/conversations/attachment-reference-control";
@@ -23,8 +23,7 @@ import {
   makeRuntimeRecoveryStorageTestLayer,
   options as runtimeOptions,
 } from "../app/helpers/piRuntimeFixture";
-import { makeSubagentEnvironmentLive } from "../../src/layers/SubagentEnvironmentLive";
-import { SubagentEnvironment } from "../../src/services/subagents/SubagentEnvironment";
+import { seedWorkerContext } from "../../src/services/pi/subagent-context";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -774,24 +773,17 @@ describe("CakeSessionRuntime characterization", () => {
           // Use the actual context-fork seed adapter: stale parent authority must
           // not substitute for the checkout's fresh project instructions.
           await Effect.runPromise(
-            Effect.gen(function* () {
-              const environment = yield* SubagentEnvironment;
-              if (!environment.seedContext) throw new Error("Missing context-fork seed adapter");
-              yield* environment.seedContext(directory, "00000000-0000-4000-8000-000000000001", {
+            seedWorkerContext(
+              join(directory, "sessions"),
+              directory,
+              "00000000-0000-4000-8000-000000000001",
+              {
                 entryId: "settled-entry",
                 messages: [
                   { role: "system", content: "STALE_PARENT_POLICY", timestamp: 1 },
                   { role: "user", content: "Settled design discussion", timestamp: 1 },
                 ],
-              });
-            }).pipe(
-              Effect.provide(
-                makeSubagentEnvironmentLive({
-                  homeDirectory: directory,
-                  agentDirectory: join(directory, "agent"),
-                  sessionDirectory: join(directory, "sessions"),
-                }),
-              ),
+              },
             ),
           );
           const [seeded] = await SessionManager.list(
@@ -862,10 +854,11 @@ describe("CakeSessionRuntime characterization", () => {
       let sessionFile: string | undefined;
       if (kind === "context-forked investigator") {
         await Effect.runPromise(
-          Effect.gen(function* () {
-            const environment = yield* SubagentEnvironment;
-            if (!environment.seedContext) throw new Error("Missing seed adapter");
-            yield* environment.seedContext(directory, "00000000-0000-4000-8000-000000000009", {
+          seedWorkerContext(
+            join(directory, "sessions"),
+            directory,
+            "00000000-0000-4000-8000-000000000009",
+            {
               entryId: "settled-entry",
               messages: [
                 {
@@ -875,15 +868,7 @@ describe("CakeSessionRuntime characterization", () => {
                 },
                 { role: "user", content: "Settled context", timestamp: 1 },
               ],
-            });
-          }).pipe(
-            Effect.provide(
-              makeSubagentEnvironmentLive({
-                homeDirectory: directory,
-                agentDirectory: join(directory, "agent"),
-                sessionDirectory: join(directory, "sessions"),
-              }),
-            ),
+            },
           ),
         );
         sessionFile = (

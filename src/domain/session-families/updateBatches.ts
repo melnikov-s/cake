@@ -12,6 +12,7 @@ import { updateBatchDueAt, updateBatchReminder } from "../../contracts/conversat
 import type { SessionContextMetadata } from "../../contracts/conversations/session-context-metadata";
 import { sessionContextCost } from "../../utils/session-context-cost";
 import { CakeSessionRuntimes, type CakeSessionHandle } from "../../services/pi/CakeSessionRuntimes";
+import { supportsDelivery } from "./automaticDelivery";
 import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
 import { CakeChatComposerPresence } from "../../services/session-catalogs/CakeChatComposerPresence";
 import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoveryStorage";
@@ -95,7 +96,7 @@ const settleAdmittedBatch = Effect.fn("UpdateBatches.settleAdmittedBatch")(funct
   // The digest reminder's receipts were journaled with the admitted input.
   const admitted = handle.admittedDigestIds ? yield* handle.admittedDigestIds() : [];
   if (admitted.length) yield* storage.removeDigest(admitted);
-  yield* storage.closeUpdateBatch(batch.recipientSessionId);
+  yield* storage.closeUpdateBatch(batch.recipientSessionId, batch.turnId);
 });
 
 const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
@@ -121,7 +122,7 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
       const existing = yield* (yield* CakeSessionRuntimes)
         .acquireSession(recipientSessionId)
         .pipe(
-          Effect.catchTag("PiSessionError", (error) =>
+          Effect.catch((error) =>
             error.operation === "acquireSession" ? Effect.succeed(undefined) : Effect.fail(error),
           ),
         );
@@ -144,8 +145,10 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
         if (receipt) return yield* settleAdmittedBatch(handle, { ...batch, turnId: batch.turnId });
       }
       // Never steer or run beside active work; the batch waits and absorbs later items.
+      const snapshot = yield* handle.snapshot();
       if (
-        (yield* handle.snapshot()).streaming ||
+        snapshot.streaming ||
+        snapshot.queuePaused ||
         (yield* handle.currentTurnIds()).length ||
         (yield* handle.pendingMessages()).items.length
       )
@@ -159,13 +162,18 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
       if (!digest.digestIds.length && !references.some((item) => !item.admissions))
         return yield* storage.closeUpdateBatch(recipientSessionId);
       const text = addReferenceNotifications(digest.text, reportPage, references.length);
-      const turnId = crypto.randomUUID();
+      const turnId = batch.turnId ?? crypto.randomUUID();
       // Record the attempt first so a restart reconciles this admission instead of resending.
-      yield* storage.saveUpdateBatch({ ...batch, turnId });
+      yield* storage.saveUpdateBatch({
+        ...batch,
+        turnId,
+        digestIds: digest.digestIds,
+        reportIds: reportPage.map((item) => item.id),
+      });
       const presentation = pendingReportPresentation(reportPage);
       yield* handle.submit({
         turnId,
-        delivery: "follow-up",
+        delivery: supportsDelivery(snapshot, "queue") ? "follow-up" : "prompt",
         text,
         attachments: [],
         markdown: false,
@@ -177,11 +185,7 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
           updates: presentation.updates,
         },
       });
-      if (digest.digestIds.length) yield* storage.removeDigest(digest.digestIds);
-      // Admission is not user-facing handling; report obligations stay until acknowledged.
-      if (reportPage.length)
-        yield* storage.markReferenceAdmissions(reportPage.map((item) => item.id));
-      yield* storage.closeUpdateBatch(recipientSessionId);
+      yield* storage.closeUpdateBatch(recipientSessionId, turnId);
       yield* handle.publishSessionChanged();
     }),
   );

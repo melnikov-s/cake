@@ -10,7 +10,6 @@ import { SubagentError } from "../../contracts/subagents/subagent-data";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
-import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
 import { SubagentEnvironment } from "../../services/subagents/SubagentEnvironment";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { inheritTaskInputProtection } from "../conversations/taskInputs";
@@ -39,16 +38,13 @@ export const fork = Effect.fn("Subagents.forkContext")(function* (
       operation: "fork",
       message: "The Project is not authorized for this permanent chat",
     });
-  const seedContext = (yield* SubagentEnvironment).seedContext;
-  if (!seedContext)
+  const prepare = (yield* SubagentEnvironment).prepareContextFork;
+  if (!prepare)
     return yield* new SubagentError({
       operation: "fork",
       message: "Agent-owned context forks are unavailable in this runtime",
     });
-  const context = yield* (yield* CakeChatDurable).taskContext(
-    parent.parentSessionId,
-    input.entryId,
-  );
+  const context = yield* prepare(parent.parentSessionId, input.entryId);
   const resultDelivery = input.resultDelivery ?? "notification";
   const [prepared] = yield* prepareTasks(
     [
@@ -79,9 +75,7 @@ export const fork = Effect.fn("Subagents.forkContext")(function* (
   const initializeContext = Effect.fn("Subagents.initializeForkContext")(function* (
     recipientSessionId: string,
   ) {
-    yield* seedContext(worktree.worktreePath, recipientSessionId, context).pipe(
-      asSubagentError("fork"),
-    );
+    yield* context.seed(worktree.worktreePath, recipientSessionId).pipe(asSubagentError("fork"));
     yield* inheritTaskInputProtection(parent.parentSessionId, recipientSessionId).pipe(
       Effect.provideService(TaskInputStorage, inputs),
       asSubagentError("fork"),

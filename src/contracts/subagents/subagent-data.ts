@@ -1,7 +1,8 @@
+import { integrationSelectionFields } from "../models/integration-model-data";
 import { PresetContext } from "../model-presets/preset-context";
 import { Schema } from "effect";
 import { ParentContinuation } from "../conversations/parent-continuation";
-import { ThinkingLevel } from "../pi/model-data";
+import { ThinkingLevel } from "../models/catalog";
 import { inputRefsSchema } from "../conversations/task-input";
 import { messageRefsSchema, ReadableMessageReference } from "../conversations/message-reference";
 
@@ -29,8 +30,9 @@ export const AgentModelPreference = Schema.Union([
   Schema.Struct({ prefer: Schema.Literal("current") }),
   Schema.Struct({
     prefer: Schema.Literal("exact"),
-    provider: nonEmptyBoundedString(256),
-    modelId: nonEmptyBoundedString(512),
+    ...integrationSelectionFields,
+    provider: boundedString(256),
+    modelId: boundedString(512),
     thinkingLevel: Schema.optionalKey(ThinkingLevel),
   }),
 ]);
@@ -43,10 +45,11 @@ const AgentModelFallback = Schema.Struct({
 interface AgentModelFallback extends Schema.Schema.Type<typeof AgentModelFallback> {}
 
 export const ResolvedAgentModel = Schema.Struct({
+  ...integrationSelectionFields,
   requested: Schema.Literals(["utility", "default", "current", "exact"]),
   source: Schema.Literals(["utility", "default", "current", "exact"]),
-  provider: nonEmptyBoundedString(256),
-  modelId: nonEmptyBoundedString(512),
+  provider: boundedString(256),
+  modelId: boundedString(512),
   thinkingLevel: ThinkingLevel,
   fallbacks: Schema.Array(AgentModelFallback).check(Schema.isMaxLength(3)),
 });

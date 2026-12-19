@@ -10,6 +10,7 @@ import {
   SubscriptionRef,
   Stream,
 } from "effect";
+import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import type { ParentContinuation } from "../../contracts/conversations/parent-continuation";
 import {
   SubagentError,
@@ -53,6 +54,22 @@ type InputAdmission =
       readonly input: RuntimeRecoveryInput;
     };
 
+/** An unsupported or rejected delivery must not leave the drain observer
+ * waiting for a settlement that can never arrive. */
+const rollbackInput = Effect.fn("Subagents.rollbackInput")(function* (
+  handleId: SubagentHandleId,
+  turnId: string,
+) {
+  yield* mutateHandle(handleId, (current) => ({
+    ...current,
+    recovery: {
+      ...current.recovery,
+      pendingInputs: current.recovery.pendingInputs.filter((item) => item.turnId !== turnId),
+    },
+  }));
+  yield* checkpoint(handleId);
+});
+
 export const prompt = Effect.fn("Subagents.prompt")(function* (
   parentSessionId: string,
   rawHandleId: string,
@@ -82,6 +99,16 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
           operation: delivery,
           message:
             "That subagent already has active work; use subagents.follow-up to queue an update",
+        });
+      const integration = handle.resolvedModel.integration;
+      const canQueue =
+        !integration ||
+        (yield* (yield* IntegrationRegistry).get(integration).pipe(asError(delivery))).capabilities
+          ?.queue === true;
+      if (!canQueue && (handle.status === "queued" || handle.status === "running"))
+        return yield* new SubagentError({
+          operation: delivery,
+          message: "This worker integration does not support queuing updates during active work.",
         });
       const inputReferences = yield* forwardInputs(handle.attachmentAccess, inputRefs);
       const messageReferences = yield* forwardMessages(handle.messageAccess, messageRefs);
@@ -127,11 +154,12 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
               return [{ kind: "draining" } as const, state] as const;
             const accepted = {
               ...input,
-              delivery: userInput
-                ? active
-                  ? ("follow-up" as const)
-                  : ("prompt" as const)
-                : delivery,
+              delivery:
+                userInput || !canQueue
+                  ? active
+                    ? ("follow-up" as const)
+                    : ("prompt" as const)
+                  : delivery,
             };
             return [
               { kind: "accepted", handle: current, active, input: accepted } as const,
@@ -191,26 +219,13 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
           });
         const runtime =
           admission.active && admission.handle.status === "running"
-            ? admission.handle.piHandle
+            ? admission.handle.runtimeHandle
             : undefined;
         yield* checkpoint(handle.handleId);
         if (runtime)
           yield* runtime.submit(admission.input).pipe(
             asError(delivery),
-            Effect.onError(() =>
-              mutateHandle(handle.handleId, (current) => ({
-                ...current,
-                recovery: {
-                  ...current.recovery,
-                  pendingInputs: current.recovery.pendingInputs.filter(
-                    (item) => item.turnId !== input.turnId,
-                  ),
-                },
-              })),
-            ),
-            Effect.catch((error) =>
-              checkpoint(handle.handleId).pipe(Effect.andThen(Effect.fail(error))),
-            ),
+            Effect.tapError(() => rollbackInput(handle.handleId, input.turnId)),
           );
         return { handle: admission.handle, active: admission.active };
       }
@@ -234,7 +249,7 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
     Effect.onInterrupt(() =>
       Effect.gen(function* () {
         if (yield* Ref.get(coordinator.shuttingDown)) return;
-        if (handle.piHandle) yield* handle.piHandle.abort().pipe(Effect.ignore);
+        if (handle.runtimeHandle) yield* handle.runtimeHandle.abort().pipe(Effect.ignore);
       }),
     ),
   );
@@ -366,7 +381,7 @@ export const editQueuedUserInput = Effect.fn("Subagents.editQueuedUserInput")(fu
     yield* checkpoint(handle.handleId);
     return;
   }
-  const runtime = handle.piHandle;
+  const runtime = handle.runtimeHandle;
   if (!runtime)
     return yield* new SubagentError({
       operation: input.operation,
@@ -471,15 +486,15 @@ export const setUserMessageMarkdown = Effect.fn("Subagents.setUserMessageMarkdow
     renderAsMarkdown: boolean;
   }) {
     const handle = yield* requireHandle(input.parentSessionId, input.handleId);
-    if (!handle.piHandle)
+    if (!handle.runtimeHandle)
       return yield* new SubagentError({
         operation: "setUserMessageMarkdown",
         message: "The subagent is unavailable",
       });
-    yield* handle.piHandle
+    yield* handle.runtimeHandle
       .setUserMessageMarkdown(input.entryId, input.renderAsMarkdown)
       .pipe(asError("setUserMessageMarkdown"));
-    const snapshot = yield* handle.piHandle.snapshot().pipe(asError("setUserMessageMarkdown"));
+    const snapshot = yield* handle.runtimeHandle.snapshot().pipe(asError("setUserMessageMarkdown"));
     yield* mutateHandle(handle.handleId, (current) => ({
       ...current,
       parts: projectParts(snapshot.parts),
@@ -493,7 +508,7 @@ export const steer = Effect.fn("Subagents.steer")(function* (
   text: string,
 ) {
   const handle = yield* requireHandle(parentSessionId, rawHandleId);
-  if (handle.status !== "running" || !handle.piHandle)
+  if (handle.status !== "running" || !handle.runtimeHandle)
     return yield* new SubagentError({
       operation: "steer",
       message: "That subagent is no longer available to steer",
@@ -513,5 +528,8 @@ export const steer = Effect.fn("Subagents.steer")(function* (
     recovery: { ...current.recovery, pendingInputs: [...current.recovery.pendingInputs, input] },
   }));
   yield* checkpoint(handle.handleId);
-  yield* handle.piHandle.submit(input).pipe(asError("steer"));
+  yield* handle.runtimeHandle.submit(input).pipe(
+    asError("steer"),
+    Effect.tapError(() => rollbackInput(handle.handleId, input.turnId)),
+  );
 });

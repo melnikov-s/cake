@@ -48,7 +48,7 @@ export function createAgentControlOperations(
       ? "Project investigators use the registered root, applicable instructions, skills, extensions and MCP, without edit/write. Without projectPath, general researchers get only read, bash and message_parent, no repository resources. Read-only shell retrieval requires working network access; browser/search is not guaranteed. Disclose limits; never invent retrieved evidence. Both modes refuse mutations by default, including shell/MCP writes. For explicitly user-authorized bounded operations, including non-project file/config edits, launch a fresh worker with allowMutations: true and exact task, absolute targets, limits and checks. Omit projectPath for non-project work; no project registration or standalone session is required. Worker paths/home belong to Cake's backend host, not necessarily the frontend user's machine; clarify ambiguous local-config requests before writes. Never edit Cake/Pi managed settings or credentials, infer blanket permission, or use this as a project implementation workaround. The worker must report all changes and avoid shared-branch Git mutations unless explicitly instructed. An existing handle cannot gain this flag. These are prompt policies, not a sandbox. Project code implementation belongs in a normal Project Session."
       : "Each subagent has read, bash, edit, write, and one bounded message_parent tool, but no Cake controls, project instructions, skills, or recursive delegation.",
     projectAware
-      ? "Handles are parent-owned and available for related follow-ups until explicitly closed or expired while idle; turns have no time limit and an active turn is never expired. Handles, exact grants and Pi history survive backend restart. Safe unfinished work resumes; uncertain tool effects require review rather than replay. Follow-ups are asynchronous; detailed live activity is not retained in Cake Chat history."
+      ? "Handles are parent-owned and available for related follow-ups until explicitly closed or expired while idle; turns have no time limit and an active turn is never expired. Handles, exact grants and native history survive backend restart. Safe unfinished work resumes; uncertain tool effects require review rather than replay. Follow-ups are asynchronous; detailed live activity is not retained in Cake Chat history."
       : "Handles are parent-owned and remain available for follow-up until explicitly closed; parallel batches contain at most eight tasks.",
     "Pass todoId to attach supporting findings to the existing open outcome; carry it into implementation/review. Subagent completion never resolves required Project Sessions.",
     "Attachments are not inherited. Pass exact IDs in inputRefs on tasks/follow-ups to grant access. Forwarding shares metadata only; attachments.read reads text/native pixels. Never substitute storage paths or describe unseen images.",
@@ -64,6 +64,8 @@ export function createAgentControlOperations(
       ...input,
       model: {
         prefer: "exact",
+        ...(model.integration ? { integration: model.integration } : null),
+        ...(model.options ? { options: model.options } : null),
         provider: model.provider,
         modelId: model.modelId,
         thinkingLevel: model.thinkingLevel,

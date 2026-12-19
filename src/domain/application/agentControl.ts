@@ -57,7 +57,7 @@ import {
 } from "../../contracts/session-families/session-family-document";
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
 import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
-import { PiModels } from "../../services/pi/PiModels";
+import { resolveIntegrationModel } from "../model-preferences/integration-models";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
 import * as application from "./application";
 import * as automationControl from "../automations/automationControl";
@@ -95,7 +95,7 @@ import {
 
 export interface AgentControlCaller {
   readonly kind: "project-session" | "cake-chat";
-  /** Trusted Pi tool-call origin, never a model-supplied argument. */
+  /** Trusted runtime tool-call origin, never a model-supplied argument. */
   readonly sourceEntryId?: string;
   readonly toolCallId?: string;
   readonly sessionId: string;
@@ -616,6 +616,12 @@ export const invoke: (
             .map((session) => ({
               sessionId: session.sessionId,
               purpose: session.purpose ?? "user",
+              ...(session.integration
+                ? {
+                    integration: session.integration,
+                    integrationUnavailable: session.integrationUnavailable,
+                  }
+                : null),
               title: session.title,
               contextMetadata: undefined,
               projectName: session.projectName,
@@ -681,7 +687,8 @@ export const invoke: (
                     ? listing.contexts.get(item.sessionId)
                     : yield* Effect.gen(function* () {
                         const location = listing.routes.get(item.sessionId);
-                        if (!location) return undefined;
+                        if (!location || ("integration" in item && item.integration))
+                          return undefined;
                         return yield* (yield* CakeSessionRuntimes)
                           .inspect(
                             { ...location, sessionId: item.sessionId },
@@ -814,8 +821,8 @@ export const invoke: (
           }
           const model = invocation.arguments.model;
           const catalog = cakeModelCatalog((yield* ApplicationState).snapshot());
-          const configuration = yield* Effect.try(() => resolveCakeModelSelection(model, catalog));
-          yield* (yield* PiModels).resolve(configuration);
+          const selection = yield* Effect.try(() => resolveCakeModelSelection(model, catalog));
+          const configuration = yield* resolveIntegrationModel(selection);
           const current = yield* sessions.acquireSession(sessionId).pipe(Effect.result);
           const handle =
             current._tag === "Success"
@@ -833,11 +840,14 @@ export const invoke: (
             return fail(
               "Private subagents are single-turn tasks owned by their launcher. Aborting would terminate the task; cancel/relaunch through its owner instead. Nothing was stopped.",
             );
+          const snapshot = yield* handle.snapshot();
           if (
             !isCakeChatSessionId(sessionId) &&
-            !(yield* (yield* ProjectAccess).isAllowed((yield* handle.snapshot()).workspacePath))
+            !(yield* (yield* ProjectAccess).isAllowed(snapshot.workspacePath))
           )
             return fail("The target is outside authorized project access; nothing was stopped.");
+          if ((selection.integration ?? "pi") !== (snapshot.integration ?? "pi"))
+            return fail("A session cannot change integrations. Create a new session instead.");
           if (sessionId === caller?.sessionId && !caller.toolCallId)
             return fail(
               "Self-switch requires a trusted tool-call receipt; use a different session to switch this target. Nothing was stopped.",

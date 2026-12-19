@@ -10,7 +10,7 @@ import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data
 import * as chatLocations from "../../../src/domain/cake-chats/cakeChatLocations";
 import { open } from "../../../src/domain/cake-chats/cakeChatOperations";
 import { deliver } from "../../../src/domain/conversations/sessionChats";
-import { initialize } from "../../../src/domain/subagents/subagentRecovery";
+import { initialize, recoverWorkerIntent } from "../../../src/domain/subagents/subagentRecovery";
 import { wait } from "../../../src/domain/subagents/subagents";
 import { close } from "../../../src/domain/subagents/subagentLifetime";
 import {
@@ -85,6 +85,35 @@ describe("private worker restart recovery", () => {
         status: "complete",
         pendingInputs: [],
       };
+      const stale = {
+        ...record,
+        status: "running" as const,
+        pendingInputs: [
+          {
+            turnId: "withdrawn",
+            delivery: "prompt" as const,
+            text: "Never replay",
+            attachments: [],
+            markdown: false,
+          },
+        ],
+      };
+      const journal = {
+        sessionId: record.privateSessionId,
+        workingDirectory: record.workingDirectory,
+        sessionDirectory: "/private",
+        profile: "SubagentSession" as const,
+        transcriptPersisted: true,
+        inputs: [],
+        state: "stopped" as const,
+      };
+      assert.equal(recoverWorkerIntent(stale, journal).status, "aborted");
+      assert.deepEqual(
+        recoverWorkerIntent(stale, { ...journal, state: "active", canceledInputIds: ["withdrawn"] })
+          .pendingInputs,
+        [],
+      );
+      assert.equal(recoverWorkerIntent(stale, { ...journal, state: "blocked" }).status, "error");
       const constructions: CakeSessionRuntimeSetup[] = [];
       const messages: { sessionId: string; text: string }[] = [];
       const recoveryStorage = makeRuntimeRecoveryStorageTestLayer();

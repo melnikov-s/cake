@@ -1,3 +1,4 @@
+import { supportsDelivery } from "./automaticDelivery";
 import { createHash } from "node:crypto";
 import { describeTurnStop, type TurnStop } from "../../contracts/conversations/turn-stop";
 import { appendMessageReferences } from "../../contracts/conversations/message-reference-forwarding";
@@ -62,7 +63,7 @@ const reportCorrelationId = (id: string) =>
 export const deliver = Effect.fn("SessionFamilies.deliverNotice")(function* (turn: FamilyTurn) {
   const storage = yield* SessionFamilyStorage;
   if (!turn.outcome || turn.reported) return;
-  // Retries, stale pass snapshots and further turns settled by the same Pi answer owe nothing.
+  // Retries, stale pass snapshots and further turns settled by the same answer owe nothing.
   if (!(yield* storage.claimReportDelivery(turn.turnId))) return;
   // Retain quiet results before touching either runtime or the source checkout.
   // A dead requester (including legacy Side Chats) must not hold this handoff open.
@@ -248,9 +249,18 @@ const deliverOutcome = Effect.fn("SessionFamilies.deliverOutcome")(function* (
       );
       if (!current) return;
       turn = current;
-      const inputReceipt = sender.inputReceipt
-        ? yield* sender.inputReceipt(reportMessageId(turn.turnId))
-        : undefined;
+      const messageId = reportMessageId(turn.turnId);
+      // The explicit reply may have been compacted or paged out. Consult its
+      // durable identity before deciding a second, automatic reply is owed.
+      if (turn.outcome === "complete" && sender.inputReceipt) {
+        for (const replyId of turn.replyMessageIds ?? []) {
+          const receipt = yield* sender.inputReceipt(replyId);
+          if (receipt === "pending") return;
+          if (receipt === "consumed" || receipt === "canceled")
+            return yield* storage.confirmResponse(replyId);
+        }
+      }
+      const inputReceipt = sender.inputReceipt ? yield* sender.inputReceipt(messageId) : undefined;
       if (inputReceipt === "canceled" || inputReceipt === "consumed") {
         // Persisted admission receipts outlive queue edits and transcript compaction.
         yield* storage.completeNotice(turn.turnId);
@@ -299,13 +309,26 @@ const deliverOutcome = Effect.fn("SessionFamilies.deliverOutcome")(function* (
       )
         return;
       if (queuedMessages.includes(text)) return;
-      if (turn.deliveryTurnId && (yield* sender.currentTurnIds()).includes(turn.deliveryTurnId))
+      const active = yield* sender.currentTurnIds();
+      if (
+        active.includes(messageId) ||
+        (turn.deliveryTurnId && active.includes(turn.deliveryTurnId))
+      )
         return;
-      // Match ordinary user delivery: start an idle sender, or queue behind its
-      // active turn without steering or interrupting it.
-      const deliveryTurnId = snapshot.streaming
-        ? yield* sender.followUp(text, [], false)
-        : yield* sender.prompt(text, [], false);
+      const presence = yield* Effect.serviceOption(CakeChatComposerPresence);
+      if (Option.isSome(presence) && (yield* presence.value.holdsInterrupts(turn.senderSessionId)))
+        return;
+      // Never jump ahead of human input. A recipient without a native queue
+      // keeps its existing report obligation until idle, not a second input queue.
+      const busy = snapshot.streaming || active.length > 0 || queuedMessages.length > 0;
+      if (snapshot.queuePaused || (busy && !supportsDelivery(snapshot, "queue"))) return;
+      const deliveryTurnId = yield* sender.submit({
+        turnId: messageId,
+        delivery: busy ? "follow-up" : "prompt",
+        text,
+        attachments: [],
+        markdown: false,
+      });
       yield* storage.markNoticeAttempt(turn.turnId, deliveryTurnId);
     }),
   );

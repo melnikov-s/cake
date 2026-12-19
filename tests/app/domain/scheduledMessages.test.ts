@@ -70,7 +70,17 @@ const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (initial = 
   const queue: PiPendingMessages["items"][number][] = [];
   const removed: string[] = [];
   const promoted: string[] = [];
+  const target: {
+    streaming: boolean;
+    integration?: string;
+    integrationCapabilities: { receipts: boolean; steer: boolean };
+  } = {
+    streaming: false,
+    integrationCapabilities: { receipts: true, steer: true },
+  };
   const handle = {
+    snapshot: () => Effect.succeed(target),
+    currentTurnIds: () => Effect.succeed([]),
     pendingMessages: () => Effect.sync(() => ({ items: [...queue] })),
     scheduledInputReceipt: (id: string) => Effect.sync(() => receipts.get(id)),
     submit: (input: RuntimeRecoveryInput) =>
@@ -183,6 +193,7 @@ const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (initial = 
     start,
     admitted,
     handle,
+    target,
     receipts,
     queue,
     removed,
@@ -198,6 +209,47 @@ const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (initial = 
     },
   };
 });
+
+it.effect(
+  "waits behind human work without synthetic steering and preserves the exact scheduled ID",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture([{ ...message, targetSessionId: "external" }]);
+      f.target.integration = "scripted";
+      f.target.integrationCapabilities.steer = false;
+      f.target.streaming = true;
+      yield* Effect.gen(function* () {
+        const worker = yield* f.start();
+        yield* TestClock.adjust("6 seconds");
+        const occurrence = f.disk()[0]?.pendingOccurrenceId;
+        expect(occurrence).toBeTruthy();
+        expect(f.admitted).toHaveLength(0);
+        f.target.streaming = false;
+        yield* TestClock.adjust("3 seconds");
+        expect(f.admitted).toHaveLength(1);
+        expect(f.admitted[0]).toMatchObject({ turnId: occurrence, delivery: "prompt" });
+        expect(f.promoted).toEqual([]);
+        yield* cancel(message.id);
+        expect(f.disk()).toEqual([]);
+        yield* Fiber.interrupt(worker);
+      }).pipe(Effect.provide(f.layer));
+    }),
+);
+
+it.effect("does not submit or retry blindly when a target cannot acknowledge occurrences", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture([{ ...message, targetSessionId: "external" }]);
+    f.target.integration = "scripted";
+    f.target.integrationCapabilities.receipts = false;
+    yield* Effect.gen(function* () {
+      const worker = yield* f.start();
+      yield* TestClock.adjust("7 seconds");
+      expect(f.admitted).toEqual([]);
+      expect(f.disk()[0]?.deliveryError).toContain("acknowledge");
+      yield* Fiber.interrupt(worker);
+    }).pipe(Effect.provide(f.layer));
+  }),
+);
 
 describe("ScheduledMessages Side Chat transfer", () => {
   const source = cakeChatSideChatSessionId(7);

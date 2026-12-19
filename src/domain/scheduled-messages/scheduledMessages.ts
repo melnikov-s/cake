@@ -11,6 +11,7 @@ import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
 import * as discussionSessions from "../discussion-sessions/discussionSessions";
 import * as discussionSessionReferences from "../discussion-sessions/discussionSessionReferences";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
+import { supportsDelivery } from "../session-families/automaticDelivery";
 import { CakeSessionRuntimes, type CakeSessionHandle } from "../../services/pi/CakeSessionRuntimes";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -198,7 +199,7 @@ export const observe = Effect.fn("ScheduledMessages.observe")(function* (targetS
   );
 });
 
-/** No fixed cadence or catch-up: the next interval starts at Pi consumption. */
+/** No fixed cadence or catch-up: the next interval starts at confirmed consumption. */
 const nextSendAt = (message: ScheduledMessage, consumedAt: number) => {
   if (message.repeatEverySeconds === undefined) return undefined;
   const next = consumedAt + message.repeatEverySeconds * 1_000;
@@ -257,7 +258,7 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
   handle: CakeSessionHandle,
 ) {
   if (message.pendingOccurrenceSessionId !== undefined && !message.cancelRequested) {
-    // The merge drained Pi's queue and active turns before switching ownership.
+    // The merge drained the native queue and active turns before switching ownership.
     // If this occurrence was reserved but never admitted, retry the SAME ID at
     // the new target next pass. Never submit a transferred occurrence here.
     const receipt = yield* readReceipt(message.pendingOccurrenceId, handle);
@@ -268,7 +269,8 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
     }
     return;
   }
-  const queued = (yield* handle.pendingMessages()).items
+  const pending = (yield* handle.pendingMessages()).items;
+  const queued = pending
     .flatMap((item) => {
       const scheduled = parseScheduledMessage(item.text);
       return scheduled?.origin.id === message.id ? [{ item, origin: scheduled.origin }] : [];
@@ -276,9 +278,16 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
     .sort((a, b) => a.origin.sendAt.localeCompare(b.origin.sendAt));
   if (message.cancelRequested) {
     for (const { item } of queued) yield* handle.removeQueuedMessage(item.partId ?? item.itemId);
-    // Also withdraw an accepted input still preparing (not yet visible in Pi's queue).
-    if (message.pendingOccurrenceId && handle.cancelScheduledInput)
-      yield* handle.cancelScheduledInput(message.pendingOccurrenceId);
+    // Also withdraw an accepted input still preparing (not yet visible in the queue).
+    if (
+      message.pendingOccurrenceId &&
+      handle.cancelScheduledInput &&
+      !queued.some(({ item }) => (item.turnId ?? item.itemId) === message.pendingOccurrenceId)
+    ) {
+      const receipt = yield* readReceipt(message.pendingOccurrenceId, handle);
+      if (receipt?.status === "pending")
+        yield* handle.cancelScheduledInput(message.pendingOccurrenceId);
+    }
     yield* updateMessage(message.id, () => undefined);
     return;
   }
@@ -294,17 +303,29 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
     const adopted = message;
     yield* updateMessage(message.id, () => adopted);
   }
+  const snapshot = yield* handle.snapshot();
+  if (
+    snapshot.integration &&
+    snapshot.integration !== "pi" &&
+    !snapshot.integrationCapabilities?.receipts
+  )
+    return yield* new ScheduledMessageError({
+      operation: "deliver",
+      message: "The target integration cannot acknowledge scheduled inputs.",
+    });
+  const canSteer = supportsDelivery(snapshot, "steer");
   for (const { item } of queued) {
     if ((item.turnId ?? item.itemId) !== message.pendingOccurrenceId)
       yield* handle.removeQueuedMessage(item.partId ?? item.itemId);
-    else if (item.lane !== "steering") yield* handle.steerQueuedMessage(item.partId ?? item.itemId);
+    else if (canSteer && item.lane !== "steering")
+      yield* handle.steerQueuedMessage(item.partId ?? item.itemId);
   }
   const now = DateTime.formatIso(yield* DateTime.now);
   if (!message.pendingOccurrenceId) {
     if (message.sendAt > now) return;
     message = { ...message, pendingOccurrenceId: crypto.randomUUID() };
     const pending = message;
-    // Persist identity before touching Pi, including one-shots. A restart retries the same ID.
+    // Persist identity before submission, including one-shots. A restart retries the same ID.
     yield* updateMessage(message.id, () => pending);
   }
   const occurrenceId = message.pendingOccurrenceId;
@@ -315,17 +336,25 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
     });
   const receipt = yield* readReceipt(occurrenceId, handle);
   if (receipt) return yield* settleReceipt(message, receipt);
+  // Non-steering targets can still accept scheduled prompts at idle. Keep the
+  // durable occurrence parked rather than overtaking a person or faking steer.
+  if (
+    !canSteer &&
+    (snapshot.streaming ||
+      snapshot.queuePaused ||
+      pending.length ||
+      (yield* handle.currentTurnIds()).length)
+  )
+    return;
   yield* handle.submit({
     turnId: occurrenceId,
     text: encodeScheduledMessage(message.text, scheduledMessageOrigin(message)),
-    // Pi treats steering as normal execution intake when idle, and safe-boundary steering
-    // when active. Avoid a racy snapshot check and never promote other human inputs.
-    delivery: "steer",
+    delivery: canSteer ? "steer" : "prompt",
     attachments: [],
     markdown: false,
   });
   yield* handle.publishSessionChanged();
-  // Idle Pi intake can already be consumed by now; observe its real receipt without
+  // Idle intake can already be consumed by now; observe its real receipt without
   // delaying status publication to the next worker pass (or waiting for its reply).
   const delivered = yield* readReceipt(occurrenceId, handle);
   if (delivered?.status === "consumed") yield* acknowledgeDelivery(message, delivered.consumedAt);
@@ -343,7 +372,7 @@ const readReceipt = Effect.fn("ScheduledMessages.readReceipt")(function* (
   if (!handle.scheduledInputReceipt)
     return yield* new ScheduledMessageError({
       operation: "deliver",
-      message: "Target has no Pi consumption acknowledgement",
+      message: "Target has no consumption acknowledgement",
     });
   return yield* handle.scheduledInputReceipt(occurrenceId);
 });
@@ -385,7 +414,7 @@ const reconcile = Effect.fn("ScheduledMessages.reconcile")(function* (
         ? yield* (yield* CakeSessionRuntimes)
             .acquireSession(sessionId)
             .pipe(
-              Effect.catchTag("PiSessionError", (error) =>
+              Effect.catch((error) =>
                 error.operation === "acquireSession" &&
                 error.message.includes("has not been assembled")
                   ? Effect.succeed(undefined)

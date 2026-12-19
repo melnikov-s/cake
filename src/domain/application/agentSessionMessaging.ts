@@ -47,7 +47,7 @@ const context = Effect.fn("AgentControl.context")(function* (sessionId: string) 
   );
 });
 
-/** Permanent FYI destinations are verified without opening a Pi runtime. */
+/** Permanent FYI destinations are verified without opening a runtime. */
 const passiveSessionTarget = Effect.fn("AgentControl.passiveSessionTarget")(function* (
   sessionId: string,
 ) {
@@ -64,7 +64,7 @@ const passiveSessionTarget = Effect.fn("AgentControl.passiveSessionTarget")(func
     const live = yield* (yield* CakeSessionRuntimes)
       .acquireSession(sessionId)
       .pipe(
-        Effect.catchTag("PiSessionError", (error) =>
+        Effect.catch((error) =>
           error.operation === "acquireSession" && error.message.includes("has not been assembled")
             ? Effect.succeed(undefined)
             : Effect.fail(error),
@@ -86,7 +86,7 @@ const threadView = Effect.fn("AgentControl.threadView")(function* (thread: Coord
       const notice = (yield* (yield* SessionFamilyStorage).state()).passiveNotices?.find(
         (item) => item.id === message.messageId,
       );
-      // The notice marker proves Pi admission, not transcript projection or execution.
+      // The notice marker proves admission, not transcript projection or execution.
       message.status = notice?.delivered ? "accepted" : "deferred";
       continue;
     }
@@ -259,7 +259,7 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
           Effect.flatMap((handle) =>
             handle.profile === "DiscussionSession" ? handle.snapshot() : Effect.succeed(undefined),
           ),
-          Effect.catchTag("PiSessionError", (error) =>
+          Effect.catch((error) =>
             error.operation === "acquireSession" ? Effect.succeed(undefined) : Effect.fail(error),
           ),
         );
@@ -322,7 +322,7 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
     status: delivery === "fyi" ? "deferred" : delivery === "queue" ? "queued" : "accepted",
   };
   yield* coordination.record(thread, message);
-  // Durable session replies must satisfy the same exact request journal as regular Pi
+  // Durable session replies must satisfy the same exact request journal as other session
   // replies. A separate coordination thread alone does not settle that obligation.
   if (delivery !== "fyi" && replyToMessageId && !expectsResponse) {
     const families = yield* SessionFamilyStorage;

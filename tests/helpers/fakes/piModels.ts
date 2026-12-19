@@ -41,7 +41,8 @@ export const piModelRegistry = Layer.effect(
 );
 
 export const withPiModelRegistry = <R, E, I>(layer: Layer.Layer<R | PiModels, E, I>) =>
-  piModelRegistry.pipe(Layer.provideMerge(layer));
+  // Each fixture must capture its own model overrides, even when composed with a default fake.
+  Layer.fresh(piModelRegistry).pipe(Layer.provideMerge(layer));
 
 export const fakePiModels = (overrides: Partial<Service> = {}) =>
   withPiModelRegistry(

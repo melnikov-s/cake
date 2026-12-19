@@ -59,7 +59,7 @@ import { acquireOptions as acquireChatOptions } from "../../../src/domain/cake-c
 import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
 import { listAppControlTools } from "../../../src/renderer/app-control/AppControlBridge";
 import { createGlobalControlOperations } from "../../../src/domain/application/cake-global-control-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
@@ -1151,9 +1151,13 @@ describe("agent-owned context-fork tool boundary", () => {
                     agentDirectory: "/cake",
                     sessionDirectory: "/private",
                   }),
-                seedContext: (_workingDirectory, recipient) =>
-                  Effect.sync(() => {
-                    seeds.push(recipient);
+                prepareContextFork: () =>
+                  Effect.succeed({
+                    entryId: "settled",
+                    seed: (_workingDirectory, recipient) =>
+                      Effect.sync(() => {
+                        seeds.push(recipient);
+                      }),
                   }),
               }),
               fakeProjectAccess({

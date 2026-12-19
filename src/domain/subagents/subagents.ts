@@ -19,7 +19,7 @@ import { jsonValue, parentResult, deliverCompletion } from "./subagentCompletion
 import { startPrepared } from "./subagentExecution";
 import { close } from "./subagentLifetime";
 
-/** Rebuild a private capability scope with the same handle and Pi identity, never a fresh assignment. */
+/** Rebuild a private capability scope with the same handle and session identity, never a fresh assignment. */
 export const restore = Effect.fn("Subagents.restore")(function* (
   record: SubagentRecord,
   parent: SubagentParentRuntime,
@@ -33,6 +33,10 @@ export const restore = Effect.fn("Subagents.restore")(function* (
     continuation: record.continuation ?? "none",
     model: {
       prefer: "exact",
+      ...(record.resolvedModel.integration
+        ? { integration: record.resolvedModel.integration }
+        : null),
+      ...(record.resolvedModel.options ? { options: record.resolvedModel.options } : null),
       provider: record.resolvedModel.provider,
       modelId: record.resolvedModel.modelId,
       thinkingLevel: record.resolvedModel.thinkingLevel,
