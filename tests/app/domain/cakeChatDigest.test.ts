@@ -11,7 +11,7 @@ import {
 } from "../../../src/contracts/cake-chats/session-digest-reminder";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
-import type { CakeSessionHandle } from "../../../src/services/pi/CakeSessionRuntimes";
+import type { CakeSessionHandle } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import { snapshot, makeRuntimeRecoveryStorageTestLayer } from "../helpers/piRuntimeFixture";

@@ -22,8 +22,8 @@ import type {
   CakeSessionHandle,
   CakeSessionRuntimeAcquireOptions,
   CakeSessionRuntimeStatus,
-  PiSessionUpdate,
-} from "../pi/CakeSessionRuntimes";
+  SessionRuntimeUpdate,
+} from "../integrations/CakeSessionRuntimes";
 import type { RuntimeRecoveryInput } from "../storage/RuntimeRecoveryStorage";
 import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
 import { run, runtimeError, sessionCommands, unsupported } from "./commands";
@@ -85,7 +85,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   let sessionId = binding.sessionId;
   const { runtime } = options;
   const capabilities = integration.capabilities;
-  const updates = yield* PubSub.unbounded<PiSessionUpdate>();
+  const updates = yield* PubSub.unbounded<SessionRuntimeUpdate>();
   const lifecycle = yield* PubSub.unbounded<ConversationLifecycle>();
   const events = yield* Queue.unbounded<IntegrationEvent>();
   const turns = new Map<string, { lease?: Scope.Closeable; sender?: string; stop?: TurnStop }>();
@@ -334,7 +334,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       ? feed("updates").pipe(
           Stream.mapEffect((event) =>
             Effect.try({
-              try: (): PiSessionUpdate => {
+              try: (): SessionRuntimeUpdate => {
                 if (event.type === "snapshot")
                   return { _tag: "Snapshot", snapshot: project(event.snapshot) };
                 if (event.type === "presentation")
@@ -348,7 +348,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       : Stream.unwrap(
           Effect.gen(function* () {
             const subscription = yield* PubSub.subscribe(updates);
-            const first: PiSessionUpdate = { _tag: "Snapshot", snapshot: yield* snapshot() };
+            const first: SessionRuntimeUpdate = { _tag: "Snapshot", snapshot: yield* snapshot() };
             return Stream.succeed(first).pipe(Stream.concat(Stream.fromSubscription(subscription)));
           }),
         );

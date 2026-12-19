@@ -4,7 +4,7 @@ import * as projectSessionMetadata from "../domain/project-sessions/projectSessi
 import * as projectSessionOperations from "../domain/project-sessions/projectSessionOperations";
 import type { PiModels } from "../services/pi/PiModels";
 import { promptCachePrediction } from "../utils/prompt-cache-prediction";
-import { CakeSessionRuntimes } from "../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../services/integrations/CakeSessionRuntimes";
 import type { ProjectSessionRuntimeHost } from "../services/pi/ProjectSessionRuntimeHost";
 import type { ProjectAccess } from "../services/projects/ProjectAccess";
 import type { ProjectSessionConfiguration } from "../services/project-sessions/ProjectSessionConfiguration";

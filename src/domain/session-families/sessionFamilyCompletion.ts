@@ -16,7 +16,10 @@ import * as projectSessionLocations from "../project-sessions/projectSessionLoca
 import * as projectSessionMetadata from "../project-sessions/projectSessionMetadata";
 import { DateTime, Effect, Option, Schema } from "effect";
 import { CakeChatComposerPresence } from "../../services/session-catalogs/CakeChatComposerPresence";
-import { CakeSessionRuntimes, type CakeSessionHandle } from "../../services/pi/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  type CakeSessionHandle,
+} from "../../services/integrations/CakeSessionRuntimes";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";

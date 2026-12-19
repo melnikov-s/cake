@@ -7,7 +7,7 @@ import {
 } from "../../contracts/pi/mcp-settings-data";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { McpSettings } from "../../services/pi/McpSettings";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 
 const authorize = Effect.fn("McpSettings.authorize")(function* (scope: McpScope) {
   if (!scope.projectPath) return;

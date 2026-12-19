@@ -39,11 +39,11 @@ import {
 import { defaultCakeChatPreferences } from "../../../src/contracts/cake-chats/cake-chat-preferences";
 import { defaultProjectSettings } from "../../../src/contracts/application/application-data";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
 import {
   CakeSessionRuntimes,
-  PiSessionError,
-  makeCakeSessionRuntimesLayer,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+  SessionRuntimeError,
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
 import { sessionChatHandlers } from "../../../src/ipc/server/SessionChatHandlers";
 import { RendererConnection } from "../../../src/ipc/protocol/RendererConnectionMiddleware";
@@ -288,7 +288,7 @@ describe("permanent Cake Chat", () => {
       const f = fixture({
         acquireSession: () =>
           Effect.fail(
-            new PiSessionError({
+            new SessionRuntimeError({
               operation: "acquireSession",
               message: `Pi Session ${sessionId} has not been assembled`,
             }),
@@ -334,7 +334,7 @@ describe("permanent Cake Chat", () => {
     const message = `Pi Session ${sessionId} has not been assembled`;
     const f = fixture({
       acquireSession: () =>
-        Effect.fail(new PiSessionError({ operation: "acquireSession", message })),
+        Effect.fail(new SessionRuntimeError({ operation: "acquireSession", message })),
       acquire: () => Effect.die("Other profiles must not be reconstructed"),
     });
     return sessionChatHandlers["sessionChats.prompt"]({
@@ -479,7 +479,7 @@ describe("permanent Cake Chat", () => {
         inspect: () => Effect.die("No historical preview is appropriate"),
         acquire: () =>
           Effect.fail(
-            new PiSessionError({ operation: "acquire", message: "Reached live acquisition" }),
+            new SessionRuntimeError({ operation: "acquire", message: "Reached live acquisition" }),
           ),
       });
       return Effect.gen(function* () {

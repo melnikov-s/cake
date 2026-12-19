@@ -5,7 +5,7 @@ import type {
 } from "../../contracts/conversations/session-contract";
 import { PiSettingsError } from "../../contracts/pi/pi-settings-errors";
 import { PiSettings } from "../../services/pi/PiSettings";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ClientEvents } from "../../services/clients/ClientEvents";
 
 const reloadSessions = (operation: string) =>

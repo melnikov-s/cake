@@ -19,7 +19,7 @@ import { parseSubagentLink } from "../../contracts/subagents/subagent-reference"
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import type { QueuedAttention } from "../../contracts/session-families/session-family-document";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import * as todos from "./projectTodos";
 import { prepareCoordinatorNotice } from "../conversations/taskInputs";
 import { withDeliveryDeadline } from "../conversations/deliveryDeadlines";
@@ -155,7 +155,7 @@ export const reconcileQueued = Effect.fn("ProjectTodoAttention.reconcileQueued")
       return handle.inputReceipt ? yield* handle.inputReceipt(record.turnId) : "pending";
     }).pipe(
       Effect.scoped,
-      Effect.catchTag("PiSessionError", () => Effect.succeed("pending" as const)),
+      Effect.catchTag("SessionRuntimeError", () => Effect.succeed("pending" as const)),
     );
     if (receipt === "canceled") yield* restoreQueued(record);
     else if (receipt !== "pending") yield* storage.settleQueuedAttention(record.turnId);

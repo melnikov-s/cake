@@ -15,7 +15,7 @@ import { resolveIntegrationModel } from "../model-preferences/integration-models
 import {
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
-} from "../../services/pi/CakeSessionRuntimes";
+} from "../../services/integrations/CakeSessionRuntimes";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import {

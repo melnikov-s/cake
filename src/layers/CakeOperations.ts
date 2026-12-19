@@ -8,7 +8,7 @@ import {
 } from "../services/pi/runtime/cake-session-runtime";
 
 import type { RequestInspection } from "../services/pi-durable/request-inspection";
-import type { CakeSessionRuntimeSetup } from "../services/pi/CakeSessionRuntimes";
+import type { CakeSessionRuntimeSetup } from "../services/integrations/CakeSessionRuntimes";
 
 export const createProjectSessionRuntime = (options: CakeSessionRuntimeSetup) =>
   createCakeSessionRuntime(configureCakeSessionRuntime(options));

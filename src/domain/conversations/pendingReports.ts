@@ -11,7 +11,10 @@ import {
 } from "../../contracts/conversations/pending-report";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { SessionChatError } from "../../contracts/conversations/conversation-data";
-import { CakeSessionRuntimes, type CakeSessionHandle } from "../../services/pi/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  type CakeSessionHandle,
+} from "../../services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 
 export const list = Effect.fn("PendingReports.list")(function* (

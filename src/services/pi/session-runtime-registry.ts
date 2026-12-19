@@ -18,13 +18,13 @@ import { shutdownDiagnostics, shutdownResource } from "../diagnostics/shutdown-d
 import { startupDiagnostics } from "../diagnostics/startup-diagnostics";
 import type { RuntimeRecoveryStorage } from "../storage/RuntimeRecoveryStorage";
 import type { PiTurnResult } from "../../contracts/pi/turn-result-data";
+import { type CakeSessionRuntimesAdapter } from "./CakeSessionRuntimes";
 import {
-  PiSessionError,
+  SessionRuntimeError,
   type CakeSessionRuntimeAcquireOptions,
-  type CakeSessionRuntimesAdapter,
-  type PiSessionEvent,
-  type PiSessionLifecycleEvent,
-} from "./CakeSessionRuntimes";
+  type SessionRuntimeEvent,
+  type SessionRuntimeLifecycleEvent,
+} from "../integrations/CakeSessionRuntimes";
 import type { CakeSessionRuntime } from "./runtime/cake-session-runtime";
 import { runtimeOperation, sessionError } from "./session-runtime-operations";
 
@@ -47,8 +47,8 @@ export interface SharedRuntime {
   readonly sessionDirectory: string;
   readonly profile: CakeSessionRuntimeAcquireOptions["profile"]["_tag"];
   readonly runtime: CakeSessionRuntime;
-  readonly events: PubSub.PubSub<PiSessionEvent>;
-  readonly lifecycleEvents: PubSub.PubSub<PiSessionLifecycleEvent>;
+  readonly events: PubSub.PubSub<SessionRuntimeEvent>;
+  readonly lifecycleEvents: PubSub.PubSub<SessionRuntimeLifecycleEvent>;
   readonly initialTranscriptPersisted: Deferred.Deferred<void>;
   readonly activeTurns: Ref.Ref<ReadonlyMap<string, "prompt" | "steer" | "follow-up">>;
   readonly activityTiming: { startedAt: number | undefined };
@@ -142,7 +142,7 @@ const validateProfile = Effect.fn("CakeSessionRuntimes.validateProfile")(functio
     (!runtime.reportOnly || profile === "AutomationSession" || profile === "DiscussionSession")
   )
     return;
-  return yield* new PiSessionError({
+  return yield* new SessionRuntimeError({
     operation: "acquire",
     message: `Runtime options conflict with the ${profile} capability profile`,
   });
@@ -196,8 +196,8 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
         const shared = yield* Effect.acquireRelease(
           Effect.gen(function* () {
             yield* key.options.onInitialize ?? Effect.void;
-            const events = yield* PubSub.unbounded<PiSessionEvent>();
-            const lifecycleEvents = yield* PubSub.unbounded<PiSessionLifecycleEvent>();
+            const events = yield* PubSub.unbounded<SessionRuntimeEvent>();
+            const lifecycleEvents = yield* PubSub.unbounded<SessionRuntimeLifecycleEvent>();
             const activityEvents = yield* PubSub.subscribe(lifecycleEvents);
             yield* Stream.fromSubscription(activityEvents).pipe(
               Stream.filter((event) => event.type === "streaming"),
@@ -250,7 +250,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
                         activityTiming.startedAt = undefined;
                     }
                   }
-                  const projected: PiSessionEvent =
+                  const projected: SessionRuntimeEvent =
                     event.type === "snapshot"
                       ? {
                           type: "snapshot-updated",
@@ -402,7 +402,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
           );
           if (retained.fingerprint !== key.fingerprint) {
             yield* Scope.close(leaseScope, Exit.void);
-            return yield* new PiSessionError({
+            return yield* new SessionRuntimeError({
               operation: "acquire",
               message: "That Pi Session is already acquired with conflicting runtime options",
             });

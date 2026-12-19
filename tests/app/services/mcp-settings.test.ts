@@ -3,7 +3,7 @@ import { Effect, Exit, Layer } from "effect";
 import { describe, expect } from "vitest";
 import { loadMcpSettings, mutateMcpSettings } from "../../../src/domain/mcp/mcp-settings";
 import { McpSettings, makeMcpSettingsLayer } from "../../../src/services/pi/McpSettings";
-import { PiSessionError } from "../../../src/services/pi/CakeSessionRuntimes";
+import { SessionRuntimeError } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { fakeProjectAccess } from "../../helpers/fakes/projectAccess";
 
@@ -25,7 +25,9 @@ function fixture(allowed = true, reloadFails = false) {
     fakeCakeSessionRuntimes({
       reloadAll: () =>
         reloadFails
-          ? Effect.fail(new PiSessionError({ operation: "reload", message: "controlled failure" }))
+          ? Effect.fail(
+              new SessionRuntimeError({ operation: "reload", message: "controlled failure" }),
+            )
           : Effect.sync(() => {
               reloads.push("all");
             }),

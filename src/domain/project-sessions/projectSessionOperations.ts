@@ -27,7 +27,7 @@ import {
   projectPreviewSnapshot,
   use as useConversation,
 } from "../conversations/conversations";
-import { CakeSessionRuntimes, SessionHistoryHandoff } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { prepareTaskInputs } from "../conversations/taskInputs";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
@@ -59,7 +59,7 @@ export const acquireTarget = Effect.fn("ProjectSessions.acquireTarget")(function
   sessionId: string,
   newSession: boolean,
   initialConfiguration?: ChatConfiguration,
-  historyHandoff?: SessionHistoryHandoff,
+  historyHandoff?: ReturnType<NonNullable<CakeSessionRuntimes["Service"]["createHistoryHandoff"]>>,
 ) {
   const sessions = yield* CakeSessionRuntimes;
   // Older implicit restores could reactivate the transcript without recreating
@@ -529,7 +529,11 @@ export const observeConversation = Effect.fn("ProjectSessions.observeConversatio
                 allowCreate,
                 configuration,
               );
-              const live = (historyHandoff?: SessionHistoryHandoff) =>
+              const live = (
+                historyHandoff?: ReturnType<
+                  NonNullable<CakeSessionRuntimes["Service"]["createHistoryHandoff"]>
+                >,
+              ) =>
                 Stream.unwrap(
                   acquireTarget(
                     location,
@@ -564,9 +568,9 @@ export const observeConversation = Effect.fn("ProjectSessions.observeConversatio
                   .integration !== "pi"
               )
                 return live();
-              const historyHandoff = new SessionHistoryHandoff();
+              const historyHandoff = sessions.createHistoryHandoff?.();
               // The stream can be cancelled after Preview but before acquiring a runtime.
-              yield* Effect.addFinalizer(() => Effect.sync(() => historyHandoff.clear()));
+              yield* Effect.addFinalizer(() => Effect.sync(() => historyHandoff?.clear()));
               const preview = yield* sessions
                 .inspect(
                   {

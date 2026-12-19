@@ -1,6 +1,6 @@
 import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import { ApplicationState } from "../../services/storage/ApplicationState";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";

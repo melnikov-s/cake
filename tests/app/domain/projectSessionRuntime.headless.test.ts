@@ -6,10 +6,10 @@ import { expect, vi } from "vitest";
 import { acquireOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
 import {
-  CakeSessionRuntimes,
   makeCakeSessionRuntimesLayer,
   type CakeSessionRuntimesAdapter,
 } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import { VsCodeServer } from "../../../src/services/vscode/VsCodeServer";

@@ -32,10 +32,10 @@ import {
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
 import {
-  PiSessionError,
+  SessionRuntimeError,
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
-} from "../../services/pi/CakeSessionRuntimes";
+} from "../../services/integrations/CakeSessionRuntimes";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import {
   DiscussionSessionEnvironment,
@@ -67,11 +67,11 @@ export * from "../../contracts/discussion-sessions/discussion-session-data";
 
 const asError = (operation: string) =>
   Effect.mapError(
-    (error: PiSessionError | DiscussionSessionEnvironmentError | unknown) =>
+    (error: SessionRuntimeError | DiscussionSessionEnvironmentError | unknown) =>
       new DiscussionSessionError({
         operation,
         message:
-          error instanceof PiSessionError || error instanceof DiscussionSessionEnvironmentError
+          error instanceof SessionRuntimeError || error instanceof DiscussionSessionEnvironmentError
             ? error.message
             : error instanceof Error
               ? error.message
@@ -341,7 +341,7 @@ export const acquireBySessionId = Effect.fn("DiscussionSessions.acquireBySession
   sessionId: string,
 ) {
   const current = yield* (yield* CakeSessionRuntimes).acquireSession(sessionId).pipe(
-    Effect.catchTag("PiSessionError", (error) =>
+    Effect.catchTag("SessionRuntimeError", (error) =>
       error.operation === "acquireSession" && error.message.includes("has not been assembled")
         ? Effect.succeed(undefined)
         : Effect.fail(error),
@@ -879,7 +879,7 @@ export const merge = Effect.fn("DiscussionSessions.merge")(function* (
     );
   }).pipe(
     Effect.catch((error) =>
-      error instanceof PiSessionError && error.reason === "side-chat-busy"
+      error instanceof SessionRuntimeError && error.reason === "side-chat-busy"
         ? Effect.succeed(undefined)
         : Effect.fail(error),
     ),

@@ -18,10 +18,8 @@ import { SessionSendBatchReceipt } from "../../../src/contracts/conversations/se
 import { acquireOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import { route } from "../../../src/domain/session-families/sessionFamilyMessaging";
 import { ProjectSessionError } from "../../../src/contracts/project-sessions/project-session-data";
-import {
-  CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import type { PiPendingMessages } from "../../../src/contracts/conversations/pending-message-data";
 import {
   SessionCatalogChanges,

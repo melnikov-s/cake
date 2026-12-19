@@ -31,8 +31,8 @@ import type {
 import {
   CakeSessionRuntimes,
   type CakeSessionHandle,
-  type PiSessionError,
-} from "../../services/pi/CakeSessionRuntimes";
+  type SessionRuntimeError,
+} from "../../services/integrations/CakeSessionRuntimes";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import type { PiQueuedMessages } from "../../contracts/conversations/pending-message-data";
@@ -75,7 +75,7 @@ import {
 const admitWithinDeadline = Effect.fn("SessionChats.admitWithinDeadline")(function* (
   handle: CakeSessionHandle,
   target: { readonly sessionId: string; readonly turnId: string | undefined },
-  admit: Effect.Effect<string, PiSessionError>,
+  admit: Effect.Effect<string, SessionRuntimeError>,
 ) {
   const admitted = yield* admit.pipe(Effect.timeoutOption(DELIVERY_RUNTIME_TIMEOUT));
   if (Option.isSome(admitted)) return admitted.value;
@@ -85,7 +85,7 @@ const admitWithinDeadline = Effect.fn("SessionChats.admitWithinDeadline")(functi
       ? yield* handle.inputReceipt(turnId).pipe(
           Effect.timeoutOption(DELIVERY_RUNTIME_TIMEOUT),
           Effect.map(Option.getOrUndefined),
-          Effect.catchTag("PiSessionError", () => Effect.succeed(undefined)),
+          Effect.catchTag("SessionRuntimeError", () => Effect.succeed(undefined)),
         )
       : undefined;
   const seconds = Duration.toSeconds(DELIVERY_RUNTIME_TIMEOUT);
@@ -526,7 +526,7 @@ export const reorderQueuedMessage = Effect.fn("SessionChats.reorderQueuedMessage
 const withdrawQueuedMessages = Effect.fn("SessionChats.withdrawQueuedMessages")(function* (
   sessionId: string,
   selection: "all" | "steering" | { readonly partId: string },
-  cancel: (handle: CakeSessionHandle) => Effect.Effect<PiQueuedMessages, PiSessionError>,
+  cancel: (handle: CakeSessionHandle) => Effect.Effect<PiQueuedMessages, SessionRuntimeError>,
 ) {
   const handle = yield* acquire(sessionId);
   if (handle.profile !== "ProjectSession" && handle.profile !== "CakeChatSession")

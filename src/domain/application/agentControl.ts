@@ -56,7 +56,7 @@ import {
   familyMemberIds,
 } from "../../contracts/session-families/session-family-document";
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { resolveIntegrationModel } from "../model-preferences/integration-models";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
 import * as application from "./application";

@@ -12,7 +12,10 @@ import * as discussionSessions from "../discussion-sessions/discussionSessions";
 import * as discussionSessionReferences from "../discussion-sessions/discussionSessionReferences";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { supportsDelivery } from "../session-families/automaticDelivery";
-import { CakeSessionRuntimes, type CakeSessionHandle } from "../../services/pi/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  type CakeSessionHandle,
+} from "../../services/integrations/CakeSessionRuntimes";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import {

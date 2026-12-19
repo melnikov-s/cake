@@ -3,10 +3,8 @@ import { Deferred, Effect, Fiber, Layer, Stream } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import { DELIVERY_RUNTIME_TIMEOUT } from "../../../src/domain/conversations/deliveryDeadlines";
-import {
-  CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";

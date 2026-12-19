@@ -82,12 +82,14 @@ import {
 } from "../../../src/contracts/conversations/session-contract";
 import {
   makeCakeSessionRuntimesLayer,
-  PiSessionError,
-  type CakeSessionRuntimeAcquireOptions,
-  CakeSessionRuntimes,
   type CakeSessionRuntimesAdapter,
 } from "../../../src/services/pi/CakeSessionRuntimes";
-import type { CakeSessionRuntimeSetup } from "../../../src/services/pi/CakeSessionRuntimes";
+import {
+  SessionRuntimeError,
+  type CakeSessionRuntimeAcquireOptions,
+  CakeSessionRuntimes,
+} from "../../../src/services/integrations/CakeSessionRuntimes";
+import type { CakeSessionRuntimeSetup } from "../../../src/services/integrations/CakeSessionRuntimes";
 import type { CakeSessionRuntime } from "../../../src/services/pi/runtime/cake-session-runtime";
 import { subagentSystemPrompt } from "../../../src/services/agent/subagent-system-prompt";
 import {
@@ -451,7 +453,7 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
         Effect.andThen(() =>
           failStart && options.auxiliary
             ? Effect.fail(
-                new PiSessionError({
+                new SessionRuntimeError({
                   operation: "create",
                   message: "Fixture worker failed to load",
                 }),
@@ -2615,7 +2617,7 @@ describe("Subagents", () => {
                   available
                     ? sessions.acquire(options)
                     : Effect.fail(
-                        new PiSessionError({
+                        new SessionRuntimeError({
                           operation: "acquire",
                           message: "Integration unavailable",
                         }),
@@ -3619,7 +3621,7 @@ describe("Subagents", () => {
                 ...runtime,
                 submit: () =>
                   Effect.fail(
-                    new PiSessionError({ operation: "submit", message: "Admission rejected" }),
+                    new SessionRuntimeError({ operation: "submit", message: "Admission rejected" }),
                   ),
               },
             }),

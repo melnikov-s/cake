@@ -1,5 +1,5 @@
 import { Cron, DateTime, Effect, FileSystem, Option, Result, Struct } from "effect";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import {
   AutomationError,
   AutomationId,

@@ -8,7 +8,7 @@ import { jsonValueSchema } from "../../contracts/serialization/json-contract";
 import type {
   CakeSessionRuntimeAcquireOptions,
   CakeSessionRuntimes,
-} from "../../services/pi/CakeSessionRuntimes";
+} from "../../services/integrations/CakeSessionRuntimes";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { makeAttachmentReferenceControl } from "../conversations/attachmentReferences";
 import {

@@ -1,4 +1,4 @@
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { Effect } from "effect";
 import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
 import { CakeChatError } from "../../contracts/cake-chats/cake-chat-data";
@@ -13,7 +13,7 @@ export const acquireAvailable = Effect.fn("CakeChats.acquireAvailable")(function
   return yield* sessions
     .acquireSession(sessionId)
     .pipe(
-      Effect.catchTag("PiSessionError", (error) =>
+      Effect.catchTag("SessionRuntimeError", (error) =>
         error.operation === "acquireSession" && error.message.includes("has not been assembled")
           ? acquireConfigured(sessionId)
           : Effect.fail(new CakeChatError({ operation: error.operation, message: error.message })),

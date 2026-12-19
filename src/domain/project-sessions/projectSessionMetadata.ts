@@ -10,7 +10,10 @@ import type { ApplicationState } from "../../contracts/application/application-d
 import type { SessionCatalogUpdate } from "../../contracts/application/catalog-data";
 import { toJsonValue } from "../../utils/to-json-value";
 import { compareResolvedSessionSummaries } from "../../utils/session-summary-order";
-import { PiSessionError, CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import {
+  SessionRuntimeError,
+  CakeSessionRuntimes,
+} from "../../services/integrations/CakeSessionRuntimes";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
 import * as projectSessionLocations from "./projectSessionLocations";
 import type { discover } from "./sessionReferences";
@@ -46,11 +49,11 @@ type CatalogStreamItem = ProjectCatalogItem;
 
 export const asError = (operation: string) =>
   Effect.mapError(
-    (error: PiSessionError | unknown) =>
+    (error: SessionRuntimeError | unknown) =>
       new ProjectSessionError({
         operation,
         message:
-          error instanceof PiSessionError
+          error instanceof SessionRuntimeError
             ? error.message
             : error instanceof Error
               ? error.message

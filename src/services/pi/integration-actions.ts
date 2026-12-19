@@ -12,7 +12,7 @@ import { SessionInspectionQuery } from "../../contracts/conversations/session-qu
 import { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { IntegrationSession, Json } from "../../integration-sdk";
 import type { IntegrationAction } from "../integrations/actions";
-import type { CakeSessionHandle, PiSessionError } from "./CakeSessionRuntimes";
+import type { CakeSessionHandle, SessionRuntimeError } from "../integrations/CakeSessionRuntimes";
 import { piJson } from "./integration-projection";
 import { SideChatHistoryImport } from "./side-chat-history";
 
@@ -32,7 +32,7 @@ const optional = <A>(decode: (value: Json) => A, value: Json | undefined) =>
 /** Only these application commands can reach native operations. In particular,
  * an extension cannot dynamically address arbitrary properties of the runtime. */
 export function piActions(handle: CakeSessionHandle) {
-  type Action = (args: readonly Json[]) => Effect.Effect<unknown, PiSessionError> | undefined;
+  type Action = (args: readonly Json[]) => Effect.Effect<unknown, SessionRuntimeError> | undefined;
   const actions = {
     switchModel: ([configuration, after]) => {
       const model = Schema.decodeUnknownSync(SessionChatConfiguration)(configuration);

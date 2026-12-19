@@ -14,7 +14,7 @@ import {
 } from "../../contracts/project-sessions/session-reference";
 import { ProjectSessionError } from "../../contracts/project-sessions/project-session-data";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";

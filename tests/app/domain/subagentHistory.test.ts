@@ -30,7 +30,7 @@ import { Effect, FileSystem, Layer, Stream } from "effect";
 import { expect, vi } from "vitest";
 
 import { fakePiModels } from "../../helpers/fakes/piModels";
-import { PiSessionError } from "../../../src/services/pi/CakeSessionRuntimes";
+import { SessionRuntimeError } from "../../../src/services/integrations/CakeSessionRuntimes";
 import {
   cakeWorkspaceSessionDirectory,
   loadWorkspacePiSessionPreview,
@@ -128,7 +128,8 @@ const fixture = Effect.fn("SubagentHistoryTest.fixture")(function* () {
               });
               return preview;
             },
-            catch: (error) => new PiSessionError({ operation: "inspect", message: String(error) }),
+            catch: (error) =>
+              new SessionRuntimeError({ operation: "inspect", message: String(error) }),
           }),
         forgetRecovery: () => Effect.void,
       }),

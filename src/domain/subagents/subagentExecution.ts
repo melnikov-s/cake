@@ -29,7 +29,7 @@ import {
 import {
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
-} from "../../services/pi/CakeSessionRuntimes";
+} from "../../services/integrations/CakeSessionRuntimes";
 import {
   subagentSystemPrompt,
   researchSystemPrompt,

@@ -2,10 +2,8 @@ import { it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vitest";
-import {
-  CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
-} from "../../../../src/services/pi/CakeSessionRuntimes";
+import { makeCakeSessionRuntimesLayer } from "../../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../../src/services/integrations/CakeSessionRuntimes";
 import {
   fakeRuntime,
   makeRuntimeRecoveryStorageTestLayer,

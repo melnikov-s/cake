@@ -16,9 +16,9 @@ import * as discussionSessions from "../../../src/domain/discussion-sessions/dis
 import * as projectSessionOperations from "../../../src/domain/project-sessions/projectSessionOperations";
 import * as projectSessionMetadata from "../../../src/domain/project-sessions/projectSessionMetadata";
 import {
-  PiSessionError,
+  SessionRuntimeError,
   type CakeSessionHandle,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import type { RuntimeRecoveryInput } from "../../../src/services/storage/RuntimeRecoveryStorage";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import {
@@ -162,7 +162,7 @@ const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (initial = 
         existingAvailable
           ? Effect.succeed(handle)
           : Effect.fail(
-              new PiSessionError({
+              new SessionRuntimeError({
                 operation: "acquireSession",
                 message: "Session has not been assembled",
               }),

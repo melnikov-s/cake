@@ -5,10 +5,8 @@ import { RendererRequestCoordinator } from "../../../src/services/renderer-reque
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage";
 import { SessionArchiveStorage } from "../../../src/services/storage/SessionArchiveStorage";
-import {
-  CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import type { CakeOperationInvocation } from "../../../src/contracts/agent/cake-operation";

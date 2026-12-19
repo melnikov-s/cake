@@ -3,7 +3,7 @@ import {
   IntegrationRegistry,
   makeIntegrationRegistry,
 } from "../../../src/services/integrations/IntegrationRegistry";
-import { CakeSessionRuntimes } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { makePiHistory } from "../../../src/services/pi/integration-history";
 import { makePiModels as makeModelApi } from "../../../src/services/pi/integration-models";
 import { makePiModels, PiModels } from "../../../src/services/pi/PiModels";

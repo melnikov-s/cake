@@ -1,6 +1,9 @@
 import { Effect, Stream } from "effect";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
-import { CakeSessionRuntimes, type PiSessionError } from "../../services/pi/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  type SessionRuntimeError,
+} from "../../services/integrations/CakeSessionRuntimes";
 import type { CakeChatLocation } from "../../services/pi-durable/CakeChatConfiguration";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { toJsonValue } from "../../utils/to-json-value";
@@ -17,7 +20,7 @@ import * as locations from "./cakeChatLocations";
 const errorValue = (operation: string, error: unknown) =>
   new CakeChatError({ operation, message: error instanceof Error ? error.message : String(error) });
 export const asError = (operation: string) =>
-  Effect.mapError((error: PiSessionError | unknown) => errorValue(operation, error));
+  Effect.mapError((error: SessionRuntimeError | unknown) => errorValue(operation, error));
 const queryFor = (location: CakeChatLocation, sessionId: string) => ({
   ...location,
   direct: true as const,

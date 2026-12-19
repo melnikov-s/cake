@@ -1,0 +1,459 @@
+import type {
+  CakeChatMemoryHealRequest,
+  CakeChatMemoryHealResult,
+} from "../../contracts/cake-chats/memory-heal";
+import type { TurnStop } from "../../contracts/conversations/turn-stop";
+import type { InternalInput } from "../../contracts/conversations/internal-input";
+import type { IdleCompactionResult } from "../../contracts/project-sessions/session-compaction";
+import type {
+  RuntimeRecoveryInput,
+  RuntimeRecoveryRecord,
+} from "../storage/RuntimeRecoveryStorage";
+import type { SessionFileSnapshot } from "../storage/session-files";
+import type { CakeOperationOptions } from "../../contracts/agent/cake-operation-options";
+import type { CakeOperationInvocation } from "../../contracts/agent/cake-operation";
+import type { Scope } from "effect";
+import { Context, type Effect, Schema, type Stream } from "effect";
+import type {
+  PiPendingMessageReorder,
+  PiPendingMessages,
+  PiQueuedMessages,
+} from "../../contracts/conversations/pending-message-data";
+import type { ArtifactPointer } from "../../contracts/artifacts/artifact-contract";
+import type { JsonObject, JsonValue } from "../../contracts/serialization/json-contract";
+import type {
+  QueuedSessionCommandReceipt,
+  SessionInspectionQuery,
+} from "../../contracts/conversations/session-query-data";
+import type {
+  Attachment,
+  UiPart,
+  ChatConfiguration,
+  PiSettingUpdate,
+  PiSessionPreview,
+  ConversationSnapshot,
+  PiSessionSummary,
+  ThinkingLevel,
+} from "../../contracts/conversations/session-contract";
+import type {
+  NativePendingMessages,
+  CakeSessionRuntimeOptions,
+} from "../pi/runtime/cake-session-runtime";
+import type { ConversationLifecycle } from "../../contracts/conversations/conversation-data";
+import type { WorkspacePiSessionPreviewOptions } from "../pi/runtime/session-discovery";
+import type { ClaimedInput, FirstTurnEvidence } from "../pi/runtime/first-turn-evidence";
+import type { ReviewParentContext } from "../pi/runtime/sidecar-runtime";
+import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
+import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
+import type { PiTurnResult } from "../../contracts/pi/turn-result-data";
+import type { ScheduledInputReceipt } from "../../contracts/scheduled-messages/scheduled-input-receipt";
+import type { PresentationEvent } from "./projection";
+
+/** Cake's internal product service, never exposed to integration modules. */
+export const SessionRuntimeQuery = Schema.Struct({
+  workingDirectory: Schema.String,
+  sessionDirectory: Schema.String,
+  resolvedSessionDirectory: Schema.optionalKey(Schema.String),
+  direct: Schema.optionalKey(Schema.Boolean),
+  excludedSessionIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  cakeChatSessionId: Schema.optionalKey(Schema.String),
+});
+export interface SessionRuntimeQuery extends Schema.Schema.Type<typeof SessionRuntimeQuery> {}
+
+export const SessionRuntimeTarget = Schema.Struct({
+  workingDirectory: Schema.String,
+  sessionId: Schema.String,
+  sessionDirectory: Schema.String,
+  resolvedSessionDirectory: Schema.optionalKey(Schema.String),
+  direct: Schema.optionalKey(Schema.Boolean),
+  cakeChatSessionId: Schema.optionalKey(Schema.String),
+});
+export interface SessionRuntimeTarget extends Schema.Schema.Type<typeof SessionRuntimeTarget> {}
+
+export class SessionRuntimeError extends Schema.TaggedError<SessionRuntimeError>()(
+  "SessionRuntimeError",
+  {
+    operation: Schema.String,
+    message: Schema.String,
+    reason: Schema.optionalKey(Schema.Literal("side-chat-busy")),
+  },
+) {}
+
+export type SessionRuntimeEvent =
+  | Exclude<
+      typeof PresentationEvent.Type,
+      { type: "snapshot-updated" | "turn-accepted" | "turn-settled" }
+    >
+  | {
+      readonly type: "snapshot-updated";
+      readonly snapshot: ConversationSnapshot;
+      readonly projectionRevision?: number;
+    }
+  | {
+      readonly type: "turn-accepted";
+      readonly sessionId: string;
+      readonly turnId: string;
+      readonly delivery: "prompt" | "steer" | "follow-up";
+    }
+  | {
+      readonly type: "turn-settled";
+      readonly sessionId: string;
+      readonly turnId: string;
+      readonly outcome: "complete" | "failed" | "aborted";
+      readonly stopped?: boolean;
+      readonly message?: string;
+    };
+
+export type SessionRuntimeLifecycleEvent = Extract<
+  SessionRuntimeEvent,
+  {
+    readonly type: "streaming" | "turn-accepted" | "turn-settled";
+  }
+>;
+
+export type SessionRuntimeUpdate =
+  | { readonly _tag: "Snapshot"; readonly snapshot: ConversationSnapshot }
+  | { readonly _tag: "Event"; readonly event: SessionRuntimeEvent };
+
+import type { SessionHistoryHandoff } from "../pi/runtime/session-history";
+
+/** Cake composition inputs. The constructor consumes controls before entering the Pi runtime. */
+export type CakeSessionRuntimeSetup = CakeSessionRuntimeOptions & CakeOperationOptions;
+
+/**
+ * Runtime construction is a Pi adapter concern. The semantic profile is
+ * mandatory so callers cannot assemble Pi extension/tool policy ad hoc.
+ */
+export interface CakeSessionRuntimeAcquireOptions {
+  readonly profile: {
+    readonly _tag:
+      | "ProjectSession"
+      | "AutomationSession"
+      | "DiscussionSession"
+      | "CakeChatSession"
+      | "SubagentSession";
+  };
+  readonly runtime: Omit<
+    CakeSessionRuntimeSetup,
+    "onEvent" | "onTurnResult" | "onInitialTranscriptPersisted"
+  >;
+  /** Activates this candidate only when constructing the shared runtime, never on a cache hit. */
+  readonly onInitialize?: Effect.Effect<void, unknown>;
+  /** Finalizes this candidate on construction failure or after the final shared runtime lease. */
+  readonly onRelease?: Effect.Effect<void, unknown>;
+  readonly admitTurn?: (
+    input: {
+      readonly turnId: string;
+      readonly text: string;
+      readonly delivery: "prompt" | "steer" | "follow-up";
+      readonly internal?: InternalInput;
+    },
+    accept: Effect.Effect<void, SessionRuntimeError>,
+  ) => Effect.Effect<void, unknown>;
+  readonly onTurnSettled?: (event: {
+    readonly sessionId: string;
+    readonly turnId: string;
+    readonly outcome: "complete" | "failed" | "aborted";
+    readonly result?: PiTurnResult;
+    readonly message?: string;
+    /** Present only on an aborted turn that a user or agent deliberately stopped. */
+    readonly stop?: TurnStop;
+  }) => Effect.Effect<void, unknown>;
+  /** Publishes lightweight activity after accepted turns start or settle. */
+  readonly onTurnActivityChanged?: Effect.Effect<void>;
+  /** Publishes kind-specific catalog metadata after shared conversation mutations. */
+  readonly onSessionChanged?: Effect.Effect<void, unknown>;
+  /** New regular session's first durable conversation message, never a renderer selection. */
+  readonly onSessionCreated?: Effect.Effect<void, unknown>;
+}
+
+import type { SideChatHistory, SideChatHistoryImport } from "../pi/side-chat-history";
+
+import type { SessionModelSwitchStatus } from "../../contracts/conversations/session-model-switch";
+
+export interface CakeSessionHandle {
+  readonly nativeRef?: string;
+  readonly switchModel: (
+    configuration: ChatConfiguration,
+    afterToolCallId?: string,
+  ) => Effect.Effect<SessionModelSwitchStatus, SessionRuntimeError>;
+  readonly modelSwitchStatus: () => Effect.Effect<SessionModelSwitchStatus | undefined>;
+  readonly exportSideChatHistory: () => Effect.Effect<SideChatHistory, SessionRuntimeError>;
+  readonly importSideChatHistory: (
+    input: SideChatHistoryImport,
+  ) => Effect.Effect<{ importedMessages: number }, SessionRuntimeError>;
+  readonly currentTurnIds: () => Effect.Effect<ReadonlyArray<string>>;
+  readonly recover: (
+    inputs: ReadonlyArray<RuntimeRecoveryInput>,
+    paused?: boolean,
+  ) => Effect.Effect<void, SessionRuntimeError>;
+  /** Admit a new input with its owner's durable ID; unlike recover, this is explicit continuation. */
+  readonly submit: (
+    input: RuntimeRecoveryInput & { resumeQueue?: boolean; human?: boolean },
+  ) => Effect.Effect<string, SessionRuntimeError>;
+  /** Permanent-chat receipt metadata; other profiles do not expose a digest inbox. */
+  readonly admittedDigestIds?: () => Effect.Effect<ReadonlyArray<string>, SessionRuntimeError>;
+  readonly cancelScheduledInput?: (turnId: string) => Effect.Effect<void, SessionRuntimeError>;
+  readonly scheduledInputReceipt?: (
+    turnId: string,
+  ) => Effect.Effect<ScheduledInputReceipt | undefined, SessionRuntimeError>;
+  readonly inputReceipt?: (
+    turnId: string,
+  ) => Effect.Effect<"consumed" | "canceled" | "pending" | undefined, SessionRuntimeError>;
+  readonly hasAdmittedInput?: (turnId: string) => Effect.Effect<boolean, SessionRuntimeError>;
+  readonly profile: CakeSessionRuntimeAcquireOptions["profile"]["_tag"];
+  readonly reviewChat?: boolean;
+  readonly updates: Stream.Stream<SessionRuntimeUpdate, SessionRuntimeError>;
+  readonly lifecycle: Stream.Stream<ConversationLifecycle, SessionRuntimeError>;
+  readonly snapshot: () => Effect.Effect<ConversationSnapshot, SessionRuntimeError>;
+  readonly prompt: (
+    text: string,
+    attachments?: ReadonlyArray<Attachment>,
+    renderUserMessageAsMarkdown?: boolean,
+    presentationMode?: ProjectSessionPresentationMode,
+    automaticTitle?: boolean,
+    responseMode?: ConversationResponseMode,
+  ) => Effect.Effect<string, SessionRuntimeError>;
+  readonly steer: (
+    text: string,
+    attachments?: ReadonlyArray<Attachment>,
+    renderUserMessageAsMarkdown?: boolean,
+    presentationMode?: ProjectSessionPresentationMode,
+    responseMode?: ConversationResponseMode,
+  ) => Effect.Effect<string, SessionRuntimeError>;
+  readonly followUp: (
+    text: string,
+    attachments?: ReadonlyArray<Attachment>,
+    renderUserMessageAsMarkdown?: boolean,
+    presentationMode?: ProjectSessionPresentationMode,
+    responseMode?: ConversationResponseMode,
+  ) => Effect.Effect<string, SessionRuntimeError>;
+  readonly history?: (
+    cursor: string,
+  ) => Effect.Effect<{ parts: UiPart[]; cursor?: string }, SessionRuntimeError>;
+  readonly listQueuedMessages: () => Effect.Effect<PiQueuedMessages, SessionRuntimeError>;
+  readonly pendingMessages: (
+    includeTransport?: boolean,
+  ) => Effect.Effect<NativePendingMessages, SessionRuntimeError>;
+  readonly reorderPendingMessage: (
+    input: PiPendingMessageReorder,
+  ) => Effect.Effect<PiPendingMessages, SessionRuntimeError>;
+  readonly clearQueue: () => Effect.Effect<PiQueuedMessages, SessionRuntimeError>;
+  readonly cancelSteering: () => Effect.Effect<PiQueuedMessages, SessionRuntimeError>;
+  readonly updateQueuedMessage: (
+    partId: string,
+    text: string,
+  ) => Effect.Effect<PiQueuedMessages, SessionRuntimeError>;
+  readonly setQueuePaused: (paused: boolean) => Effect.Effect<void, SessionRuntimeError>;
+  readonly removeQueuedMessage: (
+    partId: string,
+  ) => Effect.Effect<PiQueuedMessages, SessionRuntimeError>;
+  readonly steerQueuedMessage: (
+    partId: string,
+  ) => Effect.Effect<PiQueuedMessages, SessionRuntimeError>;
+  readonly sendQueuedMessageNow: (
+    partId?: string,
+  ) => Effect.Effect<PiQueuedMessages, SessionRuntimeError>;
+  readonly editMessage: (
+    entryId: string,
+    text: string,
+    attachments: ReadonlyArray<Attachment>,
+    renderUserMessageAsMarkdown: boolean,
+    presentationMode?: ProjectSessionPresentationMode,
+    responseMode?: ConversationResponseMode,
+  ) => Effect.Effect<void, SessionRuntimeError>;
+  readonly setUserMessageMarkdown: (
+    entryId: string,
+    renderAsMarkdown: boolean,
+  ) => Effect.Effect<void, SessionRuntimeError>;
+  /** A `stop` attributes a deliberate stop; omitted, the abort is an unexpected interruption. */
+  readonly abort: (stop?: TurnStop) => Effect.Effect<void, SessionRuntimeError>;
+  readonly queueCommand: (
+    command: string,
+  ) => Effect.Effect<QueuedSessionCommandReceipt, SessionRuntimeError>;
+  readonly inspectSession: (
+    query: SessionInspectionQuery,
+  ) => Effect.Effect<JsonValue, SessionRuntimeError>;
+  readonly executeCommand: (
+    command: string,
+    arguments_: string,
+  ) => Effect.Effect<string | undefined, SessionRuntimeError>;
+  readonly applyConfiguration: (
+    configuration: ChatConfiguration,
+  ) => Effect.Effect<void, SessionRuntimeError>;
+  readonly setModel: (
+    provider: string,
+    modelId: string,
+  ) => Effect.Effect<void, SessionRuntimeError>;
+  readonly setFastMode: (enabled: boolean) => Effect.Effect<void, SessionRuntimeError>;
+  readonly setThinkingLevel: (level: ThinkingLevel) => Effect.Effect<void, SessionRuntimeError>;
+  readonly setPiSetting: (update: PiSettingUpdate) => Effect.Effect<void, SessionRuntimeError>;
+  readonly navigate: (
+    entryId: string,
+    options: { readonly summarize: boolean; readonly customInstructions?: string },
+  ) => Effect.Effect<void, SessionRuntimeError>;
+  readonly compact: (instructions?: string) => Effect.Effect<void, SessionRuntimeError>;
+  readonly compactMemory: () => Effect.Effect<void, SessionRuntimeError>;
+  readonly retryMemory: () => Effect.Effect<void, SessionRuntimeError>;
+  readonly memoryHeal: (
+    request: CakeChatMemoryHealRequest,
+  ) => Effect.Effect<CakeChatMemoryHealResult, SessionRuntimeError>;
+  readonly trimMemoryContext: (dropOldest: boolean) => Effect.Effect<void, SessionRuntimeError>;
+  readonly compactIfIdle: (
+    instructions?: string,
+  ) => Effect.Effect<IdleCompactionResult, SessionRuntimeError>;
+  readonly toolPruneIfIdle: () => Effect.Effect<IdleCompactionResult, SessionRuntimeError>;
+  readonly rename: (
+    name: string,
+    onlyIfUnnamed?: boolean,
+  ) => Effect.Effect<void, SessionRuntimeError>;
+  readonly fork: (
+    entryId: string,
+    title: string,
+  ) => Effect.Effect<
+    {
+      readonly sessionId: string;
+      readonly sessionFile: string;
+      readonly artifactPointers: ReadonlyArray<ArtifactPointer>;
+    },
+    SessionRuntimeError
+  >;
+  readonly toolPrune: (
+    entryId: string,
+  ) => Effect.Effect<
+    { readonly sessionId: string; readonly sessionFile: string },
+    SessionRuntimeError
+  >;
+  readonly reviewParentContext: () => Effect.Effect<ReviewParentContext, SessionRuntimeError>;
+  readonly notifySubagentCompletion: (
+    result: Schema.Schema.Type<typeof Schema.Json>,
+    completionId?: string,
+  ) => Effect.Effect<void, SessionRuntimeError>;
+  readonly reload: () => Effect.Effect<void, SessionRuntimeError>;
+  readonly publishSessionChanged: () => Effect.Effect<void, SessionRuntimeError>;
+  readonly callCakeOperation: (
+    command: string,
+    input: JsonObject,
+  ) => Effect.Effect<JsonValue, SessionRuntimeError>;
+  readonly callCakeTool: (
+    command: string,
+    input: JsonObject,
+  ) => Effect.Effect<CakeOperationInvocation, SessionRuntimeError>;
+  readonly dispatchExtensionCompanionAction: (
+    id: string,
+    action: string,
+    value: Schema.Schema.Type<typeof Schema.Json>,
+  ) => Effect.Effect<void, SessionRuntimeError>;
+}
+
+export interface CakeSessionRuntimeStatus {
+  /** Start of the current accepted/executing stretch, not transcript modification time. */
+  readonly workingStartedAt?: number;
+  readonly recoveryIssue?: string;
+  readonly latestTurnOutcome?: "complete" | "failed" | "aborted";
+  readonly lastCompletedAt?: number;
+  readonly streaming: boolean;
+  readonly pending: boolean;
+  readonly persisted: boolean;
+}
+
+export class CakeSessionRuntimes extends Context.Service<
+  CakeSessionRuntimes,
+  {
+    readonly createHistoryHandoff?: () => SessionHistoryHandoff;
+    readonly sessionIds: (query: SessionRuntimeQuery) => Stream.Stream<string, SessionRuntimeError>;
+    readonly catalog: (
+      query: SessionRuntimeQuery,
+    ) => Stream.Stream<PiSessionSummary, SessionRuntimeError>;
+    /** Regular-Pi discovery evidence owned by one catalog generation, never recovery authority. */
+    readonly catalogSnapshot: (
+      query: SessionRuntimeQuery,
+    ) => Effect.Effect<SessionFileSnapshot, SessionRuntimeError>;
+    readonly catalogEntry: (
+      query: SessionRuntimeQuery,
+      sessionId: string,
+      fileSnapshot?: SessionFileSnapshot,
+    ) => Effect.Effect<PiSessionSummary | undefined, SessionRuntimeError>;
+    /** Recovery authority only: exact filename/collision checks and shared-root cwd discovery,
+     * without title/transcript projection. Permanent Cake Chat uses its Durable owner. */
+    readonly hasTranscript: (
+      target: Pick<
+        SessionRuntimeTarget,
+        "workingDirectory" | "sessionDirectory" | "sessionId" | "direct"
+      >,
+    ) => Effect.Effect<boolean, SessionRuntimeError>;
+    /** Targeted cold first-turn evidence for a claimed saved Draft, not catalog metadata. */
+    readonly firstTurnEvidence: (
+      target: SessionRuntimeTarget,
+      expected: ClaimedInput,
+    ) => Effect.Effect<FirstTurnEvidence, SessionRuntimeError>;
+    readonly inspect: (
+      target: SessionRuntimeTarget,
+      options?: WorkspacePiSessionPreviewOptions,
+    ) => Effect.Effect<PiSessionPreview, SessionRuntimeError>;
+    readonly acquire: (
+      options: CakeSessionRuntimeAcquireOptions,
+    ) => Effect.Effect<CakeSessionHandle, SessionRuntimeError, Scope.Scope>;
+    /** Reopen a retained turn through the integration using its exact original profile. */
+    readonly currentOptions?: (
+      sessionId: string,
+      target?: Pick<SessionRuntimeTarget, "workingDirectory" | "sessionDirectory">,
+    ) => Effect.Effect<CakeSessionRuntimeAcquireOptions, SessionRuntimeError>;
+    readonly acquireCurrent: (
+      target: Pick<SessionRuntimeTarget, "workingDirectory" | "sessionId" | "sessionDirectory">,
+    ) => Effect.Effect<CakeSessionHandle, SessionRuntimeError, Scope.Scope>;
+    /** Acquires an assembled primary-session runtime by its globally unique Pi Session ID. */
+    readonly acquireSession: (
+      sessionId: string,
+    ) => Effect.Effect<CakeSessionHandle, SessionRuntimeError, Scope.Scope>;
+    /** Tests runtime presence without loading history, recovery state, or acquiring a lease. */
+    readonly hasCurrent: (
+      target: Pick<SessionRuntimeTarget, "workingDirectory" | "sessionId" | "sessionDirectory">,
+    ) => Effect.Effect<boolean>;
+    /** Reads an already-acquired runtime without constructing or retaining one. */
+    readonly currentStatus: (
+      target: Pick<SessionRuntimeTarget, "workingDirectory" | "sessionId" | "sessionDirectory">,
+    ) => Effect.Effect<CakeSessionRuntimeStatus | undefined>;
+    /** Check every stopped queue before authorizing withdrawal. Never assembles a runtime. */
+    readonly cancelStoppedInputs: <E, R>(
+      targets: readonly Pick<
+        SessionRuntimeTarget,
+        "workingDirectory" | "sessionId" | "sessionDirectory"
+      >[],
+      authorize: (records: readonly RuntimeRecoveryRecord[]) => Effect.Effect<void, E, R>,
+    ) => Effect.Effect<void, SessionRuntimeError | E, R>;
+    /** Live activity only; does not read history/recovery or acquire runtimes. */
+    readonly activeWorkingDirectories: () => Effect.Effect<ReadonlyArray<string>>;
+    /** Last transcript write of an already-acquired runtime: one stat, never a transcript parse. */
+    readonly currentModifiedAt: (
+      target: Pick<SessionRuntimeTarget, "workingDirectory" | "sessionId" | "sessionDirectory">,
+    ) => Effect.Effect<string | undefined>;
+    readonly currentTurnIds: (
+      target: Pick<SessionRuntimeTarget, "workingDirectory" | "sessionId" | "sessionDirectory">,
+    ) => Effect.Effect<ReadonlyArray<string>>;
+    readonly executingTurnIds: (
+      target: Pick<SessionRuntimeTarget, "workingDirectory" | "sessionId" | "sessionDirectory">,
+    ) => Effect.Effect<ReadonlyArray<string>>;
+    /** "running" until the turn and its settlement hooks finish; "unknown" once the runtime
+     * no longer holds the turn or its outcome. */
+    readonly turnSettlement: (
+      target: Pick<SessionRuntimeTarget, "workingDirectory" | "sessionId" | "sessionDirectory">,
+      turnId: string,
+    ) => Effect.Effect<"running" | "complete" | "failed" | "aborted" | "unknown">;
+    /** Called after permanent session/worker deletion, never on ordinary runtime release. */
+    readonly forgetRecovery: (sessionId: string) => Effect.Effect<void, SessionRuntimeError>;
+    readonly refreshModels: () => Effect.Effect<void, SessionRuntimeError>;
+    readonly reloadWorkingDirectory: (
+      workingDirectory: string,
+    ) => Effect.Effect<void, SessionRuntimeError>;
+    readonly reloadAll: () => Effect.Effect<void, SessionRuntimeError>;
+    readonly reloadCakeChatContext: () => Effect.Effect<void, SessionRuntimeError>;
+    /** Reads durable pointers from every Pi Session under the supplied roots. */
+    readonly durableArtifactReferences: (
+      sessionRoots: ReadonlyArray<string>,
+    ) => Effect.Effect<
+      { readonly sessionIds: ReadonlyArray<string>; readonly lineageIds: ReadonlyArray<string> },
+      SessionRuntimeError
+    >;
+  }
+>()("cake/services/integrations/CakeSessionRuntimes") {}

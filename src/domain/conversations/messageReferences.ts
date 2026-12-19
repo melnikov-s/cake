@@ -20,7 +20,7 @@ import {
   cakeChatSideChatConversationId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import * as discussionSessionReferences from "../discussion-sessions/discussionSessionReferences";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 
 const asError =
   (operation: string) =>

@@ -30,7 +30,7 @@ import {
 } from "../../../src/services/storage/ApplicationStorage";
 import { RuntimeRecoveryStorage } from "../../../src/services/storage/RuntimeRecoveryStorage";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
-import { CakeSessionRuntimes } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { BootstrapLive } from "../../../src/main/BootstrapLive";
 import { BackendRecovery } from "../../../src/services/startup/BackendRecovery";
 

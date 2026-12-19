@@ -9,7 +9,7 @@ import { SessionModelSwitchStatus } from "../../contracts/conversations/session-
 import { QueuedSessionCommandReceipt } from "../../contracts/conversations/session-query-data";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { SideChatHistory } from "../pi/side-chat-history";
-import { PiSessionError, type CakeSessionHandle } from "../pi/CakeSessionRuntimes";
+import { SessionRuntimeError, type CakeSessionHandle } from "../integrations/CakeSessionRuntimes";
 import { toJsonValue } from "../../utils/to-json-value";
 import type {
   IntegrationSession,
@@ -21,9 +21,9 @@ import type { IntegrationAction } from "./actions";
 import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
 
 export function runtimeError(operation: string, cause: unknown) {
-  return cause instanceof PiSessionError
+  return cause instanceof SessionRuntimeError
     ? cause
-    : new PiSessionError({
+    : new SessionRuntimeError({
         operation,
         message: cause instanceof Error ? cause.message : String(cause),
       });

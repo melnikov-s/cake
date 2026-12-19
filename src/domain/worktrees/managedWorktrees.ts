@@ -10,7 +10,7 @@ import {
 import { defaultProjectSettings } from "../../contracts/application/application-data";
 import { getState } from "../application/application";
 import { generateWorktreeName, utilityModelSelection } from "../utility-work/utilityWork";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import {

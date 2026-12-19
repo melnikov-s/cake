@@ -14,11 +14,11 @@ import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 import { observe } from "../../src/domain/conversations/conversations";
 import { familyStorageHarness } from "../app/helpers/familyStorageHarness";
 import * as runtimeSnapshot from "../../src/services/pi/runtime/cake-session-runtime-snapshot";
+import { makeCakeSessionRuntimesLayer } from "../../src/services/pi/CakeSessionRuntimes";
 import {
   CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
-  PiSessionError,
-} from "../../src/services/pi/CakeSessionRuntimes";
+  SessionRuntimeError,
+} from "../../src/services/integrations/CakeSessionRuntimes";
 import {
   makeRuntimeRecoveryStorageTestLayer,
   options as runtimeOptions,
@@ -283,7 +283,7 @@ describe("CakeSessionRuntime characterization", () => {
             Effect.tryPromise({
               try: () => createCakeSessionRuntime(opts),
               catch: (cause) =>
-                new PiSessionError({ operation: "createRuntime", message: String(cause) }),
+                new SessionRuntimeError({ operation: "createRuntime", message: String(cause) }),
             }),
         }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer())),
       ),

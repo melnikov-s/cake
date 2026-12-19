@@ -13,7 +13,7 @@ import {
 } from "../../contracts/session-families/session-family-document";
 import { MessageBoardStorage } from "../../services/storage/MessageBoardStorage";
 import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoveryStorage";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import { acquireOptions } from "../project-sessions/projectSessionRuntime";

@@ -1,7 +1,10 @@
 import { Clock, Effect, SubscriptionRef } from "effect";
 import type { AutoMergeRequest, MergeReadiness } from "../../contracts/worktrees/auto-merge";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
-import { CakeSessionRuntimes, type PiSessionTarget } from "../../services/pi/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  type SessionRuntimeTarget,
+} from "../../services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
@@ -193,7 +196,7 @@ export const inspectReadyHead = Effect.fn("AutoMerge.inspectReadyHead")(function
 
 /** A declaration is metadata for the executing turn, not a second completion report. */
 export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
-  target: Pick<PiSessionTarget, "sessionId" | "workingDirectory" | "sessionDirectory">,
+  target: Pick<SessionRuntimeTarget, "sessionId" | "workingDirectory" | "sessionDirectory">,
   readiness: MergeReadiness,
 ) {
   const storage = yield* SessionFamilyStorage;

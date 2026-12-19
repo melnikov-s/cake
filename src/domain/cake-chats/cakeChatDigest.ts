@@ -5,7 +5,7 @@ import {
   formatSessionDigestReminder,
 } from "../../contracts/cake-chats/session-digest-reminder";
 import { sessionReference } from "../../contracts/project-sessions/session-reference";
-import type { CakeSessionHandle } from "../../services/pi/CakeSessionRuntimes";
+import type { CakeSessionHandle } from "../../services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 
 /**

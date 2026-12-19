@@ -9,7 +9,7 @@ import { acquireOptions } from "../../../src/domain/project-sessions/projectSess
 import { ClientEvents } from "../../../src/services/clients/ClientEvents";
 import { ClientWorkspaces } from "../../../src/services/clients/ClientWorkspaces";
 import { Electron } from "../../../src/services/electron/Electron";
-import { CakeSessionRuntimes } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { ProjectAccess } from "../../../src/services/projects/ProjectAccess";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { VsCodeServer } from "../../../src/services/vscode/VsCodeServer";

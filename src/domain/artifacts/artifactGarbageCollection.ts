@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import { ArtifactProjection } from "../../services/artifacts/ArtifactProjection";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { ArtifactStorage } from "../../services/storage/ArtifactStorage";
 import { ApplicationState } from "../../services/storage/ApplicationState";

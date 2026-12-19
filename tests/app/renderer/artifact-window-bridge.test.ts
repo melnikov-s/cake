@@ -20,7 +20,7 @@ import { ArtifactRuntimeHostLive } from "../../../src/layers/ArtifactRuntimeHost
 import { modelPresetPromptsTestLayer } from "../helpers/modelPresetPrompts";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
-import { PiSessionError } from "../../../src/services/pi/CakeSessionRuntimes";
+import { SessionRuntimeError } from "../../../src/services/integrations/CakeSessionRuntimes";
 import * as artifactCommands from "../../../src/domain/artifacts/artifactCommands";
 import {
   ClientConnectionsLive,
@@ -240,7 +240,7 @@ describe("Global widget window bridge", () => {
           acquireSession: (sessionId) => {
             acquired.push(sessionId);
             return Effect.fail(
-              new PiSessionError({
+              new SessionRuntimeError({
                 operation: "acquireSession",
                 message: "Expected session gateway boundary",
               }),

@@ -2,7 +2,11 @@ import { join } from "node:path";
 import { Effect, Schema, Stream } from "effect";
 import type { IntegrationHistory, SessionBinding } from "../../integration-sdk";
 import { MessageListInput } from "../../contracts/conversations/message-reference";
-import type { CakeSessionRuntimes, PiSessionQuery, PiSessionTarget } from "./CakeSessionRuntimes";
+import type {
+  CakeSessionRuntimes,
+  SessionRuntimeQuery,
+  SessionRuntimeTarget,
+} from "../integrations/CakeSessionRuntimes";
 import { piAgentDirectory } from "./PiPaths";
 import * as originals from "./PiMessageHistory";
 import { piMessages, piJson, piPresentation } from "./integration-projection";
@@ -31,8 +35,8 @@ export function makePiHistory(
   native?: CakeSessionRuntimes["Service"],
   sessionDirectory = join(piAgentDirectory(), "sessions"),
   context?: {
-    readonly target?: PiSessionTarget;
-    readonly directory?: PiSessionQuery;
+    readonly target?: SessionRuntimeTarget;
+    readonly directory?: SessionRuntimeQuery;
     readonly options?: WorkspacePiSessionPreviewOptions;
     readonly signal?: AbortSignal;
   },
@@ -132,11 +136,11 @@ export function makePiHistory(
   };
   return {
     ...history,
-    forDirectory(directory: PiSessionQuery): IntegrationHistory {
+    forDirectory(directory: SessionRuntimeQuery): IntegrationHistory {
       return makePiHistory(native, directory.sessionDirectory, { directory });
     },
     forTarget(
-      target: PiSessionTarget,
+      target: SessionRuntimeTarget,
       options?: WorkspacePiSessionPreviewOptions,
       signal?: AbortSignal,
     ): IntegrationHistory {

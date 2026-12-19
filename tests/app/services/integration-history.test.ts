@@ -4,10 +4,8 @@ import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Effect, FileSystem, Layer, Stream } from "effect";
 import { expect, vi } from "vitest";
 import { join } from "node:path";
-import {
-  CakeSessionRuntimes,
-  makeCakeSessionRuntimesLive,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+import { makeCakeSessionRuntimesLive } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
 import { makeRuntimeRecoveryStorageTestLayer } from "../helpers/piRuntimeFixture";
 import { makePiHistory } from "../../../src/services/pi/integration-history";

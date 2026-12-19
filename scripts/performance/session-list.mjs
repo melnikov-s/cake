@@ -9,7 +9,10 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { invoke } from "../../src/domain/application/agentControl";
-import { CakeSessionRuntimes, PiSessionError } from "../../src/services/pi/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  SessionRuntimeError,
+} from "../../src/services/integrations/CakeSessionRuntimes";
 import {
   loadWorkspacePiSessionSummary,
   loadWorkspacePiSessionPreview,
@@ -76,7 +79,8 @@ const timed = (name, effect) =>
       ),
     );
   });
-const failure = (operation, cause) => new PiSessionError({ operation, message: String(cause) });
+const failure = (operation, cause) =>
+  new SessionRuntimeError({ operation, message: String(cause) });
 const promise = (operation, run) =>
   timed(operation, Effect.tryPromise({ try: run, catch: (cause) => failure(operation, cause) }));
 const stream = (name, value) =>

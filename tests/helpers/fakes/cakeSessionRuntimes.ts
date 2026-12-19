@@ -1,5 +1,5 @@
 import { Effect, Layer, Stream } from "effect";
-import { CakeSessionRuntimes } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { unstubbed } from "./unstubbed";
 
 type Service = CakeSessionRuntimes["Service"];

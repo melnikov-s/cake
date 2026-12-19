@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { PiSettings } from "../../services/pi/PiSettings";
 import { PiSettingsError } from "../../contracts/pi/pi-settings-errors";
 import * as piSettings from "../../domain/application/piSettings";

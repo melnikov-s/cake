@@ -29,7 +29,7 @@ import {
 } from "../../contracts/conversations/cross-session-coordination";
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import * as metadata from "../project-sessions/projectSessionMetadata";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import * as projectSessions from "../project-sessions/projectSessionOperations";

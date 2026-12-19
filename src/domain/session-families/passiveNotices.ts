@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { StoredPassiveNotice } from "../../contracts/conversations/passive-notice";
-import type { CakeSessionHandle } from "../../services/pi/CakeSessionRuntimes";
+import type { CakeSessionHandle } from "../../services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 
 /**

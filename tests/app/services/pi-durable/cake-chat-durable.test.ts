@@ -44,7 +44,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-durable-ai
 import { estimateContextTokens } from "@earendil-works/pi-durable-ai/utils/estimate";
 import { afterEach, expect, it, vi } from "vitest";
 import { Effect } from "effect";
-import { PiSessionError } from "../../../../src/services/pi/CakeSessionRuntimes";
+import { SessionRuntimeError } from "../../../../src/services/integrations/CakeSessionRuntimes";
 import { snapshot as emptySnapshot } from "../../helpers/piRuntimeFixture";
 import { ChatMetadataDoc } from "../../../../src/services/pi-durable/durable-chat-metadata";
 import type { DurableMemoryOptions } from "../../../../src/services/pi-durable/durable-chat-memory";
@@ -678,7 +678,7 @@ it.each(["before", "after"] as const)(
             Effect.tryPromise({
               try: () => readDurableOriginalPage(f.engine.root, cursor),
               catch: (cause) =>
-                new PiSessionError({ operation: "history", message: String(cause) }),
+                new SessionRuntimeError({ operation: "history", message: String(cause) }),
             }),
         };
         expect(

@@ -11,7 +11,10 @@ import {
 import { updateBatchDueAt, updateBatchReminder } from "../../contracts/conversations/update-batch";
 import type { SessionContextMetadata } from "../../contracts/conversations/session-context-metadata";
 import { sessionContextCost } from "../../utils/session-context-cost";
-import { CakeSessionRuntimes, type CakeSessionHandle } from "../../services/pi/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  type CakeSessionHandle,
+} from "../../services/integrations/CakeSessionRuntimes";
 import { supportsDelivery } from "./automaticDelivery";
 import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
 import { CakeChatComposerPresence } from "../../services/session-catalogs/CakeChatComposerPresence";

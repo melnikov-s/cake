@@ -16,7 +16,10 @@ import * as artifacts from "../../src/domain/artifacts/artifacts";
 import { invoke } from "../../src/domain/application/agentControl";
 import * as metadata from "../../src/domain/project-sessions/projectSessionMetadata";
 import * as references from "../../src/domain/project-sessions/sessionReferences";
-import { CakeSessionRuntimes, PiSessionError } from "../../src/services/pi/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  SessionRuntimeError,
+} from "../../src/services/integrations/CakeSessionRuntimes";
 import {
   loadWorkspacePiSessionPreview,
   loadWorkspacePiSessionSummary,
@@ -48,7 +51,8 @@ const counts = {};
 const count = (key, amount = 1) => (counts[key] = (counts[key] ?? 0) + amount);
 const measured = (key, effect) => Effect.sync(() => count(key)).pipe(Effect.andThen(effect));
 const hash = (value) => createHash("sha256").update(value).digest("hex");
-const failure = (operation, cause) => new PiSessionError({ operation, message: String(cause) });
+const failure = (operation, cause) =>
+  new SessionRuntimeError({ operation, message: String(cause) });
 const promise = (operation, run) =>
   Effect.tryPromise({ try: run, catch: (cause) => failure(operation, cause) });
 const originalOpen = SessionManager.open;

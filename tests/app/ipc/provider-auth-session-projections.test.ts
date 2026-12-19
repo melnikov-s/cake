@@ -3,10 +3,8 @@ import { Context, Effect, Layer, Stream } from "effect";
 import { describe, expect } from "vitest";
 import { providerAuthHandlers } from "../../../src/ipc/server/ProviderAuthHandlers";
 import { RendererConnection } from "../../../src/ipc/protocol/RendererConnectionMiddleware";
-import {
-  CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { withPiModelRegistry } from "../../helpers/fakes/piModels";
 import { makePiModelsLayer } from "../../../src/services/pi/PiModels";
 import {

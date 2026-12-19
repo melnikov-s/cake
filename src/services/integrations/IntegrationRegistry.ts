@@ -1,6 +1,6 @@
 import { Context, Effect, Schema, type Scope } from "effect";
 import type { CakeIntegration, IntegrationDescriptor } from "../../integration-sdk";
-import type { CakeSessionRuntimeAcquireOptions } from "../pi/CakeSessionRuntimes";
+import type { CakeSessionRuntimeAcquireOptions } from "../integrations/CakeSessionRuntimes";
 
 export class IntegrationUnavailable extends Schema.TaggedError<IntegrationUnavailable>()(
   "IntegrationUnavailable",

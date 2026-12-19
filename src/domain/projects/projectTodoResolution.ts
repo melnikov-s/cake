@@ -9,7 +9,7 @@ import {
   type ProjectTodo,
 } from "../../contracts/projects/project-todos";
 import { ProjectError } from "../../contracts/projects/project-error";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { sessionDirectoryPath } from "../../services/storage/session-files";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";

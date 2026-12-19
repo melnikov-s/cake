@@ -7,7 +7,7 @@ import {
 } from "../../contracts/projects/project-todos";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { withDeliveryDeadline } from "../conversations/deliveryDeadlines";
 
 const deadline = withDeliveryDeadline(

@@ -2,7 +2,7 @@ import { Effect, Option } from "effect";
 import { ActivityHistory } from "../../services/storage/ActivityHistory";
 import { SessionChatError } from "../../contracts/conversations/conversation-data";
 import { ClientEvents } from "../../services/clients/ClientEvents";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { authenticateProvider } from "../../domain/model-preferences/integration-models";
 import type { AuthenticationInteraction } from "../../integration-sdk";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";

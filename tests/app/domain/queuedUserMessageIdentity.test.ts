@@ -10,7 +10,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import { createCakeSessionRuntimeTurnController } from "../../../src/services/pi/runtime/cake-session-runtime-turn-controller";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
-import type { CakeSessionHandle } from "../../../src/services/pi/CakeSessionRuntimes";
+import type { CakeSessionHandle } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { durableModel } from "../../fixtures/durable-chat";
 import { queuedPrompts } from "../../../src/renderer/lib/queued-prompts";
 import { heldAttentionHarness } from "../helpers/heldAttentionHarness";

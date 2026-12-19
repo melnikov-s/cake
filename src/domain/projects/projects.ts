@@ -18,7 +18,7 @@ import {
   type AgentListInput,
 } from "../../contracts/agent/agent-list-data";
 import { ClientWorkspaces } from "../../services/clients/ClientWorkspaces";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { PiAgentResources } from "../../services/pi/PiAgentResources";
 import { AgentAvailability } from "../../services/pi/AgentAvailability";
 import { ProjectSessionRuntimeHost } from "../../services/pi/ProjectSessionRuntimeHost";

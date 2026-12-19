@@ -17,11 +17,11 @@ import {
 } from "../../../src/services/storage/AutomationStorage";
 import { AutomationConfiguration } from "../../../src/services/automations/AutomationConfiguration";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
 import {
   CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
   type CakeSessionRuntimeSetup,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import type { Attachment } from "../../../src/contracts/conversations/session-contract";
 import { OptMemory } from "../../../src/services/opt-memory/OptMemory";
 import type {

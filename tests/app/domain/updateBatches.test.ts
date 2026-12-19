@@ -16,10 +16,8 @@ import {
   updateBatchDueAt,
 } from "../../../src/contracts/conversations/update-batch";
 import type { SessionContextMetadata } from "../../../src/contracts/conversations/session-context-metadata";
-import {
-  CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import {
   RuntimeRecoveryStorage,

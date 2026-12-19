@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { CURRENT_SESSION_VERSION } from "@earendil-works/pi-coding-agent";
 import { Option, Schema } from "effect";
-import type { PiSessionTarget } from "../CakeSessionRuntimes";
+import type { SessionRuntimeTarget } from "../../integrations/CakeSessionRuntimes";
 import { findSessionFileById, sessionDirectoryPath } from "../../storage/session-files";
 import type { SavedDraft } from "../../../contracts/project-sessions/saved-draft-data";
 import { imageContent, parseContextAttachmentBlocks, promptText } from "./user-message-transport";
@@ -118,7 +118,7 @@ function matchesClaim(content: typeof UserContent.Type, expected: ClaimedInput) 
 
 /** Reads only one claimed Session, without opening a runtime, repairing JSONL or projecting history. */
 export async function firstTurnEvidence(
-  target: PiSessionTarget,
+  target: SessionRuntimeTarget,
   expected: ClaimedInput,
   signal: AbortSignal,
 ): Promise<FirstTurnEvidence> {

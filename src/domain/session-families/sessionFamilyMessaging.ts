@@ -30,7 +30,7 @@ import {
   ProjectSessionError,
   type ProjectSessionLocation,
 } from "../../contracts/project-sessions/project-session-data";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";

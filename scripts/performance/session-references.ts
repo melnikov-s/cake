@@ -7,7 +7,10 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import * as references from "../../src/domain/project-sessions/sessionReferences";
-import { CakeSessionRuntimes, PiSessionError } from "../../src/services/pi/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  SessionRuntimeError,
+} from "../../src/services/integrations/CakeSessionRuntimes";
 import {
   cakeWorkspaceSessionDirectory,
   streamWorkspaceSessionIds,
@@ -93,13 +96,13 @@ try {
       catalog: (query) =>
         streamWorkspaceSessions(query.workingDirectory, query.sessionDirectory).pipe(
           Stream.mapError(
-            (cause) => new PiSessionError({ operation: "catalog", message: String(cause) }),
+            (cause) => new SessionRuntimeError({ operation: "catalog", message: String(cause) }),
           ),
         ),
       sessionIds: (query) =>
         streamWorkspaceSessionIds(query.workingDirectory, query.sessionDirectory).pipe(
           Stream.mapError(
-            (cause) => new PiSessionError({ operation: "sessionIds", message: String(cause) }),
+            (cause) => new SessionRuntimeError({ operation: "sessionIds", message: String(cause) }),
           ),
         ),
     }),

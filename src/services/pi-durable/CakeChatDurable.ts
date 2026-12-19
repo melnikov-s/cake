@@ -5,7 +5,7 @@ import type { SessionInspectionQuery } from "../../contracts/conversations/sessi
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 
 import { Context, Deferred, Effect, Layer } from "effect";
-import type { CakeSessionRuntimeSetup } from "../pi/CakeSessionRuntimes";
+import type { CakeSessionRuntimeSetup } from "../integrations/CakeSessionRuntimes";
 import type {
   PiSessionPreview,
   PiSessionSummary,

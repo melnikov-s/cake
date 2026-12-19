@@ -15,7 +15,7 @@ import {
   resolveIn,
 } from "../../../src/domain/project-sessions/sessionReferences";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
-import { PiSessionError } from "../../../src/services/pi/CakeSessionRuntimes";
+import { SessionRuntimeError } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
@@ -38,7 +38,7 @@ function fixture(includeOther = false) {
   let failure = false;
   const sessionIds = vi.fn((query: { workingDirectory: string }) =>
     failure
-      ? Stream.fail(new PiSessionError({ operation: "sessionIds", message: "Cannot list" }))
+      ? Stream.fail(new SessionRuntimeError({ operation: "sessionIds", message: "Cannot list" }))
       : Stream.fromIterable(query.workingDirectory === "/project" ? activeIds : [inactive]),
   );
   const resolvedProjects = vi.fn(() =>

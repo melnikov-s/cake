@@ -3,7 +3,7 @@ import {
   RuntimeRecoveryStorage,
   type RuntimeRecoveryRecord,
 } from "../../../src/services/storage/RuntimeRecoveryStorage";
-import type { CakeSessionRuntimeAcquireOptions } from "../../../src/services/pi/CakeSessionRuntimes";
+import type { CakeSessionRuntimeAcquireOptions } from "../../../src/services/integrations/CakeSessionRuntimes";
 import type {
   CakeSessionRuntime,
   CakeSessionRuntimeOptions,

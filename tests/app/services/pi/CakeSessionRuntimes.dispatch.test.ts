@@ -6,12 +6,12 @@ import {
   CAKE_CHAT_SESSION_ID,
   cakeChatSideChatSessionId,
 } from "../../../../src/contracts/cake-chats/cake-chat-identity";
+import { makeCakeSessionRuntimesLive } from "../../../../src/services/pi/CakeSessionRuntimes";
 import {
   CakeSessionRuntimes,
-  makeCakeSessionRuntimesLive,
   type CakeSessionRuntimeAcquireOptions,
   type CakeSessionRuntimeSetup,
-} from "../../../../src/services/pi/CakeSessionRuntimes";
+} from "../../../../src/services/integrations/CakeSessionRuntimes";
 import { CakeChatDurable } from "../../../../src/services/pi-durable/CakeChatDurable";
 import {
   fakeRuntime,

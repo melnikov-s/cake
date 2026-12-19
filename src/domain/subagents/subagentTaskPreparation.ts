@@ -31,7 +31,7 @@ import {
 import {
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
-} from "../../services/pi/CakeSessionRuntimes";
+} from "../../services/integrations/CakeSessionRuntimes";
 import { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
 import { SubagentEnvironment } from "../../services/subagents/SubagentEnvironment";
 import { subagentErrorMessage } from "./subagent-error-message";

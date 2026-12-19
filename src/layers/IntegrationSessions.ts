@@ -10,9 +10,9 @@ import { openIntegrationSession, selection } from "../services/integrations/sess
 import {
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
-  type PiSessionError,
-  type PiSessionTarget,
-} from "../services/pi/CakeSessionRuntimes";
+  type SessionRuntimeError,
+  type SessionRuntimeTarget,
+} from "../services/integrations/CakeSessionRuntimes";
 import { currentPiOptions, makePiIntegration } from "../services/pi/integration";
 import { SessionBindingStorage } from "../services/storage/SessionBindingStorage";
 import { makeIntegrationHost } from "./IntegrationHost";
@@ -25,7 +25,7 @@ export const IntegrationRegistryLive = Layer.effect(
   }),
 );
 
-type Target = Pick<PiSessionTarget, "sessionId" | "workingDirectory" | "sessionDirectory">;
+type Target = Pick<SessionRuntimeTarget, "sessionId" | "workingDirectory" | "sessionDirectory">;
 class SessionKey implements Equal.Equal {
   constructor(
     readonly sessionId: string,
@@ -165,7 +165,7 @@ export const IntegrationSessionsLive = Layer.effect(
     );
     const acquireLease = (
       key: SessionKey,
-    ): Effect.Effect<OpenSession, PiSessionError, Scope.Scope> => RcMap.get(sessions, key);
+    ): Effect.Effect<OpenSession, SessionRuntimeError, Scope.Scope> => RcMap.get(sessions, key);
     const sessions = yield* RcMap.make({
       lookup: Effect.fn("Integrations.retain")(function* (key: SessionKey) {
         const scope = yield* Scope.fork(yield* Scope.Scope);
@@ -242,33 +242,76 @@ export const IntegrationSessionsLive = Layer.effect(
         ? row.session
         : undefined;
     };
+    // An inactive binding is not a native session. Status reads may neither create
+    // a runtime nor look up a native file or recovery journal for a different owner.
+    const inactive = <A>(target: Target, fallback: A, read: () => Effect.Effect<A>) =>
+      storage.get(target.sessionId).pipe(
+        Effect.matchEffect({
+          onFailure: () => Effect.succeed(fallback),
+          onSuccess: (row) => (row ? Effect.succeed(fallback) : read()),
+        }),
+      );
     return CakeSessionRuntimes.of({
-      ...native,
       ...history,
+      createHistoryHandoff: native.createHistoryHandoff,
+      // These are maintenance operations on the built-in settings and recovery journal.
+      // They do not select or acquire an integration session.
+      refreshModels: native.refreshModels,
+      reloadWorkingDirectory: native.reloadWorkingDirectory,
+      reloadAll: native.reloadAll,
+      reloadCakeChatContext: native.reloadCakeChatContext,
+      forgetRecovery: native.forgetRecovery,
+      cancelStoppedInputs: native.cancelStoppedInputs,
+      currentModifiedAt: (target) =>
+        storage.get(target.sessionId).pipe(
+          Effect.matchEffect({
+            onFailure: () => Effect.succeed(undefined),
+            onSuccess: (row) =>
+              row
+                ? Effect.succeed(
+                    row.modifiedAt === undefined
+                      ? undefined
+                      : new Date(row.modifiedAt).toISOString(),
+                  )
+                : native.currentModifiedAt(target),
+          }),
+        ),
       acquire,
       acquireCurrent: (target) => current(target.sessionId, target),
       acquireSession: (id) => current(id),
       hasCurrent: (target) =>
-        Effect.suspend(() => (active(target) ? Effect.succeed(true) : native.hasCurrent(target))),
+        Effect.suspend(() =>
+          active(target)
+            ? Effect.succeed(true)
+            : inactive(target, false, () => native.hasCurrent(target)),
+        ),
       currentStatus: (target) =>
         Effect.suspend(() => {
           const state = active(target);
-          return state ? Effect.succeed(state.status()) : native.currentStatus(target);
+          return state
+            ? Effect.succeed(state.status())
+            : inactive(target, undefined, () => native.currentStatus(target));
         }),
       currentTurnIds: (target) =>
         Effect.suspend(() => {
           const state = active(target);
-          return state ? Effect.succeed(state.active()) : native.currentTurnIds(target);
+          return state
+            ? Effect.succeed(state.active())
+            : inactive(target, [], () => native.currentTurnIds(target));
         }),
       executingTurnIds: (target) =>
         Effect.suspend(() => {
           const state = active(target);
-          return state ? Effect.succeed(state.executing()) : native.executingTurnIds(target);
+          return state
+            ? Effect.succeed(state.executing())
+            : inactive(target, [], () => native.executingTurnIds(target));
         }),
       turnSettlement: (target, id) =>
         Effect.suspend(() => {
           const state = active(target);
-          return state ? Effect.succeed(state.settlement(id)) : native.turnSettlement(target, id);
+          return state
+            ? Effect.succeed(state.settlement(id))
+            : inactive(target, "unknown" as const, () => native.turnSettlement(target, id));
         }),
       activeWorkingDirectories: () =>
         native

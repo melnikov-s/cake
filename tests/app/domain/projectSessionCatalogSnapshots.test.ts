@@ -15,11 +15,11 @@ import {
   type SessionFamily,
 } from "../../../src/contracts/session-families/session-family-document";
 import * as metadata from "../../../src/domain/project-sessions/projectSessionMetadata";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
 import {
   CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
-  PiSessionError,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+  SessionRuntimeError,
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import {
   loadWorkspacePiSessionSummary,
   streamWorkspaceSessionIds,
@@ -112,7 +112,8 @@ const makeFixture = async () => {
           loadWorkspacePiSessionSummary(query.workingDirectory, id, query.sessionDirectory, {
             fileSnapshot,
           }),
-        catch: (error) => new PiSessionError({ operation: "catalogEntry", message: String(error) }),
+        catch: (error) =>
+          new SessionRuntimeError({ operation: "catalogEntry", message: String(error) }),
       });
     },
     inspect: () => Effect.die("Catalog discovery must not inspect conversations"),

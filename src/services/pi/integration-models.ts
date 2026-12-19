@@ -5,7 +5,7 @@ import type {
   IntegrationModels,
   IntegrationProvider,
 } from "../../integration-sdk";
-import type { CakeSessionRuntimes } from "./CakeSessionRuntimes";
+import type { CakeSessionRuntimes } from "../integrations/CakeSessionRuntimes";
 import { PiModels } from "./PiModels";
 
 /** Capturing the service opens neither the model runtime nor provider credentials. */

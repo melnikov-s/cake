@@ -14,7 +14,7 @@ import {
   LocalMcpSettings,
   makeLocalMcpSettingsLive,
 } from "../../src/services/storage/LocalMcpSettings";
-import { CakeSessionRuntimes } from "../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../src/services/integrations/CakeSessionRuntimes";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import { localMcpFixture, localMcpTarget } from "../app/helpers/localMcpHarness";

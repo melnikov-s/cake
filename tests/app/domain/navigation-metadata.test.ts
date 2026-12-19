@@ -1,7 +1,7 @@
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Layer, Queue, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import { expect } from "vitest";
-import { type CakeSessionRuntimeAcquireOptions } from "../../../src/services/pi/CakeSessionRuntimes";
+import { type CakeSessionRuntimeAcquireOptions } from "../../../src/services/integrations/CakeSessionRuntimes";
 import {
   SubagentHandleId,
   type SubagentError,

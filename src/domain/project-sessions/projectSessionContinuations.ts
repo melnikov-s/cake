@@ -19,7 +19,7 @@ import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStor
 import { ArtifactStorage } from "../../services/storage/ArtifactStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { announceUserSessionCreation } from "./projectSessionCreationNotice";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import {
   archiveLocation,
   asError,

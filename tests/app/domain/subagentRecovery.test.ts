@@ -13,11 +13,11 @@ import { deliver } from "../../../src/domain/conversations/sessionChats";
 import { initialize, recoverWorkerIntent } from "../../../src/domain/subagents/subagentRecovery";
 import { wait } from "../../../src/domain/subagents/subagents";
 import { close } from "../../../src/domain/subagents/subagentLifetime";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
 import {
   CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
   type CakeSessionRuntimeSetup,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import type { SubagentRecord } from "../../../src/services/storage/SubagentStorage";

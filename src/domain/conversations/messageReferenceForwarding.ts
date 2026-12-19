@@ -11,7 +11,7 @@ import {
   isCakeChatSessionId,
   cakeChatSideChatConversationId,
 } from "../../contracts/cake-chats/cake-chat-identity";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { SessionChatError } from "../../contracts/conversations/conversation-data";
 import { listOriginals } from "../../services/integrations/history-sources";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";

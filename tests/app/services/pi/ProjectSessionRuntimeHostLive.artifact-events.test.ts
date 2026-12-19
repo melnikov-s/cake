@@ -16,11 +16,11 @@ import type {
   PreparedProjectSessionRuntime,
   ProjectSessionRuntimeIntegrations,
 } from "../../../../src/services/pi/ProjectSessionRuntimeHost";
+import { makeCakeSessionRuntimesLayer } from "../../../../src/services/pi/CakeSessionRuntimes";
 import {
   CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
   type CakeSessionRuntimeAcquireOptions,
-} from "../../../../src/services/pi/CakeSessionRuntimes";
+} from "../../../../src/services/integrations/CakeSessionRuntimes";
 import type { CakeSessionRuntimeOptions } from "../../../../src/services/pi/runtime/cake-session-runtime";
 import {
   fakeRuntime,

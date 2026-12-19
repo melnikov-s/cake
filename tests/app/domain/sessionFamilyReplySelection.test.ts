@@ -11,10 +11,8 @@ import {
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
-import {
-  makeCakeSessionRuntimesLayer,
-  CakeSessionRuntimes,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { makeProjectSessionRuntimeMechanismTestLayer } from "./projectSessionRuntimeTestLayer";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import {

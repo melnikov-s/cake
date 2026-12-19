@@ -11,12 +11,12 @@ import type {
 import { ProjectSessionConfiguration } from "../project-sessions/ProjectSessionConfiguration";
 import { RuntimeRecoveryInput } from "../storage/RuntimeRecoveryStorage";
 import {
-  PiSessionError,
+  SessionRuntimeError,
   type CakeSessionHandle,
   type CakeSessionRuntimeAcquireOptions,
   type CakeSessionRuntimes,
-  type PiSessionTarget,
-} from "./CakeSessionRuntimes";
+  type SessionRuntimeTarget,
+} from "../integrations/CakeSessionRuntimes";
 import { piActions } from "./integration-actions";
 import { makePiHistory } from "./integration-history";
 import { makePiModels } from "./integration-models";
@@ -181,10 +181,10 @@ function piSession(handle: CakeSessionHandle, lease: Scope.Closeable): Integrati
 export const currentPiOptions = Effect.fn("PiIntegration.currentOptions")(function* (
   native: CakeSessionRuntimes["Service"],
   sessionId: string,
-  target?: Pick<PiSessionTarget, "workingDirectory" | "sessionDirectory">,
+  target?: Pick<SessionRuntimeTarget, "workingDirectory" | "sessionDirectory">,
 ) {
   if (!native.currentOptions)
-    return yield* new PiSessionError({
+    return yield* new SessionRuntimeError({
       operation: "currentOptions",
       message: `Session ${sessionId} has not been assembled`,
     });

@@ -1,6 +1,6 @@
 import { Effect, Layer } from "effect";
 import type { ApplicationState } from "../services/storage/ApplicationState";
-import type { CakeSessionRuntimes } from "../services/pi/CakeSessionRuntimes";
+import type { CakeSessionRuntimes } from "../services/integrations/CakeSessionRuntimes";
 import type { SubagentCoordinator } from "../services/subagents/SubagentCoordinator";
 import type { SessionArchiveStorage } from "../services/storage/SessionArchiveStorage";
 import type { SessionCatalogChanges } from "../services/session-catalogs/SessionCatalogChanges";

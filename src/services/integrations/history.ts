@@ -3,9 +3,9 @@ import { SessionContextMetadata } from "../../contracts/conversations/session-co
 import { uiPartSchema } from "../../contracts/conversations/session-contract";
 import type { IntegrationHistory, SessionBinding } from "../../integration-sdk";
 import {
-  PiSessionError as SessionError,
+  SessionRuntimeError as SessionError,
   type CakeSessionRuntimes,
-} from "../pi/CakeSessionRuntimes";
+} from "../integrations/CakeSessionRuntimes";
 import {
   SessionBindingStorage,
   type SessionBinding as StoredBinding,

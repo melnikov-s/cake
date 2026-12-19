@@ -9,7 +9,7 @@ import { toJsonValue } from "../../utils/to-json-value";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";

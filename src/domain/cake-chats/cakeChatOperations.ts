@@ -3,7 +3,7 @@ import type { ChatConfiguration } from "../../contracts/conversations/session-co
 import type { JsonObject } from "../../contracts/serialization/json-contract";
 import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
 import { deliver } from "../conversations/sessionChats";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { SESSION_ASSISTANT_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import * as cakeChatRuntime from "./cakeChatRuntime";

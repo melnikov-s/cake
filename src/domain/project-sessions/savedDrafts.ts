@@ -4,7 +4,7 @@ import { ApplicationState } from "../../services/storage/ApplicationState";
 import { Effect, Stream } from "effect";
 import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
 import { SavedDraftError } from "../../contracts/storage/saved-draft-storage-errors";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import * as projectSessionLocations from "./projectSessionLocations";
 import * as projectSessionOperations from "./projectSessionOperations";

@@ -22,10 +22,12 @@ import { shutdownDiagnostics } from "../../../../src/services/diagnostics/shutdo
 import { TestClock } from "effect/testing";
 import {
   makeCakeSessionRuntimesLayer,
-  CakeSessionRuntimes,
   type CakeSessionRuntimesAdapter,
-  type CakeSessionRuntimeAcquireOptions,
 } from "../../../../src/services/pi/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  type CakeSessionRuntimeAcquireOptions,
+} from "../../../../src/services/integrations/CakeSessionRuntimes";
 import type { ConversationLifecycle } from "../../../../src/contracts/conversations/conversation-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
 import {
@@ -1383,7 +1385,7 @@ describe("CakeSessionRuntimes", () => {
             onRelease: Ref.update(released, (count) => count + 1),
           })
           .pipe(Scope.provide(owner), Effect.flip);
-        assert.equal(error._tag, "PiSessionError");
+        assert.equal(error._tag, "SessionRuntimeError");
         assert.equal(error.operation, "acquire");
         assert.equal(error.message, "initializer failed");
         assert.equal(yield* Ref.get(acquisitions), 0);
@@ -1829,7 +1831,7 @@ describe("CakeSessionRuntimes", () => {
           .acquire(options({ tools: ["read"] }))
           .pipe(Effect.provideService(Scope.Scope, conflictScope)),
       );
-      assert.equal(conflict._tag, "PiSessionError");
+      assert.equal(conflict._tag, "SessionRuntimeError");
       assert.match(conflict.message, /conflicting runtime options/);
 
       // The failed acquisition must not retain the runtime for conflictScope.

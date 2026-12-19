@@ -5,7 +5,7 @@ import { parseCrossSessionMessage } from "../../contracts/conversations/cross-se
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { substantiveTurnResult, implicitTurnResultFor } from "../../contracts/pi/turn-result-data";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
-import type { CakeSessionRuntimeAcquireOptions } from "../../services/pi/CakeSessionRuntimes";
+import type { CakeSessionRuntimeAcquireOptions } from "../../services/integrations/CakeSessionRuntimes";
 import { AutomationEvents } from "../../services/automations/AutomationEvents";
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";

@@ -39,7 +39,7 @@ import {
   CakeSessionRuntimes,
   type CakeSessionHandle,
   type CakeSessionRuntimeAcquireOptions,
-} from "../../services/pi/CakeSessionRuntimes";
+} from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { ApplicationState } from "../../services/storage/ApplicationState";

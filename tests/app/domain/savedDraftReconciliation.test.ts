@@ -16,10 +16,8 @@ import {
   makeSavedDraftStorageLive,
 } from "../../../src/services/storage/SavedDraftStorage";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
-import {
-  CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { loadWorkspacePiSessionSummary } from "../../../src/services/pi/runtime/session-discovery";
 import { imageContent, promptText } from "../../../src/services/pi/runtime/user-message-transport";
 import { workingDirectorySessionPath } from "../../../src/services/storage/session-files";

@@ -1,6 +1,6 @@
 import { Deferred, Effect } from "effect";
 import { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import type { SubagentRecord } from "../../services/storage/SubagentStorage";
 import {
   RuntimeRecoveryStorage,

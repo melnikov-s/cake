@@ -33,14 +33,14 @@ import type {
   RuntimeRecoveryInput,
   RuntimeRecoveryStorage,
 } from "../storage/RuntimeRecoveryStorage";
+import { type CakeSessionRuntimesAdapter } from "./CakeSessionRuntimes";
 import {
-  PiSessionError,
+  SessionRuntimeError,
   type CakeSessionHandle,
   type CakeSessionRuntimeAcquireOptions,
-  type CakeSessionRuntimesAdapter,
-  type PiSessionLifecycleEvent,
-  type PiSessionUpdate,
-} from "./CakeSessionRuntimes";
+  type SessionRuntimeLifecycleEvent,
+  type SessionRuntimeUpdate,
+} from "../integrations/CakeSessionRuntimes";
 import type { CakeSessionRuntime } from "./runtime/cake-session-runtime";
 import { TurnCanceledError, TurnDetachedError } from "./runtime/RuntimeTurnCompletion";
 import type { SharedRuntime } from "./session-runtime-registry";
@@ -182,7 +182,7 @@ export function createSessionRuntimeHandle(input: {
         .pipe(
           Effect.mapError(
             (cause) =>
-              new PiSessionError({
+              new SessionRuntimeError({
                 operation,
                 message: `The runtime queue edit was applied, but its recovery metadata could not be saved. The live queue may differ from the saved recovery record; check the current queue before making further changes. ${messageOf(cause)}`,
               }),
@@ -213,7 +213,7 @@ export function createSessionRuntimeHandle(input: {
                   : initial.projectionRevision;
               return covered === undefined || event.projectionRevision > covered;
             }),
-            Stream.map((event): PiSessionUpdate => ({ _tag: "Event", event })),
+            Stream.map((event): SessionRuntimeUpdate => ({ _tag: "Event", event })),
           ),
         ),
       );
@@ -269,7 +269,7 @@ export function createSessionRuntimeHandle(input: {
     }),
   );
 
-  const publishTurnEvent = (runtime: SharedRuntime, event: PiSessionLifecycleEvent) =>
+  const publishTurnEvent = (runtime: SharedRuntime, event: SessionRuntimeLifecycleEvent) =>
     PubSub.publish(runtime.lifecycleEvents, event).pipe(
       Effect.andThen(PubSub.publish(runtime.events, event)),
     );
@@ -318,7 +318,7 @@ export function createSessionRuntimeHandle(input: {
         internal?._tag !== "UserWithReminders" &&
         (record?.state === "blocked" || (record?.state === "stopped" && record.inputs.length > 0))
       )
-        return yield* new PiSessionError({
+        return yield* new SessionRuntimeError({
           operation: delivery,
           message: "This session needs user input before accepting more automatic work",
         });
@@ -356,7 +356,7 @@ export function createSessionRuntimeHandle(input: {
       const settledMessage =
         message ?? (outcome === "complete" && unfinished ? result.errorMessage : undefined);
       if (active) {
-        const event: PiSessionLifecycleEvent = {
+        const event: SessionRuntimeLifecycleEvent = {
           type: "turn-settled",
           sessionId: retained.runtime.sessionId,
           turnId,
@@ -403,7 +403,7 @@ export function createSessionRuntimeHandle(input: {
       });
       yield* options.onTurnActivityChanged ?? Effect.void;
     });
-    const finished = yield* Deferred.make<void, PiSessionError>();
+    const finished = yield* Deferred.make<void, SessionRuntimeError>();
     // Input the user withdrew (abort, removed queue row, cleared queue) is a
     // cancellation of accepted work, not a failure of the session.
     const run = Effect.tryPromise({
@@ -447,7 +447,7 @@ export function createSessionRuntimeHandle(input: {
                 Effect.andThen(
                   Deferred.fail(
                     finished,
-                    new PiSessionError({ operation: delivery, message: messageOf(cause) }),
+                    new SessionRuntimeError({ operation: delivery, message: messageOf(cause) }),
                   ),
                 ),
               ),
@@ -473,13 +473,14 @@ export function createSessionRuntimeHandle(input: {
       Effect.gen(function* () {
         yield* Effect.try({
           try: () => retained.runtime.assertModelAvailable?.(),
-          catch: (cause) => new PiSessionError({ operation: delivery, message: messageOf(cause) }),
+          catch: (cause) =>
+            new SessionRuntimeError({ operation: delivery, message: messageOf(cause) }),
         });
         if (retained.runtime.assertMemoryReady)
           yield* Effect.tryPromise({
             try: () => retained.runtime.assertMemoryReady?.() ?? Promise.resolve(),
             catch: (cause) =>
-              new PiSessionError({ operation: delivery, message: messageOf(cause) }),
+              new SessionRuntimeError({ operation: delivery, message: messageOf(cause) }),
           });
         yield* persistInput(
           retained,
@@ -532,7 +533,7 @@ export function createSessionRuntimeHandle(input: {
         : accept
     ).pipe(
       Effect.mapError(
-        (cause) => new PiSessionError({ operation: delivery, message: messageOf(cause) }),
+        (cause) => new SessionRuntimeError({ operation: delivery, message: messageOf(cause) }),
       ),
       Effect.onExit((exit) =>
         Exit.isFailure(exit) ? Scope.close(turnScope, Exit.void) : Effect.void,
@@ -614,7 +615,8 @@ export function createSessionRuntimeHandle(input: {
               })
               .pipe(
                 Effect.mapError(
-                  (cause) => new PiSessionError({ operation: "abort", message: String(cause) }),
+                  (cause) =>
+                    new SessionRuntimeError({ operation: "abort", message: String(cause) }),
                 ),
               );
         }),
@@ -707,7 +709,7 @@ export function createSessionRuntimeHandle(input: {
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             if (!shared.runtime.waitForStop)
-              return yield* new PiSessionError({
+              return yield* new SessionRuntimeError({
                 operation: "switchModel",
                 message: "This runtime cannot join cancellation cleanup; nothing was stopped",
               });
@@ -715,7 +717,7 @@ export function createSessionRuntimeHandle(input: {
               shared.modelSwitch?.status === "accepted" ||
               shared.modelSwitch?.status === "switching"
             )
-              return yield* new PiSessionError({
+              return yield* new SessionRuntimeError({
                 operation: "switchModel",
                 message:
                   "A model handoff is already pending for this session; read sessions.model-switch-status",
@@ -777,7 +779,7 @@ export function createSessionRuntimeHandle(input: {
                           part.state === "success",
                       )
                     )
-                      return yield* new PiSessionError({
+                      return yield* new SessionRuntimeError({
                         operation: "switchModel",
                         message:
                           "The calling tool did not finish successfully; nothing was stopped",
@@ -1065,7 +1067,7 @@ export function createSessionRuntimeHandle(input: {
               ) ?? Promise.resolve(),
           )
         : Effect.fail(
-            new PiSessionError({
+            new SessionRuntimeError({
               operation: "editMessage",
               message: "Message editing is unavailable",
             }),
@@ -1117,7 +1119,7 @@ export function createSessionRuntimeHandle(input: {
       shared.runtime.setFastMode
         ? call("setFastMode", (runtime) => runtime.setFastMode?.(enabled) ?? Promise.resolve())
         : Effect.fail(
-            new PiSessionError({
+            new SessionRuntimeError({
               operation: "setFastMode",
               message: "Fast mode is unavailable",
             }),
@@ -1130,7 +1132,7 @@ export function createSessionRuntimeHandle(input: {
     compact: (instructions) => call("compact", (runtime) => runtime.compact(instructions)),
     compactMemory: Effect.fn("CakeSessionRuntimes.compactMemory")(function* () {
       if ((yield* Ref.get(shared.activeTurns)).size > 0)
-        return yield* new PiSessionError({
+        return yield* new SessionRuntimeError({
           operation: "compactMemory",
           message: "Wait for this chat to finish before compacting.",
         });
@@ -1189,7 +1191,7 @@ export function createSessionRuntimeHandle(input: {
           context
             ? Effect.succeed(context)
             : Effect.fail(
-                new PiSessionError({
+                new SessionRuntimeError({
                   operation: "reviewParentContext",
                   message: "The parent session context is unavailable",
                 }),
@@ -1222,7 +1224,7 @@ export function createSessionRuntimeHandle(input: {
       shared.runtime.reload
         ? call("reload", (runtime) => runtime.reload?.() ?? Promise.resolve())
         : Effect.fail(
-            new PiSessionError({ operation: "reload", message: "Reload is unavailable" }),
+            new SessionRuntimeError({ operation: "reload", message: "Reload is unavailable" }),
           ),
     publishSessionChanged: () =>
       (options.onSessionChanged ?? Effect.void).pipe(sessionError("publishSessionChanged")),
@@ -1235,7 +1237,7 @@ export function createSessionRuntimeHandle(input: {
               Promise.reject(new Error("Cake operations are unavailable")),
           )
         : Effect.fail(
-            new PiSessionError({
+            new SessionRuntimeError({
               operation: "callCakeOperation",
               message: "Cake operations are unavailable",
             }),
@@ -1249,7 +1251,7 @@ export function createSessionRuntimeHandle(input: {
               Promise.reject(new Error("Cake tool is unavailable")),
           )
         : Effect.fail(
-            new PiSessionError({
+            new SessionRuntimeError({
               operation: "callCakeTool",
               message: "Cake tool is unavailable",
             }),
@@ -1262,7 +1264,7 @@ export function createSessionRuntimeHandle(input: {
               runtime.dispatchExtensionCompanionAction?.(id, action, value) ?? Promise.resolve(),
           )
         : Effect.fail(
-            new PiSessionError({
+            new SessionRuntimeError({
               operation: "dispatchExtensionCompanionAction",
               message: "Extension companions are unavailable",
             }),

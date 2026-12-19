@@ -20,7 +20,7 @@ import type { SubagentMessageAccess } from "../../contracts/subagents/subagent-m
 import type {
   CakeSessionRuntimeAcquireOptions,
   CakeSessionHandle,
-} from "../pi/CakeSessionRuntimes";
+} from "../integrations/CakeSessionRuntimes";
 import type {
   ResolvedAgentModel,
   SubagentActivity,

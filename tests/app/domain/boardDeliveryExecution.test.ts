@@ -11,11 +11,11 @@ import * as families from "../../../src/domain/session-families/sessionFamilies"
 import * as chats from "../../../src/domain/conversations/sessionChats";
 import { acquireOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
 import {
   CakeSessionRuntimes,
-  PiSessionError,
-  makeCakeSessionRuntimesLayer,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+  SessionRuntimeError,
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import {
   RuntimeRecoveryStorage,
@@ -96,7 +96,7 @@ const fixture = Effect.fn("BoardDeliveryTest.fixture")(function* (
               return Deferred.succeed(acquireFailed, undefined).pipe(
                 Effect.andThen(
                   Effect.fail(
-                    new PiSessionError({ operation: "acquire", message: "Temporary failure" }),
+                    new SessionRuntimeError({ operation: "acquire", message: "Temporary failure" }),
                   ),
                 ),
               );

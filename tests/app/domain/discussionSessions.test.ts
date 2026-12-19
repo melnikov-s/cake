@@ -34,10 +34,12 @@ import {
 } from "../../../src/services/discussion-sessions/DiscussionSessionEnvironment";
 import {
   makeCakeSessionRuntimesLayer,
-  PiSessionError,
   type CakeSessionRuntimesAdapter,
-  type CakeSessionRuntimeSetup,
 } from "../../../src/services/pi/CakeSessionRuntimes";
+import {
+  SessionRuntimeError,
+  type CakeSessionRuntimeSetup,
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import type { CakeSessionRuntime } from "../../../src/services/pi/runtime/cake-session-runtime";
 import {
   SideChatHistoryBusy,
@@ -51,7 +53,7 @@ import {
   CAKE_CHAT_SESSION_ID,
   cakeChatSideChatSessionId,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
-import { CakeSessionRuntimes } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { parseCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
@@ -1475,7 +1477,7 @@ describe("Cake Chat side chats", () => {
         logs.some(
           (message) =>
             Array.isArray(message) &&
-            message.some((part) => part instanceof PiSessionError && part.message === cause),
+            message.some((part) => part instanceof SessionRuntimeError && part.message === cause),
         ),
       );
       assert.deepEqual(fixture.forkedEntries, [cakeChatAnchor.entryId]);

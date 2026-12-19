@@ -1,8 +1,8 @@
 import { Context, Effect, Layer, ManagedRuntime } from "effect";
 import {
-  PiSessionError,
+  SessionRuntimeError,
   type CakeSessionHandle,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import {
   messageReference,
@@ -67,7 +67,7 @@ export function heldAttentionHarness(
     reject: false,
     publishFail: false,
     cancelOnSubmit: false,
-    beforeSubmit: undefined as Effect.Effect<void, PiSessionError> | undefined,
+    beforeSubmit: undefined as Effect.Effect<void, SessionRuntimeError> | undefined,
     afterSubmit: undefined as (() => void) | undefined,
   };
   const handles = Layer.mock(TestHandle, {
@@ -108,7 +108,7 @@ export function heldAttentionHarness(
       Effect.gen(function* () {
         if (state.beforeSubmit) yield* state.beforeSubmit;
         if (state.reject)
-          return yield* new PiSessionError({
+          return yield* new SessionRuntimeError({
             operation: "submit",
             message: "Admission rejected; retry",
           });
@@ -123,7 +123,7 @@ export function heldAttentionHarness(
       state.sourceAvailable
         ? Effect.succeed(originalPage)
         : Effect.fail(
-            new PiSessionError({
+            new SessionRuntimeError({
               operation: "inspect",
               message: "Source temporarily unavailable; retry",
             }),
@@ -131,7 +131,7 @@ export function heldAttentionHarness(
     publishSessionChanged: () =>
       state.publishFail
         ? Effect.fail(
-            new PiSessionError({
+            new SessionRuntimeError({
               operation: "publish",
               message: "Interrupted after durable admission",
             }),

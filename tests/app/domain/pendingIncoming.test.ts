@@ -3,7 +3,7 @@ import { Context, Effect, Layer, Queue, Stream } from "effect";
 import { expect, vi } from "vitest";
 import { observe } from "../../../src/domain/conversations/conversations";
 import { pendingIncomingParts } from "../../../src/domain/conversations/pendingIncoming";
-import type { CakeSessionHandle } from "../../../src/services/pi/CakeSessionRuntimes";
+import type { CakeSessionHandle } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import type { ConversationUpdate } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";

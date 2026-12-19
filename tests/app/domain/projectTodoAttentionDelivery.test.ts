@@ -9,7 +9,7 @@ import * as attention from "../../../src/domain/projects/projectTodoAttention";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import * as reports from "../../../src/domain/conversations/pendingReports";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
-import { PiSessionError } from "../../../src/services/pi/CakeSessionRuntimes";
+import { SessionRuntimeError } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { projectTodoLayer } from "../helpers/projectTodoHarness";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
@@ -37,7 +37,10 @@ const layer = () =>
     fakeCakeSessionRuntimes({
       acquireSession: () =>
         Effect.fail(
-          new PiSessionError({ operation: "acquireSession", message: "Test runtime unavailable" }),
+          new SessionRuntimeError({
+            operation: "acquireSession",
+            message: "Test runtime unavailable",
+          }),
         ),
     }),
   );

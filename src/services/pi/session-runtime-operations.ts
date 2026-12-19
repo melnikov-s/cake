@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { PiSessionError } from "./CakeSessionRuntimes";
+import { SessionRuntimeError } from "../integrations/CakeSessionRuntimes";
 import { SideChatHistoryBusy } from "./side-chat-history";
 
 export const messageOf = (cause: unknown): string =>
@@ -9,12 +9,12 @@ export const sessionError = (operation: string) =>
   Effect.mapError((cause: unknown) => {
     const details = { operation, message: messageOf(cause) };
     return cause instanceof SideChatHistoryBusy
-      ? new PiSessionError({ ...details, reason: "side-chat-busy" })
-      : new PiSessionError(details);
+      ? new SessionRuntimeError({ ...details, reason: "side-chat-busy" })
+      : new SessionRuntimeError(details);
   });
 
 export const sessionErrorValue = (operation: string) => (cause: unknown) =>
-  new PiSessionError({ operation, message: messageOf(cause) });
+  new SessionRuntimeError({ operation, message: messageOf(cause) });
 
 export const runtimeOperation = <A>(operation: string, evaluate: () => Promise<A>) =>
   Effect.tryPromise({ try: evaluate, catch: (cause) => cause }).pipe(sessionError(operation));

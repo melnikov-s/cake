@@ -19,11 +19,11 @@ import {
   Stream,
 } from "effect";
 import { describe } from "vitest";
+import { makeCakeSessionRuntimesLayer } from "../../../../src/services/pi/CakeSessionRuntimes";
 import {
   CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
   type CakeSessionRuntimeAcquireOptions,
-} from "../../../../src/services/pi/CakeSessionRuntimes";
+} from "../../../../src/services/integrations/CakeSessionRuntimes";
 import { createCakeSessionRuntimeTurnController } from "../../../../src/services/pi/runtime/cake-session-runtime-turn-controller";
 import {
   makeRuntimeRecoveryStorageLive,

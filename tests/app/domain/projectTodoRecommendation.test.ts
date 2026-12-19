@@ -5,9 +5,9 @@ import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLoc
 import { discussRecommendation } from "../../../src/domain/projects/projectTodoRecommendation";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import {
-  PiSessionError,
+  SessionRuntimeError,
   type CakeSessionHandle,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { projectTodoLayer } from "../helpers/projectTodoHarness";
@@ -51,7 +51,7 @@ it.effect.each([
             Effect.gen(function* () {
               submits.push(input);
               if (change === "rejected admission")
-                return yield* new PiSessionError({
+                return yield* new SessionRuntimeError({
                   operation: "submit",
                   message: "Admission rejected",
                 });

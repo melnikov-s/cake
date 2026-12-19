@@ -8,7 +8,7 @@ import {
   configureCakeSessionRuntime,
   createCoordinatorRuntime,
 } from "../../src/layers/CakeOperations";
-import type { CakeSessionRuntimeSetup } from "../../src/services/pi/CakeSessionRuntimes";
+import type { CakeSessionRuntimeSetup } from "../../src/services/integrations/CakeSessionRuntimes";
 import { ContextInspection } from "../../src/contracts/conversations/context-inspection";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -22,11 +22,11 @@ import {
   makeRuntimeRecoveryStorageTestLayer,
   options as runtimeOptions,
 } from "../app/helpers/piRuntimeFixture";
+import { makeCakeSessionRuntimesLayer } from "../../src/services/pi/CakeSessionRuntimes";
 import {
   CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
-  PiSessionError,
-} from "../../src/services/pi/CakeSessionRuntimes";
+  SessionRuntimeError,
+} from "../../src/services/integrations/CakeSessionRuntimes";
 import { piSettingsHandlers } from "../../src/ipc/server/PiSettingsHandlers";
 import { makeTaskInputStorageLive } from "../../src/services/storage/TaskInputStorageLive";
 import { TaskInputStorage } from "../../src/services/storage/TaskInputStorage";
@@ -1183,7 +1183,7 @@ it("saves and reloads global Pi settings while permanent Cake Chat is busy witho
           Effect.tryPromise({
             try: () => runtime.reload!(),
             catch: (cause) =>
-              new PiSessionError({ operation: "reloadAll", message: String(cause) }),
+              new SessionRuntimeError({ operation: "reloadAll", message: String(cause) }),
           }),
       }),
     ),
@@ -1371,7 +1371,7 @@ it.each(
                 return openedRuntime;
               },
               catch: (cause) =>
-                new PiSessionError({ operation: "fixture", message: String(cause) }),
+                new SessionRuntimeError({ operation: "fixture", message: String(cause) }),
             }),
         }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer())),
         familyStorageHarness().layer,
@@ -1664,7 +1664,8 @@ it("self-switches through the real Durable Cake tool after recording its accepte
             openedRuntime = (await f.open(control, undefined, undefined, options.onEvent)).runtime;
             return openedRuntime;
           },
-          catch: (cause) => new PiSessionError({ operation: "fixture", message: String(cause) }),
+          catch: (cause) =>
+            new SessionRuntimeError({ operation: "fixture", message: String(cause) }),
         }),
     }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer())),
   );

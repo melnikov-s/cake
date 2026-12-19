@@ -116,11 +116,11 @@ import {
 } from "../../../src/services/storage/SessionArchiveStorage";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
 import {
   CakeSessionRuntimes,
-  PiSessionError,
-  makeCakeSessionRuntimesLayer,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+  SessionRuntimeError,
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import { ClientConnectionsLive } from "../../../src/services/clients/ClientConnections";
 import { ClientEvents } from "../../../src/services/clients/ClientEvents";
 import { ClientEventsLive } from "../../../src/services/clients/ClientEventsLive";
@@ -305,7 +305,10 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
       listReads.entries.push(id);
       return unavailable.has(id)
         ? Effect.fail(
-            new PiSessionError({ operation: "catalogEntry", message: "Recipient unavailable" }),
+            new SessionRuntimeError({
+              operation: "catalogEntry",
+              message: "Recipient unavailable",
+            }),
           )
         : Effect.succeed(
             [source, target, third].includes(id) || contextBySession.has(id)
@@ -6196,7 +6199,7 @@ for (const state of ["active", "blocked", "stopped"] as const) {
               hasTranscript: () =>
                 collision
                   ? Effect.fail(
-                      new PiSessionError({
+                      new SessionRuntimeError({
                         operation: "hasTranscript",
                         message: "Session ID collision detected",
                       }),

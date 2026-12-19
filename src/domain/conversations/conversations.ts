@@ -2,14 +2,14 @@ import { Effect, Option, Sink, Stream } from "effect";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { pendingIncomingParts } from "./pendingIncoming";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
-import { PiSessionError } from "../../services/pi/CakeSessionRuntimes";
+import { SessionRuntimeError } from "../../services/integrations/CakeSessionRuntimes";
 import type {
   CakeSessionRuntimeAcquireOptions,
-  PiSessionEvent,
+  SessionRuntimeEvent,
   CakeSessionHandle,
   CakeSessionRuntimes,
-  PiSessionUpdate,
-} from "../../services/pi/CakeSessionRuntimes";
+  SessionRuntimeUpdate,
+} from "../../services/integrations/CakeSessionRuntimes";
 import type { PiQueuedMessages } from "../../contracts/conversations/pending-message-data";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
@@ -118,7 +118,7 @@ const projectSnapshot = (snapshot: RuntimeConversationSnapshot): ConversationSna
   return projected;
 };
 
-const projectEvent = (event: PiSessionEvent): ConversationEvent => {
+const projectEvent = (event: SessionRuntimeEvent): ConversationEvent => {
   switch (event.type) {
     case "snapshot-updated":
       return { _tag: "SnapshotUpdated", snapshot: projectSnapshot(event.snapshot) };
@@ -157,7 +157,7 @@ const projectEvent = (event: PiSessionEvent): ConversationEvent => {
   }
 };
 
-const projectUpdates = (updates: Stream.Stream<PiSessionUpdate, PiSessionError>) =>
+const projectUpdates = (updates: Stream.Stream<SessionRuntimeUpdate, SessionRuntimeError>) =>
   updates.pipe(
     Stream.mapAccum(
       () => 0,
@@ -420,7 +420,7 @@ export const observe = (handle: CakeSessionHandle) =>
       if (Option.isNone(first)) return Stream.empty;
       const initial = first.value;
       if (initial._tag !== "Snapshot")
-        return yield* new PiSessionError({
+        return yield* new SessionRuntimeError({
           operation: "observeConversation",
           message: "The runtime observation did not start with a snapshot",
         });
@@ -430,7 +430,8 @@ export const observe = (handle: CakeSessionHandle) =>
         inbox.state().pipe(
           Effect.map((document) => pendingIncomingParts(document, sessionId)),
           Effect.mapError(
-            (cause) => new PiSessionError({ operation: "observeIncoming", message: String(cause) }),
+            (cause) =>
+              new SessionRuntimeError({ operation: "observeIncoming", message: String(cause) }),
           ),
         );
       // Inbox invalidations never replace Pi's runtime state or submit input. On admission,

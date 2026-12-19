@@ -10,10 +10,8 @@ import {
   createCoordinatorRuntime,
   createProjectSessionRuntime,
 } from "../../src/layers/CakeOperations";
-import {
-  CakeSessionRuntimes,
-  makeCakeSessionRuntimesLive,
-} from "../../src/services/pi/CakeSessionRuntimes";
+import { makeCakeSessionRuntimesLive } from "../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../src/services/integrations/CakeSessionRuntimes";
 import { withPiModelRegistry } from "../helpers/fakes/piModels";
 import { makePiModelsLive } from "../../src/services/pi/live/PiModelsLive";
 import { makeCakeChatDurableLive } from "../../src/services/pi-durable/CakeChatDurable";

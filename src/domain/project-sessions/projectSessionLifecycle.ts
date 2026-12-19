@@ -38,7 +38,7 @@ import {
   publishCatalogStatus,
 } from "./projectSessionMetadata";
 import { ArtifactGarbageCollector } from "../../services/artifacts/ArtifactGarbageCollector";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";

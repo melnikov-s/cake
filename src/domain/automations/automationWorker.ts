@@ -6,7 +6,7 @@ import type {
 import { AutomationRecords } from "../../services/automations/AutomationRecords";
 import { AutomationEvents } from "../../services/automations/AutomationEvents";
 import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoveryStorage";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { matchesEvent } from "./automationPolicy";
 import { acquireSession, drain, settle, startRun, trigger } from "./automationRuns";
 import type { ArtifactSchedule } from "../../contracts/artifacts/artifact-schedules";

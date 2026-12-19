@@ -12,7 +12,7 @@ import {
   projectPreviewSnapshot,
 } from "../../../src/domain/conversations/conversations";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
-import { type CakeSessionHandle } from "../../../src/services/pi/CakeSessionRuntimes";
+import { type CakeSessionHandle } from "../../../src/services/integrations/CakeSessionRuntimes";
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/session-contract";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";

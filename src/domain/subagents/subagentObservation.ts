@@ -3,7 +3,7 @@ import {
   SubagentMetadata,
   type SubagentWorkerTarget,
 } from "../../contracts/subagents/subagent-data";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import {
   SubagentCoordinator,
   activityOf,

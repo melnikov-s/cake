@@ -11,7 +11,7 @@ import {
 } from "effect";
 import type { SubagentHandleId } from "../../contracts/subagents/subagent-data";
 import { SubagentError } from "../../contracts/subagents/subagent-data";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import {
   SubagentCoordinator,
   markMetadataChanged,

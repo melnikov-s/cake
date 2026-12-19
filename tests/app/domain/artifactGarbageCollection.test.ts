@@ -10,7 +10,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import { ArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
 import type { CakeArtifactV1 } from "../../../src/contracts/artifacts/artifact-contract";
 import { makeArtifactProjectionLive } from "../../../src/services/artifacts/ArtifactProjectionLive";
-import { PiSessionError } from "../../../src/services/pi/CakeSessionRuntimes";
+import { SessionRuntimeError } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { makeDurableArtifactReferenceReader } from "../../../src/services/pi/runtime/durable-artifact-references";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
@@ -64,11 +64,11 @@ const testLayer = async (options: {
           load
             ? load(roots).pipe(
                 Effect.mapError(
-                  (cause) => new PiSessionError({ operation: "scan", message: String(cause) }),
+                  (cause) => new SessionRuntimeError({ operation: "scan", message: String(cause) }),
                 ),
               )
             : options.pointerFailure
-              ? Effect.fail(new PiSessionError({ operation: "scan", message: "uncertain" }))
+              ? Effect.fail(new SessionRuntimeError({ operation: "scan", message: "uncertain" }))
               : Effect.succeed({
                   sessionIds: options.sessionIds ?? [],
                   lineageIds: options.pointerIds ?? [],

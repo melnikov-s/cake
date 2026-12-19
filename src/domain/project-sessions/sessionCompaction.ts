@@ -8,7 +8,7 @@ import {
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import * as references from "./sessionReferences";
 import * as metadata from "./projectSessionMetadata";

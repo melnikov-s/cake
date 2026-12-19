@@ -21,7 +21,7 @@ import { toJsonValue } from "../../utils/to-json-value";
 import { crossSessionContextSnapshot } from "../../contracts/conversations/cross-session-message";
 import { substantiveTurnResult } from "../../contracts/pi/turn-result-data";
 import { Effect, Schema } from "effect";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import * as chatTargets from "../cake-chats/cakeChatTargets";

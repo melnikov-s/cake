@@ -1,7 +1,7 @@
 import { Effect, Option } from "effect";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { startupDiagnostics } from "../../services/diagnostics/startup-diagnostics";
-import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoveryStorage";
 import { acquireTarget } from "./projectSessionOperations";
 import { locations } from "./projectSessionLocations";

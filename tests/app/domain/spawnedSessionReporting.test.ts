@@ -54,11 +54,11 @@ import {
 } from "../../../src/contracts/conversations/cross-session-message";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
+import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
 import {
   CakeSessionRuntimes,
-  makeCakeSessionRuntimesLayer,
-  PiSessionError,
-} from "../../../src/services/pi/CakeSessionRuntimes";
+  SessionRuntimeError,
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import { makeHeadlessProjectSessionRuntimeMechanismTestLayer } from "./projectSessionRuntimeTestLayer";
 import { messageBoardHarness } from "../helpers/messageBoardHarness";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
@@ -801,7 +801,7 @@ it.effect(
             acquireSession: () => {
               attempts++;
               return Effect.fail(
-                new PiSessionError({
+                new SessionRuntimeError({
                   operation: "acquireSession",
                   message: "Temporarily unavailable",
                 }),
@@ -1708,7 +1708,9 @@ describe("automatic spawned-session reporting", () => {
                 snapshot: () =>
                   Effect.succeed({ ...snapshot, parts: [reply], historyCursor: "broken" }),
                 history: () =>
-                  Effect.fail(new PiSessionError({ operation: "history", message: "Read failed" })),
+                  Effect.fail(
+                    new SessionRuntimeError({ operation: "history", message: "Read failed" }),
+                  ),
               },
               reply.text,
             ),
@@ -1919,7 +1921,7 @@ describe("automatic spawned-session reporting", () => {
                         ...handle,
                         submit: () =>
                           Effect.fail(
-                            new PiSessionError({
+                            new SessionRuntimeError({
                               operation: "submit",
                               message: "Admission rejected",
                             }),

@@ -15,7 +15,7 @@ import { observeSignals } from "../../src/domain/project-sessions/projectSession
 import { makeTurnLifecycle } from "../../src/domain/project-sessions/projectSessionTurnLifecycle";
 import { SessionCatalog } from "../../src/renderer/models/SessionCatalog";
 import { applySessionSignalsUpdate } from "../../src/renderer/reducers/SessionSignalsReducer";
-import { PiSessionError } from "../../src/services/pi/CakeSessionRuntimes";
+import { SessionRuntimeError } from "../../src/services/integrations/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../src/services/project-sessions/ProjectSessionConfiguration";
 import { SessionCatalogChanges } from "../../src/services/session-catalogs/SessionCatalogChanges";
 import { SessionCoordination } from "../../src/services/session-catalogs/SessionCoordination";
@@ -177,7 +177,8 @@ const signalRuntime = (
             root: location.sessionDirectory,
           }).pipe(
             Stream.mapError(
-              (cause) => new PiSessionError({ operation: "sessionIds", message: String(cause) }),
+              (cause) =>
+                new SessionRuntimeError({ operation: "sessionIds", message: String(cause) }),
             ),
           ),
       }),

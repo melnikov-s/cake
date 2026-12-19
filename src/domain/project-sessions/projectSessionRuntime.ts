@@ -72,7 +72,7 @@ import type { PiModels } from "../../services/pi/PiModels";
 import {
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
-} from "../../services/pi/CakeSessionRuntimes";
+} from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectSessionRuntimeHost } from "../../services/pi/ProjectSessionRuntimeHost";
 import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
 import childSessionFamilyPromptTemplate from "./prompts/child-session-family.md?raw";

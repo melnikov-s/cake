@@ -90,9 +90,9 @@ import {
 } from "../../../src/contracts/application/application-data";
 import {
   makeCakeSessionRuntimesLayer,
-  CakeSessionRuntimes,
   type CakeSessionRuntimesAdapter,
 } from "../../../src/services/pi/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import type {
   CakeSessionRuntime,
   CakeSessionRuntimeOptions,
