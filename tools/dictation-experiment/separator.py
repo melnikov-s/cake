@@ -1,4 +1,4 @@
-"""Experimental two-stream separation and target selection for local replay and trial."""
+"""Experimental two-stream separation and target selection for offline replay."""
 
 import hashlib
 import subprocess
@@ -37,15 +37,13 @@ def choose_track(levels, similarity):
 
 
 class BlockSeparator:
-    def __init__(self, separate, embed, *, center=CENTER, left=CONTEXT, right=CONTEXT,
-                 recover_short=False):
+    def __init__(self, separate, embed, *, center=CENTER, left=CONTEXT, right=CONTEXT):
         self.separate = separate
         self.embed = embed
         self.center = center
         self.left = left
         self.context = left + right
         self.window = center + self.context
-        self.recover_short = recover_short
         self.reference = None
         self.reset_state()
 
@@ -72,14 +70,6 @@ class BlockSeparator:
         self.buffer[:self.context] = self.buffer[self.center:]
         self.used = self.context
         return output
-
-    def feed(self, pcm):
-        while len(pcm):
-            count = min(len(pcm), self.window - self.used)
-            output = self.push(pcm[:count])
-            if output is not None:
-                yield output
-            pcm = pcm[count:]
 
     def finish(self):
         # At EOF there can be more than one center remaining (due to lookahead).
@@ -120,8 +110,6 @@ class BlockSeparator:
                 clip = clip * (0.04 / rms(clip))  # Speaker scoring only, not output AGC.
                 similarity[i] = float(self.embed(clip) @ self.reference)
         best = choose_track(levels, similarity)
-        if best is None and self.recover_short:
-            best = self._short_track(sources, levels)
         if best is None:
             return zeros
         self.accepted += 1
@@ -130,28 +118,6 @@ class BlockSeparator:
         result[:RAMP] *= ramp
         result[-RAMP:] *= ramp[::-1]
         return result
-
-    def _short_track(self, sources, levels):
-        # Padding the embedder's mel features with zeros biases very short clips.
-        # Repeat real waveforms only for isolated 250–550 ms bursts with a single
-        # meaningful separated source. Don't relax the gate for overlapping speech,
-        # fragments with no observed onset/end, or output left context alone.
-        best = int(np.argmax(levels))
-        if levels[1 - best] >= 0.10 * levels[best]:
-            return None
-        peak = np.max(np.abs(self.buffer))
-        active = np.flatnonzero(np.abs(self.buffer) > 0.08 * peak)
-        start, end = active[0], active[-1] + 1
-        if not (self.left <= start < end <= self.left + self.center
-                and start >= 1600 and end <= self.window - 1600
-                and 4_000 <= end - start <= 8_800):
-            return None
-        clip = sources[best, start:end]
-        level = rms(clip)
-        if level < 1e-5:
-            return None
-        repeated = np.resize(clip, 2 * CENTER) * (0.04 / level)
-        return best if float(self.embed(repeated) @ self.reference) >= 0.54 else None
 
 
 def extractor_paths(checkout, separator):

@@ -20,13 +20,11 @@ import time
 import numpy as np
 import soundfile as sf
 
-from live_separator import LiveSeparator, load_live_separator
 from separator import extractor_paths, load_separator, rms
 
 RATE = 16_000
 HOP = 160  # 10 ms, also the pinned extractor model's hop size
 BATCH = 12_800  # stock raw dictation pump threshold
-LIVE_BATCH = 6_400  # matches the active TV trial's unbounded capture pump
 BACKLOG = 128_000  # stock raw dictation pending limit (exclusive of in-flight request)
 ROOT = Path(__file__).resolve().parents[2]
 PAIRS = (
@@ -34,6 +32,13 @@ PAIRS = (
     ("5639-40744-0006", "5639-40744-0008", "7176-88083-0008"),
     ("1089-134686-0000", "1089-134686-0001", "1320-122617-0024"),
 )
+
+# Independent references; none are scored utterances.
+ENROLLMENTS = {
+    "6930-75918-0000": ("6930-75918-0006", "6930-75918-0008", "6930-75918-0010"),
+    "5639-40744-0008": ("5639-40744-0007", "5639-40744-0009", "5639-40744-0010"),
+    "1089-134686-0001": ("1089-134686-0002", "1089-134686-0003", "1089-134686-0007"),
+}
 
 
 def words(text):
@@ -149,7 +154,12 @@ def cases(corpus, pair):
     solo = make_case("target-only", target, a, empty, [])
     yield solo
     yield Case("quiet-target-only", solo.pcm * 0.1, a, [], solo.onset_s)
-    yield make_case("tv-only", empty, [], tv, b)
+    wrong_first = make_case("tv-only", empty, [], tv, b)
+    yield wrong_first
+    # Keep half a second between speakers in one continuous round.
+    prefix = wrong_first.pcm[:-round(1.3 * RATE)]
+    yield Case("wrong-first", np.concatenate([prefix, solo.pcm]), a, b,
+               len(prefix) / RATE + solo.onset_s)
     # Short non-target bursts exercise the isolated-word recovery gate. A clipped
     # TV reference has no reliable word boundaries: score any hypothesis instead.
     yield make_case("short-tv-only", empty, [], tv[:4_800], [])
@@ -164,7 +174,7 @@ def cases(corpus, pair):
         yield make_case("continuous-overlap-+0dB", target, a, tv, b, repeats=6)
 
 
-def load_room(path, needs_enrollment):
+def load_room(path, needs_enrollment, native=False):
     """Read opt-in files from a local manifest without leveling or realigning recordings."""
     def pcm(relative):
         audio, rate = sf.read(path.parent / relative, dtype="float32")
@@ -176,7 +186,12 @@ def load_room(path, needs_enrollment):
 
     doc = json.loads(path.read_text())
     enrollment = None
-    if needs_enrollment:
+    if native:
+        files = doc["samples"]
+        if not isinstance(files, list) or not files:
+            raise ValueError("Native enrollment needs at least one sample file")
+        enrollment = [pcm(file) for file in files]
+    elif needs_enrollment:
         enrollment = pcm(doc["enrollment"])
         if not RATE * 2 <= enrollment.size <= RATE * 20 or rms(enrollment) < 1e-5:
             raise ValueError("Choose a separate 2–20 s clean, non-silent enrollment clip")
@@ -196,6 +211,23 @@ def load_room(path, needs_enrollment):
         selected.append(Case(name, padded, words(item.get("target", "")),
                              words(item.get("tv", "")), onset))
     return enrollment, selected
+
+
+def encoded_pcm(pcm):
+    return base64.b64encode(pcm.astype("<f4").tobytes()).decode()
+
+
+def prepare_voice(helper, samples):
+    embeddings = []
+    for sample in samples:
+        if not 2 * RATE <= len(sample) <= 8 * RATE:
+            raise ValueError("Each enrollment sample must be 2–8 s")
+        embedding = helper.request("enroll", "embedding", samples=[encoded_pcm(sample)])
+        if len(embedding) != 256 or not np.isfinite(embedding).all():
+            raise ValueError("Invalid native voice embedding")
+        embeddings.append(embedding)
+    if helper.request("prepareSpeaker", "speakerPrepared", embeddings=embeddings) is not True:
+        raise RuntimeError("Native voice preparation failed")
 
 
 class Helper:
@@ -252,9 +284,9 @@ class PendingPCM:
                 raise RuntimeError("Native PCM queue exceeded eight seconds")
             self.cv.notify()
 
-    def take(self, threshold=None):
+    def take(self):
         with self.cv:
-            self.cv.wait_for(lambda: len(self.pending) * HOP >= (threshold or BATCH) or self.done)
+            self.cv.wait_for(lambda: len(self.pending) * HOP >= BATCH or self.done)
             if self.failure is not None:
                 raise self.failure
             batch, self.pending = self.pending, []
@@ -271,13 +303,11 @@ def percentile_ms(times, p):
     return round(float(np.percentile(times, p)) * 1000, 2) if times else None
 
 
-def replay(helper, case, run_id, mode, extractor):
+def replay(helper, case, run_id, mode, extractor, unpaced=False):
     pending = PendingPCM()
     canceled = threading.Event()
     front_lag, pcm_lag, step_times, block_times, native_times, events = [], [], [], [], [], []
-    clipped = emitted = dispatched = 0
-    live_times = []
-    threshold = LIVE_BATCH if mode == "live" else BATCH
+    clipped = emitted = 0
     start = time.perf_counter()
 
     def publish(pcm):
@@ -288,8 +318,7 @@ def replay(helper, case, run_id, mode, extractor):
         pcm = np.clip(pcm, -1, 1)
         for hop in pcm.reshape(-1, HOP):
             emitted += HOP
-            if mode != "live":
-                pcm_lag.append(time.perf_counter() - start - emitted / RATE)
+            pcm_lag.append(time.perf_counter() - start - emitted / RATE)
             pending.put(hop)
 
     def capture():
@@ -331,22 +360,11 @@ def replay(helper, case, run_id, mode, extractor):
             pending.finish()
 
     def transcribe(batch, final):
-        nonlocal dispatched
         request = {"utteranceId": run_id, "final": final}
-        if mode in ("filter", "live"):
+        if mode == "filter":
             request["speakerRoundId"] = run_id
         pcm = np.concatenate(batch) if batch else np.empty(0, dtype=np.float32)
-        if mode == "live":
-            begin = time.perf_counter()
-            pcm, _ = extractor.process(pcm, final=final)
-            now = time.perf_counter()
-            if len(pcm):
-                live_times.append(now - begin)
-            for _ in range(0, len(pcm), HOP):
-                dispatched += HOP
-                pcm_lag.append(now - start - dispatched / RATE)
-            request["speakerPreprocessed"] = True
-        request["pcm"] = base64.b64encode(pcm.astype("<f4").tobytes()).decode()
+        request["pcm"] = encoded_pcm(pcm)
         begin = time.perf_counter()
         text = helper.request("transcribe", "text", **request)
         end = time.perf_counter()
@@ -354,12 +372,21 @@ def replay(helper, case, run_id, mode, extractor):
             native_times.append(end - begin)
         events.append((end - start, text))
 
+    if unpaced:
+        if mode not in ("raw", "filter"):
+            raise ValueError("Unpaced replay is only available for native modes")
+        full = len(case.pcm) // BATCH * BATCH
+        for offset in range(0, full, BATCH):
+            transcribe([case.pcm[offset:offset + BATCH]], False)
+        transcribe([case.pcm[full:]], True)
+        return accuracy(case, events)
+
     thread = threading.Thread(target=capture)
     thread.start()
     try:
         while True:
-            batch, finished = pending.take(threshold)
-            if finished and len(batch) * HOP >= threshold:
+            batch, finished = pending.take()
+            if finished and len(batch) * HOP >= BATCH:
                 # Use a distinct final request even if capture finished while the last
                 # full batch was in flight. Its reply must not masquerade as a partial.
                 transcribe(batch, False)
@@ -370,17 +397,11 @@ def replay(helper, case, run_id, mode, extractor):
     finally:
         canceled.set()
         thread.join()
-    if mode == "live" and dispatched != len(case.pcm):
-        raise ValueError("Live front end changed the replay sample count")
     text = events[-1][1]
     return {
-        "case": case.name,
-        "duration_s": len(case.pcm) / RATE,
-        "input_pcm_sha256": hashlib.sha256(case.pcm.astype("<f4").tobytes()).hexdigest(),
-        "final": text,
-        **score(case.target, case.tv, text),
-        "peak_hypothesis_words": max(len(words(value)) for _, value in events),
-        "peak_tv_leaked": max(score(case.target, case.tv, value)["tv_leaked"] for _, value in events),
+        **accuracy(case, events),
+        "first_partial_from_start_ms": next((round(t * 1000, 1) for t, value in events[:-1]
+                                             if value.strip()), None),
         "first_stable_target_word_ms": (first_word_latency(events, case.target, case.tv, case.onset_s)
                                         if case.onset_s is not None else None),
         "first_stable_target_word_partial_ms": (
@@ -393,7 +414,7 @@ def replay(helper, case, run_id, mode, extractor):
         "extract_hop_max_ms": percentile_ms(step_times, 100),
         "separator_block_p95_ms": percentile_ms(block_times, 95),
         "separator_block_max_ms": percentile_ms(block_times, 100),
-        "live_nonempty_batch_p95_ms": percentile_ms(live_times, 95),
+        "final_after_capture_ms": round((events[-1][0] - len(case.pcm) / RATE) * 1000, 2),
         "separator_accepted_blocks": extractor.accepted if mode == "separator" else None,
         "separator_total_blocks": extractor.blocks if mode == "separator" else None,
         # Compare delay against the deadline of the corresponding *audio*, not the
@@ -404,7 +425,20 @@ def replay(helper, case, run_id, mode, extractor):
         "replay_wall_ms": round(events[-1][0] * 1000, 2),
         "native_reply_p95_ms": percentile_ms(native_times, 95),
         "pending_pcm_high_water_ms": pending.high_water_samples * 1000 / RATE,
-        "clipped_samples": clipped if mode != "live" else None,
+        "clipped_samples": clipped,
+    }
+
+
+def accuracy(case, events):
+    text = events[-1][1]
+    return {
+        "case": case.name,
+        "duration_s": len(case.pcm) / RATE,
+        "input_pcm_sha256": hashlib.sha256(case.pcm.astype("<f4").tobytes()).hexdigest(),
+        "final": text,
+        **score(case.target, case.tv, text),
+        "peak_hypothesis_words": max(len(words(value)) for _, value in events),
+        "peak_tv_leaked": max(score(case.target, case.tv, value)["tv_leaked"] for _, value in events),
     }
 
 
@@ -432,7 +466,7 @@ def process_usage():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("raw", "filter", "extractor", "separator", "live"), required=True)
+    parser.add_argument("--mode", choices=("raw", "filter", "extractor", "separator"), required=True)
     parser.add_argument("--helper", type=Path, required=True)
     parser.add_argument("--model", type=Path, required=True)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -443,14 +477,20 @@ def main():
     parser.add_argument("--omit-transcript", action="store_true", help="Print scores but not final text")
     parser.add_argument("--enroll-public-voices", action="store_true",
                         help="Opt in to ephemeral enrollment from separate LibriSpeech clips")
+    parser.add_argument("--unpaced", action="store_true",
+                        help="Native accuracy only; feed 800 ms batches without the replay clock")
+    parser.add_argument("--references", type=int, choices=(1, 3), default=1,
+                        help="Independent allowed samples per LibriSpeech target in filter mode")
     parser.add_argument("--case", help="Run only cases whose name contains this substring")
     args = parser.parse_args()
-    enrolled = args.mode in ("extractor", "separator", "live")
-    if enrolled and not args.extractor_checkout:
-        parser.error("Enrolled modes require --extractor-checkout")
+    if args.unpaced and args.mode not in ("raw", "filter"):
+        parser.error("Unpaced replay is only available for native modes")
+    enrolled = args.mode != "raw"
+    if args.mode in ("extractor", "separator") and not args.extractor_checkout:
+        parser.error("External front ends require --extractor-checkout")
     if enrolled and args.corpus and not args.enroll_public_voices:
         parser.error("Public enrollment requires --enroll-public-voices")
-    if args.mode in ("separator", "live") and not args.separator_weights:
+    if args.mode == "separator" and not args.separator_weights:
         parser.error("Separation requires --separator-weights")
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         parser.error("The stock native helper and resource accounting require Apple Silicon macOS")
@@ -465,15 +505,20 @@ def main():
 
     staged = []
     if args.room_manifest:
-        enrollment, room_cases = load_room(args.room_manifest, enrolled)
+        enrollment, room_cases = load_room(args.room_manifest, enrolled, native=args.mode == "filter")
         staged.append((enrollment, {"input": "room-replay"}, select(room_cases)))
     else:
         for reference, target, tv in PAIRS:
             selected = select(cases(args.corpus, (reference, target, tv)))
             if selected:
-                enrollment = load_clip(args.corpus, reference) if enrolled else None
-                staged.append((enrollment, dict(enrollment_clip=reference, target_clip=target,
-                                                tv_clip=tv), selected))
+                metadata = dict(target_clip=target, tv_clip=tv)
+                if args.mode == "filter":
+                    metadata["enrollment_clips"] = ENROLLMENTS[target][:args.references]
+                    enrollment = [load_clip(args.corpus, clip) for clip in metadata["enrollment_clips"]]
+                else:
+                    metadata["enrollment_clip"] = reference if enrolled else None
+                    enrollment = load_clip(args.corpus, reference) if enrolled else None
+                staged.append((enrollment, metadata, selected))
     if not any(selected for _, _, selected in staged):
         parser.error("No matching cases")
     extractor = None
@@ -485,49 +530,33 @@ def main():
                 raise RuntimeError("Native helper did not warm up")
             emit({"helper_ready_ms": round((time.perf_counter() - start) * 1000)})
             start = time.perf_counter()
-            if args.mode == "filter":
-                helper.request("prepareSpeaker", "speakerPrepared")
             if args.mode == "extractor":
                 extractor = load_extractor(args.extractor_checkout.resolve())
-            elif args.mode in ("separator", "live"):
+            elif args.mode == "separator":
                 embedder, = extractor_paths(args.extractor_checkout.resolve(), separator=True)
-                extractor = (load_separator(embedder, args.separator_weights)
-                             if args.mode == "separator" else
-                             LiveSeparator(load_live_separator(embedder, args.separator_weights)))
-            if args.mode != "raw":
+                extractor = load_separator(embedder, args.separator_weights)
+            if extractor:
                 emit({"front_end_load_ms": round((time.perf_counter() - start) * 1000)})
             total_s = 0.0
             for enrollment, metadata, selected in staged:
-                if extractor:
+                if enrolled:
                     start = time.perf_counter()
-                    if args.mode == "live":
-                        extractor.separator.clear_enrollment()
-                        extractor.reset()
-                        for offset in range(0, len(enrollment), LIVE_BATCH):
-                            _, ready = extractor.process(enrollment[offset:offset + LIVE_BATCH], final=False)
-                            if ready:
-                                break
-                        else:
-                            raise ValueError("Live calibration needs two seconds of audible voice")
+                    if args.mode == "filter":
+                        prepare_voice(helper, enrollment)
                     else:
                         extractor.set_enrollment(enrollment)
                     emit(dict(**metadata, enrollment_ms=round((time.perf_counter() - start) * 1000)))
                 for case in selected:
-                    if args.mode == "live":
-                        extractor.reset()
-                    elif extractor:
+                    if extractor:
                         extractor.reset_state()
                     run_id = f"{metadata.get('target_clip', 'room')}:{case.name}"
-                    row = replay(helper, case, run_id, args.mode, extractor)
+                    row = replay(helper, case, run_id, args.mode, extractor, args.unpaced)
                     total_s += row["duration_s"]
-                    if args.mode in ("filter", "live"):
+                    if args.mode == "filter":
                         helper.request("endRound", "roundEnded", speakerRoundId=run_id)
                     emit(dict(**metadata, **row))
         finally:
-            if args.mode == "live" and extractor:
-                extractor.separator.clear_enrollment()
-                extractor.reset()
-            elif extractor:
+            if extractor:
                 extractor.clear_enrollment()
             helper.close()
     emit(dict(pcm_replayed_s=round(total_s, 2), **process_usage()))

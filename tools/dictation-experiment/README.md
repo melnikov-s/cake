@@ -1,12 +1,11 @@
 # Offline dictation over TV speech
 
-This experiment replays mono PCM at microphone speed into Cake’s native Parakeet TDT v2/Core ML helper. It doesn't launch Cake, edit settings, access the microphone, upload files, or persist a voiceprint. Setup fetches public assets; replay works offline. The optional [live TV trial](../../docs/development/dictation.md#try-live-dictation-with-the-tv-on) uses the same separator with in-memory calibration.
+This experiment replays mono PCM at microphone speed into Cake’s native Parakeet TDT v2/Core ML helper. It doesn't launch Cake, edit settings, access the microphone, upload files, or persist a voiceprint. Setup fetches public assets; replay works offline.
 
-- `raw`: stock first-speaker filter off.
-- `filter`: stock first-speaker filter on, with a fresh listening round per case and speaker models prepared before playback.
+- `raw`: everyone, no speaker filtering.
+- `filter`: native enrolled-voice extraction (protocol 6). Each reference is separately enrolled, then all are enabled together. Each case starts a fresh round.
 - `extractor`: the prior pinned `open-voicefilter-lite` INT8 mask and d-vector ONNX models, with default CPU-provider scheduling. A clean enrollment clip conditions the mask; the output goes to the filter-off helper.
 - `separator`: a 16 kHz Asteroid Conv-TasNet model splits each 1.6 s window into two tracks. The same d-vector encoder scores sufficiently strong tracks against separate clean enrollment. Only the center 800 ms of a confident match reaches the filter-off helper; ambiguous or unmatched blocks become silence. This adds **400 ms of lookahead after each block** plus compute.
-- `live`: the trial's front end at its 400 ms capture cadence, including calibration from the separate public enrollment clip (first two audible seconds). Calls the updated native helper with the real preprocessed-audio marker. The trial retains the landed 400 ms lookahead rather than sacrificing sustained recognition with shorter windows. On an otherwise rejected, isolated 250–550 ms burst with just one substantial separated track, it can repeat the waveform for speaker scoring only (cosine ≥0.54); it never repeats audio for recognition or forwards the unfiltered mix. The `live` arm measures the same model and native protocol in-process, not Node/Python pipe or renderer delays.
 
 The previous extractor leaked TV-only speech outright. Scoring its outputs directly did not show a usable margin in a two-pair probe: on overlapping 800 ms windows, TV-only scored up to 0.48 cosine, while B at equal volume peaked at 0.45 on the input and 0.43 on the extracted signal. Forcing the upstream adaptive mask to full weight changed attenuation by about 1 dB in that probe, without creating a useful margin. Separating both voices first can expose enough of the target to score it, rather than asking a verifier to reject a still-mixed signal.
 
@@ -40,7 +39,7 @@ tar -xzf "$scratch/test-clean.tar.gz" -C "$scratch" \
 
 export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 HF_HUB_OFFLINE=1
 pnpm validation:run -- bash -euc '
-  for mode in live separator raw filter extractor; do
+  for mode in separator raw filter extractor; do
     "$1/venv/bin/python" -B tools/dictation-experiment/benchmark.py --mode "$mode" \
       --helper "$1/native/cake-dictation" --model "$2" \
       --corpus "$1/LibriSpeech/test-clean" --extractor-checkout "$1/ovfl" \
@@ -49,16 +48,15 @@ pnpm validation:run -- bash -euc '
 ' _ "$scratch" "$model"
 ```
 
-Allow roughly 15 minutes, plus model downloads and helper build. The `live` arm needs the updated helper from this checkout. To exercise real adapter pipes and native ASR without a physical mic or renderer, run the opt-in integration replay with the two trial scripts staged in `$scratch`:
+For just `raw` and `filter`, skip the external model downloads and clone; only NumPy and SoundFile are needed. Repeat `filter` with `--references 3` to compare one allowed sample with three. Add `--unpaced` to either native mode for an accuracy-only pass (fixed 800 ms batches, no latency metrics). For a worker restart, profile reload, additional allowed speaker, disabling, deletion, and contamination checks, run:
 
 ```sh
-cp tools/dictation-experiment/{live_separator,separator}.py "$scratch/"
-CAKE_DICTATION_TEST_TRIAL="$scratch" CAKE_DICTATION_TEST_HELPER="$scratch/native/cake-dictation" \
+CAKE_DICTATION_TEST_HELPER="$scratch/native/cake-dictation" \
   CAKE_DICTATION_TEST_MODEL="$model" CAKE_DICTATION_TEST_LIBRISPEECH="$scratch/LibriSpeech/test-clean" \
-  pnpm test:integration tests/integration/dictation-native.test.ts -t 'live TV separator'
+  pnpm test:integration tests/integration/dictation-native.test.ts -t 'enrolled voice|short word'
 ```
 
-The integration replay injects public PCM into the same main-side `ParakeetWorker` used by live dictation. It exercises calibration, end-round, TV-only rejection and mixed PCM through the actual Python subprocess and native speech engine. `--case substring` selects cases (for example `--case short`). The ONNX code revision and weights used by each arm are checked before model initialization. PyTorch loads the pinned checkpoint with `weights_only=True`. The JSON lines include final transcripts, word counts, interim leakage, timings and `input_pcm_sha256` (matching hashes identify matching input PCM across arms). Keep generated results, recordings, packages and weights out of Git. To run the focused tests:
+The integration replay uses the real `ParakeetWorker` and a temporary profile store with a test codec, not the OS Keychain. `--case substring` selects cases (for example `--case short`). The ONNX code revision and weights used by each arm are checked before model initialization. PyTorch loads the pinned checkpoint with `weights_only=True`. The JSON lines include final transcripts, word counts, interim leakage, timings and `input_pcm_sha256` (matching hashes identify matching input PCM across arms). Keep generated results, recordings, packages and weights out of Git. To run the focused tests:
 
 ```sh
 pnpm validation:run -- "$scratch/venv/bin/python" -B -m unittest discover -s tools/dictation-experiment
@@ -66,7 +64,7 @@ pnpm validation:run -- "$scratch/venv/bin/python" -B -m unittest discover -s too
 
 ## Try your room with local recording replay
 
-Use the same setup, helper and weights as above; **skip the LibriSpeech download**. No need to open or change Cake. Using a local recorder of your choice, record with the Mac and mic in their usual positions. Use non-sensitive test words and playback you have permission to record, with no other people being recorded without consent. Use a private local folder (not Git or a synced folder). The script never records or copies audio and doesn't send it anywhere. It reads the named files only. The enrolled modes need a separate 2–20 s clean clip of you, TV off, with words different from the test clips; raw/filter don't read it. The embedding only lives in the replay process.
+Use the same setup, helper and weights as above; **skip the LibriSpeech download**. No need to open or change Cake. Using a local recorder of your choice, record with the Mac and mic in their usual positions. Use non-sensitive test words and playback you have permission to record, with no other people being recorded without consent. Use a private local folder (not Git or a synced folder). The script never records or copies audio and doesn't send it anywhere. It reads the named files only. For the native filter, list one or more separate clean 2–8 s recordings under `samples`. For the historical external models, provide one clean 2–20 s clip under `enrollment`. Use different words from the test clips; raw reads neither field. The embedding only lives in the replay process.
 
 Start with 5–15 s each: TV only and you silent; TV off and you speaking quietly; TV on while you say a short single word; a full sentence with TV already playing, then another with louder TV. Leave a second of actual room sound before and after speaking. Change only the TV volume between overlap takes. Record a longer uninterrupted trial if testing latency drift. The benchmark doesn't know your target:TV ratio from a single mic recording; label the volume conditions, don't treat them as calibrated dB. For each take, export mono 16 kHz WAV (or FLAC). For WAV/M4A inputs supported by macOS, this is a local conversion:
 
@@ -79,6 +77,7 @@ Create `$scratch/room.json` (paths relative to it). Set `target` to the words yo
 ```json
 {
   "enrollment": "enroll.wav",
+  "samples": ["enroll.wav"],
   "cases": [
     { "name": "tv-only", "file": "tv-only.wav" },
     { "name": "quiet", "file": "quiet.wav", "target": "The notebook is beside the lamp" },
@@ -109,23 +108,57 @@ Each arm sees identical waveform samples at recorded levels plus a 1.6 s zero ta
 
 [OpenSLR LibriSpeech `test-clean`](https://www.openslr.org/12/) (CC BY 4.0), derived from LibriVox. The tracks are **real human speech** but the mixtures are **digital simulations**, not recordings of a TV in a room. “TV” is simply a second reader, with no music, room reflections, speaker coloration or microphone AGC. Speaker IDs, source tracks and roles:
 
-| Pair | Target enrollment  | Target scored utterance | TV utterance       |
-| ---- | ------------------ | ----------------------- | ------------------ |
-| A    | `6930-75918-0002`  | `6930-75918-0000`       | `1320-122617-0022` |
-| B    | `5639-40744-0006`  | `5639-40744-0008`       | `7176-88083-0008`  |
-| C    | `1089-134686-0000` | `1089-134686-0001`      | `1320-122617-0024` |
+| Pair | External enrollment | Target scored utterance | TV utterance       |
+| ---- | ------------------- | ----------------------- | ------------------ |
+| A    | `6930-75918-0002`   | `6930-75918-0000`       | `1320-122617-0022` |
+| B    | `5639-40744-0006`   | `5639-40744-0008`       | `7176-88083-0008`  |
+| C    | `1089-134686-0000`  | `1089-134686-0001`      | `1320-122617-0024` |
+
+For the native filter, use the following unscored clips from the target's chapter (first suffix only by default): A `0006/0008/0010`, B `0007/0009/0010`, C `0002/0003/0007`. These were screened for successful enrollment only. The native enrollment check rejected A `0007`, B `0005` and C `0004` despite their single-reader corpus labels. The wrong-first case plays the entire competing clip before the target with a 500 ms gap. Short TV-only cases use the first 300 ms without a word reference, so inspect peak hypothesis size.
 
 All three pairs are male/male per the corpus metadata. C has an unseen target and unseen utterances for this iteration, but reuses A’s competing speaker; this is not an independent validation corpus. Each pair also has a quiet target-only case at −20 dB relative to its normal solo level (0.004 vs 0.04 RMS). References come from the corpus chapter transcripts except a manually identified 300 ms `place` crop from A (borrowed from Cake’s native test). B’s seven-word question contains several short words. Each pair has target-only, TV-only, aligned-onset at target:TV +6/0/−6 dB, and TV leading by one second at 0 dB. A also has the isolated crop with and without 0 dB overlap, and a ~25 s continuous replay of its 0 dB pair repeated six times. The first 10 ms bin at or above 1% of each clip’s maximum bin RMS anchors onset (an estimate, not phoneme annotation). Ratios use the stems’ RMS over the common time interval; a shared peak limit preserves the ratio. All arms receive the same original fixture amplitudes and timing. All cases include 200 ms of leading silence and 1.6 s of tail silence. The extractor’s causal PCM reconstruction places output about 65 ms behind input (`(1200 − 160) / 16000` from the upstream window indexing). The runner doesn’t shift it earlier or normalize its output; it clips only if required by the helper’s PCM contract.
 
-**Retention and leakage.** Target retention counts in-order exact matches (longest common subsequence) against the target reference. TV leakage counts exact TV-reference tokens not in the target reference, capped by their TV counts. This is a conservative minimum: shared words, misspellings, inflections and novel substitutions are not attributed to the TV. Conversely, target reference matches can include shared words (e.g. an otherwise TV-only transcript containing `the`), so very small retention counts do not by themselves prove the target voice came through. `peak_tv_leaked` is the largest count in any single reply, including the final. No score conflates an empty transcript with successful target retention. In TV-only, the stock filter is expected to select the available speaker; it is not a user identity check.
+**Retention and leakage.** Target retention counts in-order exact matches (longest common subsequence) against the target reference. TV leakage counts exact TV-reference tokens not in the target reference, capped by their TV counts. This is a conservative minimum: shared words, misspellings, inflections and novel substitutions are not attributed to the TV. Conversely, target reference matches can include shared words (e.g. an otherwise TV-only transcript containing `the`), so very small retention counts do not by themselves prove the target voice came through. `peak_tv_leaked` is the largest count in any single reply, including the final. No score conflates an empty transcript with successful target retention. In TV-only, the enrolled filter should emit nothing.
 
 **Timing and queue.** A producer releases 10 ms hops by a monotonic clock, independent of decoding. In extractor mode it calls the upstream `step()` for each hop as it arrives. The helper receives approximately 800 ms batches at the stock raw capture threshold, with one native request in flight. `capture_lag` measures the production/processing lag past the latest hop deadline (including the processing spike when a block becomes available). `pcm_lag` instead measures delivery to the native queue against the original deadline of each corresponding output hop, so it reflects both lookahead and compute. `pcm_batch_end_lag_p95_ms` samples that lag at 800 ms source-time boundaries: the normal batching delay is not counted as front-end lag. For the prior extractor these measure dispatch only, not its separate ~65 ms waveform delay. `last_pcm_lag_ms` includes work done on padded final windows at EOF. `pending_pcm_high_water_ms` excludes the in-flight request and includes the normal 800 ms accumulation; the runner errors above the stock 8 s backlog limit. Native reply time measures round trips for nonfinal batches, not the frontend’s inherent window delays. The experiment uses speech defaults and raw recognition only, not vocabulary bias, utility cleanup or spoken commands.
 
-**Onset-to-text proxy.** The first correct first word must survive all later hypotheses and finalization; first words shared with the TV are excluded. `first_stable_target_word_partial_ms` is measured from scheduled target onset to that first nonfinal native reply; it is null if the word never stabilized or appeared only at finalization. `first_stable_target_word_ms` includes the final reply. Neither is compositor/visible-text latency. No Electron measurement was made: this runs at the native boundary without touching the app, settings files or window focus, and the existing Electron fixture provisions an isolated settings file. OS audio-device and renderer costs are excluded.
+**Onset-to-text proxy.** The first correct first word must survive all later hypotheses and finalization; first words shared with the TV are excluded. `first_stable_target_word_partial_ms` is measured from scheduled target onset to that first nonfinal native reply; it is null if the word never stabilized or appeared only at finalization. `first_stable_target_word_ms` includes the final reply. `first_partial_from_start_ms` times any nonblank partial from playback start, including any wrong guesses. `final_after_capture_ms` measures time from the scheduled end of all audio (including trailing silence) until the final reply. These are not compositor/visible-text timings. No Electron measurement was made: this runs at the native boundary without touching the app, settings files or window focus, and the existing Electron fixture provisions an isolated settings file. OS audio-device and renderer costs are excluded.
 
 **Resources.** CPU seconds (user + system) and peak RSS are process-wide, including startup/enrollment, separately for the Python driver and native helper. These aren’t power, thermal or Core ML accelerator utilization measurements. Per-hop extractor timing and the continuous case help distinguish steady-state workload from startup cost.
 
-## Results on Apple M4
+## Native enrollment replay (protocol 6)
+
+The 30 unpaced LibriSpeech cases used the same PCM hashes across raw and both filtered runs. Counts are exact words retained across A/B/C, not percentages. For the long case the same pair repeats, so don't treat its 48 words as independent evidence.
+
+| Case                             |   Raw | One reference | Three references |
+| -------------------------------- | ----: | ------------: | ---------------: |
+| Solo                             | 22/23 |         23/23 |            23/23 |
+| Solo, −20 dB gain                | 23/23 |         23/23 |            23/23 |
+| Wrong speaker first, then target | 22/23 |         23/23 |            23/23 |
+| Simultaneous +6 dB               |  8/23 |         22/23 |            22/23 |
+| Simultaneous 0 dB                |  7/23 |         21/23 |            21/23 |
+| Simultaneous −6 dB               |  3/23 |         15/23 |            18/23 |
+| TV leads by 1 s                  |  3/23 |         20/23 |            20/23 |
+| Continuous overlap, A            | 38/48 |         48/48 |            48/48 |
+
+Neither filtered run emitted any text on the full or short TV-only cases, versus 44 final words across the three full unfiltered controls. No exact TV-only tokens appeared in the filtered partials or finals. On the original unaligned A overlap regression both `0006` and the original `0002` retained “Concord returned to its place”. In a separate enrollment check 3 of 27 single-reader clips were rejected; the worker tests also check rejection of a speaker switch and simultaneous voices within one enrollment.
+
+In the paced replay, the isolated 300 ms “place” was recovered at finalization, but not during simultaneous speech (also missed by raw ASR). In a separate `--case target-only` paced run on Apple M4, the first nonempty partial for the six full-length normal and quiet clips arrived 2.61–2.85 s after playback started with one reference, versus 1.64–1.65 s raw. Both include 200 ms before target onset. The pending queue peaked at 800 ms; final replies followed the scheduled end by 76–412 ms filtered versus 47–55 ms raw. The correct opening word sometimes took longer than the first partial: A's normal “Concord” stabilized only at 5.38 s from onset filtered, 4.65 s raw. These are single-run helper measurements during concurrent development, not user-visible deadlines.
+
+### Real whispered speech
+
+The quieter LibriSpeech cases above are **not** whispers. For a separate unpaced check, use Daniel Rosehill's [Data-Tool-Sentences](https://huggingface.co/datasets/Hebrish/Data-Tool-Sentences/tree/0daeb8719990a8505c5910a9ef7cb359fd5cfba1) and [Whispered-Sentences](https://huggingface.co/datasets/Hebrish/Whispered-Sentences/tree/30f7625d1397cd7f1df29bf83eae2a5d730bf5e4) (CC BY 4.0), same speaker and phone. Look up these take IDs in each `meta/train.jsonl`, convert the 48 kHz FLAC audio to mono 16 kHz float with `afconvert`, and use the room manifest above with the supplied `text` labels:
+
+| Source    | Independent enrollment samples                       | Scored takes                                         |
+| --------- | ---------------------------------------------------- | ---------------------------------------------------- |
+| Data-Tool | `20261105T131748Z_dwy8he`                            | `20261106T105838Z_yh2322`, `20261107T122102Z_90es77` |
+| Whispered | `20261025T190440Z_9p9eyr`, `20261025T190445Z_u1z5bz` | `20261025T190456Z_q57rat`, `20261025T190501Z_rk15c9` |
+
+With the ordinary reference alone, whisper retention was 0/28. Adding the first whispered sample raised that to 28/28; adding the second made no further change. Ordinary speech stayed at 20/30. Raw ASR retained 28/28 and 26/30 respectively. For each source, mix the first scored take with A's TV track using `onset_aligned` and `make_case` at 0 dB (omit the trailing 1.6 s before room replay adds it back). Adding the whisper sample improved whisper retention from 0/12 to 7/12 and kept ordinary retention at 14/15; neither filtered mix had exact TV leakage. A TV-only control remained blank. This small check does not establish reliable whisper recognition for other speakers.
+
+## Historical protocol 5 results on Apple M4
+
+In this table only, `filter` means the retired first-speaker gate, not the enrolled filter above.
 
 Apple M4 (4 performance + 6 efficiency cores), 16 GiB, macOS 26.3 (25D125), CPython 3.12.15 arm64, ONNX Runtime 1.24.4, and PyTorch 2.15.0 CPU. Used the same staged FluidAudio/Core ML 0.17.4 (protocol 5) helper as the prior experiment. The native dictation, renderer dictation, helper build and dictation service files did not change between the prior and current bases. All 21 Parakeet files matched the `ee09c569f73759e6d44c9bd16766f477b2b36d39` manifest.
 

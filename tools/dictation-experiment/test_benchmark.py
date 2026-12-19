@@ -18,6 +18,7 @@ from benchmark import (
     first_word_latency,
     load_room,
     make_case,
+    prepare_voice,
     onset_aligned,
     replay,
     rms,
@@ -73,7 +74,24 @@ class BenchmarkTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "eight seconds"):
             stalled.put(None)
 
-    def test_native_replay_routes_live_pcm_and_finalizes_each_arm(self):
+    def test_prepare_enrolls_each_reference_separately_and_selects_all(self):
+        calls = []
+
+        class Helper:
+            def request(self, operation, expected, **kwargs):
+                calls.append((operation, expected, kwargs))
+                return [len(calls)] * 256 if operation == "enroll" else True
+
+        samples = [np.full(32000, level, dtype="<f4") for level in (0.1, 0.2, 0.3)]
+        prepare_voice(Helper(), samples)
+        self.assertEqual(calls[:-1], [
+            ("enroll", "embedding", {"samples": [base64.b64encode(s.tobytes()).decode()]})
+            for s in samples
+        ])
+        self.assertEqual(calls[-1], ("prepareSpeaker", "speakerPrepared",
+                                    {"embeddings": [[i] * 256 for i in (1, 2, 3)]}))
+
+    def test_native_replay_routes_pcm_and_finalizes_each_arm(self):
         class Helper:
             def __init__(self):
                 self.requests = []
@@ -93,6 +111,7 @@ class BenchmarkTests(unittest.TestCase):
                 helper = Helper()
                 row = replay(helper, case, "case-id", mode, Extractor() if mode == "extractor" else None)
                 self.assertEqual(row["target_retained"], 1)
+                self.assertEqual(row["first_partial_from_start_ms"], row["first_stable_target_word_partial_ms"])
                 self.assertGreater(len(helper.requests), 1)
                 self.assertEqual(sum(req["final"] for req in helper.requests), 1)
                 self.assertTrue(helper.requests[-1]["final"])
@@ -101,6 +120,24 @@ class BenchmarkTests(unittest.TestCase):
                 wire = b"".join(base64.b64decode(req["pcm"]) for req in helper.requests)
                 np.testing.assert_array_equal(np.frombuffer(wire, dtype="<f4"),
                                               original / 2 if mode == "extractor" else original)
+
+    def test_unpaced_native_replay_scores_partial_leaks_but_not_latency(self):
+        calls = []
+
+        class Helper:
+            def request(self, operation, expected, **kwargs):
+                calls.append(kwargs)
+                return "go" if kwargs["final"] else "stop"
+
+        signal = np.zeros(BATCH * 2, dtype=np.float32)
+        result = replay(Helper(), Case("fast", signal, ["go"], ["stop"], 0),
+                        "test", "filter", None, unpaced=True)
+        self.assertEqual([c["final"] for c in calls], [False, False, True])
+        self.assertEqual(calls[-1]["pcm"], "")
+        self.assertEqual(result["peak_tv_leaked"], 1)
+        self.assertEqual(result["tv_leaked"], 0)
+        self.assertEqual(result["target_retained"], 1)
+        self.assertNotIn("first_stable_target_word_ms", result)
 
     def test_room_replay_preserves_pcm_and_skips_enrollment_for_stock(self):
         samples = np.linspace(-0.125, 0.125, HOP + 1, dtype=np.float32)
@@ -143,6 +180,7 @@ class BenchmarkTests(unittest.TestCase):
             row = replay(helper, Case("room", original, [], [], None), "test", "separator", model)
         self.assertEqual(row["separator_accepted_blocks"], 3)
         self.assertIsNone(row["first_stable_target_word_partial_ms"])
+        self.assertIsNone(row["first_partial_from_start_ms"])
         self.assertEqual([r["final"] for r in helper.requests], [False, False, True])
         wire = b"".join(base64.b64decode(req["pcm"]) for req in helper.requests)
         out = np.frombuffer(wire, dtype="<f4")

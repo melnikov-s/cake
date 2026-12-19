@@ -3,6 +3,7 @@ import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { voiceProfiles } from "../../src/services/dictation/voice-profiles";
 import vadManifest from "../../native/dictation/vad-manifest.json";
 import type { VocabularyEntry } from "../../src/contracts/dictation/vocabulary";
 import { describe, expect, test } from "vitest";
@@ -12,7 +13,7 @@ const model = process.env.CAKE_DICTATION_TEST_MODEL;
 const helper = process.env.CAKE_DICTATION_TEST_HELPER;
 const ctc = process.env.CAKE_DICTATION_TEST_CTC;
 const librispeech = process.env.CAKE_DICTATION_TEST_LIBRISPEECH;
-const separatorDirectory = process.env.CAKE_DICTATION_TEST_TRIAL;
+
 const run = promisify(execFile);
 
 async function syntheticSpeech(root: string, name: string, text: string) {
@@ -36,6 +37,25 @@ function recordedSpeech(root: string, source: string, id: string) {
   const [speaker, chapter] = id.split("-");
   return convertSpeech(join(source, speaker!, chapter!, `${id}.flac`), join(root, `${id}.wav`));
 }
+const normal = "6930-75918-0006";
+const competitor = "1320-122617-0003";
+
+async function enroll(worker: ParakeetWorker, root: string, id: string) {
+  if (!librispeech) throw new Error("CAKE_DICTATION_TEST_LIBRISPEECH is required");
+  const clip = await recordedSpeech(root, librispeech, id);
+  return worker.enroll([clip.toString("base64")]);
+}
+
+function mix(a: Buffer, b: Buffer) {
+  return generatedPcm(
+    Math.max(a.length, b.length) / 4,
+    (i) =>
+      ((i * 4 < a.length ? a.readFloatLE(i * 4) : 0) +
+        (i * 4 < b.length ? b.readFloatLE(i * 4) : 0)) /
+      2,
+  );
+}
+
 function generatedPcm(samples: number, sample: (index: number) => number) {
   const pcm = Buffer.alloc(samples * 4);
   for (let i = 0; i < samples; i++) pcm.writeFloatLE(sample(i), i * 4);
@@ -47,6 +67,7 @@ async function stream(
   pcm: Buffer,
   vocabulary: readonly VocabularyEntry[] = [],
   speakerRoundId?: string,
+  voiceIds: readonly string[] = ["me"],
 ) {
   const partials: string[] = [];
   for (let offset = 0; offset < pcm.length; offset += 51_200)
@@ -57,7 +78,7 @@ async function stream(
             utteranceId: id,
             pcm: pcm.subarray(offset, offset + 51_200).toString("base64"),
             final: false,
-            ...(speakerRoundId && { speakerRoundId }),
+            ...(speakerRoundId && { speakerRoundId, voiceIds }),
           },
           vocabulary,
         )
@@ -67,10 +88,8 @@ async function stream(
 }
 async function fixture({
   withoutSpeakerModels = false,
-  trial,
 }: {
   withoutSpeakerModels?: boolean;
-  trial?: string;
 } = {}) {
   if (!model) throw new Error("CAKE_DICTATION_TEST_MODEL is required");
   if (!helper)
@@ -85,7 +104,7 @@ async function fixture({
       recursive: true,
     });
   }
-  const worker = new ParakeetWorker(executable, model, ctc ?? join(root, "ctc"), trial);
+  const worker = new ParakeetWorker(executable, model, ctc ?? join(root, "ctc"));
   return {
     root,
     worker,
@@ -112,81 +131,39 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
       expect(text).toMatch(/review the new design/i);
     }, 90_000);
 
-    test.skipIf(!librispeech || !separatorDirectory)(
-      "replays calibration and competing speech through the live TV separator and native ASR",
-      async () => {
-        if (!librispeech || !separatorDirectory)
-          throw new Error("Missing public TV trial fixtures");
-        await using f = await fixture({ trial: separatorDirectory });
-        await f.worker.ready;
-        await expect(f.worker.prepareSpeaker()).resolves.toMatchObject({ separationTrial: true });
-        const [enrollment, target, tv] = await Promise.all([
-          recordedSpeech(f.root, librispeech, "6930-75918-0002"),
-          recordedSpeech(f.root, librispeech, "6930-75918-0000"),
-          recordedSpeech(f.root, librispeech, "1320-122617-0022"),
-        ]);
-        const replay = async (pcm: Buffer, round: string) => {
-          const replies = [];
-          for (let i = 0; i < pcm.length; i += 6400 * 4)
-            replies.push(
-              await f.worker.transcribe({
-                utteranceId: round,
-                speakerRoundId: round,
-                pcm: pcm.subarray(i, i + 6400 * 4).toString("base64"),
-                final: false,
-              }),
-            );
-          const final = await f.worker.transcribe({
-            utteranceId: round,
-            speakerRoundId: round,
-            pcm: "",
-            final: true,
-          });
-          await f.worker.endRound(round);
-          expect([...replies, final].some((reply) => reply.separator === "fallback")).toBe(false);
-          return { replies, final };
-        };
-        const calibration = await replay(enrollment, "enroll");
-        expect(calibration.replies.some((reply) => reply.separator === "enrolled")).toBe(true);
-        expect(calibration.final.text).not.toMatch(/congratulations/i);
-        const television = await replay(tv, "tv-only");
-        expect([...television.replies, television.final].every((reply) => reply.text === "")).toBe(
-          true,
-        );
-        const mix = generatedPcm(
-          Math.max(target.length, tv.length) / 4,
-          (i) =>
-            ((i * 4 < target.length ? target.readFloatLE(i * 4) : 0) +
-              (i * 4 < tv.length ? tv.readFloatLE(i * 4) : 0)) /
-            2,
-        );
-        const result = await replay(Buffer.concat([mix, Buffer.alloc(16000 * 4)]), "overlap");
-        expect(result.final.text).toMatch(/returned to its place/i);
-        expect(
-          [...result.replies, result.final].some(({ text }) =>
-            /delawares|tortoise|outstrip/i.test(text),
-          ),
-        ).toBe(false);
-      },
-      90_000,
-    );
-
     test.skipIf(!librispeech)(
-      "keeps the first real voice and its opening, rejects another voice and overlap, and resets on cancel",
+      "enrolled voice survives a helper restart, rejects the first speaker and extracts overlap",
       async () => {
         if (!librispeech) throw new Error("CAKE_DICTATION_TEST_LIBRISPEECH is required");
         await using f = await fixture();
         await f.worker.ready;
-        expect(await f.worker.prepareSpeaker()).toEqual({ reused: false });
+        const embedding = await enroll(f.worker, f.root, normal);
+        expect(embedding).toHaveLength(256);
+        // Use the real file store, but keep the test independent of the user's Keychain.
+        const codec = {
+          available: async () => true,
+          encrypt: async (text: string) => Buffer.from(text),
+          decrypt: async (data: Uint8Array) => Buffer.from(data).toString(),
+        };
+        const user = { id: "me", name: "Reader", embedding };
+        await voiceProfiles(f.root, codec).save([user]);
+        f.worker.close();
+        await using restarted = await fixture();
+        const { worker } = restarted;
+        await worker.ready;
+        const stored = await voiceProfiles(f.root, codec).load();
+        expect(stored).toEqual([user]);
+        const prepare = () => worker.prepareSpeaker(stored.map((v) => v.embedding));
+        expect(await prepare()).toEqual({ reused: false });
         expect(
-          await f.worker.transcribe({
+          await worker.transcribe({
             utteranceId: "warmup-is-not-speech",
             speakerRoundId: "round-A",
+            voiceIds: ["me"],
             pcm: "",
             final: true,
           }),
         ).toEqual({ text: "", speakerPassedSpeech: false });
-        // LibriSpeech test-clean, CC BY 4.0. Speaker 6930 is A; 1320 is B.
         const [a, b, aAgain] = await Promise.all([
           recordedSpeech(f.root, librispeech, "6930-75918-0000"),
           recordedSpeech(f.root, librispeech, "1320-122617-0022"),
@@ -194,12 +171,21 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
         ]);
         const gap = Buffer.alloc(8_000 * 4);
         const finish = (utteranceId: string, speakerRoundId: string) =>
-          f.transcribe({ utteranceId, speakerRoundId, pcm: "", final: true });
-        // Sequence in one continuous round, without a VAD endpoint between speakers.
+          restarted.transcribe({
+            utteranceId,
+            speakerRoundId,
+            voiceIds: ["me"],
+            pcm: "",
+            final: true,
+          });
+        const noLeak = (texts: string[]) => {
+          for (const text of texts)
+            expect(text).not.toMatch(/delawares|tortoise|outstrip|deer|children/i);
+        };
         const partials = await stream(
-          f.worker,
+          worker,
           "first-span",
-          Buffer.concat([a, gap, b, gap, aAgain]),
+          Buffer.concat([b, gap, a, gap, b, gap, aAgain]),
           [],
           "round-A",
         );
@@ -207,53 +193,104 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
         const text = await finish("first-span", "round-A");
         expect(text).toMatch(/^concord returned to its place/i);
         expect(text).toMatch(/congratulations were poured/i);
-        for (const interim of [...partials, text])
-          expect(interim).not.toMatch(/delawares|tortoise|outstrip|deer/i);
-
-        expect(await f.worker.prepareSpeaker()).toEqual({ reused: true });
-        // Preparing again and finalizing a text span are not new speaker rounds.
-        expect((await stream(f.worker, "next-span", b, [], "round-A")).every((t) => t === "")).toBe(
+        noLeak([...partials, text]);
+        expect(await prepare()).toEqual({ reused: true });
+        expect((await stream(worker, "next-span", b, [], "round-A")).every((t) => t === "")).toBe(
           true,
         );
         expect(await finish("next-span", "round-A")).toBe("");
 
-        // Leave the old span incomplete; cancellation must clear its audio and speaker even
-        // when the same opaque ID is reused by this test. A delayed old stop must not erase B.
-        await f.transcribe({
-          utteranceId: "cancelled",
-          speakerRoundId: "round-A",
-          pcm: a.subarray(0, 51_200).toString("base64"),
-          final: false,
-        });
-        await f.worker.endRound("round-A");
-        await stream(f.worker, "B-span", b, [], "round-A");
-        await f.worker.endRound("obsolete-round");
-        const bText = await finish("B-span", "round-A");
-        expect(bText).toMatch(/delawares are children/i);
-        expect(bText).not.toMatch(/concord/i);
+        // Cancel incomplete speech. A delayed stop for another round cannot cancel the new span.
+        await stream(worker, "cancelled", a.subarray(0, 51200), [], "round-A");
+        await worker.endRound("round-A");
+        // Reuse the original public separator regression's enrollment (0002), not
+        // the scored 0000 recording. Keep the original timing and unscaled ratio.
+        const overlapReference = await worker.enroll([aAgain.toString("base64")]);
+        await worker.prepareSpeaker([overlapReference]);
+        const mixed = await stream(
+          worker,
+          "overlap",
+          Buffer.concat([mix(a, b), Buffer.alloc(16000 * 4)]),
+          [],
+          "round-A",
+        );
+        await worker.endRound("obsolete-round");
+        const extracted = await finish("overlap", "round-A");
+        expect(extracted).toMatch(/returned to its place/i);
+        noLeak([...mixed, extracted]);
+        await worker.endRound("round-A");
 
-        // Switching to unfiltered and back on the same warm helper never retains B's reference.
-        await stream(f.worker, "unfiltered", Buffer.concat([a, gap, b]));
-        const unfiltered = await f.transcribe({
+        await stream(worker, "unfiltered", Buffer.concat([a, gap, b]));
+        const unfiltered = await restarted.transcribe({
           utteranceId: "unfiltered",
           pcm: "",
           final: true,
         });
         expect(unfiltered).toMatch(/concord returned/i);
         expect(unfiltered).toMatch(/delawares are children/i);
-        await stream(f.worker, "back-on", a, [], "round-A");
+        await prepare();
+        await stream(worker, "back-on", a, [], "round-A");
         expect(await finish("back-on", "round-A")).toMatch(/concord returned/i);
+        await worker.endRound("round-A");
 
-        const mixture = generatedPcm(
-          Math.min(aAgain.length, b.length) / 4,
-          (i) => (aAgain.readFloatLE(i * 4) + b.readFloatLE(i * 4)) * 0.5,
-        );
-        const mixed = await stream(f.worker, "mixed", mixture, [], "round-overlap");
-        expect([...mixed, await finish("mixed", "round-overlap")].every((t) => t === "")).toBe(
+        // An independent allowed sample admits B without requiring agreement with A.
+        const second = {
+          id: "bf81321a-91ba-4bd2-88aa-9c9297a654cb",
+          name: "Other reader",
+          embedding: await enroll(worker, f.root, competitor),
+        };
+        const profiles = voiceProfiles(f.root, codec);
+        await profiles.save([...stored, second]);
+        const both = await profiles.load();
+        await worker.prepareSpeaker(both.map((v) => v.embedding));
+        const voiceIds = both.map((v) => v.id);
+        for (const [id, pcm, phrase] of [
+          ["allowed-a", a, /concord returned/i],
+          ["allowed-b", b, /delawares are children/i],
+        ] as const) {
+          await stream(worker, id, pcm, [], id, voiceIds);
+          expect(
+            await restarted.transcribe({
+              utteranceId: id,
+              speakerRoundId: id,
+              voiceIds,
+              pcm: "",
+              final: true,
+            }),
+          ).toMatch(phrase);
+          await worker.endRound(id);
+        }
+        await prepare();
+        expect((await stream(worker, "disabled", b, [], "disabled")).every((t) => t === "")).toBe(
           true,
         );
+        expect(await finish("disabled", "disabled")).toBe("");
+        await worker.endRound("disabled");
+        await profiles.save(both.filter((v) => v.id !== second.id));
+        expect(await voiceProfiles(f.root, codec).load()).toEqual(stored);
       },
       180_000,
+    );
+
+    test.skipIf(!librispeech).each(["speaker-change", "overlapping-speech"])(
+      "rejects enrolled voice contamination: %s",
+      async (kind) => {
+        if (!librispeech) throw new Error("CAKE_DICTATION_TEST_LIBRISPEECH is required");
+        await using f = await fixture();
+        await f.worker.ready;
+        const a = await recordedSpeech(f.root, librispeech, normal);
+        const b = await recordedSpeech(f.root, librispeech, competitor);
+        const contaminated =
+          kind === "speaker-change"
+            ? Buffer.concat([a.subarray(0, 3 * 16000 * 4), b.subarray(0, 3 * 16000 * 4)])
+            : mix(a, b);
+        await expect(f.worker.enroll([contaminated.toString("base64")])).rejects.toThrow(
+          /could not process/i,
+        );
+        // A rejected attempt must not poison a clean retry in the same helper.
+        expect(await f.worker.enroll([a.toString("base64")])).toHaveLength(256);
+      },
+      90_000,
     );
 
     test.skipIf(!librispeech)(
@@ -282,10 +319,10 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
         });
         expect(unfilteredWord).toMatch(/\bchildren\b/i);
 
-        await f.worker.prepareSpeaker();
+        await f.worker.prepareSpeaker([await enroll(f.worker, f.root, normal)]);
         for (const [position, prefix, expected] of [
           ["opening", pause, /^place\b/i],
-          ["after-lock", Buffer.concat([aAgain, pause]), /journey[. ]+place\b/i],
+          ["after-target", Buffer.concat([aAgain, pause]), /journey[. ]+place\b/i],
         ] as const) {
           for (const filtered of [false, true]) {
             const utteranceId = `${position}-${filtered ? "filtered" : "unfiltered"}`;
@@ -293,7 +330,7 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
             await stream(f.worker, utteranceId, prefix, [], speakerRoundId);
             const result = await f.worker.transcribe({
               utteranceId,
-              ...(speakerRoundId && { speakerRoundId }),
+              ...(speakerRoundId && { speakerRoundId, voiceIds: ["me"] }),
               pcm: word(place),
               final: true,
             });
@@ -308,6 +345,7 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
         const other = await f.worker.transcribe({
           utteranceId: "short-other",
           speakerRoundId: "competing",
+          voiceIds: ["me"],
           pcm: word(children),
           final: true,
         });
@@ -323,6 +361,7 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
         const endpoint = await f.worker.transcribe({
           utteranceId: "empty-decode",
           speakerRoundId: "endpoint",
+          voiceIds: ["me"],
           pcm: word(a.subarray(33_600 * 4, 38_720 * 4)),
           final: true,
         });
