@@ -6,7 +6,9 @@ import { expect, it, vi } from "vitest";
 import type { IntegrationEvent, IntegrationHost } from "../../../../src/integration-sdk";
 import scripted from "../../../fixtures/scripted-integration";
 
-async function setup(host: IntegrationHost = { instructions: "" }) {
+const resources = async () => ({ instructions: "Scripted host" });
+
+async function setup(host: IntegrationHost = { resources }) {
   const directory = await mkdtemp(join(tmpdir(), "scripted-native-"));
   vi.stubEnv("CAKE_SCRIPTED_DIRECTORY", directory);
   const request = { workingDirectory: directory, sessionId: "legacy:opaque:id" };
@@ -24,6 +26,26 @@ async function setup(host: IntegrationHost = { instructions: "" }) {
     },
   };
 }
+
+it("refreshes host instructions and skills for each new input", async () => {
+  let instructions = "first";
+  await using fixture = await setup({
+    resources: async () => ({
+      instructions,
+      skills: [{ name: "fixture", description: "", path: "fixture.md" }],
+    }),
+  });
+  const session = await fixture.open();
+  for (const turnId of ["one", "two"]) {
+    await session.submit({ delivery: "prompt", text: "Describe host resources", turnId });
+    await setImmediate();
+    expect((await session.snapshot()).messages.at(-1)?.text).toBe(
+      `${instructions.length} instruction characters, 1 skills`,
+    );
+    instructions = "second";
+  }
+  await session.close();
+});
 
 it("reattaches to the same partial answer, stops once and never replays a canceled turn", async () => {
   await using fixture = await setup();
@@ -79,7 +101,7 @@ it("a tool result returning after close cannot overwrite a stop on the new handl
   const tool = Promise.withResolvers<string>();
   const execute = vi.fn(() => tool.promise);
   await using fixture = await setup({
-    instructions: "",
+    resources,
     tools: [{ name: "cake", description: "", parameters: {}, execute }],
   });
   const first = await fixture.open();
@@ -100,11 +122,13 @@ it("a tool result returning after close cannot overwrite a stop on the new handl
 
 it("a repeated admission invokes the scoped Cake tool once and exposes its cold receipt", async () => {
   const execute = vi.fn(async () => ({ launch: { status: "accepted" } }));
+  const readResources = vi.fn(resources);
   await using fixture = await setup({
-    instructions: "",
+    resources: readResources,
     tools: [{ name: "cake", description: "", parameters: {}, execute }],
   });
   const session = await fixture.open();
+  expect(readResources).not.toHaveBeenCalled();
   const input = { turnId: "request", delivery: "prompt", text: "Delegate to Pi" } as const;
   await session.submit(input);
   await vi.waitFor(() =>
@@ -123,6 +147,7 @@ it("a repeated admission invokes the scoped Cake tool once and exposes its cold 
   const next = await fixture.open();
   await next.submit(input);
   await next.close();
+  expect(readResources).toHaveBeenCalledOnce();
   expect(execute).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ command: "sessions.create-child" }),
   );

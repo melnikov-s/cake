@@ -112,6 +112,16 @@ const scripted: CakeIntegration = {
     }
     async function respond({ text, turnId }: IntegrationInput) {
       if (closed || state.active !== turnId) return;
+      const { instructions, skills } = await host.resources();
+      if (closed || state.active !== turnId) return;
+      if (text === "Describe host resources") {
+        settle(
+          turnId,
+          "complete",
+          `${instructions.length} instruction characters, ${skills?.length ?? 0} skills`,
+        );
+        return;
+      }
       if (text === "Hold this turn") {
         state.messages.push({
           id: `${turnId}:a`,
