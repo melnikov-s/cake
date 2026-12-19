@@ -26,6 +26,7 @@ import {
   DateTime,
   Duration,
   Effect,
+  Equal,
   FileSystem,
   Layer,
   Option,
@@ -196,6 +197,10 @@ export class SessionFamilyStorage extends Context.Service<
       turnId: string,
       deliveryTurnId: string,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
+    /** Compare and withdraw together: settlement does not take the family admission lock. */
+    readonly withdrawStoppedTurns: (
+      expected: readonly FamilyTurn[],
+    ) => Effect.Effect<boolean, SessionFamilyStorageError>;
     readonly completeNotice: (turnId: string) => Effect.Effect<void, SessionFamilyStorageError>;
     /** False when a finished turn owes nothing: it is already settled, or its exact report (same
      * source message, same recipient) belongs to an earlier turn, which settles it now. */
@@ -1480,6 +1485,23 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         spawnedSessions.map((spawn) =>
           spawn.sessionId === sessionId ? { ...spawn, lastReport: report } : spawn,
         );
+      const withdrawStoppedTurns = Effect.fn("SessionFamilyStorage.withdrawStoppedTurns")(
+        function* (expected: readonly FamilyTurn[]) {
+          let withdrawn = false;
+          yield* update((document) => {
+            const ids = new Set(expected.map((turn) => turn.turnId));
+            const current = document.turns.filter((turn) => ids.has(turn.turnId));
+            if (!Equal.equals(current, expected)) return document;
+            withdrawn = true;
+            return {
+              ...document,
+              turns: document.turns.filter((turn) => !ids.has(turn.turnId)),
+              spawnedSessions: settleHandoffs(document.spawnedSessions, current, () => false),
+            };
+          });
+          return withdrawn;
+        },
+      );
       const completeNotice = Effect.fn("SessionFamilyStorage.completeNotice")((turnId: string) =>
         update((document) => withoutNotice(document, turnId)),
       );
@@ -1965,6 +1987,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         withMemberLock,
         withCreationLock: (key, effect) => withKeyLock(`creation:${key}`, effect),
         recordTurn,
+        withdrawStoppedTurns,
         registerSpawn,
         registerPurpose,
         setPurpose,

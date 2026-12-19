@@ -1,5 +1,7 @@
 import { Store, observable } from "r-state-tree";
 import { SESSION_TITLE_MAX_LENGTH } from "../../contracts/conversations/session-contract";
+import { describeError } from "../lib/error-details";
+import { ToastContext } from "./context/ToastContext";
 import { ClientContext } from "./context/ClientContext";
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { ClientError } from "../client/Client";
@@ -142,7 +144,16 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
         );
         return true;
       }
-      this.props.reportError(error);
+      // Sidebar actions can target a different session, including while Project Chat
+      // is open. A workbench error bound to the displayed session may never render.
+      if (resolved && origin === "user")
+        ToastContext.consume(this)!.show({
+          tone: "error",
+          title: "Could not resolve session",
+          ...describeError(error),
+          coalesceKey: `resolve:${sessionId}`,
+        });
+      else this.props.reportError(error);
       return false;
     } finally {
       this.transitioningSessionIds.delete(transitionSessionId);

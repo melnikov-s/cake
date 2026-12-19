@@ -7,5 +7,6 @@ export const setResolved = Effect.fn("ProjectSessions.setResolvedFromUser")(func
   target: ProjectSessionTarget,
   resolved: boolean,
 ) {
-  yield* resolved ? lifecycle.resolve(target) : lifecycle.restore(target);
+  if (!resolved) return yield* lifecycle.restore(target);
+  yield* lifecycle.resolve(target, { userInitiated: true });
 });

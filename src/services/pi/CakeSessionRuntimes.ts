@@ -9,6 +9,7 @@ import { sessionDigestReceiptIds } from "../../contracts/cake-chats/session-dige
 import {
   RuntimeRecoveryStorage,
   type RuntimeRecoveryInput,
+  type RuntimeRecoveryRecord,
 } from "../storage/RuntimeRecoveryStorage";
 import { stat } from "node:fs/promises";
 import {
@@ -19,7 +20,7 @@ import {
 import type { CakeOperationOptions } from "../../contracts/agent/cake-operation-options";
 import type { CakeOperationInvocation } from "../../contracts/agent/cake-operation";
 import type { Scope } from "effect";
-import { Context, Clock, Effect, Layer, Ref, Schema, Semaphore, Stream } from "effect";
+import { Context, Clock, Effect, Layer, Option, Ref, Schema, Semaphore, Stream } from "effect";
 import type {
   PiPendingMessageReorder,
   PiPendingMessages,
@@ -433,6 +434,14 @@ export class CakeSessionRuntimes extends Context.Service<
     readonly currentStatus: (
       target: Pick<PiSessionTarget, "workingDirectory" | "sessionId" | "sessionDirectory">,
     ) => Effect.Effect<CakeSessionRuntimeStatus | undefined>;
+    /** Check every stopped queue before authorizing withdrawal. Never assembles a runtime. */
+    readonly cancelStoppedInputs: <E, R>(
+      targets: readonly Pick<
+        PiSessionTarget,
+        "workingDirectory" | "sessionId" | "sessionDirectory"
+      >[],
+      authorize: (records: readonly RuntimeRecoveryRecord[]) => Effect.Effect<void, E, R>,
+    ) => Effect.Effect<void, PiSessionError | E, R>;
     /** Live activity only; does not read history/recovery or acquire runtimes. */
     readonly activeWorkingDirectories: () => Effect.Effect<ReadonlyArray<string>>;
     /** Last transcript write of an already-acquired runtime: one stat, never a transcript parse. */
@@ -926,6 +935,101 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         };
       });
 
+      const cancelStoppedInputs = Effect.fn("CakeSessionRuntimes.cancelStoppedInputs")(function* <
+        E,
+        R,
+      >(
+        targets: readonly Pick<
+          PiSessionTarget,
+          "workingDirectory" | "sessionId" | "sessionDirectory"
+        >[],
+        authorize: (records: readonly RuntimeRecoveryRecord[]) => Effect.Effect<void, E, R>,
+      ) {
+        const operation = "cancelStoppedInputs";
+        const busy = new PiSessionError({
+          operation,
+          message:
+            "A session is running or its queue changed. Wait for it to stop and retry Resolve.",
+        });
+        const queues = targets.map((target) => ({
+          target,
+          shared: [...activeRuntimes].find((item) => item.runtime.sessionId === target.sessionId),
+        }));
+        const cancel = Effect.gen(function* () {
+          const records: RuntimeRecoveryRecord[] = [];
+          for (const { target, shared } of queues) {
+            const record = yield* recoveryStorage
+              .get(target.sessionId)
+              .pipe(sessionError(operation));
+            if (
+              record?.profile !== "ProjectSession" ||
+              record.state !== "stopped" ||
+              record.workingDirectory !== target.workingDirectory ||
+              record.sessionDirectory !== target.sessionDirectory
+            )
+              return yield* busy;
+            if (shared) {
+              const runtime = shared.runtime;
+              const pending = new Set(runtime.pendingRecoveryInputs?.().map((item) => item.turnId));
+              if (
+                shared.workingDirectory !== target.workingDirectory ||
+                shared.sessionDirectory !== target.sessionDirectory ||
+                runtime.streaming ||
+                runtime.executingTurnIds?.().length ||
+                [...(yield* Ref.get(shared.activeTurns)).keys()].some((id) => !pending.has(id)) ||
+                [...pending].some((id) => !record.inputs.some((input) => input.turnId === id))
+              )
+                return yield* busy;
+            }
+            records.push(record);
+          }
+          // Clearing Pi rejects queued promises, which immediately run settlement hooks.
+          // Withdraw obligations first so cancellation cannot enqueue a reply or wake a parent.
+          yield* authorize(records);
+          for (const { shared } of queues)
+            if (shared) yield* runtimeOperation(operation, () => shared.runtime.clearQueue());
+          yield* recoveryGate
+            .withPermit(
+              Effect.forEach(
+                records,
+                (record) =>
+                  Effect.gen(function* () {
+                    const current = yield* recoveryStorage.get(record.sessionId);
+                    if (!current || current.state !== "stopped") return yield* busy;
+                    if (!current.inputs.length) return;
+                    yield* recoveryStorage.update({
+                      ...current,
+                      inputs: [],
+                      canceledInputIds: [
+                        ...new Set([
+                          ...(current.canceledInputIds ?? []),
+                          ...current.inputs.map((input) => input.turnId),
+                        ]),
+                      ],
+                    });
+                  }),
+                { discard: true },
+              ),
+            )
+            .pipe(sessionError(operation));
+        });
+        // Admission takes queueEdits before the family lock, so never wait in reverse order.
+        const locked = queues.reduceRight<Effect.Effect<void, E | PiSessionError, R>>(
+          (inner, { shared }) =>
+            shared
+              ? shared.queueEdits
+                  .withPermitsIfAvailable(1)(inner)
+                  .pipe(
+                    Effect.flatMap((result) =>
+                      Option.isSome(result) ? Effect.void : Effect.fail(busy),
+                    ),
+                  )
+              : inner,
+          cancel,
+        );
+        yield* locked;
+      });
+
       const currentModifiedAt = Effect.fn("CakeSessionRuntimes.currentModifiedAt")(function* (
         target: Pick<PiSessionTarget, "workingDirectory" | "sessionId" | "sessionDirectory">,
       ) {
@@ -962,6 +1066,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         acquireSession,
         hasCurrent,
         currentStatus,
+        cancelStoppedInputs,
         activeWorkingDirectories,
         currentModifiedAt,
         currentTurnIds,

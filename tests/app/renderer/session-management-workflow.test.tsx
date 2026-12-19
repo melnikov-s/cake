@@ -14,6 +14,7 @@ import {
 } from "../../../src/contracts/project-sessions/project-session-resolution";
 import { WorkbenchErrorNotice } from "./workbench-error-notice";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
+import { ToastHost } from "../../../src/renderer/components/toast-host";
 import { Chat } from "../../../src/renderer/components/chat";
 import { ConversationNavigator } from "../../../src/renderer/components/conversation-navigator";
 import {
@@ -107,6 +108,7 @@ async function renderManagement(
   const view = render(
     <StoreProvider store={root}>
       <ConversationNavigator projectPath={projectPath} />
+      <ToastHost store={root.toastStore} />
       {pending && <Chat store={pending.conversationSessionStore.chatStore} />}
       <WorkbenchErrorNotice store={root.projectWorkbenchStore} />
     </StoreProvider>,
@@ -258,6 +260,39 @@ describe("Session management workflow", () => {
     );
     expect(region(true).getByText("child")).toBeDefined();
     expect(resolve).toHaveBeenCalledOnce();
+  });
+
+  it("shows the family blocker in the window when resolving a background row", async () => {
+    const refusal = new ResolutionRejected({
+      operation: "resolve",
+      sessionIds: ["parent", "child"],
+      message: "A family member has an undelivered result.",
+    });
+    const resolve = vi.fn<Client["projectSessions"]["resolve"]>(async () => {
+      throw new ClientError(
+        "rejected",
+        "projectSessions.resolve",
+        refusal.message,
+        refusal.message,
+        {
+          domainFailure: refusal,
+        },
+      );
+    });
+    using fixture = await renderManagement({
+      client: { projectSessions: { resolve } },
+      sessions: [projectSession("parent"), projectSession("current")],
+      history: ["current"],
+    });
+    await fixture.user.click(region().getByRole("button", { name: "Resolve parent" }));
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText(refusal.message)).toBeDefined();
+    expect(resolve).toHaveBeenCalledWith(
+      { sessionId: "parent", workingDirectory: projectPath, userInitiated: true },
+      expect.anything(),
+    );
+    expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("current");
+    expect(region().getByText("parent")).toBeDefined();
   });
 
   it.each(["rejected", "transport"] as const)(

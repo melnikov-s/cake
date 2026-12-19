@@ -43,6 +43,7 @@ import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
+import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import {
   familyMember,
@@ -116,12 +117,14 @@ const assertResolvable = Effect.fn("ProjectSessions.assertResolvable")(function*
   sessionDirectory: string,
   operation: string,
   preserveWork = false,
+  cancelStopped = false,
 ) {
   if (preserveWork) yield* subagentLifetime.assertParentIdle(sessionId).pipe(asError(operation));
   const status = yield* (yield* CakeSessionRuntimes)
     .currentStatus({ sessionId, workingDirectory, sessionDirectory })
     .pipe(asError(operation));
-  if (status?.streaming || status?.pending)
+  const stopped = cancelStopped && status?.latestTurnOutcome === "aborted";
+  if (status?.streaming || (status?.pending && !stopped))
     return yield* rejected(
       operation,
       [sessionId],
@@ -129,6 +132,7 @@ const assertResolvable = Effect.fn("ProjectSessions.assertResolvable")(function*
     );
   if (status && !status.persisted)
     return yield* rejected(operation, [sessionId], "Cake cannot resolve an empty Project Session");
+  return stopped;
 });
 
 const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function* (
@@ -205,11 +209,16 @@ const restoreAuthority = Effect.fn("ProjectSessions.restoreAuthority")(function*
   return restored;
 });
 
+interface ResolutionOptions {
+  readonly preserveWork?: boolean;
+  readonly userInitiated?: boolean;
+}
+
 const transitionFamily = Effect.fn("ProjectSessions.transitionFamily")(function* (
   family: SessionFamily,
   resolved: boolean,
   operation: string,
-  preserveWork = false,
+  { preserveWork = false, userInitiated = false }: ResolutionOptions,
   automaticSessionId?: string,
 ) {
   const storage = yield* SessionFamilyStorage;
@@ -227,36 +236,83 @@ const transitionFamily = Effect.fn("ProjectSessions.transitionFamily")(function*
           ),
         );
         if (resolved) {
-          for (const { sessionId, location } of members)
-            yield* assertResolvable(
+          const stopped: Array<ProjectSessionLocation & { sessionId: string }> = [];
+          for (const { sessionId, location } of members) {
+            const canCancel = yield* assertResolvable(
               sessionId,
               location.workingDirectory,
               location.sessionDirectory,
               operation,
               preserveWork,
+              userInitiated,
             );
+            if (canCancel) stopped.push({ ...location, sessionId });
+          }
           const memberIds = new Set(members.map(({ sessionId }) => sessionId));
           // This authorized automatic resolution does not depend on Project Chat
           // receiving the root's own settled result. Child outcomes still block.
           const projectChat = projectChatSessionId(current.projectPath);
+          const outstanding = state.turns.filter(
+            (turn) =>
+              memberIds.has(turn.sessionId) &&
+              !turn.reported &&
+              !(
+                turn.sessionId === automaticSessionId &&
+                turn.sessionId === current.parentSessionId &&
+                turn.senderSessionId === projectChat &&
+                turn.outcome !== undefined
+              ),
+          );
+          const blocked = rejected(
+            operation,
+            [...memberIds],
+            "The Session Family has an undelivered child outcome",
+          );
           if (
-            state.turns.some(
+            outstanding.some(
               (turn) =>
-                memberIds.has(turn.sessionId) &&
-                !turn.reported &&
-                !(
-                  turn.sessionId === automaticSessionId &&
-                  turn.sessionId === current.parentSessionId &&
-                  turn.senderSessionId === projectChat &&
-                  turn.outcome !== undefined
-                ),
+                turn.outcome ||
+                turn.report ||
+                turn.deliveryTurnId ||
+                turn.replyMessageIds?.length ||
+                turn.deliveryError ||
+                turn.deliveryFailureCount ||
+                !stopped.some((member) => member.sessionId === turn.sessionId),
             )
           )
-            return yield* rejected(
-              operation,
-              [...memberIds],
-              "The Session Family has an undelivered child outcome",
+            return yield* blocked;
+          // Stop intentionally parks queued input for a later restart. Only a human
+          // resolving this family is also withdrawing those requests, not their results.
+          if (stopped.length) {
+            for (const sessionId of memberIds)
+              yield* subagentLifetime.assertParentIdle(sessionId).pipe(asError(operation));
+            const sessions = yield* CakeSessionRuntimes;
+            yield* sessions.cancelStoppedInputs(stopped, (records) =>
+              Effect.gen(function* () {
+                for (const record of records) {
+                  for (const input of record.inputs) {
+                    const message = parseCrossSessionMessage(input.text)?.metadata;
+                    if (message?.replyToMessageId || message?.generatedNotice)
+                      return yield* blocked;
+                  }
+                }
+                for (const turn of outstanding) {
+                  const record = records.find((item) => item.sessionId === turn.sessionId);
+                  if (
+                    !record?.inputs.some((input) => input.turnId === turn.turnId) &&
+                    !record?.canceledInputIds?.includes(turn.turnId)
+                  )
+                    return yield* blocked;
+                }
+                if (outstanding.length && !(yield* storage.withdrawStoppedTurns(outstanding)))
+                  return yield* rejected(
+                    operation,
+                    [...memberIds],
+                    "A family reply changed. Retry Resolve.",
+                  );
+              }),
             );
+          }
         }
         const rootLocation = yield* familyMemberLocation(
           current,
@@ -376,14 +432,14 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
   target: ProjectSessionTarget,
   resolved: boolean,
   operation: string,
+  options: ResolutionOptions = {},
   publish = true,
-  preserveWork = false,
   automaticSessionId?: string,
 ) {
   const storage = yield* SessionFamilyStorage;
   const family = yield* storage.familyForMember(target.sessionId).pipe(asError(operation));
   if (!family)
-    return yield* transitionStandalone(target, resolved, operation, publish, preserveWork);
+    return yield* transitionStandalone(target, resolved, operation, publish, options.preserveWork);
   if (target.sessionId !== family.parentSessionId) {
     const message = `Only Session Family parent ${family.parentSessionId} can be ${resolved ? "resolved" : "restored"}`;
     return yield* resolved
@@ -399,14 +455,14 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
     return yield* resolved
       ? rejected(operation, familyMembers(family), "Activate a Draft before resolving it")
       : error(operation, "Only a resolved Project Session can be restored");
-  yield* transitionFamily(family, resolved, operation, preserveWork, automaticSessionId);
+  yield* transitionFamily(family, resolved, operation, options, automaticSessionId);
 });
 
 /** To-do Done preserves work: reject active workers and retain checkouts, using the same
  * session resolution authority and safety checks. Other resolution entry points are unchanged. */
 export const resolve = Effect.fn("ProjectSessions.resolve")(
-  (target: ProjectSessionTarget, options?: { readonly preserveWork?: boolean }) =>
-    transition(target, true, "resolve", true, options?.preserveWork),
+  (target: ProjectSessionTarget, options?: ResolutionOptions) =>
+    transition(target, true, "resolve", options),
 );
 
 export const restore = Effect.fn("ProjectSessions.restore")((target: ProjectSessionTarget) =>
@@ -499,7 +555,7 @@ export const resolveWorkingDirectory = Effect.fn("ProjectSessions.resolveWorking
         { sessionId: target.sessionId, workingDirectory: target.workingDirectory },
         true,
         "resolveWorkingDirectory",
-        false,
+        {},
         false,
         automaticSessionId,
       ).pipe(Effect.result);

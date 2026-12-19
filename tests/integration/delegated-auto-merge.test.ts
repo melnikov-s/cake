@@ -134,7 +134,10 @@ it.each(["fresh turn after restart", "family root", "undelivered child outcome"]
           settleTurn: () => Effect.void,
         }),
         Layer.mock(SessionCatalogChanges, { publish: () => Effect.void }),
-        Layer.mock(Terminal, { closeWorkingDirectory: () => Effect.void }),
+        Layer.mock(Terminal, {
+          runningProgramCount: () => Effect.succeed(0),
+          closeWorkingDirectory: () => Effect.void,
+        }),
         Layer.mock(WorktreeLandingAgent, {}),
       );
       await engine.run(
