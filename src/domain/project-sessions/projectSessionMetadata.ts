@@ -249,7 +249,13 @@ const familyCatalog = Effect.fn("ProjectSessions.familyCatalog")(function* (
                 .resolvedEntry(sessionId, archivedStorageLocation(entry))
                 .pipe(asError("catalog")))?.title;
           return {
-            ...archivedSummary(entry, title, unread, family, sessionPurpose(metadata, sessionId)),
+            ...(yield* archivedSummary(
+              entry,
+              title,
+              unread,
+              family,
+              sessionPurpose(metadata, sessionId),
+            )),
             resolved,
           };
         }
@@ -408,7 +414,7 @@ const resolvedCatalogPage = Effect.fn("ProjectSessions.resolvedCatalogPage")(fun
         const entry = byId.get(id);
         if (entry)
           sessions.push(
-            archivedSummary(
+            yield* archivedSummary(
               entry,
               titles.get(id),
               unread,
@@ -555,13 +561,13 @@ const discoverSessionAt = Effect.fn("ProjectSessions.discoverSessionAt")(functio
       .resolvedEntry(sessionId, archivedStorageLocation(entry))
       .pipe(asError("catalog"));
     return {
-      ...archivedSummary(
+      ...(yield* archivedSummary(
         entry,
         item?.title,
         new Set(state.unreadSessionIds),
         family,
         sessionPurpose(metadata, sessionId),
-      ),
+      )),
       resolved: family ? namespace === "resolved" : true,
     };
   }
@@ -755,13 +761,13 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
       if (item?.sessionFile) sessionFiles.set(sessionId, item.sessionFile);
       if (entry) {
         sessions.push({
-          ...archivedSummary(
+          ...(yield* archivedSummary(
             entry,
             item?.title,
             unread,
             family,
             sessionPurpose(discovery.familyState, sessionId),
-          ),
+          )),
           resolved: family ? resolved : true,
         });
       } else if (item) {
@@ -1191,6 +1197,12 @@ const inspectAt = Effect.fn("ProjectSessions.inspectAt")(function* (
     projectPath: location.projectPath,
     workingDirectory: location.workingDirectory,
     sessionFile: preview.sessionFile,
+    ...(preview.integration
+      ? {
+          integration: preview.integration,
+          integrationCapabilities: preview.integrationCapabilities ?? {},
+        }
+      : null),
     parts: preview.parts.map(toJsonValue),
     ...(preview.contextMetadata ? { contextMetadata: preview.contextMetadata } : null),
     resolved: namespace === "resolved",

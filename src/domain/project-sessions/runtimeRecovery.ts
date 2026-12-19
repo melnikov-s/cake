@@ -1,4 +1,5 @@
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
+import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { startupDiagnostics } from "../../services/diagnostics/startup-diagnostics";
 import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
 import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoveryStorage";
@@ -9,7 +10,8 @@ import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
 /** Reconcile unfinished intents, including earlier failed recovery; observing a chat is not admission. */
 export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
   const storage = yield* RuntimeRecoveryStorage;
-  const availableLocations = yield* locations();
+  const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+  const availableLocations = yield* Effect.cached(locations());
   for (const record of yield* storage.list()) {
     // Private workers and automations are restored by their owning workflow.
     if (record.profile === "SubagentSession" || record.profile === "AutomationSession") continue;
@@ -17,15 +19,24 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
       continue;
     // Durable owns stopped coordinator queues and does not need a new admission.
     if (record.profile === "CakeChatSession" && record.state === "stopped") continue;
+    // Without durable evidence, a previously rejected admission needs a user
+    // decision. Only fresh active intents can recover before the first write.
+    if (record.state === "blocked" && !record.transcriptPersisted) continue;
     const recovered = yield* Effect.result(
       Effect.scoped(
         Effect.gen(function* () {
+          // The journal represents Pi handoffs only. Never submit a historical intent
+          // to another queue owner. Named integrations reconnect on explicit open.
+          if (Option.isSome(bindings)) {
+            const binding = yield* bindings.value.get(record.sessionId);
+            if (binding && (binding.deleted || binding.integration !== "pi")) return;
+          }
           if (record.profile === "CakeChatSession") {
             const handle = yield* cakeChatTargets.acquireAvailable(record.sessionId);
             yield* handle.recover(record.inputs);
             return;
           }
-          const location = availableLocations.find(
+          const location = (yield* availableLocations).find(
             (item) =>
               item.workingDirectory === record.workingDirectory &&
               item.sessionDirectory === record.sessionDirectory,

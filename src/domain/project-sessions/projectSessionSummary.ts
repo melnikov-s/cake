@@ -1,3 +1,5 @@
+import { Effect, Option } from "effect";
+import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import {
   SESSION_TITLE_MAX_LENGTH,
@@ -32,6 +34,8 @@ export const summary = (
 ): ProjectSessionSummary => {
   const projected: ProjectSessionSummary = {
     sessionId: item.id,
+    ...(item.integration ? { integration: item.integration } : null),
+    ...(item.integrationUnavailable ? { integrationUnavailable: true } : null),
     purpose,
     title: item.title,
     createdAt: item.created,
@@ -85,15 +89,21 @@ function applyFamilySummary(projected: ProjectSessionSummary, family?: SessionFa
   }
 }
 
-export const archivedSummary = (
+export const archivedSummary = Effect.fn("ProjectSessions.archivedSummary")(function* (
   entry: ProjectSessionArchiveMetadata,
   title: string | undefined,
   unreadIds: ReadonlySet<string>,
   family?: SessionFamily,
   purpose: SessionPurpose = "user",
-): ProjectSessionSummary => {
+) {
+  const registry = yield* Effect.serviceOption(IntegrationRegistry);
+  const unavailable =
+    entry.integration &&
+    (Option.isNone(registry) || !(yield* registry.value.has(entry.integration)));
   const projected: ProjectSessionSummary = {
     sessionId: entry.sessionId,
+    ...(unavailable ? { integrationUnavailable: true } : null),
+    ...(entry.integration ? { integration: entry.integration } : null),
     purpose,
     // The archive index retains the last name even when the Pi file is missing.
     title: ((title && title !== entry.sessionId ? title : entry.title) || entry.sessionId).slice(
@@ -113,4 +123,4 @@ export const archivedSummary = (
   if (entry.worktreeName) Object.assign(projected, { worktreeName: entry.worktreeName });
   applyFamilySummary(projected, family);
   return projected;
-};
+});

@@ -1,4 +1,6 @@
-import { Effect, Exit, Schedule, Stream } from "effect";
+import { Effect, Exit, Option, Schedule, Stream } from "effect";
+import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
+import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import type { ResultDelivery } from "../../contracts/conversations/result-delivery";
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
@@ -239,6 +241,70 @@ export const setPurpose = Effect.fn("ProjectSessions.setPurpose")(function* (
   };
 });
 
+/** Check all public creation paths, including observation of a first command. */
+const validateCreation = Effect.fn("ProjectSessions.validateCreation")(function* (
+  sessionId: string,
+  location: ProjectSessionLocation,
+  configuration?: ChatConfiguration,
+) {
+  const integration = configuration?.integration ?? "pi";
+  const storage = yield* Effect.serviceOption(SessionBindingStorage);
+  const bound = Option.isSome(storage)
+    ? yield* storage.value.get(sessionId).pipe(asError("start"))
+    : undefined;
+  if (
+    bound &&
+    (bound.deleted ||
+      bound.integration !== integration ||
+      bound.workingDirectory !== location.workingDirectory ||
+      bound.sessionDirectory !== location.sessionDirectory)
+  )
+    return yield* new ProjectSessionError({
+      operation: "start",
+      message: "A Project Session cannot change integration or working directory",
+    });
+  if (integration !== "pi") {
+    yield* (yield* IntegrationRegistry).get(integration).pipe(asError("start"));
+    if (!bound) {
+      // Legacy IDs were not namespaced. A new owner must not mask a native
+      // session, including an archived one or one in another checkout.
+      const candidates = yield* projectSessionLocations
+        .locations({ includeInactive: true })
+        .pipe(asError("start"));
+      const existing = yield* (yield* SessionArchiveStorage)
+        .locateAcross(sessionId, candidates, archiveLocation)
+        .pipe(asError("start"));
+      if (existing.length || isCakeChatSessionId(sessionId))
+        return yield* new ProjectSessionError({
+          operation: "start",
+          message: "That session ID already belongs to another integration",
+        });
+    }
+  }
+  return integration;
+});
+
+const isNewObservation = Effect.fn("ProjectSessions.isNewObservation")(function* (
+  sessionId: string,
+  location: ProjectSessionLocation,
+  allowCreate: boolean,
+  configuration?: ChatConfiguration,
+) {
+  if (!allowCreate) return false;
+  const persisted = yield* (yield* CakeSessionRuntimes)
+    .catalogEntry(
+      {
+        workingDirectory: location.workingDirectory,
+        sessionDirectory: location.sessionDirectory,
+      },
+      sessionId,
+    )
+    .pipe(asError("observe"));
+  if (persisted) return false;
+  yield* validateCreation(sessionId, location, configuration);
+  return true;
+});
+
 export const start = Effect.fn("ProjectSessions.start")(function* (
   input: ProjectSessionStartInput,
   onAccepted?: () => void,
@@ -254,7 +320,8 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
       operation: "start",
       message: "The Working Directory is not associated with that Project",
     });
-  // Validate every selected input before creating/naming a Pi session.
+  const integration = yield* validateCreation(input.sessionId, location, input.configuration);
+  // Validate every selected input before creating/naming a session.
   const attachments = yield* prepareTaskInputs(input.sessionId, false, input.attachments).pipe(
     asError("start"),
   );
@@ -285,7 +352,9 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
       yield* setProjectSessionLabels(location.projectPath, input.sessionId, input.labelIds).pipe(
         asError("start"),
       );
-    if (input.configuration)
+    // Named integrations receive the initial selection at create/open.
+    // A later change requires the optional configure capability.
+    if (integration === "pi" && input.configuration)
       yield* handle.applyConfiguration(input.configuration).pipe(asError("start"));
     if (input.name?.trim()) yield* handle.rename(input.name.trim()).pipe(asError("start"));
     const brief = parseCrossSessionMessage(input.text)?.text ?? input.text;
@@ -311,7 +380,7 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
         return TurnId.make(acceptedTurn);
       }),
     );
-    // The runtime publishes its initial catalog change at Pi's first durable
+    // The runtime publishes its initial catalog change at its first durable
     // message, even if this caller disconnects after the turn was accepted.
     return turnId;
   }).pipe(
@@ -413,7 +482,6 @@ export const observeLifecycle = Effect.fn("ProjectSessions.observeLifecycle")(fu
   allowCreate = false,
   configuration?: ChatConfiguration,
 ) {
-  const sessions = yield* CakeSessionRuntimes;
   return (yield* observeResolution(target, allowCreate)).pipe(
     Stream.switchMap((resolved) =>
       resolved
@@ -421,18 +489,12 @@ export const observeLifecycle = Effect.fn("ProjectSessions.observeLifecycle")(fu
         : Stream.unwrap(
             Effect.gen(function* () {
               const location = yield* findLocation(target);
-              const persisted = allowCreate
-                ? yield* sessions
-                    .catalogEntry(
-                      {
-                        workingDirectory: location.workingDirectory,
-                        sessionDirectory: location.sessionDirectory,
-                      },
-                      target.sessionId,
-                    )
-                    .pipe(asError("observeLifecycle"))
-                : undefined;
-              const newSession = allowCreate && !persisted;
+              const newSession = yield* isNewObservation(
+                target.sessionId,
+                location,
+                allowCreate,
+                configuration,
+              );
               return (yield* acquireTarget(
                 location,
                 target.sessionId,
@@ -461,25 +523,19 @@ export const observeConversation = Effect.fn("ProjectSessions.observeConversatio
             Effect.gen(function* () {
               const location = yield* findLocation(target);
               // Observation owns the lease before a command-only first turn can settle.
-              // Reopening a known new identity must still prefer Pi's persisted transcript.
-              const persisted = allowCreate
-                ? yield* (yield* CakeSessionRuntimes)
-                    .catalogEntry(
-                      {
-                        workingDirectory: location.workingDirectory,
-                        sessionDirectory: location.sessionDirectory,
-                      },
-                      target.sessionId,
-                    )
-                    .pipe(asError("observe"))
-                : undefined;
+              const newSession = yield* isNewObservation(
+                target.sessionId,
+                location,
+                allowCreate,
+                configuration,
+              );
               const live = (historyHandoff?: SessionHistoryHandoff) =>
                 Stream.unwrap(
                   acquireTarget(
                     location,
                     target.sessionId,
-                    allowCreate && !persisted,
-                    allowCreate && !persisted ? configuration : undefined,
+                    newSession,
+                    newSession ? configuration : undefined,
                     historyHandoff,
                   ).pipe(
                     // An already-pending acquisition can win; it never needs this handoff.
@@ -491,12 +547,21 @@ export const observeConversation = Effect.fn("ProjectSessions.observeConversatio
               // New identities have no history. Already-live sessions must retain
               // their current streaming/queue state rather than replaying disk history.
               if (
-                (allowCreate && !persisted) ||
+                newSession ||
                 (yield* sessions.hasCurrent({
                   workingDirectory: location.workingDirectory,
                   sessionDirectory: location.sessionDirectory,
                   sessionId: target.sessionId,
                 }))
+              )
+                return live();
+              // History is optional. A named integration restores its authoritative
+              // snapshot at open; avoid a second fetch through a cold preview.
+              const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+              if (
+                Option.isSome(bindings) &&
+                (yield* bindings.value.resolve(target.sessionId).pipe(asError("observe")))
+                  .integration !== "pi"
               )
                 return live();
               const historyHandoff = new SessionHistoryHandoff();

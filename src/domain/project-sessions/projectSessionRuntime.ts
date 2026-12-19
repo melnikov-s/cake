@@ -67,6 +67,7 @@ import {
   selectInitialSessionLabels,
   utilityModelSelection,
 } from "../utility-work/utilityWork";
+import type { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import type { PiModels } from "../../services/pi/PiModels";
 import {
   CakeSessionRuntimes,
@@ -111,7 +112,7 @@ const compositionError = (operation: string, cause: unknown) =>
     message: cause instanceof Error ? cause.message : String(cause),
   });
 
-/** The single Cake-owned composition point for Project Session Pi acquisition. */
+/** The single Cake-owned composition point for Project Session acquisition. */
 export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(function* ({
   location,
   sessionId,
@@ -140,6 +141,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   | ApplicationState
   | DiscussionTitleRequests
   | PiModels
+  | IntegrationRegistry
   | CakeSessionRuntimes
   | ProjectAccess
   | ProjectSessionConfiguration
@@ -189,6 +191,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
     | ApplicationState
     | DiscussionTitleRequests
     | PiModels
+    | IntegrationRegistry
     | CakeSessionRuntimes
     | ProjectAccess
     | ProjectSessionConfiguration

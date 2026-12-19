@@ -3,7 +3,6 @@ import * as autoMergeReadiness from "../domain/worktrees/autoMergeReadiness";
 import { VsCodeServer } from "../services/vscode/VsCodeServer";
 import { initialize } from "../domain/application/application";
 import { initializeRegisteredProjectAccess } from "../domain/projects/projects";
-import { reconcileInterrupted } from "../domain/project-sessions/savedDrafts";
 import { startupDiagnostics } from "../services/diagnostics/startup-diagnostics";
 
 /** Runs once before workers or host endpoints can use the acquired backend. */
@@ -14,6 +13,6 @@ export const initializeBackend = Effect.fn("Backend.initialize")(function* () {
     "project-access-initialize",
     initializeRegisteredProjectAccess(),
   );
-  yield* startupDiagnostics.measure("saved-drafts-reconcile", reconcileInterrupted());
+  // Draft claims are reconciled on list/observe, not by reading native history at boot.
   yield* startupDiagnostics.measure("vscode-status-refresh", (yield* VsCodeServer).refreshStatus());
 });

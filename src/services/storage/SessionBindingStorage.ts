@@ -1,0 +1,165 @@
+import { Context, Effect, Layer, Path, Schema, Semaphore } from "effect";
+import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
+import { makeRecoveryRecordFiles } from "./internal/recoveryRecordFiles";
+
+const epochMillis = Schema.Int.check(
+  Schema.isBetween({ minimum: -8640000000000000, maximum: 8640000000000000 }),
+);
+/** Routing, selection and list metadata only. The integration owns every transcript and cursor. */
+export const SessionBinding = Schema.Struct({
+  sessionId: Schema.NonEmptyString,
+  integration: Schema.NonEmptyString,
+  nativeRef: Schema.NonEmptyString,
+  workingDirectory: Schema.NonEmptyString,
+  sessionDirectory: Schema.NonEmptyString,
+  createdAt: epochMillis,
+  configuration: Schema.optionalKey(SessionChatConfiguration),
+  name: Schema.optionalKey(Schema.String),
+  modifiedAt: Schema.optionalKey(epochMillis),
+  messageCount: Schema.optionalKey(Schema.Int),
+  /** Acceptance receipts only. Input text and queue ordering stay native. */
+  pendingTurns: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ turnId: Schema.NonEmptyString, sender: Schema.optionalKey(Schema.String) }),
+    ),
+  ),
+  deleted: Schema.optionalKey(Schema.Boolean),
+}).check(
+  Schema.makeFilter(
+    (binding) =>
+      !binding.configuration || (binding.configuration.integration ?? "pi") === binding.integration,
+    { expected: "configuration for the bound integration" },
+  ),
+);
+export interface SessionBinding extends Schema.Schema.Type<typeof SessionBinding> {}
+
+type SessionMetadata = Pick<
+  SessionBinding,
+  "name" | "modifiedAt" | "messageCount" | "pendingTurns" | "configuration"
+>;
+type SessionOwner = Pick<SessionBinding, "integration" | "nativeRef">;
+export class SessionBindingError extends Schema.TaggedError<SessionBindingError>()(
+  "SessionBindingError",
+  { operation: Schema.String, message: Schema.String },
+) {}
+
+export class SessionBindingStorage extends Context.Service<
+  SessionBindingStorage,
+  {
+    readonly get: (
+      sessionId: string,
+    ) => Effect.Effect<SessionBinding | undefined, SessionBindingError>;
+    readonly resolve: (sessionId: string) => Effect.Effect<SessionOwner, SessionBindingError>;
+    readonly list: () => Effect.Effect<readonly SessionBinding[], SessionBindingError>;
+    readonly bind: (binding: SessionBinding) => Effect.Effect<void, SessionBindingError>;
+    readonly updateMetadata: (
+      sessionId: string,
+      patch: SessionMetadata,
+    ) => Effect.Effect<void, SessionBindingError>;
+    readonly markDeleted: (sessionId: string) => Effect.Effect<void, SessionBindingError>;
+  }
+>()("cake/services/storage/SessionBindingStorage") {}
+
+const document = Schema.fromJsonString(
+  Schema.Struct({ version: Schema.Literal(1), data: SessionBinding }),
+);
+
+export const makeSessionBindingStorageLive = (stateDirectory: string) =>
+  Layer.effect(
+    SessionBindingStorage,
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const records = yield* makeRecoveryRecordFiles({
+        directory: path.join(stateDirectory, "session-bindings"),
+        idOf: (binding: SessionBinding) => binding.sessionId,
+        decode: (content) =>
+          Schema.decodeUnknownEffect(document)(content).pipe(
+            Effect.map(({ data }) => Object.freeze(data)),
+          ),
+        encode: (data) => Schema.encodeEffect(document)({ version: 1, data }),
+        onError: (operation, file, cause) =>
+          new SessionBindingError({
+            operation,
+            message: `Cannot ${operation} session binding at ${file}: ${String(cause)}`,
+          }),
+      });
+      const writes = yield* Semaphore.make(1);
+      const resolve = Effect.fn("SessionBindingStorage.resolve")(function* (sessionId: string) {
+        const binding = yield* records.get(sessionId);
+        if (binding?.deleted)
+          return yield* new SessionBindingError({
+            operation: "resolve",
+            message: `Session ${sessionId} has been deleted`,
+          });
+        // IDs from before integrations are opaque, including Cake Chat IDs with colons.
+        return binding
+          ? { integration: binding.integration, nativeRef: binding.nativeRef }
+          : { integration: "pi", nativeRef: sessionId };
+      });
+      const bind = Effect.fn("SessionBindingStorage.bind")(function* (binding: SessionBinding) {
+        const current = yield* records.get(binding.sessionId);
+        if (current) {
+          if (
+            !current.deleted &&
+            current.integration === binding.integration &&
+            current.nativeRef === binding.nativeRef &&
+            current.workingDirectory === binding.workingDirectory &&
+            current.sessionDirectory === binding.sessionDirectory
+          )
+            return;
+          return yield* new SessionBindingError({
+            operation: "bind",
+            message: `Session ${binding.sessionId} already has an immutable binding`,
+          });
+        }
+        yield* records.update(Object.freeze({ ...binding }));
+      }, writes.withPermit);
+      const update = Effect.fn("SessionBindingStorage.update")(function* (
+        sessionId: string,
+        patch: SessionMetadata,
+        deleted: boolean,
+      ) {
+        const current = yield* records.get(sessionId);
+        if (!current || current.deleted)
+          return yield* new SessionBindingError({
+            operation: "update",
+            message: `Cannot update missing session ${sessionId}`,
+          });
+        const { name, modifiedAt, messageCount, pendingTurns, configuration } = patch;
+        const next = {
+          ...current,
+          ...(configuration !== undefined ? { configuration } : null),
+          ...(name !== undefined ? { name } : null),
+          ...(modifiedAt !== undefined ? { modifiedAt } : null),
+          ...(messageCount !== undefined ? { messageCount } : null),
+          ...(pendingTurns !== undefined
+            ? {
+                pendingTurns: pendingTurns.map(({ turnId, sender }) =>
+                  sender === undefined ? { turnId } : { turnId, sender },
+                ),
+              }
+            : null),
+          ...(deleted ? { deleted: true, pendingTurns: [] } : null),
+        };
+        if (
+          !deleted &&
+          pendingTurns === undefined &&
+          configuration === undefined &&
+          current.name === next.name &&
+          current.messageCount === next.messageCount &&
+          current.modifiedAt === next.modifiedAt
+        )
+          return;
+        yield* records.update(Object.freeze(next));
+      }, writes.withPermit);
+      return SessionBindingStorage.of({
+        get: records.get,
+        resolve,
+        list: records.list,
+        bind,
+        updateMetadata: (sessionId, patch) => update(sessionId, patch, false),
+        // Keep the ID reserved. Deletion must never make a named session look like legacy Pi.
+        markDeleted: (sessionId) => update(sessionId, {}, true),
+      });
+    }),
+  );

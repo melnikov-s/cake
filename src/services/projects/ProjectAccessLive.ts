@@ -1,5 +1,5 @@
-import { Effect, Layer } from "effect";
-import { findSessionFileById } from "../storage/session-files";
+import { Effect, Layer, Option } from "effect";
+import { SessionArchiveStorage } from "../storage/SessionArchiveStorage";
 import { ApplicationState } from "../storage/ApplicationState";
 import { ManagedWorktrees } from "../worktrees/ManagedWorktrees";
 import { ProjectAccess, ProjectAccessError } from "./ProjectAccess";
@@ -23,6 +23,7 @@ export const makeProjectAccessLive = (
     Effect.gen(function* () {
       const application = yield* ApplicationState;
       const worktrees = yield* ManagedWorktrees;
+      const archive = yield* Effect.serviceOption(SessionArchiveStorage);
       const allowed = new Set<string>();
       const sessionLocations = new Map<string, string>();
 
@@ -51,31 +52,23 @@ export const makeProjectAccessLive = (
           ...application.snapshot().projects.map((project) => project.path),
           ...records.map((record) => record.worktreePath),
         ];
-        const matches = yield* Effect.forEach(
-          [...new Set(candidates)].filter((workingDirectory) => allowed.has(workingDirectory)),
-          (workingDirectory) =>
-            Effect.tryPromise({
-              try: async () => {
-                const active = await findSessionFileById(sessionId, {
-                  workingDirectory,
-                  root: options.projectSessionDirectory,
-                });
-                const resolved = await findSessionFileById(sessionId, {
-                  workingDirectory,
-                  root: options.resolvedProjectSessionDirectory,
-                });
-                if (active && resolved)
-                  throw new Error(`Session ID collision detected: ${sessionId}`);
-                return active ?? resolved;
-              },
-              catch: (cause) => accessError("resolveSessionWorkingDirectory", cause),
-            }).pipe(
-              Effect.map((sessionFile) => (sessionFile ? workingDirectory : undefined)),
-              Effect.catchTag("ProjectAccessError", () => Effect.succeed(undefined)),
-            ),
-          { concurrency: 8 },
-        );
-        const found = matches.filter((path): path is string => path !== undefined);
+        const found = Option.isSome(archive)
+          ? yield* archive.value
+              .locateAcross(
+                sessionId,
+                [...new Set(candidates)].filter((workingDirectory) =>
+                  allowed.has(workingDirectory),
+                ),
+                (cwd) => ({
+                  cwd,
+                  activeRoot: options.projectSessionDirectory,
+                  resolvedRoot: options.resolvedProjectSessionDirectory,
+                }),
+              )
+              .pipe(
+                Effect.mapError((cause) => accessError("resolveSessionWorkingDirectory", cause)),
+              )
+          : [];
         if (found.length === 0)
           return yield* new ProjectAccessError({
             operation: "resolveSessionWorkingDirectory",

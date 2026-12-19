@@ -1,4 +1,5 @@
 import { isRetiredModel, retiredModelMessage } from "../../contracts/model-presets/retired-model";
+import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { Effect, Stream } from "effect";
 import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
@@ -187,7 +188,7 @@ export const remove = Effect.fn("SavedDrafts.remove")(function* (
   yield* (yield* SavedDraftStorage).remove(sessionId, expectedRevision);
 });
 
-/** The durable claim precedes Pi work. Unknown acceptance remains claimed, never blindly replayed. */
+/** The durable claim precedes native work. Unknown acceptance remains claimed, never blindly replayed. */
 export const activate = Effect.fn("SavedDrafts.activate")(function* (input: {
   readonly sessionId: string;
   readonly expectedRevision: number;
@@ -222,8 +223,18 @@ export const activate = Effect.fn("SavedDrafts.activate")(function* (input: {
   const configuration =
     existing.configuration ??
     state.modelPresets.find((preset) => preset.id === state.defaultModelPresetId);
-  if (isRetiredModel(configuration))
+  if ((configuration?.integration ?? "pi") === "pi" && isRetiredModel(configuration))
     return yield* new SavedDraftError({ operation: "activate", message: retiredModelMessage });
+  // A missing owner is a deterministic pre-admission failure. Leave the draft
+  // editable and avoid reserving a worktree so reinstall can retry it.
+  if (configuration?.integration && configuration.integration !== "pi")
+    yield* (yield* IntegrationRegistry)
+      .get(configuration.integration)
+      .pipe(
+        Effect.mapError(
+          (cause) => new SavedDraftError({ operation: "activate", message: cause.message }),
+        ),
+      );
   let live = liveActivations.get(storage);
   if (!live) liveActivations.set(storage, (live = new Set()));
   const activations = live;
@@ -270,7 +281,7 @@ export const activate = Effect.fn("SavedDrafts.activate")(function* (input: {
           attachments: claimed.attachments,
           renderUserMessageAsMarkdown: true,
           name: claimed.title,
-          ...(claimed.configuration ? { configuration: claimed.configuration } : null),
+          ...(configuration ? { configuration } : null),
           ...(claimed.labelIds.length ? { labelIds: claimed.labelIds } : null),
         });
         const completed = yield* storage.complete(actual.sessionId, actual.revision);

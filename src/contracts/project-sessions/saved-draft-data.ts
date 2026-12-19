@@ -1,14 +1,8 @@
-import { PresetContext } from "../model-presets/preset-context";
+import { SessionChatConfiguration } from "../conversations/conversation-data";
 import { Schema } from "effect";
-import { attachmentSchema, thinkingLevelSchema } from "../conversations/session-contract";
+import { attachmentSchema } from "../conversations/session-contract";
 
-export const SavedDraftConfiguration = Schema.Struct({
-  preset: Schema.optionalKey(PresetContext),
-  provider: Schema.String,
-  modelId: Schema.String,
-  thinkingLevel: thinkingLevelSchema,
-  fastMode: Schema.Boolean,
-});
+export const SavedDraftConfiguration = SessionChatConfiguration;
 
 export const SavedDraft = Schema.Struct({
   sessionId: Schema.String.check(Schema.isUUID(4)),

@@ -10,6 +10,10 @@ import { toJsonValue } from "../../../src/utils/to-json-value";
 import { coordinationStorageHarness } from "../helpers/coordinationStorageHarness";
 import { encodeCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import * as runtimeRecovery from "../../../src/domain/project-sessions/runtimeRecovery";
+import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
+import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
+import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";
+import * as savedDrafts from "../../../src/domain/project-sessions/savedDrafts";
 import { RuntimeRecoveryStorage } from "../../../src/services/storage/RuntimeRecoveryStorage";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { FileSystem, Path } from "effect";
@@ -7067,6 +7071,142 @@ describe("Project Sessions domain", () => {
       ),
     );
   });
+
+  it.effect(
+    "rejects command-only creation when an opaque legacy ID belongs to another checkout",
+    () =>
+      Effect.gen(function* () {
+        const target = { sessionId: "old:session:one", workingDirectory: "/project" };
+        const config = {
+          integration: "other",
+          provider: "",
+          modelId: "",
+          thinkingLevel: "off" as const,
+          fastMode: false,
+        };
+        yield* (yield* IntegrationRegistry).register({
+          id: "other",
+          name: "Other",
+          open: async () => {
+            throw new Error("must not open");
+          },
+        });
+        const stream = yield* projectSessionOperations.observeConversation(target, true, config);
+        const lifecycle = yield* projectSessionOperations.observeLifecycle(target, true, config);
+        assert.match((yield* Effect.flip(Stream.runHead(stream))).message, /already belongs/);
+        assert.match((yield* Effect.flip(Stream.runHead(lifecycle))).message, /already belongs/);
+      }).pipe(
+        Effect.provide(
+          makeLayer(undefined, {
+            locations: [
+              {
+                projectPath: "/project",
+                projectName: "Project",
+                workingDirectory: "/another",
+                sessionDirectory: "/sessions",
+                resolvedSessionDirectory: "/resolved-sessions",
+              },
+            ],
+            catalogEntry: () => Effect.succeed(undefined),
+            locate: (_id, location) =>
+              Effect.succeed(location.cwd === "/another" ? ("active" as const) : undefined),
+            onCreateRuntime: () => assert.fail("must not open"),
+          }),
+        ),
+      ),
+  );
+
+  it.effect("missing integration leaves a draft unclaimed before worktree creation", () =>
+    Effect.gen(function* () {
+      const sessionId = crypto.randomUUID();
+      const error = yield* Effect.flip(
+        savedDrafts.activate({ sessionId, expectedRevision: 1, worktreeName: "test" }).pipe(
+          Effect.provide(
+            Layer.mock(SavedDraftStorage, {
+              list: () =>
+                Effect.succeed([
+                  {
+                    sessionId,
+                    projectPath: "/project",
+                    workingDirectory: "/project",
+                    title: "Draft",
+                    text: "Hello",
+                    attachments: [],
+                    labelIds: [],
+                    resolved: false,
+                    status: "saved" as const,
+                    revision: 1,
+                    createdAt: "",
+                    modifiedAt: "",
+                    configuration: {
+                      integration: "missing",
+                      provider: "",
+                      modelId: "",
+                      thinkingLevel: "off" as const,
+                      fastMode: false,
+                    },
+                  },
+                ]),
+              claim: () => Effect.die("missing owner must not claim the draft"),
+            }),
+          ),
+        ),
+      );
+      assert.match(error.message, /Integration unavailable: missing/);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("does not open or replay named or blocked unpersisted sessions at startup", () =>
+    Effect.gen(function* () {
+      const storage = yield* RuntimeRecoveryStorage;
+      for (const state of ["blocked", "active"] as const)
+        yield* storage.update({
+          sessionId: state,
+          profile: "ProjectSession",
+          workingDirectory: "/project",
+          sessionDirectory: "/sessions",
+          state,
+          transcriptPersisted: false,
+          inputs: [
+            {
+              turnId: state,
+              text: "Do not repeat",
+              delivery: "prompt",
+              markdown: false,
+              attachments: [],
+            },
+          ],
+        });
+      const before = yield* storage.list();
+      yield* runtimeRecovery.initialize().pipe(
+        Effect.provide(
+          Layer.mock(SessionBindingStorage, {
+            get: (id) =>
+              Effect.succeed(
+                id === "active"
+                  ? {
+                      sessionId: id,
+                      integration: "other",
+                      nativeRef: "ref",
+                      workingDirectory: "/project",
+                      sessionDirectory: "/sessions",
+                      createdAt: 1,
+                    }
+                  : undefined,
+              ),
+          }),
+        ),
+      );
+      assert.deepEqual(yield* storage.list(), before);
+    }).pipe(
+      Effect.provide(
+        makeLayer(undefined, {
+          onCreateRuntime: () => assert.fail("must not open"),
+          onLocations: () => assert.fail("must not discover project locations"),
+        }),
+      ),
+    ),
+  );
 
   it.effect("observation starts a new identity with the configuration chosen for it", () => {
     const configuration = {

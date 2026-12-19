@@ -2,9 +2,9 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Layer, Stream } from "effect";
-import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, vi } from "vitest";
 import {
   reconcileInterrupted,
@@ -123,14 +123,16 @@ const fixture = Effect.fn("SavedDrafts.testFixture")(function* (
       timestamp: Date.now(),
     });
   const writeMetadataOnly = () =>
-    Effect.promise(() =>
-      writeFile(
+    Effect.promise(async () => {
+      // The native manager may defer directory creation until the first message.
+      await mkdir(dirname(sessionFile), { recursive: true });
+      await writeFile(
         sessionFile,
         [manager.getHeader(), ...manager.getEntries()]
           .map((entry) => JSON.stringify(entry))
           .join("\n") + "\n",
-      ),
-    );
+      );
+    });
   const persisted = () => Effect.promise(() => readFile(savedDraftFile, "utf8"));
   return {
     context,

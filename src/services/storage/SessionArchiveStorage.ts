@@ -26,7 +26,8 @@ export const ProjectSessionArchiveMetadata = Schema.Struct({
   resolvedRoot: Schema.String,
   createdAt: Schema.String,
   modifiedAt: Schema.String,
-  /** Derived Pi title captured at resolution; older entries fall back to the transcript. */
+  integration: Schema.optionalKey(Schema.String),
+  /** Title captured at resolution; older entries fall back to the transcript. */
   title: Schema.optionalKey(Schema.String),
   worktreeName: Schema.optionalKey(Schema.String),
 });

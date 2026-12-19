@@ -36,6 +36,7 @@ import {
 } from "./SessionArchiveStorage";
 import { piSessionFileMatchesWorkingDirectory } from "../pi/PiPaths";
 import { sessionTitleFromFile } from "../pi/runtime/session-title";
+import { SessionBindingStorage, type SessionBinding } from "./SessionBindingStorage";
 import { atomicWriteFile } from "./internal/atomicFile";
 
 const archiveError = (operation: string, sessionId: string, cause: unknown) =>
@@ -76,6 +77,31 @@ export const makeSessionArchiveStorageLive = (
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+      const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+      // Only Pi uses the legacy file namespace. Other integrations retain
+      // ownership of history even while removed or disconnected.
+      const privateBinding = Effect.fn("SessionArchiveStorage.privateBinding")(function* (
+        sessionId: string,
+      ) {
+        if (Option.isNone(bindings)) return undefined;
+        const binding = yield* bindings.value
+          .get(sessionId)
+          .pipe(Effect.mapError((cause) => archiveError("binding", sessionId, cause)));
+        return binding?.integration === "pi" ? undefined : binding;
+      });
+      const matchesLocation = (binding: SessionBinding, location: SessionArchiveLocation) =>
+        !binding.deleted &&
+        binding.workingDirectory === location.cwd &&
+        binding.sessionDirectory === location.activeRoot;
+      const bindingSummary = (binding: SessionBinding) => ({
+        id: binding.sessionId,
+        integration: binding.integration,
+        title: binding.name ?? binding.sessionId,
+        created: new Date(binding.createdAt).toISOString(),
+        modified: new Date(binding.modifiedAt ?? binding.createdAt).toISOString(),
+        messageCount: binding.messageCount ?? 0,
+        resolved: true,
+      });
       const updates = yield* RcMap.make({ lookup: () => Semaphore.make(1) });
       // Backend-owned metadata. Serialize read/merge/write across directories;
       // publish only after the atomic metadata replacement commits.
@@ -471,9 +497,19 @@ export const makeSessionArchiveStorageLive = (
         return yield* readResolvedIds(location);
       });
 
+      const existsAt = Effect.fn("SessionArchiveStorage.existsAt")(function* (
+        sessionId: string,
+        location: SessionArchiveLocation,
+      ) {
+        const binding = yield* privateBinding(sessionId);
+        return binding
+          ? matchesLocation(binding, location)
+          : Boolean(yield* findAt(sessionId, location, false));
+      });
+
       const setResolvedUnlocked = Effect.fn("SessionArchiveStorage.setResolvedUnlocked")(
         function* (sessionId: string, location: SessionArchiveLocation, resolved: boolean) {
-          if (!(yield* findAt(sessionId, location, false)))
+          if (!(yield* existsAt(sessionId, location)))
             return yield* Effect.fail(new Error(`Cake could not find session ${sessionId}`));
           return yield* setResolution(sessionId, location, resolved);
         },
@@ -491,9 +527,10 @@ export const makeSessionArchiveStorageLive = (
           sessionId: string,
           location: SessionArchiveLocation,
         ) {
-          const source = yield* findAt(sessionId, location, false);
+          const binding = yield* privateBinding(sessionId);
+          const source = binding ? undefined : yield* findAt(sessionId, location, false);
           if (
-            !source ||
+            (binding ? !matchesLocation(binding, location) : !source) ||
             (operation === "deleteResolved" && !(yield* readResolvedIds(location)).has(sessionId))
           )
             return yield* Effect.fail(
@@ -501,7 +538,8 @@ export const makeSessionArchiveStorageLive = (
                 `Cake could not find ${operation === "deleteResolved" ? "resolved " : ""}session ${sessionId}`,
               ),
             );
-          yield* fileSystem.remove(source);
+          if (source) yield* fileSystem.remove(source);
+          else if (Option.isSome(bindings)) yield* bindings.value.markDeleted(sessionId);
           yield* setResolution(sessionId, location, false);
           const entry = yield* readProjectEntry(operation, sessionId);
           if (entry) yield* removeProjectEntryUnlocked(operation, entry);
@@ -564,6 +602,13 @@ export const makeSessionArchiveStorageLive = (
 
       const locate = Effect.fn("SessionArchiveStorage.locate")(
         function* (sessionId: string, location: SessionArchiveLocation) {
+          const binding = yield* privateBinding(sessionId);
+          if (binding) {
+            if (!matchesLocation(binding, location)) return undefined;
+            return (yield* readResolvedIds(location)).has(sessionId)
+              ? ("resolved" as const)
+              : ("active" as const);
+          }
           yield* migrateLocation(location);
           if (
             !(yield* indexedMatch(
@@ -586,6 +631,9 @@ export const makeSessionArchiveStorageLive = (
         candidates: ReadonlyArray<A>,
         locationOf: (candidate: A) => SessionArchiveLocation,
       ) {
+        const binding = yield* privateBinding(sessionId);
+        if (binding)
+          return candidates.filter((candidate) => matchesLocation(binding, locationOf(candidate)));
         const routed = candidates.map((candidate) => {
           const location = locationOf(candidate);
           const active = sessionRouting(directoryInput(location, false));
@@ -639,22 +687,34 @@ export const makeSessionArchiveStorageLive = (
       const locateMany = Effect.fn("SessionArchiveStorage.locateMany")(
         function* (sessionIds: ReadonlyArray<string>, location: SessionArchiveLocation) {
           if (sessionIds.length === 0) return new Set<string>();
+          const found = new Set<string>();
+          const nativeIds = new Set<string>();
+          for (const sessionId of sessionIds) {
+            const binding = yield* privateBinding(sessionId);
+            if (!binding) nativeIds.add(sessionId);
+            else if (matchesLocation(binding, location)) found.add(sessionId);
+          }
+          if (!nativeIds.size) {
+            if (found.size) yield* readResolvedIds(location);
+            return found;
+          }
           // Preserve interrupted-migration repair before observing active originals.
           yield* migrateLocation(location);
           const files = yield* Effect.tryPromise({
             try: (signal) =>
-              findSessionFilesByIds(new Set(sessionIds), directoryInput(location, false), signal),
+              findSessionFilesByIds(nativeIds, directoryInput(location, false), signal),
             catch: (cause) => archiveError("locateMany", "", cause),
           });
           // Exact locate also validates the resolution authority for present files.
           // Keep that corruption behavior, but read it once for the whole batch.
-          if (files.size > 0) yield* readResolvedIds(location);
-          return new Set(files.keys());
+          for (const id of files.keys()) found.add(id);
+          if (found.size > 0) yield* readResolvedIds(location);
+          return found;
         },
         (effect) => effect.pipe(Effect.mapError((cause) => archiveError("locateMany", "", cause))),
       );
 
-      const resolved = (location: SessionArchiveLocation) =>
+      const resolvedNative = (location: SessionArchiveLocation) =>
         Stream.unwrap(
           resolvedIds(location).pipe(
             Effect.map((ids) =>
@@ -682,11 +742,34 @@ export const makeSessionArchiveStorageLive = (
           Stream.mapError((cause) => archiveError("resolved", "", cause)),
         );
 
+      const resolved = (location: SessionArchiveLocation) =>
+        resolvedNative(location).pipe(
+          Stream.concat(
+            Stream.unwrap(
+              readResolvedIds(location).pipe(
+                Effect.map((ids) =>
+                  Stream.fromIterable(ids).pipe(
+                    Stream.mapEffect(privateBinding),
+                    Stream.filter(
+                      (binding): binding is SessionBinding =>
+                        binding !== undefined && matchesLocation(binding, location),
+                    ),
+                    Stream.map(bindingSummary),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
       const resolvedEntry = Effect.fn("SessionArchiveStorage.resolvedEntry")(function* (
         sessionId: string,
         location: SessionArchiveLocation,
       ) {
         if (!(yield* resolvedIds(location)).has(sessionId)) return undefined;
+        const binding = yield* privateBinding(sessionId);
+        if (binding)
+          return matchesLocation(binding, location) ? bindingSummary(binding) : undefined;
         const item = yield* findMetadataAt(sessionId, location, false).pipe(
           Effect.mapError((cause) => archiveError("resolvedEntry", sessionId, cause)),
         );
@@ -733,26 +816,34 @@ export const makeSessionArchiveStorageLive = (
                 locatorPath(sessionId),
                 Effect.uninterruptibleMask((restore) =>
                   Effect.gen(function* () {
-                    const item = yield* restore(
-                      findMetadataAt(sessionId, location, false).pipe(
-                        Effect.mapError((cause) =>
-                          archiveError("resolveProject", sessionId, cause),
-                        ),
-                      ),
-                    );
+                    const binding = yield* restore(privateBinding(sessionId));
+                    const item = binding
+                      ? matchesLocation(binding, location)
+                        ? bindingSummary(binding)
+                        : undefined
+                      : yield* restore(
+                          findMetadataAt(sessionId, location, false).pipe(
+                            Effect.mapError((cause) =>
+                              archiveError("resolveProject", sessionId, cause),
+                            ),
+                          ),
+                        );
                     if (!item)
                       return yield* archiveError(
                         "resolveProject",
                         sessionId,
                         new Error(`Cake could not find session ${sessionId}`),
                       );
-                    const title = yield* restore(
-                      sessionTitleFromFile(item.path, location.cwd).pipe(
-                        Effect.mapError((cause) =>
-                          archiveError("resolveProject", sessionId, cause),
-                        ),
-                      ),
-                    );
+                    const title =
+                      "path" in item
+                        ? yield* restore(
+                            sessionTitleFromFile(item.path, location.cwd).pipe(
+                              Effect.mapError((cause) =>
+                                archiveError("resolveProject", sessionId, cause),
+                              ),
+                            ),
+                          )
+                        : item.title;
                     const changed = yield* setResolution(sessionId, location, true);
                     const entryBase = {
                       version: 2 as const,
@@ -762,8 +853,13 @@ export const makeSessionArchiveStorageLive = (
                       workingDirectory: location.cwd,
                       activeRoot: location.activeRoot,
                       resolvedRoot: location.resolvedRoot,
-                      createdAt: item.createdAt,
-                      modifiedAt: item.modifiedAt,
+                      ...("integration" in item
+                        ? {
+                            integration: item.integration,
+                            createdAt: item.created,
+                            modifiedAt: item.modified,
+                          }
+                        : { createdAt: item.createdAt, modifiedAt: item.modifiedAt }),
                       title,
                     };
                     const entry = ProjectSessionArchiveMetadata.make(
@@ -807,7 +903,7 @@ export const makeSessionArchiveStorageLive = (
                       activeRoot: entry.activeRoot,
                       resolvedRoot: entry.resolvedRoot,
                     };
-                    yield* restore(findAt(sessionId, location, false)).pipe(
+                    yield* restore(existsAt(sessionId, location)).pipe(
                       Effect.mapError((cause) => archiveError("restoreProject", sessionId, cause)),
                       Effect.flatMap((file) =>
                         file
@@ -1005,7 +1101,15 @@ export const makeSessionArchiveStorageLive = (
         sources: ReadonlyArray<ProjectSessionArchiveMigrationSource>,
       ) => {
         const seenSessionIds = new Set<string>();
+        // Metadata-only sessions are already indexed. Include them in the very
+        // first archive page without discovering or rewriting native history.
+        const retainedBindings: ProjectSessionArchiveMetadata[] = [];
         const retainedLocations = resolvedProjects(projectPath).pipe(
+          Stream.filter((entry) => {
+            if (!entry.integration || entry.integration === "pi") return true;
+            retainedBindings.push(entry);
+            return false;
+          }),
           Stream.map((entry) => {
             const source: ProjectSessionArchiveMigrationSource = {
               location: {
@@ -1033,6 +1137,9 @@ export const makeSessionArchiveStorageLive = (
                   Effect.map((ids) =>
                     streamSessionFiles(directoryInput(source.location, false)).pipe(
                       Stream.filter((item) => ids.has(item.id)),
+                      Stream.filterEffect((item) =>
+                        privateBinding(item.id).pipe(Effect.map((binding) => !binding)),
+                      ),
                       Stream.mapError((cause) => archiveError("migrateProject", "", cause)),
                     ),
                   ),
@@ -1090,6 +1197,7 @@ export const makeSessionArchiveStorageLive = (
               complete
                 ? resolvedProjects(projectPath)
                 : discovered.pipe(
+                    Stream.concat(Stream.suspend(() => Stream.fromIterable(retainedBindings))),
                     Stream.concat(Stream.fromEffect(markComplete).pipe(Stream.drain)),
                   ),
             ),

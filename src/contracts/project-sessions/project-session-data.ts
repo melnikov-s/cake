@@ -1,9 +1,9 @@
 import { SessionPurpose } from "./session-purpose";
-import { PresetContext } from "../model-presets/preset-context";
+import { validModelIdentity } from "../models/integration-model-data";
 import { Schema } from "effect";
 import { SessionContextMetadata } from "../conversations/session-context-metadata";
 import { SESSION_TITLE_MAX_LENGTH } from "../conversations/session-contract";
-import { ThinkingLevel } from "../pi/model-data";
+import { IntegrationCapabilities } from "../integrations/plugins";
 import { ManagedWorktreeContext } from "../worktrees/managed-worktree-data";
 import { CakeChatLaunchReport } from "./session-reporting";
 import {
@@ -27,6 +27,8 @@ export const ProjectSessionLocation = Schema.Struct({
 export interface ProjectSessionLocation extends Schema.Schema.Type<typeof ProjectSessionLocation> {}
 
 export const ProjectSessionSummary = Schema.Struct({
+  integration: Schema.optionalKey(boundedId),
+  integrationUnavailable: Schema.optionalKey(Schema.Boolean),
   purpose: Schema.optionalKey(SessionPurpose),
   sessionId: boundedId,
   title: Schema.String.check(Schema.isMaxLength(SESSION_TITLE_MAX_LENGTH)),
@@ -73,11 +75,14 @@ export const ProjectSessionCatalogQuery = Schema.Struct({
 export type ProjectSessionCatalogQuery = Schema.Schema.Type<typeof ProjectSessionCatalogQuery>;
 
 export const ProjectSessionPreview = Schema.Struct({
+  integration: Schema.optionalKey(boundedId),
+  integrationCapabilities: Schema.optionalKey(IntegrationCapabilities),
   contextMetadata: Schema.optionalKey(SessionContextMetadata),
   sessionId: boundedId,
   projectPath: boundedPath,
   workingDirectory: boundedPath,
-  sessionFile: boundedPath,
+  // Empty when the integration does not expose a local transcript path.
+  sessionFile: Schema.String.check(Schema.isMaxLength(4_096)),
   parts: Schema.Array(Schema.Json),
   firstUserMessage: Schema.optionalKey(boundedText),
   resolved: Schema.Boolean,
@@ -89,8 +94,18 @@ export const ProjectSessionPreview = Schema.Struct({
   ),
   worktreeName: Schema.optionalKey(Schema.String),
   managedWorktree: Schema.optionalKey(ManagedWorktreeContext),
-});
+}).check(
+  Schema.makeFilter((value) => !!value.sessionFile || (value.integration ?? "pi") !== "pi", {
+    expected: "a local transcript path for Pi sessions",
+  }),
+);
 export interface ProjectSessionPreview extends Schema.Schema.Type<typeof ProjectSessionPreview> {}
+
+const CreationModel = Schema.Struct({
+  ...SessionChatConfiguration.fields,
+  provider: Schema.String.check(Schema.isMaxLength(256)),
+  modelId: Schema.String.check(Schema.isMaxLength(512)),
+}).check(validModelIdentity);
 
 export const ProjectSessionControlInvocation = Schema.TaggedUnion({
   InvokeAppControl: {
@@ -105,26 +120,12 @@ export const ProjectSessionControlInvocation = Schema.TaggedUnion({
     worktreeName: Schema.optionalKey(
       Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/)),
     ),
-    model: Schema.Struct({
-      preset: Schema.optionalKey(PresetContext),
-      provider: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-      modelId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
-      thinkingLevel: ThinkingLevel,
-      fastMode: Schema.Boolean,
-    }),
+    model: CreationModel,
   },
   CreateDraft: {
     name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
     initialPrompt: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000)),
-    model: Schema.optionalKey(
-      Schema.Struct({
-        preset: Schema.optionalKey(PresetContext),
-        provider: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-        modelId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
-        thinkingLevel: ThinkingLevel,
-        fastMode: Schema.Boolean,
-      }),
-    ),
+    model: Schema.optionalKey(CreationModel),
   },
   ForkSession: {
     entryId: boundedId,
