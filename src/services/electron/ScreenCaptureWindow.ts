@@ -25,6 +25,18 @@ import {
 
 import { automaticCaptureTopInset } from "./screen-capture-geometry";
 
+// Bound each navigation, not the time spent annotating a screenshot.
+const EDITOR_LOAD_MS = 5_000;
+
+function loadFailure(error: unknown) {
+  // Electron messages include the full file path or development URL.
+  const errno = error instanceof Error && "errno" in error ? error.errno : undefined;
+  if (Number.isInteger(errno)) return `navigation (${errno})`;
+  if (error instanceof Error && error.message.startsWith("ERR_FAILED (-2)"))
+    return "navigation (-2)";
+  return "navigation";
+}
+
 interface CaptureWindowOptions {
   readonly preloadPath: string;
   readonly rendererPath: string;
@@ -106,7 +118,7 @@ export class ScreenCaptureWindow {
     signal: AbortSignal,
   ): Promise<CaptureCompletion> {
     if (this.stopped) throw new Error("Screen capture has shut down");
-    if (signal.aborted) return { annotationColor: routing.annotationColor };
+    if (signal.aborted || owner.isDestroyed()) return { annotationColor: routing.annotationColor };
     if (this.capturing) throw new Error("A screen capture is already open");
     if (this.batchOwner?.isDestroyed()) this.batchOwner = undefined;
     if (this.batchOwner && this.batchOwner !== owner)
@@ -115,8 +127,22 @@ export class ScreenCaptureWindow {
     if (!routing.batch) this.batchOwner = undefined;
     this.owner = owner;
     this.capturing = true;
-    const onAbort = () => this.complete?.();
-    signal.addEventListener("abort", onAbort, { once: true });
+    const started = performance.now();
+    const done = Promise.withResolvers<void>();
+    let result: CaptureCompletion = { annotationColor: routing.annotationColor };
+    const complete = (completion = result) => {
+      if (this.complete !== complete) return;
+      this.complete = undefined;
+      result = completion;
+      done.resolve();
+    };
+    this.complete = complete;
+    const finished = () => this.complete !== complete || owner.isDestroyed();
+    const cancel = () => complete();
+    const ownerContents = owner.webContents;
+    signal.addEventListener("abort", cancel, { once: true });
+    owner.once("closed", cancel);
+    ownerContents.once("render-process-gone", cancel);
     try {
       if (
         process.platform === "darwin" &&
@@ -129,25 +155,25 @@ export class ScreenCaptureWindow {
       const width = Math.round(display.size.width * display.scaleFactor);
       const height = Math.round(display.size.height * display.scaleFactor);
       // Take the still before opening the overlay, so the toolbar can never enter the capture.
-      const sources = await desktopCapturer.getSources({
-        types: ["screen"],
-        thumbnailSize: { width, height },
-        fetchWindowIcons: false,
-      });
-      if (this.stopped || signal.aborted || owner.isDestroyed())
-        return { annotationColor: routing.annotationColor };
+      const sources = await Promise.race([
+        desktopCapturer.getSources({
+          types: ["screen"],
+          thumbnailSize: { width, height },
+          fetchWindowIcons: false,
+        }),
+        done.promise,
+      ]);
+      if (!sources || finished()) return result;
+      const acquired = performance.now();
       const source = sources.find((entry) => entry.display_id === String(display.id));
       if (!source || source.thumbnail.isEmpty())
         throw new Error("Screen capture is unavailable. Check Cake's screen-recording permission.");
       const pixels = source.thumbnail.getSize();
-      const automaticTopInset = await automaticCaptureTopInset(
-        process.platform,
-        display,
-        pixels.height,
-        signal,
-      );
-      if (this.stopped || signal.aborted || owner.isDestroyed())
-        return { annotationColor: routing.annotationColor };
+      const automaticTopInset = await Promise.race([
+        automaticCaptureTopInset(process.platform, display, pixels.height, signal),
+        done.promise,
+      ]);
+      if (automaticTopInset === undefined || finished()) return result;
       this.snapshot = {
         automaticTopInset,
         image: source.thumbnail.toDataURL(),
@@ -159,69 +185,116 @@ export class ScreenCaptureWindow {
           (this.settings.get(owner.id) ?? [...this.settings.values()].at(-1))?.maxDimension ??
           DEFAULT_CAPTURE_MAX_DIMENSION,
       };
-      const overlay = new BrowserWindow({
-        ...display.bounds,
-        show: false,
-        frame: false,
-        // macOS panels cover fullscreen Spaces without changing the app's activation policy.
-        type: process.platform === "darwin" ? "panel" : undefined,
-        resizable: false,
-        movable: false,
-        skipTaskbar: true,
-        alwaysOnTop: true,
-        enableLargerThanScreen: true,
-        webPreferences: {
-          preload: this.options.preloadPath,
-          contextIsolation: true,
-          nodeIntegration: false,
-          sandbox: true,
-          backgroundThrottling: false,
-        },
-      });
-      this.overlay = overlay;
-      overlay.setAlwaysOnTop(true, "screen-saver");
-      // On macOS this API implicitly hides the Dock and transforms the *whole app* into a
-      // UIElementApplication, which can leave its menu bar unresponsive after capture.
-      // The panel already supplies all-Spaces/fullscreen behavior without that transition.
-      if (process.platform !== "darwin")
-        overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-      overlay.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      overlay.webContents.on("will-navigate", (event) => event.preventDefault());
-      const result = new Promise<CaptureCompletion>((resolve) => {
-        this.complete = (completion = { annotationColor: routing.annotationColor }) => {
-          this.complete = undefined;
-          resolve(completion);
-        };
-        overlay.on("closed", () => this.complete?.());
-        overlay.webContents.on("render-process-gone", () => this.complete?.());
-      });
-      const ownerClosed = () => this.complete?.();
-      owner.once("closed", ownerClosed);
-      try {
-        if (this.options.rendererUrl) {
-          const url = new URL(this.options.rendererUrl);
-          url.searchParams.set("screenCapture", "1");
-          await overlay.loadURL(url.href);
-        } else await overlay.loadFile(this.options.rendererPath, { query: { screenCapture: "1" } });
-        if (signal.aborted) this.complete?.();
-        else if (!this.options.hidden) {
-          overlay.show();
-          overlay.focus();
+      const prepared = performance.now();
+      for (let attempt = 1; !finished(); attempt++) {
+        const opening = performance.now();
+        const overlay = new BrowserWindow({
+          ...display.bounds,
+          show: false,
+          frame: false,
+          // macOS panels cover fullscreen Spaces without changing the app's activation policy.
+          type: process.platform === "darwin" ? "panel" : undefined,
+          resizable: false,
+          movable: false,
+          skipTaskbar: true,
+          alwaysOnTop: true,
+          enableLargerThanScreen: true,
+          webPreferences: {
+            preload: this.options.preloadPath,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            backgroundThrottling: false,
+          },
+        });
+        this.overlay = overlay;
+        const contents = overlay.webContents;
+        const lost = Promise.withResolvers<string>();
+        const rendererGone = (_event: Electron.Event, details: Electron.RenderProcessGoneDetails) =>
+          lost.resolve(`renderer-${details.reason}`);
+        overlay.once("closed", cancel);
+        contents.once("render-process-gone", rendererGone);
+        try {
+          overlay.setAlwaysOnTop(true, "screen-saver");
+          // On macOS this API implicitly hides the Dock and transforms the *whole app* into a
+          // UIElementApplication, which can leave its menu bar unresponsive after capture.
+          // The panel already supplies all-Spaces/fullscreen behavior without that transition.
+          if (process.platform !== "darwin")
+            overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+          overlay.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+          overlay.webContents.on("will-navigate", (event) => event.preventDefault());
+          const loading = performance.now();
+          const diagnostic = () => ({
+            attempt,
+            source: this.options.rendererUrl ? "url" : "file",
+            acquisitionMs: Math.round(acquired - started),
+            preparationMs: Math.round(prepared - acquired),
+            windowMs: Math.round(loading - opening),
+            navigationMs: Math.round(performance.now() - loading),
+          });
+          const deadline = Promise.withResolvers<string>();
+          const timer = setTimeout(() => deadline.resolve("timeout"), EDITOR_LOAD_MS);
+          // Only the winner can show a window. A discarded Electron navigation may
+          // settle much later, even after another capture owns the editor.
+          let failure;
+          try {
+            failure = await Promise.race([
+              done.promise,
+              lost.promise,
+              deadline.promise,
+              this.loadEditor(overlay).catch(loadFailure),
+            ]);
+          } finally {
+            clearTimeout(timer);
+          }
+          if (finished() || overlay.isDestroyed()) return result;
+          if (failure) {
+            console.warn("[cake] Screenshot editor startup failed", {
+              ...diagnostic(),
+              reason: failure,
+            });
+            if (attempt === 1) continue;
+            throw new Error(
+              "The screenshot editor couldn't open after two attempts. Try capturing again. If it keeps failing, restart Cake.",
+            );
+          }
+          if (attempt === 2) console.info("[cake] Screenshot editor recovered", diagnostic());
+          if (!this.options.hidden) {
+            overlay.show();
+            overlay.focus();
+          }
+          const loss = await Promise.race([done.promise, lost.promise]);
+          if (loss && !finished()) {
+            console.warn("[cake] Screenshot editor closed unexpectedly", { attempt, reason: loss });
+            throw new Error("The screenshot editor closed unexpectedly. Try capturing again.");
+          }
+          return result;
+        } finally {
+          overlay.removeListener("closed", cancel);
+          contents.removeListener("render-process-gone", rendererGone);
+          this.overlay = undefined;
+          this.pending?.settle("The screen capture was closed.");
+          if (!overlay.isDestroyed()) overlay.destroy();
         }
-        return await result;
-      } finally {
-        owner.removeListener("closed", ownerClosed);
       }
+      return result;
     } finally {
-      signal.removeEventListener("abort", onAbort);
+      signal.removeEventListener("abort", cancel);
+      owner.removeListener("closed", cancel);
+      ownerContents.removeListener("render-process-gone", cancel);
       this.complete = undefined;
       this.snapshot = undefined;
       this.owner = undefined;
-      this.pending?.settle("The screen capture was closed.");
-      if (this.overlay && !this.overlay.isDestroyed()) this.overlay.destroy();
-      this.overlay = undefined;
       this.capturing = false;
     }
+  }
+
+  private async loadEditor(overlay: BrowserWindow) {
+    if (this.options.rendererUrl) {
+      const url = new URL(this.options.rendererUrl);
+      url.searchParams.set("screenCapture", "1");
+      await overlay.loadURL(url.href);
+    } else await overlay.loadFile(this.options.rendererPath, { query: { screenCapture: "1" } });
   }
 
   state(senderId: number): ScreenCaptureSnapshot {

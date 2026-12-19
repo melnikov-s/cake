@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureRouting } from "../../../helpers/screen-capture";
 import { ScreenCaptureWindow } from "../../../../src/services/electron/ScreenCaptureWindow";
 import {
@@ -18,6 +18,7 @@ const native = vi.hoisted(() => ({
   permission: "granted",
   blocked: "",
   sources: vi.fn(),
+  navigate: vi.fn<() => Promise<void>>(),
   copy: vi
     .fn<(items: { data: Record<string, Blob | string> }[]) => Promise<void>>()
     .mockResolvedValue(undefined),
@@ -44,8 +45,8 @@ vi.mock("electron", () => ({
       native.onWindow = undefined;
       created?.(this);
     }
-    async loadFile() {}
-    async loadURL() {}
+    loadFile = native.navigate;
+    loadURL = native.navigate;
     isDestroyed() {
       return this.destroyed;
     }
@@ -106,6 +107,7 @@ beforeEach(() => {
   native.output = { width: 2400, height: 1200 };
   native.copy.mockReset().mockResolvedValue(undefined);
   vi.mocked(dialog.showErrorBox).mockClear();
+  native.navigate.mockReset().mockResolvedValue(undefined);
   native.sources.mockReset();
   native.sources.mockResolvedValue([
     {
@@ -118,7 +120,7 @@ beforeEach(() => {
     },
   ]);
 });
-function fixture() {
+function fixture(hidden = true, rendererUrl?: string) {
   const owner = new NativeWindow({ show: false });
   let foreground = owner;
   const setForeground = (window: BrowserWindow) => {
@@ -131,7 +133,8 @@ function fixture() {
   const capture = new ScreenCaptureWindow({
     preloadPath: "/preload",
     rendererPath: "/renderer",
-    hidden: true,
+    hidden,
+    rendererUrl,
     targetWindow: () => foreground,
     requestCapture,
     requestAttachment,
@@ -153,6 +156,146 @@ function startOverlay(
   const running = capture.start(owner, captureRouting, signal);
   return { created, running };
 }
+
+describe("Screenshot editor startup", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  function latestWindow() {
+    const window = native.windows.at(-1);
+    if (!(window instanceof NativeWindow)) throw new Error("Missing overlay");
+    return window;
+  }
+
+  it("reuses the still after ERR_FAILED and keeps private paths and pixels out of diagnostics", async () => {
+    const { owner, capture } = fixture(false);
+    native.navigate.mockRejectedValueOnce(
+      Object.assign(new Error("ERR_FAILED (-2) loading /private/index.html"), { errno: -2 }),
+    );
+    const { created, running } = startOverlay(capture, owner);
+    const first = await created;
+    const snapshot = capture.state(first.webContents.id);
+    await vi.advanceTimersByTimeAsync(0);
+    const second = latestWindow();
+    expect(first.isDestroyed()).toBe(true);
+    expect(first.show).not.toHaveBeenCalled();
+    expect(second.show).toHaveBeenCalledOnce();
+    expect(native.sources).toHaveBeenCalledOnce();
+    expect(capture.state(second.webContents.id)).toBe(snapshot);
+    expect(() => capture.state(first.webContents.id)).toThrow("does not own");
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        attempt: 1,
+        reason: "navigation (-2)",
+        acquisitionMs: expect.any(Number),
+        navigationMs: expect.any(Number),
+      }),
+    );
+    const logs = JSON.stringify([
+      vi.mocked(console.warn).mock.calls,
+      vi.mocked(console.info).mock.calls,
+    ]);
+    expect(logs).not.toContain("/private");
+    expect(logs).not.toContain(snapshot.image);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(second.isDestroyed()).toBe(false);
+    second.destroy();
+    await running;
+  });
+
+  it("bounds two stalled loads and isolates late navigation and events from the next capture", async () => {
+    const { owner, capture } = fixture(false);
+    const late = Promise.withResolvers<void>();
+    const rejected = Promise.withResolvers<void>();
+    native.navigate.mockReturnValueOnce(late.promise).mockReturnValueOnce(rejected.promise);
+    const { created, running } = startOverlay(capture, owner);
+    const first = await created;
+    const failure = expect(running).rejects.toThrow("restart Cake");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await failure;
+    const second = latestWindow();
+    expect(native.navigate).toHaveBeenCalledTimes(2);
+    expect(first.isDestroyed()).toBe(true);
+    expect(second.isDestroyed()).toBe(true);
+    expect(owner.listenerCount("closed")).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    const next = startOverlay(capture, owner);
+    const active = await next.created;
+    late.resolve();
+    rejected.reject(new Error("late rejection"));
+    first.emit("closed");
+    second.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.show).not.toHaveBeenCalled();
+    expect(second.show).not.toHaveBeenCalled();
+    expect(active.show).toHaveBeenCalledOnce();
+    expect(capture.state(active.webContents.id).image).toContain("still");
+    active.destroy();
+    await next.running;
+  });
+
+  it.each(["abort", "owner", "owner renderer", "overlay", "stop"])(
+    "cancels a stalled load on %s without retry",
+    async (cause) => {
+      const { owner, capture } = fixture(false);
+      const controller = new AbortController();
+      const late = Promise.withResolvers<void>();
+      native.navigate.mockReturnValueOnce(late.promise);
+      const { created, running } = startOverlay(capture, owner, controller.signal);
+      const overlay = await created;
+      if (cause === "abort") controller.abort();
+      if (cause === "owner") owner.destroy();
+      if (cause === "owner renderer")
+        owner.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+      if (cause === "overlay") overlay.destroy();
+      if (cause === "stop") capture.stop();
+      expect(await running).toEqual({ annotationColor: "yellow" });
+      expect(overlay.isDestroyed()).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      late.resolve();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(overlay.show).not.toHaveBeenCalled();
+      expect(native.navigate).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("recovers startup renderer loss but never replaces an active editor after a crash", async () => {
+    const { owner, capture } = fixture(false);
+    native.navigate.mockReturnValueOnce(new Promise(() => {}));
+    const { created, running } = startOverlay(capture, owner);
+    const first = await created;
+    first.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.isDestroyed()).toBe(true);
+    const second = latestWindow();
+    expect(second.show).toHaveBeenCalledOnce();
+    second.webContents.emit("render-process-gone", {}, { reason: "oom" });
+    await expect(running).rejects.toThrow("closed unexpectedly");
+    expect(second.isDestroyed()).toBe(true);
+    expect(native.navigate).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports exhausted URL navigation without leaking the URL", async () => {
+    const url = "http://localhost:3000/?token=private";
+    const { owner, capture } = fixture(false, url);
+    native.navigate.mockRejectedValue(new Error(url));
+    const { running } = startOverlay(capture, owner);
+    await expect(running).rejects.toThrow(
+      /^The screenshot editor couldn't open after two attempts\. Try capturing again\. If it keeps failing, restart Cake\.$/,
+    );
+    expect(native.navigate).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain("private");
+    expect(latestWindow().isDestroyed()).toBe(true);
+  });
+});
 
 describe("Native screen capture lifetime", () => {
   it("keeps fullscreen workspace behavior window-local across repeated captures", async () => {
@@ -331,8 +474,8 @@ describe("Native screen capture lifetime", () => {
     const controller = new AbortController();
     const running = capture.start(owner, captureRouting, controller.signal);
     controller.abort();
-    resolve([]);
     expect(await running).toEqual({ annotationColor: "yellow" });
+    resolve([]);
     expect(native.windows).toHaveLength(1);
     capture.stop();
   });
