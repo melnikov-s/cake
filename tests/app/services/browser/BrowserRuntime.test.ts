@@ -6,6 +6,7 @@ const native = await vi.hoisted(async () => {
   const views: FakeView[] = [];
   const config = { hangLoad: false };
   class FakeView {
+    setBorderRadius = vi.fn();
     setVisible = vi.fn();
     setBounds = vi.fn();
     url = "";

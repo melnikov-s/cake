@@ -126,6 +126,9 @@ export class BrowserRuntime {
             void this.load(created, target).catch(() => undefined);
           return { action: "deny" };
         });
+        // Native content paints above the renderer's clip. Match the workspace
+        // pane's 10px radius inside its 1px hairline.
+        view.setBorderRadius(9);
         view.setVisible(false);
         await this.load(entry, target, signal);
         signal?.throwIfAborted();

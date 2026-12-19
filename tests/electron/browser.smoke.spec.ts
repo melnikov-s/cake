@@ -179,7 +179,9 @@ test("Browser Mode embeds persistent Chromium, navigates, and attaches inspected
     await showSessions(page);
     // Warm both sessions so switching exercises the synchronous hydrated-session path.
     await page.locator(`.session-item[data-session-id="${otherSessionId}"]`).click();
-    await expect(page.locator(".transcript").getByText("Other browser fixture")).toBeVisible();
+    await expect(
+      page.locator(".transcript article").getByText("Other browser fixture"),
+    ).toBeVisible();
     await page.locator(`.session-item[data-session-id="${sessionId}"]`).click();
     await expect(
       page.locator(".transcript").getByRole("cell", { name: "Running", exact: true }),
@@ -428,7 +430,9 @@ test("Browser Mode embeds persistent Chromium, navigates, and attaches inspected
 
     await showCompanionSessions(page);
     await page.locator(`.session-item[data-session-id="${otherSessionId}"]`).click();
-    await expect(page.locator(".transcript").getByText("Other browser fixture")).toBeVisible();
+    await expect(
+      page.locator(".transcript article").getByText("Other browser fixture"),
+    ).toBeVisible();
     await expect(addressInput).toBeHidden();
     await expect.poll(nativeBrowserVisible).toBe(false);
     await showSessions(page);
