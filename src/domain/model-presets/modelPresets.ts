@@ -5,9 +5,9 @@ import {
   type ApplicationState,
   type ModelPreset as ModelPresetValue,
 } from "../../contracts/application/application-data";
-import { PiModels } from "../../services/pi/PiModels";
+import { resolveIntegrationModel } from "../model-preferences/integration-models";
+import { modelPresetConfiguration } from "../../contracts/model-presets/cake-model-selection";
 import { ModelPresetPrompts } from "../../services/storage/ModelPresetPrompts";
-import type { ModelSelection } from "../../contracts/pi/model-data";
 import { ApplicationState as ApplicationStateOwner } from "../../services/storage/ApplicationState";
 import type {
   ModelPresetCreateInput,
@@ -105,7 +105,12 @@ export const update = Effect.fn("ModelPresets.update")(function* (input: ModelPr
     Effect.fn("ModelPresets.updateTransition")(function* (current: ApplicationState) {
       const previous = current.modelPresets.find((preset) => preset.id === input.id);
       if (!previous) return yield* new ModelPresetNotFoundError({ id: input.id });
-      let preset = yield* decodePreset({ ...previous, ...input, name: input.name.trim() });
+      // Updates are full selections. Never carry options or an owner across a switch.
+      let preset = yield* decodePreset({
+        ...(previous.promptFile ? { promptFile: previous.promptFile } : null),
+        ...input,
+        name: input.name.trim(),
+      });
       if (input.prompt !== undefined) {
         const promptFile = yield* prompts.write(input.prompt, preset.promptFile);
         preset = { ...preset, promptFile };
@@ -192,15 +197,5 @@ export const resolve = Effect.fn("ModelPresets.resolve")(function* (id: string) 
   const state = yield* list();
   const preset = state.presets.find((candidate) => candidate.id === id);
   if (!preset) return yield* new ModelPresetNotFoundError({ id });
-  const models = yield* PiModels;
-  return yield* models.resolve({
-    provider: preset.provider,
-    modelId: preset.modelId,
-    thinkingLevel: preset.thinkingLevel,
-    fastMode: preset.fastMode,
-    preset: {
-      id: preset.id,
-      ...(preset.promptFile === undefined ? null : { promptFile: preset.promptFile }),
-    },
-  } satisfies ModelSelection);
+  return yield* resolveIntegrationModel(modelPresetConfiguration(preset));
 });

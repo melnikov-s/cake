@@ -14,6 +14,7 @@ import {
   CakeSessionRuntimes,
   makeCakeSessionRuntimesLive,
 } from "../../src/services/pi/CakeSessionRuntimes";
+import { withPiModelRegistry } from "../helpers/fakes/piModels";
 import { makePiModelsLive } from "../../src/services/pi/live/PiModelsLive";
 import { makeCakeChatDurableLive } from "../../src/services/pi-durable/CakeChatDurable";
 import { makeRuntimeRecoveryStorageTestLayer, options } from "../app/helpers/piRuntimeFixture";
@@ -56,20 +57,22 @@ it("refreshes the picker and already-open standard and Durable runtimes from one
     preset,
   };
   const context = ManagedRuntime.make(
-    Layer.merge(
-      makePiModelsLive(agentDir),
-      makeCakeSessionRuntimesLive(async (setup) => {
-        const runtime = await createProjectSessionRuntime(setup);
-        if (setup.sessionId === lateSession) {
-          Effect.runSync(Deferred.succeed(constructorLoaded, undefined));
-          await Effect.runPromise(Deferred.await(finishConstructor));
-        }
-        return runtime;
-      }).pipe(
-        Layer.provide(
-          makeCakeChatDurableLive(createCoordinatorRuntime, configureCakeSessionRuntime),
+    withPiModelRegistry(
+      Layer.merge(
+        makePiModelsLive(agentDir),
+        makeCakeSessionRuntimesLive(async (setup) => {
+          const runtime = await createProjectSessionRuntime(setup);
+          if (setup.sessionId === lateSession) {
+            Effect.runSync(Deferred.succeed(constructorLoaded, undefined));
+            await Effect.runPromise(Deferred.await(finishConstructor));
+          }
+          return runtime;
+        }).pipe(
+          Layer.provide(
+            makeCakeChatDurableLive(createCoordinatorRuntime, configureCakeSessionRuntime),
+          ),
+          Layer.provide(makeRuntimeRecoveryStorageTestLayer()),
         ),
-        Layer.provide(makeRuntimeRecoveryStorageTestLayer()),
       ),
     ),
   );
@@ -144,7 +147,7 @@ it("refreshes the picker and already-open standard and Durable runtimes from one
             },
           },
         });
-        expect(yield* modelHandlers["models.list"]()).not.toContainEqual(
+        expect((yield* modelHandlers["models.list"]()).models).not.toContainEqual(
           expect.objectContaining(model),
         );
         for (const runtime of [standard, durable]) {
@@ -161,7 +164,7 @@ it("refreshes the picker and already-open standard and Durable runtimes from one
 
         yield* modelHandlers["models.refresh"]();
         expect(requests).toBe(1);
-        expect(yield* modelHandlers["models.list"]()).toContainEqual(
+        expect((yield* modelHandlers["models.list"]()).models).toContainEqual(
           expect.objectContaining(model),
         );
         for (const runtime of [standard, durable]) {
@@ -185,7 +188,7 @@ it("refreshes the picker and already-open standard and Durable runtimes from one
           message: expect.stringContaining(provider),
         });
         // Pi keeps the cached shard on a refresh failure.
-        expect(yield* modelHandlers["models.list"]()).toContainEqual(
+        expect((yield* modelHandlers["models.list"]()).models).toContainEqual(
           expect.objectContaining(model),
         );
         expect(requests).toBe(2);
@@ -211,7 +214,7 @@ it("refreshes the picker and already-open standard and Durable runtimes from one
         try {
           const partial = yield* modelHandlers["models.refresh"]().pipe(Effect.result);
           expect(Result.isFailure(partial) && partial.failure.message).toContain("anthropic");
-          expect(yield* modelHandlers["models.list"]()).toContainEqual(
+          expect((yield* modelHandlers["models.list"]()).models).toContainEqual(
             expect.objectContaining({ ...model, id: second.id }),
           );
         } finally {

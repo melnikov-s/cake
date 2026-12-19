@@ -7,20 +7,25 @@ import { WidgetPackages } from "../../services/widgets/WidgetPackages";
 import * as application from "./application";
 import * as piSettings from "./piSettings";
 import * as settingsCatalog from "./settingsCatalog";
-import { refreshModelCatalog } from "../model-preferences/refresh-model-catalog";
+import {
+  authenticateProvider,
+  listIntegrationModels,
+  modelDirectory,
+} from "../model-preferences/integration-models";
 import * as modelPresets from "../model-presets/modelPresets";
 import { loadMcpSettings, mutateMcpSettings } from "../mcp/mcp-settings";
 import { toJsonValue } from "../../utils/to-json-value";
 import { agentListLabel, agentListPage } from "../../contracts/agent/agent-list-data";
 
-const catalog = Effect.fn("AgentSettings.catalog")(function* () {
-  const models = yield* PiModels;
+const catalog = Effect.fn("AgentSettings.catalog")(function* (integration?: string) {
+  const { models, integrations } = yield* modelDirectory(integration);
   return {
-    chat: (yield* models.list()).map(({ supportedThinkingLevels, ...model }) => ({
+    integrations,
+    chat: models.map(({ supportedThinkingLevels, ...model }) => ({
       ...model,
       availableThinkingLevels: supportedThinkingLevels,
     })),
-    nonChat: yield* models.listNonChat(),
+    nonChat: !integration || integration === "pi" ? yield* (yield* PiModels).listNonChat() : [],
   };
 });
 
@@ -66,7 +71,7 @@ export const invoke = Effect.fn("AgentSettings.invoke")(function* (
       case "settings.presets.remove":
         return yield* modelPresets.remove(invocation.arguments.id);
       case "settings.providers.list": {
-        const { chat, nonChat } = yield* catalog();
+        const { chat, nonChat, integrations } = yield* catalog(invocation.arguments.integration);
         const input = invocation.arguments;
         const query = input.query?.toLowerCase();
         const entries = [...chat.map((model) => ({ ...model, type: "chat" as const })), ...nonChat]
@@ -79,26 +84,35 @@ export const invoke = Effect.fn("AgentSettings.invoke")(function* (
                   value.toLowerCase().includes(query),
                 )),
           )
-          .map(({ id, provider, name, type, authenticated, available }) => ({
-            id,
-            provider,
-            name: agentListLabel(name),
-            type,
-            authenticated,
-            available,
+          .map((model) => ({
+            ...(model.type === "chat" && model.integration
+              ? { integration: model.integration }
+              : null),
+            id: model.id,
+            provider: model.provider,
+            name: agentListLabel(model.name),
+            type: model.type,
+            authenticated: model.authenticated,
+            available: model.available,
           }));
-        return agentListPage(entries, input);
+        return {
+          ...agentListPage(entries, input),
+          ...(input.integration ? { catalog: integrations[0] } : null),
+        };
       }
       case "settings.providers.info": {
-        const { provider, modelId, type } = invocation.arguments;
-        const models = yield* PiModels;
+        const { provider, modelId, type, integration = "pi" } = invocation.arguments;
         const entries =
           type === "chat"
-            ? (yield* models.list()).map(({ supportedThinkingLevels, ...model }) => ({
-                ...model,
-                availableThinkingLevels: supportedThinkingLevels,
-              }))
-            : (yield* models.listNonChat()).filter((model) => model.type === type);
+            ? (yield* listIntegrationModels(integration)).map(
+                ({ supportedThinkingLevels, ...model }) => ({
+                  ...model,
+                  availableThinkingLevels: supportedThinkingLevels,
+                }),
+              )
+            : integration === "pi"
+              ? (yield* (yield* PiModels).listNonChat()).filter((model) => model.type === type)
+              : [];
         const model = entries.find((entry) => entry.provider === provider && entry.id === modelId);
         if (!model)
           return yield* new AgentControlError({
@@ -107,11 +121,15 @@ export const invoke = Effect.fn("AgentSettings.invoke")(function* (
         return model;
       }
       case "settings.providers.refresh": {
-        yield* refreshModelCatalog();
+        yield* listIntegrationModels(invocation.arguments.integration, true);
         return { refreshed: true };
       }
       case "settings.providers.logout": {
-        yield* (yield* PiModels).logout(invocation.arguments.provider);
+        yield* authenticateProvider(
+          invocation.arguments.integration,
+          invocation.arguments.provider,
+          "logout",
+        );
         return { provider: invocation.arguments.provider, disconnected: true };
       }
       case "settings.mcp.get":

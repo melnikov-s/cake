@@ -1,19 +1,25 @@
 import { PresetContext } from "./preset-context";
 import { Effect, Schema } from "effect";
 import type { ModelPreset, UtilityModel } from "../application/application-data";
-import { ThinkingLevel } from "../pi/model-data";
+import { ThinkingLevel } from "../models/catalog";
+import { integrationSelectionFields, validModelIdentity } from "../models/integration-model-data";
 
 const trimmed = (maximum: number) =>
   Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(maximum)));
 
 /** Cake tool input: a preset name or an execution-ready configuration. */
 export const ExplicitCakeModelSelection = Schema.Struct({
+  ...integrationSelectionFields,
   preset: Schema.optionalKey(PresetContext),
-  provider: trimmed(256),
-  modelId: trimmed(512),
+  provider: Schema.Trim.check(Schema.isMaxLength(256)).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("")),
+  ),
+  modelId: Schema.Trim.check(Schema.isMaxLength(512)).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("")),
+  ),
   thinkingLevel: ThinkingLevel,
   fastMode: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-});
+}).check(validModelIdentity);
 
 export const CakeModelSelection = Schema.Union([
   trimmed(80).annotate({
@@ -63,6 +69,8 @@ export interface CakeModelPresetCatalog {
 }
 
 export const modelPresetConfiguration = (preset: ModelPreset): ExplicitCakeModelSelection => ({
+  ...(preset.integration ? { integration: preset.integration } : null),
+  ...(preset.options ? { options: preset.options } : null),
   provider: preset.provider,
   modelId: preset.modelId,
   thinkingLevel: preset.thinkingLevel,

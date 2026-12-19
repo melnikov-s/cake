@@ -22,6 +22,7 @@ import {
 import * as application from "../../../src/domain/application/application";
 import { isBackendAgentSetting } from "../../../src/contracts/application/agent-settings-tools";
 import * as backendSettings from "../../../src/domain/application/agentSettings";
+import { piModelRegistry } from "../../helpers/fakes/piModels";
 import { PiModels } from "../../../src/services/pi/PiModels";
 import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
 import type { PiModel, PiNonChatModel } from "../../../src/contracts/pi/model-data";
@@ -40,7 +41,7 @@ import type { ModelPresetPrompts } from "../../../src/services/storage/ModelPres
 import { makeMcpSettingsLayer } from "../../../src/services/pi/McpSettings";
 import { PiSettings, makePiSettingsLayer } from "../../../src/services/pi/PiSettings";
 import { mergePiDocumentSetting } from "../../../src/services/pi/live/PiSettingsLive";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { createCakeSettingsOperations } from "../../../src/domain/application/cake-settings-operations";
 import { createCakeWidgetPackageOperations } from "../../../src/domain/application/cake-widget-package-operations";
 import { createGlobalControlOperations } from "../../../src/domain/application/cake-global-control-operations";
@@ -283,6 +284,7 @@ async function fixture(
             { onExcessProperty: "error" },
           ).pipe(
             Effect.flatMap((invocation) => backendSettings.invoke(invocation, caller)),
+            Effect.provide(piModelRegistry),
             Effect.provideService(
               PiModels,
               PiModels.of({
@@ -852,7 +854,8 @@ describe("Agent Settings through the real application-control/Client/domain boun
         key: "models.classifierPreference",
         value: { provider: "fixture", modelId: "classifier-a" },
       });
-      const available: { [Type in ModelType]: readonly ModelTypeMap[Type][] } = {
+      type AvailableModels = { [Type in ModelType]: readonly ModelTypeMap[Type][] };
+      const available: AvailableModels = {
         chat: [],
         classifier: [],
         image: ["image-a", "image-b"].map((id) => ({

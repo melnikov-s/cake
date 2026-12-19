@@ -1,52 +1,23 @@
-import { Schema } from "effect";
-import { PresetContext } from "../model-presets/preset-context";
+import { Schema, Struct } from "effect";
+import { CatalogModel, ModelSelection, ThinkingLevel } from "../models/catalog";
+export { ModelSelection, ThinkingLevel };
+import type { ModelResolutionError } from "../models/model-errors";
+export {
+  UnknownPiModelError,
+  UnauthenticatedPiModelError,
+  UnavailablePiModelError,
+  UnsupportedThinkingLevelError,
+  UnsupportedFastModeError,
+  ModelCatalogError as PiModelCatalogError,
+  ProviderAuthError as PiProviderAuthError,
+} from "../models/model-errors";
 
 const nonEmptyBoundedString = (maximum: number) =>
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum));
 
-export const ThinkingLevel = Schema.Literals([
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-]);
-
-export const PiModel = Schema.Struct({
-  provider: nonEmptyBoundedString(256),
-  providerName: nonEmptyBoundedString(512),
-  id: nonEmptyBoundedString(512),
-  name: nonEmptyBoundedString(1_024),
-  reasoning: Schema.Boolean,
-  supportedThinkingLevels: Schema.Array(ThinkingLevel).check(
-    Schema.isMaxLength(7),
-    Schema.isUnique(),
-  ),
-  fastMode: Schema.Boolean,
-  input: Schema.Array(Schema.Literals(["text", "image"])).check(
-    Schema.isMaxLength(2),
-    Schema.isUnique(),
-  ),
-  authenticated: Schema.Boolean,
-  available: Schema.Boolean,
-  authSource: Schema.optionalKey(
-    Schema.Literals([
-      "stored",
-      "runtime",
-      "environment",
-      "fallback",
-      "models_json_key",
-      "models_json_command",
-    ]),
-  ),
-  authLabel: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(512))),
-  authTypes: Schema.Array(Schema.Literals(["api_key", "oauth"])).check(
-    Schema.isMaxLength(2),
-    Schema.isUnique(),
-  ),
-});
+export const PiModel = Schema.Struct(
+  Struct.omit(CatalogModel.fields, ["integration", "options", "defaults"]),
+);
 
 export const PiNonChatModel = Schema.Struct({
   type: Schema.Literals(["image", "classifier"]),
@@ -62,14 +33,6 @@ export const PiNonChatModel = Schema.Struct({
   authTypes: PiModel.fields.authTypes,
 });
 export interface PiNonChatModel extends Schema.Schema.Type<typeof PiNonChatModel> {}
-
-export const ModelSelection = Schema.Struct({
-  preset: Schema.optionalKey(PresetContext),
-  provider: nonEmptyBoundedString(256),
-  modelId: nonEmptyBoundedString(512),
-  thinkingLevel: ThinkingLevel,
-  fastMode: Schema.Boolean,
-});
 
 /** Plain provider context for memory compactions sharing the coordinator prefix. */
 export const CompletionChat = Schema.Struct({
@@ -116,53 +79,6 @@ export interface ChatCompletionInput extends Schema.Schema.Type<typeof ChatCompl
 /** Decode by kind (`chat` present or not) so a failure names the kind's own limit. */
 export type BoundedCompletionInput = UtilityCompletionInput | ChatCompletionInput;
 
-export class UnknownPiModelError extends Schema.TaggedError<UnknownPiModelError>()(
-  "UnknownPiModelError",
-  { provider: Schema.String, modelId: Schema.String },
-) {}
-
-export class UnauthenticatedPiModelError extends Schema.TaggedError<UnauthenticatedPiModelError>()(
-  "UnauthenticatedPiModelError",
-  { provider: Schema.String, modelId: Schema.String },
-) {}
-
-export class UnavailablePiModelError extends Schema.TaggedError<UnavailablePiModelError>()(
-  "UnavailablePiModelError",
-  { provider: Schema.String, modelId: Schema.String },
-) {}
-
-export class UnsupportedThinkingLevelError extends Schema.TaggedError<UnsupportedThinkingLevelError>()(
-  "UnsupportedThinkingLevelError",
-  {
-    provider: Schema.String,
-    modelId: Schema.String,
-    thinkingLevel: ThinkingLevel,
-    supportedThinkingLevels: Schema.Array(ThinkingLevel),
-  },
-) {}
-
-export class UnsupportedFastModeError extends Schema.TaggedError<UnsupportedFastModeError>()(
-  "UnsupportedFastModeError",
-  { provider: Schema.String, modelId: Schema.String },
-) {}
-
-export class PiModelCatalogError extends Schema.TaggedError<PiModelCatalogError>()(
-  "PiModelCatalogError",
-  {
-    operation: Schema.Literals(["load", "refresh"]),
-    message: Schema.String,
-  },
-) {}
-
-export class PiProviderAuthError extends Schema.TaggedError<PiProviderAuthError>()(
-  "PiProviderAuthError",
-  {
-    operation: Schema.Literals(["login", "logout"]),
-    provider: Schema.String,
-    message: Schema.String,
-  },
-) {}
-
 export const CompletionFailureCategory = Schema.Literals([
   "configuration",
   /** Cake built a request its own contract rejects: a Cake bug, never a model choice. */
@@ -181,12 +97,8 @@ export class PiModelCompletionError extends Schema.TaggedError<PiModelCompletion
   { message: Schema.String, category: Schema.optionalKey(CompletionFailureCategory) },
 ) {}
 
-export type ThinkingLevel = typeof ThinkingLevel.Type;
 export interface PiModel extends Schema.Schema.Type<typeof PiModel> {}
-export interface ModelSelection extends Schema.Schema.Type<typeof ModelSelection> {}
-export type PiModelResolutionError =
-  | UnknownPiModelError
-  | UnauthenticatedPiModelError
-  | UnavailablePiModelError
-  | UnsupportedThinkingLevelError
-  | UnsupportedFastModeError;
+export type PiModelResolutionError = Exclude<
+  typeof ModelResolutionError.Type,
+  { readonly _tag: "PiModelCatalogError" }
+>;

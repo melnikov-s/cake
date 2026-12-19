@@ -27,6 +27,7 @@ import {
   makeCakeSessionRuntimesLayer,
   type CakeSessionRuntimesAdapter,
 } from "../../../src/services/pi/CakeSessionRuntimes";
+import type { PiModels } from "../../../src/services/pi/PiModels";
 import type { PiModel } from "../../../src/contracts/pi/model-data";
 import { McpSettings } from "../../../src/services/pi/McpSettings";
 import { LocalMcpServer } from "../../../src/services/local-mcp/LocalMcpServer";
@@ -85,6 +86,7 @@ import type {
   ConversationSnapshot,
 } from "../../../src/contracts/conversations/session-contract";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
+import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
 import { fakePiModels } from "../../helpers/fakes/piModels";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
@@ -96,6 +98,7 @@ import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStora
 export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function* (options?: {
   adapter?: CakeSessionRuntimesAdapter;
   models?: ReadonlyArray<typeof PiModel.Type>;
+  modelService?: PiModels["Service"];
   onPrompt?: (text: string, attachments: ReadonlyArray<Attachment>) => void;
   onSessionRename?: () => Promise<void>;
   projectPath?: string;
@@ -382,7 +385,8 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
         throw new Error("Unused reviews");
       },
     }),
-    fakePiModels({ list: () => Effect.succeed(options?.models ?? []) }),
+    Layer.mock(IntegrationPlugins, {}),
+    fakePiModels(options?.modelService ?? { list: () => Effect.succeed(options?.models ?? []) }),
     Layer.mock(PiSettings, {
       load: () => Effect.succeed(projectPiSettings(SettingsManager.inMemory())),
     }),

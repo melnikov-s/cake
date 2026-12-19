@@ -7,6 +7,7 @@ import {
   CakeSessionRuntimes,
   makeCakeSessionRuntimesLayer,
 } from "../../../src/services/pi/CakeSessionRuntimes";
+import { withPiModelRegistry } from "../../helpers/fakes/piModels";
 import { makePiModelsLayer } from "../../../src/services/pi/PiModels";
 import {
   makeRuntimeRecoveryStorageTestLayer,
@@ -37,7 +38,8 @@ describe("provider auth across acquired Pi sessions", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const credentials = { value: undefined as string | undefined };
+          type Credentials = { value?: string };
+          const credentials: Credentials = {};
           const refreshes = new Map<string, number>();
           const sessionsLayer = makeCakeSessionRuntimesLayer({
             sessionIds: () => Stream.empty,
@@ -95,7 +97,7 @@ describe("provider auth across acquired Pi sessions", () => {
               requestUiForConnection: () => Effect.succeed("server-key"),
             }),
           );
-          const context = yield* Layer.build(layer);
+          const context = yield* Layer.build(withPiModelRegistry(layer));
           const sessions = Context.get(context, CakeSessionRuntimes);
           const project = yield* sessions.acquire(options());
           const cakeChat = yield* sessions.acquire({

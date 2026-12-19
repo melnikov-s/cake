@@ -1,4 +1,11 @@
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
+import {
+  IntegrationRegistry,
+  makeIntegrationRegistry,
+} from "../../../src/services/integrations/IntegrationRegistry";
+import { CakeSessionRuntimes } from "../../../src/services/pi/CakeSessionRuntimes";
+import { makePiHistory } from "../../../src/services/pi/integration-history";
+import { makePiModels as makeModelApi } from "../../../src/services/pi/integration-models";
 import { makePiModels, PiModels } from "../../../src/services/pi/PiModels";
 
 type Service = PiModels["Service"];
@@ -14,5 +21,29 @@ const neutralPiModels = (): Service =>
     complete: () => Effect.fail(new Error("No fake provider can complete")),
   });
 
+export const piModelRegistry = Layer.effect(
+  IntegrationRegistry,
+  Effect.gen(function* () {
+    const sessions = yield* Effect.serviceOption(CakeSessionRuntimes);
+    const models = yield* makeModelApi(
+      Option.isSome(sessions) ? sessions.value : { refreshModels: () => Effect.void },
+    );
+    return makeIntegrationRegistry({
+      id: "pi",
+      name: "Pi",
+      models,
+      history: makePiHistory(),
+      open: async () => {
+        throw new Error("Model-only fixture cannot open sessions");
+      },
+    });
+  }),
+);
+
+export const withPiModelRegistry = <R, E, I>(layer: Layer.Layer<R | PiModels, E, I>) =>
+  piModelRegistry.pipe(Layer.provideMerge(layer));
+
 export const fakePiModels = (overrides: Partial<Service> = {}) =>
-  Layer.sync(PiModels, () => PiModels.of({ ...neutralPiModels(), ...overrides }));
+  withPiModelRegistry(
+    Layer.sync(PiModels, () => PiModels.of({ ...neutralPiModels(), ...overrides })),
+  );

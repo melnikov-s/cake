@@ -13,7 +13,8 @@ import type {
 } from "@earendil-works/pi-ai";
 import type { TSchema } from "typebox";
 import { Cache, Clock, Duration, Effect, Exit, Layer, Option, Schema, Semaphore } from "effect";
-import { makePiModels, PiModels, type PiProviderAuthInteraction } from "../PiModels";
+import { makePiModels, PiModels } from "../PiModels";
+import type { AuthenticationInteraction as PiProviderAuthInteraction } from "../../../integration-sdk";
 import type {
   ProviderRequestObservation,
   ProviderUsageObservation,
@@ -260,8 +261,10 @@ export const makePiModelsLive = (agentDirectory: string) =>
           ),
         );
       });
-      const authSettings = yield* Effect.sync(() =>
-        SettingsManager.create(agentDirectory, agentDirectory, { projectTrusted: true }),
+      const getAuthSettings = yield* Effect.cached(
+        Effect.sync(() =>
+          SettingsManager.create(agentDirectory, agentDirectory, { projectTrusted: true }),
+        ),
       );
       const login = Effect.fn("PiModelsLive.login")(function* (
         provider: string,
@@ -269,6 +272,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
         interaction: PiProviderAuthInteraction,
       ) {
         const runtime = yield* getRuntime();
+        const authSettings = yield* getAuthSettings;
         return yield* Effect.tryPromise({
           try: async (signal) => {
             try {
@@ -497,6 +501,19 @@ export const makePiModelsLive = (agentDirectory: string) =>
       });
 
       return makePiModels({
+        defaults: Effect.fn("PiModelsLive.defaults")(() =>
+          Effect.sync(() => {
+            const settings = SettingsManager.create(agentDirectory, agentDirectory, {
+              projectTrusted: false,
+            });
+            const provider = settings.getDefaultProvider();
+            const modelId = settings.getDefaultModel();
+            const thinkingLevel = settings.getDefaultThinkingLevel();
+            return provider && modelId
+              ? { provider, modelId, ...(thinkingLevel ? { options: { thinkingLevel } } : null) }
+              : undefined;
+          }),
+        ),
         loadCatalog,
         loadNonChatCatalog,
         refreshCatalog,

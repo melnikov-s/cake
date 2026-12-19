@@ -14,6 +14,8 @@ import { jsonValueSchema } from "../serialization/json-contract";
 import { ModelPreset, UtilityModel, SessionLabelMutation, SessionLabel } from "./application-data";
 import { NonChatModelPreferences } from "../models/non-chat-model-data";
 import { McpSettingsSnapshot, McpSettingsMutation } from "../pi/mcp-settings-data";
+import { IntegrationCatalogInfo } from "../models/catalog";
+import { IntegrationId } from "../models/integration-model-data";
 import { PiNonChatModel } from "../pi/model-data";
 import {
   ModelPresetCreateInput,
@@ -67,12 +69,15 @@ const presetProjection = Schema.Struct({
   defaultPresetId: Schema.optionalKey(id),
 });
 const providerModelType = Schema.Literals(["chat", "image", "classifier"]);
+const integration = Schema.optionalKey(IntegrationId);
 const providerListInput = Schema.Struct({
+  integration,
   ...AgentListInput.fields,
   provider: Schema.optionalKey(provider),
   type: Schema.optionalKey(providerModelType),
 });
 const providerModelSummary = Schema.Struct({
+  integration,
   id: Schema.String,
   provider: Schema.String,
   name: Schema.String,
@@ -86,6 +91,7 @@ const listPageFields = {
   nextOffset: Schema.NullOr(Schema.Int),
 };
 const providerCatalog = Schema.Struct({
+  catalog: Schema.optionalKey(IntegrationCatalogInfo),
   ...listPageFields,
   items: Schema.Array(providerModelSummary),
 });
@@ -251,7 +257,7 @@ export const agentSettingsOperations = [
   setting(
     "settings.presets.create",
     ModelPresetCreateInput,
-    "Create a chat-model preset. Optional prompt text is saved in a Markdown file; promptFile can reference an existing file under Cake home/prompts.",
+    "Create a chat-model preset. Omit integration for Pi, or set a named integration and omit provider and modelId for its default. Optional prompt text is saved in a Markdown file; promptFile can reference an existing file under Cake home/prompts.",
     {
       name: "My model",
       provider: "openai",
@@ -292,13 +298,14 @@ export const agentSettingsOperations = [
   setting(
     "settings.providers.list",
     providerListInput,
-    "List model identity/name/type and availability; filter provider/type/query, page with offset/limit (20 default, 50 maximum). Use settings.providers.info for details.",
+    "List models. Specify integration for its providers, options and defaults, even before login; filter provider/type/query, page with offset/limit (20 default, 50 maximum). Use settings.providers.info for details.",
     {},
     providerCatalog,
   ),
   setting(
     "settings.providers.info",
     Schema.Struct({
+      integration,
       provider,
       modelId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
       type: providerModelType,
@@ -309,14 +316,14 @@ export const agentSettingsOperations = [
   ),
   setting(
     "settings.providers.refresh",
-    empty,
-    "Refresh provider/model catalogs through Pi; returns confirmation only, not the catalogs.",
+    Schema.Struct({ integration }),
+    "Refresh one integration or all installed catalogs; returns confirmation only, not the catalogs.",
     {},
     Schema.Struct({ refreshed: Schema.Literal(true) }),
   ),
   setting(
     "settings.providers.login",
-    Schema.Struct({ provider, authType: Schema.Literals(["api_key", "oauth"]) }),
+    Schema.Struct({ integration, provider, authType: Schema.Literals(["api_key", "oauth"]) }),
     "Launch the existing provider API-key or OAuth flow on the originating device.",
     { provider: "openrouter", authType: "api_key" },
     Schema.Struct({ provider, authorized: Schema.Literal(true) }),
@@ -326,8 +333,8 @@ export const agentSettingsOperations = [
   ),
   setting(
     "settings.providers.logout",
-    Schema.Struct({ provider }),
-    "Disconnect a provider through Pi's existing credential flow.",
+    Schema.Struct({ integration, provider }),
+    "Disconnect a provider through its integration's credential flow.",
     { provider: "openrouter" },
     Schema.Struct({ provider, disconnected: Schema.Literal(true) }),
   ),

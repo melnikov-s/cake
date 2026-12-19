@@ -12,17 +12,9 @@ import {
   ModelPresetUpdateInput,
   ModelPresetValidationError,
 } from "../../contracts/model-presets/model-preset-data";
-import {
-  ModelSelection,
-  PiModel,
-  PiNonChatModel,
-  PiModelCatalogError,
-  UnauthenticatedPiModelError,
-  UnavailablePiModelError,
-  UnknownPiModelError,
-  UnsupportedFastModeError,
-  UnsupportedThinkingLevelError,
-} from "../../contracts/pi/model-data";
+import { PiNonChatModel } from "../../contracts/pi/model-data";
+import { ModelSelection, ModelDirectory } from "../../contracts/models/catalog";
+import { ModelCatalogError, ModelResolutionError } from "../../contracts/models/model-errors";
 import {
   ApplicationEncodeError,
   ApplicationWriteError,
@@ -43,20 +35,10 @@ const ModelPresetMutationError = Schema.Union([
   ApplicationWriteError,
 ]);
 
-const ModelResolutionError = Schema.Union([
-  ModelPresetNotFoundError,
-  PiModelCatalogError,
-  UnknownPiModelError,
-  UnauthenticatedPiModelError,
-  UnavailablePiModelError,
-  UnsupportedThinkingLevelError,
-  UnsupportedFastModeError,
-]);
-
 export const ModelRpc = RpcGroup.make(
   Rpc.make("nonChatModels.list", {
     success: Schema.Array(PiNonChatModel),
-    error: PiModelCatalogError,
+    error: ModelCatalogError,
   }),
   Rpc.make("nonChatModels.updatePreference", {
     payload: NonChatModelPreferenceUpdate,
@@ -64,10 +46,10 @@ export const ModelRpc = RpcGroup.make(
     error: Schema.Union([ApplicationEncodeError, ApplicationWriteError]),
   }),
   Rpc.make("models.list", {
-    success: Schema.Array(PiModel),
-    error: PiModelCatalogError,
+    success: ModelDirectory,
+    error: ModelCatalogError,
   }),
-  Rpc.make("models.refresh", { error: PiModelCatalogError }),
+  Rpc.make("models.refresh", { error: ModelCatalogError }),
   Rpc.make("modelPresets.list", { success: ModelPresetProjection }),
   Rpc.make("modelPresets.readPrompt", {
     payload: { id: Schema.String.check(Schema.isUUID(4)) },
@@ -102,6 +84,6 @@ export const ModelRpc = RpcGroup.make(
   Rpc.make("modelPresets.resolve", {
     payload: { id: Schema.String.check(Schema.isUUID(4)) },
     success: ModelSelection,
-    error: ModelResolutionError,
+    error: Schema.Union([ModelPresetNotFoundError, ModelResolutionError]),
   }),
 );

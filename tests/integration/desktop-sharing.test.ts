@@ -337,7 +337,7 @@ it.live(
       expect(sharing.keepsProcessAlive()).toBe(false);
       expect(backend.stats.aborted).toBe(0);
       expect(backend.stats.releases).toBe(0);
-      expect(yield* local["models.list"]()).toEqual([]);
+      expect((yield* local["models.list"]()).models).toEqual([]);
       yield* Deferred.succeed(backend.finish, undefined);
       yield* Queue.take(backend.settled);
       const b = yield* remote();
@@ -349,7 +349,7 @@ it.live(
       expect(backend.stats.turns).toBe(1);
       yield* closeHost();
       expect(backend.stats.backendClosed).toBe(false);
-      expect(yield* local["models.list"]()).toEqual([]);
+      expect((yield* local["models.list"]()).models).toEqual([]);
     }).pipe(Effect.scoped),
 );
 
@@ -604,7 +604,7 @@ it.live(
         .pipe(Effect.flip);
       expect(unavailable.message).toContain("requires a desktop renderer");
       yield* sharing.configure({ enabled: false, bind: "127.0.0.1", port: 0 });
-      expect(yield* local["models.list"]()).toEqual([]);
+      expect((yield* local["models.list"]()).models).toEqual([]);
     }).pipe(Effect.scoped),
 );
 
@@ -632,7 +632,7 @@ it.live("failed_bind_recovers_and_concurrent_enables_acquire_one_listener", () =
       value: { status: "failed", error: expect.stringContaining("EADDRINUSE") },
     });
     expect(sharing.keepsProcessAlive()).toBe(false);
-    expect(yield* local["models.list"]()).toEqual([]);
+    expect((yield* local["models.list"]()).models).toEqual([]);
     const [first, second] = yield* Effect.all(
       [
         sharing.configure({ enabled: true, bind: "127.0.0.1", port: 0 }),
@@ -734,7 +734,7 @@ it.live(
       });
       socket.ws.send(JSON.stringify({ _tag: "Ping" }));
       expect(yield* Queue.take(socket.messages)).toEqual({ _tag: "Pong" });
-      expect(yield* local["models.list"]()).toEqual([]);
+      expect((yield* local["models.list"]()).models).toEqual([]);
       yield* sharing.configure({ enabled: false, bind: "127.0.0.1", port: 0 });
       const direct = yield* sharing.configure({ enabled: true, bind: "127.0.0.1", port: 0 });
       expect(direct.url).toBe(`http://127.0.0.1:${direct.port}/`);

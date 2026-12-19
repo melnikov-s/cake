@@ -1,14 +1,18 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { ModelPreset } from "../application/application-data";
 
 export const ModelPresetCreateInput = Schema.Struct({
   name: Schema.String.check(Schema.isMaxLength(80)),
-  provider: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-  modelId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
+  integration: ModelPreset.fields.integration,
+  options: ModelPreset.fields.options,
+  provider: ModelPreset.fields.provider.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
+  modelId: ModelPreset.fields.modelId.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
   promptFile: ModelPreset.fields.promptFile,
   prompt: Schema.optionalKey(Schema.String),
-  thinkingLevel: ModelPreset.fields.thinkingLevel,
-  fastMode: Schema.Boolean,
+  thinkingLevel: ModelPreset.fields.thinkingLevel.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("off" as const)),
+  ),
+  fastMode: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 });
 
 export const ModelPresetUpdateInput = Schema.Struct({

@@ -3,9 +3,8 @@ import { ActivityHistory } from "../../services/storage/ActivityHistory";
 import { SessionChatError } from "../../contracts/conversations/conversation-data";
 import { ClientEvents } from "../../services/clients/ClientEvents";
 import { CakeSessionRuntimes } from "../../services/pi/CakeSessionRuntimes";
-import { PiProviderAuthError } from "../../contracts/pi/model-data";
-import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
-import { PiModels, type PiProviderAuthInteraction } from "../../services/pi/PiModels";
+import { authenticateProvider } from "../../domain/model-preferences/integration-models";
+import type { AuthenticationInteraction } from "../../integration-sdk";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { ProviderAuthRpc } from "../protocol/ProviderAuthRpc";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
@@ -14,18 +13,18 @@ import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
 const login = Effect.fn("ProviderAuth.login")(function* (
   provider: string,
   authType: "api_key" | "oauth",
+  integration?: string,
   sessionId?: string,
 ) {
-  const models = yield* PiModels;
   const requests = yield* RendererRequestCoordinator;
   const clientEvents = yield* ClientEvents;
   const history = yield* Effect.serviceOption(ActivityHistory);
   const { connectionId } = yield* RendererConnection;
   const adapterContext = yield* Effect.context<RendererRequestCoordinator>();
-  const runAdapter = makePiCallbackExecutor(adapterContext);
+  const runAdapter = Effect.runPromiseWith(adapterContext);
   const requestScopeId = `provider-settings:${connectionId}:${crypto.randomUUID()}`;
   let authorizationUrl: string | undefined;
-  const interaction: PiProviderAuthInteraction = {
+  const interaction: AuthenticationInteraction = {
     request: (request) =>
       runAdapter(
         requests.requestUiForConnection(connectionId, requestScopeId, {
@@ -34,15 +33,19 @@ const login = Effect.fn("ProviderAuth.login")(function* (
             request.kind === "manual_code" && authorizationUrl
               ? `${request.message}\n\nSign-in URL: ${authorizationUrl}\nIf your browser cannot reach the server's callback address, copy the final redirect URL and paste it here.`
               : request.message,
-          title: `Provider authentication · ${provider}`,
+          title: `Provider authentication · ${integration && integration !== "pi" ? `${integration} · ` : ""}${provider}`,
         }),
-        request.signal,
+        { signal: request.signal },
       ),
     notify: (notice) => {
       if (notice.type === "auth_url") authorizationUrl = notice.url;
-      const message = sessionId
-        ? { type: "provider-auth-notice" as const, provider, sessionId, notice }
-        : { type: "provider-auth-notice" as const, provider, notice };
+      const message = {
+        type: "provider-auth-notice" as const,
+        provider,
+        notice,
+        ...(sessionId ? { sessionId } : null),
+        ...(integration && integration !== "pi" ? { integration } : null),
+      };
       // Never persist provider codes, login URLs, callback parameters or SDK notices.
       if (
         sessionId &&
@@ -62,28 +65,15 @@ const login = Effect.fn("ProviderAuth.login")(function* (
       // URLs and codes; Pi's manual_code prompt handles redirect URLs where supported.
     },
   };
-  yield* models.login(provider, authType, interaction);
-  // Existing session runtimes and the sessionless picker share Pi's credential file,
-  // but each runtime must reproject its own model/auth state after Pi writes it.
-  yield* Effect.flatMap(CakeSessionRuntimes, (sessions) => sessions.refreshModels()).pipe(
-    Effect.mapError(
-      (error) => new PiProviderAuthError({ operation: "login", provider, message: error.message }),
-    ),
-  );
+  yield* authenticateProvider(integration, provider, "login", { authType, interaction });
 });
 
-const logout = Effect.fn("ProviderAuth.logout")(function* (provider: string) {
-  yield* Effect.flatMap(PiModels, (models) => models.logout(provider));
-  yield* Effect.flatMap(CakeSessionRuntimes, (sessions) => sessions.refreshModels()).pipe(
-    Effect.mapError(
-      (error) => new PiProviderAuthError({ operation: "logout", provider, message: error.message }),
-    ),
-  );
-});
-
-const verifySession = Effect.fn("ProviderAuth.verifySession")(function* (sessionId: string) {
+const sessionOwner = Effect.fn("ProviderAuth.sessionOwner")(function* (sessionId: string) {
   const sessions = yield* CakeSessionRuntimes;
-  yield* Effect.scoped(sessions.acquireSession(sessionId));
+  const snapshot = yield* Effect.scoped(
+    sessions.acquireSession(sessionId).pipe(Effect.flatMap((session) => session.snapshot())),
+  );
+  return snapshot.integration;
 });
 
 const asSessionError = (operation: "login" | "logout") =>
@@ -93,16 +83,15 @@ const asSessionError = (operation: "login" | "logout") =>
   );
 
 export const providerAuthHandlers = ProviderAuthRpc.of({
-  "models.login": ({ provider, authType }) => login(provider, authType),
-  "models.logout": ({ provider }) => logout(provider),
+  "models.login": ({ provider, authType, integration }) => login(provider, authType, integration),
+  "models.logout": ({ provider, integration }) =>
+    authenticateProvider(integration, provider, "logout"),
   "sessionChats.login": ({ provider, authType, sessionId }) =>
     Effect.gen(function* () {
-      yield* verifySession(sessionId);
-      yield* login(provider, authType, sessionId);
+      yield* login(provider, authType, yield* sessionOwner(sessionId), sessionId);
     }).pipe(asSessionError("login")),
   "sessionChats.logout": ({ provider, sessionId }) =>
     Effect.gen(function* () {
-      yield* verifySession(sessionId);
-      yield* logout(provider);
+      yield* authenticateProvider(yield* sessionOwner(sessionId), provider, "logout");
     }).pipe(asSessionError("logout")),
 });

@@ -5,7 +5,7 @@ import { expect } from "vitest";
 import type { CakeEvent } from "../../src/contracts/application/cake-rpc-contract";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { openNetworkListener } from "../../src/server/NetworkListener";
-import { PiModels, makePiModels } from "../../src/services/pi/PiModels";
+import { makePiModels } from "../../src/services/pi/PiModels";
 import { SavedDraftStorage } from "../../src/services/storage/SavedDraftStorage";
 import { ApplicationState } from "../../src/services/storage/ApplicationState";
 import { connectClient } from "./fixtures/network-client";
@@ -27,7 +27,6 @@ it.live(
   "remote image/classifier preferences and catalogs use the server authority across devices",
   () =>
     Effect.gen(function* () {
-      const backend = yield* makeNetworkTestBackend();
       const models = makePiModels({
         loadCatalog: () => Effect.succeed([]),
         loadNonChatCatalog: () =>
@@ -49,11 +48,15 @@ it.live(
         login: () => Effect.void,
         logout: () => Effect.void,
       });
-      const context = Context.add(backend.context, PiModels, models);
+      const { context } = yield* makeNetworkTestBackend({ modelService: models });
       const listener = yield* openNetworkListener(
         { port: 0, allowMissingOrigin: true },
         configuration,
-      ).pipe(Effect.provide(Layer.mock(SavedDraftStorage, {})), Effect.provideContext(context));
+      ).pipe(
+        Effect.provide(Layer.mock(SavedDraftStorage, {})),
+
+        Effect.provideContext(context),
+      );
       assert.equal(listener.address._tag, "InetAddressV4");
       const url = `ws://127.0.0.1:${listener.address.port}${listener.path}`;
       const a = yield* connectClient(url);
@@ -69,7 +72,7 @@ it.live(
       expect(
         (yield* Context.get(context, ApplicationState).current()).nonChatModelPreferences,
       ).toEqual({ classifier: preference });
-      expect(yield* b.client["models.list"]()).toEqual([]);
+      expect((yield* b.client["models.list"]()).models).toEqual([]);
       yield* b.client["nonChatModels.updatePreference"]({ type: "classifier", preference: null });
       expect((yield* a.client["application.getState"]()).nonChatModelPreferences).toEqual({});
       yield* a.close();
@@ -79,7 +82,6 @@ it.live(
 
 it.live("disconnecting during device authorization aborts the server's provider operation", () =>
   Effect.gen(function* () {
-    const backend = yield* makeNetworkTestBackend();
     const started = yield* Deferred.make<void>();
     const aborted = yield* Deferred.make<void>();
     let persisted = false;
@@ -117,11 +119,15 @@ it.live("disconnecting during device authorization aborts the server's provider 
         ),
       logout: () => Effect.void,
     });
-    const context = Context.add(backend.context, PiModels, models);
+    const { context } = yield* makeNetworkTestBackend({ modelService: models });
     const listener = yield* openNetworkListener(
       { port: 0, allowMissingOrigin: true },
       configuration,
-    ).pipe(Effect.provide(Layer.mock(SavedDraftStorage, {})), Effect.provideContext(context));
+    ).pipe(
+      Effect.provide(Layer.mock(SavedDraftStorage, {})),
+
+      Effect.provideContext(context),
+    );
     assert.equal(listener.address._tag, "InetAddressV4");
     const a = yield* connectClient(`ws://127.0.0.1:${listener.address.port}${listener.path}`);
     const notices = yield* Queue.unbounded<CakeEvent>();
@@ -149,8 +155,8 @@ it.live(
   "two remote clients use one server credential authority; only the initiating device sees and answers provider auth",
   () =>
     Effect.gen(function* () {
-      const credentials = { value: undefined as string | undefined };
-      const backend = yield* makeNetworkTestBackend();
+      type Credentials = { value?: string };
+      const credentials: Credentials = {};
       const models = makePiModels({
         loadCatalog: () => Effect.succeed([]),
         loadNonChatCatalog: () => Effect.succeed([]),
@@ -179,11 +185,15 @@ it.live(
             credentials.value = undefined;
           }),
       });
-      const context = Context.add(backend.context, PiModels, models);
+      const { context } = yield* makeNetworkTestBackend({ modelService: models });
       const listener = yield* openNetworkListener(
         { port: 0, allowMissingOrigin: true },
         configuration,
-      ).pipe(Effect.provide(Layer.mock(SavedDraftStorage, {})), Effect.provideContext(context));
+      ).pipe(
+        Effect.provide(Layer.mock(SavedDraftStorage, {})),
+
+        Effect.provideContext(context),
+      );
       assert.equal(listener.address._tag, "InetAddressV4");
       const url = `ws://127.0.0.1:${listener.address.port}${listener.path}`;
       const a = yield* connectClient(url);

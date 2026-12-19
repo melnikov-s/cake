@@ -8,6 +8,14 @@ export const integrationSelectionFields = {
   options: Schema.optionalKey(IntegrationOptions),
 };
 
+/** An empty pair delegates model choice (including no model) to the named integration. */
+export const validModelIdentity = Schema.makeFilter(
+  (value: { readonly integration?: string; readonly provider: string; readonly modelId: string }) =>
+    !!(value.provider && value.modelId) ||
+    (!!value.integration && value.integration !== "pi" && !value.provider && !value.modelId),
+  { expected: "a provider and model ID, or a named integration's default" },
+);
+
 export const IntegrationOption = Schema.Struct({
   id: Schema.NonEmptyString,
   label: Schema.NonEmptyString,

@@ -2,7 +2,8 @@ import { Effect, Schema } from "effect";
 import { ProjectTodoRecommendation, ProjectTodos } from "../projects/project-todos";
 import { WidgetAttachment } from "../widgets/widget-attachment";
 import { SessionPluginControls } from "./session-plugin-controls";
-import { ThinkingLevel } from "../pi/model-data";
+import { ThinkingLevel } from "../models/catalog";
+import { integrationSelectionFields, validModelIdentity } from "../models/integration-model-data";
 import { SESSION_LABEL_COLORS } from "../../utils/session-label-palette";
 import { CakePromptOverrides } from "./cake-prompt-data";
 import { NonChatModelPreferences } from "../models/non-chat-model-data";
@@ -62,14 +63,15 @@ export const CakeChatPreferences = Schema.Struct({
 export interface CakeChatPreferences extends Schema.Schema.Type<typeof CakeChatPreferences> {}
 
 export const ModelPreset = Schema.Struct({
+  ...integrationSelectionFields,
   promptFile: Schema.optionalKey(Schema.NonEmptyString),
   id: Schema.String.check(Schema.isUUID(4)),
   name: Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(80)),
-  provider: nonEmptyBoundedString(256),
-  modelId: nonEmptyBoundedString(512),
+  provider: boundedString(256),
+  modelId: boundedString(512),
   thinkingLevel: ThinkingLevel,
   fastMode: Schema.Boolean,
-});
+}).check(validModelIdentity);
 
 /** Storage-only legacy records, retained unchanged for a separate persisted-data migration.
  * There is no legacy renderer, SDK or agent control surface. New widgets use artifact lineages. */

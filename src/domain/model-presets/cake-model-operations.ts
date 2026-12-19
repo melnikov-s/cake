@@ -85,6 +85,8 @@ export function createCakeModelOperations(
           throw new Error(`Unknown model preset "${name}". Discover names with models.list.`);
         return {
           name: preset.name,
+          ...(preset.integration ? { integration: preset.integration } : null),
+          ...(preset.options ? { options: preset.options } : null),
           provider: preset.provider,
           modelId: preset.modelId,
           thinkingLevel: preset.thinkingLevel,

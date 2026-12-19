@@ -17,6 +17,8 @@ import {
   defaultApplicationState,
   type ApplicationState as ApplicationStateValue,
 } from "../../../src/contracts/application/application-data";
+import { withPiModelRegistry } from "../../helpers/fakes/piModels";
+import type { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
 import { makePiModelsLayer, type PiModels } from "../../../src/services/pi/PiModels";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
@@ -96,14 +98,22 @@ const makeTestLayer = (options?: {
     complete: () => Effect.succeed(""),
   });
   return {
-    layer: Layer.mergeAll(applicationLayer, modelsLayer, modelPresetPromptsTestLayer),
+    layer: Layer.mergeAll(
+      applicationLayer,
+      withPiModelRegistry(modelsLayer),
+      modelPresetPromptsTestLayer,
+    ),
     persisted: () => persisted,
     maximumActiveSaves: () => maximumActiveSaves,
   };
 };
 
 const run = <A, E>(
-  effect: Effect.Effect<A, E, ApplicationState | PiModels | ModelPresetPrompts>,
+  effect: Effect.Effect<
+    A,
+    E,
+    ApplicationState | PiModels | IntegrationRegistry | ModelPresetPrompts
+  >,
   options?: Parameters<typeof makeTestLayer>[0],
 ) => {
   const test = makeTestLayer(options);

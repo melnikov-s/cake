@@ -1,6 +1,9 @@
 import { Effect } from "effect";
 import * as modelPresets from "../../domain/model-presets/modelPresets";
-import { refreshModelCatalog } from "../../domain/model-preferences/refresh-model-catalog";
+import {
+  listIntegrationModels,
+  modelDirectory,
+} from "../../domain/model-preferences/integration-models";
 import { PiModels } from "../../services/pi/PiModels";
 import { ModelRpc } from "../protocol/ModelRpc";
 import { updateNonChatModelPreference } from "../../domain/model-preferences/non-chat-model-preferences";
@@ -8,8 +11,8 @@ import { updateNonChatModelPreference } from "../../domain/model-preferences/non
 export const modelHandlers = ModelRpc.of({
   "nonChatModels.list": () => Effect.flatMap(PiModels, (models) => models.listNonChat()),
   "nonChatModels.updatePreference": (input) => updateNonChatModelPreference(input),
-  "models.list": () => Effect.flatMap(PiModels, (models) => models.list()),
-  "models.refresh": () => refreshModelCatalog(),
+  "models.list": () => modelDirectory(),
+  "models.refresh": () => Effect.asVoid(listIntegrationModels(undefined, true)),
   "modelPresets.list": () => modelPresets.list(),
   "modelPresets.readPrompt": ({ id }) => modelPresets.readPrompt(id),
   "modelPresets.create": (input) => modelPresets.create(input),

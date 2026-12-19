@@ -872,7 +872,7 @@ it.live("real_rpc_request_and_stream_cancellation_release_without_disconnect", (
     active = yield* client["foundation.activeRequests"]();
     while (active.delays !== 0) active = yield* client["foundation.activeRequests"]();
     expect(active).toEqual({ delays: 0, streams: 0 });
-    expect(yield* client["models.list"]()).toEqual([]);
+    expect((yield* client["models.list"]()).models).toEqual([]);
   }).pipe(Effect.scoped),
 );
 
@@ -975,7 +975,7 @@ it.live("bind_failure_reports_actual_address_and_preserves_existing_listener", (
       message: expect.stringContaining("EADDRINUSE"),
     });
     const { client } = yield* connectClient(url);
-    expect(yield* client["models.list"]()).toEqual([]);
+    expect((yield* client["models.list"]()).models).toEqual([]);
     expect(backend.stats.backendClosed).toBe(false);
   }).pipe(Effect.scoped),
 );

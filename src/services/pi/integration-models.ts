@@ -1,0 +1,94 @@
+import { Effect, Schema } from "effect";
+import { ThinkingLevel, catalogRows } from "../../contracts/models/catalog";
+import type {
+  IntegrationCatalog,
+  IntegrationModels,
+  IntegrationProvider,
+} from "../../integration-sdk";
+import type { CakeSessionRuntimes } from "./CakeSessionRuntimes";
+import { PiModels } from "./PiModels";
+
+/** Capturing the service opens neither the model runtime nor provider credentials. */
+export const makePiModels = Effect.fn("Pi.integrationModels")(function* (
+  native: Pick<CakeSessionRuntimes["Service"], "refreshModels">,
+) {
+  const pi = yield* PiModels;
+  const catalog = Effect.fn("Pi.integrationCatalog")(function* (refresh: boolean) {
+    // Pi commits shards independently; rehydrate open sessions even on partial failure/cancel.
+    if (refresh) yield* pi.refreshCatalog().pipe(Effect.onExit(() => native.refreshModels()));
+    const rows = yield* pi.list();
+    const providers = new Map<string, IntegrationProvider>();
+    const models = rows.map((row) => {
+      providers.set(row.provider, {
+        id: row.provider,
+        name: row.providerName,
+        authenticated: row.authenticated,
+        authTypes: row.authTypes,
+        ...(row.authSource ? { authSource: row.authSource } : null),
+        ...(row.authLabel ? { authLabel: row.authLabel } : null),
+      });
+      return {
+        provider: row.provider,
+        id: row.id,
+        name: row.name,
+        available: row.available,
+        reasoning: row.reasoning,
+        input: row.input,
+        options: [
+          {
+            id: "thinkingLevel",
+            label: "Thinking",
+            type: "select" as const,
+            choices: row.supportedThinkingLevels,
+          },
+          ...(row.fastMode
+            ? [{ id: "fastMode", label: "Fast", type: "boolean" as const, default: false }]
+            : []),
+        ],
+      };
+    });
+    const defaults = pi.defaults ? yield* pi.defaults() : undefined;
+    return {
+      providers: [...providers.values()],
+      models,
+      ...(defaults ? { defaults } : null),
+    } satisfies IntegrationCatalog;
+  });
+  const api: IntegrationModels = {
+    catalog: (request) =>
+      Effect.runPromise(catalog(!!request?.refresh), { signal: request?.signal }),
+    async validate({ provider, modelId, options }, signal, snapshot) {
+      const thinkingLevel = options?.thinkingLevel ?? "off";
+      const fastMode = options?.fastMode ?? false;
+      if (
+        !provider ||
+        !modelId ||
+        !Schema.is(ThinkingLevel)(thinkingLevel) ||
+        !Schema.is(Schema.Boolean)(fastMode)
+      )
+        throw new Error("Choose a Pi model and supported thinking level.");
+      await Effect.runPromise(
+        pi.resolve(
+          { provider, modelId, thinkingLevel, fastMode },
+          snapshot ? catalogRows("pi", snapshot) : undefined,
+        ),
+        {
+          signal,
+        },
+      );
+    },
+    async authenticate({ provider, action, authType, interaction, signal }) {
+      if (action === "login" && (!interaction || !authType))
+        throw new Error("Interactive login required");
+      await Effect.runPromise(
+        action === "login" && authType && interaction
+          ? pi.login(provider, authType, interaction)
+          : pi.logout(provider),
+        { signal },
+      );
+      await Effect.runPromise(native.refreshModels());
+    },
+    inherit: async (selection) => selection,
+  };
+  return api;
+});

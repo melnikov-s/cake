@@ -1,4 +1,8 @@
 import { Context, Effect, Layer, Schema, SchemaIssue } from "effect";
+import type {
+  AuthenticationInteraction as PiProviderAuthInteraction,
+  ModelSelection as NativeSelection,
+} from "../../integration-sdk";
 import {
   ChatCompletionInput,
   ModelSelection,
@@ -31,28 +35,10 @@ const describeIssues = (issue: SchemaIssue.Issue) =>
     .issues.map(({ path, message }) => `${message} at ${JSON.stringify(path ?? [])}`)
     .join("; ");
 
-export interface PiProviderAuthInteraction {
-  readonly request: (input: {
-    readonly kind: "confirm" | "text" | "secret" | "select" | "manual_code";
-    readonly message: string;
-    readonly placeholder?: string;
-    readonly options?: ReadonlyArray<{ readonly id: string; readonly label: string }>;
-    readonly signal?: AbortSignal;
-  }) => Promise<string | undefined>;
-  readonly notify: (
-    event:
-      | { readonly type: "info"; readonly message: string }
-      | { readonly type: "progress"; readonly message: string }
-      | { readonly type: "auth_url"; readonly url: string; readonly instructions?: string }
-      | {
-          readonly type: "device_code";
-          readonly verificationUri: string;
-          readonly userCode: string;
-        },
-  ) => void;
-}
+type ModelDefaults = () => Effect.Effect<NativeSelection | undefined>;
 
 export interface PiModelsAdapter {
+  readonly defaults?: ModelDefaults;
   readonly loadCatalog: () => Effect.Effect<unknown, unknown>;
   readonly loadNonChatCatalog: () => Effect.Effect<unknown, unknown>;
   readonly refreshCatalog: () => Effect.Effect<void, unknown>;
@@ -72,6 +58,7 @@ export interface PiModelsAdapter {
 export class PiModels extends Context.Service<
   PiModels,
   {
+    readonly defaults?: ModelDefaults;
     readonly list: () => Effect.Effect<ReadonlyArray<PiModel>, PiModelCatalogError>;
     readonly listNonChat: () => Effect.Effect<ReadonlyArray<PiNonChatModel>, PiModelCatalogError>;
     readonly refreshCatalog: () => Effect.Effect<void, PiModelCatalogError>;
@@ -83,6 +70,7 @@ export class PiModels extends Context.Service<
     readonly logout: (provider: string) => Effect.Effect<void, PiProviderAuthError>;
     readonly resolve: (
       selection: ModelSelectionValue,
+      catalog?: readonly PiModel[],
     ) => Effect.Effect<ModelSelectionValue, PiModelCatalogError | PiModelResolutionError>;
     readonly complete: (
       input: BoundedCompletionInputValue,
@@ -166,7 +154,10 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
     ),
   );
 
-  const resolve = Effect.fn("PiModels.resolve")(function* (selection: ModelSelectionValue) {
+  const resolve = Effect.fn("PiModels.resolve")(function* (
+    selection: ModelSelectionValue,
+    catalog?: readonly PiModel[],
+  ) {
     const decoded = yield* Schema.decodeUnknownEffect(ModelSelection)(selection).pipe(
       Effect.mapError(
         () =>
@@ -176,7 +167,12 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
           }),
       ),
     );
-    const models = yield* list();
+    if ((decoded.integration ?? "pi") !== "pi" || !decoded.provider || !decoded.modelId)
+      return yield* new UnknownPiModelError({
+        provider: decoded.provider,
+        modelId: decoded.modelId,
+      });
+    const models = catalog ?? (yield* list());
     const model = models.find(
       (candidate) => candidate.provider === decoded.provider && candidate.id === decoded.modelId,
     );
@@ -265,7 +261,16 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
     return text.slice(0, decoded.maximumOutputCharacters);
   });
 
-  return PiModels.of({ list, listNonChat, refreshCatalog, login, logout, resolve, complete });
+  return PiModels.of({
+    ...(adapter.defaults ? { defaults: adapter.defaults } : null),
+    list,
+    listNonChat,
+    refreshCatalog,
+    login,
+    logout,
+    resolve,
+    complete,
+  });
 };
 
 export const makePiModelsLayer = (adapter: PiModelsAdapter) =>

@@ -7,6 +7,8 @@ import { providerAuthHandlers } from "../../../src/ipc/server/ProviderAuthHandle
 import { ClientConnectionsLive } from "../../../src/services/clients/ClientConnections";
 import { ClientEvents } from "../../../src/services/clients/ClientEvents";
 import { ClientEventsLive } from "../../../src/services/clients/ClientEventsLive";
+import { withPiModelRegistry } from "../../helpers/fakes/piModels";
+import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
 import { makePiModelsLayer } from "../../../src/services/pi/PiModels";
 import {
   RendererRequestCoordinator,
@@ -17,7 +19,8 @@ import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes
 const testFixture = Effect.fn("ProviderAuthTest.fixture")(function* (
   flow: "device" | "manual" = "device",
 ) {
-  const credentials = { value: undefined as string | undefined };
+  type Credentials = { value?: string };
+  const credentials: Credentials = {};
   const refreshed = { count: 0 };
   const authorizationStarted = yield* Deferred.make<void>();
   const eventsA = yield* Queue.unbounded<CakeEvent>();
@@ -73,7 +76,7 @@ const testFixture = Effect.fn("ProviderAuthTest.fixture")(function* (
         }),
     }),
   );
-  const context = yield* Layer.build(layer);
+  const context = yield* Layer.build(withPiModelRegistry(layer));
   const clientEvents = Context.get(context, ClientEvents);
   const ready = yield* Queue.unbounded<void>();
   for (const [id, events] of [
@@ -163,6 +166,43 @@ describe("server-owned interactive provider authentication", () => {
           expect(fixture.refreshed.count).toBe(2);
         }),
       ),
+  );
+
+  it.effect("keeps colliding integration notices and login requests out of Pi", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* testFixture();
+        const registry = Context.get(fixture.context, IntegrationRegistry);
+        yield* registry.register({
+          id: "other",
+          name: "Other",
+          open: async () => {
+            throw new Error("Unexpected session");
+          },
+          models: {
+            catalog: async () => ({ providers: [], models: [] }),
+            authenticate: async ({ interaction }) =>
+              interaction?.notify({ type: "info", message: "Other login" }),
+          },
+        });
+        yield* providerAuthHandlers["models.login"]({
+          integration: "other",
+          provider: "example",
+          authType: "oauth",
+        }).pipe(
+          Effect.provideService(RendererConnection, { connectionId: 11, correlationId: "auth" }),
+          Effect.provide(fixture.context),
+        );
+        expect(yield* Queue.take(fixture.eventsA)).toMatchObject({
+          type: "provider-auth-notice",
+          integration: "other",
+          provider: "example",
+          notice: { type: "info", message: "Other login" },
+        });
+        expect(fixture.refreshed.count).toBe(0);
+        expect(fixture.credentials.value).toBeUndefined();
+      }),
+    ),
   );
 
   it.effect(
