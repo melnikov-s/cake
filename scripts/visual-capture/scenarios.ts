@@ -2953,16 +2953,14 @@ const browserSharingScenario: VisualCaptureScenario = {
   states: ["default", "open", "workspace-closed", "workspace-closed-open"],
   seed: assistantMarkdownCode.seed,
   async prepare(page, state) {
-    await page.locator('[data-streamdown="code-block-body"] code').waitFor({ timeout: 20_000 });
-    await expect(page.getByText("Opening session", { exact: true })).not.toBeVisible();
+    await assistantMarkdownCode.prepare(page, "default");
     await page.getByRole("button", { name: "Browser", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Browser address", exact: true })).toBeVisible();
     if (state.startsWith("workspace-closed"))
       await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
     await page.waitForFunction(() => document.fonts.status === "loaded");
-    const trigger = page
-      .getByRole("button", { name: "Browser sharing: Offline — go online" })
-      .first();
+    const trigger = page.getByRole("button", { name: "Browser sharing: Offline — go online" });
+    await expect(trigger).toHaveCount(1);
     await expect(trigger).toBeInViewport();
     if (state.endsWith("open")) {
       await trigger.focus();

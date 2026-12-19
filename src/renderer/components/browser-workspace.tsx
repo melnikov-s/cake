@@ -13,7 +13,6 @@ import { WorkspaceHeader } from "./ui/workspace-header";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { Input } from "./ui/input";
-import { BrowserSharingMenu } from "./browser-sharing-menu";
 import { BackIcon, CloseIcon, ForwardIcon, InspectIcon, ReloadIcon, StopIcon } from "./ui/icons";
 
 /** Browser Mode workspace with native Chromium viewport and the authoritative project chat. */
@@ -105,8 +104,6 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
       {/* Matches the 44px companion header beside it (c7c99e7f). */}
       <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-border/65 bg-background/95 px-2.5">
         <div className="flex shrink-0 items-center gap-0.5">
-          <BrowserSharingMenu />
-          <span aria-hidden="true" className="mx-1 h-4 w-px bg-border/65" />
           <IconButton
             tooltip="Back"
             disabled={!browser.canGoBack}
