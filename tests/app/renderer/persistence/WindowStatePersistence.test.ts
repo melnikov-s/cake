@@ -424,8 +424,8 @@ describe("WindowStatePersistence", () => {
     preferences.setNumber("maximumUtteranceSeconds", 40);
     preferences.setNumber("interruptionWords", 6);
     preferences.setNumber("interruptionWindowMs", 4000);
-    expect(preferences.values.dictationFirstSpeaker).toBe(false);
-    preferences.setDictationFirstSpeaker(true);
+    expect(preferences.values.dictationVoiceIds).toBeNull();
+    preferences.setDictationVoiceIds(["me"]);
     preferences.setShortCommands(false);
     settings.modelPresets.recordUsage({
       provider: "fixture",
@@ -459,7 +459,10 @@ describe("WindowStatePersistence", () => {
     const reset = await harness({
       loaded: Schema.decodeUnknownSync(storeSnapshotSchema)(h.save.mock.calls.at(-1)![0]),
     });
-    expect(reset.root.speechInputSettingsStore.values).toEqual(defaultSpeechInputPreferences);
+    expect(reset.root.speechInputSettingsStore.values).toEqual({
+      ...defaultSpeechInputPreferences,
+      dictationVoiceIds: ["me"],
+    });
     expect(reset.root.settingsStore.hotkeys.bindingFor(action)).toBe(
       settings.hotkeys.bindingFor(action),
     );

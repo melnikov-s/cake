@@ -8,9 +8,13 @@ const readDiscardFilter = Schema.decodeUnknownOption(DictationDiscardFilter);
 export function validDiscardFilter(filter: DictationDiscardFilter): boolean {
   return Option.isSome(readDiscardFilter(filter));
 }
-import type { SpeechRecognitionSettings } from "../contracts/dictation/dictation-data";
+import {
+  DictationVoiceIds,
+  type SpeechRecognitionSettings,
+} from "../contracts/dictation/dictation-data";
 
 // Preference snapshot decoding stays outside ordinary renderer Stores.
+const readVoiceIds = Schema.decodeUnknownOption(Schema.NullOr(DictationVoiceIds));
 const readNumber = Schema.decodeUnknownOption(Schema.Finite);
 const readBoolean = Schema.decodeUnknownOption(Schema.Boolean);
 const readString = Schema.decodeUnknownOption(Schema.String);
@@ -129,7 +133,7 @@ export const speechInputControls = [
 export type SpeechInputNumericSetting = (typeof speechInputControls)[number]["key"];
 export type SpeechInputPreferences = Record<SpeechInputNumericSetting, number> & {
   shortCommands: boolean;
-  dictationFirstSpeaker: boolean;
+  dictationVoiceIds: readonly string[] | null;
   dictationVoiceSend: boolean;
   dictationSendPhrase: string;
   dictationDiscardFilters: ReadonlyArray<DictationDiscardFilter>;
@@ -145,7 +149,7 @@ export const defaultSpeechInputPreferences: SpeechInputPreferences = {
   interruptionWords: 4,
   interruptionWindowMs: 3000,
   shortCommands: true,
-  dictationFirstSpeaker: false,
+  dictationVoiceIds: null,
   dictationVoiceSend: false,
   dictationSendPhrase: "send it",
   dictationDiscardFilters: [],
@@ -154,7 +158,7 @@ export const defaultSpeechInputPreferences: SpeechInputPreferences = {
 /** Normalize window preferences without importing transport/Effect into Stores.
  * Bounds also protect restored snapshots; coupled dials remain internally valid. */
 export function normalizeSpeechInputPreferences(
-  input?: Partial<SpeechInputPreferences>,
+  input?: Partial<SpeechInputPreferences> & { dictationFirstSpeaker?: boolean },
 ): SpeechInputPreferences {
   const result = { ...defaultSpeechInputPreferences };
   for (const control of speechInputControls) {
@@ -166,7 +170,13 @@ export function normalizeSpeechInputPreferences(
     readBoolean(input?.shortCommands),
     () => result.shortCommands,
   );
-  result.dictationFirstSpeaker = input?.dictationFirstSpeaker === true;
+  // A legacy opt-in or damaged selection must never authorize every speaker.
+  result.dictationVoiceIds =
+    input?.dictationVoiceIds === undefined
+      ? input?.dictationFirstSpeaker === true
+        ? []
+        : null
+      : Option.getOrElse(readVoiceIds(input.dictationVoiceIds), () => []);
   result.dictationVoiceSend = input?.dictationVoiceSend === true;
   result.dictationSendPhrase = Option.getOrElse(
     readString(input?.dictationSendPhrase),

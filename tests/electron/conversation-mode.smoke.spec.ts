@@ -502,7 +502,7 @@ test("speech input sliders support keyboard input, scope labels, persistence and
         dictationSendPhrase: "send it",
         // Whole-utterance discard filters persist with speech input (6b950882).
         dictationDiscardFilters: [],
-        dictationFirstSpeaker: false,
+        dictationVoiceIds: null,
         maximumUtteranceSeconds: 5,
         interruptionWords: 10,
         interruptionWindowMs: 500,

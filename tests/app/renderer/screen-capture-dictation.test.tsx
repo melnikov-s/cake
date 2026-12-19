@@ -142,7 +142,7 @@ describe("Capture dictation mute", () => {
         electron: {
           startScreenCapture: async (preferences) => {
             expect(preferences.dictation.muted).toBe(true);
-            expect(preferences.dictation.firstSpeaker).toBe(true);
+            expect(preferences.dictation.voiceIds).toEqual(["me"]);
             const wireRouting = Schema.encodeSync(Schema.toCodecJson(CapturePreferences))(
               preferences,
             );
@@ -164,26 +164,25 @@ describe("Capture dictation mute", () => {
     });
     origin.root.dictationStore.enabled = true;
     origin.root.dictationStore.muted = true;
-    origin.root.speechInputSettingsStore.setDictationFirstSpeaker(true);
+    origin.root.speechInputSettingsStore.setDictationVoiceIds(["me"]);
     await origin.root.screenCaptureStore.capture();
     const decoded = Schema.decodeUnknownSync(Schema.toCodecJson(Rpc.exitSchema(rpc)))(response);
     expect(decoded._tag).toBe("Success");
     if (!Exit.isSuccess(decoded)) throw new Error("Capture response failed");
     expect(decoded.value.routing.dictation.muted).toBeUndefined();
-    expect(decoded.value.routing.dictation.firstSpeaker).toBeUndefined();
+    expect(decoded.value.routing.dictation.voiceIds).toBeUndefined();
     await using overlay = captureDictation(decoded.value);
     await overlay.initialize();
     await overlay.annotate();
     expect(overlay.store.dictationStore.muted).toBe(true);
-    expect(overlay.store.speechPreferences.values.dictationFirstSpeaker).toBe(false);
+    expect(overlay.store.speechPreferences.values.dictationVoiceIds).toEqual([]);
     expect(overlay.store.awaitingMuteState).toBe(true);
     expect(screen.getByText(/Dictation mute state is unavailable/)).toBeDefined();
     expect(overlay.open).not.toHaveBeenCalled();
     await overlay.emit(false);
-    await waitFor(() => expect(overlay.open).toHaveBeenCalledOnce());
     expect(overlay.store.awaitingMuteState).toBe(false);
-    await overlay.emit(true);
-    expect(overlay.stop).toHaveBeenCalledOnce();
+    expect(overlay.store.dictationStore.error).toMatch(/Select or record/);
+    expect(overlay.open).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -224,8 +223,8 @@ describe("Capture dictation mute", () => {
   );
 
   it.each([true, false])(
-    "uses the originating window's first-speaker setting (%s) for annotation dictation",
-    async (firstSpeaker) => {
+    "uses the originating window's voice selection (%s) for annotation dictation",
+    async (filtered) => {
       let snapshot = captureSnapshot(false);
       using origin = createRendererStoreFixture({
         client: {
@@ -241,7 +240,7 @@ describe("Capture dictation mute", () => {
         },
       });
       origin.root.dictationStore.enabled = true;
-      origin.root.speechInputSettingsStore.setDictationFirstSpeaker(firstSpeaker);
+      origin.root.speechInputSettingsStore.setDictationVoiceIds(filtered ? ["me"] : null);
       await origin.root.screenCaptureStore.capture();
       await using overlay = captureDictation(snapshot);
       await overlay.initialize();
@@ -249,8 +248,10 @@ describe("Capture dictation mute", () => {
       await act(async () => overlay.open.mock.lastCall?.[0](new Float32Array(12_800).fill(0.1)));
       expect(overlay.transcribe).toHaveBeenCalledOnce();
       const audio = overlay.transcribe.mock.lastCall?.[0];
-      if (firstSpeaker) expect(audio?.speakerRoundId).toBeTruthy();
-      else expect(audio).not.toHaveProperty("speakerRoundId");
+      if (filtered) {
+        expect(audio?.speakerRoundId).toBeTruthy();
+        expect(audio?.voiceIds).toEqual(["me"]);
+      } else expect(audio).not.toHaveProperty("speakerRoundId");
     },
   );
 

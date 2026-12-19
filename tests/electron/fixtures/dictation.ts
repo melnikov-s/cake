@@ -28,7 +28,7 @@ async function useSilentAudioOutput(page: Page) {
 export async function dictationFixture(
   options: {
     dictationEnabled?: boolean;
-    firstSpeaker?: boolean;
+    myVoice?: boolean;
     voiceSend?: boolean;
     preventAutomaticRefocus?: boolean;
     modelReferences?: boolean;
@@ -115,9 +115,10 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
   for await (const line of readline.createInterface({ input: process.stdin })) {
     const request = JSON.parse(line);
     if (request.operation === 'prepareVocabulary') { reply({ prepared: true }); continue; }
+    if (request.operation === 'enroll') {reply({embedding:Array(256).fill(1/16)});continue;}
     if (request.operation === 'prepareSpeaker') {
       fs.appendFileSync(path.join(directory, 'speaker.jsonl'), '{}\\n');
-      await wait(value => !value.holdSpeaker); reply({ speakerPrepared: true, reused: false }); continue;
+      await wait(value => !value.holdSpeaker); reply({ speakerPrepared: true, reused: false, protocolVersion: 6 }); continue;
     }
     if (request.operation === 'endRound') { reply({ roundEnded: true }); continue; }
     if (request.operation === 'detectSpeech') {
@@ -151,11 +152,11 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
             }),
           }
         : {}),
-      ...(options.firstSpeaker || options.voiceSend
+      ...(options.myVoice || options.voiceSend
         ? {
             speechInputSettingsStore: store({
               preferences: {
-                dictationFirstSpeaker: options.firstSpeaker ?? false,
+                dictationVoiceIds: options.myVoice ? ["me"] : null,
                 dictationVoiceSend: options.voiceSend ?? false,
               },
             }),
@@ -271,6 +272,25 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
         PI_CODING_AGENT_SESSION_DIR: "",
       },
     });
+    if (options.myVoice || native) {
+      // Isolate test profiles from the OS keychain. No personal data, only synthetic or public fixtures.
+      await application.evaluate(({ safeStorage }) => {
+        safeStorage.isAsyncEncryptionAvailable = async () => true;
+        safeStorage.encryptStringAsync = async (value) => Buffer.from(value);
+        safeStorage.decryptStringAsync = async (value) => ({
+          result: value.toString(),
+          shouldReEncrypt: false,
+        });
+      });
+      if (options.myVoice)
+        await writeFile(
+          join(dictation, "voices.enc"),
+          JSON.stringify({
+            version: 1,
+            voices: [{ id: "me", name: "My voice", embedding: Array(256).fill(1 / 16) }],
+          }),
+        );
+    }
     if (options.silentOutput) {
       try {
         await useSilentAudioOutput(await application.firstWindow());

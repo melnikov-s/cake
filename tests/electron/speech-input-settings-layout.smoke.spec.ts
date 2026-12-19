@@ -44,12 +44,17 @@ for (const theme of ["dark", "light"] as const) {
       await expect(disclosure).toHaveAttribute("aria-controls", "advanced-voice-settings");
       await expect(advanced).toHaveCount(0);
       await expect(sensitivity).toBeVisible();
-      const speakerFilter = section.getByRole("switch", {
-        name: "Filter dictation to the first speaker",
-      });
-      await expect(speakerFilter).not.toBeChecked();
+      const speakerFilter = page.getByRole("button", { name: "Only my voice", exact: true });
+      await expect(speakerFilter).toHaveAttribute("aria-pressed", "false");
       await speakerFilter.press("Space");
-      await expect(speakerFilter).toBeChecked();
+      await expect(speakerFilter).toHaveAttribute("aria-pressed", "true");
+      await page.getByRole("button", { name: "Add voice sample" }).click();
+      const voices = page.locator("#setting-dictation-voices");
+      await expect(voices.getByRole("button", { name: "Record sample" })).toBeVisible();
+      await voices.screenshot({
+        path: join(repositoryRoot, ".visual-captures", `voice-enrollment-${theme}.png`),
+      });
+      await voices.getByRole("button", { name: "Cancel" }).click();
       await disclosure.focus();
       await disclosure.press("Enter");
       await expect(disclosure).toHaveAttribute("aria-expanded", "true");
@@ -150,7 +155,7 @@ for (const theme of ["dark", "light"] as const) {
       };
       await expect.poll(preferences).toEqual({
         ...defaultSpeechInputPreferences,
-        dictationFirstSpeaker: true,
+        dictationVoiceIds: ["me"],
         speechStartThreshold: 0.65,
         speechContinueThreshold: 0.05,
         shortCommands: false,
@@ -162,8 +167,10 @@ for (const theme of ["dark", "light"] as const) {
         );
       }
       await expect(shortCommands).toBeChecked();
-      await expect(speakerFilter).not.toBeChecked();
-      await expect.poll(preferences).toEqual(defaultSpeechInputPreferences);
+      await expect(speakerFilter).toHaveAttribute("aria-pressed", "true");
+      await expect
+        .poll(preferences)
+        .toEqual({ ...defaultSpeechInputPreferences, dictationVoiceIds: ["me"] });
       expect(
         await application.evaluate(({ BrowserWindow }) =>
           BrowserWindow.getAllWindows().every(

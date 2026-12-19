@@ -115,7 +115,7 @@ export class ScreenCaptureAttachmentStore extends Store<{
         deviceId: dictation.deviceId,
         textProcessingMode: dictation.textProcessingMode,
         recognition: speechRecognitionSettings(speech),
-        firstSpeaker: speech.dictationFirstSpeaker,
+        voiceIds: speech.dictationVoiceIds,
       },
       projects: this.props.projects.orderedProjectPaths.map((path) => {
         // Preserve sidebar ordering, including collapsed descendants. Unsent pane

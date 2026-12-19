@@ -184,16 +184,26 @@ async function executeAgentSettings(
     case "settings.dictation.vocabulary.change":
       dictation();
       return client.dictation.changeVocabulary(invocation.arguments, options);
-    case "settings.dictation.get":
-      return dictationView();
+    case "settings.dictation.get": {
+      const view = dictationView();
+      const { voices } = await client.dictation.listVoices(options);
+      return { ...view, enrolledVoiceIds: voices.map(({ id }) => id) };
+    }
     case "settings.dictation.update": {
       const store = dictation();
       const input = invocation.arguments;
       // These window preferences remain editable in UI during native installation/error.
       switch (input.action) {
-        case "first-speaker":
-          settings.speechInput.setDictationFirstSpeaker(input.enabled);
+        case "voices": {
+          if (input.voiceIds?.length) {
+            const { voices } = await client.dictation.listVoices(options);
+            signal.throwIfAborted();
+            if (input.voiceIds.some((id) => !voices.some((voice) => voice.id === id)))
+              throw new Error("Choose enrolled voice IDs from settings.dictation.get.");
+          }
+          settings.speechInput.setDictationVoiceIds(input.voiceIds);
           return dictationView();
+        }
         case "voice-submit":
           if (input.phrase !== undefined) settings.speechInput.setDictationSendPhrase(input.phrase);
           settings.speechInput.setDictationVoiceSend(input.enabled);

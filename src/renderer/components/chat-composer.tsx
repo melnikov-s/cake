@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import { Composer, ComposerToolbar } from "@/components/ai-elements/composer";
+import { ComposerVoiceSample } from "./settings-dictation-voices";
 import { ChatConfigurationSelector } from "@/components/chat-configuration-selector";
 import type { ChatConfigurationStore } from "../stores/ChatConfigurationStore";
 import { cn } from "@/lib/utils";
@@ -100,6 +101,7 @@ export const ChatComposer = observer(function ChatComposer({
                   {accessoryNode}
                   {dictationNode}
                   {toolbarLeading}
+                  <ComposerVoiceSample />
                   {configuration && <ChatConfigurationSelector configuration={configuration} />}
                 </div>
               )}

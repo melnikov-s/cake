@@ -1596,7 +1596,7 @@ describe("Project Session conversation mode", () => {
       screen.queryByText("Listening", { selector: '[data-slot="dictation-indicator"]' }),
     ).toBeNull();
     const opens = vi.mocked(f.microphone.open).mock.calls.length;
-    act(() => f.root.speechInputSettingsStore.setDictationFirstSpeaker(true));
+    act(() => f.root.speechInputSettingsStore.setDictationVoiceIds(["me"]));
     await f.frames(0.1, 8);
     expect((input as HTMLTextAreaElement).value).toBe("Recognized speech");
     expect(f.transcribe.mock.lastCall?.[0]).not.toHaveProperty("speakerRoundId");

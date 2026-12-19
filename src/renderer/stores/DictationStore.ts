@@ -18,6 +18,7 @@ import { encodePcm, type Microphone, type MicrophoneCapture } from "../dictation
 import { openSpeechCapture, SpeechCaptureBacklogError } from "../dictation/speech-capture";
 import { recordVoiceDiagnostic } from "../speech/diagnostics";
 import { createReusableMicrophone } from "../dictation/reusable-microphone";
+import { DictationVoicesStore } from "./DictationVoicesStore";
 import { DictationVocabularyStore } from "./DictationVocabularyStore";
 import type { ProvisionalTextSpan } from "../dictation/provisional-text";
 
@@ -45,10 +46,9 @@ interface Utterance {
   bounded: boolean;
   voiceCommand: boolean;
   id: string;
-  speakerFilter: boolean;
+  voiceIds: readonly string[] | null;
   speakerRoundId?: string;
   roundSent: boolean;
-  batchSamples: number;
   target: DictationTarget;
   controller: AbortController;
   capture?: MicrophoneCapture;
@@ -84,8 +84,12 @@ type StartReason =
   | "speaker-filter";
 const attemptId = () => crypto.randomUUID().slice(0, 8);
 const DICTATION_BATCH_SAMPLES = 12_800;
-// Submit the 400 ms lookahead without waiting for another full recognition block.
-const SEPARATION_BATCH_SAMPLES = 6_400;
+function sameVoices(a: readonly string[] | null, b: readonly string[] | null) {
+  return (
+    a === b ||
+    (a !== null && b !== null && a.length === b.length && a.every((id, i) => id === b[i]))
+  );
+}
 const CLEANUP_SILENCE_SAMPLES = 3 * 16_000;
 // Match SpeechGate's quiet endpoint, not utility cleanup's longer thinking pause.
 const VOICE_UTTERANCE_SILENCE_SAMPLES = 1.5 * 16_000;
@@ -179,7 +183,11 @@ export class DictationStore extends Store<{
   private modelLoad: { promise: Promise<void>; controller: AbortController } | undefined;
   /** Launch-only warmup of the opt-in speaker models; independent of any capture. */
   private speakerPreload:
-    | { promise: ReturnType<Client["dictation"]["prepareSpeaker"]>; controller: AbortController }
+    | {
+        voiceIds: readonly string[];
+        promise: ReturnType<Client["dictation"]["prepareSpeaker"]>;
+        controller: AbortController;
+      }
     | undefined;
   /** A background preload failed with no capture waiting; the next field focus shows it. */
   private preloadFailure: unknown;
@@ -205,10 +213,14 @@ export class DictationStore extends Store<{
       const filtersEnabled = preferences.dictationDiscardFilters.length > 0;
       const phase = this.phase;
       untracked(() => {
-        if (!preferences.dictationFirstSpeaker) this.cancelSpeakerPreload();
+        if (
+          this.speakerPreload &&
+          !sameVoices(preferences.dictationVoiceIds, this.speakerPreload.voiceIds)
+        )
+          this.cancelSpeakerPreload();
         const run = this.utterance;
         if (!run || run.finishing || (phase !== "preparing" && phase !== "listening")) return;
-        if (preferences.dictationFirstSpeaker !== run.speakerFilter) {
+        if (!sameVoices(preferences.dictationVoiceIds, run.voiceIds)) {
           // Seal only the visible draft. Do not flush old-policy audio or let a late
           // hypothesis revise the insertion after the new round starts.
           void this.start(run.target, "speaker-filter");
@@ -234,6 +246,22 @@ export class DictationStore extends Store<{
         this.endUtterance(false, "disposed");
         this.installation?.abort();
       };
+    });
+  }
+
+  @child get voices() {
+    return createStore(DictationVoicesStore, {
+      client: this.props.client,
+      preferences: this.props.preferences,
+      microphone: this.props.microphone,
+      deviceId: () => this.deviceId,
+      pause: () => this.pauseCapture("enrollment"),
+      beforeRecord: async () => {
+        this.pauseCapture("enrollment");
+        this.cancelSpeakerPreload();
+        await this.props.beforeCapture?.();
+        this.claimCapture();
+      },
     });
   }
 
@@ -535,21 +563,22 @@ export class DictationStore extends Store<{
       if (!this.utterance && this.phase !== "error") this.preloadFailure = error;
       return;
     }
+    const voiceIds = this.props.preferences.values.dictationVoiceIds;
     if (
       reason === "launch" &&
       revision === this.modeRevision &&
       !this.signal.aborted &&
-      this.props.preferences.values.dictationFirstSpeaker &&
+      voiceIds?.length &&
       !this.speakerPreload
     )
-      void this.preloadSpeaker(attempt);
+      void this.preloadSpeaker(attempt, voiceIds);
   }
-  private async preloadSpeaker(attempt: string) {
+  private async preloadSpeaker(attempt: string, voiceIds: readonly string[]) {
     const controller = new AbortController();
     const startedAt = performance.now();
     this.trace("speaker-prepare-requested", { attempt, reason: "launch" });
-    const promise = this.prepareSpeaker(controller.signal);
-    const preload = { promise, controller };
+    const promise = this.prepareSpeaker(voiceIds, controller.signal);
+    const preload = { voiceIds, promise, controller };
     this.speakerPreload = preload;
     try {
       const { reused } = await promise;
@@ -752,7 +781,7 @@ export class DictationStore extends Store<{
       run.target.begin();
     } else if (this.state?.status === "ready") void this.start(this.target, "edit");
   }
-  private async prepareSpeaker(owner: AbortSignal) {
+  private async prepareSpeaker(voiceIds: readonly string[], owner: AbortSignal) {
     const deadline = new AbortController();
     const signal = AbortSignal.any([this.signal, owner, deadline.signal]);
     signal.throwIfAborted();
@@ -772,7 +801,10 @@ export class DictationStore extends Store<{
     const abort = () => cancelled.reject(signal.reason);
     signal.addEventListener("abort", abort, { once: true });
     try {
-      return await Promise.race([cancelled.promise, this.props.client.prepareSpeaker({ signal })]);
+      return await Promise.race([
+        cancelled.promise,
+        this.props.client.prepareSpeaker({ voiceIds }, { signal }),
+      ]);
     } finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
@@ -802,9 +834,8 @@ export class DictationStore extends Store<{
         ) || this.props.preferences.values.dictationDiscardFilters.length > 0,
       voiceCommand: false,
       id: crypto.randomUUID(),
-      speakerFilter: this.props.preferences.values.dictationFirstSpeaker,
+      voiceIds: this.props.preferences.values.dictationVoiceIds,
       roundSent: false,
-      batchSamples: DICTATION_BATCH_SAMPLES,
       target,
       controller: new AbortController(),
       chunks: [],
@@ -828,14 +859,20 @@ export class DictationStore extends Store<{
       field: target.id,
       reason,
       voiceSubmit: !!run.sendPhrase,
-      speakerFilter: run.speakerFilter,
+      speakerFilter: run.voiceIds !== null,
       retry: this.recoveryAttempt || undefined,
     });
     const since = (from: number) => Math.round(performance.now() - from);
     try {
       await this.props.beforeCapture?.();
       if (this.utterance !== run) return;
-      let speakerPreload = run.speakerFilter ? this.speakerPreload : undefined;
+      if (run.voiceIds?.length === 0) {
+        this.reportError(
+          new Error("Select or record a voice in Voice & Dictation settings before dictating."),
+        );
+        return;
+      }
+      let speakerPreload = run.voiceIds ? this.speakerPreload : undefined;
       // A speaker preload already has a prepared recognizer. Don't queue a model check
       // behind it. Otherwise prepare (idempotent when warm) in case voice mode released it.
       if (!speakerPreload) {
@@ -845,16 +882,15 @@ export class DictationStore extends Store<{
         // Logged even when superseded: a finished load with no later step pinpoints the stall.
         this.trace("model-load-finished", { attempt: run.attempt, elapsedMs: since(loading) });
         if (this.utterance !== run) return;
-        if (run.speakerFilter) speakerPreload = this.speakerPreload;
+        if (run.voiceIds) speakerPreload = this.speakerPreload;
       }
-      if (run.speakerFilter) {
+      if (run.voiceIds) {
         this.trace("speaker-prepare-requested", speakerPreload ? { reason: "joined" } : {});
         const preparing = performance.now();
         try {
-          const { reused, separationTrial } = await (speakerPreload?.promise ??
-            this.prepareSpeaker(run.controller.signal));
+          const { reused } = await (speakerPreload?.promise ??
+            this.prepareSpeaker(run.voiceIds, run.controller.signal));
           if (this.utterance !== run) return;
-          if (separationTrial) run.batchSamples = SEPARATION_BATCH_SAMPLES;
           this.trace("speaker-prepare-finished", {
             elapsedMs: since(preparing),
             reused,
@@ -945,7 +981,8 @@ export class DictationStore extends Store<{
             );
             return;
           }
-          if (run.samples >= run.batchSamples && !run.pending && !run.finishing) this.pump(run);
+          if (run.samples >= DICTATION_BATCH_SAMPLES && !run.pending && !run.finishing)
+            this.pump(run);
         },
       );
       this.trace("mic-opened", { attempt: run.attempt, elapsedMs: since(opening) });
@@ -971,7 +1008,8 @@ export class DictationStore extends Store<{
     const text = await this.props.client.transcribe(
       {
         utteranceId,
-        ...(run.speakerRoundId && { speakerRoundId: run.speakerRoundId }),
+        ...(run.speakerRoundId &&
+          run.voiceIds && { speakerRoundId: run.speakerRoundId, voiceIds: run.voiceIds }),
         pcm: encodePcm(chunks),
         final,
         settings: run.settings,
@@ -1080,7 +1118,7 @@ export class DictationStore extends Store<{
       // No audio crosses this acoustic boundary, even during a long quiet period.
       run.chunks = [];
       run.samples = 0;
-    } else if (run.samples >= run.batchSamples) await this.transcribe(run, false);
+    } else if (run.samples >= DICTATION_BATCH_SAMPLES) await this.transcribe(run, false);
   }
   setTextProcessingMode(mode: TextProcessingMode): void {
     this.textProcessingMode = mode;
@@ -1156,7 +1194,7 @@ export class DictationStore extends Store<{
       .finally(() => {
         run.pending = undefined;
         if (this.utterance === run && !run.finishing) {
-          if (run.samples >= run.batchSamples) this.pump(run);
+          if (run.samples >= DICTATION_BATCH_SAMPLES) this.pump(run);
           else this.scheduleCleanup(run);
         }
       });

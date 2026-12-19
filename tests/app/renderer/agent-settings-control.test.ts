@@ -1053,7 +1053,11 @@ describe("Agent Settings through the real application-control/Client/domain boun
     const boundary = {
       desktopHost: { current: async () => ({ kind: "local" as const }), select },
       desktopSharing: { configure },
-      dictation: { release, setModelPath },
+      dictation: {
+        release,
+        setModelPath,
+        listVoices: async () => ({ voices: [{ id: "me", name: "Private" }] }),
+      },
       speechOutput: { setVoice, listVoices },
     };
     const client = createTestClient(boundary);
@@ -1179,15 +1183,22 @@ describe("Agent Settings through the real application-control/Client/domain boun
         Object.keys(defaultSpeechInputPreferences).sort(),
       );
       expect(await call("settings.dictation.get")).toMatchObject({
-        value: { speechInput: defaultSpeechInputPreferences },
+        value: { speechInput: defaultSpeechInputPreferences, enrolledVoiceIds: ["me"] },
       });
       origin.root.dictationStore.busy = true;
       origin.root.dictationStore.error = "Native model unavailable";
-      await call("settings.dictation.update", { action: "first-speaker", enabled: true });
+      await call("settings.dictation.update", { action: "voices", voiceIds: ["me"] });
       expect(await call("settings.dictation.get")).toMatchObject({
-        value: { speechInput: { dictationFirstSpeaker: true } },
+        value: { speechInput: { dictationVoiceIds: ["me"] } },
       });
-      expect(otherWindow.root.speechInputSettingsStore.values.dictationFirstSpeaker).toBe(false);
+      expect(otherWindow.root.speechInputSettingsStore.values.dictationVoiceIds).toBeNull();
+      await expect(
+        call("settings.dictation.update", {
+          action: "voices",
+          voiceIds: ["00000000-0000-4000-8000-000000000001"],
+        }),
+      ).rejects.toThrow("enrolled voice IDs");
+      expect(origin.root.speechInputSettingsStore.values.dictationVoiceIds).toEqual(["me"]);
       await call("settings.dictation.update", {
         action: "voice-submit",
         enabled: true,
@@ -1256,8 +1267,12 @@ describe("Agent Settings through the real application-control/Client/domain boun
           value: "loud",
         }),
       ).rejects.toThrow();
+      await call("settings.dictation.update", { action: "voices", voiceIds: [] });
       await call("settings.dictation.update", { action: "reset-speech-input" });
-      expect(origin.root.speechInputSettingsStore.values).toEqual(defaultSpeechInputPreferences);
+      expect(origin.root.speechInputSettingsStore.values).toEqual({
+        ...defaultSpeechInputPreferences,
+        dictationVoiceIds: [],
+      });
       await call("settings.dictation.update", { action: "processing", mode: "utility" });
       expect(origin.root.dictationStore.textProcessingMode).toBe("utility");
       expect(origin.root.dictationStore.error).toBe("Native model unavailable");

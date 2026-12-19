@@ -62,7 +62,10 @@ export class SettingsStore extends Store<SettingsStoreProps> {
           void this.mcp.load();
         } else if (page === "widget-packages") void this.widgetPackages.load();
         else if (page === "runtime") void this.providers.loadExtensions();
-        else if (page === "voice" && !this.props.browserHost) void this.dictation.refreshDevices();
+        else if (page === "voice" && !this.props.browserHost) {
+          void this.dictation.refreshDevices();
+          void this.dictation.voices.refresh();
+        }
       });
     });
   }

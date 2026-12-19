@@ -4,6 +4,7 @@ import type { DictationStore } from "../stores/DictationStore";
 import type { CakePromptSettingsStore } from "../stores/CakePromptSettingsStore";
 import type { SpeechCleanupSettingsStore } from "../stores/SpeechCleanupSettingsStore";
 import { defaultCakePrompts } from "../../contracts/application/cake-prompt-defaults";
+import { SettingsDictationVoices } from "./settings-dictation-voices";
 import { SettingsDictationVocabulary } from "./settings-dictation-vocabulary";
 import { SettingsPromptField } from "./settings/settings-prompt-field";
 import { SettingsToggle } from "./settings/settings-toggle";
@@ -174,6 +175,7 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
             </Button>
           </div>
         </div>
+        <SettingsDictationVoices store={store.voices} />
         <SettingsDictationVocabulary store={store} />
         <div className="grid gap-1.5 px-3.5 py-2.5">
           <Textarea

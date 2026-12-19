@@ -2062,7 +2062,7 @@ describe("Dictation writing-field workflow", () => {
       children: {
         ...restored.children,
         speechInputSettingsStore: {
-          state: { preferences: { dictationFirstSpeaker: true } },
+          state: { preferences: { dictationVoiceIds: ["me"] } },
           children: {},
         },
       },
@@ -2135,27 +2135,23 @@ describe("Dictation writing-field workflow", () => {
       },
     );
 
-    it.each([true, false])(
-      "uses short capture batches only when the separation trial is active (%s)",
-      async (active) => {
-        using f = launch(Promise.resolve(), restoredWithFilter);
-        f.prepareSpeaker.mockResolvedValue({
-          reused: false,
-          ...(active && { separationTrial: true }),
-        });
-        await f.user.click(message());
-        listening();
-        await f.audio.push(new Float32Array(6_400).fill(0.1));
-        if (active) {
-          expect(f.requests).toHaveLength(1);
-          expect(f.requests[0]?.audio.speakerRoundId).toBeTruthy();
-        } else {
-          expect(f.requests).toHaveLength(0);
-          await f.audio.push(new Float32Array(6_400).fill(0.1));
-          expect(f.requests).toHaveLength(1);
-        }
-      },
-    );
+    it("blocks legacy first-speaker opt-ins until voices are selected", async () => {
+      using f = launch(Promise.resolve(), {
+        ...restored,
+        children: {
+          ...restored.children,
+          speechInputSettingsStore: {
+            state: { preferences: { dictationFirstSpeaker: true } },
+            children: {},
+          },
+        },
+      });
+      await f.user.click(message());
+      expect(f.root.speechInputSettingsStore.values.dictationVoiceIds).toEqual([]);
+      expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+      expect(f.prepareSpeaker).not.toHaveBeenCalled();
+      expect(f.root.dictationStore.error).toMatch(/Select or record/);
+    });
 
     it("muting during a joined speaker warmup prevents capture even when it completes", async () => {
       const speaker = deferred<{ reused: boolean }>();
@@ -2175,9 +2171,9 @@ describe("Dictation writing-field workflow", () => {
       using f = launch(Promise.resolve(), restoredWithFilter);
       f.prepareSpeaker.mockReturnValueOnce(speaker.promise);
       await f.user.click(message());
-      const signal = f.prepareSpeaker.mock.calls[0]?.[0]?.signal;
+      const signal = f.prepareSpeaker.mock.calls[0]?.[1]?.signal;
       expect(signal?.aborted).toBe(false);
-      await act(async () => f.root.speechInputSettingsStore.setDictationFirstSpeaker(false));
+      await act(async () => f.root.speechInputSettingsStore.setDictationVoiceIds(null));
       expect(signal?.aborted).toBe(true);
       listening();
       await act(async () => speaker.resolve({ reused: false }));
@@ -3736,11 +3732,99 @@ describe("Dictation writing-field workflow", () => {
     },
   );
 
+  it("enrolls one bounded sample at a time and manages allowed voices independently", async () => {
+    let voices: { id: string; name: string }[] = [];
+    const enrollVoice = vi.fn<Client["dictation"]["enrollVoice"]>(async ({ id, name }) => ({
+      voices: (voices = [...voices, { id, name }]),
+    }));
+    const renameVoice = vi.fn<Client["dictation"]["renameVoice"]>(async (voice) => ({
+      voices: (voices = voices.map((old) => (old.id === voice.id ? voice : old))),
+    }));
+    const deleteVoice = vi.fn<Client["dictation"]["deleteVoice"]>(async ({ id }) => ({
+      voices: (voices = voices.filter((v) => v.id !== id)),
+    }));
+    using f = renderDictation({
+      client: {
+        dictation: { listVoices: async () => ({ voices }), enrollVoice, deleteVoice, renameVoice },
+      },
+    });
+    const click = (name: string, index = 0) =>
+      f.user.click(screen.getAllByRole("button", { name })[index]!);
+    const selected = () => f.root.speechInputSettingsStore.values.dictationVoiceIds;
+    await click("Add voice sample");
+    expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+    await click("Record sample");
+    await f.audio.push(new Float32Array(1000));
+    await click("Stop recording");
+    expect(screen.getByText(/Speak for at least/)).toBeDefined();
+    await click("Record sample");
+    await f.audio.push(new Float32Array(32000).fill(0.25));
+    await click("Stop recording");
+    await click("Save sample");
+    expect(selected()).toEqual(["me"]);
+    await click("Add voice sample");
+    await click("Record sample");
+    await f.audio.push(new Float32Array(130000).fill(0.75));
+    expect(f.audio.tracks.at(-1)?.stop).toHaveBeenCalledOnce();
+    await click("Save sample");
+    const second = voices[1]!.id;
+    expect(selected()).toEqual(["me", second]);
+    const samples = enrollVoice.mock.calls.flatMap(([input]) =>
+      input.samples.map((encoded) => Buffer.from(encoded, "base64")),
+    );
+    expect(samples.map((sample) => sample.length)).toEqual([128000, 512000]);
+    expect(samples.map((sample) => sample.readFloatLE())).toEqual([0.25, 0.75]);
+    expect(f.requests).toHaveLength(0);
+    await click("Rename", 1);
+    fireEvent.change(screen.getByRole("textbox", { name: "Sample name" }), {
+      target: { value: "Soft" },
+    });
+    await click("Save name");
+    expect(renameVoice.mock.calls[0]![0]).toEqual({ id: second, name: "Soft" });
+    const toggle = screen.getByRole("switch", { name: "Include Soft" });
+    await f.user.click(toggle);
+    expect(selected()).toEqual(["me"]);
+    await f.user.click(toggle);
+    expect(selected()).toEqual(["me", second]);
+    await click("Re-record", 1);
+    await click("Record sample");
+    await click("Cancel");
+    expect(f.audio.tracks.at(-1)?.stop).toHaveBeenCalledOnce();
+    expect(enrollVoice).toHaveBeenCalledTimes(2);
+    await click("Delete", 1);
+    await click("Delete");
+    expect(deleteVoice.mock.calls[0]![0]).toEqual({ id: second });
+    expect(selected()).toEqual(["me"]);
+    await click("Delete");
+    await click("Delete");
+    expect(selected()).toEqual([]);
+  });
+
+  it("passes the same selected voices for interim speech and the final submit command", async () => {
+    const transcribe = vi.fn<Client["dictation"]["transcribe"]>(async (input) =>
+      input.final ? "send it" : "",
+    );
+    using f = renderDictation({ client: { dictation: { transcribe } } });
+    const voiceIds = ["me", crypto.randomUUID()];
+    act(() => f.root.speechInputSettingsStore.setDictationVoiceIds(voiceIds));
+    await voiceSend(f);
+    await f.user.type(message(), "Typed draft");
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
+    await f.audio.push(new Float32Array(49_152));
+    await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
+    expect(f.prepareSpeaker.mock.calls[0]![0]).toEqual({ voiceIds });
+    expect(transcribe.mock.calls.some(([audio]) => audio.final)).toBe(true);
+    for (const [audio] of transcribe.mock.calls) {
+      expect(audio.speakerRoundId).toBeTruthy();
+      expect(audio.voiceIds).toEqual(voiceIds);
+    }
+  });
+
   it("waits for speaker preparation before opening the mic or admitting frames", async () => {
     using f = renderDictation();
     const ready = deferred<{ reused: boolean }>();
     f.prepareSpeaker.mockReturnValueOnce(ready.promise);
-    f.root.speechInputSettingsStore.setDictationFirstSpeaker(true);
+    f.root.speechInputSettingsStore.setDictationVoiceIds(["me"]);
     await f.user.click(mode());
     expect(f.prepareSpeaker).not.toHaveBeenCalled(); // Unowned ASR preload doesn't warm speaker models.
     await f.user.click(message());
@@ -3767,14 +3851,14 @@ describe("Dictation writing-field workflow", () => {
       using f = renderDictation();
       const ready = deferred<{ reused: boolean }>();
       f.prepareSpeaker.mockReturnValueOnce(ready.promise);
-      f.root.speechInputSettingsStore.setDictationFirstSpeaker(true);
+      f.root.speechInputSettingsStore.setDictationVoiceIds(["me"]);
       await f.user.click(mode());
       await f.user.click(message());
       expect(f.audio.getUserMedia).not.toHaveBeenCalled();
-      const signal = f.prepareSpeaker.mock.calls[0]?.[0]?.signal;
+      const signal = f.prepareSpeaker.mock.calls[0]?.[1]?.signal;
       expect(signal?.aborted).toBe(false);
       if (action === "filter-off")
-        await act(async () => f.root.speechInputSettingsStore.setDictationFirstSpeaker(false));
+        await act(async () => f.root.speechInputSettingsStore.setDictationVoiceIds(null));
       else f.otherWindow({ claim: true });
       expect(signal?.aborted).toBe(true);
       // The unfiltered capture must not await the canceled preparation.
@@ -3803,14 +3887,14 @@ describe("Dictation writing-field workflow", () => {
     using f = renderDictation();
     const stalled = deferred<{ reused: boolean }>();
     f.prepareSpeaker.mockReturnValueOnce(stalled.promise);
-    f.root.speechInputSettingsStore.setDictationFirstSpeaker(true);
+    f.root.speechInputSettingsStore.setDictationVoiceIds(["me"]);
     await f.user.click(mode());
     vi.useFakeTimers();
     await act(async () => message().focus());
     await advanceRecovery(DICTATION_SPEAKER_PREPARATION_TIMEOUT_MS + 5000);
-    expect(f.prepareSpeaker.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
+    expect(f.prepareSpeaker.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
     expect(
-      screen.getByText(/First-speaker filter preparation timed out.*turn off/, {
+      screen.getByText(/Voice filter preparation timed out.*selected voices/, {
         selector: "[role=status]",
       }),
     ).toBeDefined();
@@ -3838,8 +3922,8 @@ describe("Dictation writing-field workflow", () => {
       },
     });
     render(<SettingsSpeechInputSection store={f.root.speechInputSettingsStore} />);
-    const filter = screen.getByRole("switch", { name: "Filter dictation to the first speaker" });
-    expect(filter.getAttribute("aria-checked")).toBe("false");
+    const filter = screen.getByRole("button", { name: "Only my voice" });
+    expect(filter.getAttribute("aria-pressed")).toBe("false");
     await f.user.click(mode());
     await f.user.type(message(), "Typed draft");
     const speak = () => f.audio.push(new Float32Array(12_800).fill(0.1));
@@ -3859,7 +3943,7 @@ describe("Dictation writing-field workflow", () => {
     await f.recognize(2, "Filtered speech");
     await speak();
 
-    await f.user.click(filter);
+    await f.user.click(screen.getByRole("button", { name: "Everyone" }));
     await waitFor(listening);
     await f.recognize(3, "Late filtered speech");
     expect(endRound).toHaveBeenCalledExactlyOnceWith({ speakerRoundId: firstRound });
@@ -3884,7 +3968,7 @@ describe("Dictation writing-field workflow", () => {
   it("keeps the speaker across a manual text edit and resets the round on Escape", async () => {
     const endRound = vi.fn<Client["dictation"]["endRound"]>(async () => undefined);
     using f = renderDictation({ composerFocusEnabled: true, client: { dictation: { endRound } } });
-    f.root.speechInputSettingsStore.setDictationFirstSpeaker(true);
+    f.root.speechInputSettingsStore.setDictationVoiceIds(["me"]);
     await f.user.click(mode());
     await f.user.click(message());
     await f.audio.push(new Float32Array(12_800).fill(0.1));

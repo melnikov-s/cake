@@ -16,6 +16,7 @@ export const captureRouting: CapturePreferences = {
   dictation: {
     enabled: false,
     muted: false,
+    voiceIds: null,
     deviceId: "",
     textProcessingMode: "raw",
     recognition: {

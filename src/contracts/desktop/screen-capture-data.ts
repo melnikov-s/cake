@@ -1,5 +1,9 @@
 import { Schema } from "effect";
-import { SpeechRecognitionSettings, TextProcessingMode } from "../dictation/dictation-data";
+import {
+  DictationVoiceIds,
+  SpeechRecognitionSettings,
+  TextProcessingMode,
+} from "../dictation/dictation-data";
 import { ProjectIcon, SessionLabel } from "../application/application-data";
 import { WorktreeRecord, WorktreeCatalogEntry } from "../worktrees/managed-worktree-data";
 import { ImportedColorTheme } from "../themes/color-theme";
@@ -77,7 +81,7 @@ export const CapturePreferences = Schema.Struct({
     deviceId: Schema.String,
     textProcessingMode: TextProcessingMode,
     recognition: SpeechRecognitionSettings,
-    firstSpeaker: Schema.optionalKey(Schema.Boolean),
+    voiceIds: Schema.optionalKey(Schema.NullOr(DictationVoiceIds)),
   }),
   defaultDestination: Schema.optionalKey(CaptureDestination),
   autoOpenNote: Schema.optionalKey(Schema.Boolean),

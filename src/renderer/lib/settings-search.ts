@@ -235,9 +235,10 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
             keywords: "voice microphone speech Parakeet download model recognition local",
           },
           {
-            label: "Filter dictation to the first speaker",
-            targetId: "setting-dictation-first-speaker",
-            keywords: "speech voice background noise overlap speaker filter",
+            label: "Allowed voices",
+            targetId: "setting-dictation-voices",
+            keywords:
+              "dictation speech only my voice selected voices everyone background noise overlap speaker filter enroll record add voice sample rename delete",
           },
           {
             label: "Submit message by voice",

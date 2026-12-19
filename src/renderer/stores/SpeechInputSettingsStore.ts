@@ -20,8 +20,8 @@ export class SpeechInputSettingsStore extends Store {
   setShortCommands(enabled: boolean): void {
     this.preferences = { ...this.values, shortCommands: enabled };
   }
-  setDictationFirstSpeaker(enabled: boolean): void {
-    this.preferences = { ...this.values, dictationFirstSpeaker: enabled };
+  setDictationVoiceIds(dictationVoiceIds: readonly string[] | null): void {
+    this.preferences = { ...this.values, dictationVoiceIds };
   }
   setDictationVoiceSend(enabled: boolean): void {
     this.preferences = { ...this.values, dictationVoiceSend: enabled };
@@ -56,6 +56,9 @@ export class SpeechInputSettingsStore extends Store {
     };
   }
   reset(): void {
-    this.preferences = normalizeSpeechInputPreferences();
+    // Reset speech tuning without widening the separate Allowed voices policy.
+    this.preferences = normalizeSpeechInputPreferences({
+      dictationVoiceIds: this.values.dictationVoiceIds,
+    });
   }
 }

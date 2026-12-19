@@ -112,7 +112,8 @@ export class ScreenCaptureOverlayStore extends Store<{
           minimumSpeechMs: recognition.minimumSpeechMs,
           prerollMs: recognition.prerollMs,
           maximumUtteranceSeconds: recognition.maximumUtteranceSeconds,
-          dictationFirstSpeaker: voice.firstSpeaker === true,
+          // An older relay may strip the selection. Only explicit null allows everyone.
+          dictationVoiceIds: voice.voiceIds === undefined ? [] : voice.voiceIds,
         };
         // Seed mute before annotation focus can start capture. The live shared observation
         // may have arrived during snapshot loading; never overwrite it with older routing.

@@ -24,11 +24,11 @@ async function clickOutsideComposer(page: Page) {
 test("first focus joins the launch speaker warmup before opening the microphone", async ({}, testInfo) => {
   const { root, model, configure, launch } = await dictationFixture({
     dictationEnabled: true,
-    firstSpeaker: true,
+    myVoice: true,
   });
   try {
-    await configure({ ready: true, holdSpeaker: true, speech: false });
     const application = await launch();
+    await configure({ ready: true, holdSpeaker: true, speech: false });
     try {
       const page = await application.firstWindow();
       const speakerRequests = () => readFile(join(model, "speaker.jsonl"), "utf8").catch(() => "");
@@ -47,6 +47,42 @@ test("first focus joins the launch speaker warmup before opening the microphone"
         body: await indicator.screenshot(),
         contentType: "image/png",
       });
+    } finally {
+      await application.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("adds an allowed sample directly from the composer without losing the draft", async () => {
+  const { root, configure, launch } = await dictationFixture({
+    dictationEnabled: true,
+    myVoice: true,
+    silentOutput: true,
+  });
+  try {
+    const application = await launch();
+    try {
+      await configure({ ready: true, speech: false });
+      const page = await application.firstWindow();
+      await openSession(page, "Explain this");
+      const composer = page.getByRole("combobox", { name: "Message", exact: true });
+      await composer.fill("Keep this typed draft");
+      await page.getByRole("button", { name: "Add voice sample" }).click();
+      const dialog = page.getByRole("dialog", { name: "Allowed voices" });
+      await dialog.getByRole("textbox", { name: "Sample name" }).fill("Near microphone");
+      await dialog.getByRole("button", { name: "Record sample" }).click();
+      await expect(dialog.getByText(/^[2-7]\.\d \/ 8 s$/)).toBeVisible({ timeout: 10000 });
+      await dialog.getByRole("button", { name: "Stop recording" }).click();
+      await dialog.getByRole("button", { name: "Save sample" }).click();
+      await expect(dialog.getByRole("switch", { name: "Include Near microphone" })).toBeChecked();
+      await expect(dialog.getByRole("switch", { name: "Include My voice" })).toBeChecked();
+      await dialog
+        .locator("#setting-dictation-voices")
+        .screenshot({ path: join(".visual-captures", "allowed-voices.png") });
+      await dialog.getByRole("button", { name: "Done" }).click();
+      await expect(composer).toHaveValue("Keep this typed draft");
     } finally {
       await application.close();
     }
