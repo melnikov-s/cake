@@ -77,6 +77,21 @@ it("enforces the existing 30-second inference deadline with a typed timeout and 
   expect(native.processes[0]!.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
 });
 
+it.each([undefined, 5])(
+  "rejects first-speaker helpers with protocol %s",
+  async (protocolVersion) => {
+    const active = await readyWorker();
+    const helper = native.processes[0]!;
+    const preparing = active.prepareSpeaker([Array(256).fill(0.0625)]);
+    helper.stdout.write(
+      `${JSON.stringify({ speakerPrepared: true, reused: true, protocolVersion })}\n`,
+    );
+    await expect(preparing).rejects.toThrow("Invalid response");
+    expect(helper.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
+    await expect(active.prepare()).rejects.toThrow("Invalid response");
+  },
+);
+
 it("bounds real speaker preparation as a separate helper command", async () => {
   const active = await readyWorker();
   const process = native.processes[0]!;
@@ -104,7 +119,7 @@ it("sends enrollment and preparation to the native engine and omits IDs from aud
   helper.stdout.write(JSON.stringify({ embedding }) + "\n");
   await expect(enrolling).resolves.toEqual(embedding);
   const preparing = active.prepareSpeaker([embedding]);
-  helper.stdout.write('{"speakerPrepared":true,"reused":true}\n');
+  helper.stdout.write('{"speakerPrepared":true,"reused":true,"protocolVersion":6}\n');
   await expect(preparing).resolves.toEqual({ reused: true });
   const audio = { utteranceId: "field", pcm: "AAAAPw==", final: false, speakerRoundId: "round" };
   const recognition = active.transcribe({ ...audio, voiceIds: ["me"] });

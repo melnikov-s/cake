@@ -62,7 +62,12 @@ const WorkerReply = Schema.Union([
   Schema.Struct({ embedding: VoiceEmbedding }),
   Schema.Struct({ ready: Schema.Literal(true) }),
   Schema.Struct({ prepared: Schema.Literal(true) }),
-  Schema.Struct({ speakerPrepared: Schema.Literal(true), reused: Schema.Boolean }),
+  // Older helpers accept this command but ignore enrollment and follow the first speaker.
+  Schema.Struct({
+    speakerPrepared: Schema.Literal(true),
+    reused: Schema.Boolean,
+    protocolVersion: Schema.Literal(6),
+  }),
   Schema.Struct({ text: Schema.String, speakerPassedSpeech: Schema.optionalKey(Schema.Boolean) }),
   Schema.Struct({ speech: Schema.Boolean }),
   Schema.Struct({ roundEnded: Schema.Literal(true) }),
