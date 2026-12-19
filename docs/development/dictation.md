@@ -27,31 +27,32 @@ pages, widgets or OS-wide typing. It requires Apple Silicon and macOS 14+.
    follows live shared mute updates; an already-observed update takes precedence
    over its initial routing snapshot.
 
-In **Settings → Voice & Dictation → Speech input**, turn on **Filter dictation to the
-first speaker** to keep only the first clear voice heard in each listening round,
-even if that voice is not yours. The switch is off by default, including on upgrade.
-When off, dictation uses ordinary recognition without loading or running the speaker models.
-When on, capture waits until both speaker models have loaded and completed one inference
-on a private non-speech probe. The probe never reaches recognition and cannot select a speaker.
-If both dictation and the filter are enabled at launch, Cake warms the speaker models
-right after loading the recognizer, without opening the microphone. A field focused
-while that warmup is running waits for it. The same helper reuses its warmed models
-without reusing the previous round's speaker. If preparation fails or times out during
-capture startup, dictation stays stopped. Use Retry or turn the filter off and retry.
-There is no setup phrase or saved speaker profile. Cake buffers the opening while it
-checks who is speaking, then recognizes the accepted opening as well as later matching
-speech. Speech without enough evidence (including very short first words on
-their own), detected overlap and uncertain matches can be omitted. The filter is not
-speaker authentication or a guarantee against background speech.
+### Allowed voices
 
-A round starts when a dictation field starts listening. Blur, thinking pauses, edits
-that start a new text insertion, and the quiet boundary used by spoken-send and discard
-rules do **not** pick a new speaker. Sending, Escape, muting, switching fields or chats,
-model changes, entering conversation mode, disabling dictation, and capture failure
-end the round. Changing the filter during capture also starts a new round: visible
-draft text stays, and pending audio from the previous round is dropped. Listening
-again starts with no speaker selected. Conversation mode
-continues to use its own unfiltered recognition path.
+Open **Settings → Voice & Dictation → Allowed voices** or **Add voice sample**
+from the dictation controls. Install Parakeet first. Record **one** 2–8 second example
+in a quiet room with the TV off. Speak naturally; the suggested sentence is optional.
+Save to enable it. For another speaking style, microphone distance or consenting person,
+add another sample. After a miss, record a new example without the competing sound.
+Each sample can be renamed, turned off, re-recorded or deleted independently.
+
+- **Everyone** (default) uses ordinary dictation without running speaker models.
+- **Only my voice** uses the first sample (“My voice”). Record yourself first.
+- **Selected voices** accepts a confident match to **any** enabled sample, without
+  requiring a match to the first one. Adding another example enables it alongside
+  the others. More samples can improve recall but also increase false accepts.
+
+No enabled samples in Selected voices, a missing selected sample, preparation failure
+or locked storage blocks filtered recognition. The former first-speaker opt-in starts
+blocked until you choose voices or explicitly select Everyone. Changing the selection
+starts a new listening round; visible text stays and old pending audio is dropped.
+Dictation commands, including spoken send, use the same filtered recognition.
+**Conversation mode** remains a separate unfiltered path.
+
+This is not authentication. Similar voices, replayed recordings, TV speech and
+imperfect separation may still produce text or trigger commands. Review the draft
+and leave spoken send off when testing. Short words, whispers and overlapping
+speech may be missed. Test with TV on **after** recording your example.
 
 Recognition re-decodes a bounded recent-audio window with fresh decoder state.
 Recent words and punctuation can change as more speech arrives, including across
@@ -83,59 +84,6 @@ On macOS, microphone denial can be repaired in **System Settings → Privacy & S
 → Microphone**, then by toggling dictation off/on. Restoring the enabled preference
 does not restore a recording: capture prepares only in an eligible focused field.
 
-## Try live dictation with the TV on
-
-The optional TV trial replaces the audio front end of **Filter dictation to the
-first speaker** when launched with `CAKE_DICTATION_TRIAL`. Without the trial setup,
-that switch still uses the bundled first-speaker filter. With the switch off,
-Cake uses ordinary local dictation regardless of the launch environment.
-
-This is a personal trial for Apple Silicon source builds. Cake does not bundle or
-fetch the trial's Python runtime or model weights. Follow the
-[offline experiment setup](../../tools/dictation-experiment/README.md#reproduce-on-apple-silicon)
-through the Python and weight setup (skip the corpus download for live use). Keep
-`venv/`, `ovfl/` and `convtasnet.bin` together in that trusted private scratch
-directory. From the checkout with the trial code:
-
-```sh
-cp tools/dictation-experiment/{live_separator,separator}.py "$scratch/"
-pnpm build:slim && pnpm build:dictation
-CAKE_DICTATION_TRIAL="$scratch" pnpm start
-```
-
-Use an absolute `$scratch` path. If you're using your usual profile, quit the old
-Cake instance before launching this build. Enable the existing dictation and
-first-speaker switches and use an unsent draft for the trial. Use Recognition text
-processing and leave spoken-send off while evaluating it.
-
-1. **Mute the TV before the first filtered capture.** Wait for **Listening**, then
-   speak naturally for several seconds. The first two seconds of audible frames
-   are for calibration, not dictated text. Keep speaking until you see text from
-   the remainder of the phrase. The desktop log's `Dictation TV trial` entry with
-   `status: enrolled` also confirms calibration.
-2. Stop that draft or clear the test text. With the TV playing, listen silently
-   first; then dictate a sentence over it. Try louder TV and a single short word
-   separately. Don't use commands or send anything based on tentative results.
-3. The reference stays in the warm worker's memory across draft/field changes.
-   Restart Cake to recalibrate (including if the TV was heard during calibration),
-   or turn first-speaker filtering off to return to ordinary dictation.
-
-This version splits mono audio into two tracks and forwards only a sufficiently
-confident match. It adds 400 ms of lookahead plus local inference; some short or
-mixed speech can still be dropped, and TV speech can still leak. Calibration needs
-one audible person and cannot distinguish a TV or another speaker automatically.
-No microphone audio or voiceprint is recorded, persisted, or uploaded by the
-trial. The setup fetches only public software/weights. The desktop log records
-metadata only.
-
-If the trial cannot start, times out or fails, Cake logs `Dictation TV trial
-unavailable` and uses the bundled first-speaker filter for the rest of that
-worker's lifetime. It does not pass unchecked input to the recognizer. A runtime
-handoff keeps existing text but can lose the small amount of audio buffered in the
-trial, and the stock filter may lock onto the TV. This fallback is not evidence
-that the trial is working. Restart after correcting the setup; turning off the
-first-speaker switch always bypasses both filters.
-
 ## Model installation and attribution
 
 Model selection is stored in `<Electron userData>/dictation/settings.json`; managed
@@ -160,29 +108,36 @@ Use the checked-in manifests for exact versions, sizes and checksums:
   (CNRS, MIT) and [WeSpeaker ResNet34-LM](https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM)
   (CC BY 4.0), about 13.8 MB total. Cake ships the unmodified conversions with
   FluidInference's `NOTICE.md` and `LICENSE`. The manifest pins and verifies each file.
+- [Separator notice](../../native/dictation/Separator-NOTICE.txt): Joris Cosentino’s
+  [Conv-TasNet Libri2Mix sep_clean 16 kHz](https://huggingface.co/JorisCos/ConvTasNet_Libri2Mix_sepclean_16k),
+  adapted to fixed-shape Core ML under CC BY-SA 4.0. The upstream notice says
+  BY-SA 3.0 and metadata says 4.0; section 4(b) of 3.0 allows adaptations under
+  a later version with the same license elements. Keep the attribution and
+  license with the separate model. The build verifies the checkpoint before
+  [conversion](../../native/dictation/convert-separator.py). Neither Python nor the
+  original checkpoint ships. No experimental VoiceFilter weights are used.
 
-Recognition, detection and speaker matching are offline after installation. The
-local helper keeps one round's anonymous speaker reference in memory, discarding it
-along with pending audio at the end of the round. Cake does not record, upload or log
-voiceprints or microphone audio. Submitting a draft and using optional utility cleanup
-are separate provider operations; utility cleanup receives accepted text only.
+Recognition, enrollment and filtering run offline. The helper checks enrollment
+for sustained speech, overlap and multiple predicted speakers; this cannot tell
+a lone TV presenter from a person speaking to the mic. The native process returns
+only a normalized 256-value WeSpeaker embedding. The main process encrypts names,
+IDs and embeddings with Electron safeStorage in `<userData>/dictation/voices.enc`
+(mode 0600); window preferences hold the selection IDs, not embeddings.
+No enrollment audio is saved to disk, uploaded or logged. Optional utility cleanup
+and submission are separate provider operations on accepted text.
 
-With the bundled first-speaker filter, the helper evaluates bounded windows (1.024 seconds of output plus up to 512 ms of
-context on either side). After selecting a speaker, it can recheck an isolated short burst
-using up to three seconds of earlier audio in the same text span. Recovery requires one
-speaker track, previously verified speech on that track, and a match to the same round
-reference. It does not pass detected overlap or add lookahead. If there is not enough
-speaker evidence, a short word can still be omitted.
-
-The filter gates audio **before** recognition; only verified samples reach Parakeet.
-Work runs on the recognition side of capture, in one speaker-inference
-slot, which can process the next window while recognition consumes the previous one.
-The existing eight-second capture backlog limit still fails visibly rather than building
-an unbounded queue or passing unchecked audio through. A document crash, reload or
-loss of its window terminates the round's worker if a normal reset cannot run.
-Desktop diagnostics record whether filtering was on, speaker preparation time and outcome,
-and whether the filter passed any speech in a round. These are metadata only, not audio,
-recognized text or speaker embeddings.
+For filtered input the helper separates **two** mono sources from 1.6 seconds of
+16 kHz PCM, with 400 ms on each side of the 800 ms center. Each enabled reference
+scores each sufficiently strong source independently. The normal cosine threshold
+is 0.42 with a margin of 0.08 over any competing track. A weaker 0.38 match needs
+a distinct second source and a margin of 0.25. For an isolated 200–450 ms burst
+with quiet on both sides and no strong second track, Cake retains more of the
+sound for comparison and uses 0.30. This can admit more false positives on short
+words. Only matched separated audio reaches recognition; ambiguous windows emit silence.
+These are empirical thresholds, not probabilities. Three or more talkers, music,
+room acoustics and changing microphones can defeat the two-source assumption.
+The eight-second capture backlog still fails visibly rather than bypassing the
+filter. See [replay methodology and limitations](../../tools/dictation-experiment/README.md).
 
 ## Native build and distribution
 
@@ -191,8 +146,9 @@ It neither invokes Swift nor probes its toolchain/downloads native assets, and r
 native output from a preceding full build. Local Swift engines are unavailable in
 slim output; startup never compiles them. `pnpm build:start:slim` launches that build.
 
-Full native source builds on Apple Silicon require Swift 6.2+; Command Line Tools
-is sufficient. This is a build-machine requirement, not an installed-app requirement.
+Full native source builds on Apple Silicon require Swift 6.2+ (Command Line Tools)
+and [uv](https://docs.astral.sh/uv/) for build-time conversion of the separator.
+On a cache miss, uv obtains Python 3.12, PyTorch, NumPy and coremltools. This is a build-machine requirement, not an installed-app requirement.
 
 ```sh
 pnpm build:dictation  # recognition helper only
@@ -280,14 +236,10 @@ CAKE_DICTATION_TEST_HELPER="$helper_dir/cake-dictation" \
 
 To also test labeled real speech, set `CAKE_DICTATION_TEST_LIBRISPEECH` to the
 `LibriSpeech/test-clean` directory from the [OpenSLR LibriSpeech release](https://www.openslr.org/12/)
-(CC BY 4.0, read aloud by LibriVox volunteers). The opt-in tests read clips from speakers
-6930 and 1320, mix two clips to exercise overlap, and compare the same isolated word after
-a pause with the filter off and on. The tests do not download fixtures or use a microphone.
-
-With the same environment variables and a current slim build, run
-`pnpm test:electron:run tests/electron/dictation-recorded.smoke.spec.ts` to play
-the same LibriSpeech clips through a virtual microphone stream at normal speed
-in two isolated Cake profiles, once with filtering off and once with it on.
+(CC BY 4.0, read aloud by LibriVox volunteers). These opt-in tests never open the
+microphone. With the same environment variables and a current slim build,
+run `pnpm test:electron:run tests/electron/dictation-recorded.smoke.spec.ts`
+for the isolated virtual-microphone fixture.
 
 Follow [Electron testing](electron-testing.md) for compiled output and hidden-window
 rules. Recorded fixtures and controlled tests do not validate physical-microphone

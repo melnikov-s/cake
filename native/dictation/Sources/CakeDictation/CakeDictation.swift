@@ -5,6 +5,12 @@ import Foundation
 private struct Operation: Decodable {
   let operation: String
 }
+private struct Enrollment: Decodable {
+  let samples: [String]
+}
+private struct Preparation: Decodable {
+  let embeddings: [[Float]]
+}
 private struct EndRoundRequest: Decodable {
   let speakerRoundId: String
 }
@@ -19,7 +25,8 @@ private final class Recognition {
   private let engine: AsrManager
   private let detector: SpeechDetector
   private let boosting: VocabularyBoosting
-  private var speaker: FirstSpeakerFilter?
+  private var speaker: VoiceExtractor?
+  private var references: VoiceReferences?
   private let speakerDirectory: URL
   private var speakerRoundId: String?
   private var speakerWindows = SpeakerWindows()
@@ -151,17 +158,25 @@ private final class Recognition {
     guard speakerRoundId == id else { return }
     speakerRoundId = nil
     resetSpan()
-    await speaker?.reset()
   }
 
-  /// Acknowledge only after both real predictions succeed. Existing warm models and live
-  /// speaker/ASR state are left alone when another capture asks for preparation.
-  func prepareSpeaker() async throws -> Bool {
-    if speaker != nil { return true }
-    let filter = try FirstSpeakerFilter(directory: speakerDirectory)
+  private func extractor() async throws -> VoiceExtractor {
+    if let speaker { return speaker }
+    let filter = try VoiceExtractor(directory: speakerDirectory)
     try await filter.warmup()
     speaker = filter
-    return false
+    return filter
+  }
+
+  func enroll(_ request: Enrollment) async throws -> [Float] {
+    try await extractor().enroll(request.samples)
+  }
+
+  func prepareSpeaker(_ request: Preparation) async throws -> Bool {
+    let reused = speaker != nil
+    _ = try await extractor()
+    references = try VoiceReferences(embeddings: request.embeddings)
+    return reused
   }
 
   private func consumePCM(_ samples: [Float]) async throws {
@@ -174,19 +189,11 @@ private final class Recognition {
   }
 
   func transcribe(_ request: AudioRequest) async throws -> (text: String, speakerPassedSpeech: Bool?) {
-    let filter: FirstSpeakerFilter?
-    if request.speakerRoundId != nil && request.speakerPreprocessed != true {
-      guard let speaker else { throw ProtocolError.invalidRequest }
-      filter = speaker
-    } else {
-      filter = nil
-    }
     let samples = try request.samples()
     let requestedSettings = request.settings ?? .standard
     if speakerRoundId != request.speakerRoundId {
       speakerRoundId = request.speakerRoundId
       resetSpan()
-      await speaker?.reset()
     }
     if utteranceId != request.utteranceId {
       // Vocabulary revisions take effect on the next utterance, never halfway through
@@ -199,14 +206,15 @@ private final class Recognition {
       throw ProtocolError.invalidRequest
     }
     var speakerPassedSpeech: Bool?
-    if let filter {
+    if request.speakerRoundId != nil {
+      guard let filter = speaker, let references else { throw ProtocolError.invalidRequest }
       speakerPassedSpeech = false
       try speakerWindows.append(samples)
       var previous: [Float] = []
       while let window = speakerWindows.next(final: request.final) {
         // At most one speaker prediction in flight while recognition consumes the
         // previous approved window. No unverified PCM is passed to the recognizer.
-        async let approved = filter.approved(window)
+        async let approved = filter.approved(window, references: references)
         try await consumePCM(previous)
         previous = try await approved
         if speakerPassedSpeech == false && previous.contains(where: { $0 != 0 }) {
@@ -215,9 +223,6 @@ private final class Recognition {
       }
       try await consumePCM(previous)
     } else {
-      if request.speakerPreprocessed == true {
-        speakerPassedSpeech = samples.contains { $0 != 0 }
-      }
       try await consumePCM(samples)
     }
     if request.final {
@@ -253,7 +258,7 @@ struct CakeDictation {
       if CommandLine.arguments.dropFirst() == ["--version"] {
         try reply([
           "engine": "FluidAudio/CoreML", "version": "0.17.4", "minimumMacOS": "14.0",
-          "protocolVersion": 5,
+          "protocolVersion": 6,
         ])
         return
       }
@@ -271,9 +276,18 @@ struct CakeDictation {
         case "prepareVocabulary":
           try await recognition.prepareVocabulary()
           try reply(["prepared": true])
+        case "enroll":
+          do {
+            let request = try JSONDecoder().decode(Enrollment.self, from: Data(line.utf8))
+            let embedding = try await recognition.enroll(request)
+            try reply(["embedding": embedding])
+          } catch {
+            try reply(["error": "Local dictation could not process this request."])
+          }
         case "prepareSpeaker":
-          let reused = try await recognition.prepareSpeaker()
-          try reply(["speakerPrepared": true, "reused": reused])
+          let request = try JSONDecoder().decode(Preparation.self, from: Data(line.utf8))
+          let reused = try await recognition.prepareSpeaker(request)
+          try reply(["speakerPrepared": true, "reused": reused, "protocolVersion": 6])
         case "transcribe":
           let result = try await recognition.transcribe(AudioRequest.decode(line))
           var response: [String: Any] = ["text": result.text]

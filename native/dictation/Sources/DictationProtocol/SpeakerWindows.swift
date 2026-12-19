@@ -6,9 +6,9 @@ public struct SpeakerWindows: Sendable {
     public let output: Range<Int>
   }
 
-  public static let stride = 16_384  // 1.024 s at 16 kHz
-  public static let context = 8_192  // 512 ms of normal context on each side
-  public static let recoveryHistory = 3 * stride  // 3.072 s of past audio, no added lookahead
+  public static let stride = 12_800  // 800 ms center at 16 kHz
+  public static let context = 6_400  // 400 ms left and right
+  public static let size = stride + 2 * context
   private var history: [Float] = []
   private var pending: [Float] = []
 
@@ -30,7 +30,7 @@ public struct SpeakerWindows: Sendable {
     let window = Window(
       audio: history + pending.prefix(count + Self.context),
       output: history.count..<(history.count + count))
-    history = Array((history + pending.prefix(count)).suffix(Self.recoveryHistory))
+    history = Array((history + pending.prefix(count)).suffix(Self.context))
     pending.removeFirst(count)
     if final && pending.isEmpty { history = [] }
     return window

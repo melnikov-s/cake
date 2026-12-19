@@ -118,6 +118,10 @@ test("standalone app launches after relocation and manual replacement preserves 
     for (const relative of [
       "out/main/native/FluidAudio_FluidAudio.bundle/luxtts_en_us_lexicon.tsv.zz",
       "out/main/native/silero-vad-unified-256ms-v6.2.1.mlmodelc/weights/weight.bin",
+      "out/main/native/speaker/pyannote_segmentation.mlmodelc/weights/weight.bin",
+      "out/main/native/speaker/wespeaker_v2.mlmodelc/weights/weight.bin",
+      "out/main/native/speaker/separator.mlmodelc/weights/weight.bin",
+      "out/main/native/speaker/Separator-NOTICE.txt",
       "node_modules/shiki/dist/onig.wasm",
     ]) {
       const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -130,7 +134,7 @@ test("standalone app launches after relocation and manual replacement preserves 
       ["--version"],
       { cwd: temporaryRoot, encoding: "utf8" },
     );
-    expect(JSON.parse(dictation)).toMatchObject({ protocolVersion: 5, minimumMacOS: "14.0" });
+    expect(JSON.parse(dictation)).toMatchObject({ protocolVersion: 6, minimumMacOS: "14.0" });
     // Missing optional speech models must yield a protocol error, not a loader/permission failure.
     const speech = spawnSync(join(resources, "out/main/native/cake-speech"), [], {
       cwd: temporaryRoot,

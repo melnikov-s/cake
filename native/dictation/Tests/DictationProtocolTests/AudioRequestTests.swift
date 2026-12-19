@@ -211,44 +211,37 @@ private func sharedLookbackAndSettingsDecodeAreValidated() throws {
   }
 }
 
-private func firstSpeakerTests() throws {
-  typealias Frame = FirstSpeaker.Frame
-  let a = [Frame](repeating: .single(2), count: 30)
-  let b = [Frame](repeating: .single(0), count: 30)
-  let overlap = [Frame](repeating: .uncertain, count: 30)
-  let vectors: (Int) -> [Float]? = { $0 == 2 ? [1, 0] : [0, 1] }
-  var speaker = FirstSpeaker()
-  try check(speaker.allowedLabels(overlap, from: 0, until: 30, embedding: vectors).isEmpty,
-    "Overlapping or uncertain speech cannot select a speaker")
-  try check(speaker.allowedLabels(Array(a.prefix(10)) + overlap + Array(a.prefix(15)),
-    from: 0, until: 55, embedding: vectors).isEmpty,
-    "An overlap breaks the qualifying first stretch")
-  try check(speaker.allowedLabels(a + b, from: 0, until: 60, embedding: vectors) == [2],
-    "First clear speaker wins even when a model label with a lower ID also speaks")
-  try check(speaker.allowedLabels(b, from: 0, until: 30, embedding: vectors).isEmpty,
-    "Reject the other speaker")
-  try check(speaker.allowedLabels(b, from: 0, until: 30) { _ in [1, 0] } == [0],
-    "Accept the same speaker under a different local model label")
-  try check(speaker.allowedLabels(a + b, from: 0, until: 60) { _ in [1, 0] }.isEmpty,
-    "Do not guess among equally plausible matches")
-  speaker = FirstSpeaker()
-  try check(speaker.allowedLabels(b, from: 0, until: 30, embedding: vectors) == [0],
-    "A new round can pick a different speaker")
+private func voiceReferenceTests() throws {
+  var a = [Float](repeating: 0, count: 256)
+  var b = a
+  a[0] = 1
+  b[1] = 1
+  try rejects { _ = try VoiceReferences(embeddings: []) }
+  try rejects { _ = try VoiceReferences(embeddings: [[0]]) }
+  try rejects { _ = try VoiceReferences(embeddings: [[Float](repeating: 0, count: 256)]) }
+  let one = try VoiceReferences(embeddings: [a])
+  let both = try VoiceReferences(embeddings: [a, b])
+  let removed = try VoiceReferences(embeddings: [b])
+  let wrongFirst = try one.selected([b, nil])
+  let second = try one.selected([b, a])
+  let swapped = try one.selected([a, b])
+  let ambiguous = try one.selected([a, a])
+  let additive = try both.selected([b, a])
+  let remaining = try removed.selected([b, a])
+  try check(wrongFirst.isEmpty, "Wrong speaker alone must not establish an identity")
+  try check(second == [1] && swapped == [0], "Track order is not identity")
+  try check(ambiguous.isEmpty, "Ambiguous separated tracks must not be admitted")
+  try check(additive == [0, 1], "Independent matching must preserve the earlier reference")
+  try check(remaining == [0], "Removing a reference removes its match")
 
-  let silence = [Frame](repeating: .silence, count: 12)
-  let short = Array(a.prefix(25))
-  let isolated = silence + short + silence
-  let outputFrames = 8..<(isolated.count - 8)
-  try check(FirstSpeaker.isolatedLabel(isolated, within: outputFrames) == 2,
-    "A single short burst surrounded by quiet can use verified history")
-  try check(FirstSpeaker.isolatedLabel(isolated, within: 13..<isolated.count) == nil,
-    "Never recover just one side of a word that straddles an output boundary")
-  try check(FirstSpeaker.isolatedLabel(silence + short + [.single(0)] + silence,
-      within: 0..<(isolated.count + 1)) == nil,
-    "Two tracks cannot use recovery")
-  try check(FirstSpeaker.isolatedLabel(silence + [.overlap] + short + silence,
-      within: 0..<(isolated.count + 1)) == nil,
-    "Detected overlap cannot use recovery")
+  var word = b
+  word[0] = 0.35
+  let ordinary = try one.selected([word, nil])
+  let isolated = try one.selected([word, nil], isolatedWord: true)
+  let competing = try one.selected([word, b], isolatedWord: true)
+  let wrong = try one.selected([nil, b], isolatedWord: true)
+  try check(ordinary.isEmpty && competing.isEmpty && wrong.isEmpty && isolated == [0],
+    "Short-word allowance is only for matching isolated single-track speech")
 
   var windows = SpeakerWindows()
   let size = SpeakerWindows.stride + SpeakerWindows.context
@@ -259,9 +252,9 @@ private func firstSpeakerTests() throws {
   try rejects { try windows.append([0]) }
   var output: [Float] = []
   while let window = windows.next(final: true) {
-    try check(window.output.lowerBound <= SpeakerWindows.recoveryHistory
+    try check(window.output.lowerBound <= SpeakerWindows.context
       && window.audio.count - window.output.upperBound <= SpeakerWindows.context,
-      "Recovery history stays bounded without adding lookahead")
+      "Separation context stays bounded without adding lookahead")
     output += window.audio[window.output]
   }
   try check(output == samples, "Lookahead never duplicates audio, including in the final drain")
@@ -283,7 +276,7 @@ struct ProtocolTests {
     try thresholdHysteresisPreservesDefaultsAndAllowsStricterCapture()
     try sharedGateSettingsPreserveOnsetAndBoundContinuousSegments()
     try sharedLookbackAndSettingsDecodeAreValidated()
-    try firstSpeakerTests()
+    try voiceReferenceTests()
     print("Native dictation: protocol, speech-boundary, speaker and rolling-revision tests passed")
   }
 }

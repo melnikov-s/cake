@@ -71,8 +71,10 @@ deep links are not introduced by this packaging change.
 
 ## Build and release
 
-On an Apple Silicon build machine, install Node 24, pnpm 10.17.1 and Swift 6.2+
-(Xcode 26.2 in CI). Then:
+On an Apple Silicon build machine, install Node 24, pnpm 10.17.1, Swift 6.2+
+(Xcode 26.2 in CI) and [uv](https://docs.astral.sh/uv/) for the
+[dictation separator conversion](dictation.md#native-build-and-distribution).
+The separate Core ML model and its attribution notice must ship together. Then:
 
 ```sh
 pnpm install --frozen-lockfile

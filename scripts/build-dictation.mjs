@@ -1,6 +1,7 @@
 /* global process, console, fetch */
 import { Buffer } from "node:buffer";
-import { spawn } from "node:child_process";
+import { promisify } from "node:util";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -27,6 +28,8 @@ if (nativeBuildMode() === "slim") {
       join(packagePath, "vad-manifest.json"),
       join(packagePath, "Silero-VAD-LICENSE.txt"),
       join(packagePath, "speaker-manifest.json"),
+      join(packagePath, "convert-separator.py"),
+      join(packagePath, "Separator-NOTICE.txt"),
       fileURLToPath(import.meta.url),
       join(root, "scripts", "native-build-cache.mjs"),
     ],
@@ -115,6 +118,24 @@ if (nativeBuildMode() === "slim") {
         );
       }
       await cp(join(packagePath, "Silero-VAD-LICENSE.txt"), join(output, "Silero-VAD-LICENSE.txt"));
+      // Conversion verifies the pinned checkpoint before deserialization. Python and the
+      // original weights are build inputs only, never packaged or run on the user's Mac.
+      const weights = join(scratch, "convtasnet.bin");
+      const response = await fetch(
+        "https://huggingface.co/JorisCos/ConvTasNet_Libri2Mix_sepclean_16k/resolve/e1ef95ab7a037950f3a606b9a56760cf94701d3d/pytorch_model.bin",
+      );
+      if (!response.ok) throw new Error(`Separator download failed: HTTP ${response.status}`);
+      await writeFile(weights, Buffer.from(await response.arrayBuffer()));
+      const speaker = join(output, "speaker");
+      await promisify(execFile)("uv", [
+        "run",
+        "--no-project",
+        "--script",
+        join(packagePath, "convert-separator.py"),
+        weights,
+        join(speaker, "separator.mlmodelc"),
+      ]);
+      await cp(join(packagePath, "Separator-NOTICE.txt"), join(speaker, "Separator-NOTICE.txt"));
     },
   });
   console.log("[cake] Bundled Swift/Core ML dictation helper and local speech/speaker detectors");

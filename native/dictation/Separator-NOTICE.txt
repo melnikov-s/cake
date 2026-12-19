@@ -1,0 +1,15 @@
+Cake's separator.mlmodelc is a Core ML adaptation of
+ConvTasNet_Libri2Mix_sepclean_16k by Joris Cosentino (Cosentino Joris).
+https://huggingface.co/JorisCos/ConvTasNet_Libri2Mix_sepclean_16k/tree/e1ef95ab7a037950f3a606b9a56760cf94701d3d
+Derived from the LibriSpeech ASR corpus by Vassil Panayotov
+(https://www.openslr.org/12/, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/).
+
+The author's license notice specifies Attribution-ShareAlike 3.0 Unported
+https://creativecommons.org/licenses/by-sa/3.0/
+and the repository metadata specifies CC BY-SA 4.0.
+The adaptation (reconstructed inference graph, fixed length, converted to
+Core ML, no retraining) is made available under CC BY-SA 4.0
+https://creativecommons.org/licenses/by-sa/4.0/
+as permitted for adaptations by section 4(b) of BY-SA 3.0.
+You may copy, share and adapt this model under that license. No warranty.
+This notice concerns the separator model, not the rest of the application.
