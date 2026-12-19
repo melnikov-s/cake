@@ -1,4 +1,4 @@
-import type { CakeOperationRegistry } from "../pi/runtime/cake-operation-registry";
+import type { CakeOperationRegistry } from "../agent/runtime/cake-operation-registry";
 
 /** Curate common options, never copy their schemas or advertise unregistered controls. */
 export function coreChatOperations(operations: CakeOperationRegistry): string {

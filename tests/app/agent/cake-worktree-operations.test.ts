@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { expect, it } from "vitest";
 import { MergeReadiness, MergeReadinessResult } from "../../../src/contracts/worktrees/auto-merge";
 import { createCakeWorktreeOperations } from "../../../src/domain/worktrees/cake-worktree-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 
 it.each([
   { eligible: true as const },

@@ -22,7 +22,7 @@ import * as todos from "../../../src/domain/projects/projectTodos";
 import * as controls from "../../../src/domain/projects/projectTodoAssociations";
 import * as snoozes from "../../../src/domain/projects/projectTodoSnoozes";
 import { createProjectTodoOperations } from "../../../src/domain/projects/project-todo-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";

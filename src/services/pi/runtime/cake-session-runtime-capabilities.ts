@@ -21,7 +21,10 @@ import type { JsonObject, JsonValue } from "../../../contracts/serialization/jso
 import { createMessageBoardExtension } from "./message-board-extension";
 import { createSessionReferenceExtension } from "./session-reference-extension";
 import { createCakeArtifactExtension } from "./artifact-extension";
-import { CakeOperationRegistry, cakeToolOutputSchema } from "./cake-operation-registry";
+import {
+  CakeOperationRegistry,
+  cakeToolOutputSchema,
+} from "../../agent/runtime/cake-operation-registry";
 import {
   cakeToolDescription,
   cakeToolEnvelopeSchema,
@@ -29,16 +32,11 @@ import {
 } from "../../../contracts/agent/cake-operation";
 import type { RuntimeOperationApi } from "../../../contracts/agent/cake-operation-api";
 import { loadCakeSessionRuntimeResourceLoader } from "./cake-session-runtime-resources";
-import { detectGitWorktree, worktreeSystemPrompt } from "./worktree-system-prompt";
-import { cakeAgentDocumentationDirectory } from "./cake-agent-documentation";
+import { prepareAgentResources, PreparedAgentHost } from "../../agent/runtime/agent-resources";
 import { cakeBuiltinSkillsOverride } from "./cake-builtin-skills";
 import { prepareSkillWidgetTemplates } from "./skill-widget-templates";
 import type { ResolveWidgetTemplate } from "../../../contracts/widgets/widget-template";
 import { createCakeSystemPromptExtension } from "./cake-system-prompt-extension";
-import projectPromptTemplate from "./prompts/project.md?raw";
-import commonPromptTemplate from "./prompts/common.md?raw";
-import { projectInvestigationSystemPrompt } from "../subagent-system-prompt";
-import { renderPromptTemplate } from "./prompt-template";
 import { formatUnknown } from "./tool-projection";
 import { toolFailureMessage } from "./tool-error-text";
 import { projectCakeOperationRuntime } from "./cake-operation-context";
@@ -201,19 +199,8 @@ export async function createCakeSessionRuntimeCapabilities(input: {
     }
   };
   const runtimeIdentity: RuntimeIdentity = {};
-  const cakeProjectSystemPrompt =
-    options.reportOnly || options.isolatedSystemPrompt || options.projectInvestigation
-      ? undefined
-      : renderPromptTemplate(projectPromptTemplate, {
-          commonPrompt: renderPromptTemplate(commonPromptTemplate, {
-            settingsFilePolicy: "Never edit settings files.",
-          }),
-          cakeDocsDirectory: await cakeAgentDocumentationDirectory(agentDir),
-        });
-  const detectedWorktree = options.reportOnly ? undefined : await detectGitWorktree(options.cwd);
-  const detectedWorktreePrompt = detectedWorktree
-    ? worktreeSystemPrompt(detectedWorktree, options.worktreeLanding ?? "merge")
-    : undefined;
+  const resources = await (PreparedAgentHost.access(options.integrationHost)?.fragments() ??
+    prepareAgentResources({ ...options, agentDir }));
   let resolveWidgetTemplate: ResolveWidgetTemplate = () => {
     throw new Error("Widget templates are not ready");
   };
@@ -238,7 +225,7 @@ export async function createCakeSessionRuntimeCapabilities(input: {
   );
   const skillsOverride =
     !options.reportOnly && (!options.auxiliary || options.projectInvestigation)
-      ? await cakeBuiltinSkillsOverride(agentDir)
+      ? await cakeBuiltinSkillsOverride(agentDir, resources.skillDirectory)
       : undefined;
   const resourceLoader = await loadCakeSessionRuntimeResourceLoader({
     makeResourceLoader: () =>
@@ -265,31 +252,7 @@ export async function createCakeSessionRuntimeCapabilities(input: {
             eventBus,
             systemPrompt: options.isolatedSystemPrompt,
             appendSystemPromptOverride: (base) =>
-              options.isolatedSystemPrompt
-                ? []
-                : [
-                    ...base,
-                    ...(cakeProjectSystemPrompt === undefined
-                      ? []
-                      : [
-                          `<cake_system_prompt>\n${cakeProjectSystemPrompt}\n</cake_system_prompt>`,
-                        ]),
-                    ...(options.additionalSystemPrompt
-                      ? [
-                          `<session_instructions>\n${options.additionalSystemPrompt}\n</session_instructions>`,
-                        ]
-                      : []),
-                    ...(detectedWorktreePrompt
-                      ? [
-                          `<worktree_instructions>\n${detectedWorktreePrompt}\n</worktree_instructions>`,
-                        ]
-                      : []),
-                    ...(options.projectInvestigation
-                      ? [
-                          `<project_investigation>\n${projectInvestigationSystemPrompt({ allowMutations: options.allowMutations ?? false })}\n</project_investigation>`,
-                        ]
-                      : []),
-                  ],
+              options.isolatedSystemPrompt ? [] : [...base, ...resources.sections],
             additionalSkillPaths: [],
             skillsOverride,
             additionalPromptTemplatePaths: [],

@@ -18,7 +18,7 @@ import { SettingsAppearanceSection } from "../../../src/renderer/components/sett
 import { useAppDocument } from "../../../src/renderer/hooks/use-app-document";
 import { currentEditorTheme } from "../../../src/renderer/lib/resolved-color-theme";
 import type { RootStore } from "../../../src/renderer/stores/RootStore";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 const DocumentTheme = observer(function DocumentTheme({ root }: { root: RootStore }) {

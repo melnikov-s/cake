@@ -4,16 +4,16 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { createCakeSessionRuntimeCapabilities } from "../../../src/services/pi/runtime/cake-session-runtime-capabilities";
-import type * as WorktreePrompt from "../../../src/services/pi/runtime/worktree-system-prompt";
-import { detectGitWorktree } from "../../../src/services/pi/runtime/worktree-system-prompt";
+import type * as WorktreePrompt from "../../../src/services/agent/runtime/worktree-system-prompt";
+import { detectGitWorktree } from "../../../src/services/agent/runtime/worktree-system-prompt";
 import {
   projectInvestigationSystemPrompt,
   researchSystemPrompt,
-} from "../../../src/services/pi/subagent-system-prompt";
-import common from "../../../src/services/pi/runtime/prompts/common.md?raw";
-import mergeLanding from "../../../src/services/pi/runtime/prompts/worktree-landing-merge.md?raw";
-import mutationPolicy from "../../../src/services/pi/runtime/prompts/worker-mutations.md?raw";
-import investigationOnlyPolicy from "../../../src/services/pi/runtime/prompts/worker-investigation-only.md?raw";
+} from "../../../src/services/agent/subagent-system-prompt";
+import common from "../../../src/services/agent/runtime/prompts/common.md?raw";
+import mergeLanding from "../../../src/services/agent/runtime/prompts/worktree-landing-merge.md?raw";
+import mutationPolicy from "../../../src/services/agent/runtime/prompts/worker-mutations.md?raw";
+import investigationOnlyPolicy from "../../../src/services/agent/runtime/prompts/worker-investigation-only.md?raw";
 
 /** The selected worker policy template is included; the other mode's is not. */
 const expectWorkerPolicy = (prompt: string, allowMutations: boolean) => {
@@ -25,7 +25,7 @@ const expectWorkerPolicy = (prompt: string, allowMutations: boolean) => {
 };
 const commonFirstLine = common.split("\n")[0]!;
 
-vi.mock("../../../src/services/pi/runtime/worktree-system-prompt", async (importOriginal) => ({
+vi.mock("../../../src/services/agent/runtime/worktree-system-prompt", async (importOriginal) => ({
   ...(await importOriginal<typeof WorktreePrompt>()),
   detectGitWorktree: vi.fn(async () => undefined),
 }));

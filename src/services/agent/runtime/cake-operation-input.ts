@@ -1,3 +1,4 @@
+import { Predicate } from "effect";
 import type { JsonObject, JsonValue } from "../../../contracts/serialization/json-contract";
 
 /**
@@ -23,10 +24,9 @@ interface InputContract {
 
 function inputContract(schema: JsonObject): InputContract | undefined {
   const properties = schema.properties;
-  if (typeof properties !== "object" || properties === null || Array.isArray(properties))
-    return undefined;
+  if (!Predicate.isObject(properties)) return undefined;
   const required = Array.isArray(schema.required)
-    ? schema.required.filter((key): key is string => typeof key === "string")
+    ? schema.required.filter((key): key is string => Predicate.isString(key))
     : [];
   return {
     properties: new Set(Object.keys(properties)),

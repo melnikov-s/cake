@@ -11,7 +11,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-durable-ai
 import { openDurableChatEngine } from "../../../src/services/pi-durable/durable-chat-engine";
 import { TaskAttributionDoc } from "../../../src/services/pi-durable/durable-task-attribution";
 import { taskAttributionOperations } from "../../../src/services/pi-durable/durable-task-attribution-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { durableInputText } from "../../../src/services/pi-durable/durable-input-presentation";
 import { readDurableOriginalPage } from "../../../src/services/pi-durable/durable-chat-history";
 import { durableAnswer, durableModels } from "../../fixtures/durable-chat";

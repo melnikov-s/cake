@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { cakeAgentDocumentationDirectory } from "../../../src/services/pi/runtime/cake-agent-documentation";
+import { cakeAgentDocumentationDirectory } from "../../../src/services/agent/runtime/cake-agent-documentation";
 
 const directories: string[] = [];
 afterEach(async () => {

@@ -63,7 +63,7 @@ import {
 import { ContextTrimEntry, planContextTrim } from "./durable-context-trim";
 import { durableModelFacade } from "./durable-model-facade";
 import { acknowledgeScheduledInputs } from "./durable-scheduled-inputs";
-import { reportSlowCakeToolExecution } from "../pi/runtime/cake-tool-timing";
+import { reportSlowCakeToolExecution } from "../agent/runtime/cake-tool-timing";
 import { durableContextInspection } from "./durable-context-inspection";
 import {
   estimateContextTokens,

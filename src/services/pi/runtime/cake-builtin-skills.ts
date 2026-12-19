@@ -1,29 +1,14 @@
-import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { loadSkillsFromDir, type LoadSkillsResult } from "@earendil-works/pi-coding-agent";
-import prototypeUi from "../skills/prototype-ui/SKILL.md?raw";
-import prototypeUiWidget from "../skills/prototype-ui/widget.md?raw";
-
-const bundles = {
-  "prototype-ui": { "SKILL.md": prototypeUi, "widget.md": prototypeUiWidget },
-};
+import { materializeBuiltinSkills } from "../../agent/runtime/builtin-skills";
 
 type SkillsOverride = (base: LoadSkillsResult) => LoadSkillsResult;
 
 /** Bundle readable skill resources, then namespace them through Pi's public loader hook. */
-export async function cakeBuiltinSkillsOverride(agentDir: string): Promise<SkillsOverride> {
-  const revision = createHash("sha256").update(JSON.stringify(bundles)).digest("hex");
-  const directory = join(agentDir, "cake-skills", revision);
-  await Promise.all(
-    Object.entries(bundles).map(async ([name, files]) => {
-      const baseDir = join(directory, name);
-      await mkdir(baseDir, { recursive: true });
-      await Promise.all(
-        Object.entries(files).map(([file, content]) => writeFile(join(baseDir, file), content)),
-      );
-    }),
-  );
+export async function cakeBuiltinSkillsOverride(
+  agentDir: string,
+  preparedDirectory?: string,
+): Promise<SkillsOverride> {
+  const directory = preparedDirectory ?? (await materializeBuiltinSkills(agentDir));
   // Parse portable names/frontmatter with Pi, including disable-model-invocation.
   // The Cake-only namespace is applied after validation, not to the Markdown name.
   const bundled = loadSkillsFromDir({ dir: directory, source: "builtin" });

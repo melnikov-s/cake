@@ -14,7 +14,7 @@ import { ApplicationStorage } from "../../../src/services/storage/ApplicationSto
 import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
 import { widgetInstance } from "../helpers/widget-instance";
 import { createWidgetAttachmentOperations } from "../../../src/domain/widgets/cake-widget-attachment-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 
 const widget = widgetInstance();
 const layer = () =>

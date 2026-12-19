@@ -14,8 +14,8 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import type { CakeOperationInvocation } from "../../../src/contracts/agent/cake-operation";
 import { acquireOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
 import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
-import { coordinatorCakeOperations } from "../../../src/layers/CakeOperations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { coordinatorCakeOperations } from "../../../src/layers/AgentOperations";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { projectTodoLayer } from "./projectTodoHarness";
 import { familyStorageHarness } from "./familyStorageHarness";
 import { fakeRuntime, makeRuntimeRecoveryStorageTestLayer, snapshot } from "./piRuntimeFixture";

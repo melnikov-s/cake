@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMessageBoardOperations } from "../../../src/domain/artifacts/cake-message-board-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import type { MessageBoardControl } from "../../../src/contracts/artifacts/message-board-control";
 
 const context = { signal: new AbortController().signal, toolCallId: "board", runtime: {} };

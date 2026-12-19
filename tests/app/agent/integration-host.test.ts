@@ -1,0 +1,274 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "@effect/vitest";
+import { Effect } from "effect";
+import type { CakeIntegration } from "../../../src/integration-sdk";
+import { makeIntegrationHost } from "../../../src/layers/IntegrationHost";
+import { configureCakeSessionRuntime } from "../../../src/layers/CakeOperations";
+import {
+  PreparedAgentHost,
+  refreshIntegrationHost,
+} from "../../../src/services/agent/runtime/agent-resources";
+import { resolveCakeModelSelection } from "../../../src/domain/model-presets/cake-model-selection";
+import { Git } from "../../../src/services/git/Git";
+
+const integration: CakeIntegration = {
+  id: "scripted",
+  name: "Scripted",
+  capabilities: { tools: true },
+  async open() {
+    throw new Error("Building the host must not open a session");
+  },
+};
+const directory = () =>
+  Effect.acquireRelease(
+    Effect.promise(() => mkdtemp(join(tmpdir(), "cake-integration-host-"))),
+    (cwd) => Effect.promise(() => rm(cwd, { recursive: true, force: true })),
+  );
+
+it.effect(
+  "supplies the session's project, preset, personal policy, skills and lazy local Git",
+  () =>
+    Effect.gen(function* () {
+      const cwd = yield* directory();
+      const skill = join(cwd, ".agents", "skills", "publish");
+      yield* Effect.promise(async () => {
+        await mkdir(skill, { recursive: true });
+        await writeFile(
+          join(skill, "SKILL.md"),
+          "---\nname: publish\ndescription: Publish a package\n---\n",
+        );
+        await writeFile(join(cwd, "AGENTS.md"), "Project policy.");
+      });
+      const calls: string[] = [];
+      let reads = 0;
+      const host = yield* makeIntegrationHost(
+        {
+          runtime: {
+            cwd,
+            agentDir: join(cwd, "agent"),
+            sessionId: "root:opaque",
+            additionalSystemPrompt: "Session policy.",
+            personalInstructions: async () => {
+              reads++;
+              return "Personal preference.";
+            },
+            sessionRelationshipPrompt: async () => "Family role.",
+            initialConfiguration: {
+              integration: integration.id,
+              provider: "p",
+              modelId: "m",
+              thinkingLevel: "off",
+              fastMode: false,
+              preset: { id: "abc", prompt: "Preset instruction." },
+            },
+          },
+        },
+        integration,
+      ).pipe(
+        Effect.provideService(Git, {
+          run: (path, args) =>
+            Effect.sync(() => {
+              calls.push(path);
+              return args.join(" ");
+            }),
+        }),
+      );
+      // The native adapter uses the same granted operations and prepared fragments, without
+      // assembling an extra gateway or reading live instructions on cold acquisition.
+      const runtime = configureCakeSessionRuntime({
+        integrationHost: host,
+        cwd,
+        agentDir: cwd,
+        sessionDir: cwd,
+        sessionId: "root:opaque",
+        onEvent: () => undefined,
+        requestUi: async () => undefined,
+      });
+      const native = PreparedAgentHost.access(host);
+      expect(runtime.operations).toBeDefined();
+      expect(runtime.operations).toBe(native?.operations);
+      const fragments = yield* Effect.promise(
+        () => native?.fragments() ?? Promise.reject(new Error("No native resources")),
+      );
+      expect(fragments.sections.join(" ")).toContain("Session policy.");
+      expect(reads).toBe(0);
+      const resources = yield* Effect.promise(() => host.resources());
+      expect(reads).toBe(1);
+      for (const value of [
+        "Project policy.",
+        "Session policy.",
+        "Personal preference.",
+        "Family role.",
+        "Preset instruction.",
+      ])
+        expect(resources.instructions).toContain(value);
+      expect(resources.instructions).not.toContain("Pi owns");
+      expect(resources.skills?.map((s) => s.name)).toEqual(["cake:prototype-ui", "publish"]);
+      expect(calls).toEqual([]);
+      expect(
+        yield* Effect.promise(() => host.workspace?.status?.() ?? Promise.resolve(null)),
+      ).toContain("status");
+      expect(calls).toEqual([cwd]);
+    }),
+);
+
+it.effect(
+  "grants only authorized commands; delegates to another integration and revokes tools with the lease",
+  () =>
+    Effect.gen(function* () {
+      const cwd = yield* directory();
+      const launches: unknown[] = [];
+      const invoke = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const selected = {
+            integration: "other",
+            provider: "p",
+            modelId: "m",
+            thinkingLevel: "off" as const,
+            fastMode: false,
+            options: { budget: 8 },
+          };
+          const host = yield* makeIntegrationHost(
+            {
+              runtime: {
+                cwd,
+                agentDir: cwd,
+                sessionId: "caller:42",
+                allowedCakeOperations: ["sessions.create-child"],
+                initialConfiguration: {
+                  ...selected,
+                  integration: integration.id,
+                  modelId: "original",
+                },
+                resolveModelSelection: (selection, caller) => {
+                  if (!selection)
+                    return resolveCakeModelSelection(selection, { presets: [] }, caller);
+                  expect(selection).toBe("other preset");
+                  return selected;
+                },
+                currentSessionControl: {
+                  readPolicy: async () => {
+                    throw new Error("unexpected");
+                  },
+                  resolved: () => false,
+                  resolveDeferredStandalone: async () => {},
+                  setResolved: async () => {},
+                  createChildSession: async (input) => {
+                    launches.push(input);
+                    return { status: "accepted" };
+                  },
+                },
+              },
+            },
+            integration,
+          );
+          const cake = host.tools?.find((tool) => tool.name === "cake");
+          if (!cake) throw new Error("missing Cake tool");
+          expect(yield* Effect.promise(() => cake.execute({ command: "sessions" }))).not.toContain(
+            "sessions.send",
+          );
+          const execute = () =>
+            cake.execute({
+              command: "sessions.create-child",
+              input: {
+                title: "Child",
+                assignment: { description: "Verify", body: "Check the patch" },
+                model: "other preset",
+                resultDelivery: "reply",
+              },
+            });
+          expect(yield* Effect.promise(execute)).toEqual({
+            command: "sessions.create-child",
+            result: { status: "accepted" },
+          });
+          expect(launches).toEqual([
+            expect.objectContaining({
+              model: selected,
+              resultDelivery: "reply",
+              requestId: expect.any(String),
+              senderContext: { usedTokens: null, windowTokens: null },
+            }),
+          ]);
+          const inherit = () =>
+            cake.execute({
+              command: "sessions.create-child",
+              input: {
+                title: "Inherited",
+                assignment: { description: "Check", body: "Check the branch" },
+              },
+            });
+          yield* Effect.promise(inherit);
+          expect(launches.at(-1)).toMatchObject({
+            model: { integration: integration.id, modelId: "original" },
+          });
+          yield* refreshIntegrationHost(host, {
+            ...selected,
+            integration: integration.id,
+            modelId: "reconfigured",
+            preset: { id: "another", prompt: "Changed guidance" },
+          });
+          expect((yield* Effect.promise(() => host.resources())).instructions).toContain(
+            "Changed guidance",
+          );
+          yield* Effect.promise(inherit);
+          expect(launches.at(-1)).toMatchObject({
+            model: { integration: integration.id, modelId: "reconfigured" },
+          });
+          return execute;
+        }),
+      );
+      yield* Effect.promise(async () => {
+        await expect(invoke()).rejects.toThrow();
+      });
+      expect(launches).toHaveLength(3);
+    }),
+);
+
+it.effect(
+  "keeps isolated worker and report-only authority separate and respects optional tools/workspaces",
+  () =>
+    Effect.gen(function* () {
+      const cwd = yield* directory();
+      const runtime = {
+        cwd,
+        agentDir: cwd,
+        sessionId: "worker",
+        isolatedSystemPrompt: "Worker rules",
+        auxiliary: true,
+        allowedCakeOperations: [],
+        messageParent: async (text: string) => {
+          expect(text).toBe("update");
+        },
+      };
+      const host = yield* makeIntegrationHost({ runtime }, integration);
+      expect(host.tools?.map((tool) => tool.name)).toEqual(["message_parent"]);
+      expect(host.workspace).toBeUndefined();
+      expect(yield* Effect.promise(() => host.resources())).toEqual({
+        skills: [],
+        instructions: "Worker rules",
+      });
+      expect(
+        yield* Effect.promise(
+          () => host.tools?.[0]?.execute({ text: " update " }) ?? Promise.resolve(null),
+        ),
+      ).toEqual({ delivered: true });
+      const report = yield* makeIntegrationHost(
+        { runtime: { ...runtime, reportOnly: true } },
+        integration,
+      );
+      expect(report.tools).toEqual([]);
+      expect(report.workspace).toBeUndefined();
+      const remote = yield* makeIntegrationHost(
+        { runtime: { cwd, agentDir: cwd, sessionId: "other" } },
+        {
+          ...integration,
+          capabilities: {},
+          workspace: async () => ({ workingDirectory: "remote" }),
+        },
+      );
+      expect(remote.workspace?.workingDirectory).toBe("remote");
+      expect(remote.tools).toEqual([]);
+    }),
+);

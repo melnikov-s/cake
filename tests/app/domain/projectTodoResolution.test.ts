@@ -36,7 +36,7 @@ import { splitProjectTodoReminder } from "../../../src/contracts/projects/projec
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { sessionLink } from "../../../src/contracts/conversations/message-reference";
 import { createProjectTodoOperations } from "../../../src/domain/projects/project-todo-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import {
   CAKE_CHAT_TODO_SCOPE,
   ProjectTodoList,

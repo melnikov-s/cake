@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { createSessionSendBatchOperation } from "../../../src/domain/conversations/cake-session-batch-send-operation";
 import type { JsonObject, JsonValue } from "../../../src/contracts/serialization/json-contract";
 

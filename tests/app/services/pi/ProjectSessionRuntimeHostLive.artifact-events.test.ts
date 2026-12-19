@@ -9,7 +9,7 @@ import { ArtifactLineageId } from "../../../../src/contracts/artifacts/artifact-
 import type { CakeArtifactV1 } from "../../../../src/contracts/artifacts/artifact-contract";
 import type { CakeEvent } from "../../../../src/contracts/application/cake-rpc-contract";
 import { ArtifactProjection } from "../../../../src/services/artifacts/ArtifactProjection";
-import { CakeOperationRegistry } from "../../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../../src/services/agent/runtime/cake-operation-registry";
 import { createCakeArtifactOperations } from "../../../../src/domain/artifacts/cake-artifact-operations";
 import { makeArtifactProjectionLive } from "../../../../src/services/artifacts/ArtifactProjectionLive";
 import type {

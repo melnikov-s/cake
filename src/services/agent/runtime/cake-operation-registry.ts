@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import { cakeToolCallKey } from "./cake-tool-timing";
 import { withCakeOperationDeadline } from "./cake-operation-deadline";
 import { discoveryResultText } from "../../../contracts/agent/discovery-result-text";
@@ -315,6 +315,7 @@ export class CakeOperationRegistry {
   }
 
   async invoke(
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- This is the schema decoding boundary for raw tool calls from every integration.
     envelopeInput: unknown,
     context: CakeOperationExecutionContext,
   ): Promise<CakeOperationInvocation> {
@@ -496,13 +497,7 @@ function helpResult(command: string, text: string) {
 }
 
 function isCakeOperationImageResult(value: CakeOperationResult): value is CakeOperationImageResult {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    "_tag" in value &&
-    value._tag === "CakeOperationImageResult"
-  );
+  return Predicate.isObject(value) && "_tag" in value && value._tag === "CakeOperationImageResult";
 }
 
 function decodeImages(images: ReadonlyArray<CakeOperationImageContent>) {
@@ -548,9 +543,9 @@ function base64ByteLength(value: string) {
 
 function formatCakeResult(value: JsonValue, limit = 24_000, presentation?: string) {
   const formatted =
-    presentation ?? (typeof value === "string" ? value : JSON.stringify(value, null, 2));
+    presentation ?? (Predicate.isString(value) ? value : JSON.stringify(value, null, 2));
   if (formatted.length <= limit) return formatted;
-  if (typeof value === "string") return `${formatted.slice(0, limit)}\n… (truncated)`;
+  if (Predicate.isString(value)) return `${formatted.slice(0, limit)}\n… (truncated)`;
   const compact = JSON.stringify(value);
   if (compact.length <= limit) return compact;
   return JSON.stringify({

@@ -4,8 +4,8 @@ import type { CakeOperationDefinition } from "../../../src/contracts/agent/cake-
 import {
   CAKE_OPERATION_DEADLINE_MS,
   withCakeOperationDeadline,
-} from "../../../src/services/pi/runtime/cake-operation-deadline";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+} from "../../../src/services/agent/runtime/cake-operation-deadline";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { createCakeToolDefinition } from "../../../src/services/pi/runtime/cake-session-runtime-capabilities";
 
 const command = "sessions.mutate";

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { InterviewDefinition } from "../../../src/contracts/interviews/interview";
 import { createCakeInterviewOperations } from "../../../src/domain/interviews/cake-interview-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
 
 const request: InterviewDefinition = {

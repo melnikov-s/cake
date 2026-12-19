@@ -8,7 +8,7 @@ import {
 } from "./durable-message-references";
 import { toJsonValue } from "../../utils/to-json-value";
 import { Schema } from "effect";
-import { CakeOperationRegistry } from "../pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../agent/runtime/cake-operation-registry";
 import type { PresetContext } from "../../contracts/model-presets/preset-context";
 import { PresetContextDoc } from "./durable-preset-context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";

@@ -12,7 +12,7 @@ import { Schema } from "effect";
 import { expect, it } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
-import { CakeOperationRegistry } from "../../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../../src/services/agent/runtime/cake-operation-registry";
 import {
   createDurableSideChats,
   type DurableSideChats,

@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import type { CakeArtifactV1 } from "../../../../src/contracts/artifacts/artifact-contract";
 import { createCakeArtifactOperations } from "../../../../src/domain/artifacts/cake-artifact-operations";
-import { CakeOperationRegistry } from "../../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../../src/services/agent/runtime/cake-operation-registry";
 import { describe, expect, it, vi } from "vitest";
 import { generateReviewedWidget } from "../../../../src/domain/widgets/widgetGenerationReview";
 import { ProjectSessionIntegrationHost } from "../../../../src/layers/ProjectSessionIntegrationHost";

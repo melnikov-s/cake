@@ -78,12 +78,12 @@ import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-wo
 import type { SavedDraft } from "../../../src/contracts/project-sessions/saved-draft-data";
 import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";
 import { backendAgentTools } from "../../../src/contracts/application/backend-agent-tools";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import {
   coordinatorCakeOperations,
   projectCakeOperations,
-  createProjectSessionRuntime,
-} from "../../../src/layers/CakeOperations";
+} from "../../../src/layers/AgentOperations";
+import { createProjectSessionRuntime } from "../../../src/layers/CakeOperations";
 import { AutomationRecords } from "../../../src/services/automations/AutomationRecords";
 import {
   AutomationStorage,

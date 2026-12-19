@@ -33,7 +33,7 @@ import { makeSessionFamilyStorageLive } from "../../src/services/storage/Session
 import { WidgetBrowserOutputs } from "../../src/services/widgets/WidgetBrowserOutputs";
 import { makeWidgetBrowserOutputsLive } from "../../src/services/widgets/WidgetBrowserOutputsLive";
 import { compileFixtureInlineWidget } from "./fixtures/inline-widget";
-import { CakeOperationRegistry } from "../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../src/services/agent/runtime/cake-operation-registry";
 import { openProjectChat } from "./fixtures/workspace-navigation";
 import { fakeClientEvents } from "../helpers/fakes/clientEvents";
 

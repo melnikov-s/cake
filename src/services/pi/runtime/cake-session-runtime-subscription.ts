@@ -7,7 +7,7 @@ import type { RuntimeEventProjection } from "./cake-session-runtime-event-projec
 import { isCanceledAssistantRequest, type AbortPresentation } from "./message-projection";
 import { internalInputEntryType } from "./internal-input-projection";
 import { createTurnResultCapture } from "./turn-result-capture";
-import { reportSlowCakeToolExecution } from "./cake-tool-timing";
+import { reportSlowCakeToolExecution } from "../../agent/runtime/cake-tool-timing";
 import {
   turnHandoffEntryType,
   turnStopEntryType,

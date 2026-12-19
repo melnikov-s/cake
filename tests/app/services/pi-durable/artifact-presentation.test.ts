@@ -24,7 +24,7 @@ import { ArtifactProjection } from "../../../../src/services/artifacts/ArtifactP
 import { makeArtifactProjectionLive } from "../../../../src/services/artifacts/ArtifactProjectionLive";
 import { makeArtifactStorageLive } from "../../../../src/services/storage/ArtifactStorageLive";
 import { ArtifactStorage } from "../../../../src/services/storage/ArtifactStorage";
-import { CakeOperationRegistry } from "../../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../../src/services/agent/runtime/cake-operation-registry";
 import { projectSessionEntries } from "../../../../src/services/pi/runtime/session-projection";
 import { openDurableChatEngine } from "../../../../src/services/pi-durable/durable-chat-engine";
 import { readDurableOriginalPage } from "../../../../src/services/pi-durable/durable-chat-history";

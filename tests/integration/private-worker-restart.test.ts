@@ -8,7 +8,7 @@ import { unexpectedNodeStderr } from "./fixtures/node-stderr";
 import {
   projectInvestigationSystemPrompt,
   subagentSystemPrompt,
-} from "../../src/services/pi/subagent-system-prompt";
+} from "../../src/services/agent/subagent-system-prompt";
 
 const exec = promisify(execFile);
 // Identify worker turns by their shipped system prompts, not a copied sentence.

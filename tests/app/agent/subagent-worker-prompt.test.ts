@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   projectInvestigationSystemPrompt,
   researchSystemPrompt,
-} from "../../../src/services/pi/subagent-system-prompt";
-import mutationPolicy from "../../../src/services/pi/runtime/prompts/worker-mutations.md?raw";
-import investigationOnlyPolicy from "../../../src/services/pi/runtime/prompts/worker-investigation-only.md?raw";
+} from "../../../src/services/agent/subagent-system-prompt";
+import mutationPolicy from "../../../src/services/agent/runtime/prompts/worker-mutations.md?raw";
+import investigationOnlyPolicy from "../../../src/services/agent/runtime/prompts/worker-investigation-only.md?raw";
 
 describe.each([
   ["project", projectInvestigationSystemPrompt],

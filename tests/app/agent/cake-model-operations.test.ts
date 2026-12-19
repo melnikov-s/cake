@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { splitModelReferences } from "../../../src/contracts/model-presets/model-reference";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { createCakeModelOperations } from "../../../src/domain/model-presets/cake-model-operations";
 
 const context = { signal: new AbortController().signal, toolCallId: "call-1", runtime: {} };

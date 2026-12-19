@@ -75,18 +75,18 @@ export interface RuntimeOperationApi {
   setResolved(resolved: boolean): Promise<JsonValue>;
 }
 
-/** Live Pi capabilities supplied to the already-configured product operations. */
+/** Optional native transcript hooks are granted only by supporting integrations. */
 export type ProjectCakeOperations = (bridge: {
-  host: CakeOperationHost;
+  host?: CakeOperationHost;
   resolveWidgetTemplate?: ResolveWidgetTemplate;
   api(): RuntimeOperationApi;
   sessionId(): string | undefined;
-  getAvailableOfType(
+  getAvailableOfType?(
     type: NonChatModelType,
     filter: undefined,
     options: { signal: AbortSignal },
   ): Promise<ReadonlyArray<{ provider: string; id: string }>>;
-  publishSnapshot(): Promise<void>;
+  publishSnapshot?(): Promise<void>;
 }) => CakeOperationDefinition[];
 
 export type CoordinatorCakeOperations = (

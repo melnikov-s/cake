@@ -11,7 +11,7 @@ import type { JsonValue } from "../contracts/serialization/json-contract";
 import { AgentAvailability } from "../services/pi/AgentAvailability";
 import { ProjectSessionRuntimeHost } from "../services/pi/ProjectSessionRuntimeHost";
 import { createCakeArtifactOperations } from "../domain/artifacts/cake-artifact-operations";
-import { CakeOperationRegistry } from "../services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../services/agent/runtime/cake-operation-registry";
 import { prepareSkillWidgetTemplates } from "../services/pi/runtime/skill-widget-templates";
 import type { ResolveWidgetTemplate } from "../contracts/widgets/widget-template";
 import { ClientEvents } from "../services/clients/ClientEvents";

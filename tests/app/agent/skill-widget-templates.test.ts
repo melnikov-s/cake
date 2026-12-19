@@ -14,7 +14,7 @@ import type {
 import type { ArtifactStagedState } from "../../../src/contracts/artifacts/artifact-state";
 import { createCakeArtifactOperations } from "../../../src/domain/artifacts/cake-artifact-operations";
 import { createProjectSessionRuntime } from "../../../src/layers/CakeOperations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { prepareSkillWidgetTemplates } from "../../../src/services/pi/runtime/skill-widget-templates";
 
 const roots: string[] = [];

@@ -5,7 +5,7 @@ import {
   WidgetPackageSpecifier,
 } from "../../../src/contracts/widgets/widget-packages";
 import { createCakeWidgetPackageOperations } from "../../../src/domain/application/cake-widget-package-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 
 describe("Widget package operations", () => {
   it.each(["d3", "vis-network@9.1.9", "@excalidraw/excalidraw@0.18.1", "d3@^7.0.0", "d3@latest"])(

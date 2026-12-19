@@ -6,7 +6,7 @@ import type { CakeOperationHost } from "../../contracts/agent/cake-operation-con
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
 import { InterviewEntry, InterviewResult } from "../../contracts/interviews/interview";
 import type { UiPart } from "../../contracts/conversations/session-contract";
-import { CakeOperationRegistry } from "../pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../agent/runtime/cake-operation-registry";
 
 const ModelToolInput = Schema.Struct({
   kind: Schema.Literal("model"),

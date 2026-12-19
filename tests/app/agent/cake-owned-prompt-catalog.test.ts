@@ -1,9 +1,9 @@
 import { readFile, readdir } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { renderPromptTemplate } from "../../../src/services/pi/runtime/prompt-template";
+import { renderPromptTemplate } from "../../../src/services/agent/runtime/prompt-template";
 import { defaultCakePrompts } from "../../../src/contracts/application/cake-prompt-defaults";
 
-const promptDirectory = new URL("../../../src/services/pi/runtime/prompts/", import.meta.url);
+const promptDirectory = new URL("../../../src/services/agent/runtime/prompts/", import.meta.url);
 const roleTemplates = [
   "cake-chat.md",
   "common.md",
@@ -37,7 +37,7 @@ describe("Cake-owned prompt catalog", () => {
   });
 
   it("keeps the prototype skill's widget guide and its saved-selection payload", async () => {
-    const directory = new URL("../../../src/services/pi/skills/prototype-ui/", import.meta.url);
+    const directory = new URL("../../../src/services/agent/skills/prototype-ui/", import.meta.url);
     const widget = await readFile(new URL("widget.md", directory), "utf8");
     const skill = await readFile(new URL("SKILL.md", directory), "utf8");
     const payloads = [...widget.matchAll(/```json\n([\s\S]*?)\n```/g)].map((match) =>

@@ -13,7 +13,7 @@ import {
   PROJECT_TODO_ATTENTION_GUIDANCE,
 } from "../../../src/contracts/projects/project-todos";
 import { createProjectTodoOperations } from "../../../src/domain/projects/project-todo-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 const unused = async () => {
   throw Error("Help must not access/mutate state");
 };

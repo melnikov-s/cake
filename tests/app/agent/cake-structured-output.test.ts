@@ -4,7 +4,7 @@ import { createCakeArtifactOperations } from "../../../src/domain/artifacts/cake
 import {
   CakeOperationRegistry,
   cakeToolOutputSchema,
-} from "../../../src/services/pi/runtime/cake-operation-registry";
+} from "../../../src/services/agent/runtime/cake-operation-registry";
 import {
   cakeOperationImageResult,
   type CakeOperationDefinition,

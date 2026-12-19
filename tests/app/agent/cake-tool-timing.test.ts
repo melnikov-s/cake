@@ -1,10 +1,10 @@
 import { Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import {
   cakeToolCallKey,
   reportSlowCakeToolExecution,
-} from "../../../src/services/pi/runtime/cake-tool-timing";
+} from "../../../src/services/agent/runtime/cake-tool-timing";
 
 const callId = "PRIVATE_CALL_ID";
 const unmeasured = [

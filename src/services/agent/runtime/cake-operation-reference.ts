@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import {
   jsonObjectSchema,
   type JsonObject,
@@ -17,9 +17,10 @@ export function compactOperationInput(
   const object = (value: JsonValue | undefined): JsonObject | undefined =>
     Schema.is(jsonObjectSchema)(value) ? value : undefined;
   const resolve = (value: JsonObject): JsonObject => {
-    if (typeof value.$ref !== "string" || !value.$ref.startsWith("#/")) return value;
+    const reference = value.$ref;
+    if (!Predicate.isString(reference) || !reference.startsWith("#/")) return value;
     let target: JsonValue | undefined = root;
-    for (const key of value.$ref.slice(2).split("/"))
+    for (const key of reference.slice(2).split("/"))
       target = object(target)?.[key.replace(/~1/g, "/").replace(/~0/g, "~")];
     return object(target) ?? value;
   };
@@ -64,7 +65,7 @@ export function compactOperationInput(
       ...callerRequiredFields,
     ];
     const names = [...new Set([...required, ...common])].filter(
-      (key): key is string => typeof key === "string" && key in properties,
+      (key): key is string => Predicate.isString(key) && key in properties,
     );
     return `{${names
       .map((name) => {

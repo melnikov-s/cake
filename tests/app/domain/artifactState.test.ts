@@ -15,7 +15,7 @@ import {
 import type { CakeArtifactV1 } from "../../../src/contracts/artifacts/artifact-contract";
 import * as state from "../../../src/domain/artifacts/artifactState";
 import { createCakeArtifactOperations } from "../../../src/domain/artifacts/cake-artifact-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import * as workflows from "../../../src/domain/artifacts/artifactWorkflows";
 import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";

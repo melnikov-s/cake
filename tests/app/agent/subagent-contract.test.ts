@@ -5,7 +5,7 @@ import type {
   ExplicitCakeModelSelection,
   CakeModelChoice,
 } from "../../../src/contracts/model-presets/cake-model-selection";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { createAgentControlOperations } from "../../../src/domain/subagents/cake-subagent-operations";
 import { subagentTaskSchema } from "../../../src/contracts/subagents/subagent-tool-input";
 import { subagentLink } from "../../../src/contracts/subagents/subagent-reference";

@@ -17,7 +17,7 @@ import {
   decodeArtifactLineageId,
 } from "../../src/contracts/artifacts/artifact-lineage";
 import { Schema } from "effect";
-import { CakeOperationRegistry } from "../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../src/services/agent/runtime/cake-operation-registry";
 import { ArtifactStorage } from "../../src/services/storage/ArtifactStorage";
 import { makeArtifactStorageLive } from "../../src/services/storage/ArtifactStorageLive";
 import { makeSessionFamilyStorageLive } from "../../src/services/storage/SessionFamilyStorage";

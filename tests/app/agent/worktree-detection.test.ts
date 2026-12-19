@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import { detectGitWorktree } from "../../../src/services/pi/runtime/worktree-system-prompt";
+import { detectGitWorktree } from "../../../src/services/agent/runtime/worktree-system-prompt";
 
 const execFileAsync = promisify(execFile);
 const temporaryDirectories: string[] = [];

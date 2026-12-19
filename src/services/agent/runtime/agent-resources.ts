@@ -1,0 +1,149 @@
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { Effect } from "effect";
+import type { ChatConfiguration } from "../../../contracts/conversations/session-contract";
+import type {
+  CoordinatorCakeOperations,
+  ProjectCakeOperations,
+} from "../../../contracts/agent/cake-operation-api";
+import type { IntegrationHost, IntegrationResources } from "../../../integration-sdk";
+import { projectInvestigationSystemPrompt } from "../subagent-system-prompt";
+import { cakeAgentDocumentationDirectory } from "./cake-agent-documentation";
+import { materializeBuiltinSkills } from "./builtin-skills";
+import { detectGitWorktree, worktreeSystemPrompt } from "./worktree-system-prompt";
+import { renderPromptTemplate } from "./prompt-template";
+import projectPromptTemplate from "./prompts/project.md?raw";
+import commonPromptTemplate from "./prompts/common.md?raw";
+
+export interface AgentResourceOptions {
+  cwd: string;
+  agentDir: string;
+  additionalSystemPrompt?: string;
+  isolatedSystemPrompt?: string;
+  reportOnly?: boolean;
+  auxiliary?: boolean;
+  worktreeLanding?: "merge" | "pull-request";
+  projectInvestigation?: boolean;
+  allowMutations?: boolean;
+}
+
+export const section = (name: string, text?: string) =>
+  text ? `<${name}>\n${text}\n</${name}>` : "";
+
+/** Shared Cake prompt fragments. Native loaders can append these without repeating discovery. */
+export async function prepareAgentResources(options: AgentResourceOptions, local = true) {
+  if (options.reportOnly || options.isolatedSystemPrompt !== undefined)
+    return { sections: [], skillDirectory: undefined };
+  const [docs, worktree, skillDirectory] = await Promise.all([
+    options.projectInvestigation ? undefined : cakeAgentDocumentationDirectory(options.agentDir),
+    local ? detectGitWorktree(options.cwd) : undefined,
+    !options.auxiliary || options.projectInvestigation
+      ? materializeBuiltinSkills(options.agentDir)
+      : undefined,
+  ]);
+  const sections = [
+    section(
+      "cake_system_prompt",
+      docs &&
+        renderPromptTemplate(projectPromptTemplate, {
+          commonPrompt: renderPromptTemplate(commonPromptTemplate, {
+            settingsFilePolicy: "Never edit settings files.",
+          }),
+          cakeDocsDirectory: docs,
+        }),
+    ),
+    section("session_instructions", options.additionalSystemPrompt),
+    section(
+      "worktree_instructions",
+      worktree && worktreeSystemPrompt(worktree, options.worktreeLanding ?? "merge"),
+    ),
+    section(
+      "project_investigation",
+      options.projectInvestigation
+        ? projectInvestigationSystemPrompt({ allowMutations: options.allowMutations ?? false })
+        : undefined,
+    ),
+  ].filter(Boolean);
+  return { sections, skillDirectory };
+}
+
+/** Keep native registration hooks private. The public host carries only the granted tools. */
+export interface AgentHostAccess {
+  readonly fragments: () => ReturnType<typeof prepareAgentResources>;
+  readonly operations?: ProjectCakeOperations;
+  readonly coordinator?: CoordinatorCakeOperations;
+  readonly configure: (selection: ChatConfiguration) => void;
+}
+
+export class PreparedAgentHost implements IntegrationHost {
+  readonly #access: AgentHostAccess;
+  readonly #tools: () => NonNullable<IntegrationHost["tools"]>;
+  readonly workspace?: NonNullable<IntegrationHost["workspace"]>;
+
+  constructor(
+    access: AgentHostAccess,
+    tools: () => NonNullable<IntegrationHost["tools"]>,
+    readonly resources: IntegrationHost["resources"],
+    workspace?: IntegrationHost["workspace"],
+  ) {
+    this.#access = access;
+    this.#tools = tools;
+    if (workspace) this.workspace = workspace;
+  }
+
+  get tools() {
+    return this.#tools();
+  }
+
+  static access(host: IntegrationHost | undefined) {
+    return host instanceof PreparedAgentHost ? host.#access : undefined;
+  }
+}
+
+export const refreshIntegrationHost = Effect.fn("IntegrationHost.refresh")(
+  (host: IntegrationHost, selection: ChatConfiguration) =>
+    Effect.sync(() => PreparedAgentHost.access(host)?.configure(selection)),
+);
+
+const missing = (error: unknown) =>
+  error instanceof Error && "code" in error && error.code === "ENOENT";
+
+export async function projectContext(cwd: string) {
+  try {
+    return section("project_context", await readFile(join(cwd, "AGENTS.md"), "utf8"));
+  } catch (error) {
+    if (missing(error)) return "";
+    throw error;
+  }
+}
+
+/** Expose portable skill metadata, never extension code or provider-owned configuration. */
+export async function skillIndex(
+  directory: string,
+  builtin: boolean,
+): Promise<NonNullable<IntegrationResources["skills"]>> {
+  const entries = await readdir(directory, { withFileTypes: true }).catch((error) => {
+    if (missing(error)) return [];
+    throw error;
+  });
+  const skills = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+    const path = join(directory, entry.name, "SKILL.md");
+    const source = await readFile(path, "utf8").catch((error) => {
+      if (missing(error)) return "";
+      throw error;
+    });
+    const metadata = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source)?.[1];
+    if (!metadata || /^disable-model-invocation:\s*true\s*$/m.test(metadata)) continue;
+    const name = /^name:[ \t]*([a-z0-9-]+)[ \t]*$/m.exec(metadata)?.[1];
+    const description = /^description:[ \t]*(.+)$/m.exec(metadata)?.[1]?.trim();
+    if (name && description && name === entry.name)
+      skills.push({
+        name: builtin ? `cake:${name}` : name,
+        description: description.slice(0, 8192),
+        path,
+      });
+  }
+  return skills;
+}

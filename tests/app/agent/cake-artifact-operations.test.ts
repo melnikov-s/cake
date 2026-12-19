@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ArtifactRecord } from "../../../src/contracts/artifacts/artifact-contract";
 import { createCakeArtifactOperations } from "../../../src/domain/artifacts/cake-artifact-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 
 const runtime = {
   sessionId: "session-1",

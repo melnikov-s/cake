@@ -15,7 +15,7 @@ import {
 } from "../../../src/domain/conversations/taskInputs";
 import { createSessionFamilyOperations } from "../../../src/domain/session-families/cake-session-family-operations";
 import { createGlobalControlOperations } from "../../../src/domain/application/cake-global-control-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { projectCakeOperationRuntime } from "../../../src/services/pi/runtime/cake-operation-context";
 import { readMessageReference } from "../../../src/services/pi/runtime/message-references";
 import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";

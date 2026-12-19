@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { describe, expect, it, vi } from "vitest";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import type { CakeOperationDefinition } from "../../../src/contracts/agent/cake-operation";
 import { jsonObjectSchema } from "../../../src/contracts/serialization/json-contract";
 

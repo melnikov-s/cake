@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createCakeVscodeOperations } from "../../../src/domain/editor/cake-vscode-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import type { EditorLocation } from "../../../src/contracts/editor/editor-location";
 import type {
   EditorSelectionId,

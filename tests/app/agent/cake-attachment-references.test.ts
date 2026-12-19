@@ -10,7 +10,7 @@ import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage
 import { makeTaskInputStorageLive } from "../../../src/services/storage/TaskInputStorageLive";
 import { makeAttachmentReferenceControl } from "../../../src/domain/conversations/attachmentReferences";
 import { createAttachmentReferenceOperations } from "../../../src/domain/conversations/cake-attachment-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { makePiCallbackExecutor } from "../../../src/services/pi/PiCallbackAdapter";
 import { imageContent, promptText } from "../../../src/services/pi/runtime/user-message-transport";
 import {

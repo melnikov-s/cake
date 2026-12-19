@@ -21,7 +21,7 @@ import {
   projectIn,
   resolveIn,
 } from "../../../src/domain/project-sessions/sessionReferences";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { createSessionSendBatchOperation } from "../../../src/domain/conversations/cake-session-batch-send-operation";
 import { SessionSendBatchResult } from "../../../src/contracts/conversations/session-send-batch";
 

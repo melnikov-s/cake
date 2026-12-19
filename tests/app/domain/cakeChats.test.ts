@@ -17,7 +17,7 @@ import { describe, expect, vi } from "vitest";
 import { VsCodeServer } from "../../../src/services/vscode/VsCodeServer";
 import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
 import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import * as chatLocations from "../../../src/domain/cake-chats/cakeChatLocations";
 import * as metadata from "../../../src/domain/cake-chats/cakeChatMetadata";
 import { configureCakeSessionRuntime } from "../../../src/layers/CakeOperations";

@@ -14,7 +14,7 @@ import {
   resolve,
   resolveIn,
 } from "../../../src/domain/project-sessions/sessionReferences";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { PiSessionError } from "../../../src/services/pi/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";

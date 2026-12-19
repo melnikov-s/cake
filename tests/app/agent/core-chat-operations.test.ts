@@ -12,7 +12,7 @@ import { createMessageOperations } from "../../../src/domain/conversations/cake-
 import { createProjectTodoOperations } from "../../../src/domain/projects/project-todo-operations";
 import { createWidgetAttachmentOperations } from "../../../src/domain/widgets/cake-widget-attachment-operations";
 import { createCakeChatWorktreeOperations } from "../../../src/domain/worktrees/cake-session-worktree-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { coordinatorSystemPrompt } from "../../../src/services/pi-durable/coordinator-system-prompt";
 import { coreChatOperations } from "../../../src/services/pi-durable/core-chat-operations";
 import { durableArchiveRecallInstructions } from "../../../src/services/pi-durable/durable-archive-recall";

@@ -22,7 +22,7 @@ import { withChatContextLimit } from "../../../src/domain/cake-chats/cake-chat-c
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
 import { SettingsDictationSection } from "../../../src/renderer/components/settings-dictation-section";
 import { SettingsCakeChatSection } from "../../../src/renderer/components/settings-cake-chat-section";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { makePiSettingsLayer } from "../../../src/services/pi/PiSettings";
 import { mergePiDocumentSetting } from "../../../src/services/pi/live/PiSettingsLive";
 import { McpSettings } from "../../../src/services/pi/McpSettings";

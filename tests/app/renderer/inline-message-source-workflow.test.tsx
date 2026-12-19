@@ -9,7 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMessageOperations } from "../../../src/domain/conversations/cake-message-operations";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { readMessageReference } from "../../../src/services/pi/runtime/message-references";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
 import { promptText } from "../../../src/services/pi/runtime/user-message-transport";

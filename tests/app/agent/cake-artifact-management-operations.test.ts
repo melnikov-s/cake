@@ -10,7 +10,7 @@ import {
   linkedArtifactSystemGuidance,
 } from "../../../src/domain/artifacts/cake-artifact-operations";
 import { type CakeArtifactOperationOptions } from "../../../src/contracts/artifacts/artifact-agent-control";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 
 // Pi's mutation queue canonicalizes paths; artifact I/O itself stays in memory.
 vi.mock("node:fs/promises", async (importOriginal) => ({

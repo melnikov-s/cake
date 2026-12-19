@@ -9,16 +9,16 @@ import {
   type CakeSessionRuntimeOptions,
 } from "../../../src/services/pi/runtime/cake-session-runtime";
 import {
-  configureCakeSessionRuntime,
   projectCakeOperations,
   coordinatorCakeOperations,
-} from "../../../src/layers/CakeOperations";
+} from "../../../src/layers/AgentOperations";
+import { configureCakeSessionRuntime } from "../../../src/layers/CakeOperations";
 import type { InterviewRecord } from "../../../src/contracts/interviews/interview";
 import type {
   ProjectCakeOperations,
   CoordinatorCakeOperations,
 } from "../../../src/contracts/agent/cake-operation-api";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { globalArtifactOperationContracts } from "../../../src/contracts/artifacts/global-artifact-control";
 
 const directories: string[] = [];
@@ -46,7 +46,9 @@ const options = (cwd: string): CakeSessionRuntimeOptions => ({
   onEvent: () => undefined,
 });
 
-const bridge = (): Parameters<ProjectCakeOperations>[0] => ({
+const bridge = (): Required<
+  Omit<Parameters<ProjectCakeOperations>[0], "resolveWidgetTemplate">
+> => ({
   host: { appendEntry: vi.fn() },
   api: vi.fn(() => {
     throw new Error("The session is not ready");

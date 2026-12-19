@@ -1,6 +1,6 @@
-import cakeChatPromptTemplate from "../pi/runtime/prompts/cake-chat.md?raw";
-import commonPromptTemplate from "../pi/runtime/prompts/common.md?raw";
-import { renderPromptTemplate } from "../pi/runtime/prompt-template";
+import cakeChatPromptTemplate from "../agent/runtime/prompts/cake-chat.md?raw";
+import commonPromptTemplate from "../agent/runtime/prompts/common.md?raw";
+import { renderPromptTemplate } from "../agent/runtime/prompt-template";
 
 export const coordinatorSystemPrompt = (
   instructions: string,

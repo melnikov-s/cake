@@ -9,7 +9,7 @@ import {
 } from "../../../src/contracts/conversations/message-reference";
 import { projectSessionReferences } from "../../../src/contracts/project-sessions/session-reference";
 import type { JsonValue, JsonObject } from "../../../src/contracts/serialization/json-contract";
-import { CakeOperationRegistry } from "../../../src/services/pi/runtime/cake-operation-registry";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 
 const root = "11111111-1111-4111-8111-000000000001";
 const child = "11111111-1111-4111-8111-000000000002";

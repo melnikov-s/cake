@@ -47,7 +47,7 @@ vi.mock("../../../src/domain/artifacts/messageBoards", () => ({}));
 vi.mock("../../../src/domain/artifacts/cake-artifact-operations", () => ({
   createCakeArtifactOperations: vi.fn(),
 }));
-vi.mock("../../../src/services/pi/runtime/cake-operation-registry", () => ({
+vi.mock("../../../src/services/agent/runtime/cake-operation-registry", () => ({
   CakeOperationRegistry: vi.fn(),
 }));
 vi.mock("../../../src/services/widgets/inline-widget-service", () => ({
