@@ -255,6 +255,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
               yield* admissions.withPermit(
                 Effect.gen(function* () {
                   turns.delete(turnId);
+                  status = { ...status, pending: turns.size > 0 };
                   outcomes.set(turnId, outcome);
                   yield* savePending().pipe(
                     Effect.catch((error) =>

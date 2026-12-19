@@ -241,6 +241,8 @@ it.effect(
             async *observe() {
               yield { type: "snapshot", snapshot: state };
               await ready;
+              state.activeTurnIds.length = 0;
+              state.streaming = false;
               yield { type: "settled", turnId, outcome: "complete", result: "received" };
             },
             async stop() {},
@@ -268,6 +270,7 @@ it.effect(
       expect(yield* Deferred.await(result)).toBe("received");
       yield* Deferred.await(released);
       expect(open.active()).toEqual([]);
+      expect(open.status()).toMatchObject({ pending: false, streaming: false });
     }).pipe(Effect.provide(storage));
   },
 );
