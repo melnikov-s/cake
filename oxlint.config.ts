@@ -50,6 +50,55 @@ export default defineConfig({
       },
     },
     {
+      files: ["src/**/*.{ts,tsx}"],
+      excludeFiles: ["src/services/pi/**", "src/services/pi-durable/**"],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                group: ["@earendil-works/pi-*"],
+                message: "Pi SDK values belong inside the built-in integration.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      files: ["src/integration-sdk.ts"],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                group: ["*"],
+                message: "The public integration SDK must be a standalone TypeScript file.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      files: ["tests/fixtures/scripted-integration.ts"],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                group: ["**", "!node:*", "!../../src/integration-sdk"],
+                message: "The standalone example may use only node: modules and the public SDK.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
       // Raw Pi values terminate in the adapter. Runtime inspection is the
       // boundary mechanism; the rules that keep its Cake-facing outputs typed
       // remain enabled.

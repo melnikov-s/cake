@@ -460,27 +460,26 @@ not a JSONL mirror or a Cake-owned SQL transcript store. See
 
 ### `CakeSessionRuntimes`
 
-`CakeSessionRuntimes` is the Pi adapter service for discovery plus keyed, scoped
-Cake Session Runtime access. The rename from `PiSessions` is deliberate: its
-acquired resource is not a raw Pi service object. Each `CakeSessionRuntime`
-wraps exactly one Pi Session Runtime for exactly one Cake Session, applies that
-Cake Session kind's capability profile and hooks, and returns a scoped
-`CakeSessionHandle`. Genuine Pi-owned discovery inputs, errors, and snapshots
-remain `PiSession*` values where they describe Pi authority:
+`CakeSessionRuntimes` is Cake's internal Effect service for discovery, live
+observations and scoped actions. Its `CakeSessionHandle` is not a plugin API.
+`IntegrationSessionsLive` is the composition point: it binds the service to the
+[standalone TypeScript SDK](../../src/integration-sdk.ts) and registers the built-in
+Pi implementation alongside approved [runtime integrations](../development/integrations.md).
 
-```ts
-interface CakeSessionRuntimes {
-  readonly sessionIds: (query: PiSessionQuery) => Stream.Stream<string, PiSessionError>;
+A missing binding means the legacy Pi owner, using the entire original ID.
+Other sessions have an immutable owner and opaque native reference in
+`SessionBindingStorage`. The binding holds routing, configuration, display
+metadata and pending turn IDs, never a transcript or a second queue. Listing
+these rows does not open a session. Removing an integration closes its leases
+without deleting bindings, and looking up an unavailable owner fails until it
+is installed again.
 
-  readonly catalog: (query: PiSessionQuery) => Stream.Stream<PiSessionSummary, PiSessionError>;
-
-  readonly inspect: (target: PiSessionTarget) => Effect.Effect<PiSessionPreview, PiSessionError>;
-
-  readonly acquire: (
-    options: CakeSessionRuntimeAcquireOptions,
-  ) => Effect.Effect<CakeSessionHandle, PiSessionError, Scope.Scope>;
-}
-```
+The SDK's `open` receives a scoped host and publishes projections and settlement
+events. The owner accepts stable turn IDs, handles cancellation, and can expose
+native queue control, history, model configuration and receipt evidence. Cake
+uses receipts to reconcile an ambiguous submission rather than sending it again.
+Keep runtime-specific implementation details behind the adapter; shared
+conversation and family workflows use the session service.
 
 The regular-Pi IDs-only stream discovers session identities from filenames without statting or parsing
 transcripts; lifecycle workflows use it when they do not need display metadata. The catalog stream
