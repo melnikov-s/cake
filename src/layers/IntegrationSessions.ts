@@ -165,7 +165,12 @@ export const IntegrationSessionsLive = Layer.effect(
     );
     const acquireLease = (
       key: SessionKey,
-    ): Effect.Effect<OpenSession, SessionRuntimeError, Scope.Scope> => RcMap.get(sessions, key);
+    ): Effect.Effect<OpenSession, SessionRuntimeError, Scope.Scope> =>
+      RcMap.get(sessions, key).pipe(
+        // An unavailable or failed open is not a reusable lease. A settings reinstall
+        // must be visible even while the failed caller's observation scope is alive.
+        Effect.tapError(() => RcMap.invalidate(sessions, key)),
+      );
     const sessions = yield* RcMap.make({
       lookup: Effect.fn("Integrations.retain")(function* (key: SessionKey) {
         const scope = yield* Scope.fork(yield* Scope.Scope);
