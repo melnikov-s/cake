@@ -19,6 +19,7 @@ import { NavigationRailLabelsContext } from "./navigation-rail-labels";
 export function NavigationRail({
   label,
   header,
+  actions,
   listHeading,
   footer,
   children,
@@ -36,6 +37,7 @@ export function NavigationRail({
   retained?: boolean;
   onRevealChange?(revealed: boolean): void;
   header: ReactNode;
+  actions?: ReactNode;
   /** Section label moves with the list; only header and footer stay fixed. */
   listHeading?: ReactNode;
   footer: ReactNode;
@@ -233,18 +235,21 @@ export function NavigationRail({
             !visible && "w-0 max-[700px]:w-0 border-r-0",
           )}
         >
-          <div className="max-h-[30%] shrink-0 overflow-y-auto overflow-x-hidden px-1 pb-2">
-            {layout === "dynamic" && (
-              <IconButton
-                tooltip="Show navigation labels"
-                label="Projects and actions"
-                className="hidden h-9 [@media(hover:none)]:grid"
-                onClick={(event) => event.currentTarget.focus()}
-              >
-                <SidebarIcon size={18} />
-              </IconButton>
-            )}
-            {header}
+          <div className="flex max-h-[30%] shrink-0 flex-col">
+            <div className="shrink-0 px-1">{header}</div>
+            <div className="overflow-x-hidden overflow-y-auto px-1 pb-2">
+              {actions}
+              {layout === "dynamic" && (
+                <IconButton
+                  tooltip="Show navigation labels"
+                  label="Projects and actions"
+                  className="hidden h-9 [@media(hover:none)]:grid"
+                  onClick={(event) => event.currentTarget.focus()}
+                >
+                  <SidebarIcon size={18} />
+                </IconButton>
+              )}
+            </div>
           </div>
           <div
             data-slot="project-rail-scroll"

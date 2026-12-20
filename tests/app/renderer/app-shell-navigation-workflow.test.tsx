@@ -116,14 +116,17 @@ describe("App shell navigation workflow", () => {
       expect(recents.getByRole("img", { name: "Ready, unread" })).toBeDefined();
       expect(badge.style.backgroundColor).not.toBe(color);
       await fixture.user.click(cakeChatButton());
+      await expectCakeChat();
+      expect(ids()).toEqual(["beta", "alpha"]);
+      expect(root.appShellStore.recentVisits.map((visit) => visit.sessionId)).toEqual(ids());
       await fixture.user.click(button);
-      await waitFor(() => expect(ids()).toEqual(["alpha", CAKE_CHAT_SESSION_ID, "beta"]));
+      await waitFor(() => expect(ids()).toEqual(["alpha", "beta"]));
       await fixture.pressHistory("back");
       // Pane-local traversal visits the delegated session without ranking it.
       await waitFor(() => expect(root.appShellStore.activeConversation?.sessionId).toBe("gamma"));
-      expect(ids()).toEqual(["alpha", CAKE_CHAT_SESSION_ID, "beta"]);
+      expect(ids()).toEqual(["alpha", "beta"]);
       await fixture.pressHistory("back");
-      await waitFor(() => expect(ids()).toEqual(["beta", "alpha", CAKE_CHAT_SESSION_ID]));
+      await waitFor(() => expect(ids()).toEqual(["beta", "alpha"]));
       snapshot = toSnapshot(root)!;
     }
     using restored = renderAppShellNavigation({}, { snapshot });
@@ -132,6 +135,38 @@ describe("App shell navigation workflow", () => {
     expect(restored.root.projectRailStore.recents.map((row) => row.sessionId)).not.toContain(
       "alpha",
     );
+  });
+
+  it("skips legacy Cake Chat visits before applying the Recents limit", () => {
+    const recentVisits = ["beta", CAKE_CHAT_SESSION_ID, "alpha"].map((sessionId) => ({
+      sessionId,
+    }));
+    using fixture = renderAppShellNavigation(
+      {},
+      {
+        snapshot: {
+          state: {},
+          children: {
+            appShellStore: { state: { navigationVersion: 4, recentVisits }, children: {} },
+          },
+        },
+      },
+    );
+    act(() => {
+      fixture.root.settingsStore.appearance.leftToolbar.preferences = {
+        autoHide: false,
+        layout: "slim",
+        recentCount: 2,
+      };
+    });
+    const rail = screen.getByRole("navigation", { name: "Projects and global utilities" });
+    const recents = within(rail).getByRole("region", { name: "Recents" });
+    expect(
+      within(recents)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Open beta conversation in beta", "Open alpha conversation in alpha"]);
+    expect(within(rail).getAllByRole("button")[0]).toBe(cakeChatButton());
   });
 
   it("moves only a visited Project Chat, restores its ordered row on eviction and hides Recents at zero", async () => {
@@ -156,11 +191,23 @@ describe("App shell navigation workflow", () => {
         };
       });
     limit(1);
-    await fixture.user.click(cakeChatButton());
+    const chat = cakeChatButton();
+    const recentProject = rail.getByRole("button", { name: project });
+    expect(recentProject.getAttribute("aria-current")).toBe("page");
+    expect(chat.getAttribute("aria-current")).toBeNull();
+    await fixture.user.click(chat);
+    await expectCakeChat();
+    expect(rail.getAllByRole("button")[0]).toBe(chat);
+    expect(rail.getByRole("button", { current: "page" })).toBe(chat);
+    expect(within(rail.getByRole("region", { name: "Recents" })).getByRole("button")).toBe(
+      recentProject,
+    );
+    await selectProjectSession(fixture, "alpha");
+    expect(chat.getAttribute("aria-current")).toBeNull();
     expect(names()).toEqual(initial);
     limit(0);
     expect(rail.queryByRole("region", { name: "Recents" })).toBeNull();
-    expect(cakeChatButton()).toBeDefined();
+    expect(cakeChatButton()).toBe(chat);
   });
 
   it("keeps Global Cake Chat as the sidebar library link target and honors an explicit caller", async () => {

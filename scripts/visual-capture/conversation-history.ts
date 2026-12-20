@@ -14,7 +14,7 @@ export function createConversationHistoryScenario(
   return {
     name: "conversation-history",
     description: "Switch between Cake Chat and a recent session without losing the draft",
-    states: ["default", "back", "expanded", "cake-chat"],
+    states: ["default", "back", "expanded", "cake-chat", "cake-chat-expanded"],
     seed: createSessionHeaderTitleScenario(base, title).seed,
     async prepare(page, state) {
       await openProjectChat(page, "visual-capture-project");
@@ -42,6 +42,16 @@ export function createConversationHistoryScenario(
       await expect(composer).toHaveValue("Retained thread draft");
       await cake.click();
       await expect(page.getByRole("combobox", { name: "Message Cake Chat" })).toBeVisible();
+      await expect(rail.getByRole("button").first()).toHaveAccessibleName("Open Cake Chat");
+      await expect(cake).toHaveAttribute("aria-current", "page");
+      await expect(recents.getByRole("button").first()).toHaveAccessibleName(
+        `Open ${title} in visual-capture-project`,
+      );
+      const expand = async (button: typeof cake) => {
+        await button.hover();
+        await expect.poll(async () => (await rail.boundingBox())?.width).toBe(240);
+      };
+      if (state === "cake-chat-expanded") return expand(cake);
       const collapse = async () => {
         await leaveRail(page);
         await expect.poll(async () => (await rail.boundingBox())?.width).toBe(54);
@@ -53,10 +63,8 @@ export function createConversationHistoryScenario(
       await page.mouse.click(bounds.x + 22, bounds.y + bounds.height / 2);
       await expect(composer).toHaveValue("Retained thread draft");
       await expect(recents.getByRole("button").first()).toHaveAttribute("aria-current", "page");
-      if (state === "expanded") {
-        await session.hover();
-        await expect.poll(async () => (await rail.boundingBox())?.width).toBe(240);
-      } else await collapse();
+      if (state === "expanded") await expand(session);
+      else await collapse();
     },
     region: (page) => page.locator("body"),
   };

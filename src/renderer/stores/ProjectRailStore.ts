@@ -11,7 +11,6 @@ import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
 import type { LeftToolbarSettingsStore } from "./LeftToolbarSettingsStore";
 
 type RecentDestination =
-  | { kind: "global"; sessionId: string }
   | { kind: "project"; sessionId: string; path: string }
   | { kind: "session"; sessionId: string; path: string; title: string };
 
@@ -29,8 +28,9 @@ export class ProjectRailStore extends Store<{
     const rows: RecentDestination[] = [];
     for (const { sessionId, title } of shell.recentVisits) {
       if (rows.length >= count) break;
-      if (sessionId === CAKE_CHAT_SESSION_ID) rows.push({ kind: "global", sessionId });
-      else if (isProjectChatSessionId(sessionId)) {
+      // Older window snapshots include the now-pinned global chat.
+      if (sessionId === CAKE_CHAT_SESSION_ID) continue;
+      if (isProjectChatSessionId(sessionId)) {
         const path = chats.summaries.find((chat) => chat.sessionId === sessionId)?.projectPath;
         if (path && projects.find(path)) rows.push({ kind: "project", sessionId, path });
       } else {

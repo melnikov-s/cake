@@ -9,10 +9,10 @@ import { projectRecord } from "./fixtures/catalog-fixtures";
 
 afterEach(cleanup);
 
-function setup() {
-  const fixture = createRendererStoreFixture({
-    projects: [projectRecord({ path: "/cake", name: "Cake" }), projectRecord({ path: "/docs" })],
-  });
+function setup(
+  projects = [projectRecord({ path: "/cake", name: "Cake" }), projectRecord({ path: "/docs" })],
+) {
+  const fixture = createRendererStoreFixture({ projects });
   const chooseProject = vi
     .spyOn(fixture.root.navigationStore, "chooseProject")
     .mockResolvedValue(undefined);
@@ -33,6 +33,22 @@ function setup() {
     },
   };
 }
+
+it("keeps Cake Chat first outside the scrolling list even with no projects or recents", async () => {
+  using f = setup([]);
+  const rail = within(f.rail);
+  expect(rail.queryByRole("region", { name: "Recents" })).toBeNull();
+  expect(within(f.projects).queryByRole("button")).toBeNull();
+  const chat = rail.getByRole("button", { name: "Open Cake Chat" });
+  expect(chat.closest('[data-slot="project-rail-scroll"]')).toBeNull();
+  expect(rail.getAllByRole("button").slice(0, 3)).toEqual([
+    chat,
+    rail.getByRole("button", { name: "New session" }),
+    rail.getByRole("button", { name: "Search sessions" }),
+  ]);
+  await userEvent.setup().tab();
+  expect(document.activeElement).toBe(chat);
+});
 
 it("separates primary actions, the labelled project list and quieter utilities", () => {
   using f = setup();

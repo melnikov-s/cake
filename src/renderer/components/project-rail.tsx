@@ -293,7 +293,6 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
       )}
     </SortableItem>
   );
-  const globalRow = <CakeChatRailButton key="global" onMenuOpenChange={setNativeMenuOpen} />;
   return (
     <>
       <NavigationRail
@@ -304,9 +303,9 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
         revealed={root.projectRailStore.revealed}
         onRevealChange={setRevealed}
         onOverlayRightChange={setOverlayRight}
-        header={
+        header={<CakeChatRailButton onMenuOpenChange={setNativeMenuOpen} />}
+        actions={
           <>
-            {!recents.some((row) => row.kind === "global") && globalRow}
             <IconButton
               tooltip="New session"
               label="New session"
@@ -333,9 +332,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
                 <NavigationRailSection label="Recents" />
                 <div className="flex min-w-0 flex-col gap-0.5 px-1">
                   {recents.map((row) =>
-                    row.kind === "global" ? (
-                      globalRow
-                    ) : row.kind === "project" ? (
+                    row.kind === "project" ? (
                       projectRow(row.path)
                     ) : (
                       <RecentSessionButton key={row.sessionId} {...row} />

@@ -1,6 +1,5 @@
 import { Store, observable, snapshot } from "r-state-tree";
 import {
-  CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
@@ -73,7 +72,7 @@ export class AppShellStore extends Store<AppShellStoreProps> {
     const metadata = this.metadata;
     if (
       entry.kind === "cake-chat"
-        ? sessionId !== CAKE_CHAT_SESSION_ID && !isProjectChatSessionId(sessionId)
+        ? !isProjectChatSessionId(sessionId)
         : !metadata.isUserSession(sessionId) || metadata.resolutionState(sessionId) === true
     )
       return;
