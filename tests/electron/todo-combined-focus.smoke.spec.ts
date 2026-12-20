@@ -44,6 +44,8 @@ for (const mode of ["project", "global", "history", "exhausted"] as const) {
       await cp(directory, join(paths.cakeHome, "pi", "global-chat"), { recursive: true });
     }
     if (mode === "history" || mode === "exhausted") {
+      // Opening the seeded Project Chat can exceed 30s before Focus is available.
+      test.setTimeout(120_000);
       const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
       const harness = await Harness.open(
         storage,
@@ -69,7 +71,7 @@ for (const mode of ["project", "global", "history", "exhausted"] as const) {
             for (const input of Object.values(doc.inputs))
               if (input.todoId === todoId) input.todoId = null;
           }
-          for (let i = 0; i < (mode === "history" ? 610 : 210); i += 1) {
+          for (let i = 0; i < (mode === "history" ? 1010 : 810); i += 1) {
             await append(`Unrelated history ${i}`, "00000000-0000-4000-8000-000000000012");
             if (mode === "history" && i === 199)
               await append("Middle task update", todoId, "Middle task answer");
@@ -111,7 +113,7 @@ for (const mode of ["project", "global", "history", "exhausted"] as const) {
         await page
           .getByRole("button", { name: /^Open Project Chat for / })
           .first()
-          .click();
+          .click({ timeout: 90_000 });
       await expect(
         page.getByRole("combobox", {
           name: mode === "global" ? "Message Cake Chat" : "Message Project Chat",
@@ -147,7 +149,7 @@ for (const mode of ["project", "global", "history", "exhausted"] as const) {
       if (mode === "exhausted") {
         await expect(transcript.getByText("Latest task answer", { exact: true })).toBeVisible();
         const reads = () => app.evaluate(() => Reflect.get(globalThis, "focusReads")());
-        await expect.poll(reads).toBe(1);
+        await expect.poll(reads).toBe(4);
         for (let i = 0; i < 3; i++) {
           await transcript.evaluate((element) => {
             element.scrollTop = 0;
@@ -156,8 +158,13 @@ for (const mode of ["project", "global", "history", "exhausted"] as const) {
         }
         await expect(transcript.getByText("Earlier messages")).toHaveCount(0);
         await expect(transcript.getByRole("button", { name: "Show more" })).toHaveCount(0);
+        await expect(transcript.getByText("Search further back")).toHaveCount(0);
+        await expect(transcript.locator('[data-slot="transcript-top-space"]')).toHaveJSProperty(
+          "previousElementSibling",
+          null,
+        );
         await pane.screenshot({ path: testInfo.outputPath("focus-exhausted.png") });
-        expect(await reads()).toBe(1);
+        expect(await reads()).toBe(4);
         await pane.getByRole("button", { name: "Clear to-do focus" }).click();
         await transcript.evaluate((element) => {
           element.scrollTop = 0;

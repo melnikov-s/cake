@@ -167,7 +167,7 @@ it.each([false, true])(
   },
 );
 
-it.each([0, 2, 4])(
+it.each([0, 2, 4, 8])(
   "respects Focus exhaustion after matching page %i (0 = recent only)",
   async (gap) => {
     const other = { ...task, id: "00000000-0000-4000-8000-000000000012", title: "Other" };
@@ -206,20 +206,17 @@ it.each([0, 2, 4])(
       await act(async () => session.todos.toggleFocus(task));
       const top = () => scrollTranscriptEarlier(screen.getByText("Latest match"));
       expect(session.model.earlierParts).toHaveLength(0);
-      if (gap > 3) {
-        const search = screen.getByRole("button", { name: "Search further back" });
-        top();
-        top();
-        expect(history).toHaveBeenCalledTimes(3);
-        await userEvent.setup().click(search);
-      }
+      expect(screen.queryByText("Search further back")).toBeNull();
       if (gap) {
         expect(await screen.findByRole("button", { name: "Show more" })).toBeDefined();
         expect(screen.queryByText("Older match")).toBeNull();
         await act(async () => top());
         expect(screen.getByText("Older match")).toBeDefined();
       }
-      expect(history).toHaveBeenCalledTimes(gap + 1);
+      // Only skipped payloads outside the short cache are fetched again on demand.
+      const reads = gap + 1 + Math.max(0, gap - 4);
+      expect(history).toHaveBeenCalledTimes(reads);
+      expect(session.model.earlierParts).toHaveLength(gap);
       expect(session.history.hasMore).toBe(true);
       expect(screen.queryByText("Earlier messages")).toBeNull();
       expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
@@ -230,7 +227,7 @@ it.each([0, 2, 4])(
       });
       top();
       top();
-      expect(history).toHaveBeenCalledTimes(gap + 1);
+      expect(history).toHaveBeenCalledTimes(reads);
       expect(screen.queryByText(/^Other /)).toBeNull();
       await act(async () => session.todos.toggleFocus(other));
       expect(screen.getByText("Earlier messages")).toBeDefined();
@@ -238,6 +235,63 @@ it.each([0, 2, 4])(
       await act(async () => scrollTranscriptEarlier(screen.getByText("Earlier messages")));
       expect(session.history.hasMore).toBe(false);
       expect(session.model.uiParts[0]?.id).toBe("Other " + (gap + 1));
+    } finally {
+      view.unmount();
+    }
+  },
+);
+
+it.each(["probe", "prepend"])(
+  "hides pending history and cancels a late sparse %s after Focus switches",
+  async (phase) => {
+    const other = { ...task, id: "00000000-0000-4000-8000-000000000012", title: "Other" };
+    const pending = Promise.withResolvers<Awaited<ReturnType<Client["sessionChats"]["history"]>>>();
+    const history = vi.fn<Client["sessionChats"]["history"]>(async ({ cursor }) => {
+      if (cursor === "4" && phase === "probe") return pending.promise;
+      if (cursor === "5") return { parts: [{ ...first, id: "older" }], cursor: undefined };
+      return { parts: [], cursor: String(Number(cursor) + 1) };
+    });
+    using fixture = createRendererStoreFixture({ client: { sessionChats: { history } } });
+    applySnapshot(fixture.models.cakeChatTodos, {
+      todos: { ...emptyProjectTodos(), items: [task, other] },
+    });
+    const session = fixture.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID);
+    session.model.historyCursor = "1";
+    const first = {
+      id: "first",
+      kind: "text" as const,
+      role: "user" as const,
+      text: "First message",
+      status: "complete" as const,
+      taskTodoId: todoId,
+    };
+    applyPartUpdate(session.model.parts, first, session.sessionId);
+    session.todos.open();
+    const view = render(
+      <ChatTranscript
+        store={session.conversationSessionStore.chatStore}
+        behavior={{ todos: session.todos }}
+      />,
+    );
+    try {
+      await act(async () => session.todos.toggleFocus(task));
+      if (phase === "prepend") {
+        history.mockImplementationOnce(() => pending.promise);
+        await userEvent.setup().click(screen.getByRole("button", { name: "Show more" }));
+      }
+      const reads = phase === "probe" ? 4 : 6;
+      expect(history).toHaveBeenCalledTimes(reads);
+      expect(screen.getByText("First message")).toBeDefined();
+      expect(screen.queryByText(/Earlier messages|Show more|Search further back/)).toBeNull();
+      history.mockResolvedValue({ parts: [], cursor: undefined });
+      await act(async () => session.todos.toggleFocus(other));
+      expect(history.mock.calls[reads - 1]![1]?.signal?.aborted).toBe(true);
+      await act(async () => pending.resolve({ parts: [{ ...first, id: "older" }], cursor: "5" }));
+      expect(screen.getByText("No messages tagged to this to-do.")).toBeDefined();
+      expect(screen.queryByText(/Earlier messages|Show more|Search further back/)).toBeNull();
+      expect(history).toHaveBeenCalledTimes(reads + 1);
+      expect(session.history.nextCursor).toBe("1");
+      expect(session.model.earlierParts).toHaveLength(0);
     } finally {
       view.unmount();
     }

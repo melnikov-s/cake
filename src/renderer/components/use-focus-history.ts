@@ -35,14 +35,34 @@ export function useFocusHistory(
     }
     const controller = new AbortController();
     const { signal } = controller;
-    void request.history.readAhead(request.cursor, signal, request.todos).then(
-      (page) => {
-        if (!signal.aborted) setResult({ request, page });
-      },
-      (error) => {
-        if (!signal.aborted) setResult({ request, error: describeError(error).message });
-      },
-    );
+    const fail = (error: unknown) => {
+      if (!signal.aborted) setResult({ request, error: describeError(error).message });
+    };
+    void request.history.readAhead(request.cursor, signal, request.todos).then((page) => {
+      if (signal.aborted) return;
+      if (page?.kind !== "match") {
+        setResult({ request, page });
+        return;
+      }
+      let applying = false;
+      setResult({
+        request,
+        page: {
+          kind: "match",
+          apply: async () => {
+            if (applying || signal.aborted) return false;
+            applying = true;
+            setResult(undefined);
+            try {
+              return await page.apply();
+            } catch (error) {
+              fail(error);
+              return false;
+            }
+          },
+        },
+      });
+    }, fail);
     return () => controller.abort();
   }, [request]);
   const current = request && result?.request === request ? result : undefined;

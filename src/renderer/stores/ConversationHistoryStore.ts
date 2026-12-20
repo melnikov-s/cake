@@ -86,9 +86,15 @@ export class ConversationHistoryStore extends Store<{
   async readAhead(cursor: string, signal: AbortSignal, todos?: readonly ProjectTodo[]) {
     const model = this.props.model;
     const generation = this.generation;
+    const uniqueParts = (parts: readonly UiPart[], ids: Set<string>) =>
+      parts.filter((part) => {
+        if (ids.has(part.id)) return false;
+        ids.add(part.id);
+        return true;
+      });
+    const loadedIds = () => new Set(model.uiParts.map((part) => part.id));
     let known: Set<string> | undefined;
-    const visited = new Set<string>();
-    const older: UiPart[] = [];
+    const pages = new Map<string, UiPart[] | undefined>();
     let next: string | undefined = cursor;
     let matched = false;
     const current = () =>
@@ -97,42 +103,59 @@ export class ConversationHistoryStore extends Store<{
       generation === this.generation &&
       model === this.props.model &&
       (!todos || cursor === this.nextCursor);
-    // Never turn an upward wheel gesture into an unbounded history scan.
-    const limit = todos ? 3 : 1;
-    while (next !== undefined && visited.size < limit) {
-      if (!current()) return;
-      visited.add(next);
-      const page = await ClientContext.consume(this)!.sessionChats.history(
-        { sessionId: model.sessionId, cursor: next },
+    const read = (key: string) =>
+      ClientContext.consume(this)!.sessionChats.history(
+        { sessionId: model.sessionId, cursor: key },
         { signal },
       );
+    while (next !== undefined) {
+      if (!current()) return;
+      const key: string = next;
+      const page = await read(key);
       if (!current()) return;
       next = page.cursor;
-      if (next !== undefined && (visited.has(next) || this.completedCursors.has(next)))
-        throw new Error("Earlier history did not advance. Retry loading earlier messages.");
-      const ids = (known ??= new Set(model.uiParts.map((part) => part.id)));
-      const unique = page.parts.filter((part) => {
-        if (ids.has(part.id)) return false;
-        ids.add(part.id);
-        return true;
-      });
-      older.unshift(...unique);
       if (
+        next !== undefined &&
+        (next === key || pages.has(next) || this.completedCursors.has(next))
+      )
+        throw new Error("Earlier history did not advance. Retry loading earlier messages.");
+      const unique = uniqueParts(page.parts, (known ??= loadedIds()));
+      matched =
         !todos ||
-        unique.some((part) => todos.some((todo) => todoMessageMatches(part, model.sessionId, todo)))
-      ) {
-        matched = true;
-        break;
-      }
+        unique.some((part) =>
+          todos.some((todo) => todoMessageMatches(part, model.sessionId, todo)),
+        );
+      // Keep the common short gap ready. Beyond that, retain only cursors and
+      // IDs, not every unrelated message body in a potentially huge chat.
+      pages.set(key, matched || pages.size < 3 ? unique : undefined);
+      if (matched) break;
     }
-    if (!matched && next === undefined) return { kind: "exhausted" as const };
+    if (!matched) return { kind: "exhausted" as const };
     return {
-      kind: matched ? ("match" as const) : ("continue" as const),
-      apply: () => {
+      kind: "match" as const,
+      apply: async () => {
         if (!current()) return false;
+        // Restore skipped pages only on demand. Publish once so the list can
+        // anchor the reader across the entire prepend.
+        const range: UiPart[][] = [];
+        let ids: Set<string> | undefined;
+        for (const [key, cached] of pages) {
+          if (cached) {
+            range.push(cached);
+            continue;
+          }
+          const page = await read(key);
+          if (!current()) return false;
+          if (!ids) {
+            ids = loadedIds();
+            for (const parts of range) for (const part of parts) ids.add(part.id);
+          }
+          range.push(uniqueParts(page.parts, ids));
+        }
         batch(() => {
-          model.earlierParts.unshift(...older);
-          for (const key of visited) this.completedCursors.add(key);
+          if (range.length === 1) model.earlierParts.unshift(...range[0]!);
+          else model.earlierParts = observable([...range.reverse().flat(), ...model.earlierParts]);
+          for (const key of pages.keys()) this.completedCursors.add(key);
           this.cursor = next;
           this.loaded = true;
         });
@@ -146,7 +169,7 @@ export class ConversationHistoryStore extends Store<{
     if (signal.aborted) return false;
     try {
       const result = await this.readAhead(cursor, signal);
-      return result?.apply?.() ?? false;
+      return (await result?.apply?.()) ?? false;
     } catch (error) {
       if (!signal.aborted && generation === this.generation)
         this.error = describeError(error).message;

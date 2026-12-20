@@ -798,8 +798,7 @@ export const ChatTranscript = observer(function ChatTranscript({
   };
   const pagingError = focused ? focusHistory.error : history?.error;
   const earlier = focused ? focusHistory.page?.kind === "match" : history?.hasMore;
-  const searchFurther = focused && focusHistory.page?.kind === "continue";
-  const historyHeader = (earlier || searchFurther || pagingError) && (
+  const historyHeader = (earlier || pagingError) && (
     <div className="grid min-h-10 justify-items-center gap-2 px-6 py-2">
       {earlier && (
         <span role="status" className="text-xs text-muted-foreground" aria-live="polite">
@@ -808,7 +807,7 @@ export const ChatTranscript = observer(function ChatTranscript({
       )}
       {focused && !pagingError && (
         <Button variant="ghost" size="sm" onClick={focusHistory.page?.apply}>
-          {searchFurther ? "Search further back" : "Show more"}
+          Show more
         </Button>
       )}
       {pagingError && (
