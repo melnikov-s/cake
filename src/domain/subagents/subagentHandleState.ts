@@ -19,7 +19,18 @@ export const mutateHandle = Effect.fn("Subagents.mutateHandle")(function* (
   );
 });
 
-export const checkpoint = Effect.fn("Subagents.checkpoint")(function* (handleId: SubagentHandleId) {
+export const workerTurnSettled = (handle: SubagentHandleState) =>
+  handle.status !== "queued" &&
+  handle.status !== "running" &&
+  !handle.streaming &&
+  handle.recovery.pendingInputs.length === 0 &&
+  // Abort marks the status before its supervisor settles the actual turn.
+  (handle.result !== undefined || (handle.hydrate !== undefined && !handle.runtimeHandle));
+
+export const checkpoint = Effect.fn("Subagents.checkpoint")(function* (
+  handleId: SubagentHandleId,
+  notifiedCompletionId?: string,
+) {
   const coordinator = yield* SubagentCoordinator;
   yield* coordinator.checkpoints.withPermit(
     Effect.gen(function* () {
@@ -27,15 +38,28 @@ export const checkpoint = Effect.fn("Subagents.checkpoint")(function* (handleId:
       const handle = (yield* SubscriptionRef.get(coordinator.state)).handles.get(handleId);
       if (!handle) return;
       const record = Struct.omit(handle.recovery, ["error", "failurePhase"]);
+      const notify =
+        notifiedCompletionId !== undefined &&
+        handle.recovery.completionId === notifiedCompletionId &&
+        handle.completionDisposition === "notifying";
       yield* coordinator.storage.update({
         ...record,
         status: handle.status,
-        completionDisposition: handle.completionDisposition,
+        completionDisposition: notify ? "notified" : handle.completionDisposition,
         inputReferences: handle.inputReferences,
         messageReferences: handle.messageReferences,
         ...(handle.error === undefined ? null : { error: handle.error }),
         ...(handle.failurePhase === undefined ? null : { failurePhase: handle.failurePhase }),
       });
+      // A retryable storage failure must not unblock follow-up before the handoff
+      // is checkpointed. Keep the state change under the same checkpoint permit.
+      if (notify)
+        yield* mutateHandle(handleId, (current) =>
+          current.recovery.completionId === notifiedCompletionId &&
+          current.completionDisposition === "notifying"
+            ? { ...current, completionDisposition: "notified" }
+            : current,
+        );
     }),
   );
 });

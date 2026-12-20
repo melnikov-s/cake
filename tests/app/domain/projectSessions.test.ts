@@ -42,6 +42,7 @@ import {
   Deferred,
   Effect,
   Fiber,
+  FiberMap,
   Layer,
   Option,
   Queue,
@@ -62,8 +63,12 @@ import {
   makeSubagentParent,
   type SubagentControlRequirements,
 } from "../../../src/domain/subagents/subagentControl";
-import { deliverCompletion } from "../../../src/domain/subagents/subagentCompletion";
+import {
+  completeHandle,
+  deliverCompletion,
+} from "../../../src/domain/subagents/subagentCompletion";
 import { assertParentIdle } from "../../../src/domain/subagents/subagentLifetime";
+import { submitUserInput } from "../../../src/domain/subagents/subagentInputs";
 import { restore as restoreSubagent } from "../../../src/domain/subagents/subagents";
 import { SubagentError } from "../../../src/contracts/subagents/subagent-data";
 import type { SubagentRecord } from "../../../src/services/storage/SubagentStorage";
@@ -108,7 +113,10 @@ import {
   makeCakeSessionRuntimesLayer,
   type CakeSessionRuntimesAdapter,
 } from "../../../src/services/pi/CakeSessionRuntimes";
-import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  SessionRuntimeError,
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import type {
   CakeSessionRuntime,
   CakeSessionRuntimeOptions,
@@ -2835,8 +2843,10 @@ describe("Project Sessions domain", () => {
       });
     const seedWorker = Effect.fn("ProjectSessionsTest.seedWorker")(function* (
       status: SubagentRecord["status"] = "complete",
+      continuation: SubagentRecord["continuation"] = "none",
     ) {
       const coordinator = yield* SubagentCoordinator;
+      const terminal = status !== "queued" && status !== "running";
       const { sessionDirectory: privateSessionDirectory, ...history } = subagentHistoryFixture();
       const record: SubagentRecord = {
         ...history,
@@ -2848,22 +2858,23 @@ describe("Project Sessions domain", () => {
         tools: [],
         inputReferences: [],
         messageReferences: [],
-        continuation: "none",
+        continuation,
         notifyOnCompletion: true,
         completionId: "worker-completion",
-        completionDisposition: status === "complete" ? "notifying" : "pending",
-        pendingInputs:
-          status === "complete"
-            ? []
-            : [
-                {
-                  turnId: "worker-input",
-                  delivery: "prompt",
-                  text: "Do not cancel",
-                  attachments: [],
-                  markdown: false,
-                },
-              ],
+        completionDisposition: terminal ? "notifying" : "pending",
+        ...(status === "error" ? { error: "Worker fixture failed after Stop" } : null),
+        ...(status === "aborted" ? { error: "Worker fixture was aborted after Stop" } : null),
+        pendingInputs: terminal
+          ? []
+          : [
+              {
+                turnId: "worker-input",
+                delivery: "prompt",
+                text: "Do not cancel",
+                attachments: [],
+                markdown: false,
+              },
+            ],
       };
       yield* coordinator.storage.update(record);
       const location = (yield* projectSessionLocations.locations())[0];
@@ -2882,7 +2893,28 @@ describe("Project Sessions domain", () => {
         true,
         Effect.never,
       );
-      return { coordinator, record };
+      return { coordinator, record, location };
+    });
+    const stoppedParent = Effect.fn("ProjectSessionsTest.stoppedParent")(function* (
+      location: ProjectSessionLocation,
+    ) {
+      const recovery = yield* RuntimeRecoveryStorage;
+      yield* recovery.update({
+        ...target,
+        sessionDirectory: location.sessionDirectory,
+        profile: "ProjectSession",
+        state: "complete",
+        transcriptPersisted: true,
+        inputs: [],
+      });
+      const parent = yield* projectSessionOperations.acquireTarget(
+        location,
+        target.sessionId,
+        false,
+      );
+      yield* parent.abort({ by: "user" });
+      assert.equal((yield* recovery.get(target.sessionId))?.state, "stopped");
+      return { parent, recovery };
     });
     const fixtures = () =>
       Layer.merge(
@@ -2899,6 +2931,193 @@ describe("Project Sessions domain", () => {
         assert.deepEqual(yield* coordinator.storage.get(record.handleId), record);
         assert.deepEqual(yield* coordinator.storage.history.list(), []);
       }).pipe(Effect.provide(fixtures())),
+    );
+
+    it.effect.each(["error", "aborted"] as const)(
+      "retains a %s result rejected after Stop without waking the parent",
+      (status) =>
+        Effect.gen(function* () {
+          const { coordinator, record, location } = yield* seedWorker("running", "resume");
+          const { recovery } = yield* stoppedParent(location);
+          const storage = yield* SessionFamilyStorage;
+          const error =
+            status === "error" ? "Worker fixture failed after Stop" : "Subagent aborted";
+          yield* completeHandle(record.handleId, {
+            handleId: record.handleId,
+            task: record.task,
+            resolvedModel: record.resolvedModel,
+            fastMode: false,
+            status,
+            error,
+            streaming: false,
+            parts: [],
+          });
+          const saved = yield* coordinator.storage.get(record.handleId);
+          assert.equal(saved?.completionDisposition, "notified");
+          assert.equal(saved?.status, status);
+          assert.equal(saved?.error, error);
+          assert.deepEqual((yield* recovery.get(target.sessionId))?.inputs, []);
+          assert.equal((yield* recovery.get(target.sessionId))?.state, "stopped");
+          const reports = (yield* storage.state()).deferredReferences;
+          assert.equal(reports?.length, 1);
+          assert.equal(reports?.[0]?.id, record.completionId);
+          assert.equal(reports?.[0]?.text, `Subagent ${status}: ${error}`);
+          yield* resolve();
+          assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, true);
+          assert.equal((yield* coordinator.storage.history.get(record.handleId))?.error, error);
+          assert.deepEqual((yield* storage.state()).deferredReferences, reports);
+        }).pipe(Effect.provide(fixtures())),
+    );
+
+    it.effect.each(["error", "aborted"] as const)(
+      "allows human Resolve of a persisted %s handoff that never got a receipt",
+      (status) =>
+        Effect.gen(function* () {
+          const { coordinator, record, location } = yield* seedWorker(status, "resume");
+          yield* stoppedParent(location);
+          yield* resolve();
+          assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, true);
+          assert.equal(yield* coordinator.storage.get(record.handleId), undefined);
+          const history = yield* coordinator.storage.history.get(record.handleId);
+          assert.equal(history?.status, status);
+          assert.equal(history?.error, record.error);
+        }).pipe(Effect.provide(fixtures())),
+    );
+
+    it.effect(
+      "retains the original persisted worker failure even without a worker transcript",
+      () =>
+        Effect.gen(function* () {
+          const { coordinator, record, location } = yield* seedWorker("error", "resume");
+          yield* stoppedParent(location);
+          yield* deliverCompletion(record.handleId);
+          const saved = yield* coordinator.storage.get(record.handleId);
+          assert.equal(saved?.completionDisposition, "notified");
+          assert.equal(saved?.error, record.error);
+          const [report] = (yield* (yield* SessionFamilyStorage).state()).deferredReferences ?? [];
+          assert.equal(report?.text, `Subagent error: ${record.error}`);
+        }).pipe(
+          Effect.provide(
+            Layer.merge(
+              makeLayer(undefined, {
+                createRuntime: (options) =>
+                  options.auxiliary
+                    ? Effect.fail(
+                        new SessionRuntimeError({
+                          operation: "open",
+                          message: "No worker transcript",
+                        }),
+                      )
+                    : Effect.succeed(
+                        fakeRuntime(options, async () => assert.fail("Do not wake the parent")),
+                      ),
+              }),
+              familyStorageHarness().layer,
+            ),
+          ),
+        ),
+    );
+
+    it.effect.each(["persisted handoff", "report write failure", "checkpoint failure"] as const)(
+      "accepts a human worker follow-up after resume: %s",
+      (scenario) => {
+        const prompts: string[] = [];
+        return Effect.gen(function* () {
+          const { coordinator, record, location } = yield* seedWorker("complete", "resume");
+          const { parent, recovery } = yield* stoppedParent(location);
+          const storage = yield* SessionFamilyStorage;
+          if (scenario !== "persisted handoff") {
+            const error = yield* deliverCompletion(record.handleId).pipe(
+              Effect.provideService(
+                SessionFamilyStorage,
+                scenario === "report write failure"
+                  ? {
+                      ...storage,
+                      deferReferenceNotice: () =>
+                        Effect.fail(
+                          new SessionFamilyStorageError({
+                            operation: "deferReferenceNotice",
+                            message: "Report write failed",
+                          }),
+                        ),
+                    }
+                  : storage,
+              ),
+              Effect.provideService(
+                SubagentCoordinator,
+                scenario === "checkpoint failure"
+                  ? {
+                      ...coordinator,
+                      storage: {
+                        ...coordinator.storage,
+                        update: () =>
+                          Effect.fail(
+                            new SubagentError({
+                              operation: "checkpoint",
+                              message: "Checkpoint failed",
+                            }),
+                          ),
+                      },
+                    }
+                  : coordinator,
+              ),
+              Effect.flip,
+            );
+            assert.match(error.message, /failed/i);
+          }
+          assert.equal(
+            (yield* coordinator.storage.get(record.handleId))?.completionDisposition,
+            "notifying",
+          );
+          assert.equal(
+            (yield* SubscriptionRef.get(coordinator.state)).handles.get(record.handleId)
+              ?.completionDisposition,
+            "notifying",
+          );
+          assert.deepEqual(prompts, []);
+          yield* parent.prompt("Human resumes the Project Session");
+          const resumed = yield* recovery.get(target.sessionId);
+          assert.notEqual(resumed?.state, "stopped");
+          // The quiet report is the receipt if the process lost its checkpoint.
+          // Retrying delivery after the parent resumes must not replay it.
+          if (scenario === "checkpoint failure") yield* deliverCompletion(record.handleId);
+          yield* submitUserInput({
+            parentSessionId: target.sessionId,
+            handleId: record.handleId,
+            text: "Human follow-up to the worker",
+            renderUserMessageAsMarkdown: false,
+          });
+          yield* FiberMap.awaitEmpty(coordinator.fibers);
+          assert.deepEqual(prompts, [
+            "Human resumes the Project Session",
+            "Human follow-up to the worker",
+          ]);
+          const reports = (yield* storage.state()).deferredReferences ?? [];
+          assert.deepEqual(
+            reports.map((item) => item.id),
+            [record.completionId],
+          );
+          assert.ok(reports[0]?.text.trim());
+          assert.notEqual(
+            (yield* coordinator.storage.get(record.handleId))?.completionId,
+            record.completionId,
+          );
+        }).pipe(
+          Effect.provide(
+            Layer.merge(
+              makeLayer(undefined, {
+                runtime: (options) => ({
+                  ...fakeRuntime(options),
+                  prompt: async (text) => {
+                    prompts.push(text);
+                  },
+                }),
+              }),
+              familyStorageHarness().layer,
+            ),
+          ),
+        );
+      },
     );
 
     it.effect(

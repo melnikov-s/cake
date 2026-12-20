@@ -28,7 +28,7 @@ import type { RuntimeRecoveryInput } from "../../services/storage/RuntimeRecover
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import type { AttachmentReadInput } from "../../contracts/conversations/attachment-reference-control";
 import { asSubagentError as asError } from "./subagent-error-message";
-import { checkpoint, mutateHandle, requireHandle } from "./subagentHandleState";
+import { checkpoint, mutateHandle, requireHandle, workerTurnSettled } from "./subagentHandleState";
 import {
   delegatedMessage,
   forwardInputs,
@@ -42,11 +42,18 @@ import {
   parentResult,
   completeHandle,
   failHandle,
+  settleCompletionForFollowUp,
 } from "./subagentCompletion";
 import { observeTurn } from "./subagentExecution";
 
+const hasRetainableReport = (handle: SubagentHandleState) =>
+  handle.parentRuntime?.profile === "ProjectSession" &&
+  handle.completionDisposition === "notifying" &&
+  workerTurnSettled(handle);
+
 type InputAdmission =
   | { readonly kind: "closed" | "busy" | "draining" }
+  | { readonly kind: "report"; readonly handle: SubagentHandleState }
   | {
       readonly kind: "accepted";
       readonly handle: SubagentHandleState;
@@ -145,10 +152,12 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
             const active = current.status === "queued" || current.status === "running";
             if (active && delivery === "prompt" && !userInput)
               return [{ kind: "busy" } as const, state] as const;
+            if (hasRetainableReport(current)) return [{ kind: "report", handle: current }, state];
             // The drained observer owns finalization. Appending now would let
             // completeHandle erase the newly accepted input.
             if (
               (active && current.recovery.pendingInputs.length === 0) ||
+              (current.status === "aborted" && !workerTurnSettled(current)) ||
               current.completionDisposition === "notifying"
             )
               return [{ kind: "draining" } as const, state] as const;
@@ -193,14 +202,21 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
             ] as const;
           },
         );
+        if (admission.kind === "report") {
+          yield* settleCompletionForFollowUp(admission.handle);
+          yield* requireHandle(parentSessionId, rawHandleId);
+          continue;
+        }
         if (admission.kind === "draining") {
           yield* SubscriptionRef.changes(coordinator.state).pipe(
             Stream.filter((state) => {
               const current = state.handles.get(handle.handleId);
               return (
                 !current ||
+                hasRetainableReport(current) ||
                 (current.status !== "queued" &&
                   current.status !== "running" &&
+                  (current.status !== "aborted" || workerTurnSettled(current)) &&
                   current.completionDisposition !== "notifying")
               );
             }),

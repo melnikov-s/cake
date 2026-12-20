@@ -128,9 +128,11 @@ characters and say the rest was not recorded. Truncation is never a bare ellipsi
 report list/read results expose this canonical `ref`; older reports without an exact
 message identity link only the retained public conversation. Reminder wrappers remain
 inspectable originals, but must not be selected as Full agent response sources.
-A worker report cannot resume a stopped Project Session. Human Resolve can retire
-an undelivered handoff from a completed worker once no delivery is committing;
-the public worker handle still opens its original report in read-only history.
+A worker report cannot resume a stopped Project Session. A rejected continuation
+becomes a pending report, including failures and aborts. A worker follow-up can
+retain a stranded prior handoff this way without sending another continuation.
+Human Resolve can retire an undelivered handoff from a settled worker once no
+delivery is committing; the public worker handle still opens its read-only history.
 Resolve does not enqueue a replacement report or replay that handoff on restart.
 Bounded investigators receive only explicitly selected exact references and expose
 `messages.read` behind that allowlist, never broad discovery or navigation.

@@ -24,7 +24,7 @@ import type { SubagentHistory } from "../../services/storage/SubagentStorage";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { asSubagentError as asError } from "./subagent-error-message";
-import { checkpoint, mutateHandle, requireHandle } from "./subagentHandleState";
+import { checkpoint, mutateHandle, requireHandle, workerTurnSettled } from "./subagentHandleState";
 import { jsonValue, failHandle } from "./subagentCompletion";
 
 const abortDirectChildren = Effect.fn("Subagents.abortDirectChildren")(function* (
@@ -166,27 +166,22 @@ const assertIdleTree = Effect.fn("Subagents.assertIdleTree")(function* (
   const coordinator = yield* SubagentCoordinator;
   const handles = [...(yield* SubscriptionRef.get(coordinator.state)).handles.values()];
   const parents = new Set(sessionIds);
+  const owned = new Map<SubagentHandleId, SubagentHandleState>();
   const deliveryRecipients = new Set<string>();
   for (const parent of parents) {
     for (const handle of handles) {
       if (handle.parentSessionId !== parent) continue;
-      if (turnActive(handle)) {
-        if (
-          !userResolve ||
-          handle.status !== "complete" ||
-          handle.streaming ||
-          handle.recovery.pendingInputs.length
-        )
-          return yield* new SubagentError({
-            operation: "resolve",
-            message: `Cannot resolve session ${parent} while subagent ${handle.handleId} has active work or an outcome being delivered`,
-          });
-        deliveryRecipients.add(parent);
-      }
+      if (userResolve ? !workerTurnSettled(handle) : turnActive(handle))
+        return yield* new SubagentError({
+          operation: "resolve",
+          message: `Cannot resolve session ${parent} while subagent ${handle.handleId} has active work or an outcome being delivered`,
+        });
+      owned.set(handle.handleId, handle);
+      if (handle.completionDisposition === "notifying") deliveryRecipients.add(parent);
       if (handle.privateSessionId) parents.add(handle.privateSessionId);
     }
   }
-  return deliveryRecipients;
+  return { owned, deliveryRecipients };
 });
 
 /** Only sidebar Resolve may retire an undelivered handoff. To-do Done keeps the strict check. */
@@ -261,19 +256,36 @@ export const releaseForUserResolution = Effect.fn("Subagents.releaseForUserResol
   sessionIds: readonly string[],
 ) {
   const families = yield* SessionFamilyStorage;
-  const recipients = yield* assertIdleTree(sessionIds, true);
+  const { owned, deliveryRecipients } = yield* assertIdleTree(sessionIds, true);
   let release = Effect.gen(function* () {
     const current = yield* assertIdleTree(sessionIds, true);
-    if ([...current].some((recipient) => !recipients.has(recipient)))
+    if (
+      [...current.deliveryRecipients].some((recipient) => !deliveryRecipients.has(recipient)) ||
+      [...current.owned].some(
+        ([id, handle]) => owned.get(id)?.inputAdmission !== handle.inputAdmission,
+      )
+    )
       return yield* new SubagentError({
         operation: "resolve",
-        message: "A subagent settled during Resolve. Retry to preserve its report.",
+        message: "The worker tree changed during Resolve. Check its work and retry.",
       });
     // Use the owned handles directly: a retry after history was written but
     // checkpoint removal failed must finish release, not reject it as read-only.
     for (const sessionId of sessionIds) yield* releaseDirectChildren(sessionId);
   });
-  for (const recipient of recipients) {
+  for (const handle of owned.values()) {
+    // A sidebar follow-up does not take the parent's family/queue leases.
+    // Don't allow it to requeue a worker after our final idle check.
+    const guarded = handle.inputAdmission.withPermitsIfAvailable(1)(release);
+    release = Effect.gen(function* () {
+      if (Option.isNone(yield* guarded))
+        return yield* new SubagentError({
+          operation: "resolve",
+          message: `Subagent ${handle.handleId} is accepting input. Check its work and retry Resolve.`,
+        });
+    });
+  }
+  for (const recipient of deliveryRecipients) {
     const guarded = families.withNoticeDeliveryIfAvailable(recipient, "subagent.resolve", release);
     release = Effect.gen(function* () {
       if (Option.isNone(yield* guarded))

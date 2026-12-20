@@ -18,6 +18,7 @@ import { setResolved } from "../../../src/domain/project-sessions/projectSession
 import { inspect } from "../../../src/domain/project-sessions/projectSessionMetadata";
 import { observeWorker } from "../../../src/domain/subagents/subagentObservation";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
+import { SessionFamilyStorageError } from "../../../src/contracts/storage/session-family-storage-errors";
 
 import { makeSubagentParent } from "../../../src/domain/subagents/subagentControl";
 import { acquireOptions as projectOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
@@ -167,17 +168,18 @@ try {
             const [saved] = yield* coordinator.storage.list();
             assert.ok(saved);
             assert.equal(saved.status, "complete");
-            assert.equal(saved.completionDisposition, "notifying");
+            assert.equal(saved.completionDisposition, "notified");
             assert.deepEqual(saved.pendingInputs, []);
             yield* setResolved(target, true);
           }
           assert.equal((yield* inspect(target)).resolved, true);
           assert.deepEqual(yield* coordinator.storage.list(), []);
           assert.deepEqual((yield* journal.get(sessionId))?.inputs, []);
-          assert.deepEqual(
-            (yield* (yield* SessionFamilyStorage).state()).deferredReferences ?? [],
-            [],
-          );
+          const reports = (yield* (yield* SessionFamilyStorage).state()).deferredReferences ?? [];
+          assert.equal(reports.length, 1);
+          assert.equal(reports[0]?.recipientSessionId, sessionId);
+          assert.match(reports[0]?.text ?? "", /Worker finished/);
+          assert.equal(reports[0]?.source?.status, "complete");
           const history = yield* coordinator.storage.history.list();
           assert.equal(history.length, 1);
           const [released] = history;
@@ -251,7 +253,7 @@ try {
             );
             const ref = messages.messages[0]?.ref;
             assert.ok(ref);
-            yield* subagents.start(
+            const startWorker = subagents.start(
               {
                 task: "Investigate this evidence once",
                 model: {
@@ -266,6 +268,23 @@ try {
               },
               parent,
             );
+            if (mode === "start-stopped-worker-report") {
+              // Reproduce a checkpoint left by the old delivery path: the worker
+              // settles but committing its report fails before the process dies.
+              const families = yield* SessionFamilyStorage;
+              yield* startWorker.pipe(
+                Effect.provideService(SessionFamilyStorage, {
+                  ...families,
+                  deferReferenceNotice: () =>
+                    Effect.fail(
+                      new SessionFamilyStorageError({
+                        operation: "deferReferenceNotice",
+                        message: "Injected stopped-worker report write failure",
+                      }),
+                    ),
+                }),
+              );
+            } else yield* startWorker;
             if (mode === "start-busy-report") {
               const coordinator = yield* SubagentCoordinator;
               yield* SubscriptionRef.changes(coordinator.state).pipe(

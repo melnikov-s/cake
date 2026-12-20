@@ -5,8 +5,18 @@ import { SideChatHistoryBusy } from "./side-chat-history";
 export const messageOf = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
 
+export const stoppedSubagentParent = () =>
+  new SessionRuntimeError({
+    operation: "notifySubagentCompletion",
+    reason: "stopped-subagent-parent",
+    message:
+      "The Project Session is stopped and needs user input before accepting a worker continuation",
+  });
+
 export const sessionError = (operation: string) =>
   Effect.mapError((cause: unknown) => {
+    if (cause instanceof SessionRuntimeError && cause.reason === "stopped-subagent-parent")
+      return cause;
     const details = { operation, message: messageOf(cause) };
     return cause instanceof SideChatHistoryBusy
       ? new SessionRuntimeError({ ...details, reason: "side-chat-busy" })

@@ -49,6 +49,7 @@ import {
   sessionError,
   runtimeOperation,
   cancellableRuntimeOperation,
+  stoppedSubagentParent,
 } from "./session-runtime-operations";
 
 type MutableModelSwitchReceipt = {
@@ -340,15 +341,18 @@ export function createSessionRuntimeHandle(input: {
         record?.canceledInputIds?.includes(turnId)
       )
         return turnId;
+      if (
+        record?.state === "stopped" &&
+        shared.profile === "ProjectSession" &&
+        internal?._tag === "SubagentCompletion"
+      )
+        return yield* stoppedSubagentParent();
       // A stable admission id also belongs to human input carrying reminders.
       // Only automatic work must wait for a person to resume a stopped session.
       if (
         (!human || coordination) &&
         internal?._tag !== "UserWithReminders" &&
-        (record?.state === "blocked" ||
-          (record?.state === "stopped" &&
-            (record.inputs.length > 0 ||
-              (shared.profile === "ProjectSession" && internal?._tag === "SubagentCompletion"))))
+        (record?.state === "blocked" || (record?.state === "stopped" && record.inputs.length > 0))
       )
         return yield* new SessionRuntimeError({
           operation: delivery,
@@ -594,9 +598,7 @@ export function createSessionRuntimeHandle(input: {
           )
         : accept
     ).pipe(
-      Effect.mapError(
-        (cause) => new SessionRuntimeError({ operation: delivery, message: messageOf(cause) }),
-      ),
+      sessionError(delivery),
       Effect.onExit((exit) =>
         Exit.isFailure(exit) ? Scope.close(turnScope, Exit.void) : Effect.void,
       ),

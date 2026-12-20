@@ -91,6 +91,7 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
   setup: {
     stoppedRecord?: RuntimeRecoveryRecord;
     abortCleanup?: Deferred.Deferred<void>;
+    admitTurn?: CakeSessionRuntimeAcquireOptions["admitTurn"];
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -256,6 +257,7 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
   const sessions = Context.get(context, CakeSessionRuntimes);
   const handle = yield* sessions.acquire({
     ...options(),
+    admitTurn: setup.admitTurn,
     onTurnActivityChanged: Queue.offer(activity, undefined),
     onTurnSettled: (event) =>
       Effect.sync(() => {
@@ -734,6 +736,10 @@ describe("CakeSessionRuntimes queue settlement", () => {
           }),
         );
         assert.match(failure.message, /needs user input/);
+        assert.equal(
+          failure.reason,
+          internal?._tag === "SubagentCompletion" ? "stopped-subagent-parent" : undefined,
+        );
       }
       assert.deepEqual(yield* f.reopened(), saved);
       assert.deepEqual((yield* f.handle.pendingMessages()).items, before);
@@ -741,6 +747,38 @@ describe("CakeSessionRuntimes queue settlement", () => {
       yield* f.handle.clearQueue();
       yield* f.settled("held", "aborted");
     }).pipe(Effect.provide(platform)),
+  );
+
+  it.effect(
+    "returns the typed stopped outcome if Stop wins after a worker report passes preflight",
+    () =>
+      Effect.gen(function* () {
+        const preflight = yield* Deferred.make<void>();
+        const persist = yield* Deferred.make<void>();
+        const f = yield* fixture({
+          admitTurn: (input, accept) =>
+            input.internal?._tag === "SubagentCompletion"
+              ? Deferred.succeed(preflight, undefined).pipe(
+                  Effect.andThen(Deferred.await(persist)),
+                  Effect.andThen(accept),
+                )
+              : accept,
+        });
+        yield* f.submit(input("seed"));
+        yield* f.finish();
+        yield* f.settled("seed", "complete");
+        const delivery = yield* f.handle
+          .notifySubagentCompletion({ status: "aborted", error: "Worker stopped" }, "completion-id")
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(preflight);
+        yield* f.handle.abort({ by: "user" });
+        yield* Deferred.succeed(persist, undefined);
+        const rejection = yield* Fiber.join(delivery);
+        assert.equal(rejection.reason, "stopped-subagent-parent");
+        assert.equal((yield* f.reopened())?.state, "stopped");
+        assert.deepEqual((yield* f.reopened())?.inputs, []);
+        assert.ok(Option.isNone(yield* f.pollDelivery()));
+      }).pipe(Effect.provide(platform)),
   );
 
   it.effect("a human admitted during abort cleanup waits and concurrent retries run once", () =>

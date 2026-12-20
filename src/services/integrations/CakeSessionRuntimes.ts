@@ -77,7 +77,9 @@ export class SessionRuntimeError extends Schema.TaggedError<SessionRuntimeError>
   {
     operation: Schema.String,
     message: Schema.String,
-    reason: Schema.optionalKey(Schema.Literals(["side-chat-busy", "resolution-blocked"])),
+    reason: Schema.optionalKey(
+      Schema.Literals(["side-chat-busy", "resolution-blocked", "stopped-subagent-parent"]),
+    ),
   },
 ) {}
 

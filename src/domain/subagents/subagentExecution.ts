@@ -1,6 +1,7 @@
 import { personalInstructions } from "../../contracts/application/personal-instructions";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import {
+  Cause,
   Deferred,
   Duration,
   Effect,
@@ -601,13 +602,22 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
             Effect.tap((runtimeHandle) =>
               mutateHandle(handleId, (value) => ({ ...value, runtimeHandle })),
             ),
-            Effect.exit,
+            Effect.result,
           )
         : undefined;
     const terminal = restored && restored.status !== "queued" && restored.status !== "running";
-    if (terminal && hydration && Exit.isSuccess(hydration)) {
-      const snapshot = yield* hydration.value.snapshot().pipe(asError("restore"));
-      const result = snapshotResult(handle, snapshot, restored.status, restored.error);
+    const savedFailure = terminal && restored.status !== "complete";
+    if (terminal && hydration && (hydration._tag === "Success" || savedFailure)) {
+      // Failure before Pi saved a transcript still has a durable outcome. Don't
+      // replace the original error/abort with the error from opening that transcript.
+      const snapshot =
+        hydration._tag === "Success"
+          ? yield* hydration.success.snapshot().pipe(asError("restore"))
+          : { parts: [], streaming: false };
+      const result = {
+        ...snapshotResult(handle, snapshot, restored.status, restored.error),
+        ...(restored.failurePhase ? { failurePhase: restored.failurePhase } : null),
+      };
       yield* mutateHandle(handleId, (value) => ({
         ...value,
         result,
@@ -623,10 +633,10 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
       yield* Deferred.succeed(completion, result);
     }
     const resume =
-      hydration && Exit.isFailure(hydration)
-        ? failHandle(handleId, hydration.cause)
+      hydration?._tag === "Failure" && !savedFailure
+        ? failHandle(handleId, Cause.fail(hydration.failure))
         : terminal
-          ? deliverCompletion(handleId)
+          ? deliverCompletion(handleId, restored.completionId)
           : executeInitial(handleId, prepared, restored);
     const worker = activate.pipe(Effect.andThen(resume)).pipe(
       Effect.matchCauseEffect({

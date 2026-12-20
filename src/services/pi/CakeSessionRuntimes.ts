@@ -33,6 +33,7 @@ import {
   sessionError,
   sessionErrorValue,
   runtimeOperation,
+  stoppedSubagentParent,
 } from "./session-runtime-operations";
 import {
   loadPiChangelog,
@@ -109,11 +110,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
               input.internal?._tag === "SubagentCompletion" &&
               !paused
             )
-              return yield* new SessionRuntimeError({
-                operation: "notifySubagentCompletion",
-                message:
-                  "The Project Session is stopped; the report remains in the worker conversation",
-              });
+              return yield* stoppedSubagentParent();
             yield* recoveryStorage.update({
               sessionId: shared.runtime.sessionId,
               workingDirectory: shared.workingDirectory,
