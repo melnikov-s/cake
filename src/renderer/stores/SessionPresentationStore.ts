@@ -246,8 +246,13 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
     }
   }
 
-  /** Route before launching VS Code; the backend owns realpath and read authorization. */
-  async openSelectionLocation(sessionId: string, location: EditorLocation, signal: AbortSignal) {
+  /** Tool navigation uses the VS Code server's workspace path policy, never the link viewer. */
+  async openSelectionLocation(
+    sessionId: string,
+    location: EditorLocation,
+    signal: AbortSignal,
+    editorWorkspace?: string,
+  ) {
     signal.throwIfAborted();
     const session = this.session;
     if (
@@ -257,37 +262,46 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
     )
       throw new Error("VSCODE_MODE_REQUIRED: Select the calling session before opening code.");
     const projectPath = this.props.projectPath();
-    const originatingDirectory = this.props.originatingDirectory();
-    const prepared = await ClientContext.consume(this)!.filesystem.prepareFileLocation(
-      {
-        ...(projectPath ? { workspacePath: projectPath } : null),
-        ...(originatingDirectory ? { originatingDirectory } : null),
-        sessionId,
-        location,
-      },
-      { signal },
-    );
-    signal.throwIfAborted();
-    if (
-      this.session !== session ||
-      this.props.activeSessionId() !== sessionId ||
-      this.props.projectPath() !== projectPath ||
-      this.props.originatingDirectory() !== originatingDirectory ||
-      this.props.activeSessionResolved()
-    )
-      throw new Error("The active file context changed before navigation completed");
-    if (prepared.viewer !== "vscode") {
-      this.embeddedEditorStore.suspend();
-      this.browserStore.suspend();
-      session.showPresentation("normal");
-      this.filePreview = { ...prepared, location };
-      return {
-        outcome: { view: "file" as const, fallback: "external-file" as const },
-        locations: [],
-      };
+    if (editorWorkspace !== undefined) {
+      if (projectPath !== editorWorkspace)
+        throw new Error("The calling session's VS Code workspace is not active");
+      this.closeFilePreview();
+      if (session.presentationMode !== "vscode" || !this.embeddedEditorStore.nativeViewReady)
+        await this.openIde();
+    } else {
+      const originatingDirectory = this.props.originatingDirectory();
+      const prepared = await ClientContext.consume(this)!.filesystem.prepareFileLocation(
+        {
+          ...(projectPath ? { workspacePath: projectPath } : null),
+          ...(originatingDirectory ? { originatingDirectory } : null),
+          sessionId,
+          location,
+        },
+        { signal },
+      );
+      signal.throwIfAborted();
+      if (
+        this.session !== session ||
+        this.props.activeSessionId() !== sessionId ||
+        this.props.projectPath() !== projectPath ||
+        this.props.originatingDirectory() !== originatingDirectory ||
+        this.props.activeSessionResolved()
+      )
+        throw new Error("The active file context changed before navigation completed");
+      if (prepared.viewer !== "vscode") {
+        this.embeddedEditorStore.suspend();
+        this.browserStore.suspend();
+        session.showPresentation("normal");
+        this.filePreview = { ...prepared, location };
+        return {
+          outcome: { view: "file" as const, fallback: "external-file" as const },
+          locations: [],
+        };
+      }
+      location = prepared.location;
+      this.closeFilePreview();
+      await this.embeddedEditorStore.show();
     }
-    this.closeFilePreview();
-    await this.embeddedEditorStore.show();
     signal.throwIfAborted();
     if (
       this.session !== session ||
@@ -296,7 +310,7 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
       !this.canOpen()
     )
       throw new Error("The active session changed before VS Code navigation completed");
-    const result = await this.embeddedEditorStore.reveal(prepared.location);
+    const result = await this.embeddedEditorStore.reveal(location);
     signal.throwIfAborted();
     if (
       this.session !== session ||

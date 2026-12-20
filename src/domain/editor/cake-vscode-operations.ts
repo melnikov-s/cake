@@ -47,12 +47,12 @@ export function createCakeVscodeOperations(control: VscodeControl): CakeOperatio
       topic: "vscode",
       summary: "Open file at line (no selections)",
       guidance: [
-        "Call vscode.enter first. path is relative or absolute; line is one-based. Navigation only, no selections. Highlights: vscode.selections.set/add. External files are read-only. Explain in chat.",
+        "Enters VS Code automatically. Use a relative or absolute path inside the calling workspace; line is one-based. Navigation only. Highlights: vscode.selections.set/add. Explain in chat.",
       ],
       inputSchema: VscodeOpenInput,
       examples: [{ input: { path: "src/main.ts", line: 55 } }],
       result: "Opened path, optional navigation line and actual view; or VSCODE_MODE_REQUIRED.",
-      limitations: ["Call vscode.enter before using this operation."],
+      limitations: ["The calling session must be selected and embedded VS Code available."],
       async execute(input, context) {
         const location = Schema.decodeUnknownSync(VscodeOpenInput)(input);
         const result = await control.open(location, context.signal);

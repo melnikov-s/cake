@@ -14,7 +14,11 @@ import type {
 export interface EditorSelectionsStoreProps {
   sessionId: string;
   /** Native navigation only; the parent ensures this session owns the visible editor. */
-  openLocation(location: EditorLocation, signal: AbortSignal): Promise<EditorSelectionReveal>;
+  openLocation(
+    location: EditorLocation,
+    signal: AbortSignal,
+    editorWorkspace?: string,
+  ): Promise<EditorSelectionReveal>;
   /** Parent sends only active selections' locations to VS Code, never IDs or session identity. */
   refreshHighlights(): Promise<void>;
 }
@@ -56,8 +60,11 @@ export class EditorSelectionsStore extends Store<EditorSelectionsStoreProps> {
   }
 
   /** Failures reach the caller: agents get the tool error, user entry points show a toast. */
-  private async navigate(location: EditorLocation): Promise<EditorSelectionReveal> {
-    const reveal = await this.props.openLocation(location, this.signal);
+  private async navigate(
+    location: EditorLocation,
+    editorWorkspace?: string,
+  ): Promise<EditorSelectionReveal> {
+    const reveal = await this.props.openLocation(location, this.signal, editorWorkspace);
     this.ensureActive();
     return reveal;
   }
@@ -99,8 +106,8 @@ export class EditorSelectionsStore extends Store<EditorSelectionsStoreProps> {
   }
 
   /** Navigation-only tool path: never registers ranges or refreshes highlights. */
-  navigateFile(location: EditorLocation): Promise<EditorSelectionReveal> {
-    return this.serialize(() => this.navigate(location));
+  navigateFile(location: EditorLocation, editorWorkspace: string): Promise<EditorSelectionReveal> {
+    return this.serialize(() => this.navigate(location, editorWorkspace));
   }
 
   /** Resolve the entire batch before publishing one replacement/append and one projection. */

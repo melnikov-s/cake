@@ -16,7 +16,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-function harness() {
+function harness(workingDirectory = workspace) {
   const reveal = vi.fn(
     async (_workspace: string, location: EditorLocation): Promise<EditorSelectionReveal> => ({
       outcome: { view: "file" },
@@ -33,13 +33,16 @@ function harness() {
       void [_workspace, _highlights];
     },
   );
+  const launch = vi.fn(async () => undefined);
   const fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: workspace, name: "Example" })],
-    sessions: ["a", "b"].map((sessionId) => sessionSummary({ sessionId, projectPath: workspace })),
+    sessions: ["a", "b"].map((sessionId) =>
+      sessionSummary({ sessionId, projectPath: workspace, workingDirectory }),
+    ),
     client: {
       filesystem: { prepareFileLocation: async ({ location }) => ({ viewer: "vscode", location }) },
       vscode: {
-        open: vi.fn(async () => undefined),
+        open: launch,
         reveal,
         updateSelectionHighlights,
         updateBounds: vi.fn(async () => undefined),
@@ -48,8 +51,8 @@ function harness() {
     },
   });
   const { root } = fixture;
-  const a = root.sessionRegistry.load("a", workspace);
-  const b = root.sessionRegistry.load("b", workspace);
+  const a = root.sessionRegistry.load("a", workingDirectory);
+  const b = root.sessionRegistry.load("b", workingDirectory);
   const editor = root.projectWorkbenchStore.presentationStore.embeddedEditorStore;
   const select = (sessionId: string) => {
     root.navigationStore.selectProjectSession(sessionId);
@@ -65,7 +68,7 @@ function harness() {
         title: sessionId,
         projectName: "Example",
         projectPath: workspace,
-        workingDirectory: workspace,
+        workingDirectory,
       },
     );
   const enter = async (sessionId = "a") => {
@@ -81,7 +84,19 @@ function harness() {
     return result;
   };
   cleanups.push(() => fixture[Symbol.dispose]());
-  return { root, a, b, editor, select, invoke, enter, open, reveal, updateSelectionHighlights };
+  return {
+    root,
+    a,
+    b,
+    editor,
+    select,
+    invoke,
+    enter,
+    open,
+    reveal,
+    launch,
+    updateSelectionHighlights,
+  };
 }
 
 // Real Root composition, application-control bridge, source routing and Stores;
@@ -286,9 +301,8 @@ describe("Editor selection command-boundary integration", () => {
 describe("session-owned VS Code selection workflow", () => {
   it("opens at a navigation line without creating selections or changing existing ones", async () => {
     const h = harness();
-    await h.enter();
-    h.updateSelectionHighlights.mockClear();
     await h.invoke("vscode.open", { path: "src/a.ts", line: 100 });
+    expect(h.editor.nativeViewReady).toBe(true);
     expect(h.reveal).toHaveBeenLastCalledWith(
       workspace,
       { kind: "working-directory", path: "src/a.ts", line: 99 },
@@ -314,6 +328,30 @@ describe("session-owned VS Code selection workflow", () => {
       await expect(h.invoke("vscode.open", input)).rejects.toThrow();
     }
     expect(h.a.editorSelectionsStore.list()).toEqual(before);
+  });
+
+  it("targets the session checkout instead of the parent project and propagates editor rejection", async () => {
+    const h = harness("/worktrees/task");
+    h.reveal.mockRejectedValueOnce(new Error("File is outside the selected project"));
+    await expect(h.invoke("vscode.open", { path: "/projects/example/main.ts" })).rejects.toThrow(
+      "outside the selected project",
+    );
+    expect(h.reveal).toHaveBeenCalledWith(
+      "/worktrees/task",
+      { kind: "absolute-file", path: "/projects/example/main.ts" },
+      expect.anything(),
+    );
+    expect(h.root.projectWorkbenchStore.presentationStore.filePreview).toBeUndefined();
+  });
+
+  it("reports an unavailable VS Code launch without a viewer fallback", async () => {
+    const h = harness();
+    h.launch.mockRejectedValueOnce(new Error("VS Code server unavailable"));
+    await expect(h.invoke("vscode.open", { path: "src/a.ts" })).rejects.toThrow(
+      "VS Code server unavailable",
+    );
+    expect(h.reveal).not.toHaveBeenCalled();
+    expect(h.root.projectWorkbenchStore.presentationStore.filePreview).toBeUndefined();
   });
 
   it("accumulates repeated add, replaces coherently with set, and retains IDs for unchanged ranges", async () => {

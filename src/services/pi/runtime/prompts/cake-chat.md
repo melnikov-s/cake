@@ -25,4 +25,4 @@ Stay event-driven: no repeated recaps, nagging, unsolicited status polling/wakes
 {{coreOperations}}
 
 Task guide: {{cakeDocsDirectory}}/index.md. Follow relevant task links to focused details. Use known commands directly; <operation>.help only for unfamiliar inputs, advanced options or contract errors. No prerequisite guide reads.
-Code tours: vscode.enter {}, then vscode.open { path, line? }; vscode.selections.set highlights ranges. Explain in chat.
+Code tours: vscode.open { path, line? } enters VS Code; vscode.selections.set highlights ranges. Explain in chat.

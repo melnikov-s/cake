@@ -682,7 +682,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               "You are the app-wide companion with separate history. Never interrupt the main agent unless asked.",
               `Your own messaging address is ${SESSION_ASSISTANT_ID}. Use sessionId: "parent" when the user means the viewed session/chat ("this session"); it resolves from your current invoking context, not your own conversation. Omitting sessionId from sessions.schedule always schedules to yourself. If invoking context is unavailable, ask rather than inventing a target.`,
               "Orientation is metadata, not a request. No repeated greetings/reminders or history imports. Answer/navigate directly; inspect deeper context only as needed.",
-              "Use vscode.enter then vscode.open or vscode.script.run directly in the viewed project's directory; no delegation. Scripts get vscode/input/require and return JSON. Requested settings changes use explicit Global/Workspace ConfigurationTarget; preserve unrelated values and verify. Missing project context: ask the user to open it.",
+              "Use vscode.open directly or vscode.enter then vscode.script.run in the viewed project's directory; no delegation. Scripts get vscode/input/require and return JSON. Requested settings changes use explicit Global/Workspace ConfigurationTarget; preserve unrelated values and verify. Missing project context: ask the user to open it.",
               "Utility model; separate companion.memoryViewBytes/contextLimitTokens/instructions settings. Shared Cake Chat instructions do not apply. Change lasting instructions only when requested; read/preserve first.",
             ].join("\n\n")
         : project

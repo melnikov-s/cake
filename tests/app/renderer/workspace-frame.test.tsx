@@ -85,7 +85,12 @@ function renderWorkspace(
         updateBounds: async ({ sessionId }) => browserState(sessionId),
       },
       filesystem: {
-        prepareFileLocation: async ({ location }) => ({ viewer: "vscode", location }),
+        // Link routing would choose a preview; vscode.open must bypass it.
+        prepareFileLocation: async ({ location }) => ({
+          viewer: "text",
+          path: location.path,
+          content: "Viewer content",
+        }),
       },
       vscode: {
         open: async () => editorLease("a"),
@@ -679,7 +684,7 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
     ).toBeDefined();
   });
 
-  it.each(["tool", "toolbar"])(
+  it.each(["tool", "toolbar", "open"])(
     "shows the invoking conversation on %s VS Code entry and keeps the requested file",
     async (entry) => {
       using f = renderWorkspace(kind, "vscode", true);
@@ -700,6 +705,7 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
         });
       };
       if (entry === "tool") await invoke("vscode.enter");
+      else if (entry === "open") await invoke("vscode.open", { path: "src/first.ts", line: 7 });
       else await f.user.click(screen.getByRole("button", { name: "VS Code" }));
       const companion = screen.getByRole("complementary", {
         name: "Current conversation companion",
@@ -711,6 +717,7 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
         }).textContent,
       ).toBe("Keep my draft");
       await invoke("vscode.open", { path: "src/services/pi/runtime/prompts/cake-chat.md" });
+      expect(f.root.projectWorkbenchStore.presentationStore.filePreview).toBeUndefined();
       expect(f.reveal).toHaveBeenLastCalledWith(
         "/project",
         { kind: "working-directory", path: "src/services/pi/runtime/prompts/cake-chat.md" },
@@ -732,7 +739,7 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
       ).toBeNull();
       await invoke("vscode.enter");
       expect(await screen.findByText("Workspace answer")).toBeDefined();
-      expect(f.reveal).toHaveBeenCalledTimes(2);
+      expect(f.reveal).toHaveBeenCalledTimes(entry === "open" ? 3 : 2);
       await waitFor(() =>
         expect(screen.getByTitle("VS Code workspace").getAttribute("src")).toBe(
           editorLease("a").endpoint,

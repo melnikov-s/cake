@@ -6,7 +6,9 @@ file and optionally scrolls to that line, without changing text selection,
 creating highlights or selection pills, or modifying the session's selection
 set. It rejects range, column, diff and other selection fields. Its agent result
 contains `opened`, `location` (path and optional line), and the actual `view`.
-Authorized external files use Cake's read-only viewer.
+The command enters embedded VS Code automatically. Files must be inside the
+calling workspace. If VS Code cannot open the file, the command fails without
+falling back to Cake's read-only viewer.
 
 ## Source selections
 
@@ -72,7 +74,8 @@ It is not persisted across restarts or sent as session identity/IDs to VS Code;
 the native highlight payload contains locations only. Selection identity includes
 file, range, actual view, and, for diffs, side and base.
 
-`open`, `add`, and `set` require VS Code mode and the calling session selected.
+`open`, `add`, and `set` require the calling session selected. Only `add` and
+`set` require VS Code mode beforehand.
 Background calls never navigate another session's editor. `list`, `remove { id }`
 and `clear {}` continue to address the caller's collection while hidden or while
 another session is selected. Removing an unknown ID is idempotent. An unavailable

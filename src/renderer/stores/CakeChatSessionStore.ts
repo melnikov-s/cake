@@ -86,11 +86,12 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
   get editorSelectionsStore(): EditorSelectionsStore {
     return createStore(EditorSelectionsStore, {
       sessionId: this.sessionId,
-      openLocation: (location, signal) =>
+      openLocation: (location, signal, editorWorkspace) =>
         SessionPresentationContext.consume(this)!.openSelectionLocation(
           this.sessionId,
           location,
           signal,
+          editorWorkspace,
         ),
       refreshHighlights: () => SessionPresentationContext.consume(this)!.refreshEditorHighlights(),
     });

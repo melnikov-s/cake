@@ -130,7 +130,7 @@ export const vscodeControls = [
       summary: "Enter embedded VS Code mode for the parent Project Session.",
       guidance: [
         "These operations target the parent Project Session and its Working Directory.",
-        "Call vscode.enter before vscode.open when the user asks to open a file in embedded VS Code.",
+        "vscode.open enters embedded VS Code automatically.",
       ],
       result:
         "Confirmation that Cake entered embedded VS Code mode for the parent Project Session.",
@@ -153,10 +153,8 @@ export const vscodeControls = [
     discovery: {
       topic: "vscode",
       summary:
-        "Open a file, optionally at a one-based line; never creates selections or highlights.",
-      guidance: [
-        "Use vscode.selections.add/set for source ranges and diff context. Call vscode.enter first.",
-      ],
+        "Open a file in embedded VS Code, optionally at a one-based line; never creates selections or highlights.",
+      guidance: ["Use vscode.selections.add/set for source ranges and diff context."],
       examples: [{ input: { path: "src/main.ts", line: 1 } }],
       result: "The opened location and navigation outcome.",
     },

@@ -216,13 +216,8 @@ export function createRootApplicationControlHost(
         }
       },
       open: (source, location) => {
-        const store = selectionStore(source.sessionId);
-        const session =
-          capabilities.sessionRegistry.findSession(source.sessionId) ??
-          capabilities.cakeChatCollectionStore.registry.find(source.sessionId)!;
-        if (session.presentationMode !== "vscode")
-          throw new Error("VSCODE_MODE_REQUIRED: Call vscode.enter before opening code.");
-        return store.navigateFile(location);
+        if (!source.workingDirectory) throw new Error("VS Code requires a Working Directory");
+        return selectionStore(source.sessionId).navigateFile(location, source.workingDirectory);
       },
       writeSelections: (source, locations, replace) => {
         const store = selectionStore(source.sessionId);
