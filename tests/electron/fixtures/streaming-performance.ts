@@ -8,6 +8,7 @@ import {
   type Sample,
   type StreamingMetric,
 } from "../../../scripts/performance/regression";
+import type { StreamingRunner } from "./streaming-renderer";
 import { rendererFixturePlugin } from "./renderer-fixture-build";
 
 // Count real row bodies separately from virtual list callbacks in production React.
@@ -87,7 +88,7 @@ export async function measureStreaming(
     const page = await opened;
     try {
       metrics[metric] = await page.evaluate(
-        (n) => Reflect.get(globalThis, "runStreaming")(n),
+        (n) => (Reflect.get(globalThis, "runStreaming") as StreamingRunner)(n),
         count,
       );
     } finally {

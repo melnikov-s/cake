@@ -272,4 +272,5 @@ async function run(count: number) {
     throw Error(`Missing settlement: ${metric}`);
   return samples;
 }
+export type StreamingRunner = typeof run;
 Reflect.set(globalThis, "runStreaming", run);
