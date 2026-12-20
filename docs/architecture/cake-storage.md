@@ -190,6 +190,26 @@ new one. On restart an absent database or missing referenced revision is an
 error, not an empty archive. A Project removed and later registered at the same
 path does not inherit the old list.
 
+SQLite marks a list's first generation provisional in the same transaction as
+its rows and links. Before the next archive transaction or removal of a list,
+Cake protects every first generation selected by the current document. Only
+unselected provisional copies from an interrupted or failed first write are
+reclaimed. Committed lists are not reclaimed when a Project is removed.
+
+SQLite staging uses rollback journaling with `synchronous=EXTRA`. While an
+archive is referenced, Cake syncs the temporary application document before
+rename and the state directory afterwards. A failed directory sync after rename
+is logged: the new document is already visible and must still be published.
+Before retiring any previous generation, including after restart, Cake syncs
+the current document and directory again; a failure blocks cleanup. A restore
+that depends on a saved intent also requires a successful sync before changing
+session state.
+
+These barriers depend on local filesystem and device support for atomic rename
+and `fsync`; they are not a guarantee against hardware or filesystem failure.
+Node does not expose the directory sync needed here on Windows. There the file
+sync and process-crash recovery apply, not a power-loss guarantee for rename.
+
 Back up and restore the state directory **as a unit with the backend stopped**.
 Do not restore just the JSON file, pair it with a database from another point
 in time, or use an older Cake build with the new document.

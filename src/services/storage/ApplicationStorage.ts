@@ -85,6 +85,8 @@ export class ApplicationStorage extends Context.Service<
   {
     readonly load: () => Effect.Effect<ApplicationLoadResult, ApplicationStorageError>;
     readonly todoArchive?: TodoArchive;
+    /** Confirm persistence before a downstream operation depends on an already published intent. */
+    readonly sync?: () => Effect.Effect<void, ApplicationWriteError>;
     readonly save: (
       state: ApplicationStateValue,
       changes?: TodoArchiveChanges,
@@ -510,6 +512,22 @@ export const makeApplicationStorageLive = (
         archiveError,
       );
 
+      const syncPath = Effect.fn("ApplicationStorage.syncPath")(
+        (target: string, flag: "r" | "r+") =>
+          Effect.scoped(
+            Effect.flatMap(fileSystem.open(target, { flag }), (handle) => handle.sync),
+          ).pipe(Effect.mapError((cause) => writeError("write", cause))),
+      );
+      // Node cannot open Windows directory handles with the flags needed for fsync.
+      const syncDirectory = () =>
+        process.platform === "win32" || archiveDatabase
+          ? Effect.void
+          : syncPath(userDataDirectory, "r");
+      const syncUnlocked = Effect.fn("ApplicationStorage.sync")(function* () {
+        if (archiveDatabase) return;
+        yield* syncPath(documentPath, "r+");
+        yield* syncDirectory();
+      });
       const saveUnlocked = Effect.fn("ApplicationStorage.save")(function* (
         state: ApplicationStateValue,
         changes: readonly TodoArchiveChanges[],
@@ -533,18 +551,43 @@ export const makeApplicationStorageLive = (
             Effect.mapError((cause) => new ApplicationEncodeError({ message: cause.message })),
           ),
         );
-        if (changes.length) {
+        const stage = yield* Effect.try({
+          try: () => archive.plan(revisions, batches, base),
+          catch: (cause) => writeError("write", cause),
+        });
+        if (stage) {
           yield* fileSystem
             .makeDirectory(userDataDirectory, { recursive: true, mode: 0o700 })
             .pipe(Effect.mapError((cause) => writeError("write", cause)));
+          // A previous rename may not have reached disk (even across a process
+          // restart). Confirm the selected generation before retiring any fallback.
+          if (
+            base.size ||
+            (yield* fileSystem
+              .exists(documentPath)
+              .pipe(Effect.mapError((cause) => writeError("write", cause))))
+          )
+            yield* syncUnlocked();
+          yield* Effect.try({ try: stage, catch: (cause) => writeError("write", cause) });
         }
-        yield* Effect.try({
-          try: () => archive.stage(revisions, batches, base),
-          catch: (cause) => writeError("write", cause),
-        });
+        const sync = !archiveDatabase && (base.size > 0 || revisions.size > 0);
         yield* atomicWriteFile(fileSystem, path, documentPath, content, writeError, {
-          sync: changes.length > 0 && !archiveDatabase,
-          onCommitted: () => archive.publish(revisions),
+          sync,
+          onCommitted: () => {
+            archive.publish(revisions);
+            // Rename already committed. Returning a write failure would leave the
+            // application projection on the wrong side of that commit.
+            return sync
+              ? syncDirectory().pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning(
+                      "Application committed but directory sync failed; durability unconfirmed",
+                      cause.message,
+                    ),
+                  ),
+                )
+              : Effect.void;
+          },
         });
       });
 
@@ -779,6 +822,11 @@ export const makeApplicationStorageLive = (
         return yield* lock.withPermits(1)(saveUnlocked(state, changes ? [changes] : []));
       });
 
-      return ApplicationStorage.of({ load, save, todoArchive: archive.reader });
+      return ApplicationStorage.of({
+        load,
+        save,
+        sync: () => lock.withPermits(1)(syncUnlocked()),
+        todoArchive: archive.reader,
+      });
     }),
   );

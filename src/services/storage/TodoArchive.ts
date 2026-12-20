@@ -49,7 +49,8 @@ export const TODO_ARCHIVE_NAME = "todo-archive.sqlite";
 // application.json is the commit record. Each revision names a list incarnation (not a
 // reusable project path) and a generation. A SQLite commit prepares the next generation
 // without invalidating the old one. Either side of a failed/interrupted JSON replacement
-// is immediately readable, including after restart; there is no post-rename disk work.
+// is immediately readable, including after restart. Subsequent cleanup is gated by
+// syncing the selected application.json and its directory.
 const schema = `
   CREATE TABLE IF NOT EXISTS revisions (
     revision TEXT PRIMARY KEY, scope TEXT NOT NULL, list TEXT NOT NULL, generation INTEGER NOT NULL,
@@ -169,6 +170,22 @@ function stageList(
     position,
     total,
   );
+  if (!previous) db.prepare("INSERT INTO provisional_lists VALUES (?)").run(list);
+}
+
+// A first generation has no predecessor to identify it on retry. Only the last
+// SQLite transaction can still have provisional lists. Protect every selected one
+// before a subsequent archive edit OR project removal can drop its first pointer.
+// A failed JSON rename leaves only unselected staging rows, never valid history,
+// in the remainder. All three steps roll back together with the next batch.
+function reconcileInitialLists(db: DatabaseSync, base: Revisions) {
+  db.exec(`CREATE TABLE IF NOT EXISTS provisional_lists (
+    list TEXT PRIMARY KEY REFERENCES revisions(revision) ON DELETE CASCADE
+  )`);
+  const protect = db.prepare("DELETE FROM provisional_lists WHERE list = ?");
+  for (const revision of base.values()) protect.run(revision);
+  db.exec(`DELETE FROM items WHERE list IN (SELECT list FROM provisional_lists);
+           DELETE FROM revisions WHERE revision IN (SELECT list FROM provisional_lists);`);
 }
 
 const visible = "i.list = ? AND i.added <= ? AND (i.retired IS NULL OR i.retired > ?)";
@@ -303,35 +320,38 @@ export function makeTodoArchive(
       });
   }
 
-  function stage(revisions: Revisions, changes: readonly TodoArchiveChanges[], base: Revisions) {
+  function plan(revisions: Revisions, changes: readonly TodoArchiveChanges[], base: Revisions) {
     const changed = new Set(changes.map((change) => change.scope));
     for (const [scope, revision] of revisions) {
       if (changed.has(scope) !== (base.get(scope) !== revision))
         throw new Error(`Inconsistent to-do archive revision for ${scope}`);
     }
-    if (!changes.length) return;
-    withDb(!base.size, (db) => {
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        if (!base.size) db.exec(schema);
-        for (const change of changes) {
-          const revision = revisions.get(change.scope);
-          if (!revision) throw new Error(`Missing to-do archive revision for ${change.scope}`);
-          stageList(db, change, base.get(change.scope), revision);
+    if (!changes.length && base.size === revisions.size) return;
+    return () =>
+      withDb(!base.size, (db) => {
+        // In rollback-journal mode EXTRA also syncs the directory after journal removal.
+        db.exec("PRAGMA synchronous = EXTRA; BEGIN IMMEDIATE");
+        try {
+          if (!base.size) db.exec(schema);
+          reconcileInitialLists(db, base);
+          for (const change of changes) {
+            const revision = revisions.get(change.scope);
+            if (!revision) throw new Error(`Missing to-do archive revision for ${change.scope}`);
+            stageList(db, change, base.get(change.scope), revision);
+          }
+          db.exec("COMMIT");
+        } catch (error) {
+          if (db.isTransaction) db.exec("ROLLBACK");
+          throw error;
         }
-        db.exec("COMMIT");
-      } catch (error) {
-        if (db.isTransaction) db.exec("ROLLBACK");
-        throw error;
-      }
-    });
+      });
   }
 
   return {
     reader,
     revisions: () => active,
     verify,
-    stage,
+    plan,
     publish: (revisions: Revisions) => {
       active = revisions;
     },

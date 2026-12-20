@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { it } from "@effect/vitest";
-import { Context, Effect, FileSystem, Layer } from "effect";
+import { Context, Effect, FileSystem, Layer, PlatformError } from "effect";
 import { defaultApplicationState } from "../../../../src/contracts/application/application-data";
 import { alternateReference } from "../../../../src/contracts/project-sessions/session-reference";
 import {
@@ -66,18 +66,171 @@ const setup = Effect.fn("TodoArchiveTest.setup")(function* () {
   const document = join(directory, APPLICATION_DOCUMENT_NAME);
   const database = join(directory, TODO_ARCHIVE_NAME);
   yield* fs.writeFileString(document, JSON.stringify({ version: 11, data: legacy }));
+  const faults = { rename: false, failSyncAfterRename: false, directory: false };
+  const events: string[] = [];
+  const failure = (method: string) =>
+    PlatformError.systemError({ _tag: "PermissionDenied", module: "TodoArchiveTest", method });
+  // Real files and SQLite in a disposable directory; inject only boundary failures.
+  const controlled: FileSystem.FileSystem = {
+    ...fs,
+    rename: Effect.fn("TodoArchiveTest.rename")(function* (from, to) {
+      if (faults.rename) return yield* failure("rename");
+      yield* fs.rename(from, to);
+      events.push("rename");
+      if (faults.failSyncAfterRename) faults.directory = true;
+    }),
+    open: Effect.fn("TodoArchiveTest.open")(function* (path, options) {
+      const handle = yield* fs.open(path, options);
+      const kind = path === directory ? "directory" : path === document ? "document" : "temporary";
+      return {
+        ...handle,
+        sync: Effect.suspend(() => {
+          events.push(kind);
+          if (kind === "directory" && faults.directory) return Effect.fail(failure("fsync"));
+          return handle.sync;
+        }),
+      };
+    }),
+  };
   const restart = Effect.fn("TodoArchiveTest.restart")(function* () {
     const services = yield* Layer.build(
-      makeApplicationStorageLive(directory, join(directory, "prompts")),
+      makeApplicationStorageLive(directory, join(directory, "prompts")).pipe(
+        Layer.provide(Layer.succeed(FileSystem.FileSystem, controlled)),
+      ),
     );
     const storage = Context.get(services, ApplicationStorage);
     const archive = storage.todoArchive;
     assert.ok(archive);
     return { storage, archive };
   });
-  return { fs, document, database, restart };
+  return { fs, document, database, restart, faults, events };
 });
 const platform = Layer.merge(NodeFileSystem.layer, NodePath.layer);
+
+function physicalRows(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return ["items", "links", "revisions"].map(
+      (table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+it.effect(
+  "failed initial migration retries across restarts keep just one physical copy per list",
+  () =>
+    Effect.gen(function* () {
+      const { fs, document, database, restart, faults } = yield* setup();
+      const before = yield* fs.readFileString(document);
+      faults.rename = true;
+      const attempt = Effect.fn("TodoArchiveTest.attempt")(function* () {
+        const { storage } = yield* restart();
+        assert.equal((yield* Effect.flip(storage.load()))._tag, "ApplicationWriteError");
+        assert.equal(yield* fs.readFileString(document), before);
+        return physicalRows(database);
+      });
+      const once = yield* attempt();
+      assert.equal(once[0], 3);
+      assert.deepEqual(yield* attempt(), once);
+      faults.rename = false;
+      const { storage, archive } = yield* restart();
+      yield* storage.load();
+      assert.deepEqual(physicalRows(database), once);
+      assert.deepEqual(yield* archive.get(scope, first.id), first);
+      assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, first.id), globalItem);
+    }).pipe(Effect.provide(platform)),
+);
+
+it.effect(
+  "failed first completion retries do not duplicate staging or reclaim a removed project's valid archive",
+  () =>
+    Effect.gen(function* () {
+      const { restart, database, faults } = yield* setup();
+      const { storage } = yield* restart();
+      const { state } = yield* storage.load();
+      const revision = state.projects[0]?.todos?.archiveRevision;
+      assert.ok(revision);
+      yield* storage.save({ ...state, projects: [] });
+      const readded = { ...state, projects: [project] };
+      yield* storage.save(readded);
+      const attempt = Effect.fn("TodoArchiveTest.attempt")(function* () {
+        const { storage, archive } = yield* restart();
+        assert.deepEqual((yield* storage.load()).state, readded);
+        const next = {
+          ...state,
+          projects: [
+            { ...project, todos: { ...emptyProjectTodos(), archiveRevision: crypto.randomUUID() } },
+          ],
+        };
+        const save = storage.save(next, { scope, items: [second] });
+        if (faults.rename) assert.equal((yield* Effect.flip(save))._tag, "ApplicationWriteError");
+        else yield* save;
+        assert.deepEqual(yield* archive.get({ scope, revision }, first.id), first);
+        assert.equal(yield* archive.get(scope, first.id), undefined);
+        assert.deepEqual(yield* archive.get(scope, second.id), faults.rename ? undefined : second);
+        return physicalRows(database);
+      });
+      faults.rename = true;
+      const once = yield* attempt();
+      assert.equal(once[0], 4);
+      assert.deepEqual(yield* attempt(), once);
+      faults.rename = false;
+      assert.deepEqual(yield* attempt(), once);
+    }).pipe(Effect.provide(platform)),
+);
+
+it.effect(
+  "directory sync failure after rename publishes the selected generation but blocks later cleanup until durability is confirmed",
+  () =>
+    Effect.gen(function* () {
+      if (process.platform === "win32") return;
+      const { restart, database, events, faults } = yield* setup();
+      const { storage, archive } = yield* restart();
+      const { state } = yield* storage.load();
+      const revision = state.projects[0]?.todos?.archiveRevision;
+      assert.ok(revision);
+      events.length = 0;
+      // An intent-only commit still replaces the file containing the archive selector.
+      yield* storage.save(state);
+      assert.deepEqual(events, ["temporary", "rename", "directory"]);
+      events.length = 0;
+      faults.failSyncAfterRename = true;
+      const next = () => ({
+        ...state,
+        projects: [
+          { ...project, todos: { ...emptyProjectTodos(), archiveRevision: crypto.randomUUID() } },
+        ],
+      });
+      const edited = { ...first, title: "Updated" };
+      const changed = next();
+      yield* storage.save(changed, { scope, items: [edited] });
+      assert.deepEqual(yield* archive.get(scope, first.id), edited);
+      assert.deepEqual(events, ["document", "directory", "temporary", "rename", "directory"]);
+      const rows = physicalRows(database);
+      for (const owner of [{ storage, archive }, yield* restart()]) {
+        assert.deepEqual((yield* owner.storage.load()).state, changed);
+        assert.ok(owner.storage.sync);
+        assert.equal((yield* Effect.flip(owner.storage.sync()))._tag, "ApplicationWriteError");
+        assert.equal(
+          (yield* Effect.flip(owner.storage.save(next(), { scope, items: [first] })))._tag,
+          "ApplicationWriteError",
+        );
+        assert.deepEqual(physicalRows(database), rows);
+        assert.deepEqual(yield* owner.archive.get({ scope, revision }, first.id), first);
+        assert.deepEqual(yield* owner.archive.get(scope, first.id), edited);
+      }
+      faults.directory = false;
+      faults.failSyncAfterRename = false;
+      assert.ok(storage.sync);
+      yield* storage.sync();
+      assert.deepEqual(events.slice(-2), ["document", "directory"]);
+      yield* storage.save(next(), { scope, items: [first] });
+      assert.deepEqual(yield* archive.get(scope, first.id), first);
+      assert.deepEqual(physicalRows(database), rows);
+    }).pipe(Effect.provide(platform)),
+);
 
 it.effect(
   "migrates independent lists once; searches Unicode literally and looks up exact, suffix, alternate and result targets",
