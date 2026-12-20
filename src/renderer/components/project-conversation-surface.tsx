@@ -27,6 +27,7 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
   const root = useStore(RootStore);
   const store = root.projectWorkbenchStore;
   const projectOpen = store.projectOpenStore;
+  const settings = root.settingsStore;
   const extensionUi = root.extensionUiStore;
   // Observe selection here so conversation-specific composer and status props refresh.
   const focusedSessionId = root.sessionLayoutStore.focusedSessionId;
@@ -97,9 +98,7 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
         />
       ),
       composerLeadingAccessory:
-        resolved &&
-        !paneSession.isForkPreview &&
-        root.settingsStore.appearance.sessionAvatarsEnabled
+        resolved && !paneSession.isForkPreview && settings.appearance.sessionAvatarsEnabled
           ? projectComposerAccessory(paneSession.sessionId)
           : undefined,
       composerHeader: paneSession.isForkPreview ? (
