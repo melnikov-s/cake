@@ -22,17 +22,20 @@ function completion(text: string) {
   return `${chunk({ role: "assistant", content: text }, null)}${chunk({}, "stop")}data: [DONE]\n\n`;
 }
 
-async function expectQuickReplyLayout(dialog: Locator, trigger: Locator, viewportHeight: number) {
+async function expectQuickReplyLayout(
+  dialog: Locator,
+  anchorElement: Locator,
+  viewportHeight: number,
+) {
   await expect(async () => {
     const bounds = (await dialog.boundingBox())!;
     const bubble = dialog.locator('[data-slot="message-content"]');
     const content = (await bubble.boundingBox())!;
-    const anchor = (await trigger.boundingBox())!;
+    const anchor = (await anchorElement.boundingBox())!;
     expect(
       Math.abs(bounds.height - Math.min(content.height, 288, viewportHeight * 0.6)),
     ).toBeLessThanOrEqual(1);
-    // The reply sits beside the trigger without covering it: left when there is room, else
-    // flipped right. The compact rail (582d0fc7) leaves no room on the left at this width.
+    // The reply sits beside the composer anchor, flipping right when needed.
     expect(bounds.x + bounds.width <= anchor.x || bounds.x >= anchor.x + anchor.width).toBe(true);
     expect(bounds.y).toBeGreaterThanOrEqual(8);
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewportHeight - 8);
@@ -211,8 +214,9 @@ test("opens the focused session assistant with the selected composer text", asyn
     await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
 
     await selectRoughRamble();
-    const assistantTrigger = page.getByRole("button", { name: "Ask session assistant" });
-    await assistantTrigger.click();
+    const shortcut = "ControlOrMeta+Shift+J";
+    const anchor = page.locator('[data-slot="companion-anchor"]');
+    await page.keyboard.press(shortcut);
     const quickAssistant = page.getByRole("dialog", { name: "Quick session assistant" });
     const quickInput = quickAssistant.getByLabel("Ask session assistant");
     await expect(quickInput).toBeFocused();
@@ -235,17 +239,17 @@ test("opens the focused session assistant with the selected composer text", asyn
         ).toBe(true);
       }).toPass({ timeout: 5_000 });
     await expectQuickComposerLayout();
-    const triggerBox = (await assistantTrigger.boundingBox())!;
+    const anchorBox = (await anchor.boundingBox())!;
+    expect([anchorBox.width, anchorBox.height]).toEqual([0, 0]);
     const quickInputBox = (await quickAssistant.boundingBox())!;
-    // Centered over the trigger, clamped to the window's 8px popover inset. The compact rail
-    // (582d0fc7) puts the trigger close enough to the left edge for that clamp to apply.
+    // Centered over the composer anchor, clamped to the window's 8px popover inset.
     const viewportWidth = await page.evaluate(() => innerWidth);
     const centeredX = Math.min(
-      Math.max(triggerBox.x + triggerBox.width / 2, 8 + quickInputBox.width / 2),
+      Math.max(anchorBox.x, 8 + quickInputBox.width / 2),
       viewportWidth - 8 - quickInputBox.width / 2,
     );
     expect(Math.abs(quickInputBox.x + quickInputBox.width / 2 - centeredX)).toBeLessThan(2);
-    expect(quickInputBox.y + quickInputBox.height).toBeLessThan(triggerBox.y);
+    expect(quickInputBox.y + quickInputBox.height).toBeLessThan(anchorBox.y);
     await quickInput.pressSequentially("Hi");
     await expect(quickInput).toHaveValue("Hi");
     await expectQuickComposerLayout();
@@ -270,11 +274,7 @@ test("opens the focused session assistant with the selected composer text", asyn
     await expect(
       quickAssistant.getByRole("button", { name: "View response fullscreen" }),
     ).toHaveCount(0);
-    await expectQuickReplyLayout(
-      quickAssistant,
-      assistantTrigger,
-      await page.evaluate(() => innerHeight),
-    );
+    await expectQuickReplyLayout(quickAssistant, anchor, await page.evaluate(() => innerHeight));
     await quickAssistant.screenshot({ path: test.info().outputPath("quick-reply-short.png") });
 
     await expect(composer).toHaveValue("Before rough ramble after!");
@@ -297,7 +297,9 @@ test("opens the focused session assistant with the selected composer text", asyn
 
     await page.keyboard.press("Escape");
     await expect(quickAssistant).toHaveCount(0);
-    await assistantTrigger.click({ button: "right" });
+    await expect(composer).toBeFocused();
+    await page.keyboard.press(shortcut);
+    await quickAssistant.getByRole("button", { name: "Open companion chat" }).click();
     const fullAssistant = page.getByRole("dialog", { name: "Session assistant chat" });
     const fullInput = fullAssistant.getByLabel("Message session assistant");
     await expect(fullInput).toBeFocused();
@@ -314,9 +316,13 @@ test("opens the focused session assistant with the selected composer text", asyn
     await application.close();
     application = await launch();
     const reopened = await application.firstWindow();
-    await reopened
-      .getByRole("button", { name: "Ask session assistant" })
-      .click({ button: "right" });
+    const cakeChatComposer = reopened.getByRole("combobox", {
+      name: "Message Cake Chat",
+      exact: true,
+    });
+    await expect(cakeChatComposer).toBeVisible();
+    await reopened.keyboard.press(shortcut);
+    await reopened.getByRole("button", { name: "Open companion chat" }).click();
     const continued = reopened.getByRole("dialog", { name: "Session assistant chat" });
     const continuedInput = continued.getByLabel("Message session assistant");
     await expect(continuedInput).toBeFocused();
@@ -340,7 +346,7 @@ test("opens the focused session assistant with the selected composer text", asyn
     // Exercise wrapping and the capped, scrollable reply at a narrower window size.
     await reopened.keyboard.press("Escape");
     await reopened.setViewportSize({ width: 900, height: 700 });
-    const reopenedTrigger = reopened.getByRole("button", { name: "Ask session assistant" });
+    const reopenedAnchor = reopened.locator('[data-slot="companion-anchor"]');
     const replyDialog = reopened.getByRole("dialog", { name: "Quick session assistant" });
     for (const [name, reply, theme] of [
       ["greeting-light", "Hey! Going well—good to see you. How’s your day going?", "light"],
@@ -357,13 +363,13 @@ test("opens the focused session assistant with the selected composer text", asyn
     ] as const) {
       await reopened.emulateMedia({ colorScheme: theme });
       assistantReply = reply;
-      await reopenedTrigger.click();
+      await reopened.keyboard.press(shortcut);
       const input = replyDialog.getByLabel("Ask session assistant");
       await expect(input).toBeFocused();
       await input.fill(`Show ${name}`);
       await input.press("Enter");
       await expect(replyDialog.getByText(reply.split("\n")[0]!)).toBeVisible();
-      await expectQuickReplyLayout(replyDialog, reopenedTrigger, 700);
+      await expectQuickReplyLayout(replyDialog, reopenedAnchor, 700);
       if (name === "multiline") {
         const transcript = replyDialog.locator(".transcript");
         expect(
@@ -376,12 +382,6 @@ test("opens the focused session assistant with the selected composer text", asyn
       }
       await replyDialog.screenshot({ path: test.info().outputPath(`quick-reply-${name}.png`) });
       if (name.startsWith("greeting")) {
-        // Relaunch starts in global Cake Chat (40566199). The reply flips beside the trigger
-        // over the composer's left side, so click the visible end of the composer.
-        const cakeChatComposer = reopened.getByRole("combobox", {
-          name: "Message Cake Chat",
-          exact: true,
-        });
         const field = (await cakeChatComposer.boundingBox())!;
         const bubble = (await replyDialog.boundingBox())!;
         // Click a visible part of the composer: beside the reply if there is room, otherwise
@@ -401,7 +401,7 @@ test("opens the focused session assistant with the selected composer text", asyn
         await cakeChatComposer.click({ position: position! });
       } else await reopened.keyboard.press("Escape");
       await expect(replyDialog).toHaveCount(0);
-      if (!name.startsWith("greeting")) await expect(reopenedTrigger).toBeFocused();
+      await expect(cakeChatComposer).toBeFocused();
     }
   } finally {
     await application.close();

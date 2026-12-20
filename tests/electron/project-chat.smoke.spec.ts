@@ -171,16 +171,16 @@ test("Project Chat isolates history and restores its root workspace, while globa
     await expect(input).toBeVisible();
     await input.click();
     await expect(input).toBeFocused();
-    const assistantTrigger = () =>
-      page.getByRole("button", { name: "Ask session assistant", exact: true });
-    await assistantTrigger().click();
+    const shortcut = "ControlOrMeta+Shift+J";
+    await page.keyboard.press(shortcut);
     const quickCompanion = page.getByRole("dialog", { name: "Quick session assistant" });
     const quickCompanionInput = quickCompanion.getByLabel("Ask session assistant");
     await expect(quickCompanionInput).toBeFocused();
     await quickCompanionInput.pressSequentially("A quick lookup");
     await expect(quickCompanionInput).toHaveValue("A quick lookup");
     await expect(quickCompanion.getByRole("button", { name: "Send" })).toBeEnabled();
-    await assistantTrigger().click({ button: "right" });
+    const expand = quickCompanion.getByRole("button", { name: "Open companion chat" });
+    await expand.click();
     const fullCompanion = page.getByRole("dialog", { name: "Session assistant chat" });
     const fullCompanionInput = fullCompanion.getByLabel("Message session assistant");
     await expect(fullCompanionInput).toBeFocused();
@@ -264,7 +264,7 @@ test("Project Chat isolates history and restores its root workspace, while globa
     await expect(page.getByRole("option", { name: /skill:global-fixture/ })).toBeVisible();
     await expect(page.getByRole("option", { name: /skill:project-fixture/ })).toHaveCount(0);
     // A popup's input outranks the underlying composer's valid slash completion.
-    await assistantTrigger().click();
+    await page.keyboard.press(shortcut);
     await expect(quickCompanionInput).toBeFocused();
     await quickCompanion.getByRole("button", { name: "Send" }).focus();
     await expect(quickCompanion.getByRole("button", { name: "Send" })).toBeFocused();
@@ -287,10 +287,12 @@ test("Project Chat isolates history and restores its root workspace, while globa
     await expect(input).toBeVisible();
     await input.click();
     await expect(input).toBeFocused();
-    await assistantTrigger().click();
+    await page.keyboard.press(shortcut);
     await expect(quickCompanionInput).toBeFocused();
     await quickCompanionInput.press("Escape");
-    await assistantTrigger().click({ button: "right" });
+    await expect(input).toBeFocused();
+    await page.keyboard.press(shortcut);
+    await expand.click();
     await expect(fullCompanionInput).toBeFocused();
     await expect(fullCompanionInput).toHaveValue("COMPANION_UNSENT");
     await fullCompanionInput.press("Escape");

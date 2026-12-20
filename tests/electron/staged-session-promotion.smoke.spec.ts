@@ -60,107 +60,11 @@ test("promotes a staged chat immediately and leaves New Chat free for the next s
       const text = message.text();
       if (text.includes("synchronization failed")) synchronizationErrors.push(text);
     });
-    // Cake Chat retains the interactive assistant avatar.
-    const avatar = page.locator('[data-slot="avatar"][data-animated="true"]');
-    await expect(avatar).toBeVisible();
-    const look = avatar.locator(".dbga-hop .dbga-look");
-    await expect(look).toHaveCount(1);
-    await page.mouse.move(1, 1);
-    await expect(look).toHaveAttribute("transform", /^translate\(/);
-    const firstLook = await look.getAttribute("transform");
-    await page.mouse.move(900, 600);
-    await expect.poll(() => look.getAttribute("transform")).not.toBe(firstLook);
-    // Capture actual Web Animations calls, including the short blink that can
-    // otherwise finish between Playwright polls.
-    await avatar.evaluate((element) => {
-      for (const target of element.querySelectorAll(".dbga-hop, .dbga-eye")) {
-        const animate = target.animate.bind(target);
-        target.animate = (...args: Parameters<Element["animate"]>) => {
-          element.setAttribute("data-animation-observed", "true");
-          return animate(...args);
-        };
-      }
-    });
-    await expect(avatar).toHaveAttribute("data-animation-observed", "true", { timeout: 10_000 });
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(look).not.toHaveAttribute("transform");
-    await page.mouse.move(100, 100);
-    await expect(look).not.toHaveAttribute("transform");
-    expect(
-      await avatar.evaluate((element) => element.getAnimations({ subtree: true }).length),
-    ).toBe(0);
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-
-    // Quick click and keyboard activation open the assistant; a hold captures
-    // the pointer instead and must not open the assistant on release.
-    const assistantTrigger = page.getByRole("button", {
-      name: "Ask session assistant",
-    });
-    await assistantTrigger.click();
-    await expect(assistantTrigger).toHaveAttribute("aria-expanded", "true");
-    await page.keyboard.press("Escape");
-    await expect(assistantTrigger).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(assistantTrigger).toHaveAttribute("aria-expanded", "true");
-    await page.keyboard.press("Escape");
-
-    // Record the actual pointer-driven deformation, including brief contacts
-    // that can happen between Playwright polls.
-    await avatar.evaluate((element) => {
-      const observer = new MutationObserver(() => {
-        const phase = element.getAttribute("data-physics");
-        const [x, y] = getComputedStyle(element).scale.split(" ").map(Number);
-        if (phase === "held" && x !== undefined && x < 0.92)
-          element.setAttribute("data-pickup-stretched", "true");
-        if (phase === "falling" && y !== undefined && y < 0.8)
-          element.setAttribute("data-landing-compressed", "true");
-        if (!phase && element.hasAttribute("data-landing-compressed")) observer.disconnect();
-      });
-      observer.observe(element, { attributes: true, attributeFilter: ["style", "data-physics"] });
-    });
-    const perch = (await avatar.boundingBox())!;
-    const start = { x: perch.x + perch.width / 2, y: perch.y + perch.height / 2 };
-    await page.mouse.move(start.x, start.y);
-    await page.mouse.down();
-    await expect(avatar).toHaveAttribute("data-physics", "held");
-    await expect(avatar).toHaveAttribute("data-pickup-stretched", "true");
-    await page.mouse.move(start.x + 140, start.y - 120, { steps: 12 });
-    await expect.poll(async () => (await avatar.boundingBox())!.y).toBeLessThan(perch.y - 90);
-    await expect.poll(async () => (await avatar.boundingBox())!.x).toBeGreaterThan(perch.x + 100);
-    await page.mouse.up();
-    await expect(avatar).toHaveAttribute("data-physics", "falling");
-    await expect(assistantTrigger).toHaveAttribute("aria-expanded", "false");
-    await expect(avatar).toHaveAttribute("data-landing-compressed", "true");
-    await expect(avatar).not.toHaveAttribute("data-physics", /.+/, { timeout: 5000 });
-    await expect
-      .poll(async () => Math.abs((await avatar.boundingBox())!.x - perch.x))
-      .toBeLessThan(1);
-    await expect
-      .poll(async () => Math.abs((await avatar.boundingBox())!.y - perch.y))
-      .toBeLessThan(1);
-
-    // Motion reduction during a grab releases capture and restores the perch.
-    await page.mouse.move(start.x, start.y);
-    await page.mouse.down();
-    await expect(avatar).toHaveAttribute("data-physics", "held");
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(avatar).not.toHaveAttribute("data-physics", /.+/);
-    await page.mouse.up();
-    await expect(assistantTrigger).toHaveAttribute("aria-expanded", "false");
-    await assistantTrigger.click();
-    await expect(assistantTrigger).toHaveAttribute("aria-expanded", "true");
-    await page.keyboard.press("Escape");
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-
-    // Moving immediately also grabs, without requiring the hold timeout.
-    await page.mouse.move(start.x, start.y);
-    await page.mouse.down();
-    await page.mouse.move(start.x + 60, start.y - 60);
-    await expect(avatar).toHaveAttribute("data-physics", "held");
-    await page.keyboard.press("Escape");
-    await expect(avatar).not.toHaveAttribute("data-physics", /.+/);
-    await page.mouse.up();
-    await expect(assistantTrigger).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("combobox", { name: "Message Cake Chat" })).toBeVisible();
+    await expect(page.locator('[data-slot="composer-leading-accessory"]')).toHaveCount(0);
+    await expect(page.locator('[data-slot="composer-toolbar"] [data-slot="avatar"]')).toHaveCount(
+      0,
+    );
 
     // Launch starts in global Cake Chat (40566199); stage a Project Session explicitly.
     await createSessionInProject(page, /^project(?: |$)/i);

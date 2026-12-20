@@ -249,6 +249,8 @@ it("selects each Project Chat synchronously before history or runtime startup co
     expect(
       within(pane(id!) as HTMLElement).getByRole("combobox", { name: "Message Project Chat" }),
     ).toBeTruthy();
+    expect(f.root.settingsStore.appearance.sessionAvatarsEnabled).toBe(true);
+    expect(pane(id!)!.querySelector('[data-slot="composer-leading-accessory"]')).toBeNull();
     // Native virtualized row layout is covered by project-chat-first-render.smoke.spec.ts.
     expect(screen.queryByText("Let’s talk about this project")).toBeNull();
     expect(f.models.cakeChatConversation(id!).historyOnly).toBe(true);

@@ -47,21 +47,15 @@ const Surface = observer(function Surface({
   parentComposer?: boolean;
 }) {
   const session = root.workspaceSession;
-  const assistant = (
-    <SessionAssistant
-      store={root.sessionAssistantStore}
-      seed={session?.sessionId ?? "parent-1"}
-      labels={[]}
-      value={[]}
-    />
-  );
-  return parentComposer && session ? (
+  if (!session) return null;
+  const assistant = <SessionAssistant store={root.sessionAssistantStore} session={session} />;
+  return parentComposer ? (
     <Chat
       store={session.conversationSessionStore.chatStore}
       compact
       embedded
       composerFocusEnabled={false}
-      composerLeadingAccessory={{ content: assistant, visible: true }}
+      composerHeader={assistant}
     />
   ) : (
     assistant
@@ -136,6 +130,9 @@ export function renderSessionAssistant(
     models: fixture.models,
     assistant,
     user: userEvent.setup(),
+    openQuick() {
+      act(() => fixture.root.commands.execute("open-companion"));
+    },
     observe,
     settle(turnId: TurnId, text: string, prompt: string) {
       const reply = {

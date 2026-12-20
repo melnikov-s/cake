@@ -18,7 +18,7 @@ afterEach(cleanup);
 
 // Payload/state workflows; Chromium focus/selection are verified separately in Electron.
 describe("Shared companion", () => {
-  it("keeps quick and right-click chat on one history, independent of a busy main agent", async () => {
+  it("keeps quick and expanded chat on one history, independent of a busy main agent", async () => {
     const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () => turnId);
     const orientation = vi.fn<Client["cakeChats"]["assistantContext"]>(async () => undefined);
     using f = renderSessionAssistant({
@@ -28,7 +28,7 @@ describe("Shared companion", () => {
     act(() => {
       f.root.workspaceSession!.model.streaming = true;
     });
-    await f.user.click(screen.getByRole("button", { name: "Ask session assistant" }));
+    f.openQuick();
     await f.user.type(
       screen.getByRole("combobox", { name: "Ask session assistant" }),
       "Where is the plan?",
@@ -43,10 +43,7 @@ describe("Shared companion", () => {
     expect(screen.getByRole("status", { name: "Session assistant is thinking" })).toBeDefined();
     f.settle(turnId, "In docs/plan.md.", "Where is the plan?");
     expect(await screen.findByText("In docs/plan.md.")).toBeDefined();
-    await f.user.pointer({
-      target: screen.getByRole("button", { name: "Ask session assistant" }),
-      keys: "[MouseRight]",
-    });
+    f.openQuick();
     const full = within(screen.getByRole("dialog", { name: "Session assistant chat" }));
     expect(
       full.getByText("Where is the plan?", { selector: '[data-slot="message-content"]' }),
@@ -87,7 +84,7 @@ describe("Shared companion", () => {
     act(() => {
       f.root.workspaceSession!.model.streaming = true;
     });
-    await f.user.click(screen.getByRole("button", { name: "Ask session assistant" }));
+    f.openQuick();
     f.root.applicationControlStore.start();
     const controls =
       f.root.cakeChatCollectionStore.registry.load(SESSION_ASSISTANT_ID).props.controls;
@@ -132,7 +129,7 @@ describe("Shared companion", () => {
       .fn<Client["sessionChats"]["prompt"]>()
       .mockRejectedValue(new Error("Lookup failed"));
     using f = renderSessionAssistant({ sessionChats: { prompt } });
-    await f.user.click(screen.getByRole("button", { name: "Ask session assistant" }));
+    f.openQuick();
     const input = screen.getByRole("combobox", { name: "Ask session assistant" });
     await f.user.type(input, "Find the session");
     await f.user.click(screen.getByRole("button", { name: "Send" }));
@@ -150,10 +147,8 @@ describe("Shared companion", () => {
       .mockResolvedValueOnce(earlier)
       .mockResolvedValueOnce(turnId);
     using f = renderSessionAssistant({ sessionChats: { prompt } });
-    await f.user.pointer({
-      target: screen.getByRole("button", { name: "Ask session assistant" }),
-      keys: "[MouseRight]",
-    });
+    f.openQuick();
+    await f.user.click(screen.getByRole("button", { name: "Open companion chat" }));
     await f.user.type(
       screen.getByRole("combobox", { name: "Message session assistant" }),
       "Long answer",
@@ -162,7 +157,7 @@ describe("Shared companion", () => {
     await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
     f.observe([], true);
     await f.user.keyboard("{Escape}");
-    await f.user.click(screen.getByRole("button", { name: "Ask session assistant" }));
+    f.openQuick();
     await f.user.type(
       screen.getByRole("combobox", { name: "Ask session assistant" }),
       "Quick lookup",
@@ -178,10 +173,8 @@ describe("Shared companion", () => {
   it("orients only on real entry, mode/scope changes, exit and re-entry, preserving history while open", async () => {
     const orientation = vi.fn<Client["cakeChats"]["assistantContext"]>(async () => undefined);
     using f = renderSessionAssistant({ cakeChats: { assistantContext: orientation } });
-    await f.user.pointer({
-      target: screen.getByRole("button", { name: "Ask session assistant" }),
-      keys: "[MouseRight]",
-    });
+    f.openQuick();
+    await f.user.click(screen.getByRole("button", { name: "Open companion chat" }));
     await waitFor(() => expect(orientation).toHaveBeenCalledTimes(1));
     expect(orientation.mock.calls[0]?.[0].context).toMatchObject({
       sessionId: "parent-1",
@@ -205,10 +198,8 @@ describe("Shared companion", () => {
     await f.user.keyboard("{Escape}");
     await waitFor(() => expect(orientation).toHaveBeenCalledTimes(4));
     expect(orientation.mock.calls[3]?.[0].context).toBeNull();
-    await f.user.pointer({
-      target: screen.getByRole("button", { name: "Ask session assistant" }),
-      keys: "[MouseRight]",
-    });
+    f.openQuick();
+    await f.user.click(screen.getByRole("button", { name: "Open companion chat" }));
     await waitFor(() => expect(orientation).toHaveBeenCalledTimes(5));
     expect(orientation.mock.calls[4]?.[0].context?.sessionId).toBe("parent-2");
     expect(await screen.findByText("I remember.")).toBeDefined();
@@ -223,10 +214,8 @@ describe("Shared companion", () => {
       sessionChats: { prompt },
     });
     const shared = f.root.cakeChatCollectionStore.registry.load(SESSION_ASSISTANT_ID);
-    await f.user.pointer({
-      target: screen.getByRole("button", { name: "Ask session assistant" }),
-      keys: "[MouseRight]",
-    });
+    f.openQuick();
+    await f.user.click(screen.getByRole("button", { name: "Open companion chat" }));
     await waitFor(() => expect(orientation).toHaveBeenCalledTimes(1));
     expect(orientation.mock.calls[0]?.[0].context).toEqual({
       sessionId: "parent-1",
@@ -318,10 +307,7 @@ describe("Shared companion", () => {
     expect(orientation.mock.calls[4]?.[0].context).toBeNull();
     expect(f.root.cakeChatCollectionStore.registry.load(SESSION_ASSISTANT_ID)).toBe(shared);
     act(() => f.root.navigationStore.selectProjectSession("parent-1"));
-    await f.user.pointer({
-      target: screen.getByRole("button", { name: "Ask session assistant" }),
-      keys: "[MouseRight]",
-    });
+    expect(screen.getByRole("dialog", { name: "Session assistant chat" })).toBeDefined();
     await waitFor(() => expect(orientation).toHaveBeenCalledTimes(6));
     expect(await screen.findByText("Shared history")).toBeDefined();
     expect(
@@ -340,10 +326,8 @@ describe("Shared companion", () => {
         { cakeChats: { open, assistantContext: orientation }, sessionChats: { prompt } },
         { staged },
       );
-      await f.user.pointer({
-        target: screen.getByRole("button", { name: "Ask session assistant" }),
-        keys: "[MouseRight]",
-      });
+      f.openQuick();
+      await f.user.click(screen.getByRole("button", { name: "Open companion chat" }));
       await f.user.type(
         screen.getByRole("combobox", { name: "Message session assistant" }),
         "Quick one",

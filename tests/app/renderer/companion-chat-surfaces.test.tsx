@@ -20,14 +20,11 @@ it("shares identity across projectless/global and Project Chat transitions while
     f.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID);
     f.root.navigationStore.selectCakeChat(projectChat);
   });
-  await f.user.click(screen.getByRole("button", { name: "Ask session assistant" }));
+  f.openQuick();
   expect(screen.getByRole("dialog", { name: "Quick session assistant" })).toBeDefined();
   await waitFor(() => expect(context).toHaveBeenCalledTimes(1));
   expect(context.mock.calls[0]?.[0].context?.sessionId).toBe(projectChat);
-  await f.user.pointer({
-    target: screen.getByRole("button", { name: "Ask session assistant" }),
-    keys: "[MouseRight]",
-  });
+  await f.user.click(screen.getByRole("button", { name: "Open companion chat" }));
   expect(screen.getByRole("dialog", { name: "Session assistant chat" })).toBeDefined();
   expect(context).toHaveBeenCalledTimes(1);
   act(() => f.root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID));

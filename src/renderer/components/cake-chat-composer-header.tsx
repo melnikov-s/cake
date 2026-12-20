@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { observer } from "r-state-tree/react";
+import { observer, useStore } from "r-state-tree/react";
+import { RootStore } from "../stores/RootStore";
+import { SessionAssistant } from "./session-assistant";
 import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
 import { ConversationActivity } from "./conversation-activity";
 import { ConversationAttention } from "./conversation-attention";
@@ -39,47 +41,51 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
 }: {
   session: CakeChatSessionStore;
 }) {
+  const root = useStore(RootStore);
   const { count: attentionCount, arrivals } = useAttentionArrivals(session);
   // Only a live pick earns a row; no pick or a stale one leaves no placeholder.
   const recommendation =
     session.isProjectChat && !attentionCount ? session.composerRecommendation : undefined;
   return (
-    <ConversationActivity
-      placement="composer"
-      sessionId={session.sessionId}
-      subagents={session.subagentActivityStore}
-      sideChat={session.conversationSessionStore.sideChatStore}
-      composerNextAction={
-        recommendation && <RecommendedNext session={session} recommendation={recommendation} />
-      }
-      composerSections={
-        attentionCount
-          ? [
-              {
-                id: "attention",
-                arrivals,
-                label: "Needs attention",
-                count: attentionCount,
-                icon: (
-                  <span className="text-attention">
-                    <AttentionIcon />
-                  </span>
-                ),
-                summary: "to-dos",
-                accessibleLabel: `Needs attention · ${attentionCount} to-dos`,
-                regionLabel: "Needs attention",
-                busy: session.todos.busy,
-                renderContent: () => (
-                  <ConversationAttention
-                    todos={session.todos}
-                    activate={(item) => session.activateAttention(item)}
-                  />
-                ),
-              },
-            ]
-          : []
-      }
-    />
+    <>
+      <SessionAssistant session={session} store={root.sessionAssistantStore} />
+      <ConversationActivity
+        placement="composer"
+        sessionId={session.sessionId}
+        subagents={session.subagentActivityStore}
+        sideChat={session.conversationSessionStore.sideChatStore}
+        composerNextAction={
+          recommendation && <RecommendedNext session={session} recommendation={recommendation} />
+        }
+        composerSections={
+          attentionCount
+            ? [
+                {
+                  id: "attention",
+                  arrivals,
+                  label: "Needs attention",
+                  count: attentionCount,
+                  icon: (
+                    <span className="text-attention">
+                      <AttentionIcon />
+                    </span>
+                  ),
+                  summary: "to-dos",
+                  accessibleLabel: `Needs attention · ${attentionCount} to-dos`,
+                  regionLabel: "Needs attention",
+                  busy: session.todos.busy,
+                  renderContent: () => (
+                    <ConversationAttention
+                      todos={session.todos}
+                      activate={(item) => session.activateAttention(item)}
+                    />
+                  ),
+                },
+              ]
+            : []
+        }
+      />
+    </>
   );
 });
 

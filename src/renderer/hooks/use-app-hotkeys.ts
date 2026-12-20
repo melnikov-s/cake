@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import type { ComposerInputElement } from "../lib/composer-input-element";
 import { listenForModifierTap } from "../lib/modifier-tap";
 import { requestAnnotationDismissal } from "../lib/annotation-dismissal";
 import { chatBottomNavigationTarget } from "../lib/chat-bottom-navigation";
@@ -13,10 +14,12 @@ import type { FullscreenResponseSelection } from "./use-app-fullscreen-response"
 
 export function useAppHotkeys(
   root: RootStore,
-  onOpenResponse: (response: FullscreenResponseSelection) => void,
+  onOpenResponse: ((response: FullscreenResponseSelection) => void) | "companion-only",
 ) {
   const settings = root.settingsStore;
+  const companionOnly = onOpenResponse === "companion-only";
   useEffect(() => {
+    if (companionOnly) return;
     const closeOnEscape = (event: globalThis.KeyboardEvent) => {
       if (
         event.key === "Escape" &&
@@ -27,9 +30,11 @@ export function useAppHotkeys(
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [root]);
+  }, [root, companionOnly]);
 
   useEffect(() => {
+    const allowed = (action: CakeHotkeyActionId | undefined): action is CakeHotkeyActionId =>
+      action !== undefined && (!companionOnly || action === "open-companion");
     const recordingHotkey = () =>
       Boolean(document.querySelector('[data-slot="hotkey-recorder"][data-recording="true"]'));
     const runAction = (action: CakeHotkeyActionId, target: EventTarget | null) => {
@@ -43,7 +48,22 @@ export function useAppHotkeys(
         return;
       if (action === "scroll-to-bottom") {
         chatBottomNavigationTarget(target)?.click();
+      } else if (action === "open-companion") {
+        // Snapshot only the invoking conversation's selection before the popup takes focus.
+        const input =
+          target instanceof Element
+            ? target.closest<ComposerInputElement>(
+                '[data-slot="composer-input"] [data-dictation-submission-owner]',
+              )
+            : null;
+        const composerSelection =
+          input &&
+          input.dataset.dictationSubmissionOwner === root.sessionAssistantStore.contextSessionId
+            ? input.value.slice(input.selectionStart, input.selectionEnd).slice(0, 32_000)
+            : undefined;
+        root.commands.execute(action, { composerSelection });
       } else if (action === "open-hovered-message") {
+        if (companionOnly) return;
         if (document.querySelector('[data-slot="message"]:hover')) {
           window.dispatchEvent(new CustomEvent(cakeHotkeyEventName, { detail: action }));
           return;
@@ -76,7 +96,11 @@ export function useAppHotkeys(
       )
         return;
       const action = settings.hotkeys.actionForEvent(event);
-      if (!action || (action === "scroll-to-bottom" && !chatBottomNavigationTarget(target))) return;
+      if (
+        !allowed(action) ||
+        (action === "scroll-to-bottom" && !chatBottomNavigationTarget(target))
+      )
+        return;
       event.preventDefault();
       runAction(action, target);
     };
@@ -85,14 +109,17 @@ export function useAppHotkeys(
       const binding = hotkeyFromKeyboardEvent(event.detail);
       const action = binding ? settings.hotkeys.actionForBinding(binding) : undefined;
       // Native editor forwarding has no chat DOM target; never take its text navigation.
-      if (!action || action === "scroll-to-bottom") return;
+      if (!allowed(action) || action === "scroll-to-bottom") return;
       event.preventDefault();
       runAction(action, null);
     };
     const stopModifierTaps = listenForModifierTap((binding, event) => {
       if (event.defaultPrevented || recordingHotkey()) return;
       const action = settings.hotkeys.actionForBinding(binding);
-      if (!action || (action === "scroll-to-bottom" && !chatBottomNavigationTarget(event.target)))
+      if (
+        !allowed(action) ||
+        (action === "scroll-to-bottom" && !chatBottomNavigationTarget(event.target))
+      )
         return;
       event.preventDefault();
       runAction(action, event.target);
@@ -104,5 +131,5 @@ export function useAppHotkeys(
       window.removeEventListener("keydown", runHotkey, { capture: true });
       window.removeEventListener(cakeNativeHotkeyInputEventName, runNativeHotkey);
     };
-  }, [root, settings.hotkeys, onOpenResponse]);
+  }, [root, settings.hotkeys, onOpenResponse, companionOnly]);
 }

@@ -91,9 +91,11 @@ test("companion replies persist, support reading and links, and dismiss without 
       });
     });
     const page = await application.firstWindow();
-    const trigger = page.getByRole("button", { name: "Ask session assistant", exact: true });
-    await expect(trigger).toBeVisible({ timeout: 20_000 });
-    await trigger.click();
+    const shortcut = "ControlOrMeta+Shift+J";
+    await expect(page.getByRole("combobox", { name: "Message Cake Chat" })).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.keyboard.press(shortcut);
     const quick = page.getByRole("dialog", { name: "Quick session assistant", exact: true });
     const quickInput = quick.getByRole("combobox", { name: "Ask session assistant", exact: true });
     await expect(quickInput).toBeFocused();
@@ -107,7 +109,7 @@ test("companion replies persist, support reading and links, and dismiss without 
     await expect.poll(() => Boolean(releaseReply)).toBe(true);
     await page.keyboard.press("Escape");
     await expect(quick).toHaveCount(0);
-    await trigger.click();
+    await page.keyboard.press(shortcut);
     await expect(
       quick.getByRole("status", { name: "Session assistant is thinking", exact: true }),
     ).toBeVisible();
@@ -130,11 +132,15 @@ test("companion replies persist, support reading and links, and dismiss without 
       .toEqual(["https://example.com/docs"]);
     await expect(quick).toBeVisible();
     // A response bubble has no input; the shortcut reveals the same conversation's composer.
-    await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+Shift+J`);
+    await page.keyboard.press(shortcut);
     const full = page.getByRole("dialog", { name: "Session assistant chat", exact: true });
     const input = full.getByRole("combobox", { name: "Message session assistant", exact: true });
     await expect(input).toBeFocused();
-    await expect(full.getByText("Find the plan", { exact: true })).toBeVisible();
+    await expect(
+      full
+        .getByText("Find the plan", { exact: true })
+        .and(full.locator('[data-slot="message-content"]')),
+    ).toBeVisible();
     await input.pressSequentially("Continue the plan");
     await input.press("Shift+Enter");
     await input.pressSequentially("Second line");
@@ -158,7 +164,8 @@ test("companion replies persist, support reading and links, and dismiss without 
       .first()
       .click({ position: { x: 20, y: 20 } });
     await expect(full).toHaveCount(0);
-    await trigger.click({ button: "right" });
+    await page.keyboard.press(shortcut);
+    await quick.getByRole("button", { name: "Open companion chat" }).click();
     await expect(input).toBeFocused();
     await expect(completed).toBeVisible();
     await input.press("Escape");

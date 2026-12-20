@@ -17,9 +17,13 @@ type ApplicationCommandId = Exclude<
   "open-hovered-message" | "scroll-to-bottom"
 >;
 
+interface CommandContext {
+  composerSelection?: string;
+}
+
 interface ApplicationCommand {
   enabled?(): boolean;
-  run(): void;
+  run(context?: CommandContext): void;
 }
 
 /** Stateless dispatch. Dependencies and availability are read at invocation time, not registration. */
@@ -78,7 +82,7 @@ export function createApplicationCommandRegistry(owners: {
     },
     "open-companion": {
       enabled: () => Boolean(owners.assistant().contextSessionId),
-      run: () => owners.assistant().openQuickPrompt(),
+      run: (context) => owners.assistant().openQuickPrompt(context?.composerSelection),
     },
     "toggle-agent-editor": toggleEditor,
     "open-editor": toggleEditor,
@@ -132,10 +136,10 @@ export function createApplicationCommandRegistry(owners: {
   } satisfies Readonly<Record<ApplicationCommandId, ApplicationCommand>>;
   return {
     commands,
-    execute(action: ApplicationCommandId) {
+    execute(action: ApplicationCommandId, context?: CommandContext) {
       if (action !== "show-ui-hints") owners.hints().close();
       const command: ApplicationCommand = commands[action];
-      if (!command.enabled || command.enabled()) command.run();
+      if (!command.enabled || command.enabled()) command.run(context);
     },
   };
 }

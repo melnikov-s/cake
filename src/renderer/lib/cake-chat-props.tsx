@@ -2,7 +2,6 @@ import { isProjectChatSessionId } from "../../contracts/cake-chats/cake-chat-ide
 import { ErrorNotice } from "../components/error-notice";
 import { chatWidgetsFor } from "./chat-widgets";
 import { CakeChatComposerHeader } from "../components/cake-chat-composer-header";
-import { SessionAssistant } from "../components/session-assistant";
 import type { RootStore } from "../stores/RootStore";
 import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
 import { cakeChatTranscriptBehaviorFor } from "./cake-chat-transcript-behavior";
@@ -14,25 +13,7 @@ export function cakeChatPropsFor(root: RootStore, session: CakeChatSessionStore,
       sessionId: session.sessionId,
       kind: isProjectChatSessionId(session.sessionId) ? "project-chat" : "cake-chat",
     }),
-    composerLeadingAccessory: root.settingsStore.appearance.sessionAvatarsEnabled
-      ? {
-          visible: true,
-          content: (
-            <SessionAssistant
-              store={root.sessionAssistantStore}
-              seed={session.sessionId}
-              labels={[]}
-              value={[]}
-              animated
-            />
-          ),
-        }
-      : undefined,
-    composerHeader: (
-      <>
-        <CakeChatComposerHeader session={session} />
-      </>
-    ),
+    composerHeader: <CakeChatComposerHeader session={session} />,
     showContextUsage: !overlay,
     parkComposerFocusWhileDictating: !overlay,
     transcriptTransition: isProjectChatSessionId(session.sessionId)

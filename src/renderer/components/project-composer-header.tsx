@@ -1,5 +1,5 @@
 import { observer, useStore } from "r-state-tree/react";
-import { ProjectCompanion } from "./project-composer-accessory";
+import { SessionAssistant } from "./session-assistant";
 import { WorktreePill } from "@/components/worktree-pill";
 import { SavedDraftRecovery } from "@/components/saved-draft-recovery";
 import { ExtensionCompanionSlot } from "@/components/extension-companion-slot";
@@ -29,7 +29,7 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
   return (
     <>
       {!root.sessionCatalogStore.find(session.sessionId)?.resolved && (
-        <ProjectCompanion session={session} />
+        <SessionAssistant session={session} store={root.sessionAssistantStore} />
       )}
       <ExtensionCompanionSlot
         companions={session.model.extensionUi.companions}

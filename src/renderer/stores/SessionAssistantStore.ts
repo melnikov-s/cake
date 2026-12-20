@@ -111,9 +111,8 @@ export class SessionAssistantStore extends Store<SessionAssistantStoreProps> {
     }
     this.requestFocus();
   }
-  beginChat(selection?: string) {
+  beginChat() {
     this.surface = "chat";
-    this.composerSelection = selection;
     this.error = undefined;
     this.requestFocus();
   }

@@ -217,10 +217,8 @@ describe("Chat composition", () => {
   it("keeps the parent configurable while pinning a live session assistant model", async () => {
     using fixture = renderSessionAssistant({}, { parentComposer: true });
     expect(screen.getByRole("button", { name: "Model configuration" })).toBeDefined();
-    await fixture.user.pointer({
-      target: screen.getByRole("button", { name: "Ask session assistant" }),
-      keys: "[MouseRight]",
-    });
+    fixture.openQuick();
+    await fixture.user.click(screen.getByRole("button", { name: "Open companion chat" }));
     const assistant = within(screen.getByRole("dialog", { name: "Session assistant chat" }));
     expect(assistant.getByRole("combobox", { name: "Message session assistant" })).toBeDefined();
     expect(assistant.queryByRole("button", { name: "Model configuration" })).toBeNull();

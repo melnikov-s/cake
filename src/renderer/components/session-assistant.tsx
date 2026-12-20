@@ -1,92 +1,28 @@
-import { useEffect, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef } from "react";
 import { observer } from "r-state-tree/react";
 import { cn } from "@/lib/utils";
-import type { SessionLabel } from "../../contracts/application/application-data";
+import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
+import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
 import { Chat } from "./chat";
 import { Callout } from "./ui/callout";
-import { Avatar } from "./ui/avatar";
-import { Popover, PopoverContent, PopoverIconTrigger } from "./ui/popover";
+import { Popover, PopoverContent } from "./ui/popover";
 import { ThinkingBubble } from "./ui/thinking-bubble";
 import { IconButton } from "./ui/icon-button";
 import { CloseIcon, ExpandIcon } from "./ui/icons";
 import type { SessionAssistantStore } from "../stores/SessionAssistantStore";
 
-function composerSelection(trigger: HTMLElement) {
-  const input = trigger
-    .closest<HTMLElement>('[data-slot="composer-dock"]')
-    ?.querySelector<HTMLTextAreaElement>(".workbench-composer textarea");
-  if (!input || input.selectionStart === input.selectionEnd) return undefined;
-  return input.value.slice(input.selectionStart, input.selectionEnd).slice(0, 32_000);
-}
-
-/** Composer avatar trigger for quick and full views of its durable assistant side chat. */
+/** The shortcut opens Companion at the composer without taking a toolbar slot. */
 export const SessionAssistant = observer(function SessionAssistant({
   store,
-  seed,
-  labels,
-  value,
-  animated = false,
+  session,
 }: {
   store: SessionAssistantStore;
-  seed: string;
-  labels: readonly SessionLabel[];
-  value: readonly string[];
-  animated?: boolean;
+  session: ProjectSessionStore | CakeChatSessionStore;
 }) {
-  const labelColors = value.flatMap((labelId) => {
-    const label = labels.find((candidate) => candidate.id === labelId);
-    return label ? [label.color] : [];
-  });
-  const open = store.open && store.contextSessionId === seed;
-  const openFullChat = (event: MouseEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    store.setOpen(true);
-    store.beginChat(composerSelection(event.currentTarget));
-  };
-
-  return (
-    <SessionAssistantPopover store={store} seed={seed}>
-      <PopoverIconTrigger
-        ariaLabel="Ask session assistant"
-        hotkey="open-companion"
-        onMouseDown={(event) => {
-          // Keep the parent composer selection intact until the assistant snapshots it.
-          if (event.button === 0) event.preventDefault();
-        }}
-        onClick={(event) => {
-          event.preventDefault();
-          if (open) store.setOpen(false);
-          else store.openQuickPrompt(composerSelection(event.currentTarget));
-        }}
-        onContextMenu={openFullChat}
-        className="size-8 rounded-full p-0 hover:bg-muted [&_[data-slot=avatar]]:size-7"
-      >
-        <Avatar
-          kind="session"
-          seed={seed}
-          labelColors={labelColors}
-          animated={animated}
-          className="size-7"
-        />
-      </PopoverIconTrigger>
-    </SessionAssistantPopover>
-  );
-});
-
-export const SessionAssistantPopover = observer(function SessionAssistantPopover({
-  store,
-  seed,
-  children,
-  anchorRef,
-  restoreFocus,
-}: {
-  store: SessionAssistantStore;
-  seed: string;
-  children?: ReactNode;
-  anchorRef?: RefObject<HTMLElement | null>;
-  restoreFocus?: () => void;
-}) {
-  const open = store.open && store.contextSessionId === seed;
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const restoreFocus = () =>
+    session.conversationSessionStore.composerStore.draftStore.requestFocus();
+  const open = store.open && store.contextSessionId === session.sessionId;
   const surface = store.surface;
   const processing = store.processing;
   const quickResponse = store.quickParts.length > 0;
@@ -98,7 +34,12 @@ export const SessionAssistantPopover = observer(function SessionAssistantPopover
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      {children}
+      <span
+        ref={anchorRef}
+        data-slot="companion-anchor"
+        aria-hidden="true"
+        className="absolute size-0"
+      />
       {surface === "quick" ? (
         <PopoverContent
           anchorRef={anchorRef}
@@ -134,11 +75,9 @@ export const SessionAssistantPopover = observer(function SessionAssistantPopover
               <Chat
                 store={store.quickChatStore}
                 pluginActions={
-                  anchorRef && (
-                    <IconButton ariaLabel="Open companion chat" onClick={() => store.beginChat()}>
-                      <ExpandIcon />
-                    </IconButton>
-                  )
+                  <IconButton ariaLabel="Open companion chat" onClick={() => store.beginChat()}>
+                    <ExpandIcon />
+                  </IconButton>
                 }
                 compact
                 embedded
