@@ -4,7 +4,20 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { recoveryRecordFileName } from "../../../src/services/storage/internal/recoveryRecordFiles";
 import { join } from "node:path";
-import { Effect, Layer, ManagedRuntime, Schedule, Stream, Schema, SubscriptionRef } from "effect";
+import {
+  Effect,
+  FiberMap,
+  Layer,
+  ManagedRuntime,
+  Schedule,
+  Stream,
+  Schema,
+  SubscriptionRef,
+} from "effect";
+import { setResolved } from "../../../src/domain/project-sessions/projectSessionUserLifecycle";
+import { inspect } from "../../../src/domain/project-sessions/projectSessionMetadata";
+import { observeWorker } from "../../../src/domain/subagents/subagentObservation";
+import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 
 import { makeSubagentParent } from "../../../src/domain/subagents/subagentControl";
 import { acquireOptions as projectOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
@@ -144,6 +157,51 @@ try {
         // Production RPC admission waits for restart recovery; direct domain calls must too,
         // or a resuming prompt can race recovery restoring the held queue.
         yield* (yield* BackendRecovery).awaitReady();
+        if (mode === "resolve-stopped-worker" || mode === "inspect-resolved-worker") {
+          const coordinator = yield* SubagentCoordinator;
+          yield* FiberMap.awaitEmpty(coordinator.fibers);
+          const journal = yield* RuntimeRecoveryStorage;
+          const target = { sessionId, workingDirectory: project };
+          assert.equal((yield* journal.get(sessionId))?.state, "stopped");
+          if (mode === "resolve-stopped-worker") {
+            const [saved] = yield* coordinator.storage.list();
+            assert.ok(saved);
+            assert.equal(saved.status, "complete");
+            assert.equal(saved.completionDisposition, "notifying");
+            assert.deepEqual(saved.pendingInputs, []);
+            yield* setResolved(target, true);
+          }
+          assert.equal((yield* inspect(target)).resolved, true);
+          assert.deepEqual(yield* coordinator.storage.list(), []);
+          assert.deepEqual((yield* journal.get(sessionId))?.inputs, []);
+          assert.deepEqual(
+            (yield* (yield* SessionFamilyStorage).state()).deferredReferences ?? [],
+            [],
+          );
+          const history = yield* coordinator.storage.history.list();
+          assert.equal(history.length, 1);
+          const [released] = history;
+          assert.ok(released);
+          const updates = yield* observeWorker({
+            parentSessionId: sessionId,
+            handleId: released.handleId,
+          });
+          const activity = yield* Stream.runHead(updates);
+          assert.equal(activity._tag, "Some");
+          if (activity._tag === "Some") {
+            assert.equal(activity.value?.resolved, true);
+            assert.equal(activity.value?.status, "complete");
+            assert.match(JSON.stringify(activity.value?.parts), /Worker finished/);
+          }
+          console.log(
+            JSON.stringify({
+              marker: "worker-resolved-with-report",
+              handleId: released.handleId,
+              privateSessionId: released.privateSessionId,
+            }),
+          );
+          return;
+        }
         const start = mode?.startsWith("start") ?? false;
         // With no default preset, a new Project Session needs its model at creation.
         const handle =
@@ -260,7 +318,18 @@ try {
               });
               console.log("restart-fixture-report-pending");
             }
+            if (mode === "start-stopped-worker-report") yield* handle.abort({ by: "user" });
             console.log("restart-fixture-accepted");
+            if (mode === "start-stopped-worker-report") {
+              const coordinator = yield* SubagentCoordinator;
+              yield* FiberMap.awaitEmpty(coordinator.fibers);
+              const [saved] = yield* coordinator.storage.list();
+              assert.ok(saved);
+              assert.equal(saved.status, "complete");
+              assert.equal(saved.completionDisposition, "notifying");
+              assert.deepEqual(saved.pendingInputs, []);
+              console.log("restart-fixture-report-pending");
+            }
             yield* Effect.promise(
               () => new Promise<void>((resolve) => process.once("message", () => resolve())),
             );

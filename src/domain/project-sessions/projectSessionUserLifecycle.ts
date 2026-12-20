@@ -90,7 +90,7 @@ export const setResolved = Effect.fn("ProjectSessions.setResolvedFromUser")(func
       );
     for (const member of members) {
       const { sessionId } = member;
-      yield* assertParentIdle(sessionId).pipe(asError("resolve"));
+      yield* assertParentIdle(sessionId, "user-resolve").pipe(asError("resolve"));
       const status = yield* sessions.currentStatus(member);
       if (
         status?.streaming ||

@@ -25,8 +25,9 @@ it.each([
   ["worker-project", "crash"],
   ["worker-global", "uncertain tool"],
   ["worker-project", "busy parent report"],
+  ["worker-project", "stopped parent report"],
 ])(
-  "restores %s after %s with the same handle, transcript and exact grants",
+  "preserves %s worker identity and evidence across restart after %s",
   async (surface, shutdown) => {
     const root = await mkdtemp(join(process.cwd(), ".worker-restart-test-"));
     let started: () => void = () => undefined;
@@ -103,7 +104,15 @@ it.each([
       ]);
       const first = spawn(
         process.execPath,
-        [output, shutdown === "busy parent report" ? "start-busy-report" : "start", surface],
+        [
+          output,
+          shutdown === "busy parent report"
+            ? "start-busy-report"
+            : shutdown === "stopped parent report"
+              ? "start-stopped-worker-report"
+              : "start",
+          surface,
+        ],
         {
           env: environment,
           stdio: ["ignore", "pipe", "pipe", "ipc"],
@@ -146,6 +155,18 @@ it.each([
             if (stdout.includes("restart-fixture-mutated")) resolve();
           }),
         );
+      if (shutdown === "stopped parent report") {
+        const pending = new Promise<void>((resolve, reject) => {
+          first.stdout?.on("data", () => {
+            if (stdout.includes("restart-fixture-report-pending")) resolve();
+          });
+          first.once("exit", () =>
+            reject(new Error(`Stopped worker did not settle: ${stdout}\n${stderr}`)),
+          );
+        });
+        finishWorker();
+        await pending;
+      }
       const workerDirectory = join(root, "state", "private-workers");
       const name = (await readdir(workerDirectory)).find((file) => file.endsWith(".json"));
       if (!name) throw new Error("Worker metadata is missing");
@@ -156,8 +177,11 @@ it.each([
         handleId: before.data[0].handleId,
         privateSessionId: before.data[0].privateSessionId,
       };
-      expect(before.data[0].pendingInputs).toHaveLength(shutdown === "busy parent report" ? 0 : 1);
-      if (shutdown === "busy parent report") {
+      const reportPending =
+        shutdown === "busy parent report" || shutdown === "stopped parent report";
+      expect(before.data[0].pendingInputs).toHaveLength(reportPending ? 0 : 1);
+      if (reportPending) {
+        expect(before.data[0].status).toBe("complete");
         expect(stdout).toContain("restart-fixture-report-pending");
         expect(before.data[0].completionDisposition).toBe("notifying");
       }
@@ -168,6 +192,30 @@ it.each([
         shutdown === "clean quit" ? { code: 0, signal: null } : { code: null, signal: "SIGKILL" },
       );
       expect(unexpectedNodeStderr(stderr)).toBe("");
+      if (shutdown === "stopped parent report") {
+        const requestsBeforeResolve = requests;
+        for (const mode of ["resolve-stopped-worker", "inspect-resolved-worker"]) {
+          const result = await exec(process.execPath, [output, mode, surface], {
+            env: environment,
+            timeout: 30_000,
+          });
+          expect(unexpectedNodeStderr(result.stderr)).toBe("");
+          expect(
+            JSON.parse(
+              result.stdout
+                .split("\n")
+                .find((line) => line.includes('"marker":"worker-resolved-with-report"')) ?? "null",
+            ),
+          ).toMatchObject(identity);
+          expect(requests).toBe(requestsBeforeResolve);
+          if (mode === "resolve-stopped-worker") {
+            // A crash between the history commit and checkpoint removal can leave both.
+            await writeFile(workerFile, JSON.stringify({ version: 1, data: before.data[0] }));
+          }
+        }
+        expect(workerRequests).toBe(1);
+        return;
+      }
       const recovered = await exec(process.execPath, [output, "recover", surface], {
         env: environment,
         timeout: 30_000,

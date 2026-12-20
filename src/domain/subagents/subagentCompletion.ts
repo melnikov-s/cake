@@ -181,6 +181,41 @@ export const completeHandle = Effect.fn("Subagents.completeHandle")(function* (
   if (shouldNotify) yield* deliverCompletion(handleId);
 });
 
+// Serialize the handoff, not the wait for an idle recipient. Human Resolve uses
+// the same lease without waiting, so it can retire stranded delivery safely.
+const commitCompletion = Effect.fn("Subagents.commitCompletion")(function* <E, R>(
+  handle: SubagentHandleState,
+  deliver: Effect.Effect<void, E, R>,
+) {
+  const coordinator = yield* SubagentCoordinator;
+  const storage = yield* SessionFamilyStorage;
+  const {
+    handleId,
+    parentSessionId,
+    recovery: { completionId },
+  } = handle;
+  const owed = (current: SubagentHandleState | undefined) =>
+    current?.completionDisposition === "notifying" &&
+    current.recovery.completionId === completionId;
+  yield* storage
+    .withNoticeDelivery(
+      parentSessionId,
+      "subagent.completion",
+      Effect.gen(function* () {
+        const current = (yield* SubscriptionRef.get(coordinator.state)).handles.get(handleId);
+        // Release may have committed while this delivery waited for the recipient.
+        // History also wins if removing the old recovery record failed.
+        if (!owed(current) || (yield* coordinator.storage.history.get(handleId))) return;
+        yield* deliver;
+        yield* mutateHandle(handleId, (current) =>
+          owed(current) ? { ...current, completionDisposition: "notified" } : current,
+        );
+        yield* checkpoint(handleId);
+      }),
+    )
+    .pipe(asError("completion"));
+});
+
 export const deliverCompletion = Effect.fn("Subagents.deliverCompletion")(function* (
   handleId: SubagentHandleId,
 ) {
@@ -191,37 +226,34 @@ export const deliverCompletion = Effect.fn("Subagents.deliverCompletion")(functi
   const answer = original?.text;
   if (handle.recovery.continuation === "none") {
     const storage = yield* SessionFamilyStorage;
-    yield* storage
-      .withNoticeDelivery(
-        handle.parentSessionId,
-        "subagent.completion",
-        Effect.gen(function* () {
-          const report = {
-            id: handle.recovery.completionId,
-            recipientSessionId: handle.parentSessionId,
-            source: {
-              kind: "subagent" as const,
-              handleId: handle.handleId,
-              sessionId: handle.recovery.privateSessionId,
-              task: handle.task,
-              status: result.status,
-              ...(original ? { messageId: original.entryId ?? original.id } : null),
-            },
-            text:
-              result.status === "complete"
-                ? answer || "Subagent completed without a final report."
-                : `Subagent ${result.status}: ${result.error || answer || "No final report was produced."}`,
-          };
-          if (
-            !(yield* projectTodoAttention.hold(report, {
-              sessionId: handle.parentSessionId,
-              subagent: { parentSessionId: handle.parentSessionId, handleId: handle.handleId },
-            }))
-          )
-            yield* storage.deferReferenceNotice(report);
-        }),
-      )
-      .pipe(asError("completion"));
+    yield* commitCompletion(
+      handle,
+      Effect.gen(function* () {
+        const report = {
+          id: handle.recovery.completionId,
+          recipientSessionId: handle.parentSessionId,
+          source: {
+            kind: "subagent" as const,
+            handleId: handle.handleId,
+            sessionId: handle.recovery.privateSessionId,
+            task: handle.task,
+            status: result.status,
+            ...(original ? { messageId: original.entryId ?? original.id } : null),
+          },
+          text:
+            result.status === "complete"
+              ? answer || "Subagent completed without a final report."
+              : `Subagent ${result.status}: ${result.error || answer || "No final report was produced."}`,
+        };
+        if (
+          !(yield* projectTodoAttention.hold(report, {
+            sessionId: handle.parentSessionId,
+            subagent: { parentSessionId: handle.parentSessionId, handleId: handle.handleId },
+          }))
+        )
+          yield* storage.deferReferenceNotice(report);
+      }),
+    );
   } else {
     const parent = handle.parentRuntime;
     if (!parent)
@@ -274,20 +306,14 @@ export const deliverCompletion = Effect.fn("Subagents.deliverCompletion")(functi
         );
         if (Option.isNone(idle)) return;
       }
-      yield* parent
-        .notifySubagentCompletion(completionResult(handle, result), completionId)
-        .pipe(asError("completion"));
     }
+    yield* commitCompletion(
+      handle,
+      receipt
+        ? Effect.void
+        : parent.notifySubagentCompletion(completionResult(handle, result), completionId),
+    );
   }
-  // For continuation:none, notified means the durable reporting inbox owns the handoff,
-  // not that the parent model (or the user) has received or handled it.
-  yield* mutateHandle(handleId, (current) =>
-    current.completionDisposition === "notifying" &&
-    current.recovery.completionId === handle.recovery.completionId
-      ? { ...current, completionDisposition: "notified" }
-      : current,
-  );
-  yield* checkpoint(handleId);
 });
 
 export const failHandle = Effect.fn("Subagents.failHandle")(function* (

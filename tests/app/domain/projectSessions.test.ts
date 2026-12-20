@@ -58,6 +58,15 @@ import * as projectSessionMetadata from "../../../src/domain/project-sessions/pr
 import * as projectSessionOperations from "../../../src/domain/project-sessions/projectSessionOperations";
 import * as projectSessionContinuations from "../../../src/domain/project-sessions/projectSessionContinuations";
 import * as projectSessionUserLifecycle from "../../../src/domain/project-sessions/projectSessionUserLifecycle";
+import {
+  makeSubagentParent,
+  type SubagentControlRequirements,
+} from "../../../src/domain/subagents/subagentControl";
+import { deliverCompletion } from "../../../src/domain/subagents/subagentCompletion";
+import { assertParentIdle } from "../../../src/domain/subagents/subagentLifetime";
+import { restore as restoreSubagent } from "../../../src/domain/subagents/subagents";
+import { SubagentError } from "../../../src/contracts/subagents/subagent-data";
+import type { SubagentRecord } from "../../../src/services/storage/SubagentStorage";
 import { projectSessionHandlers } from "../../../src/ipc/server/ProjectSessionHandlers";
 import { projectTodoHandlers } from "../../../src/ipc/server/ProjectTodoHandlers";
 import { DiscussionSessionEnvironment } from "../../../src/services/discussion-sessions/DiscussionSessionEnvironment";
@@ -2814,6 +2823,172 @@ describe("Project Sessions domain", () => {
           false,
         );
       }).pipe(Effect.provide(Layer.merge(makeLayer(), familyStorageHarness().layer))),
+    );
+  });
+
+  describe("human Resolve with an undelivered worker report", () => {
+    const target = { sessionId: "session-1", workingDirectory: "/project" };
+    const resolve = () =>
+      projectSessionHandlers["projectSessions.resolve"]({
+        ...target,
+        userInitiated: true,
+      });
+    const seedWorker = Effect.fn("ProjectSessionsTest.seedWorker")(function* (
+      status: SubagentRecord["status"] = "complete",
+    ) {
+      const coordinator = yield* SubagentCoordinator;
+      const { sessionDirectory: privateSessionDirectory, ...history } = subagentHistoryFixture();
+      const record: SubagentRecord = {
+        ...history,
+        status,
+        privateSessionDirectory,
+        parentSessionDirectory: "/sessions",
+        parentProfile: "ProjectSession",
+        allowMutations: false,
+        tools: [],
+        inputReferences: [],
+        messageReferences: [],
+        continuation: "none",
+        notifyOnCompletion: true,
+        completionId: "worker-completion",
+        completionDisposition: status === "complete" ? "notifying" : "pending",
+        pendingInputs:
+          status === "complete"
+            ? []
+            : [
+                {
+                  turnId: "worker-input",
+                  delivery: "prompt",
+                  text: "Do not cancel",
+                  attachments: [],
+                  markdown: false,
+                },
+              ],
+      };
+      yield* coordinator.storage.update(record);
+      const location = (yield* projectSessionLocations.locations())[0];
+      assert.ok(location);
+      const options = yield* acquireOptions({
+        location,
+        sessionId: target.sessionId,
+        newSession: false,
+      });
+      const run = Effect.runPromiseWith(yield* Effect.context<SubagentControlRequirements>());
+      yield* restoreSubagent(
+        record,
+        makeSubagentParent(options, target.sessionId, location.workingDirectory, (effect, signal) =>
+          run(effect, { signal }),
+        ),
+        true,
+        Effect.never,
+      );
+      return { coordinator, record };
+    });
+    const fixtures = () =>
+      Layer.merge(
+        makeLayer(undefined, { prompt: async () => assert.fail("Resolve must not send a prompt") }),
+        familyStorageHarness().layer,
+      );
+
+    it.effect.each(["queued", "running"] as const)("does not release a %s worker", (status) =>
+      Effect.gen(function* () {
+        const { coordinator, record } = yield* seedWorker(status);
+        const failure = yield* resolve().pipe(Effect.flip);
+        assert.match(failure.message, /active work/);
+        assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, false);
+        assert.deepEqual(yield* coordinator.storage.get(record.handleId), record);
+        assert.deepEqual(yield* coordinator.storage.history.list(), []);
+      }).pipe(Effect.provide(fixtures())),
+    );
+
+    it.effect(
+      "does not wait for a committing handoff, duplicate its report, or discard it on retry",
+      () =>
+        Effect.gen(function* () {
+          const { coordinator, record } = yield* seedWorker();
+          const storage = yield* SessionFamilyStorage;
+          const started = yield* Deferred.make<void>();
+          const finish = yield* Deferred.make<void>();
+          const delivery = yield* deliverCompletion(record.handleId).pipe(
+            Effect.provideService(SessionFamilyStorage, {
+              ...storage,
+              deferReferenceNotice: (...args) =>
+                Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Deferred.await(finish)),
+                  Effect.andThen(storage.deferReferenceNotice(...args)),
+                ),
+            }),
+            Effect.forkChild,
+          );
+          yield* Deferred.await(started);
+          const duplicate = yield* deliverCompletion(record.handleId).pipe(Effect.forkChild);
+          assert.match(
+            (yield* resolve().pipe(Effect.flip)).message,
+            /report handoff is committing/,
+          );
+          assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, false);
+          assert.deepEqual(yield* coordinator.storage.history.list(), []);
+          yield* Deferred.succeed(finish, undefined);
+          yield* Fiber.join(delivery);
+          yield* Fiber.join(duplicate);
+          const reports = (yield* storage.state()).deferredReferences;
+          assert.deepEqual(
+            reports?.map((item) => item.id),
+            [record.completionId],
+          );
+          yield* resolve();
+          assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, true);
+          assert.deepEqual((yield* storage.state()).deferredReferences, reports);
+          assert.equal(
+            (yield* coordinator.storage.history.get(record.handleId))?.status,
+            "complete",
+          );
+        }).pipe(Effect.provide(fixtures())),
+    );
+
+    it.effect.each(["history write", "checkpoint removal"] as const)(
+      "keeps the worker report recoverable when the %s fails, then resolves on retry",
+      (stage) =>
+        Effect.gen(function* () {
+          const { coordinator, record } = yield* seedWorker();
+          const storage = yield* SessionFamilyStorage;
+          const strict = yield* assertParentIdle(target.sessionId).pipe(Effect.flip);
+          assert.match(strict.message, /outcome being delivered/);
+          const fail = () =>
+            Effect.fail(
+              new SubagentError({ operation: "close", message: `injected ${stage} failure` }),
+            );
+          const failure = yield* resolve().pipe(
+            Effect.provideService(SubagentCoordinator, {
+              ...coordinator,
+              storage: {
+                ...coordinator.storage,
+                ...(stage === "history write"
+                  ? { history: { ...coordinator.storage.history, update: fail } }
+                  : { remove: fail }),
+              },
+            }),
+            Effect.flip,
+          );
+          assert.match(failure.message, /injected .* failure/);
+          assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, false);
+          assert.deepEqual(yield* coordinator.storage.get(record.handleId), record);
+          const history = yield* coordinator.storage.history.get(record.handleId);
+          assert.equal(
+            history?.privateSessionId,
+            stage === "history write" ? undefined : record.privateSessionId,
+          );
+          if (history) yield* deliverCompletion(record.handleId);
+          assert.deepEqual((yield* storage.state()).deferredReferences ?? [], []);
+          yield* resolve();
+          assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, true);
+          assert.equal(yield* coordinator.storage.get(record.handleId), undefined);
+          assert.deepEqual(
+            (yield* coordinator.storage.history.list()).map((item) => item.handleId),
+            [record.handleId],
+          );
+          assert.deepEqual((yield* storage.state()).deferredReferences ?? [], []);
+        }).pipe(Effect.provide(fixtures())),
     );
   });
 

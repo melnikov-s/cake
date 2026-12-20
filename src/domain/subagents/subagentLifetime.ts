@@ -22,6 +22,7 @@ import {
 import { SubagentEnvironment } from "../../services/subagents/SubagentEnvironment";
 import type { SubagentHistory } from "../../services/storage/SubagentStorage";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
+import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { asSubagentError as asError } from "./subagent-error-message";
 import { checkpoint, mutateHandle, requireHandle } from "./subagentHandleState";
 import { jsonValue, failHandle } from "./subagentCompletion";
@@ -158,29 +159,42 @@ const turnActive = (handle: SubagentHandleState) =>
   handle.status === "running" ||
   handle.completionDisposition === "notifying";
 
-/** To-do Done must reject rather than cancel a worker turn during session release. */
-export const assertParentIdle = Effect.fn("Subagents.assertParentIdle")(function* (
-  parentSessionId: string,
+const assertIdleTree = Effect.fn("Subagents.assertIdleTree")(function* (
+  sessionIds: readonly string[],
+  userResolve: boolean,
 ) {
   const coordinator = yield* SubagentCoordinator;
   const handles = [...(yield* SubscriptionRef.get(coordinator.state)).handles.values()];
-  const parents = new Set([parentSessionId]);
-  let expanded = true;
-  while (expanded) {
-    expanded = false;
+  const parents = new Set(sessionIds);
+  const deliveryRecipients = new Set<string>();
+  for (const parent of parents) {
     for (const handle of handles) {
-      if (!parents.has(handle.parentSessionId)) continue;
-      if (turnActive(handle))
-        return yield* new SubagentError({
-          operation: "resolve",
-          message: `Cannot resolve session ${parentSessionId} while subagent ${handle.handleId} has active work or an outcome being delivered`,
-        });
-      if (handle.privateSessionId && !parents.has(handle.privateSessionId)) {
-        parents.add(handle.privateSessionId);
-        expanded = true;
+      if (handle.parentSessionId !== parent) continue;
+      if (turnActive(handle)) {
+        if (
+          !userResolve ||
+          handle.status !== "complete" ||
+          handle.streaming ||
+          handle.recovery.pendingInputs.length
+        )
+          return yield* new SubagentError({
+            operation: "resolve",
+            message: `Cannot resolve session ${parent} while subagent ${handle.handleId} has active work or an outcome being delivered`,
+          });
+        deliveryRecipients.add(parent);
       }
+      if (handle.privateSessionId) parents.add(handle.privateSessionId);
     }
   }
+  return deliveryRecipients;
+});
+
+/** Only sidebar Resolve may retire an undelivered handoff. To-do Done keeps the strict check. */
+export const assertParentIdle = Effect.fn("Subagents.assertParentIdle")(function* (
+  parentSessionId: string,
+  mode: "strict" | "user-resolve" = "strict",
+) {
+  yield* assertIdleTree([parentSessionId], mode === "user-resolve");
 });
 
 /**
@@ -239,6 +253,37 @@ export const releaseParent = Effect.fn("Subagents.releaseParent")(function* (
     concurrency: "unbounded",
     discard: true,
   });
+});
+
+/** Retain worker history before retiring its handoff. Don't join delivery here:
+ * it may be trying to admit input through the queue/family leases held by Resolve. */
+export const releaseForUserResolution = Effect.fn("Subagents.releaseForUserResolution")(function* (
+  sessionIds: readonly string[],
+) {
+  const families = yield* SessionFamilyStorage;
+  const recipients = yield* assertIdleTree(sessionIds, true);
+  let release = Effect.gen(function* () {
+    const current = yield* assertIdleTree(sessionIds, true);
+    if ([...current].some((recipient) => !recipients.has(recipient)))
+      return yield* new SubagentError({
+        operation: "resolve",
+        message: "A subagent settled during Resolve. Retry to preserve its report.",
+      });
+    // Use the owned handles directly: a retry after history was written but
+    // checkpoint removal failed must finish release, not reject it as read-only.
+    for (const sessionId of sessionIds) yield* releaseDirectChildren(sessionId);
+  });
+  for (const recipient of recipients) {
+    const guarded = families.withNoticeDeliveryIfAvailable(recipient, "subagent.resolve", release);
+    release = Effect.gen(function* () {
+      if (Option.isNone(yield* guarded))
+        return yield* new SubagentError({
+          operation: "resolve",
+          message: `Cannot resolve session ${recipient} while a report handoff is committing. Retry when delivery settles.`,
+        });
+    });
+  }
+  yield* release;
 });
 
 /** Explicit ownership traversal only. Resolution/release never calls this operation. */

@@ -101,6 +101,19 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         yield* recoveryGate.withPermit(
           Effect.gen(function* () {
             const previous = yield* recoveryStorage.get(shared.runtime.sessionId);
+            // Stop and admission share the recovery gate. A report with no prior
+            // receipt must not turn a stopped Project Session back into active work.
+            if (
+              profile === "ProjectSession" &&
+              previous?.state === "stopped" &&
+              input.internal?._tag === "SubagentCompletion" &&
+              !paused
+            )
+              return yield* new SessionRuntimeError({
+                operation: "notifySubagentCompletion",
+                message:
+                  "The Project Session is stopped; the report remains in the worker conversation",
+              });
             yield* recoveryStorage.update({
               sessionId: shared.runtime.sessionId,
               workingDirectory: shared.workingDirectory,

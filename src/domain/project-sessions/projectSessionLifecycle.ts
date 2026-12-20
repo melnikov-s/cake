@@ -148,9 +148,17 @@ const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function*
   sessionId: string,
   location: ProjectSessionLocation,
   operation: string,
-  publish = true,
-  afterCommit?: Effect.Effect<void, ProjectSessionError>,
-  resolvedSessionIds: readonly string[] = [sessionId],
+  {
+    publish = true,
+    afterCommit,
+    resolvedSessionIds = [sessionId],
+    userResolve = false,
+  }: {
+    readonly publish?: boolean;
+    readonly afterCommit?: Effect.Effect<void, ProjectSessionError>;
+    readonly resolvedSessionIds?: readonly string[];
+    readonly userResolve?: boolean;
+  } = {},
 ) {
   const archive = yield* SessionArchiveStorage;
   const namespace = yield* archive
@@ -158,7 +166,11 @@ const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function*
     .pipe(asError(operation));
   if (!namespace)
     return yield* rejected(operation, [sessionId], "Activate a Draft before resolving it");
-  yield* subagentLifetime.releaseParent(sessionId).pipe(asError(operation));
+  if (userResolve) {
+    yield* subagentLifetime.releaseForUserResolution(resolvedSessionIds).pipe(asError(operation));
+    for (const member of resolvedSessionIds)
+      if (member !== sessionId) yield* setSessionUnread(member, false).pipe(asError(operation));
+  } else yield* subagentLifetime.releaseParent(sessionId).pipe(asError(operation));
   // Finish the short authority/publication sequence even if the caller leaves.
   // Checkout cleanup remains interruptible and is not part of this commit.
   yield* Effect.gen(function* () {
@@ -271,7 +283,7 @@ const transitionFamily = Effect.fn("ProjectSessions.transitionFamily")(function*
               location.workingDirectory,
               location.sessionDirectory,
               operation,
-              preserveWork,
+              preserveWork && !withdraw,
             );
           const state = yield* storage.state();
           // This authorized automatic resolution does not depend on Project Chat
@@ -312,25 +324,25 @@ const transitionFamily = Effect.fn("ProjectSessions.transitionFamily")(function*
           })
           .pipe(asError(operation));
         if (resolved) {
-          for (const { sessionId } of members) {
-            if (sessionId === current.parentSessionId) continue;
-            yield* subagentLifetime.releaseParent(sessionId).pipe(asError(operation));
-            yield* setSessionUnread(sessionId, false).pipe(asError(operation));
-          }
+          const ids = members.map(({ sessionId }) => sessionId);
+          if (!withdraw)
+            for (const { sessionId } of members) {
+              if (sessionId === current.parentSessionId) continue;
+              yield* subagentLifetime.releaseParent(sessionId).pipe(asError(operation));
+              yield* setSessionUnread(sessionId, false).pipe(asError(operation));
+            }
           // One durable authority change resolves the whole tree. Children stay
           // in place; no member-by-member lifecycle synchronization is needed.
-          yield* archiveAuthority(
-            current.parentSessionId,
-            rootLocation,
-            operation,
-            false,
-            publishResolution,
-            members.map(({ sessionId }) => sessionId),
-          );
+          yield* archiveAuthority(current.parentSessionId, rootLocation, operation, {
+            publish: false,
+            afterCommit: publishResolution,
+            resolvedSessionIds: ids,
+            userResolve: Boolean(withdraw),
+          });
           if (!preserveWork)
             yield* cleanupResolved(
               members.map(({ location }) => location),
-              members.map(({ sessionId }) => sessionId),
+              ids,
               operation,
             );
         } else {
@@ -394,10 +406,13 @@ const transitionStandalone = Effect.fn("ProjectSessions.transitionStandalone")(f
               location.workingDirectory,
               location.sessionDirectory,
               operation,
-              preserveWork,
+              preserveWork && !withdraw,
             );
           }
-          yield* archiveAuthority(target.sessionId, location, operation, publish);
+          yield* archiveAuthority(target.sessionId, location, operation, {
+            publish,
+            userResolve: Boolean(withdraw),
+          });
           if (!preserveWork) yield* cleanupResolved([location], [target.sessionId], operation);
         } else {
           if (!namespace)

@@ -345,7 +345,10 @@ export function createSessionRuntimeHandle(input: {
       if (
         (!human || coordination) &&
         internal?._tag !== "UserWithReminders" &&
-        (record?.state === "blocked" || (record?.state === "stopped" && record.inputs.length > 0))
+        (record?.state === "blocked" ||
+          (record?.state === "stopped" &&
+            (record.inputs.length > 0 ||
+              (shared.profile === "ProjectSession" && internal?._tag === "SubagentCompletion"))))
       )
         return yield* new SessionRuntimeError({
           operation: delivery,
