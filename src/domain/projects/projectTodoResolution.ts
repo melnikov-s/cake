@@ -6,7 +6,7 @@ import {
   CAKE_CHAT_TODO_SCOPE,
   PROJECT_TODO_OPEN_LIMIT,
   isCakeChatTodoScope,
-  projectTodoSessionIds as workReferences,
+  projectTodoSessionIds,
   type ProjectTodo,
 } from "../../contracts/projects/project-todos";
 import { ProjectError } from "../../contracts/projects/project-error";
@@ -29,8 +29,12 @@ import * as todos from "./projectTodos";
  * Children inherit their root's resolution, not their own transcript namespace.
  * A Project list counts only its own Project's families; global Cake Chat's list spans projects.
  */
-export const join = Effect.fn("ProjectTodos.joinResolution")(
-  function* (scope: string, items: readonly ProjectTodo[]) {
+const joinReferences = Effect.fn("ProjectTodos.joinResolution")(
+  function* <A>(
+    scope: string,
+    items: readonly A[],
+    workReferences: (item: A) => readonly string[],
+  ) {
     if (!items.some((item) => workReferences(item).length))
       return items.map((item) => ({ item, sessions: [] }));
     const families = (yield* (yield* SessionFamilyStorage).state()).families;
@@ -106,6 +110,39 @@ export const join = Effect.fn("ProjectTodos.joinResolution")(
     (cause) => new ProjectError({ operation: "todoResolution", message: cause.message }),
   ),
 );
+
+export const join = (scope: string, items: readonly ProjectTodo[]) =>
+  joinReferences(scope, items, projectTodoSessionIds);
+
+/** A v11 restore may have committed without either a notification or a recovery ID.
+ * Check the old list's compact references once at startup. Only hydrate confirmed
+ * reopen candidates; unknown references stay queued for bounded background retries. */
+export const checkUpgradeRestores = Effect.fn("ProjectTodos.checkUpgradeRestores")(function* (
+  scope: string,
+  start: number,
+  limit: number,
+) {
+  const { todoLifecycle } = yield* ApplicationState;
+  const read = Effect.gen(function* () {
+    const value = yield* todos.list(scope);
+    const checks = value.upgradeChecks?.slice(start, start + limit) ?? [];
+    const slots = Math.min(50, PROJECT_TODO_OPEN_LIMIT - value.items.length);
+    const joined = yield* joinReferences(scope, checks, (item) => item.sessionIds);
+    return { joined, slots };
+  });
+  yield* todoLifecycle.reconcile(read, ({ joined, slots }) => {
+    const checked: string[] = [];
+    const reopen: { id: string; revision: number }[] = [];
+    for (const { item, sessions } of joined) {
+      if (sessions.some((session) => session.resolved === false)) {
+        if (reopen.length >= slots) continue;
+        reopen.push(item);
+      } else if (sessions.some((session) => session.resolved === null)) continue;
+      checked.push(item.id);
+    }
+    return todos.reopenRestored(scope, reopen, [], checked);
+  });
+});
 
 /** Repair persisted state as well as lifecycle events. Required sessions own automatic
  * completion; prose and readiness are not blockers. Restore reopens session-linked agent

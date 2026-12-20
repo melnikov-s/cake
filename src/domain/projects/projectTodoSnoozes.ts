@@ -5,7 +5,7 @@ import {
 } from "../../contracts/projects/project-todos";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { expireOverdue } from "./projectTodos";
-import { completeLinked } from "./projectTodoResolution";
+import { completeLinked, checkUpgradeRestores } from "./projectTodoResolution";
 
 /** ApplicationStorage is the sole deadline authority. One backend-scoped worker checks
  * wall-clock time, including after sleep/clock changes; idle passes never write storage.
@@ -17,8 +17,9 @@ export const initialize = Effect.fn("ProjectTodoSnoozes.initialize")(function* (
   // A temporarily unknown roster must not starve the next restore. Rotate
   // bounded batches without persisting a cursor or rewriting undecided IDs.
   const cursors = new Map<string, number>();
+  const upgradeCursors = new Map<string, number>();
   const pass = Effect.fn("ProjectTodoSnoozes.expire")(
-    function* () {
+    function* (startup: boolean) {
       const scopes = yield* expireOverdue();
       // Expiry increments revisions. Reconcile just the affected lists so a resolution join
       // racing that revision cannot leave already-resolved work active until the next access.
@@ -28,6 +29,18 @@ export const initialize = Effect.fn("ProjectTodoSnoozes.initialize")(function* (
         { scope: CAKE_CHAT_TODO_SCOPE, todos: state.cakeChatTodos },
         ...state.projects.map(({ path, todos }) => ({ scope: path, todos })),
       ]) {
+        const checks = todos?.upgradeChecks;
+        if (checks?.length && todos && todos.items.length < PROJECT_TODO_OPEN_LIMIT) {
+          // The old total cap was 1,000. Later ticks rotate past unknowns.
+          const start = (upgradeCursors.get(scope) ?? 0) % checks.length;
+          const limit = startup ? PROJECT_TODO_OPEN_LIMIT : 50;
+          upgradeCursors.set(scope, Math.min(start + limit, checks.length));
+          yield* checkUpgradeRestores(scope, start, limit).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("To-do upgrade reconciliation failed; retrying", cause),
+            ),
+          );
+        } else upgradeCursors.delete(scope);
         const pending = todos?.pendingReopens;
         if (!pending?.length || !todos || todos.items.length >= PROJECT_TODO_OPEN_LIMIT) {
           cursors.delete(scope);
@@ -49,8 +62,8 @@ export const initialize = Effect.fn("ProjectTodoSnoozes.initialize")(function* (
     Effect.catch((cause) => Effect.logWarning("To-do snooze expiry failed; retrying", cause)),
   );
   // Repair downtime before startup completes; then retain one serialized, scoped pass.
-  yield* pass();
-  yield* pass().pipe(
+  yield* pass(true);
+  yield* pass(false).pipe(
     Effect.repeat(Schedule.spaced("1 second")),
     Effect.delay("1 second"),
     Effect.forkScoped,

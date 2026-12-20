@@ -880,8 +880,9 @@ export const reopenRestored = Effect.fn("ProjectTodos.reopenRestored")(function*
   scope: string,
   candidates: readonly Pick<ProjectTodo, "id" | "revision">[],
   checked: readonly string[] = [],
+  upgradeChecked: readonly string[] = [],
 ) {
-  if (!candidates.length && !checked.length) return;
+  if (!candidates.length && !checked.length && !upgradeChecked.length) return;
   yield* change(
     scope,
     candidates.map((candidate) => candidate.id),
@@ -920,6 +921,12 @@ export const reopenRestored = Effect.fn("ProjectTodos.reopenRestored")(function*
             sequence: result.sequence + 1,
           },
         );
+      }
+      if (result.upgradeChecks && (checked.length || upgradeChecked.length)) {
+        const settled = new Set([...checked, ...upgradeChecked]);
+        const { upgradeChecks, ...rest } = result;
+        const remaining = upgradeChecks.filter((item) => !settled.has(item.id));
+        result = remaining.length ? { ...rest, upgradeChecks: remaining } : rest;
       }
       if (pending.size) return Effect.succeed({ ...result, pendingReopens: [...pending] });
       const { pendingReopens: _, ...settled } = result;

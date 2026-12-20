@@ -190,7 +190,16 @@ clears unused intent if the session stayed resolved, and never reverses Human
 Done. Recovery needs neither an open Workspace nor a scan of completed history.
 
 Migration from version 11 validates the inline lists and stages all completed
-rows before replacing the document. The application document's per-list
+rows before replacing the document. A v11 session restore could have stopped
+before even a reminder was recorded. Migration therefore keeps a temporary
+checklist of just task ID, revision and session IDs for session-linked automatic
+completions. Backend startup checks up to the old 1,000-item list limit against
+session metadata. Only confirmed reopens fetch payloads, at most 50 per pass.
+Later passes rotate through up to 50 deferred or unknown entries per list.
+The checklist shrinks in the same commit as repair, never grows with new work,
+and is not consulted by ordinary list or search requests.
+
+The application document's per-list
 `archiveRevision` selects a committed SQLite generation. During an edit the old
 generation remains readable until the atomic document replacement selects the
 new one. On restart an absent database or missing referenced revision is an

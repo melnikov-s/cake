@@ -67,6 +67,7 @@ const active = (count: number) => Array.from({ length: count }, (_, i) => work(i
 const fixture = Effect.fn("Restore.fixture")(function* (
   items: readonly ProjectTodo[],
   cake: readonly ProjectTodo[] = [],
+  notified = false,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "cake-todo-restore-" });
@@ -79,7 +80,24 @@ const fixture = Effect.fn("Restore.fixture")(function* (
         name: "Project",
         addedAt: now,
         lastOpenedAt: now,
-        todos: { ...emptyProjectTodos(), items },
+        todos: {
+          ...emptyProjectTodos(),
+          items,
+          ...(notified
+            ? {
+                sequence: 1,
+                pending: [
+                  {
+                    _tag: "SessionState",
+                    sequence: 1,
+                    sessionId: session,
+                    title: "Work",
+                    resolved: false,
+                  },
+                ],
+              }
+            : null),
+        },
       },
     ],
     cakeChatTodos: { ...emptyProjectTodos(), items: cake },
@@ -200,20 +218,168 @@ const fixture = Effect.fn("Restore.fixture")(function* (
         }),
     }),
   );
+  const reads: string[] = [];
+  // Each run is a fresh backend, including the lifetime of its recovery worker.
   const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.gen(function* () {
-      yield* (yield* ApplicationState).initialize();
-      return yield* effect;
-    }).pipe(Effect.provide(services, { local: true }));
+      const application = yield* ApplicationState;
+      yield* application.initialize();
+      const archive = application.todoArchive;
+      if (!archive) return yield* Effect.die("Missing archive");
+      return yield* effect.pipe(
+        Effect.provideService(ApplicationState, {
+          ...application,
+          todoArchive: {
+            ...archive,
+            get: (scope, id) => {
+              reads.push(id);
+              return archive.get(scope, id);
+            },
+            page: (...args) => {
+              reads.push("page");
+              return archive.page(...args);
+            },
+          },
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(services, { local: true }));
   return {
     run,
+    reads,
     resolved,
     present,
     faults,
     status: () => discussion.status,
+    restoreSideChat: () => {
+      discussion = { ...discussion, status: "open" };
+    },
     database: `${dir}/${TODO_ARCHIVE_NAME}`,
   };
 });
+
+it.effect.each([false, true])(
+  "v11 interrupted restore recovers before open discovery, notification=%s",
+  (notified) =>
+    Effect.gen(function* () {
+      const closed = Array.from({ length: 963 }, (_, i) => work(i, `closed-${i}`));
+      const f = yield* fixture(
+        [...active(35), ...closed, work(963, session, "user"), work(964, session)],
+        [
+          work(0, child),
+          { ...work(1, sidecar), completion: { by: "agent", revision: 1 } },
+          work(2, sidecar, "user"),
+          work(3, session, "user"),
+        ],
+        notified,
+      );
+      for (const i of closed.keys()) f.resolved.add(`closed-${i}`);
+      f.resolved.delete(session);
+      f.resolved.delete(root);
+      f.restoreSideChat();
+      // Crash after the v12 JSON rename, before backend reconciliation.
+      yield* f.run(Effect.void);
+      const check = Effect.gen(function* () {
+        yield* snoozes.initialize();
+        expect((yield* controls.list(project, {})).total).toBe(36);
+        expect((yield* controls.list(project, {})).total).toBe(36);
+        const value = yield* todos.list(project);
+        expect(value.upgradeChecks).toBeUndefined();
+        expect((yield* todos.list(global)).upgradeChecks).toBeUndefined();
+        expect(value.items.at(-1)).toMatchObject({ id: work(964).id, state: "open", revision: 2 });
+        expect(
+          value.pending.some((entry) => entry._tag === "SessionState" && !entry.resolved),
+        ).toBe(notified);
+        expect((yield* todos.list(global)).items.map((item) => item.id)).toEqual([
+          work(0).id,
+          work(1).id,
+        ]);
+      });
+      yield* f.run(check);
+      expect(f.reads.sort()).toEqual([work(0).id, work(1).id, work(964).id]);
+      f.reads.length = 0;
+      const writes = f.faults.writes;
+      yield* f.run(check);
+      expect(f.faults.writes).toBe(writes);
+      expect(f.reads).toEqual([]);
+    }).pipe(Effect.provide(NodeFileSystem.layer)),
+);
+
+it.effect(
+  "unknown v11 links do not starve a known owner at the last slot and recover after restart",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture([...active(999), work(0, "late"), work(1, session)]);
+      f.resolved.delete(session);
+      yield* f.run(
+        Effect.gen(function* () {
+          yield* snoozes.initialize();
+          expect((yield* todos.list(project)).items.at(-1)?.id).toBe(work(1).id);
+          yield* todos.mutateUser(project, {
+            _tag: "SetState",
+            id: work(1000).id,
+            expectedRevision: 1,
+            state: "done",
+          });
+        }),
+      );
+      f.present.add("late");
+      yield* f.run(
+        Effect.gen(function* () {
+          yield* snoozes.initialize();
+          const value = yield* todos.list(project);
+          expect(value.items).toHaveLength(1000);
+          expect(value.items.at(-1)?.id).toBe(work(0).id);
+        }),
+      );
+    }).pipe(Effect.provide(NodeFileSystem.layer)),
+);
+
+it.effect(
+  "upgrade recovery bounds payload reads, retries past unknowns and resumes after a failed checkpoint",
+  () =>
+    Effect.gen(function* () {
+      const unknown = Array.from({ length: 51 }, (_, i) => work(i, `unknown-${i}`));
+      const restored = Array.from({ length: 51 }, (_, i) => work(51 + i, `active-${i}`));
+      const f = yield* fixture([...unknown, ...restored]);
+      for (const i of restored.keys()) f.present.add(`active-${i}`);
+      yield* f.run(
+        Effect.gen(function* () {
+          f.faults.failRename = true;
+          yield* snoozes.initialize();
+          expect((yield* todos.list(project)).items).toHaveLength(0);
+        }),
+      );
+      f.faults.failRename = false;
+      f.reads.length = 0;
+      yield* f.run(
+        Effect.gen(function* () {
+          yield* snoozes.initialize();
+          const value = yield* todos.list(project);
+          expect(value.items).toHaveLength(50);
+          expect(value.upgradeChecks).toHaveLength(52);
+          // Do not advance a pending upgrade by browsing or searching open work.
+          expect((yield* controls.list(project, { query: "Work" })).total).toBe(50);
+          expect(f.reads).toHaveLength(50);
+          yield* TestClock.adjust("3 seconds");
+          yield* (yield* ApplicationState).changes().pipe(
+            Stream.filter(({ state }) => state.projects[0]?.todos?.items.length === 51),
+            Stream.runHead,
+          );
+          expect((yield* todos.list(project)).upgradeChecks).toHaveLength(51);
+          expect(f.reads).toEqual(restored.map((item) => item.id));
+        }),
+      );
+      f.present.add("unknown-0");
+      yield* f.run(
+        Effect.gen(function* () {
+          yield* snoozes.initialize();
+          const value = yield* todos.list(project);
+          expect(value.items).toHaveLength(52);
+          expect(value.upgradeChecks).toHaveLength(50);
+        }),
+      );
+    }).pipe(Effect.provide(NodeFileSystem.layer)),
+);
 
 it.effect("two failed migration renames do not multiply the 965 archived rows or links", () =>
   Effect.gen(function* () {

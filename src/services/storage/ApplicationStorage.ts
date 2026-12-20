@@ -5,6 +5,7 @@ import {
   ProjectTodo,
   ProjectTodos,
   projectTodoCapacityCheck,
+  projectTodoSessionIds,
 } from "../../contracts/projects/project-todos";
 import {
   makeTodoArchive,
@@ -459,8 +460,16 @@ function migrateVersionEleven(state: ApplicationStateValue, changes: TodoArchive
     const items = value.items.filter((item) => item.state === "done");
     if (!items.length) return value;
     changes.push({ scope, items });
+    // v11 could stop between changing the session authority and recording
+    // SessionState. The reminder queue cannot tell us which restores were missed.
+    const upgradeChecks = items.flatMap((item) => {
+      if (item.completion?.by !== "sessions" && item.completion?.by !== "agent") return [];
+      const sessionIds = projectTodoSessionIds(item);
+      return sessionIds.length ? [{ id: item.id, revision: item.revision, sessionIds }] : [];
+    });
     return {
       ...clearProjectTodoSelection(value),
+      ...(upgradeChecks.length ? { upgradeChecks } : null),
       archiveRevision: crypto.randomUUID(),
       items: value.items.filter((item) => item.state === "open"),
     };

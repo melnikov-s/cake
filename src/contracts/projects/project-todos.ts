@@ -320,6 +320,17 @@ export const ProjectTodos = Schema.Struct({
   archiveRevision: Schema.optionalKey(identity),
   /** Exact targets of committed restores awaiting reconciliation or an open slot. */
   pendingReopens: Schema.optionalKey(Schema.Array(identity).check(Schema.isUnique())),
+  /** Temporary v11 recovery only. No titles, descriptions or archived item payloads.
+   * New completions never append here. */
+  upgradeChecks: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: identity,
+        revision,
+        sessionIds: Schema.Array(text(256)),
+      }),
+    ),
+  ),
   selectedId: Schema.NullOr(identity),
   sequence: revision,
   deliveryToken: Schema.NullOr(identity),
