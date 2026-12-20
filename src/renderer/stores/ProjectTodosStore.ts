@@ -65,6 +65,52 @@ export interface TodoResultOrigin {
   readonly references?: readonly string[];
 }
 
+const sessionKey = (id: string) => "session:" + id;
+const messageKey = (id: string, entry: string) => JSON.stringify(["message", id, entry]);
+const workerKey = (parent: string, handle: string) => JSON.stringify(["worker", parent, handle]);
+const referenceKey = (ref: string) => "ref:" + ref;
+
+function sourceTarget(ref: string) {
+  const worker = parseSubagentLink(ref);
+  if (worker) return workerKey(worker.parentSessionId, worker.handleId);
+  const target = parseSessionLink(ref);
+  if (!target || target.attachmentId) return null;
+  return target.messageId
+    ? messageKey(target.sessionId, target.messageId)
+    : sessionKey(target.sessionId);
+}
+
+// Keep only this list's current source refs (including misses) across projection replacements.
+function createResultIndexer() {
+  let previous = new Map<string, string | null>();
+  return (items: readonly ProjectTodo[]) => {
+    const sources = new Map<string, string | null>();
+    const buckets = new Map<string, ProjectTodo[]>();
+    const order = new Map<ProjectTodo, number>();
+    for (const item of items) {
+      order.set(item, order.size);
+      const add = (key: string) => {
+        const bucket = buckets.get(key);
+        if (!bucket) buckets.set(key, [item]);
+        else if (bucket.at(-1) !== item) bucket.push(item);
+      };
+      for (const link of item.associations) {
+        if (link.kind === "session") add(sessionKey(link.sessionId));
+        else if (link.kind === "subagent") add(workerKey(link.parentSessionId, link.handleId));
+        else {
+          add(referenceKey(link.ref));
+          let key = sources.has(link.ref) ? sources.get(link.ref) : previous.get(link.ref);
+          if (key === undefined) key = sourceTarget(link.ref);
+          sources.set(link.ref, key);
+          if (key) add(key);
+        }
+      }
+    }
+    previous = sources;
+    return { buckets, order };
+  };
+}
+
 export class ProjectTodosStore extends Store<{
   conversationId?: string;
   list(): TodoListSource | undefined;
@@ -408,36 +454,32 @@ export class ProjectTodosStore extends Store<{
     return this.props.pane().visible;
   }
 
+  private readonly indexResults = createResultIndexer();
+
+  @computed
+  private get resultIndex() {
+    return this.indexResults(this.value?.items ?? []);
+  }
+
   /**
    * To-dos tracking a result message, open or done. These are the live list items, so the
    * message shows whatever the pane shows, whoever (user, agent or session resolution)
    * last changed them.
    */
-  itemsForResult(origin: TodoResultOrigin): ProjectTodo[] {
-    const sessions = new Set(origin.sessionIds ?? []);
-    const message = origin.message;
-    return (this.value?.items ?? []).filter((item) =>
-      item.associations.some((link) => {
-        if (link.kind === "session") return sessions.has(link.sessionId);
-        if (link.kind === "subagent")
-          return (
-            origin.subagent?.handleId === link.handleId &&
-            origin.subagent.parentSessionId === link.parentSessionId
-          );
-        if (origin.references?.includes(link.ref)) return true;
-        const worker = parseSubagentLink(link.ref);
-        if (worker)
-          return (
-            origin.subagent?.handleId === worker.handleId &&
-            origin.subagent.parentSessionId === worker.parentSessionId
-          );
-        const target = parseSessionLink(link.ref);
-        if (!target || target.attachmentId) return false;
-        if (target.messageId)
-          return target.sessionId === message?.sessionId && target.messageId === message.entryId;
-        return sessions.has(target.sessionId);
-      }),
-    );
+  itemsForResult(origin: TodoResultOrigin): readonly ProjectTodo[] {
+    const { buckets, order } = this.resultIndex;
+    const matches: ProjectTodo[][] = [];
+    const include = (key: string) => {
+      const bucket = buckets.get(key);
+      if (bucket) matches.push(bucket);
+    };
+    for (const id of origin.sessionIds ?? []) include(sessionKey(id));
+    for (const ref of origin.references ?? []) include(referenceKey(ref));
+    const { message, subagent } = origin;
+    if (message) include(messageKey(message.sessionId, message.entryId));
+    if (subagent) include(workerKey(subagent.parentSessionId, subagent.handleId));
+    if (matches.length <= 1) return matches[0] ?? [];
+    return [...new Set(matches.flat())].sort((a, b) => order.get(a)! - order.get(b)!);
   }
 
   /** Access repairs displayed source lists; authoritative changes arrive through their projections.

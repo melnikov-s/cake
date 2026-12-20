@@ -54,7 +54,33 @@ the timeline to JSON before loading it in a trace viewer if needed.
 A failed/incomplete scenario is never usable as a complete run. Trace overhead is
 part of this fixed profile; don't compare to untraced measurements.
 
-## Workload and markers (visible-readiness-v2)
+## Project Chat streaming (visible-readiness-v3)
+
+The v3 run adds five metrics to the retained v2 desktop workload. Earlier runs
+lack these samples and cannot be compared. Collect a clean v3 run and calibrate
+all limits through the same explicit review process below.
+
+A separate hidden, unthrottled 940×780 Electron window loads a production React
+fixture with slim CSS, the Project Chat stores, reducer, Chat and virtual transcript.
+After 12 discarded updates per scenario, each timer delivers one text delta
+(`stream.text`, `stream.dense.text`), unchanged reasoning then text
+(`stream.dense.pair`), the same plus one simultaneous unmounted background
+conversation update (`stream.dense.pair.background`), or three ordered snapshots
+inserting/removing a reasoning part (`stream.dense.transitions`). History has
+200 mixed parts, 20 reports and 24 to-dos with one source each; dense uses
+40 reports and 64 to-dos with two sources each. Every to-do links a session.
+
+Timing covers renderer publication through microtask checkpoints, not transport,
+fixture construction, complete Chromium task duration or presentation. The gap
+between surrounding frame callbacks and overlapping long tasks are diagnostic.
+Each new token and settlement must be visible and hit-testable. Samples include
+row callbacks, actual row bodies, association lookups and source classifications;
+steady text must not rerender historical rows and no warmed update may reparse
+sources. The ordinary Electron smoke test exercises these invariants without
+timing thresholds. The main-window CPU profile and timeline do not cover the
+separate streaming windows.
+
+## Desktop workload and markers (retained from visible-readiness-v2)
 
 [`tests/fixtures/performance/v2.json`](../../tests/fixtures/performance/v2.json)
 and its deterministic generator define at least 828 sessions, each with 240 mixed

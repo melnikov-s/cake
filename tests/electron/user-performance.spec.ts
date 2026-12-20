@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type Page, type CDPSession } from "@playwright/test";
 import { fixture, createPerformanceFixture, marker, sessionId } from "./fixtures/performance";
+import { measureStreaming } from "./fixtures/streaming-performance";
 import { installLocalModelHttpGuard } from "./main-harness";
 import {
   metricNames,
@@ -392,7 +393,7 @@ test("user-visible performance collection @performance", async ({ browserName },
         value: "",
       };
       if (i >= 0) await sample("message.feedback", probe, () => send.click());
-      else await send.click();
+      else await measured(page, { ...probe, label: `warmup.feedback.${i}` }, () => send.click());
       await expect.poll(() => calls).toBe(before + 1);
       if (i >= 0) metrics["message.feedback"].at(-1)!.providerCalls = calls - before;
       const chunk = (delta: object, finish_reason: string | null) =>
@@ -416,6 +417,7 @@ test("user-visible performance collection @performance", async ({ browserName },
         BrowserWindow.getAllWindows().every((w) => !w.isVisible() && !w.isFocused()),
       ),
     ).toBe(true);
+    await measureStreaming(application, testInfo.outputDir, n, metrics);
     run.metrics = metrics;
     await writeFile(process.env.CAKE_PERFORMANCE_RUN!, JSON.stringify(run, null, 2) + "\n");
   } finally {

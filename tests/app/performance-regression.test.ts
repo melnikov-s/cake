@@ -40,6 +40,19 @@ const run = (ms = 100): Run => ({
         ms,
         iteration,
         longTasks: [],
+        ...(name.startsWith("stream.")
+          ? {
+              streaming: {
+                frameGapMs: 16,
+                callbacks: 10,
+                liveRows: 1,
+                historicalRows: 0,
+                lookups: 20,
+                sourceParses: 0,
+                visible: true,
+              },
+            }
+          : {}),
         providerCalls: name === "message.feedback" ? 1 : 0,
       })),
     ]),
@@ -64,11 +77,28 @@ describe("performance comparison", () => {
       p95: 57,
     });
   });
+  it("rejects missing streaming evidence, historical text renders and repeated source parsing", () => {
+    const candidate = run();
+    const sample = candidate.metrics["stream.dense.text"][0]!;
+    const streaming = sample.streaming!;
+    for (const change of [
+      { visible: false },
+      { sourceParses: 1 },
+      { historicalRows: 1 },
+      { lookups: 0 },
+      { liveRows: 0 },
+    ]) {
+      sample.streaming = { ...streaming, ...change };
+      expect(() => validateRun(candidate)).toThrow("Invalid streaming evidence");
+    }
+    delete sample.streaming;
+    expect(() => validateRun(candidate)).toThrow("Invalid streaming evidence");
+  });
   it("passes ordinary noise", () => expect(compare(accepted(), run(110)).passed).toBe(true));
   it("fails substantial slowdown with bounded actionable metric/stat evidence", () => {
     const result = compare(accepted(), run(160));
     expect(result.passed).toBe(false);
-    expect(result.failures).toHaveLength(12);
+    expect(result.failures).toHaveLength(metricNames.length * 2);
     expect(result.failures[0]).toContain(
       "switch.cold.ready median: 160.0ms > regression limit 120.0ms",
     );

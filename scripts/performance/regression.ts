@@ -1,3 +1,20 @@
+export const streamingMetrics = [
+  "stream.text",
+  "stream.dense.text",
+  "stream.dense.pair",
+  "stream.dense.pair.background",
+  "stream.dense.transitions",
+] as const;
+export type StreamingMetric = (typeof streamingMetrics)[number];
+export type StreamingEvidence = {
+  frameGapMs: number;
+  callbacks: number;
+  liveRows: number;
+  historicalRows: number;
+  lookups: number;
+  sourceParses: number;
+  visible: boolean;
+};
 export const metricNames = [
   "switch.cold.ready",
   "switch.warm.ready",
@@ -5,9 +22,16 @@ export const metricNames = [
   "session.resolve",
   "session.restore",
   "message.feedback",
+  ...streamingMetrics,
 ] as const;
 export type Metric = (typeof metricNames)[number];
-export type Sample = { ms: number; iteration: number; longTasks: number[]; providerCalls: number };
+export type Sample = {
+  ms: number;
+  iteration: number;
+  longTasks: number[];
+  providerCalls: number;
+  streaming?: StreamingEvidence;
+};
 type Environment = {
   profile: string;
   platform: string;
@@ -61,6 +85,24 @@ export function distribution(values: number[]) {
   };
 }
 
+export function validateStreamingSample(name: Metric, sample: Sample) {
+  const s = sample.streaming;
+  if (
+    !s ||
+    s.visible !== true ||
+    !Number.isFinite(s.frameGapMs) ||
+    s.frameGapMs <= 0 ||
+    [s.callbacks, s.liveRows, s.historicalRows, s.lookups, s.sourceParses].some(
+      (n) => !Number.isInteger(n) || n < 0,
+    ) ||
+    !s.lookups ||
+    !s.liveRows ||
+    s.sourceParses ||
+    (name.endsWith(".text") && s.historicalRows)
+  )
+    throw new Error(`Invalid streaming evidence: ${name} #${sample.iteration}`);
+}
+
 export function validateRun(run: Run, gating = true) {
   if (run.schemaVersion !== 1 || !run.fixtureVersion || !run.metricVersion || !run.harnessHash)
     throw new Error("Invalid run versions");
@@ -109,6 +151,7 @@ export function validateRun(run: Run, gating = true) {
         sample.longTasks.some((ms) => !Number.isFinite(ms) || ms < 0)
       )
         throw new Error(`Invalid long-task evidence: ${name}`);
+      if (name.startsWith("stream.")) validateStreamingSample(name, sample);
       if (sample.providerCalls !== (name === "message.feedback" ? 1 : 0))
         throw new Error(`Unexpected provider call count: ${name}`);
     });

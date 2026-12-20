@@ -52,6 +52,19 @@ it("CLI requires explicit acceptance and refuses to overwrite an existing refere
               ms: 10,
               iteration,
               longTasks: [],
+              ...(name.startsWith("stream.")
+                ? {
+                    streaming: {
+                      frameGapMs: 16,
+                      callbacks: 10,
+                      liveRows: 1,
+                      historicalRows: 0,
+                      lookups: 20,
+                      sourceParses: 0,
+                      visible: true,
+                    },
+                  }
+                : {}),
               providerCalls: name === "message.feedback" ? 1 : 0,
             })),
           ]),

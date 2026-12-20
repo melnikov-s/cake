@@ -42,6 +42,11 @@ const git = (...args: string[]) =>
 const harnessFiles = [
   "tests/electron/user-performance.spec.ts",
   "tests/electron/fixtures/performance.ts",
+  "tests/electron/fixtures/streaming-performance.ts",
+  "tests/electron/fixtures/streaming-renderer.tsx",
+  "tests/electron/fixtures/renderer-fixture-build.ts",
+  "tests/app/renderer/renderer-store-fixture.ts",
+  "tests/app/renderer/fixtures/catalog-fixtures.ts",
   "tests/electron/main-harness.ts",
   "tests/fixtures/window-state.ts",
   "tests/fixtures/performance/v2.json",
@@ -93,8 +98,8 @@ try {
       (await readJson(join(root, "node_modules", name, "package.json"))).version as string;
     const run: Run = {
       schemaVersion: 1,
-      fixtureVersion: "cake-desktop-v2-retained",
-      metricVersion: "visible-readiness-v2",
+      fixtureVersion: "cake-desktop-v3-streaming",
+      metricVersion: "visible-readiness-v3",
       harnessHash: hash.digest("hex"),
       environment: {
         profile,
@@ -142,6 +147,17 @@ try {
     const summary = metricNames.map((metric) => ({
       metric,
       ...distribution(completed.metrics[metric].map((sample) => sample.ms)),
+      longTasks: completed.metrics[metric].reduce(
+        (sum, sample) => sum + sample.longTasks.length,
+        0,
+      ),
+      ...(metric.startsWith("stream.")
+        ? {
+            frameGapMs: distribution(
+              completed.metrics[metric].map((sample) => sample.streaming!.frameGapMs),
+            ),
+          }
+        : {}),
     }));
     await writeJson(join(output, "summary.json"), summary);
     console.table(summary);
