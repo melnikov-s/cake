@@ -198,6 +198,9 @@ export function useDictationInput(
         store.stop(id);
         return true;
       }
+      // Chat owns the whole send (including the empty-before-first-word case). Replaying
+      // Enter after recognition would hide that intent and race a simultaneous Send click.
+      if (recognitionOnly && submitRef.current) return false;
       if (
         !enabled ||
         !store?.enabled ||

@@ -20,6 +20,12 @@ pages, widgets or OS-wide typing. It requires Apple Silicon and macOS 14+.
 3. Speech appears progressively. Enter drains recognition before submission where
    the field already supports Enter-to-submit; pauses alone do not submit dictation.
    Existing multiline and slash-menu behavior remains available.
+   In chat, Enter or Send stops capture immediately, even if detected speech has
+   not produced its first words. **Send pending** means Cake is finishing audio
+   already captured, not waiting for silence or reporting delivery. Editing the
+   draft, changing its attachments or switching fields cancels that send. If
+   finalization fails or takes longer than 30 seconds, nothing is sent. Review
+   the visible draft and re-dictate any missing words before sending again.
 4. Use the circular waveform to mute/unmute. Escape stops dictation before the field's
    usual Escape action. Muting preserves visible text; unmuting resumes at the caret.
    Mute is shared across windows, including screen-capture annotations. The capture

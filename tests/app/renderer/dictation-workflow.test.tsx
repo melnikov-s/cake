@@ -4189,6 +4189,206 @@ describe("Dictation writing-field workflow", () => {
     expect(message().value).toBe("Typed draft");
   });
 
+  it.each(["Enter", "Send"])(
+    "%s acknowledges detected speech before the first word, drains the cutoff and ignores continuing TV",
+    async (action) => {
+      using f = renderDictation();
+      act(() => f.root.speechInputSettingsStore.setDictationVoiceIds(["me"]));
+      await f.user.click(mode());
+      await f.user.click(message());
+      const send = () => screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
+      expect(send().disabled).toBe(true);
+      await f.audio.push(new Float32Array(12_800).fill(0.1));
+      // One slow decode, multiple full batches behind it and a final partial frame.
+      await f.audio.push(new Float32Array(26_113).fill(0.2));
+      expect(message().value).toBe("");
+      expect(send().disabled).toBe(false);
+      if (action === "Enter") fireEvent.keyDown(message(), { key: "Enter" });
+      else fireEvent.click(send());
+      const pending = screen.getByText("Send pending · Finishing dictation…");
+      expect(pending.closest('[role="status"]')).not.toBeNull();
+      expect(f.chat.parts).toEqual([]);
+      expect(f.chat.queuedPrompts).toEqual([]);
+      fireEvent.keyDown(message(), { key: "Enter" });
+      fireEvent.submit(message().closest("form")!);
+      await f.audio.push(new Float32Array(48_000).fill(0.7));
+      expect(f.audio.tracks[0]!.stop).toHaveBeenCalledOnce();
+      expect(f.requests).toHaveLength(1);
+      await f.recognize(0, "Beginning");
+      expect(f.requests).toHaveLength(2);
+      const final = f.requests[1]!.audio;
+      expect(final).toMatchObject({
+        final: true,
+        utteranceId: f.requests[0]!.audio.utteranceId,
+        voiceIds: ["me"],
+        speakerRoundId: f.requests[0]!.audio.speakerRoundId,
+      });
+      expect(atob(final.pcm)).toHaveLength(26_113 * 4);
+      expect(pending.parentElement?.textContent).toContain("Beginning");
+      expect(f.prompt).not.toHaveBeenCalled();
+      await f.recognize(1, "Beginning through the last word.");
+      expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ text: "Beginning through the last word." }),
+        expect.any(Object),
+      );
+      expect(pending.isConnected).toBe(false);
+      expect(message().value).toBe("");
+    },
+  );
+
+  it("drains a delayed Enter after several seconds of rejected background audio without waiting for quiet", async () => {
+    using f = renderDictation();
+    act(() => f.root.speechInputSettingsStore.setDictationVoiceIds(["me"]));
+    await f.user.click(mode());
+    await f.user.click(message());
+    for (let i = 0; i < 6; i++) {
+      await f.audio.push(new Float32Array(12_800).fill(0.1));
+      await f.recognize(i, i === 0 ? "" : "Visible words");
+    }
+    await f.audio.push(new Float32Array(513).fill(0.1));
+    await f.user.keyboard("{Enter}");
+    expect(f.requests[6]!.audio.final).toBe(true);
+    expect(atob(f.requests[6]!.audio.pcm)).toHaveLength(513 * 4);
+    await f.recognize(6, "Visible words and the ending");
+    expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "Visible words and the ending" }),
+      expect.any(Object),
+    );
+  });
+
+  it("flushes a sub-frame tail even without an interim VAD hit in utility mode", async () => {
+    using f = renderDictation();
+    await f.user.selectOptions(
+      screen.getByRole("combobox", { name: "Text processing" }),
+      "utility",
+    );
+    await f.user.type(message(), "Typed");
+    await f.user.click(mode());
+    await f.user.click(message());
+    await f.audio.push(new Float32Array(3000).fill(0.1));
+    await f.user.keyboard("{Enter}");
+    expect(f.requests[0]!.audio.final).toBe(true);
+    expect(atob(f.requests[0]!.audio.pcm)).toHaveLength(3000 * 4);
+    await f.recognize(0, "last word");
+    expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "Typed last word" }),
+      expect.any(Object),
+    );
+  });
+
+  it.each(["worklet", "detection", "interim", "final"])(
+    "releases a stalled %s at the send deadline and never delivers the partial or a late result",
+    async (stage) => {
+      const flush = deferred<void>();
+      const detection = deferred<boolean>();
+      using f = renderDictation({
+        flushReady: stage === "worklet" ? flush.promise : undefined,
+        client: {
+          dictation: {
+            detectSpeech: () => (stage === "detection" ? detection.promise : Promise.resolve(true)),
+          },
+        },
+      });
+      await f.user.type(message(), "Review this");
+      act(() => f.chat.addReplyContext("context.txt", "Keep this"));
+      await f.user.click(mode());
+      await f.user.click(message());
+      await f.audio.push(new Float32Array(12_800).fill(0.1));
+      if (stage !== "interim") await f.recognize(0, "partial");
+      vi.useFakeTimers();
+      fireEvent.keyDown(message(), { key: "Enter" });
+      await advanceRecovery(1);
+      expect(f.chat.dictationSubmissionStatus).toBe("pending");
+      await advanceRecovery(30_000);
+      expect(screen.getByText(/Not sent. Dictation didn’t finish/)).toBeTruthy();
+      expect(f.chat.submittingLocally).toBe(false);
+      expect(f.chat.attachments).toMatchObject([{ name: "context.txt" }]);
+      expect(message().value).toBe(stage === "interim" ? "Review this" : "Review this partial");
+      expect(f.audio.tracks[0]!.stop).toHaveBeenCalledOnce();
+      fireEvent.change(message(), { target: { value: "Next draft" } });
+      await act(async () => {
+        flush.resolve();
+        detection.resolve(true);
+        for (const request of f.requests) request.reply.resolve("Stale text");
+      });
+      expect(f.requests).toHaveLength(stage === "final" ? 2 : 1);
+      expect(f.prompt).not.toHaveBeenCalled();
+      expect(message().value).toBe("Next draft");
+    },
+  );
+
+  it("drains queued worklet packets through the fence under voice-command policy, not after it", async () => {
+    const flush = deferred<void>();
+    using f = renderDictation({ flushReady: flush.promise });
+    render(<SettingsSpeechInputSection store={f.root.speechInputSettingsStore} />);
+    await f.user.click(screen.getByRole("switch", { name: "Submit message by voice" }));
+    await f.user.click(mode());
+    await f.user.click(message());
+    await f.audio.push(new Float32Array(4096).fill(0.1));
+    await f.user.keyboard("{Enter}");
+    await f.audio.push(new Float32Array(913).fill(0.2));
+    expect(f.requests).toHaveLength(0);
+    await act(async () => flush.resolve());
+    await f.audio.push(new Float32Array(512).fill(0.3));
+    expect(f.requests[0]!.audio.final).toBe(true);
+    expect(atob(f.requests[0]!.audio.pcm)).toHaveLength((4096 + 913) * 4);
+    await f.recognize(0, "Through the fence");
+    expect(f.prompt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "Through the fence" }),
+      expect.any(Object),
+    );
+  });
+
+  it("does not deliver an empty final or steer a previous queued prompt for rejected speech", async () => {
+    const steer = vi.fn<Client["sessionChats"]["steerQueuedMessage"]>();
+    using f = renderDictation({ client: { sessionChats: { steerQueuedMessage: steer } } });
+    f.publish({ _tag: "StreamingChanged", sessionId: "dictation-session", streaming: true });
+    await f.user.type(message(), "Earlier{Enter}");
+    expect(f.prompt).toHaveBeenCalledOnce();
+    f.publish({
+      _tag: "PartUpdated",
+      sessionId: "dictation-session",
+      part: {
+        id: "previous",
+        kind: "text",
+        role: "user",
+        text: "Earlier",
+        status: "complete",
+        deliveryState: "queued",
+        queuedInput: {
+          itemId: "20000000-0000-4000-8000-000000000002",
+          turnId: "10000000-0000-4000-8000-000000000001",
+          text: "Earlier",
+          attachments: [],
+          renderUserMessageAsMarkdown: false,
+        },
+      },
+    });
+    await f.user.click(mode());
+    await f.user.click(message());
+    await f.audio.push(new Float32Array(4096).fill(0.1));
+    await f.user.keyboard("{Enter}{Enter}");
+    expect(f.requests[0]!.audio.final).toBe(true);
+    await f.recognize(0, "");
+    expect(steer).not.toHaveBeenCalled();
+    expect(f.prompt).toHaveBeenCalledOnce();
+    expect(message().value).toBe("");
+    listening();
+  });
+
+  it("does not consume a changed attachment set while finishing", async () => {
+    using f = renderDictation();
+    await f.user.type(message(), "Typed");
+    await f.user.click(mode());
+    await f.user.click(message());
+    await f.user.keyboard("{Enter}");
+    act(() => f.chat.addReplyContext("next.txt", "For the next draft"));
+    await f.recognize(0, "final speech");
+    expect(f.prompt).not.toHaveBeenCalled();
+    expect(message().value).toBe("Typed final speech");
+    expect(f.chat.attachments).toMatchObject([{ name: "next.txt" }]);
+  });
+
   it("drains pending and final audio before Enter submits exactly one complete message", async () => {
     using fixture = renderDictation();
     await fixture.user.click(mode());
@@ -4701,6 +4901,7 @@ describe("Dictation writing-field workflow", () => {
       fixture.requests[0]!.reply.reject(new Error("Engine stopped"));
       await fixture.requests[0]!.reply.promise.catch(() => undefined);
     });
+    expect(screen.getByText(/Not sent. Dictation didn’t finish/)).toBeTruthy();
     const errorStatus = screen.getByText("Engine stopped", { selector: "span" });
     expect(errorStatus.classList.contains("sr-only")).toBe(true);
     expect(

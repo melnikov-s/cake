@@ -218,6 +218,8 @@ export class ChatStore extends Store<ChatStoreProps> {
   get canContinueSentMessage() {
     return (
       this.canSteerQueuedPrompt &&
+      !this.hasPendingDictation &&
+      this.dictationSubmissionStatus !== "pending" &&
       this.pendingImagePastes === 0 &&
       (this.submittingLocally || this.composerIsEmpty())
     );
@@ -656,8 +658,21 @@ export class ChatStore extends Store<ChatStoreProps> {
     if (this.dismissedFooterNotice !== undefined && key !== this.dismissedFooterNotice)
       this.dismissedFooterNotice = undefined;
   }
+  get hasPendingDictation() {
+    return !this.editingMessage && !!DictationContext.consume(this)?.()?.hasPendingSpeech(this.id);
+  }
+  get dictationSubmissionStatus() {
+    return DictationContext.consume(this)?.()?.submissionStatus(this.id);
+  }
   canSubmitDraft(value: string) {
-    return this.canSubmitValue(value);
+    // An empty field can request finalization, never delivery. Admission checks real content below.
+    return (
+      this.canSubmitValue(value) ||
+      (!this.submittingLocally &&
+        this.pendingImagePastes === 0 &&
+        this.composerIsEmpty(value) &&
+        this.hasPendingDictation)
+    );
   }
 
   get inputHistoryRevision() {
@@ -846,8 +861,7 @@ export class ChatStore extends Store<ChatStoreProps> {
       return false;
     if (value !== this.draft) this.setDraft(value);
     const dictation = DictationContext.consume(this)?.();
-    const empty = this.composerIsEmpty(value);
-    if (empty) {
+    if (this.composerIsEmpty(value) && !this.hasPendingDictation) {
       if (!this.canSteerQueuedPrompt || options?.composer !== "enter" || !this.lastComposerTurnId)
         return false;
       // After focus has moved, a deliberate empty Enter in the input may resume
@@ -873,11 +887,26 @@ export class ChatStore extends Store<ChatStoreProps> {
     let submission: DictationSubmission | undefined;
     let accepted = false;
     try {
-      if (!this.editingMessage && !empty) submission = await dictation?.prepareSubmission(this.id);
-      if (submission) {
-        if (!submission.ready) return false;
-        // Final recognition updates the bound draft before admission takes its snapshot.
-        value = this.draft;
+      if (!this.editingMessage && dictation) {
+        const context = [...this.attachments, ...this.annotations];
+        submission = await dictation.prepareSubmission(conversationId);
+        if (submission) {
+          // Recognition owns only the text insertion. Never consume a changed attachment set,
+          // a different chat, or an edit made while the microphone was draining.
+          if (
+            !submission.ready ||
+            this.signal.aborted ||
+            this.id !== conversationId ||
+            this.editingMessage ||
+            this.pendingImagePastes
+          )
+            return false;
+          const current = [...this.attachments, ...this.annotations];
+          if (context.length !== current.length || context.some((item, i) => item !== current[i]))
+            return false;
+          value = this.draft;
+          if (this.composerIsEmpty(value)) return false;
+        }
       }
       if (!this.props.canSubmit(value)) {
         if (this.enterContinuation?.generation === options?.enterContinuation)

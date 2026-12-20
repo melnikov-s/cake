@@ -16,7 +16,10 @@ export const ChatSubmitAction = observer(function ChatSubmitAction({
   const activatingDraft = store.isDraftSession && !store.editingMessage;
   const stopOnly = store.canStop && store.configuration?.supportsQueue === false;
   const hasInput =
-    store.draft.trim().length > 0 || store.attachments.length > 0 || store.annotations.length > 0;
+    store.draft.trim().length > 0 ||
+    store.attachments.length > 0 ||
+    store.annotations.length > 0 ||
+    store.hasPendingDictation;
 
   return (
     <>

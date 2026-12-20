@@ -55,6 +55,44 @@ test("first focus joins the launch speaker warmup before opening the microphone"
   }
 });
 
+test("Enter acknowledges filtered speech immediately and keeps the draft on failure", async () => {
+  const { root, model, configure, launch } = await dictationFixture({
+    dictationEnabled: true,
+    myVoice: true,
+    silentOutput: true,
+  });
+  await configure({ ready: true, speech: true, hold: true });
+  const application = await launch();
+  try {
+    const page = await application.firstWindow();
+    await openSession(page, "Explain this");
+    const composer = page.getByRole("combobox", { name: "Message", exact: true });
+    await composer.click();
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    await expect(send).toBeEnabled();
+    await expect
+      .poll(() => readFile(join(model, "request.json"), "utf8").catch(() => ""))
+      .toContain('"final":false');
+    await expect(composer).toHaveValue("");
+    await composer.press("Enter");
+    await composer.press("Enter");
+    const pending = page.locator('[data-slot="pending-dictation"]');
+    await expect(pending).toBeVisible();
+    await expect(composer).toBeFocused();
+    await page
+      .locator('[data-slot="composer-stack"]')
+      .screenshot({ path: join(".visual-captures", "dictation-pending.png") });
+    await configure({ ready: true, speech: true, error: "Engine stopped" });
+    await expect(pending).toHaveCount(0);
+    await expect(page.getByText(/Not sent. Dictation didn’t finish/)).toBeVisible();
+    await composer.fill("Recovered draft");
+    await expect(composer).toHaveValue("Recovered draft");
+  } finally {
+    await application.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("adds an allowed sample in settings without losing the chat draft", async () => {
   const { root, configure, launch } = await dictationFixture({
     dictationEnabled: true,

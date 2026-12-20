@@ -64,7 +64,8 @@ interface Utterance {
   cleanedText?: string;
   cleanupController: AbortController;
   quietSamples: number;
-  heardSpeech: boolean;
+  /** The recognizer may still hold audio even when the renderer queue is empty. */
+  needsFinal: boolean;
   cleanupDue: boolean;
   cleanupPending?: Promise<void>;
   listeningSince: number;
@@ -93,6 +94,8 @@ function sameVoices(a: readonly string[] | null, b: readonly string[] | null) {
 const CLEANUP_SILENCE_SAMPLES = 3 * 16_000;
 // Match SpeechGate's quiet endpoint, not utility cleanup's longer thinking pause.
 const VOICE_UTTERANCE_SILENCE_SAMPLES = 1.5 * 16_000;
+// One deadline for the worklet fence, detection backlog, in-flight recognition and final RPC.
+const FINISH_TIMEOUT_MS = 30_000;
 const MICROPHONE_HANDOFF_MS = 500;
 const RECOVERY_DELAYS_MS = [500, 1500, 4000] as const;
 const HEALTHY_LISTENING_MS = 30_000;
@@ -177,8 +180,11 @@ export class DictationStore extends Store<{
    * field, unmount, voice mode or a model change. */
   private engaged = false;
   private submission: DictationSubmission | undefined;
+  private failedSubmissionOwner: string | undefined;
   private stoppedTargetId: string | undefined;
   private utterance: Utterance | undefined;
+  // Observable so Send can become available before the first hypothesis.
+  private heardSpeech = false;
   private installation: AbortController | undefined;
   /** The model load in flight for this mode; a capture starting meanwhile awaits it. */
   private modelLoad: { promise: Promise<void>; controller: AbortController } | undefined;
@@ -392,6 +398,7 @@ export class DictationStore extends Store<{
       .catch(() => undefined);
   }
   reportError(error: unknown) {
+    this.failedSubmissionOwner = this.submission?.target.submissionOwner?.();
     this.endUtterance(false, "failed");
     this.error = error instanceof Error ? error.message : String(error);
     this.phase = "error";
@@ -488,6 +495,7 @@ export class DictationStore extends Store<{
         elapsedMs: Math.round(performance.now() - run.startedAt),
       });
     this.utterance = undefined;
+    this.heardSpeech = false;
     this.provisionalText = undefined;
     this.audioLevel = 0;
     run?.cleanupController.abort();
@@ -731,6 +739,7 @@ export class DictationStore extends Store<{
   async prepareSubmission(owner: string): Promise<DictationSubmission | undefined> {
     const target = this.target;
     if (!target || target.submissionOwner?.() !== owner) return;
+    this.failedSubmissionOwner = undefined;
     const ticket: DictationSubmission = { target, ready: true };
     this.submission = ticket;
     if (this.phase === "listening") ticket.ready = await this.finish(target.id);
@@ -781,7 +790,8 @@ export class DictationStore extends Store<{
     if (run && this.phase === "listening") {
       // Editing starts a new decoding generation, not a new microphone acquisition.
       run.quietSamples = 0;
-      run.heardSpeech = false;
+      this.heardSpeech = false;
+      run.needsFinal = false;
       run.voiceCommand = false;
       run.cleanupDue = false;
       run.cleanupController.abort();
@@ -861,7 +871,7 @@ export class DictationStore extends Store<{
       rawText: "",
       cleanupController: new AbortController(),
       quietSamples: 0,
-      heardSpeech: false,
+      needsFinal: false,
       cleanupDue: false,
       listeningSince: 0,
     };
@@ -952,10 +962,10 @@ export class DictationStore extends Store<{
           if (run.bounded) return this.voiceAudio(run, samples, speech);
           if (run.finishing) return;
           if (speech) {
-            run.heardSpeech = true;
+            this.heardSpeech = true;
             run.quietSamples = 0;
             run.cleanupDue = false;
-          } else if (run.heardSpeech) {
+          } else if (this.heardSpeech) {
             const previous = run.quietSamples;
             run.quietSamples += samples.length;
             if (
@@ -1031,6 +1041,7 @@ export class DictationStore extends Store<{
     const chunks = run.chunks;
     run.chunks = [];
     run.samples = 0;
+    run.needsFinal = !final;
     if (run.speakerRoundId) run.roundSent = true;
     const text = await this.props.client.transcribe(
       {
@@ -1107,18 +1118,18 @@ export class DictationStore extends Store<{
     run.chunks.push(samples);
     run.samples += samples.length;
     if (speech) {
-      if (run.heardSpeech && run.quietSamples >= 12_800)
+      if (this.heardSpeech && run.quietSamples >= 12_800)
         this.trace("voice-pause-reset", {
           utterance: id.slice(0, 8),
           quietMs: run.quietSamples / 16,
         });
-      run.heardSpeech = true;
+      this.heardSpeech = true;
       run.quietSamples = 0;
     } else run.quietSamples += samples.length;
     if (run.finishing) return;
     // Voice commands and exact discard filters require their own acoustic boundary.
     if (run.quietSamples >= VOICE_UTTERANCE_SILENCE_SAMPLES) {
-      if (run.heardSpeech) {
+      if (this.heardSpeech) {
         await this.transcribe(run, true, true);
         if (this.utterance !== run || run.id !== id) return;
         if (run.voiceCommand && !run.finishing) {
@@ -1141,7 +1152,7 @@ export class DictationStore extends Store<{
         run.cleanedText = undefined;
         this.provisionalText = undefined;
       }
-      run.heardSpeech = false;
+      this.heardSpeech = false;
       // No audio crosses this acoustic boundary, even during a long quiet period.
       run.chunks = [];
       run.samples = 0;
@@ -1229,7 +1240,17 @@ export class DictationStore extends Store<{
   /** Detected speech may still be waiting for its first transcription. Silence is not a draft. */
   hasSpeechToFinish(id: string): boolean {
     const run = this.utterance;
-    return !!run && run.target.id === id && (run.heardSpeech || !!run.rawText.trim());
+    return !!run && run.target.id === id && (this.heardSpeech || !!run.rawText.trim());
+  }
+  hasPendingSpeech(owner: string) {
+    const target = this.target;
+    return target?.submissionOwner?.() === owner && this.hasSpeechToFinish(target.id);
+  }
+  submissionStatus(owner: string) {
+    if (this.phase === "finishing" && this.submission?.target.submissionOwner?.() === owner)
+      return "pending";
+    if (this.phase === "error" && this.failedSubmissionOwner === owner) return "failed";
+    return undefined;
   }
   /** Returns false if focus changed or recognition failed: never submit a truncated draft. */
   finish(id: string): Promise<boolean> {
@@ -1244,24 +1265,15 @@ export class DictationStore extends Store<{
     run.finishing = true;
     this.phase = "finishing";
     this.audioLevel = 0;
+    // Cancellation must release the submit owner even if a shared native call never replies.
+    const stopped = Promise.withResolvers<void>();
+    run.controller.signal.addEventListener("abort", () => stopped.resolve(), { once: true });
+    const timer = setTimeout(() => {
+      if (this.utterance === run)
+        this.reportError(new Error("Dictation timed out. Retry dictation."));
+    }, FINISH_TIMEOUT_MS);
     try {
-      await run.capture?.finish();
-      await run.pending;
-      if (this.utterance !== run) return false;
-      if (
-        !run.target.recognitionOnly ||
-        this.textProcessingMode === "raw" ||
-        run.heardSpeech ||
-        run.rawText.trim()
-      )
-        await this.transcribe(run, true);
-      if (this.utterance !== run) return false;
-      this.endSpeakerRound(run);
-      if (!run.target.recognitionOnly) {
-        await run.cleanupPending;
-        if (this.utterance !== run) return false;
-        await this.clean(run);
-      }
+      await Promise.race([this.drain(run), stopped.promise]);
       if (this.utterance !== run) return false;
       this.endUtterance();
       this.phase = "paused";
@@ -1276,6 +1288,28 @@ export class DictationStore extends Store<{
         this.reportError(error);
       }
       return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  private async drain(run: Utterance) {
+    // Disconnect synchronously, then drain only packets on the captured side of the fence.
+    await run.capture?.finish();
+    if (this.utterance !== run) return;
+    await run.pending;
+    if (this.utterance !== run) return;
+    if (
+      !run.target.recognitionOnly ||
+      this.textProcessingMode === "raw" ||
+      run.samples ||
+      run.needsFinal
+    )
+      await this.transcribe(run, true);
+    if (this.utterance !== run) return;
+    this.endSpeakerRound(run);
+    if (!run.target.recognitionOnly) {
+      await run.cleanupPending;
+      if (this.utterance === run) await this.clean(run);
     }
   }
   resume(id: string) {

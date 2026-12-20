@@ -363,7 +363,15 @@ export function SlashCommandCombobox({
           // Application commands can open another chat's composer.
           document.activeElement?.matches('[role="combobox"]'));
       // Empty Enter is not a send and must not interrupt ongoing dictation.
-      if (!movedOn && (submittedValue?.trim() || document.activeElement !== inputRef.current))
+      // A failed or cancelled dictation send leaves this draft in place for editing.
+      const stillEditing =
+        document.activeElement === inputRef.current &&
+        (dictation?.capturing || dictation?.phase === "error");
+      if (
+        !movedOn &&
+        !stillEditing &&
+        (submittedValue?.trim() || document.activeElement !== inputRef.current)
+      )
         requestAnimationFrame(() => {
           if (dictation?.suppressAutomaticRefocus && document.activeElement !== focusAtSubmit)
             return;

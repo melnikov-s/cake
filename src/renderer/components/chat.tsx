@@ -154,6 +154,33 @@ const Usage = observer(function Usage({ store }: { store: ChatStore }) {
   );
 });
 
+// Local to the composer: not a delivered message or an admitted queue entry.
+const DictationSubmission = observer(function DictationSubmission({ store }: { store: ChatStore }) {
+  const status = store.dictationSubmissionStatus;
+  if (!status) return null;
+  if (status === "failed")
+    return (
+      <div
+        role="alert"
+        className="mb-2 rounded-md bg-background px-3 py-2 text-sm text-destructive"
+      >
+        Not sent. Dictation didn’t finish. Review the draft or retry dictation.
+      </div>
+    );
+  return (
+    <div
+      role="status"
+      data-slot="pending-dictation"
+      className="mb-2 ml-auto flex w-fit max-w-full items-center gap-3 rounded-xl border border-hairline bg-user-message px-3 py-2 text-user-message-foreground"
+    >
+      {store.draft.trim() && <span className="truncate text-sm">{store.draft}</span>}
+      <span className="shrink-0 text-xs text-muted-foreground">
+        Send pending · Finishing dictation…
+      </span>
+    </div>
+  );
+});
+
 export const Chat = observer(function Chat({
   store,
   transcriptBehavior,
@@ -219,7 +246,8 @@ export const Chat = observer(function Chat({
     return () => lifetime.abort();
   }, [store, store.id]);
   const submitMessage = async (value?: string, origin?: ComposerSubmitOrigin | "voice") => {
-    const canSend = store.canSubmitValue(value) && !store.editingMessage;
+    if (store.dictationSubmissionStatus === "pending") return;
+    const canSend = store.canSubmitDraft(value ?? store.draft) && !store.editingMessage;
     const focusAtSubmit = document.activeElement;
     const parkFocus = composerFocusRef.current?.shouldParkFocus();
     const plainEnter = origin === "composer-enter";
@@ -323,6 +351,7 @@ export const Chat = observer(function Chat({
         {store.contextInspector?.memoryNotice && (
           <ChatMemoryNotice store={store.contextInspector} />
         )}
+        <DictationSubmission store={store} />
         <ChatComposer
           className={embedded ? "chat-embedded-workbench-composer" : undefined}
           configuration={composerConfiguration}

@@ -61,10 +61,14 @@ export const microphone: Microphone = {
       const processor = new AudioWorkletNode(context, "cake-dictation-pcm");
       const silent = context.createGain();
       silent.gain.value = 0;
-      const discardPending = () =>
+      const flush = (close: boolean) =>
         new Promise<void>((resolve) => {
           if (stopped) return resolve();
-          flushes.push(resolve);
+          flushes.push(() => {
+            // Seal the stream at the worklet acknowledgement, not a later continuation.
+            if (close) stop();
+            resolve();
+          });
           processor.port.postMessage("flush");
         });
       processor.port.onmessage = (event: MessageEvent<unknown>) => {
@@ -79,12 +83,11 @@ export const microphone: Microphone = {
       signal.throwIfAborted();
       return {
         stop,
-        discardPending,
+        discardPending: () => flush(false),
         async finish() {
           if (stopped) return;
           source.disconnect();
-          await discardPending();
-          stop();
+          await flush(true);
         },
       };
     } catch (error) {
