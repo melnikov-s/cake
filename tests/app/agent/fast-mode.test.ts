@@ -129,6 +129,7 @@ it("does not expose or apply Fast mode without a model", () => {
 describe("served speed", () => {
   const opus = { provider: "anthropic", id: "claude-opus-5-5" };
   const luna = { provider: "openai-1m", id: "gpt-6-luna" };
+  const codex = { provider: "openai-codex", id: "gpt-6.3-astra" };
   const messageStart = (usage: object) => ({
     type: "message_start",
     message: { id: "msg", usage: { input_tokens: 1, output_tokens: 1, ...usage } },
@@ -141,9 +142,9 @@ describe("served speed", () => {
     });
   const feed = (observe: ReturnType<typeof observeFastModeResponse>, data: unknown) =>
     Option.map(decodeFastModeResponseEvent(data), observe);
-  const completed = (service_tier?: string) => ({
+  const completed = (service_tier?: string | null) => ({
     type: "response.completed",
-    response: { id: "resp", ...(service_tier ? { service_tier } : {}) },
+    response: { id: "resp", ...(service_tier === undefined ? {} : { service_tier }) },
   });
 
   it("reads Anthropic usage.speed from message_start", () => {
@@ -165,6 +166,62 @@ describe("served speed", () => {
     expect(served(luna, completed("default"))).toBe("standard");
     expect(served(luna, completed())).toBeUndefined();
     expect(served(luna, { type: "response.output_text.delta" })).toBeUndefined();
+  });
+
+  it("notices an unconfirmed Codex tier once per model across Fast requests", () => {
+    const warn = vi.fn();
+    for (const tier of ["default", "default", "auto", "unknown"]) {
+      expect(served(codex, completed(tier))).toBe("unconfirmed");
+      const observe = observeFastModeResponse({ ...codex }, warn);
+      feed(observe, completed(tier));
+      feed(observe, completed(tier));
+    }
+    expect(warn.mock.calls).toEqual([
+      [
+        "[Fast mode] openai-codex/gpt-6.3-astra: Fast mode requested; provider did not confirm the processing tier.",
+      ],
+    ]);
+    feed(observeFastModeResponse({ ...codex, id: "gpt-5.5" }, warn), completed("default"));
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenLastCalledWith(expect.stringContaining("openai-codex/gpt-5.5"));
+
+    // An earlier notice must never suppress a confirmed fallback.
+    for (let i = 0; i < 2; i++) {
+      const observe = observeFastModeResponse(codex, warn);
+      feed(observe, completed("standard"));
+      feed(observe, completed("standard"));
+    }
+    expect(warn).toHaveBeenCalledTimes(4);
+    expect(warn).toHaveBeenLastCalledWith(expect.stringContaining("served at standard speed"));
+  });
+
+  it.each(["flex", "scale", "ultrafast"])(
+    "names the explicit Codex %s tier instead of claiming standard speed",
+    (tier) => {
+      const warn = vi.fn();
+      feed(observeFastModeResponse(codex, warn), completed(tier));
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(`provider reported the ${tier} tier`),
+      );
+    },
+  );
+
+  it("stays quiet for confirmed Fast, absent and null Codex tiers", () => {
+    const warn = vi.fn();
+    for (const tier of ["priority", "fast", undefined, null]) {
+      expect(served(codex, completed(tier))).toBe(tier ? "fast" : undefined);
+      feed(observeFastModeResponse(codex, warn), completed(tier));
+    }
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each(["openai", "openai-1m"])("still warns on every %s default fallback", (provider) => {
+    const warn = vi.fn();
+    const model = { ...luna, provider };
+    feed(observeFastModeResponse(model, warn), completed("default"));
+    feed(observeFastModeResponse(model, warn), completed("default"));
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("served at standard speed"));
   });
 
   it("warns once when a Fast request falls back silently", () => {
@@ -312,11 +369,14 @@ it.each([
       headers: { "content-type": "text/event-stream" },
     });
   });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   const result = await durableModels(runtime, () => fast).completeSimple(
     model,
     normalizeContext({ messages: [{ role: "user", content: "Hello", timestamp: 1 }] }),
     { fetch, transport: "sse", maxRetries: 0 },
   );
+  expect(warn).not.toHaveBeenCalled();
+  warn.mockRestore();
   expect(result.stopReason, result.errorMessage).toBe("stop");
   expect(fetch).toHaveBeenCalledTimes(1);
   const request = new Request(...fetch.mock.calls[0]!);

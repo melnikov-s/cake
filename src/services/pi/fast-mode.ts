@@ -120,22 +120,18 @@ const OpenAIResponseCompleted = Schema.Struct({
   response: Schema.Struct({ service_tier: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
 });
 
-/** The raw provider stream events that report the speed actually served. */
+/** Raw provider events that can include processing tier information. */
 export const FastModeResponseEvent = Schema.Union([AnthropicMessageStart, OpenAIResponseCompleted]);
 export type FastModeResponseEvent = typeof FastModeResponseEvent.Type;
 export const decodeFastModeResponseEvent = Schema.decodeUnknownOption(FastModeResponseEvent);
 
 const OPENAI_FAST_SERVICE_TIERS = new Set(["priority", "fast"]);
 
-/**
- * Reads the speed the provider actually served. Returns undefined when the event
- * does not report it for this model. Routing proxies fall back to standard-speed
- * capacity without an error, so this is the only reliable signal.
- */
+/** A missing tier or unrelated event is not a signal about this request. */
 export function servedFastModeSpeed(
   model: FastModeModel | undefined,
   event: FastModeResponseEvent,
-): "fast" | "standard" | undefined {
+): "fast" | "standard" | "flex" | "scale" | "ultrafast" | "unconfirmed" | undefined {
   const protocol = fastModeProtocol(model);
   if (event.type === "message_start")
     return protocol === "anthropic-speed"
@@ -144,18 +140,21 @@ export function servedFastModeSpeed(
         : "standard"
       : undefined;
   const tier = event.response.service_tier;
-  // Some backends omit the tier; only an explicit non-fast tier is a fallback.
   if (protocol !== "openai-service-tier" || tier === undefined || tier === null) return undefined;
-  return OPENAI_FAST_SERVICE_TIERS.has(tier) ? "fast" : "standard";
+  if (OPENAI_FAST_SERVICE_TIERS.has(tier)) return "fast";
+  if (model?.provider !== "openai-codex" || tier === "standard") return "standard";
+  if (tier === "flex" || tier === "scale" || tier === "ultrafast") return tier;
+  // Codex reports "default" for both priority and ordinary requests. Neither
+  // that placeholder nor an unknown tier confirms what was served.
+  return "unconfirmed";
 }
 
 export type FastModeWarn = (message: string) => void;
 
-/**
- * Observes one Fast-mode request's stream and warns once if the provider served
- * it at standard speed. Fast mode costs twice as much and counts toward premium
- * budgets, so a silent fallback should be visible in the logs.
- */
+// Once per process across Pi request paths, bounded by the Codex Fast model allowlist.
+const notifiedCodexModels = new Set<string>();
+
+/** Observe one Fast request. Confirmed fallbacks still warn on each request. */
 export function observeFastModeResponse(
   model: FastModeModel,
   warn: FastModeWarn = (message) => console.warn(message),
@@ -166,9 +165,18 @@ export function observeFastModeResponse(
     const speed = servedFastModeSpeed(model, event);
     if (speed === undefined) return;
     settled = true;
-    if (speed === "standard")
+    if (speed === "fast") return;
+    const prefix = `[Fast mode] ${model.provider}/${model.id}`;
+    if (speed === "unconfirmed") {
+      if (notifiedCodexModels.has(model.id)) return;
+      notifiedCodexModels.add(model.id);
+      warn(`${prefix}: Fast mode requested; provider did not confirm the processing tier.`);
+    } else if (speed === "standard") {
       warn(
-        `[Fast mode] ${model.provider}/${model.id} was requested in Fast mode but served at standard speed; the provider or proxy fell back silently.`,
+        `${prefix} was requested in Fast mode but served at standard speed; the provider or proxy fell back silently.`,
       );
+    } else {
+      warn(`${prefix}: Fast mode requested; provider reported the ${speed} tier.`);
+    }
   };
 }
