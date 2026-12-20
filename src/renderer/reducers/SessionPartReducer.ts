@@ -75,6 +75,7 @@ export function messageSnapshots(
               backgroundInputId: part.backgroundInputId,
               incompleteResponse: part.incompleteResponse,
               topicTitle: part.topicTitle,
+              projectChatInput: part.projectChatInput,
             }
           : null),
         responseToTurnIds: part.responseToTurnIds,

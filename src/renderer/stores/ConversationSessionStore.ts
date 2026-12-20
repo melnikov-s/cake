@@ -60,6 +60,7 @@ type ConfigurationCapabilities = Omit<
 
 interface ConversationChatCapabilities {
   selectedTodoId?: ChatStoreProps["selectedTodoId"];
+  canReplyToTodo?(id: string): boolean;
   sendQueuedToSideChat?(sessionId: string, partId: string): Promise<void>;
   contextUsage?: boolean;
   estimatedContextUsage?: boolean;
@@ -344,7 +345,9 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
         this.composerStore.draftStore.addReplyContext(
           name,
           text,
-          id ? { sessionId: this.sessionId, id } : undefined,
+          id && capabilities.canReplyToTodo?.(id) !== false
+            ? { sessionId: this.sessionId, id }
+            : undefined,
         ),
       addAnnotation: (annotation) => this.composerStore.draftStore.annotationDraft.add(annotation),
       updateAnnotation: (id, update) =>

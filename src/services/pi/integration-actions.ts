@@ -1,3 +1,4 @@
+import { ProjectChatTopic } from "../../contracts/cake-chats/project-chat-topic";
 import { Effect, Schema } from "effect";
 import { CakeChatMemoryHealRequest } from "../../contracts/cake-chats/memory-heal";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
@@ -64,6 +65,8 @@ export function piActions(handle: CakeSessionHandle) {
         optional(Schema.decodeUnknownSync(ProjectSessionPresentationMode), presentation),
         optional(Schema.decodeUnknownSync(ConversationResponseMode), response),
       ),
+    convertTopic: ([topic]) =>
+      handle.convertTopic?.(Schema.decodeUnknownSync(ProjectChatTopic)(topic)),
     setUserMessageMarkdown: ([id, markdown]) =>
       handle.setUserMessageMarkdown(string(id), boolean(markdown)),
     queueCommand: ([command]) => handle.queueCommand(string(command)),

@@ -71,6 +71,7 @@ import type { RequestInspection } from "./request-inspection";
 import { openDurableChatEngine } from "./durable-chat-engine";
 import {
   TaskAttributionDoc,
+  convertProjectChatTopic,
   TASK_ATTRIBUTION_INSTRUCTIONS,
   PROJECT_WORK_INSTRUCTIONS,
   PROJECT_VOICE_INSTRUCTIONS,
@@ -735,6 +736,9 @@ export async function createDurableCakeChatRuntime(
           (await tx.doc(UserMessagePresentationDoc, engine.root.id)).overrides,
           undefined,
           (await tx.doc(TaskAttributionDoc, engine.root.id)).inputs,
+          undefined,
+          undefined,
+          projectChat,
         ),
       BACKGROUND_CONTEXT,
     );
@@ -998,6 +1002,7 @@ export async function createDurableCakeChatRuntime(
           live?.generation?.message
             ? { id: `live-${live.run?.taskId}`, message: live.generation.message }
             : undefined,
+          projectChat,
         );
         const agent = await tx.doc(AgentDoc, engine.root.id);
         const { paused: queuePaused, items } = await queuedState(tx);
@@ -1228,6 +1233,13 @@ export async function createDurableCakeChatRuntime(
       await submission.wait(BACKGROUND_CONTEXT);
     },
     ...queueOperations,
+    async convertTopic(topic) {
+      if (disposed || !projectChat || !options.createTopicTodo)
+        throw new Error("Only available in Project Chat");
+      const id = await convertProjectChatTopic(engine.root, topic, options.createTopicTodo);
+      publish();
+      return id;
+    },
     async setUserMessageMarkdown(entryId, markdown) {
       if (disposed) throw new Error("The Cake runtime has been disposed");
       await setDurableUserMessageMarkdown(engine.root, entryId, markdown);

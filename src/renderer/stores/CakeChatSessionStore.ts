@@ -200,6 +200,18 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
   get todos(): ProjectTodosStore {
     return createStore(ProjectTodosStore, {
       conversationId: this.sessionId,
+      topicConverted: (inputIds, todoId) => {
+        // Durable refreshes the live page. Earlier originals are a window-local projection.
+        this.model.earlierParts.forEach((part, index) => {
+          if (
+            part.kind === "text" &&
+            part.projectChatInput &&
+            inputIds.includes(part.projectChatInput.id) &&
+            !part.taskTodoId
+          )
+            this.model.earlierParts[index] = { ...part, taskTodoId: todoId };
+        });
+      },
       list: () => {
         if (this.sessionId === CAKE_CHAT_SESSION_ID) {
           const owner = this.props.cakeChatTodos?.();
@@ -539,6 +551,10 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
         history: this.history,
         commands: () => this.model.commands,
         selectedTodoId: () => this.todos.focusedItems[0]?.id,
+        canReplyToTodo: this.isProjectChat
+          ? (id) =>
+              !!this.todos.value?.items.some((todo) => todo.id === id && todo.state === "open")
+          : undefined,
         placeholder: () => {
           if (this.todos.focusedItems.length) return "Reply about this to-do…";
           return this.sessionId.startsWith("project-chat:")

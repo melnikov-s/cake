@@ -14,6 +14,7 @@ export type IntegrationAction =
   | "steerQueuedMessage"
   | "sendQueuedMessageNow"
   | "editMessage"
+  | "convertTopic"
   | "setUserMessageMarkdown"
   | "queueCommand"
   | "inspectSession"

@@ -663,6 +663,10 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           ),
           { signal: input.signal },
         ),
+      createTopicTodo: owningProjectChat
+        ? async (title) =>
+            (await run(projectTodos.create(owningProjectChat.path, { title, description: "" }))).id
+        : undefined,
       cakeChatTodos: companion
         ? undefined
         : () =>

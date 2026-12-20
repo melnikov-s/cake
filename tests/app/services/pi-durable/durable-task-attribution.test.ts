@@ -32,6 +32,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { openDurableChatEngine } from "../../../../src/services/pi-durable/durable-chat-engine";
 import {
   prepareTaskAttribution,
+  convertProjectChatTopic,
   TaskAttributionDoc,
   prepareProjectWork,
   TASK_ATTRIBUTION_INSTRUCTIONS,
@@ -679,6 +680,44 @@ it("persists first, continued and unlinked subject changes across pages and SQLi
     );
   expect(headings(older.parts)).toEqual([["user", "Button copy"]]);
   expect(headings(latest.parts)).toEqual([["user", "Release timing"]]);
+  const projected = await readDurableOriginalPage(
+    reopened.engine.root,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    (await reopened.doc())?.inputs,
+    undefined,
+    undefined,
+    true,
+  );
+  const inputIds = Object.keys((await reopened.doc())!.inputs).slice(0, 2);
+  expect(projected.parts[0]).toMatchObject({
+    role: "assistant",
+    projectChatInput: {
+      id: inputIds[1],
+      title: "Button copy",
+      earlierIds: [inputIds[0]],
+    },
+  });
+  const create = vi.fn(async () => A);
+  const topic = { title: "Button copy", inputIds };
+  expect(await convertProjectChatTopic(reopened.engine.root, topic, create)).toBe(A);
+  await expect(convertProjectChatTopic(reopened.engine.root, topic, create)).rejects.toThrow(
+    /changed/,
+  );
+  expect(create).toHaveBeenCalledTimes(1);
+  await reopened.close();
+  const converted = await fixture(database);
+  const after = await converted.page();
+  expect(after.parts[0]).toMatchObject({ role: "assistant", taskTodoId: A });
+  expect(after.parts.at(-1)).toMatchObject({ role: "assistant", taskTodoId: null });
+  expect(Object.values((await converted.doc())!.inputs).map((input) => input.todoId)).toEqual([
+    A,
+    A,
+    null,
+  ]);
+  expect(converted.requests).toHaveLength(0);
   expect(latest.parts[0]).toMatchObject({ role: "assistant", topicTitle: null });
   expect(reopened.requests).toHaveLength(0);
 });

@@ -24,6 +24,8 @@ import { ConversationMarkdownProvider } from "./conversation-markdown-provider";
 import { TranscriptSelectionActions } from "./transcript-selection-actions";
 import { TranscriptVisibilityContext } from "./transcript-visibility-context";
 import { FullscreenTranscriptContext } from "./fullscreen-transcript-context";
+import { MarginRail } from "./ui/margin-rail";
+import { ChatIcon, PlusIcon, TodoIcon } from "./ui/icons";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { LoadingState } from "@/components/ui/loading-state";
@@ -92,7 +94,7 @@ function revealMargin(list: LegendListRef, key: string) {
     const row = state.data[i] as TranscriptRow;
     if (row.kind === "section-end") break;
     if (row.kind === "task-heading")
-      return row.section?.title
+      return row.section?.title && !row.section.sticky
         ? selectionRevealMargin
         : selectionRevealMargin + state.sizeAtIndex(i);
   }
@@ -101,7 +103,7 @@ function revealMargin(list: LegendListRef, key: string) {
 // LegendList paint containment would clip the heading’s existing narrow-pane
 // outdent and keyboard rings. Relax it only for header containers; isolate their z-order.
 const scrollerClassName =
-  "transcript isolate @container/transcript outline-none h-full w-full max-w-full min-h-0 min-w-0 overflow-x-hidden overflow-y-auto [overflow-anchor:none] [&_:has(>[data-slot=task-section-header])]:[contain:layout_style]!";
+  "transcript isolate @container/transcript outline-none h-full w-full max-w-full min-h-0 min-w-0 overflow-x-hidden overflow-y-auto [overflow-anchor:none] [&_:has(>[data-transcript-section-anchor-id])]:[contain:layout_style]!";
 
 type TranscriptRow = TranscriptPresentationRow<TranscriptItem>;
 const transcriptRowsMatch = transcriptRowsEqual(sameTranscriptItem);
@@ -316,7 +318,7 @@ export const ChatTranscript = observer(function ChatTranscript({
   const projectChat = isProjectChatSessionId(store.id);
   const hasEarlier = Boolean(history?.hasMore || history?.loading);
   const sections = projectChat
-    ? projectChatPassages(allItems, hasEarlier)
+    ? projectChatPassages(allItems, hasEarlier, taskSections?.sections)
     : transcriptTopicSections(
         allItems,
         taskSections?.sections.map((section) =>
@@ -327,17 +329,20 @@ export const ChatTranscript = observer(function ChatTranscript({
   const sectionViews = sections.map((section, index) => {
     if (!section) return undefined;
     const todoId =
-      section.todoId && availableTodos.has(section.todoId) ? section.todoId : undefined;
+      projectChat || (section.todoId && availableTodos.has(section.todoId))
+        ? section.todoId
+        : undefined;
     if (!todoId && !section.title) return undefined;
     const key = JSON.stringify([store.id, allItemKeys[section.startIndex], todoId]);
     return {
       ...section,
+      sticky: projectChat,
       todoId,
       key,
       // Defer covered folding changes, including newly attributed sections.
       // Expanding previously hidden rows can also virtualize away the owner.
       expanded:
-        !todoId ||
+        (!projectChat && !todoId) ||
         ((presentedFullscreens ? uncoveredExpansion.current.get(allItemKeys[index]!) : undefined) ??
           behavior.todos?.transcriptSectionExpanded(key, todoId) ??
           true),
@@ -423,9 +428,11 @@ export const ChatTranscript = observer(function ChatTranscript({
   if (projectChat && !focused && !presentedFullscreens) {
     for (const rowIndex of stickyIndices) {
       const { kind, key, section } = rows[rowIndex]!;
-      if (kind !== "task-heading" || !section?.todoId) continue;
-      const todo = availableTodos.get(section.todoId);
-      if (todo) timelineMarks.push({ key, todo, rowIndex });
+      if (kind !== "task-heading" || !section) continue;
+      const todo = section.todoId ? availableTodos.get(section.todoId) : undefined;
+      const title = todo?.title ?? section.title ?? section.fallbackTitle;
+      if (title)
+        timelineMarks.push({ key, todo, title, kind: section.todoId ? "todo" : "topic", rowIndex });
     }
   }
   const resultItemIndex = resultPartId
@@ -488,15 +495,22 @@ export const ChatTranscript = observer(function ChatTranscript({
     initiallyFollowing: !restoredScrollPosition || restoredScrollPosition.kind === "bottom",
   });
   const { followEnd, stopFollowing } = follow;
+  const timelineTarget = useRef<string | undefined>(undefined);
   const jumpFromTimeline = (mark: TimelineMark) => {
+    timelineTarget.current = mark.key;
+    const section = rows[mark.rowIndex]?.section;
+    if (section && !section.expanded) behavior.todos?.expandTranscriptSection(section.key);
     store.transcriptInteraction.clearMessageSelection();
     store.transcriptInteraction.cancelResultReveal();
     stopFollowing();
-    void listRef.current?.scrollToKey({
-      key: mark.key,
-      animated: false,
-      viewPosition: 0,
-      viewOffset: 0,
+    const list = listRef.current;
+    if (!list) return;
+    const target = { key: mark.key, animated: false, viewPosition: 0 };
+    void list.scrollToKey(target).then(() => {
+      // The jump resolves before the newly mounted rows finish measuring.
+      // Keep the destination, not the old viewport's anchor, until reader input.
+      if (timelineTarget.current === target.key && list === listRef.current)
+        list.anchorVisibleContent({ key: target.key });
     });
   };
   // The opening position belongs to this list's mount; later movement is the reader's or an
@@ -727,14 +741,20 @@ export const ChatTranscript = observer(function ChatTranscript({
         <div
           aria-hidden
           className={
-            section?.title ? (index === 0 ? "h-px" : "h-4") : section?.expanded ? "h-8" : "h-1"
+            section?.title && !section.sticky
+              ? index === 0
+                ? "h-px"
+                : "h-4"
+              : section?.expanded
+                ? "h-8"
+                : "h-1"
           }
           data-slot="task-section-space"
         />
       );
     if (row.kind === "section-end")
       return <div aria-hidden className="h-px" data-slot="task-section-end" />;
-    if (row.kind === "task-heading" && section?.title && !section.todoId)
+    if (row.kind === "task-heading" && !projectChat && section?.title && !section.todoId)
       return (
         <div data-slot="topic-section-header" className="mx-auto w-full max-w-3xl min-w-0 pb-3">
           <h3 className="border-b border-hairline-subtle/75 pb-2 text-sm leading-snug font-semibold wrap-anywhere">
@@ -742,30 +762,73 @@ export const ChatTranscript = observer(function ChatTranscript({
           </h3>
         </div>
       );
-    if (row.kind === "task-heading" && section?.todoId && behavior.todos)
+    if (row.kind === "task-heading" && section) {
+      const todos = behavior.todos;
+      const title = section.title ?? section.fallbackTitle;
+      const toggle = todos && (() => todos.toggleTranscriptSection(section.key, section.todoId));
       return (
         <div
-          data-slot="task-section-header"
+          data-slot={section.todoId ? "task-section-header" : "topic-section-header"}
           data-transcript-item-index={index}
-          data-transcript-section-anchor-id={transcriptAnchorId(item)}
+          data-transcript-section-anchor-id={transcriptAnchorId(item) ?? item.id}
           // Only a collapsed section disclosure removes the gap; the heading's label picker
           // popover trigger also carries aria-expanded (81947630).
           className="bg-background pb-3 has-[[data-slot=task-section-disclosure][aria-expanded=false]]:pb-0"
         >
-          <div className="mx-auto w-full max-w-3xl min-w-0 [&_[data-slot=task-section-label]]:mb-0 [&_[data-slot=task-section-label]]:bg-background">
-            <TaskSectionRail
-              todoId={section.todoId}
-              start
-              headingOnly
-              topicTitle={section.title}
-              editable={behavior.todos.ownsConversation(store.id)}
-              todos={behavior.todos}
-              expanded={section.expanded}
-              onToggle={() => behavior.todos?.toggleTranscriptSection(section.key, section.todoId!)}
-            />
+          <div className="mx-auto w-full max-w-3xl min-w-0 [&_[data-slot=task-section-label]]:mb-0 [&_[data-slot=conversation-section-label]]:mb-0 [&_[data-slot=task-section-label]]:bg-background">
+            {section.todoId && availableTodos.has(section.todoId) && todos ? (
+              <TaskSectionRail
+                todoId={section.todoId}
+                start
+                headingOnly
+                topicTitle={section.title}
+                editable={todos.ownsConversation(store.id)}
+                todos={todos}
+                expanded={section.expanded}
+                onToggle={toggle}
+              />
+            ) : (
+              title && (
+                <MarginRail
+                  title={title}
+                  start
+                  showRail={false}
+                  label={
+                    <span
+                      className="grid size-6 shrink-0 place-items-center text-muted-foreground"
+                      title={section.todoId ? "To-do" : "Topic"}
+                    >
+                      {section.todoId ? <TodoIcon /> : <ChatIcon />}
+                    </span>
+                  }
+                  completion={
+                    !section.todoId &&
+                    section.inputIds &&
+                    todos?.ownsConversation(store.id) && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={
+                          todos.busy ||
+                          (store.streaming && section.key === sectionViews.at(-1)?.key)
+                        }
+                        onClick={() => void todos.convertTopic(title, section.inputIds!)}
+                        className="ml-auto h-6 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                      >
+                        <PlusIcon size={12} />
+                        Make to-do
+                      </Button>
+                    )
+                  }
+                  expanded={section.expanded}
+                  onToggle={toggle}
+                />
+              )
+            )}
           </div>
         </div>
       );
+    }
     return (
       <FullscreenTranscriptContext value={fullscreenTranscript}>
         {projectChat &&
@@ -773,7 +836,8 @@ export const ChatTranscript = observer(function ChatTranscript({
           section.expanded &&
           isTranscriptHumanTurn(item) &&
           item.topicTitle &&
-          item.topicTitle !== availableTodos.get(section.todoId)?.title && (
+          item.topicTitle !==
+            (availableTodos.get(section.todoId)?.title ?? section.fallbackTitle) && (
             <h3
               data-slot="topic-section-header"
               className="mx-auto w-full max-w-3xl min-w-0 pb-3 text-sm leading-snug font-semibold wrap-anywhere"
@@ -902,6 +966,7 @@ export const ChatTranscript = observer(function ChatTranscript({
             maintainScrollAtEndThreshold={0}
             maintainVisibleContentPosition={{ data: true, size: true }}
             onUserScroll={() => {
+              timelineTarget.current = undefined;
               readerApproached.current = true;
               store.transcriptInteraction.cancelResultReveal();
             }}

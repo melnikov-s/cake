@@ -1141,6 +1141,11 @@ export function createSessionRuntimeHandle(input: {
               message: "Message editing is unavailable",
             }),
           ),
+    convertTopic: (topic) =>
+      call("convertTopic", (runtime) => {
+        if (!runtime.convertTopic) throw new Error("Only available in Project Chat");
+        return runtime.convertTopic(topic);
+      }),
     setUserMessageMarkdown: (entryId, renderAsMarkdown) =>
       call("setUserMessageMarkdown", (runtime) =>
         runtime.setUserMessageMarkdown(entryId, renderAsMarkdown),

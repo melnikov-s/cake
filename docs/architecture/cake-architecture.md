@@ -748,10 +748,14 @@ is a refactoring signal, not precedent.
   null). It updates settled identity-only attribution, never originals or the to-do itself;
   pending turns, non-user entries and entries outside the owning conversation are rejected.
   Known incoming session/subagent/exact-message associations are projected without a model call.
-  A Topic can span several to-dos. Its title stays in the reading flow; it shows a to-do link
-  only when the Topic identifies a single to-do. The Scroll Navigator refers to chronological
-  to-do sections, not the existing Transcript timeline of topic, message and activity marks.
-  Legacy to-do sections use a pinned header. These headings read the current to-do title and completion state live, without a
+  In Project Chat, each loaded section has a pinned Topic or To-do heading and a
+  chronological Scroll Navigator stop. Confirmed tasks retain their identity even
+  outside the loaded list. Other discussions use the saved subject or a short
+  label from the original and split at subject changes or twelve human turns.
+  Make to-do validates the original inputs, creates a project item and records
+  the assignment in Durable. Replies inherit those inputs, not adjacent reports.
+  Other chats retain their existing topic and legacy to-do presentation.
+  Loaded to-do headings read the current title and completion state live, without a
   status subtitle, and sit above their messages,
   with a modest outdent from the centered reading column, bounded by the transcript's left inset,
   without a border alongside the heading. The continuation rule begins below

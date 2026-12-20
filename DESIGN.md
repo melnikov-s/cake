@@ -115,18 +115,20 @@ multi-conversation split. Reuse these layouts rather than imposing a second shel
 The global drop-down Cake Chat and Quake terminal retain their separate behavior.
 
 Only permanent Project Chat has a left-gutter timeline. Each tick jumps to one
-contiguous to-do discussion in loaded history; returning to a task adds another
-tick. Hover and keyboard focus reveal the actual to-do title. The same title
-stays pinned across topic changes and background reports until the discussion
-changes or a human turn is unassigned. The rail fits as many marks as its height allows and slides through loaded sections with the reading position. The transcript pager owns earlier history. Opening a to-do row shows that conversation and assigns new messages to it until the user switches or chooses All messages. The row chevron controls details independently.
+contiguous Topic or To-do in loaded history; returning to a task adds another
+tick. Hover and keyboard focus reveal its title. The reading position keeps the
+current heading pinned across replies and background reports. A Topic has no
+task state; Make to-do explicitly links its original turns and replies to new
+work. A known task outside the loaded list keeps a read-only heading. The rail fits as many marks as its height allows and slides through loaded sections with the reading position. The transcript pager owns earlier history. Opening a to-do row shows that conversation and assigns new messages to it until the user switches or chooses All messages. The row chevron controls details independently.
 A genuine subject change starts a topic whether or not it has a linked to-do.
 Follow-ups stay under the same heading. Topic detection uses the normal reply;
 it does not create or assign a to-do. Project and global Cake Chat, their native
 Durable Side Chats, and the Session Assistant save topic metadata in Durable.
 Ordinary Pi Sessions (including managed Project Sessions) and their Side Chats
 save titles as presentation entries in the Pi branch. The Global Sessions
-picker opens these same Project Sessions. Unlabelled history gets one opening label when the real start is loaded and retains existing task
-sections. An open to-do conversation keeps its single-task view without an
+picker opens these same Project Sessions. Project Chat also titles sliced-in
+history and bounds untitled stretches at twelve human turns. Other chats retain
+one opening label when the real start is loaded and existing task sections. An open to-do conversation keeps its single-task view without an
 overview rail; external terminals and non-Chat readers do not show this rail.
 
 Separate panes with single-pixel hairline borders (`border-border/65` to

@@ -51,6 +51,7 @@ export class Message extends Model {
   taskTodoId: string | null | undefined;
   taskAttributionPending: boolean | undefined;
   topicTitle: string | null | undefined;
+  projectChatInput: Extract<UiPart, { kind: "text" }>["projectChatInput"];
   name: string | undefined;
   command: string | undefined;
   excludeFromContext: boolean | undefined;
@@ -131,6 +132,7 @@ export class Message extends Model {
         this.taskTodoId = part.taskTodoId;
         this.taskAttributionPending = part.taskAttributionPending;
         this.topicTitle = part.topicTitle;
+        this.projectChatInput = part.projectChatInput;
         return true;
       case "skill":
         this.piId = part.entryId;
@@ -261,6 +263,7 @@ export class Message extends Model {
           response: this.response,
           ...(this.taskTodoId === undefined ? null : { taskTodoId: this.taskTodoId }),
           ...(this.taskAttributionPending ? { taskAttributionPending: true } : null),
+          ...(this.projectChatInput ? { projectChatInput: this.projectChatInput } : null),
           ...(this.topicTitle !== undefined ? { topicTitle: this.topicTitle } : null),
         };
       case "skill":

@@ -4206,7 +4206,7 @@ const chatTopicTimeline = (longHistory = false): VisualCaptureScenario => ({
       "Back to the toggle: what should the tooltip say?",
       "Use the same wording for the tooltip.",
     ];
-    const titles = [
+    const titles: (string | null)[] = [
       "Workspace toggle copy",
       "Right-hand layouts",
       "Keyboard focus after closing Workspace",
@@ -4217,9 +4217,18 @@ const chatTopicTimeline = (longHistory = false): VisualCaptureScenario => ({
     if (longHistory) {
       for (let i = 0; i < 48; i++) {
         text.push(text[i % 2 ? 0 : 4]!, text[i % 2 ? 1 : 5]!);
-        tasks.push(i % 2 ? copy.id : todo.id);
+        // First historical association is no longer in the open list.
+        tasks.push(i === 0 ? "00000000-0000-4000-8000-000000000090" : i % 2 ? copy.id : todo.id);
         titles.push(`Workspace review ${i + 1}`);
       }
+      text.push(
+        "How should we describe the shortcut?",
+        "Mention Escape in the tooltip.",
+        "What about touch screens?",
+        "Keep the touch label short.",
+      );
+      tasks.push(null, null);
+      titles.push("Shortcut hints", null);
     }
     await seedDurableChat(
       join(paths.cakeHome, "pi", "project-chats", sha256(paths.project)),
@@ -4268,8 +4277,7 @@ const chatTopicTimeline = (longHistory = false): VisualCaptureScenario => ({
 
 const stickyTaskHeadings: VisualCaptureScenario = {
   name: "project-chat-sticky-task-headings",
-  description:
-    "Virtualized task headings stick through long sections and clear for unlabelled turns",
+  description: "Virtualized task and topic headings stick through long sections",
   states: ["default"],
   async seed(paths, theme) {
     await projectChatTodos.seed(paths, theme);

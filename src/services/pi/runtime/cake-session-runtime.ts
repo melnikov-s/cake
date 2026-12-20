@@ -25,6 +25,7 @@ import { savedSessionModel } from "./saved-session-model";
 import { createCakeSessionRuntimeSubscription } from "./cake-session-runtime-subscription";
 import { installPiTranscriptTopics } from "./pi-transcript-topics";
 import { shutdownDiagnostics, shutdownResource } from "../../diagnostics/shutdown-diagnostics";
+import type { ProjectChatTopic } from "../../../contracts/cake-chats/project-chat-topic";
 import type { ProjectTodo } from "../../../contracts/projects/project-todos";
 import type { IdleCompactionResult } from "../../../contracts/project-sessions/session-compaction";
 
@@ -213,6 +214,7 @@ export interface CakeSessionRuntimeOptions {
   cakeChatSystemPrompt?(scope?: "side-chat"): string;
   /** Live list for background turn attribution. */
   cakeChatTodos?(): readonly ProjectTodo[];
+  createTopicTodo?(title: string): Promise<string>;
   /** Attach a proven original to this chat's own list, independently of agent edits. */
   onCakeChatTodoResponse?(todoId: string, ref: string, score: number): Promise<void>;
   /** Durable calls this only for committed, consumed input, never send preparation or queued rows. */
@@ -354,6 +356,7 @@ export interface CakeSessionRuntime {
     presentationMode?: ProjectSessionPresentationMode,
     responseMode?: ConversationResponseMode,
   ): Promise<void>;
+  convertTopic?(topic: ProjectChatTopic): Promise<string>;
   setUserMessageMarkdown(entryId: string, renderAsMarkdown: boolean): Promise<void>;
   compact(instructions?: string): Promise<void>;
   compactMemory?(): Promise<void>;

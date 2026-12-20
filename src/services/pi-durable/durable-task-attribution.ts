@@ -17,6 +17,7 @@ import {
 } from "../pi/runtime/task-attribution-presentation";
 import { PendingTodoResponses } from "./durable-todo-responses";
 import type { JsonObject } from "../../contracts/serialization/json-contract";
+import type { ProjectChatTopic } from "../../contracts/cake-chats/project-chat-topic";
 import { transcriptTitle } from "../../utils/transcript-title";
 
 /** Identity-only presentation metadata. Originals remain the only transcript. */
@@ -43,6 +44,71 @@ export const TaskAttributionDoc = defineDoc<{
   checkpointWhen: () => false,
   initial: () => ({ inputs: {} }),
 });
+
+/** A user action, not inference or a model-facing operation. Serialize with other
+ * attribution changes and validate the complete set before creating any work. */
+export async function convertProjectChatTopic(
+  conversation: Conversation,
+  topic: ProjectChatTopic,
+  create: (title: string) => Promise<string>,
+) {
+  let created: string | undefined;
+  try {
+    return await conversation.commit(async (tx) => {
+      const doc = await tx.doc(TaskAttributionDoc, conversation.id);
+      for (const key of topic.inputIds) {
+        const id = Number(key);
+        if (!Number.isSafeInteger(id)) throw new Error("Invalid Project Chat entry");
+        // SAFETY: Durable entry IDs are positive safe integers validated above and at admission.
+        const entry = await tx.entry(id as EntryId);
+        const message = entry?.model?.find((part) => part.role === "user");
+        if (entry?.conversationId !== conversation.id || entry.kind !== "pi.user" || !message)
+          throw new Error("This discussion is no longer available.");
+        const input = durableInputPresentation(
+          typeof message.content === "string"
+            ? message.content
+            : message.content
+                .flatMap((part) => (part.type === "text" ? [part.text] : []))
+                .join("\n"),
+        );
+        const previous = doc.inputs[key];
+        if (
+          !isTopicHumanInput(input.text, input.internal) ||
+          input.subagentReport ||
+          previous?.todoId ||
+          previous?.pending ||
+          (!previous &&
+            (input.attribution ||
+              (input.internal?._tag === "UserWithReminders" && input.internal.selectedTodoId)))
+        )
+          throw new Error("This discussion changed. Check its current to-do before trying again.");
+      }
+      // Only the local project list write runs here. No model, tool dispatch or transcript edits.
+      const todoId = await create(topic.title);
+      created = todoId;
+      for (const key of topic.inputIds) {
+        const previous = doc.inputs[key];
+        doc.inputs[key] = {
+          ...previous,
+          pending: false,
+          todoId,
+          ...(key === topic.inputIds[0]
+            ? { topicTitle: previous?.topicTitle || topic.title }
+            : null),
+        };
+        if (doc.topic?.through === Number(key)) doc.topic.todoId = todoId;
+      }
+      return todoId;
+    }, BACKGROUND_CONTEXT);
+  } catch (error) {
+    if (created)
+      throw new Error(
+        "The to-do was created, but its discussion could not be linked. Check To-dos before retrying.",
+        { cause: error },
+      );
+    throw error;
+  }
+}
 
 export const TASK_ATTRIBUTION_INSTRUCTIONS =
   "## Per-turn transcript topics and to-do attribution\n" +

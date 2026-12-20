@@ -240,6 +240,7 @@ export function sessionCommands(
     sendQueuedMessageNow: (id) =>
       update("sendQueuedMessageNow", [id], id ? queue?.sendNow?.bind(queue, id) : undefined),
     editMessage: (...args) => send("editMessage", ...args),
+    convertTopic: (topic) => command("convertTopic", Schema.String, [topic]),
     setUserMessageMarkdown: (...args) => send("setUserMessageMarkdown", ...args),
     queueCommand: (input) => command("queueCommand", QueuedSessionCommandReceipt, [input]),
     inspectSession: (query) => command("inspectSession", Schema.Json, [query]),

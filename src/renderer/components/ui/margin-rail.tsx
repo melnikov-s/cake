@@ -21,7 +21,7 @@ export function MarginRail({
   label?: ReactNode;
   completion?: ReactNode;
   start: boolean;
-  onOpen(): void;
+  onOpen?(): void;
   expanded: boolean;
   onToggle?(): void;
   showRail?: boolean;
@@ -42,7 +42,7 @@ export function MarginRail({
       )}
       {start && (
         <div
-          data-slot="task-section-label"
+          data-slot={onOpen ? "task-section-label" : "conversation-section-label"}
           className={cn(
             "group/task-heading col-start-1 row-start-1 mb-3 -ml-3 flex min-w-0 items-center gap-1.5 border-b border-hairline-subtle/75 pb-2",
             topicTitle &&
@@ -55,22 +55,28 @@ export function MarginRail({
             </h3>
           )}
           {label}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpen();
-            }}
-            title={`Show in To-do: ${title}`}
-            aria-label={`Show in To-do: ${title}`}
-            className={cn(
-              "h-auto min-w-0 justify-start whitespace-normal px-0 py-0.5 text-left text-xs font-medium leading-snug text-muted-foreground hover:bg-transparent hover:text-foreground hover:underline",
-              topicTitle && "shrink-0 rounded-sm border border-hairline-subtle px-1.5",
-            )}
-          >
-            <span className="min-w-0 wrap-anywhere">{topicTitle ? "To-do" : title}</span>
-          </Button>
+          {onOpen ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpen();
+              }}
+              title={`Show in To-do: ${title}`}
+              aria-label={`Show in To-do: ${title}`}
+              className={cn(
+                "h-auto min-w-0 justify-start whitespace-normal px-0 py-0.5 text-left text-xs font-medium leading-snug text-muted-foreground hover:bg-transparent hover:text-foreground hover:underline",
+                topicTitle && "shrink-0 rounded-sm border border-hairline-subtle px-1.5",
+              )}
+            >
+              <span className="min-w-0 wrap-anywhere">{topicTitle ? "To-do" : title}</span>
+            </Button>
+          ) : (
+            <h3 className="min-w-0 text-xs leading-snug font-medium wrap-anywhere text-muted-foreground">
+              {title}
+            </h3>
+          )}
           {completion}
           {onToggle && (
             <IconButton
@@ -80,7 +86,10 @@ export function MarginRail({
               ariaLabel={title}
               aria-expanded={expanded}
               onClick={onToggle}
-              className="ml-auto size-6 text-muted-foreground/75 hover:text-foreground"
+              className={cn(
+                "size-6 text-muted-foreground/75 hover:text-foreground",
+                (onOpen || !completion) && "ml-auto",
+              )}
             >
               <ChevronIcon className={cn(!expanded && "-rotate-90")} />
             </IconButton>

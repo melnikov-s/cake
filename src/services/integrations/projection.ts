@@ -83,6 +83,7 @@ function displayPart(value: UiPart): UiPart {
         "scheduled",
         "taskTodoId",
         "topicTitle",
+        "projectChatInput",
         "taskAttributionPending",
         "crossSession",
       ]);

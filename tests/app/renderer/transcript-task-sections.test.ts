@@ -83,13 +83,72 @@ it("keeps Project Chat passages independent of topic changes and incoming report
     undefined,
     "A",
   ]);
-  expect(sections.flatMap((s, i) => (s?.start ? [i] : []))).toEqual([0, 5, 6, 9]);
+  expect(sections.flatMap((s, i) => (s?.start ? [i] : []))).toEqual([0, 5, 6, 7, 9]);
   const page = projectChatPassages(groupTranscriptParts(parts.slice(1)), true);
   expect(page[0]).toMatchObject({ start: true, todoId: "A" });
   expect(page.slice(1, 4).every((s) => !s?.start)).toBe(true);
-  expect(projectChatPassages(groupTranscriptParts(parts.slice(2, 4)), true).every((s) => !s)).toBe(
-    true,
-  );
+  expect(
+    projectChatPassages(groupTranscriptParts(parts.slice(2, 4)), true).every((s) => !!s.title),
+  ).toBe(true);
+});
+
+it("keeps the topic on follow-ups, streaming, activity and pending until the original is confirmed", () => {
+  const parts: UiPart[] = [
+    { ...user("1", null), topicTitle: "Release timing" },
+    answer("reply"),
+    { ...user("2"), subagentReport: researchOrigin },
+    { ...user("3", null), topicTitle: null },
+    answer("second"),
+    { ...user("4"), taskAttributionPending: true },
+    { ...answer("typing"), status: "streaming", taskAttributionPending: true },
+  ];
+  const project = () =>
+    projectChatPassages(
+      [...groupTranscriptParts(parts), { kind: "loading-state", id: "wait" }],
+      false,
+    );
+  expect(project().every((section) => section.title === "Release timing")).toBe(true);
+  expect(project().filter((s) => s.start)).toHaveLength(1);
+  expect(project()[0]?.inputIds).toBeUndefined();
+  parts[5] = user("4", "confirmed");
+  parts[6] = { ...answer("typing"), status: "streaming", taskTodoId: "confirmed" };
+  expect(project().filter((s) => s.start)).toMatchObject([
+    { title: "Release timing", inputIds: ["1", "3"] },
+    { todoId: "confirmed", fallbackTitle: "4" },
+  ]);
+  expect(
+    project()
+      .slice(5)
+      .every((s) => s.todoId === "confirmed"),
+  ).toBe(true);
+  parts.push({ ...user("5"), taskAttributionPending: true }, answer("prose"));
+  expect(project().at(-1)).toMatchObject({ title: "5", todoId: undefined });
+});
+
+it("bounds untitled history by turns, keeps pairs intact and splits on real titles or exact owners", () => {
+  const parts = Array.from({ length: 121 }, (_, i) => [
+    user(String(i + 1)),
+    answer("response " + i),
+  ]).flat();
+  const project = () => projectChatPassages(groupTranscriptParts(parts), false);
+  const sections = project();
+  expect(sections.filter((s) => s.start)).toHaveLength(11);
+  expect(
+    sections.every(
+      (s, i) => !!s.title && (i % 2 === 0 || s.startIndex === sections[i - 1]?.startIndex),
+    ),
+  ).toBe(true);
+  expect(project()).toEqual(sections);
+  parts[6] = { ...user("4"), topicTitle: "A different subject" };
+  parts[9] = { ...answer("different owner"), taskTodoId: "archived" };
+  parts[11] = { ...answer("not linked"), taskTodoId: null };
+  expect(project()[6]).toMatchObject({ start: true, title: "A different subject" });
+  expect(project()[9]).toMatchObject({
+    start: true,
+    todoId: "archived",
+    fallbackTitle: "different owner",
+  });
+  expect(project()[11]?.todoId).toBeUndefined();
 });
 
 it("starts one section at each A → B → A transition, not on follow-ups or status updates", () => {

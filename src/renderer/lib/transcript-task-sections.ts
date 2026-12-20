@@ -1,5 +1,6 @@
 import type { TranscriptItem } from "../components/chat-transcript-items";
 
+import { PROJECT_CHAT_TOPIC_TURNS } from "../../contracts/cake-chats/project-chat-topic";
 import { transcriptTitle } from "../../utils/transcript-title";
 
 interface TopicSection {
@@ -8,6 +9,9 @@ interface TopicSection {
   startIndex: number;
   /** A conversational heading. Legacy to-do headings have no title override. */
   title?: string;
+  /** Display-only fallback when the linked item isn't in the open list. */
+  fallbackTitle?: string;
+  inputIds?: readonly string[];
 }
 
 export function isTranscriptHumanTurn(
@@ -75,47 +79,103 @@ export function transcriptTopicSections(
   return sections;
 }
 
-/** Project Chat navigation follows human discussions, not topic titles or linked
- * source cards. Only an off-page opener needs a reply to recover its identity. */
-export function projectChatPassages(items: readonly TranscriptItem[], hasEarlier: boolean) {
-  let current: string | undefined;
+function passageTitle(item: TranscriptItem) {
+  if (item.kind === "text") {
+    return (
+      transcriptTitle(item.topicTitle || item.text) ||
+      item.userContent?.find((part) => part.kind === "attachment")?.name ||
+      "Shared content"
+    );
+  }
+  if (item.kind === "context") return transcriptTitle(item.text) || item.title || "Shared context";
+  if (item.kind === "tool") return item.name || "Tool activity";
+  if (item.kind === "attachment") return item.name || "Shared attachment";
+  if (item.kind === "loading-state") return "Preparing reply";
+  return "Project activity";
+}
+
+/** Project Chat titles every loaded row. A reply can recover its off-page
+ * owner, but a report/source link never changes the human discussion. */
+export function projectChatPassages(
+  items: readonly TranscriptItem[],
+  hasEarlier: boolean,
+  sources?: readonly { todoId: string | undefined }[],
+) {
+  const sections: TopicSection[] = [];
   let startIndex = 0;
-  let continuation = hasEarlier;
-  let firstHuman = !hasEarlier;
-  return items.map((item, index): TopicSection | undefined => {
-    let todoId = current;
-    let title: string | undefined;
-    if (isTranscriptHumanTurn(item)) {
-      continuation = false;
-      todoId =
-        item.deliveryState || item.taskAttributionPending
-          ? undefined
-          : (item.taskTodoId ?? undefined);
-      if (!todoId)
-        title =
-          item.topicTitle ??
-          (firstHuman && item.topicTitle === undefined ? transcriptTitle(item.text) : undefined);
-      firstHuman = false;
-    } else if (item.kind === "context" && item.taskTodoId) {
-      continuation = false;
-      firstHuman = false;
-      todoId = item.taskTodoId;
-    } else if (
-      continuation &&
+  let todoId: string | undefined;
+  let title = "";
+  let turns = 0;
+  let reports = 0;
+  let inputs: string[] = [];
+  let convertible = true;
+  let atEdge = hasEarlier;
+  let discussion = false;
+
+  const finish = (end: number) => {
+    for (let i = startIndex; i < end; i++) {
+      const start = i === startIndex;
+      sections.push({
+        start,
+        startIndex,
+        todoId,
+        ...(todoId ? { fallbackTitle: title } : { title }),
+        ...(start && !todoId && convertible && inputs.length ? { inputIds: inputs } : null),
+      });
+    }
+  };
+  items.forEach((item, index) => {
+    const human = isTranscriptHumanTurn(item);
+    const marker = item.kind === "context" && !!item.taskTodoId;
+    const reply =
       item.kind === "text" &&
       item.role === "assistant" &&
       !item.crossSession &&
       !item.subagentReport &&
-      !item.agentSource &&
-      item.taskTodoId !== undefined
-    ) {
-      continuation = false;
-      todoId = item.taskTodoId ?? undefined;
+      !item.agentSource;
+    const incoming = item.kind === "text" && !human && !reply;
+    const original = human || reply ? item.projectChatInput : undefined;
+    const edge = atEdge && (human || reply);
+    const pending = (human || reply) && (item.deliveryState || item.taskAttributionPending);
+    const exactReply = reply && (original || item.taskTodoId !== undefined || pending);
+    // A standalone run of reports has no human context to preserve. Its
+    // exact source links may label those rows, never a later human turn.
+    let next = todoId;
+    if (marker) next = item.taskTodoId;
+    else if (human || exactReply) next = pending ? undefined : (item.taskTodoId ?? undefined);
+    else if (!discussion) next = sources?.[index]?.todoId;
+    if (human || marker || reply) discussion = true;
+    const change =
+      next !== todoId ||
+      (!next &&
+        human &&
+        (!!item.topicTitle?.trim() || turns === 0 || turns >= PROJECT_CHAT_TOPIC_TURNS)) ||
+      (!next && incoming && reports >= PROJECT_CHAT_TOPIC_TURNS);
+    // Activity preceding a sliced-in reply belongs under the recovered heading too.
+    const recover = edge && reply && startIndex === 0 && !todoId;
+    if (!index || change || recover) {
+      if (!recover) {
+        finish(index);
+        startIndex = index;
+      }
+      todoId = next;
+      title = (edge && original?.title) || passageTitle(item);
+      inputs = edge ? [...(original?.earlierIds ?? [])] : [];
+      turns = inputs.length;
+      reports = 0;
+      convertible = true;
     }
-    if (current !== todoId || title) startIndex = index;
-    current = todoId;
-    return todoId || title ? { todoId, startIndex, start: index === startIndex, title } : undefined;
+    if (human || marker || reply) atEdge = false;
+    if (incoming && !turns) reports++;
+    if (!todoId && (human || (edge && reply && original))) {
+      turns++;
+      const id = original?.id ?? (human ? item.entryId : undefined);
+      if (pending || !id || !/^[1-9]\d*$/.test(id)) convertible = false;
+      else inputs.push(id);
+    }
   });
+  finish(items.length);
+  return sections;
 }
 
 /** Contiguous task attribution, not a regrouped/reordered transcript. */

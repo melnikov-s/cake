@@ -1,3 +1,5 @@
+import { PROJECT_CHAT_TOPIC_TURNS } from "../../contracts/cake-chats/project-chat-topic";
+import { transcriptTitle } from "../../utils/transcript-title";
 import { taskDiscussionPartId } from "../../contracts/cake-chats/cake-chat-identity";
 import { ASSISTANT_CONTEXT_ENTRY } from "./durable-assistant-context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -13,7 +15,7 @@ import { Schema } from "effect";
 import type { AssistantMessage, UserMessage } from "@earendil-works/pi-durable-ai";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
-import { isAutomaticInput } from "../pi/runtime/internal-input-projection";
+import { isAutomaticInput, isTopicHumanInput } from "../pi/runtime/internal-input-projection";
 import type { InterviewEntry } from "../../contracts/interviews/interview";
 import { durableToolInterview, withDurableToolInterview } from "./durable-side-chat-interviews";
 import { internalInputEntryType } from "../pi/runtime/internal-input-projection";
@@ -80,7 +82,7 @@ export interface DurableLiveProjection {
 
 type ResponseIdentity = Pick<
   Extract<UiPart, { kind: "text" }>,
-  "taskTodoId" | "taskAttributionPending" | "backgroundInputId"
+  "taskTodoId" | "taskAttributionPending" | "backgroundInputId" | "projectChatInput"
 >;
 
 function liveResponseProjector(identity: ResponseIdentity) {
@@ -159,6 +161,7 @@ export async function readDurableOriginalPage(
   > = {},
   originalHistoryThrough?: number,
   liveResponse?: DurableLiveResponse,
+  projectChat = false,
 ): Promise<{ parts: UiPart[]; cursor?: string; live?: DurableLiveProjection }> {
   // SAFETY: the cursor holds a validated entry ID; Pi enforces the conversation's fork bounds.
   let next = cursor === undefined ? undefined : (decodeHistoryCursor(cursor) as EntryId);
@@ -268,6 +271,7 @@ export async function readDurableOriginalPage(
     // Attribute replies from originals, not neighboring UI rows or model-context copies.
     // Look beyond a page edge without projecting or retaining the preceding history.
     const discussions = new Map<string, Extract<UiPart, { kind: "context" }>>();
+    let atPageEdge = projectChat && page.earlier !== undefined;
     const identityForInput = (message: UserMessage, entryId: string): ResponseIdentity => {
       const input = durableInputPresentation(
         typeof message.content === "string"
@@ -295,6 +299,45 @@ export async function readDurableOriginalPage(
       )
         return input.responseMode === "voice" ? { backgroundInputId: entryId } : {};
       const attribution = attributions[entryId];
+      let owner: ResponseIdentity = {};
+      if (projectChat && isTopicHumanInput(input.text, input.internal)) {
+        // A page can start with the reply or a follow-up. Recover the bounded
+        // preceding topic from identity metadata, never by loading more originals.
+        const earlierIds: string[] = [];
+        let title = attribution?.topicTitle;
+        if (atPageEdge && !title && attribution) {
+          for (const key in attributions) {
+            if (Number(key) >= Number(entryId)) break;
+            const previous = attributions[key]!;
+            if (
+              previous.todoId !== attribution.todoId ||
+              previous.topicTitle ||
+              earlierIds.length === PROJECT_CHAT_TOPIC_TURNS
+            ) {
+              earlierIds.length = 0;
+              title = previous.topicTitle;
+            }
+            if (previous.todoId !== attribution.todoId) title = undefined;
+            else if (!previous.todoId) earlierIds.push(key);
+          }
+          if (earlierIds.length === PROJECT_CHAT_TOPIC_TURNS) {
+            earlierIds.length = 0;
+            title = undefined;
+          }
+        }
+        owner = {
+          projectChatInput: {
+            id: entryId,
+            ...(atPageEdge
+              ? {
+                  title: title || transcriptTitle(input.text),
+                  earlierIds,
+                }
+              : null),
+          },
+        };
+        atPageEdge = false;
+      }
       // The original is visible before provider preparation creates the attribution doc.
       // Settled metadata still allows explicit historical corrections.
       if (
@@ -302,12 +345,12 @@ export async function readDurableOriginalPage(
         input.internal?._tag === "UserWithReminders" &&
         input.internal.selectedTodoId !== undefined
       )
-        return { taskTodoId: input.internal.selectedTodoId };
+        return { ...owner, taskTodoId: input.internal.selectedTodoId };
       return attribution?.pending || (!attribution && input.attribution)
-        ? { taskAttributionPending: true as const }
+        ? { ...owner, taskAttributionPending: true as const }
         : attribution
-          ? { taskTodoId: attribution.todoId }
-          : {};
+          ? { ...owner, taskTodoId: attribution.todoId }
+          : owner;
     };
     let responseIdentity: ResponseIdentity = {};
     const chronological = page.items.slice().reverse();

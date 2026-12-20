@@ -2,6 +2,7 @@ import { computed, observable, snapshot, Store } from "r-state-tree";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import { classifyProjectTodos, type ProjectTodoCategory } from "../lib/classify-project-todos";
 import {
+  PROJECT_TODO_TITLE_LIMIT,
   isCakeChatTodoScope,
   projectTodoCategory,
   projectTodoProjectReference,
@@ -113,6 +114,7 @@ function createResultIndexer() {
 
 export class ProjectTodosStore extends Store<{
   conversationId?: string;
+  topicConverted?(inputIds: readonly string[], todoId: string): void;
   list(): TodoListSource | undefined;
   /** Other authoritative lists shown only in global Cake Chat. */
   registeredLists?(): readonly TodoListSource[] | undefined;
@@ -673,15 +675,47 @@ export class ProjectTodosStore extends Store<{
     }
     this.paneRequest = { id: item.id, scroll, focus };
   }
-  transcriptSectionExpanded(key: string, todoId: string) {
+  async convertTopic(title: string, inputIds: readonly string[]) {
+    const source = this.source;
+    if (source?.chat !== "Project Chat" || this.busy || this.signal.aborted) return;
+    this.busy = true;
+    this.error = undefined;
+    try {
+      const id = await ClientContext.consume(this)!.projectTodos.convertTopic(
+        // The display helper counts code points; the mutation limit is UTF-16.
+        {
+          scope: source.scope,
+          topic: {
+            title: title.slice(0, PROJECT_TODO_TITLE_LIMIT).toWellFormed().trimEnd(),
+            inputIds,
+          },
+        },
+        { signal: this.signal },
+      );
+      if (!this.signal.aborted) this.props.topicConverted?.(inputIds, id);
+    } catch (error) {
+      if (!this.signal.aborted) {
+        this.error = describeError(error).message;
+        ToastContext.consume(this)?.show({
+          title: "Could not convert topic",
+          message: this.error,
+          tone: "error",
+        });
+      }
+    } finally {
+      if (!this.signal.aborted) this.busy = false;
+    }
+  }
+  transcriptSectionExpanded(key: string, todoId: string | undefined) {
     return (
-      this.transcriptSections[key] ?? (this.focusedItems.length === 0 || this.isFocused(todoId))
+      this.transcriptSections[key] ??
+      (!todoId || this.focusedItems.length === 0 || this.isFocused(todoId))
     );
   }
   expandTranscriptSection(key: string) {
     this.transcriptSections = { ...this.transcriptSections, [key]: true };
   }
-  toggleTranscriptSection(key: string, todoId: string) {
+  toggleTranscriptSection(key: string, todoId: string | undefined) {
     this.transcriptSections = {
       ...this.transcriptSections,
       [key]: !this.transcriptSectionExpanded(key, todoId),

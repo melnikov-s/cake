@@ -16,10 +16,35 @@ test("Project Chat ticks jump to each A → B → A passage without moving on re
     await expect(timeline).toHaveCount(0);
     await findVisualCaptureScenario("chat-topic-timeline")!.prepare(page, "default");
     const marks = timeline.locator("[data-timeline-mark]");
-    await expect(marks).toHaveCount(3);
+    await expect(marks).toHaveCount(4);
     const first = marks.nth(0);
     const linked = marks.nth(1);
-    const last = marks.nth(2);
+    const topic = marks.nth(2);
+    const last = marks.nth(3);
+    await expect(topic).toHaveAccessibleName("Topic: Release note timing");
+    await topic.click();
+    await expect(topic).toHaveAttribute("aria-current", "location");
+    const heading = transcript.getByRole("heading", { name: "Release note timing" });
+    await expect(heading).toBeInViewport();
+    await transcript.evaluate((el) => {
+      el.scrollTop += 180;
+    });
+    await expect
+      .poll(async () =>
+        Math.round(
+          (await heading
+            .locator('xpath=ancestor::*[@data-slot="topic-section-header"]')
+            .boundingBox())!.y - (await transcript.boundingBox())!.y,
+        ),
+      )
+      .toBe(0);
+    await page.mouse.move(400, 40);
+    await chat.screenshot({ path: info.outputPath("topic-middle.png"), animations: "disabled" });
+    const fold = transcript.getByRole("button", { name: "Release note timing", exact: true });
+    await fold.click();
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await topic.click();
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
     for (const tick of [first, last])
       await expect(tick).toHaveAccessibleName("To-do: Name the Workspace toggle");
     await expect(linked).toHaveAccessibleName("To-do: Restore focus when Workspace closes");
@@ -53,12 +78,13 @@ test("Project Chat ticks jump to each A → B → A passage without moving on re
         [24, 6],
         [20, 4],
         [12, 2],
+        [12, 2],
       ]);
     await expect(linked).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     const colors = await lines.evaluateAll((nodes) =>
       nodes.map((node) => getComputedStyle(node).backgroundColor),
     );
-    expect(colors[0]).toBe(colors[2]);
+    expect(colors[0]).toBe(colors[3]);
     expect(colors[0]).not.toBe(colors[1]);
     await chat.screenshot({ path: info.outputPath("active-hover.png"), animations: "disabled" });
     await transcript.evaluate((element) => {
@@ -147,7 +173,7 @@ test("Project Chat ticks jump to each A → B → A passage without moving on re
       .click();
     await expect(timeline).toHaveCount(0);
     await page.getByRole("button", { name: "All messages", exact: true }).click();
-    await expect(marks).toHaveCount(3);
+    await expect(marks).toHaveCount(4);
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     // Leave the dynamic project sidebar; it intentionally overlays this gutter on hover.
     await page.mouse.move(360, 100);
@@ -171,7 +197,7 @@ test("timeline fills the rail and slides with the current occurrence", async ({}
       );
     const checkWindow = async (index: number, size: number) => {
       await expect(active).toHaveAttribute("data-timeline-index", String(index));
-      const start = Math.round((index * (51 - size)) / 50);
+      const start = Math.round((index * (53 - size)) / 52);
       await expect(timeline.getByRole("button")).toHaveCount(size);
       await expect(marks.first()).toHaveAttribute("data-timeline-index", String(start));
       await expect(marks.last()).toHaveAttribute("data-timeline-index", String(start + size - 1));
@@ -181,14 +207,21 @@ test("timeline fills the rail and slides with the current occurrence", async ({}
     await expect(active).toBeVisible();
     const tall = await capacity();
     expect(tall).toBeGreaterThan(25);
-    expect(tall).toBeLessThan(51);
-    await checkWindow(50, tall);
+    expect(tall).toBeLessThan(53);
+    await checkWindow(52, tall);
     await expect(timeline).toHaveText("");
-    await capture("bottom");
+    await expect(active).toHaveAccessibleName("Topic: Shortcut hints");
+    await expect(transcript.getByRole("heading", { name: "Shortcut hints" })).toBeInViewport();
+    const expectBottom = () =>
+      expect
+        .poll(() => transcript.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+        .toBeLessThan(1);
+    await expectBottom();
+    await capture("topic-bottom");
     await mark(25).click();
     await checkWindow(25, tall);
     await expect(
-      transcript.getByRole("heading", { name: "Workspace review 23", exact: true }),
+      transcript.getByRole("heading", { name: "Workspace review 22", exact: true }),
     ).toBeInViewport();
     await page.setViewportSize({ width: 1440, height: 600 });
     await expect.poll(capacity).toBeLessThan(25);
@@ -208,10 +241,54 @@ test("timeline fills the rail and slides with the current occurrence", async ({}
     });
     await checkWindow(0, small);
     await capture("top");
+    // A historical owner can be outside the loaded open list. It keeps
+    // its identity, but offers neither task edits nor duplicate conversion.
+    await expect(mark(4)).toHaveAccessibleName("To-do: Workspace review 1");
+    await mark(4).click();
+    const historical = transcript
+      .locator('[data-slot="task-section-header"]')
+      .filter({ hasText: "Workspace review 1" });
+    await expect(historical).toBeInViewport();
+    await expect(historical.getByRole("button", { name: "Make to-do" })).toHaveCount(0);
+    await expect(historical.locator('[aria-label^="Show in To-do:"]')).toHaveCount(0);
     await transcript.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
-    await checkWindow(50, small);
+    await checkWindow(52, small);
+    await page.mouse.move(400, 40);
+    const topicHeader = transcript
+      .locator('[data-slot="topic-section-header"]')
+      .filter({ hasText: "Shortcut hints" });
+    await expect(topicHeader).toBeInViewport();
+    await expect(topicHeader.getByRole("checkbox")).toHaveCount(0);
+    await topicHeader.getByRole("button", { name: "Make to-do" }).click();
+    await expect(active).toHaveAccessibleName("To-do: Shortcut hints");
+    const task = transcript.getByRole("button", { name: "Show in To-do: Shortcut hints" });
+    await expect(task).toBeInViewport();
+    await expect(topicHeader).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    await transcript.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    await expect(task).toBeInViewport();
+    await expectBottom();
+    await capture("todo-bottom");
+    await task.click();
+    await page
+      .getByRole("complementary", { name: "Workspace" })
+      .getByRole("button", { name: "Shortcut hints", exact: true })
+      .click();
+    await expect(timeline).toHaveCount(0);
+    await transcript.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    for (const text of [
+      "How should we describe the shortcut?",
+      "What about touch screens?",
+      "Mention Escape in the tooltip.",
+      "Keep the touch label short.",
+    ])
+      await expect(transcript.getByText(text, { exact: true })).toBeAttached();
   });
 });
 

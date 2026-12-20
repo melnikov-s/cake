@@ -881,17 +881,28 @@ it.each(chats)(
           .sort(
             (a, b) => Number(a.dataset.transcriptItemIndex) - Number(b.dataset.transcriptItemIndex),
           )
-          .map((heading) => heading.querySelector("h3")?.textContent);
+          .map((heading) =>
+            kind === "Project Chat"
+              ? heading.querySelector('[aria-label^="Show in To-do:"]')?.textContent
+              : heading.querySelector("h3")?.textContent,
+          );
       const originalTopics = ["Research options", "Fix the build", "Research options"];
       expect(topicTitles()).toEqual(originalTopics);
       await repair(A);
       await waitFor(() =>
         expect(
           screen.getAllByRole("button", { name: "Show in To-do: Research options" }),
-        ).toHaveLength(3),
+        ).toHaveLength(kind === "Project Chat" ? 1 : 3),
       );
-      // Reattributing a turn changes its actual to-do link, not the saved topic boundaries.
-      expect(topicTitles()).toEqual(originalTopics);
+      // Project Chat keeps one rail per contiguous task, retaining a distinct
+      // saved subject inside it. Global chat keeps its original topic headings.
+      if (kind === "Project Chat") {
+        expect(topicTitles()).toEqual(["Research options"]);
+        expect(screen.getByRole("heading", { name: "Fix the build" })).toBeDefined();
+        expect(
+          screen.getByRole("heading", { name: "Unrelated: what is the weather in Oslo?" }),
+        ).toBeDefined();
+      } else expect(topicTitles()).toEqual(originalTopics);
       expect(screen.queryByRole("button", { name: "Show in To-do: Fix the build" })).toBeNull();
       await repair(B);
       await waitFor(() =>

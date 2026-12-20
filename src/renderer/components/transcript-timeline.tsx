@@ -7,7 +7,9 @@ import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 
 export interface TimelineMark {
   key: string;
-  todo: ProjectTodo;
+  todo?: ProjectTodo;
+  title: string;
+  kind: "topic" | "todo";
   rowIndex: number;
 }
 
@@ -66,7 +68,7 @@ export const TranscriptTimeline = observer(function TranscriptTimeline({
     return () => observer.disconnect();
   }, []);
   // Find the last heading at or before the sticky row. The opening spacer
-  // belongs to row 1; unassigned stretches keep their place without selection.
+  // belongs to row 1.
   const heading = row < 0 ? 1 : row;
   let low = 0;
   let high = marks.length;
@@ -93,20 +95,23 @@ export const TranscriptTimeline = observer(function TranscriptTimeline({
     >
       <span ref={measure} aria-hidden className="invisible absolute h-5" />
       {marks.slice(start, start + capacity).map((mark, index) => {
-        const label = mark.todo.title;
-        const { labelId, labels, inheritedLabels } = todos.labelPickerState(mark.todo, false);
-        const color = mergedSessionLabelColor(
-          (labelId ? labels.filter((entry) => entry.id === labelId) : inheritedLabels).map(
-            (entry) => entry.color,
-          ),
-        );
+        const label = mark.title;
+        const picker = mark.todo && todos.labelPickerState(mark.todo, false);
+        const color =
+          picker &&
+          mergedSessionLabelColor(
+            (picker.labelId
+              ? picker.labels.filter((entry) => entry.id === picker.labelId)
+              : picker.inheritedLabels
+            ).map((entry) => entry.color),
+          );
         const isCurrent = mark.rowIndex === heading;
         return (
           <button
             key={mark.key}
             type="button"
-            aria-label={`To-do: ${label}`}
-            data-timeline-mark="todo"
+            aria-label={`${mark.kind === "todo" ? "To-do" : "Topic"}: ${label}`}
+            data-timeline-mark={mark.kind}
             data-timeline-index={start + index}
             aria-current={isCurrent ? "location" : undefined}
             className={`${button} group pointer-events-auto hover:z-10`}

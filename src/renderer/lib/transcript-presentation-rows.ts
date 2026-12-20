@@ -4,6 +4,9 @@ export interface TranscriptSectionView {
   key: string;
   expanded: boolean;
   title?: string;
+  sticky?: boolean;
+  fallbackTitle?: string;
+  inputIds?: readonly string[];
 }
 
 export interface TranscriptPresentationRow<T> {
@@ -28,9 +31,9 @@ export function transcriptPresentationRows<T>(
     const key = keys[index]!;
     const section = sections[index];
     const row = { item, index, section };
-    const sticky = section && !section.title;
+    const sticky = section && (section.sticky || !section.title);
     const previous = sections[index - 1];
-    if (!sticky && previous && !previous.title) {
+    if (!sticky && previous && (previous.sticky || !previous.title)) {
       // An empty sticky sentinel retires the previous label without attributing
       // the unlabelled messages to that task. Keep a measurable (1px) row.
       stickyIndices.push(rows.length);
@@ -75,6 +78,10 @@ function sameSection(
       previous.key === next.key &&
       previous.todoId === next.todoId &&
       previous.title === next.title &&
+      previous.sticky === next.sticky &&
+      previous.fallbackTitle === next.fallbackTitle &&
+      previous.inputIds?.length === next.inputIds?.length &&
+      (!previous.inputIds || previous.inputIds.every((id, i) => id === next.inputIds?.[i])) &&
       previous.start === next.start &&
       previous.expanded === next.expanded)
   );

@@ -2,6 +2,7 @@ import type {
   CakeChatMemoryHealRequest,
   CakeChatMemoryHealResult,
 } from "../../contracts/cake-chats/memory-heal";
+import type { ProjectChatTopic } from "../../contracts/cake-chats/project-chat-topic";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import type { InternalInput } from "../../contracts/conversations/internal-input";
 import type { IdleCompactionResult } from "../../contracts/project-sessions/session-compaction";
@@ -175,6 +176,7 @@ import type { SideChatHistory, SideChatHistoryImport } from "../pi/side-chat-his
 import type { SessionModelSwitchStatus } from "../../contracts/conversations/session-model-switch";
 
 export interface CakeSessionHandle {
+  readonly convertTopic?: (topic: ProjectChatTopic) => Effect.Effect<string, SessionRuntimeError>;
   readonly nativeRef?: string;
   readonly switchModel: (
     configuration: ChatConfiguration,

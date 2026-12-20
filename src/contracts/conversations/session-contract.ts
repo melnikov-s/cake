@@ -367,7 +367,16 @@ export const uiPartSchema = Schema.Union([
     /** Original payload and stable identity while Pi holds this input. */
     /** Presentation-only identity of a human turn and its replies; null is explicitly unmatched. */
     taskTodoId: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isUUID(4)))),
-    /** Unresolved human input starts ungrouped until the conversational agent decides. */
+    /** Original human entry behind Project Chat prose, even live or across a page boundary. */
+    projectChatInput: Schema.optionalKey(
+      Schema.Struct({
+        id: Schema.String,
+        /** On a sliced-in discussion only. Not another topic start. */
+        title: Schema.optionalKey(Schema.String),
+        earlierIds: Schema.optionalKey(Schema.Array(Schema.String)),
+      }),
+    ),
+    /** An unresolved input has no confirmed to-do. */
     taskAttributionPending: Schema.optionalKey(Schema.Boolean),
     /** A title marks an original human topic start; null is within tracked history. */
     topicTitle: Schema.optionalKey(Schema.NullOr(Schema.String)),
