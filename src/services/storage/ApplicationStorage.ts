@@ -1,5 +1,17 @@
 import { Context, Effect, FileSystem, Layer, Path, Schema, Semaphore, Struct } from "effect";
-import { ProjectTodo, ProjectTodos } from "../../contracts/projects/project-todos";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  CAKE_CHAT_TODO_SCOPE,
+  ProjectTodo,
+  ProjectTodos,
+  projectTodoCapacityCheck,
+} from "../../contracts/projects/project-todos";
+import {
+  makeTodoArchive,
+  TODO_ARCHIVE_NAME,
+  type TodoArchive,
+  type TodoArchiveChanges,
+} from "./TodoArchive";
 import { normalizeLeftToolbarPreferences } from "../../utils/left-toolbar-preferences";
 import { clearProjectTodoSelection } from "../../utils/project-todo-selection";
 import {
@@ -24,7 +36,7 @@ import {
   ApplicationWriteError,
 } from "../../contracts/storage/application-storage-errors";
 
-const APPLICATION_DOCUMENT_VERSION = 11;
+const APPLICATION_DOCUMENT_VERSION = 12;
 export const APPLICATION_DOCUMENT_NAME = "application.json";
 
 class ApplicationReadError extends Schema.TaggedError<ApplicationReadError>()(
@@ -72,8 +84,10 @@ export class ApplicationStorage extends Context.Service<
   ApplicationStorage,
   {
     readonly load: () => Effect.Effect<ApplicationLoadResult, ApplicationStorageError>;
+    readonly todoArchive?: TodoArchive;
     readonly save: (
       state: ApplicationStateValue,
+      changes?: TodoArchiveChanges,
     ) => Effect.Effect<void, ApplicationEncodeError | ApplicationWriteError>;
   }
 >()("cake/services/storage/ApplicationStorage") {}
@@ -160,7 +174,7 @@ const ProjectRecordV8 = Schema.Struct({
   todos: Schema.optionalKey(
     Schema.Struct({
       ...ProjectTodos.fields,
-      items: Schema.Array(ProjectTodoV8).check(Schema.isMaxLength(1000)),
+      items: Schema.Array(ProjectTodoV8).check(projectTodoCapacityCheck),
     }),
   ),
 });
@@ -436,10 +450,51 @@ const migrateVersionTen = Effect.fn("ApplicationStorage.migrateVersionTen")(func
   return { ...state, modelPresets };
 });
 
+// V11 and earlier kept completed items inline. Preserve list metadata, including
+// pending reminders; selection repair still runs on startup before publication.
+function migrateVersionEleven(state: ApplicationStateValue, changes: TodoArchiveChanges[]) {
+  function split(scope: string, value: ProjectTodos) {
+    const items = value.items.filter((item) => item.state === "done");
+    if (!items.length) return value;
+    changes.push({ scope, items });
+    return {
+      ...clearProjectTodoSelection(value),
+      archiveRevision: crypto.randomUUID(),
+      items: value.items.filter((item) => item.state === "open"),
+    };
+  }
+  return {
+    ...state,
+    ...(state.cakeChatTodos
+      ? { cakeChatTodos: split(CAKE_CHAT_TODO_SCOPE, state.cakeChatTodos) }
+      : null),
+    projects: state.projects.map((project) =>
+      project.todos ? { ...project, todos: split(project.path, project.todos) } : project,
+    ),
+  };
+}
+
+function archiveRevisions(state: ApplicationStateValue, previous?: ReadonlyMap<string, string>) {
+  const revisions = new Map<string, string>();
+  function include(scope: string, list: ProjectTodos | undefined) {
+    if (list?.items.some((item) => item.state === "done"))
+      throw new Error(`Unexpected inline completed to-do for ${scope}`);
+    if (list?.archiveRevision) revisions.set(scope, list.archiveRevision);
+    else if (previous?.has(scope)) throw new Error(`Missing to-do archive revision for ${scope}`);
+  }
+  include(CAKE_CHAT_TODO_SCOPE, state.cakeChatTodos);
+  for (const project of state.projects) include(project.path, project.todos);
+  return revisions;
+}
+
 const writeError = (stage: AtomicFileStage, cause: unknown) =>
   new ApplicationWriteError({ stage, message: messageOf(cause) });
 
-export const makeApplicationStorageLive = (userDataDirectory: string, promptsDirectory: string) =>
+export const makeApplicationStorageLive = (
+  userDataDirectory: string,
+  promptsDirectory: string,
+  archiveDatabase?: DatabaseSync,
+) =>
   Layer.effect(
     ApplicationStorage,
     Effect.gen(function* () {
@@ -448,9 +503,17 @@ export const makeApplicationStorageLive = (userDataDirectory: string, promptsDir
       const documentPath = path.join(userDataDirectory, APPLICATION_DOCUMENT_NAME);
       const prompts = makeModelPresetPrompts(fileSystem, path, promptsDirectory);
       const lock = yield* Semaphore.make(1);
+      const archiveError = (cause: unknown) =>
+        new ApplicationDecodeError({ message: `To-do archive: ${messageOf(cause)}` });
+      const archive = makeTodoArchive(
+        archiveDatabase ?? path.join(userDataDirectory, TODO_ARCHIVE_NAME),
+        archiveError,
+      );
 
       const saveUnlocked = Effect.fn("ApplicationStorage.save")(function* (
         state: ApplicationStateValue,
+        changes: readonly TodoArchiveChanges[],
+        base = archive.revisions(),
       ) {
         const data = yield* Schema.encodeEffect(ApplicationState)(state).pipe(
           Effect.mapError((cause) => new ApplicationEncodeError({ message: cause.message })),
@@ -460,14 +523,39 @@ export const makeApplicationStorageLive = (userDataDirectory: string, promptsDir
             `${JSON.stringify({ version: APPLICATION_DOCUMENT_VERSION, data }, null, 2)}\n`,
           catch: (cause) => new ApplicationEncodeError({ message: messageOf(cause) }),
         });
-        yield* atomicWriteFile(fileSystem, path, documentPath, content, writeError);
+        const revisions = yield* Effect.try({
+          try: () => archiveRevisions(state, base),
+          catch: (cause) => new ApplicationEncodeError({ message: messageOf(cause) }),
+        });
+        const batches = yield* Effect.forEach(changes, ({ scope, items }) =>
+          Schema.encodeEffect(Schema.Array(ProjectTodo))(items).pipe(
+            Effect.map((items) => ({ scope, items })),
+            Effect.mapError((cause) => new ApplicationEncodeError({ message: cause.message })),
+          ),
+        );
+        if (changes.length) {
+          yield* fileSystem
+            .makeDirectory(userDataDirectory, { recursive: true, mode: 0o700 })
+            .pipe(Effect.mapError((cause) => writeError("write", cause)));
+        }
+        yield* Effect.try({
+          try: () => archive.stage(revisions, batches, base),
+          catch: (cause) => writeError("write", cause),
+        });
+        yield* atomicWriteFile(fileSystem, path, documentPath, content, writeError, {
+          sync: changes.length > 0 && !archiveDatabase,
+          onCommitted: () => archive.publish(revisions),
+        });
       });
 
       const loadUnlocked = Effect.fn("ApplicationStorage.load")(function* () {
         const exists = yield* fileSystem
           .exists(documentPath)
           .pipe(Effect.mapError((cause) => new ApplicationReadError({ message: cause.message })));
-        if (!exists) return { state: defaultApplicationState(), source: "missing" as const };
+        if (!exists) {
+          archive.publish(new Map());
+          return { state: defaultApplicationState(), source: "missing" as const };
+        }
 
         const text = yield* fileSystem
           .readFileString(documentPath)
@@ -512,6 +600,7 @@ export const makeApplicationStorageLive = (userDataDirectory: string, promptsDir
             message: "Application document versions cannot be negative",
           });
 
+        const changes: TodoArchiveChanges[] = [];
         while (version < APPLICATION_DOCUMENT_VERSION) {
           if (version === 0) {
             const legacy = yield* Schema.decodeUnknownEffect(LegacyApplicationState)(data).pipe(
@@ -625,6 +714,14 @@ export const makeApplicationStorageLive = (userDataDirectory: string, promptsDir
               ),
             );
             data = yield* migrateVersionTen(previous, prompts);
+          } else if (version === 11) {
+            const previous = yield* Schema.decodeUnknownEffect(ApplicationState)(data).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ApplicationMigrationError({ fromVersion: 11, message: cause.message }),
+              ),
+            );
+            data = migrateVersionEleven(previous, changes);
           } else
             return yield* new ApplicationMigrationError({
               fromVersion: version,
@@ -660,7 +757,15 @@ export const makeApplicationStorageLive = (userDataDirectory: string, promptsDir
             return { ...project, todos };
           }),
         };
-        if (migrated || repaired) yield* saveUnlocked(state);
+        const revisions = yield* Effect.try({
+          try: () => archiveRevisions(state),
+          catch: archiveError,
+        });
+        if (!migrated)
+          yield* Effect.try({ try: () => archive.verify(revisions), catch: archiveError });
+        if (migrated || repaired)
+          yield* saveUnlocked(state, changes, migrated ? new Map() : revisions);
+        else archive.publish(revisions);
         return { state, source: migrated ? ("migrated" as const) : ("current" as const) };
       });
 
@@ -669,10 +774,11 @@ export const makeApplicationStorageLive = (userDataDirectory: string, promptsDir
       });
       const save = Effect.fn("ApplicationStorage.saveSerialized")(function* (
         state: ApplicationStateValue,
+        changes?: TodoArchiveChanges,
       ) {
-        return yield* lock.withPermits(1)(saveUnlocked(state));
+        return yield* lock.withPermits(1)(saveUnlocked(state, changes ? [changes] : []));
       });
 
-      return ApplicationStorage.of({ load, save });
+      return ApplicationStorage.of({ load, save, todoArchive: archive.reader });
     }),
   );

@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import {
+  CAKE_CHAT_TODO_SCOPE,
+  emptyProjectTodos,
+  type ProjectTodo,
+} from "../../../../src/contracts/projects/project-todos";
 import * as projectTodos from "../../../../src/domain/projects/projectTodos";
 import { upsertProject, setProjectSettings } from "../../../../src/domain/application/application";
 import * as application from "../../../../src/domain/application/application";
@@ -18,6 +24,7 @@ import {
   WorktreeLandingCoordinator,
   WorktreeLandingCoordinatorLive,
 } from "../../../../src/services/worktrees/WorktreeLandingCoordinator";
+import { fullProjectTodos } from "../../helpers/projectTodoHarness";
 import { familyStorageHarness } from "../../helpers/familyStorageHarness";
 import { SubscriptionRef, Stream } from "effect";
 import { observeOperations } from "../../../../src/domain/worktrees/worktreeLandings";
@@ -168,8 +175,12 @@ const withStorage = <A, E>(
 ) =>
   Effect.gen(function* () {
     const fake = yield* makeFakeFileSystem(initial);
+    const db = yield* Effect.acquireRelease(
+      Effect.sync(() => new DatabaseSync(":memory:")),
+      (db) => Effect.sync(() => db.close()),
+    );
     const layer = Layer.merge(
-      makeApplicationStorageLive("data", "/cake/prompts"),
+      makeApplicationStorageLive("data", "/cake/prompts", db),
       makeModelPresetPromptsLive("/cake/prompts"),
     ).pipe(
       Layer.provide(Layer.succeed(FileSystem.FileSystem)(fake.fileSystem)),
@@ -568,7 +579,7 @@ describe("ApplicationStorage", () => {
   );
 
   it.effect("loads a current version envelope", () =>
-    withStorage({ [documentPath]: JSON.stringify({ version: 11, data: current }) }, (storage) =>
+    withStorage({ [documentPath]: JSON.stringify({ version: 12, data: current }) }, (storage) =>
       Effect.gen(function* () {
         const loaded = yield* storage.load();
         assert.strictEqual(loaded.source, "current");
@@ -581,7 +592,7 @@ describe("ApplicationStorage", () => {
     withStorage(
       {
         [documentPath]: JSON.stringify({
-          version: 11,
+          version: 12,
           data: { ...current, trustedProjectPaths: ["/work/cake"] },
         }),
       },
@@ -598,7 +609,7 @@ describe("ApplicationStorage", () => {
     withStorage(
       {
         [documentPath]: JSON.stringify({
-          version: 11,
+          version: 12,
           data: {
             ...current,
             globalCustomInstructions: undefined,
@@ -841,7 +852,7 @@ describe("ApplicationStorage", () => {
                 );
                 const persisted = controls.files.get(documentPath);
                 assert.ok(persisted);
-                assert.deepEqual(JSON.parse(persisted), { version: 11, data: expected });
+                assert.deepEqual(JSON.parse(persisted), { version: 12, data: expected });
                 assert.deepEqual(yield* storage.load(), { source: "current", state: expected });
 
                 // An explicit choice after the one-time transition must not be remapped.
@@ -891,7 +902,7 @@ describe("ApplicationStorage", () => {
               );
               const persistedText = controls.files.get(documentPath);
               assert.ok(persistedText);
-              assert.equal(JSON.parse(persistedText).version, 11);
+              assert.equal(JSON.parse(persistedText).version, 12);
               assert.equal((yield* storage.load()).source, "current");
             }),
         );
@@ -903,7 +914,7 @@ describe("ApplicationStorage", () => {
     withStorage(
       {
         [documentPath]: JSON.stringify({
-          version: 11,
+          version: 12,
           data: {
             ...current,
             cakePrompts: {
@@ -955,6 +966,108 @@ describe("ApplicationStorage", () => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "admits manual and session work past 963 done and 37 open without rewriting history",
+    () => {
+      const scope = "/project";
+      const original = fullProjectTodos();
+      const ref = "cake://session/old-session?message=report";
+      const saved = {
+        ...original,
+        items: original.items.map((item, index) =>
+          index >= 963
+            ? item
+            : {
+                ...item,
+                state: "done" as const,
+                revision: 7,
+                completion: { by: "sessions" as const, revision: 6 },
+                status: "Finished",
+                associations: [
+                  {
+                    kind: "session" as const,
+                    sessionId: `old-session-${index}`,
+                    title: item.title,
+                  },
+                  { kind: "source" as const, ref, title: "Report" },
+                ],
+                responses: { refs: [ref], representative: ref, score: 2 },
+              },
+        ),
+      };
+      const project = {
+        path: scope,
+        name: "Project",
+        addedAt: "2026-01-01T00:00:00Z",
+        lastOpenedAt: "2026-01-01T00:00:00Z",
+        todos: saved,
+      };
+      const bytes = JSON.stringify({ version: 11, data: { ...current, projects: [project] } });
+      return withStorage({ [documentPath]: bytes }, (storage, controls) => {
+        const owner = ApplicationState.layer.pipe(
+          Layer.provide(Layer.succeed(ApplicationStorage)(storage)),
+        );
+        return Effect.gen(function* () {
+          const committed = yield* Effect.gen(function* () {
+            yield* (yield* ApplicationState).initialize();
+            const migrated = JSON.parse(controls.files.get(documentPath) ?? "{}");
+            assert.equal(migrated.version, 12);
+            assert.deepEqual(migrated.data.projects[0].todos.items, saved.items.slice(963));
+            assert.ok(storage.todoArchive);
+            assert.deepEqual(yield* storage.todoArchive.page(scope, undefined, 0, 1000), {
+              total: 963,
+              items: saved.items.slice(0, 963),
+            });
+            const manual = yield* projectTodos.create(scope, {
+              title: "Manual",
+              description: "Work",
+            });
+            yield* Effect.all(
+              [
+                projectTodos.ensureSession(scope, "new-session", "Automatic", ""),
+                projectTodos.ensureSession(scope, "new-session", "Automatic", ""),
+              ],
+              { concurrency: "unbounded" },
+            );
+            const value = yield* projectTodos.list(scope);
+            assert.equal(value.items.length, 39);
+            assert.deepEqual(value.items.slice(0, -1), [...saved.items.slice(963), manual]);
+            assert.deepEqual(value.items.at(-1)?.associations, [
+              { kind: "session", sessionId: "new-session", title: "Automatic" },
+            ]);
+            return value;
+          }).pipe(Effect.provide(owner, { local: true }));
+          yield* Effect.gen(function* () {
+            yield* (yield* ApplicationState).initialize();
+            yield* projectTodos.ensureSession(scope, "new-session", "Retry", "");
+            yield* projectTodos.ensureSession(scope, "old-session-0", "Historical retry", "");
+            assert.deepEqual(yield* projectTodos.list(scope), committed);
+            const oldest = saved.items[0];
+            assert.ok(oldest);
+            assert.deepEqual(yield* projectTodos.read(scope, oldest.id), oldest);
+            yield* projectTodos.reopenRestored(scope, [oldest]);
+            const reloaded = (yield* storage.load()).state.projects[0]?.todos;
+            const reopened = reloaded?.items.find((item) => item.id === oldest.id);
+            assert.equal(reopened?.id, oldest.id);
+            assert.equal(reopened?.revision, 8);
+            assert.equal(reopened?.state, "open");
+            assert.deepEqual(reopened?.associations, oldest.associations);
+            assert.deepEqual(
+              reloaded?.items.filter((item) => item.id !== oldest.id),
+              committed.items,
+            );
+            assert.ok(storage.todoArchive);
+            assert.equal(yield* storage.todoArchive.get(scope, oldest.id), undefined);
+            assert.deepEqual(yield* storage.todoArchive.page(scope, undefined, 0, 1000), {
+              total: 962,
+              items: saved.items.slice(1, 963),
+            });
+          }).pipe(Effect.provide(owner, { local: true }));
+        });
+      });
+    },
   );
 
   it.effect(
@@ -1019,7 +1132,7 @@ describe("ApplicationStorage", () => {
   );
 
   it.effect(
-    "repairs a current-version persisted done selection before publication and durably keeps it cleared on reload",
+    "repairs a v11 persisted done selection before publication and durably keeps it cleared on reload",
     () =>
       withStorage({}, (storage, controls) => {
         const id = "00000000-0000-4000-8000-000000000011";
@@ -1065,7 +1178,9 @@ describe("ApplicationStorage", () => {
           assert.equal(repaired?.selectedId, null);
           assert.equal(repaired?.sequence, 4);
           assert.equal(repaired?.deliveryToken, null);
-          assert.deepEqual(repaired?.items, todos.items);
+          assert.deepEqual(repaired?.items, []);
+          assert.ok(storage.todoArchive);
+          assert.deepEqual(yield* storage.todoArchive.get("/project", id), todos.items[0]);
           assert.deepEqual(repaired?.pending, []);
           assert.deepEqual(
             JSON.parse(controls.files.get(documentPath) ?? "{}").data.projects[0].todos,
@@ -1133,12 +1248,14 @@ describe("ApplicationStorage", () => {
               items: items.map((item) => ({ ...item, description: item.status || item.title })),
             };
             const recovered = loaded.state.projects[0]?.todos;
-            assert.deepEqual(recovered?.items, expected.items);
+            assert.deepEqual(recovered?.items, expected.items.slice(1));
+            assert.ok(storage.todoArchive);
+            assert.deepEqual(yield* storage.todoArchive.get("/project", id), expected.items[0]);
             assert.equal(recovered?.selectedId, null);
             assert.equal(recovered?.sequence, 2);
             assert.equal(recovered?.deliveryToken, null);
             assert.deepEqual(recovered?.pending, []);
-            assert.equal(JSON.parse(controls.files.get(documentPath) ?? "{}").version, 11);
+            assert.equal(JSON.parse(controls.files.get(documentPath) ?? "{}").version, 12);
             assert.deepEqual((yield* storage.load()).state.projects[0]?.todos, recovered);
           }),
       );
@@ -1156,7 +1273,7 @@ describe("ApplicationStorage", () => {
             const persistedText = controls.files.get(documentPath);
             assert.ok(persistedText);
             const persisted = JSON.parse(persistedText);
-            assert.strictEqual(persisted.version, 11);
+            assert.strictEqual(persisted.version, 12);
             assert.ok(!("schemaVersion" in persisted.data));
           }),
         );
@@ -1239,7 +1356,7 @@ describe("ApplicationStorage", () => {
             }
             assert.equal(references[3], undefined);
             const persisted = JSON.parse(controls.files.get(documentPath) ?? "{}");
-            assert.equal(persisted.version, 11);
+            assert.equal(persisted.version, 12);
             assert.deepEqual(persisted.data.modelPresets, loaded.state.modelPresets);
             const firstReference = references[0];
             assert.ok(firstReference);
@@ -1289,10 +1406,10 @@ describe("ApplicationStorage", () => {
         ["{", ApplicationMalformedDocumentError],
         [JSON.stringify({ nope: true }), ApplicationMalformedDocumentError],
         [
-          JSON.stringify({ version: 11, data: { ...current, projects: "invalid" } }),
+          JSON.stringify({ version: 12, data: { ...current, projects: "invalid" } }),
           ApplicationDecodeError,
         ],
-        [JSON.stringify({ version: 12, data: current }), ApplicationUnsupportedVersionError],
+        [JSON.stringify({ version: 13, data: current }), ApplicationUnsupportedVersionError],
         [
           JSON.stringify({ version: 0, data: { schemaVersion: 1, projects: "invalid" } }),
           ApplicationMigrationError,
@@ -1328,6 +1445,91 @@ describe("ApplicationStorage", () => {
           );
         }
       }),
+  );
+
+  it.effect("interrupting a staged to-do batch never exposes uncommitted rows", () =>
+    withStorage({}, (storage, controls) =>
+      Effect.gen(function* () {
+        const archive = storage.todoArchive;
+        assert.ok(archive);
+        const item: ProjectTodo = {
+          id: crypto.randomUUID(),
+          title: "Pending",
+          description: "",
+          status: "",
+          revision: 1,
+          state: "done",
+          associations: [],
+        };
+        controls.interruptWrite = true;
+        const pending = storage.save(
+          {
+            ...current,
+            cakeChatTodos: { ...emptyProjectTodos(), archiveRevision: crypto.randomUUID() },
+          },
+          { scope: CAKE_CHAT_TODO_SCOPE, items: [item] },
+        );
+        const fiber = yield* Effect.forkChild(pending);
+        yield* Deferred.await(controls.writeStarted);
+        assert.equal(yield* archive.get(CAKE_CHAT_TODO_SCOPE, item.id), undefined);
+        yield* Fiber.interrupt(fiber);
+        assert.deepEqual(controls.temporaryFiles(), []);
+        assert.equal((yield* storage.load()).source, "missing");
+        assert.equal(yield* archive.get(CAKE_CHAT_TODO_SCOPE, item.id), undefined);
+      }),
+    ),
+  );
+
+  it.effect(
+    "failed archive migration and later rename errors preserve the prior JSON and visible history",
+    () => {
+      const item: ProjectTodo = {
+        id: crypto.randomUUID(),
+        title: "Previous",
+        description: "",
+        status: "",
+        revision: 1,
+        state: "done",
+        associations: [],
+      };
+      const before = JSON.stringify({
+        version: 11,
+        data: { ...current, cakeChatTodos: { ...emptyProjectTodos(), items: [item] } },
+      });
+      return withStorage({ [documentPath]: before }, (storage, controls) =>
+        Effect.gen(function* () {
+          const archive = storage.todoArchive;
+          assert.ok(archive);
+          controls.failRename = true;
+          assert.equal((yield* Effect.flip(storage.load()))._tag, "ApplicationWriteError");
+          assert.equal(controls.files.get(documentPath), before);
+          assert.equal(yield* archive.get(CAKE_CHAT_TODO_SCOPE, item.id), undefined);
+          controls.failRename = false;
+          const { state } = yield* storage.load();
+          const migrated = controls.files.get(documentPath);
+          const save = (title: string) =>
+            storage.save(
+              {
+                ...state,
+                cakeChatTodos: { ...emptyProjectTodos(), archiveRevision: crypto.randomUUID() },
+              },
+              { scope: CAKE_CHAT_TODO_SCOPE, items: [{ ...item, title, revision: 2 }] },
+            );
+          controls.failRename = true;
+          assert.equal((yield* Effect.flip(save("Aborted")))._tag, "ApplicationWriteError");
+          assert.equal(controls.files.get(documentPath), migrated);
+          assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, item.id), item);
+          assert.deepEqual((yield* storage.load()).state, state);
+          controls.failRename = false;
+          yield* save("Committed");
+          assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, item.id), {
+            ...item,
+            title: "Committed",
+            revision: 2,
+          });
+        }),
+      );
+    },
   );
 
   it.effect("cleans a temporary file when an in-progress write is interrupted", () =>

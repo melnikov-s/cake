@@ -11,7 +11,7 @@ export const atomicWriteFile = Effect.fn("atomicWriteFile")(function* <E>(
   target: string,
   content: string,
   onError: (stage: AtomicFileStage, cause: unknown) => E,
-  options?: { readonly sync: boolean },
+  options?: { readonly sync: boolean; readonly onCommitted?: () => void },
 ) {
   const temporary = `${target}.${crypto.randomUUID()}.tmp`;
 
@@ -35,11 +35,15 @@ export const atomicWriteFile = Effect.fn("atomicWriteFile")(function* <E>(
             : Effect.void,
         ),
         Effect.mapError((cause) => onError("write", cause)),
-        Effect.flatMap(() =>
-          fileSystem
+        Effect.flatMap(() => {
+          const rename = fileSystem
             .rename(file, target)
-            .pipe(Effect.mapError((cause) => onError("rename", cause))),
-        ),
+            .pipe(Effect.mapError((cause) => onError("rename", cause)));
+          // A commit observer must run if rename succeeds, even if interrupted during rename.
+          return options?.onCommitted
+            ? rename.pipe(Effect.andThen(Effect.sync(options.onCommitted)), Effect.uninterruptible)
+            : rename;
+        }),
       ),
     (file) => fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
   ).pipe(

@@ -1,0 +1,333 @@
+import { chmodSync, existsSync } from "node:fs";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import { Effect, Result, Schema } from "effect";
+import {
+  alternateReference,
+  sessionReference,
+} from "../../contracts/project-sessions/session-reference";
+import {
+  ProjectTodo,
+  projectTodoResultKeys,
+  projectTodoSessionIds,
+} from "../../contracts/projects/project-todos";
+import type { ApplicationDecodeError } from "./ApplicationStorage";
+
+export interface TodoArchive {
+  readonly get: (
+    scope: string,
+    id: string,
+  ) => Effect.Effect<ProjectTodo | undefined, ApplicationDecodeError>;
+  readonly bySession: (
+    scope: string,
+    sessionId: string,
+  ) => Effect.Effect<readonly ProjectTodo[], ApplicationDecodeError>;
+  readonly byTargets: (
+    scope: string,
+    keys: readonly string[],
+    limit: number,
+  ) => Effect.Effect<readonly ProjectTodo[], ApplicationDecodeError>;
+  readonly page: (
+    scope: string,
+    query: string | undefined,
+    offset: number,
+    limit: number,
+    includeDetails?: boolean,
+  ) => Effect.Effect<{ items: readonly ProjectTodo[]; total: number }, ApplicationDecodeError>;
+}
+
+export interface TodoArchiveChanges {
+  readonly scope: string;
+  readonly items: readonly ProjectTodo[];
+}
+
+export const TODO_ARCHIVE_NAME = "todo-archive.sqlite";
+
+// application.json is the commit record. Each revision names a list incarnation (not a
+// reusable project path) and a generation. A SQLite commit prepares the next generation
+// without invalidating the old one. Either side of a failed/interrupted JSON replacement
+// is immediately readable, including after restart; there is no post-rename disk work.
+const schema = `
+  CREATE TABLE IF NOT EXISTS revisions (
+    revision TEXT PRIMARY KEY, scope TEXT NOT NULL, list TEXT NOT NULL, generation INTEGER NOT NULL,
+    position INTEGER NOT NULL, total INTEGER NOT NULL, UNIQUE (list, generation)
+  );
+  CREATE TABLE IF NOT EXISTS items (
+    row INTEGER PRIMARY KEY, list TEXT NOT NULL, id TEXT NOT NULL, position INTEGER NOT NULL,
+    added INTEGER NOT NULL, retired INTEGER, title TEXT NOT NULL, description TEXT NOT NULL, reason TEXT, body TEXT NOT NULL,
+    UNIQUE (list, id, added)
+  );
+  CREATE INDEX IF NOT EXISTS archive_order ON items(list, position);
+  CREATE INDEX IF NOT EXISTS archive_added ON items(list, added);
+  CREATE INDEX IF NOT EXISTS archive_retired ON items(list, retired) WHERE retired IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS links (
+    list TEXT NOT NULL, target TEXT NOT NULL, item INTEGER NOT NULL REFERENCES items(row) ON DELETE CASCADE,
+    PRIMARY KEY (list, target, item)
+  );
+  CREATE INDEX IF NOT EXISTS archive_link_item ON links(item);`;
+
+const decodeRevision = Schema.decodeUnknownResult(
+  Schema.Struct({
+    list: Schema.String,
+    generation: Schema.Int,
+    position: Schema.Int,
+    total: Schema.Int,
+  }),
+);
+const decodeItem = Schema.decodeUnknownResult(
+  Schema.Struct({ body: Schema.fromJsonString(ProjectTodo) }),
+);
+
+function revisionOf(db: DatabaseSync, scope: string, revision: string) {
+  const result = decodeRevision(
+    db
+      .prepare(
+        "SELECT list, generation, position, total FROM revisions WHERE revision = ? AND scope = ?",
+      )
+      .get(revision, scope),
+  );
+  if (Result.isFailure(result))
+    throw new Error(`Missing to-do archive revision ${revision} for ${scope}`);
+  return result.success;
+}
+
+function itemOf(row: Record<string, SQLOutputValue>) {
+  const result = decodeItem(row);
+  if (Result.isFailure(result)) throw result.failure;
+  if (result.success.body.state !== "done") throw new Error("Expected a completed archived to-do");
+  return result.success.body;
+}
+
+// Canonical IDs, older 8..64-digit suffixes and collision aliases can be on either
+// side of a lookup. The domain rechecks the bounded bucket with resolveSessionReference.
+function sessionKeys(id: string) {
+  const ref = sessionReference(id, []);
+  const suffix = /^[0-9a-f]{8,64}$/i.test(ref) ? ref.slice(-8).toLowerCase() : ref;
+  return [`owner:${suffix}`, `owner:${alternateReference(id)}`];
+}
+
+function stageList(
+  db: DatabaseSync,
+  change: TodoArchiveChanges,
+  previous: string | undefined,
+  revision: string,
+) {
+  const { scope, items } = change;
+  const base = previous
+    ? revisionOf(db, scope, previous)
+    : { list: revision, generation: 0, position: 0, total: 0 };
+  const { list, generation } = base;
+  // Only the previous delta can be obsolete. Use indexed ranges (including cascading
+  // link cleanup), never replay history or copy all rows to produce a new revision.
+  if (previous) {
+    db.prepare("DELETE FROM items WHERE list = ? AND added > ?").run(list, generation);
+    db.prepare("UPDATE items SET retired = NULL WHERE list = ? AND retired > ?").run(
+      list,
+      generation,
+    );
+    db.prepare("DELETE FROM items WHERE list = ? AND retired <= ?").run(list, generation);
+    db.prepare("DELETE FROM revisions WHERE list = ? AND generation <> ?").run(list, generation);
+  }
+  const next = generation + 1;
+  let position = base.position;
+  let total = base.total;
+  const retire = db.prepare(
+    "UPDATE items SET retired = ? WHERE list = ? AND id = ? AND retired IS NULL RETURNING position",
+  );
+  const insert = db.prepare(
+    "INSERT INTO items(list, id, position, added, title, description, reason, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  );
+  const link = db.prepare("INSERT OR IGNORE INTO links VALUES (?, ?, ?)");
+  for (const item of items) {
+    const prior = retire.get(next, list, item.id);
+    if (prior) total--;
+    if (item.state === "open") continue;
+    total++;
+    const row = insert.run(
+      list,
+      item.id,
+      prior?.position ?? ++position,
+      next,
+      item.title.toLowerCase(),
+      item.description.toLowerCase(),
+      item.attentionReason?.toLowerCase() ?? null,
+      JSON.stringify(item),
+    );
+    for (const key of projectTodoSessionIds(item).flatMap(sessionKeys))
+      link.run(list, key, row.lastInsertRowid);
+    for (const key of projectTodoResultKeys(item))
+      link.run(list, `result:${key}`, row.lastInsertRowid);
+  }
+  db.prepare("INSERT INTO revisions VALUES (?, ?, ?, ?, ?, ?)").run(
+    revision,
+    scope,
+    list,
+    next,
+    position,
+    total,
+  );
+}
+
+const visible = "i.list = ? AND i.added <= ? AND (i.retired IS NULL OR i.retired > ?)";
+
+type Revisions = ReadonlyMap<string, string>;
+
+/** The owning ApplicationStorage serializes stage/publish. Reads capture one committed
+ * revision and finish synchronously, even while the JSON write is suspended. */
+export function makeTodoArchive(
+  database: string | DatabaseSync,
+  decodeError: (cause: unknown) => ApplicationDecodeError,
+) {
+  let active: Revisions = new Map();
+
+  // Keep idle history off the working set. A borrowed connection is for isolated
+  // in-memory filesystems; disk connections live only for one synchronous operation.
+  function withDb<A>(create: boolean, use: (db: DatabaseSync) => A) {
+    if (database instanceof DatabaseSync) return use(database);
+    const exists = existsSync(database);
+    if (!exists && !create) throw new Error(`Missing to-do archive: ${database}`);
+    const db = new DatabaseSync(database);
+    try {
+      if (!exists) chmodSync(database, 0o600);
+      return use(db);
+    } finally {
+      db.close();
+    }
+  }
+
+  function read<A>(
+    scope: string,
+    empty: A,
+    query: (db: DatabaseSync, list: string, generation: number, total: number) => A,
+  ) {
+    return Effect.try({
+      try: () => {
+        const revision = active.get(scope);
+        if (!revision) return empty;
+        return withDb(false, (db) => {
+          const { list, generation, total } = revisionOf(db, scope, revision);
+          return query(db, list, generation, total);
+        });
+      },
+      catch: decodeError,
+    });
+  }
+
+  function linked(scope: string, keys: readonly string[], limit: number) {
+    if (!keys.length) return Effect.succeed([]);
+    return read<readonly ProjectTodo[]>(scope, [], (db, list, generation) =>
+      db
+        .prepare(`
+      SELECT i.body FROM links l CROSS JOIN items i ON i.row = l.item
+      WHERE l.list = ? AND l.target IN (${keys.map(() => "?").join(",")}) AND ${visible}
+      GROUP BY i.row ORDER BY i.position LIMIT ?`)
+        .all(list, ...keys, list, generation, generation, limit)
+        .map(itemOf),
+    );
+  }
+
+  const reader: TodoArchive = {
+    get: Effect.fn("TodoArchive.get")((scope: string, id: string) =>
+      read(scope, undefined, (db, list, generation) => {
+        const row = db
+          .prepare(`SELECT i.body FROM items i WHERE i.id = ? AND ${visible}`)
+          .get(id, list, generation, generation);
+        return row && itemOf(row);
+      }),
+    ),
+    bySession: Effect.fn("TodoArchive.bySession")((scope: string, id: string) =>
+      linked(scope, sessionKeys(id), -1),
+    ),
+    byTargets: Effect.fn("TodoArchive.byTargets")(
+      (scope: string, keys: readonly string[], limit: number) =>
+        linked(
+          scope,
+          keys.map((key) => `result:${key}`),
+          limit,
+        ),
+    ),
+    page: Effect.fn("TodoArchive.page")(
+      (
+        scope: string,
+        query: string | undefined,
+        offset: number,
+        limit: number,
+        includeDetails?: boolean,
+      ) =>
+        read<{ items: readonly ProjectTodo[]; total: number }>(
+          scope,
+          { items: [], total: 0 },
+          (db, list, generation, count) => {
+            const fields = includeDetails ? ["title", "description", "reason"] : ["title"];
+            const match = fields.map((field) => `instr(i.${field}, ?) > 0`).join(" OR ");
+            const where = `${visible}${query ? ` AND (${match})` : ""}`;
+            const params = [
+              list,
+              generation,
+              generation,
+              ...(query ? fields.map(() => query.toLowerCase()) : []),
+            ];
+            const total = query
+              ? db.prepare(`SELECT COUNT(*) AS total FROM items i WHERE ${where}`).get(...params)
+                  ?.total
+              : count;
+            if (!Schema.is(Schema.Int)(total)) throw new Error("Invalid archived to-do count");
+            // Without an explicit order index SQLite prefers archive_added and sorts
+            // every matching payload before returning even the first page.
+            const items =
+              limit === 0 || offset >= total
+                ? []
+                : db
+                    .prepare(
+                      `SELECT i.body FROM items i INDEXED BY archive_order WHERE ${where} ORDER BY i.position LIMIT ? OFFSET ?`,
+                    )
+                    .all(...params, limit, offset)
+                    .map(itemOf);
+            return { items, total };
+          },
+        ),
+    ),
+  };
+
+  function verify(revisions: Revisions) {
+    if (revisions.size)
+      withDb(false, (db) => {
+        // Verify the payload and association tables exist without fetching history.
+        db.prepare("SELECT i.body, l.target FROM items i JOIN links l ON i.row = l.item LIMIT 0");
+        for (const [scope, revision] of revisions) revisionOf(db, scope, revision);
+      });
+  }
+
+  function stage(revisions: Revisions, changes: readonly TodoArchiveChanges[], base: Revisions) {
+    const changed = new Set(changes.map((change) => change.scope));
+    for (const [scope, revision] of revisions) {
+      if (changed.has(scope) !== (base.get(scope) !== revision))
+        throw new Error(`Inconsistent to-do archive revision for ${scope}`);
+    }
+    if (!changes.length) return;
+    withDb(!base.size, (db) => {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        if (!base.size) db.exec(schema);
+        for (const change of changes) {
+          const revision = revisions.get(change.scope);
+          if (!revision) throw new Error(`Missing to-do archive revision for ${change.scope}`);
+          stageList(db, change, base.get(change.scope), revision);
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw error;
+      }
+    });
+  }
+
+  return {
+    reader,
+    revisions: () => active,
+    verify,
+    stage,
+    publish: (revisions: Revisions) => {
+      active = revisions;
+    },
+  };
+}

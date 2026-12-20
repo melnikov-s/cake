@@ -115,7 +115,7 @@ describe("ApplicationStorage filesystem integration", () => {
     assert.equal(loaded.source, "migrated");
     assert.ok(!("resolvedSessionIds" in loaded.state));
     const document = JSON.parse(await readFile(target, "utf8"));
-    assert.equal(document.version, 11);
+    assert.equal(document.version, 12);
     // Migration retains the shipped v1 labels, rather than substituting today's
     // fresh-install defaults or adding optional preferences that were never saved.
     const migrated = {

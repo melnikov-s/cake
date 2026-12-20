@@ -44,7 +44,7 @@ test("legacy Application storage migrates before normal renderer hydration", asy
     const document = JSON.parse(
       await readFile(join(cakeHome, "state", "application.json"), "utf8"),
     );
-    expect(document.version).toBe(11);
+    expect(document.version).toBe(12);
     expect(document.data).toMatchObject({
       projects: [],
       modelPresets: [],
