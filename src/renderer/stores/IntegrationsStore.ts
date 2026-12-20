@@ -15,6 +15,11 @@ export class IntegrationsStore extends Store {
     return ClientContext.consume(this)!.integrationPlugins;
   }
 
+  /** Only the installed directory determines picker and Settings visibility. Stale presets and bound sessions do not. */
+  get hasCustom() {
+    return this.loaded && this.entries.some((entry) => !entry.builtin);
+  }
+
   available(id: string) {
     return this.entries.find((entry) => entry.id === id && !entry.error);
   }

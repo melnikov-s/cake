@@ -33,9 +33,9 @@ Follow [Build and validate](build.md) for strict TypeScript, dependency bundling
 
 ## Install and verify
 
-An approved module has **full backend privileges**, including files, credentials and network, now and on future starts. Show the user the reviewed artifact's absolute backend path, SHA-256, data destinations and permissions. Never grant approval or edit approval records. Use Settings → Integrations or Cake tool `settings.integrations.install` with `{"path":"/absolute/path/to/agent-bundle.ts"}`. The user verifies the path and digest in Cake's confirmation. Check `settings.integrations.list` with `{}` for errors.
+An approved module has **full backend privileges**, including files, credentials and network, now and on future starts. Show the user the reviewed artifact's absolute backend path, SHA-256, data destinations and permissions. Never grant approval or edit approval records. Search Settings for `integration` and choose **Installed integrations**, or use Cake tool `settings.integrations.install` with `{"path":"/absolute/path/to/agent-bundle.ts"}`. The user verifies the path and digest in Cake's confirmation. Check `settings.integrations.list` with `{}` for errors.
 
-In a **new ordinary Project Session**, select the integration and its model or a preset for that integration. Plugin presets apply to ordinary sessions only. A bound session can change models only within its integration. Global Cake Chat and permanent Project Chat stay on local Pi Durable. Verify a distinctive reply, stop, reopen with the same history, and that unrelated sessions remain cold. Verify delegated results only when tools support them. Never claim installation from a standalone test.
+In a **new ordinary Project Session**, select the integration and its model or a preset for that integration. Plugin presets apply to ordinary sessions only. A bound session can change models only within its integration. Custom integrations are not available in Global Cake Chat or permanent Project Chats. Verify a distinctive reply, stop, reopen with the same history, and that unrelated sessions remain cold. Verify delegated results only when tools support them. Never claim installation from a standalone test.
 
 ## Update or roll back
 
