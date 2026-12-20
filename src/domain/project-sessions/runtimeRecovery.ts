@@ -25,16 +25,17 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
     const recovered = yield* Effect.result(
       Effect.scoped(
         Effect.gen(function* () {
+          // Permanent chat recovery belongs to Durable, not the selectable-session binding table.
+          if (record.profile === "CakeChatSession") {
+            const handle = yield* cakeChatTargets.acquireAvailable(record.sessionId);
+            yield* handle.recover(record.inputs);
+            return;
+          }
           // The journal represents Pi handoffs only. Never submit a historical intent
           // to another queue owner. Named integrations reconnect on explicit open.
           if (Option.isSome(bindings)) {
             const binding = yield* bindings.value.get(record.sessionId);
             if (binding && (binding.deleted || binding.integration !== "pi")) return;
-          }
-          if (record.profile === "CakeChatSession") {
-            const handle = yield* cakeChatTargets.acquireAvailable(record.sessionId);
-            yield* handle.recover(record.inputs);
-            return;
           }
           const location = (yield* availableLocations).find(
             (item) =>

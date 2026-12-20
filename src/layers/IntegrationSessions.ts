@@ -14,6 +14,7 @@ import {
   type SessionRuntimeTarget,
 } from "../services/integrations/CakeSessionRuntimes";
 import { currentPiOptions, makePiIntegration } from "../services/pi/integration";
+import { isCakeChatSessionId } from "../contracts/cake-chats/cake-chat-identity";
 import { SessionBindingStorage } from "../services/storage/SessionBindingStorage";
 import { makeIntegrationHost } from "./IntegrationHost";
 
@@ -202,8 +203,18 @@ export const IntegrationSessionsLive = Layer.effect(
       function* (options: CakeSessionRuntimeAcquireOptions) {
         const { runtime } = options;
         const sessionId = runtime.sessionId ?? crypto.randomUUID();
-        const row = runtime.sessionId ? yield* storage.get(sessionId) : undefined;
         const explicit = runtime.initialConfiguration?.integration;
+        const permanent = isCakeChatSessionId(sessionId);
+        if (
+          permanent &&
+          (options.profile._tag !== "CakeChatSession" ||
+            (explicit !== undefined && explicit !== "pi"))
+        )
+          return yield* runtimeError(
+            "acquire",
+            "Permanent chats require local Pi Durable and the coordinator profile",
+          );
+        const row = runtime.sessionId && !permanent ? yield* storage.get(sessionId) : undefined;
         if (
           row &&
           (row.deleted ||
@@ -222,8 +233,10 @@ export const IntegrationSessionsLive = Layer.effect(
     );
     const current = Effect.fn("Integrations.current")(
       function* (sessionId: string, target?: Target) {
-        const row = yield* storage.resolve(sessionId);
-        if (row.integration === "pi")
+        if (
+          isCakeChatSessionId(sessionId) ||
+          (yield* storage.resolve(sessionId)).integration === "pi"
+        )
           return yield* acquire(yield* currentPiOptions(native, sessionId, target));
         const active = live.get(sessionId);
         if (

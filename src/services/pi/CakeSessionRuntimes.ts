@@ -17,7 +17,10 @@ import type {
 } from "../../contracts/conversations/session-contract";
 import { type CakeSessionRuntime } from "./runtime/cake-session-runtime";
 import { CakeChatDurable } from "../pi-durable/CakeChatDurable";
-import { cakeChatSideChatConversationId } from "../../contracts/cake-chats/cake-chat-identity";
+import {
+  cakeChatSideChatConversationId,
+  isCakeChatSessionId,
+} from "../../contracts/cake-chats/cake-chat-identity";
 import { createSessionRuntimeHandle } from "./session-runtime-handle";
 import {
   makeSessionRuntimeRegistry,
@@ -730,7 +733,7 @@ export const makeCakeSessionRuntimesLive = (
                 catch: (cause) => cause,
               }),
         inspect: (target, options) =>
-          target.cakeChatSessionId
+          isCakeChatSessionId(target.sessionId)
             ? durable.inspect(target.sessionDirectory, target.sessionId)
             : cakeChatSideChatConversationId(target.sessionId) !== undefined
               ? durable.inspectSideChat(target.sessionId)
@@ -750,7 +753,7 @@ export const makeCakeSessionRuntimesLive = (
         createRuntime: (options) =>
           cakeChatSideChatConversationId(options.sessionId) !== undefined
             ? durable.createSideChatRuntime(options)
-            : options.globalControl
+            : options.sessionId && isCakeChatSessionId(options.sessionId)
               ? durable.createRuntime(options)
               : Effect.tryPromise({
                   try: () => createRuntime(options),

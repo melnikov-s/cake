@@ -69,6 +69,10 @@ import {
   setSessionFastMode,
 } from "../application/application";
 import type { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
+import {
+  coordinatorModelCatalog,
+  isCoordinatorSelection,
+} from "../../contracts/model-presets/cake-model-selection";
 import { PiModels } from "../../services/pi/PiModels";
 import { ProjectSessionRuntimeHost } from "../../services/pi/ProjectSessionRuntimeHost";
 import {
@@ -894,9 +898,11 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 ? { source: "utility" as const }
                 : state.cakeChatPreferences?.summarizationModel) ??
                 cakeChatModelSettingDefaults.summarizationModel,
-              cakeModelCatalog(state),
+              coordinatorModelCatalog(cakeModelCatalog(state)),
               input.caller,
             );
+            if (!isCoordinatorSelection(selection, { presets: state.modelPresets }))
+              return Promise.reject(new MemorySummaryError({ reason: "configuration" }));
           } catch {
             return Promise.reject(new MemorySummaryError({ reason: "configuration" }));
           }

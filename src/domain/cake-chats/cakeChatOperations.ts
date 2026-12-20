@@ -2,6 +2,8 @@ import { Effect, Stream, type Schema } from "effect";
 import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { JsonObject } from "../../contracts/serialization/json-contract";
 import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
+import { ApplicationState } from "../../services/storage/ApplicationState";
+import { isCoordinatorSelection } from "../../contracts/model-presets/cake-model-selection";
 import { deliver } from "../conversations/sessionChats";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
@@ -140,6 +142,16 @@ export const start = Effect.fn("CakeChats.start")(function* (
   configuration: CakeChatRuntimeConfiguration,
 ) {
   const target: CakeChatTarget = { sessionId: input.sessionId, tools: input.tools };
+  if (
+    input.newSession.configuration &&
+    !isCoordinatorSelection(input.newSession.configuration, {
+      presets: (yield* ApplicationState).snapshot().modelPresets,
+    })
+  )
+    return yield* new CakeChatError({
+      operation: "start",
+      message: "Permanent chats require local Pi Durable",
+    });
   const exists = yield* sessionNamespace(
     target.sessionId,
     yield* cakeChatLocations.resolve(configuration.location, target.sessionId),

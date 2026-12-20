@@ -24,6 +24,7 @@ import { configureCakeSessionRuntime } from "../../../src/layers/CakeOperations"
 import { acquireOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
 import {
   acquireTarget,
+  start,
   observeConversation,
 } from "../../../src/domain/cake-chats/cakeChatOperations";
 import { SESSION_ASSISTANT_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
@@ -162,6 +163,48 @@ function fixture(runtimeOverrides: Partial<CakeSessionRuntimes["Service"]> = {})
 }
 
 describe("permanent Cake Chat", () => {
+  it.effect.each([CAKE_CHAT_SESSION_ID, chatLocations.projectChatSessionId("/project")])(
+    "rejects plugin owners and unqualified plugin presets before acquiring %s",
+    (sessionId) => {
+      const f = fixture({
+        acquire: () => Effect.die("unexpected open"),
+        acquireSession: () => Effect.die("unexpected resume"),
+      });
+      const model = {
+        provider: "shared",
+        modelId: "same",
+        thinkingLevel: "off" as const,
+        fastMode: false,
+      };
+      const plugin = { ...model, name: "Remote", id: crypto.randomUUID(), integration: "remote" };
+      f.setState({ ...defaultApplicationState(), modelPresets: [plugin] });
+      return Effect.gen(function* () {
+        for (const choice of [plugin, { ...model, preset: { id: plugin.id } }]) {
+          const failure = yield* Effect.flip(
+            start(
+              {
+                sessionId,
+                tools: [],
+                text: "hello",
+                attachments: [],
+                renderUserMessageAsMarkdown: false,
+                newSession: { configuration: choice },
+              },
+              configuration,
+            ),
+          );
+          expect(failure.message).toContain("local Pi Durable");
+          const update = yield* Effect.flip(
+            sessionChatHandlers["sessionChats.applyConfiguration"]({
+              sessionId,
+              configuration: choice,
+            }),
+          );
+          expect(update.message).toContain("local Pi Durable");
+        }
+      }).pipe(Effect.provide(f.layer));
+    },
+  );
   it.effect.each(["cold", "warming", "assembled"] as const)(
     "submits the first Project Chat input through renderer binding while %s",
     (phase) => {

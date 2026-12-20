@@ -101,6 +101,46 @@ it("keeps a zero-preset Cake Chat usable for setup without sending to the availa
   expect((await runtime.snapshot()).preset?.id).toBe(preset.id);
 });
 
+it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/coordinator")])(
+  "uses only local Pi presets for permanent chat %s, even across a colliding default and restart",
+  async (sessionId) => {
+    const h = await fixture();
+    const local = {
+      id: ids.first,
+      name: "Local",
+      provider: "openai",
+      modelId: "fixture",
+      thinkingLevel: "off" as const,
+      fastMode: false,
+    };
+    const plugin = {
+      ...local,
+      id: ids.second,
+      name: "Plugin",
+      integration: "missing",
+      modelId: "switched",
+    };
+    const modelPresets = () => ({ presets: [plugin, local], defaultPresetId: plugin.id });
+    const first = await h.open(undefined, undefined, { sessionId, modelPresets });
+    expect(await first.runtime.snapshot()).toMatchObject({
+      model: { id: "fixture" },
+      preset: { id: local.id },
+    });
+    await expect(first.runtime.applyConfiguration(plugin)).rejects.toThrow(/local Pi Durable/);
+    await expect(
+      first.runtime.applyConfiguration({ ...local, preset: { id: plugin.id } }),
+    ).rejects.toThrow(/local Pi Durable/);
+    await first.runtime.prompt("Stay on Pi", "prompt", []);
+    await first.close();
+    const resumed = await h.open(undefined, undefined, { sessionId, modelPresets });
+    expect(await resumed.runtime.snapshot()).toMatchObject({
+      model: { id: "fixture" },
+      preset: { id: local.id },
+    });
+    expect(h.selectedModels).toEqual(["fixture"]);
+  },
+);
+
 it("prefers an explicit Cake Chat launch and restores it without a configured default", async () => {
   const h = await fixture();
   const one = await h.open(undefined, undefined, {
@@ -2888,6 +2928,11 @@ it("forks a side chat from Cake Chat's exact provider context and leaves Cake Ch
   const { runtime } = await f.open();
   await runtime.prompt("First question", "prompt", [], false, ids.first);
   await runtime.prompt("Second question", "prompt", [], false, ids.second);
+  // Finish the parent's background summaries before comparing its complete usage
+  // and summary count on either side of the fork.
+  await vi.waitFor(async () =>
+    expect((await runtime.snapshot()).usage?.cakeChatContext?.memoryProgress).toBeUndefined(),
+  );
   const before = await runtime.snapshot();
   const summaries = f.summarize.mock.calls.length;
 

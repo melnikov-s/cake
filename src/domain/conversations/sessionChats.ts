@@ -37,6 +37,8 @@ import { RendererRequestCoordinator } from "../../services/renderer-requests/Ren
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import type { PiQueuedMessages } from "../../contracts/conversations/pending-message-data";
 import { encodeCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { ApplicationState } from "../../services/storage/ApplicationState";
+import { isCoordinatorSelection } from "../../contracts/model-presets/cake-model-selection";
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { acquireTarget } from "../project-sessions/projectSessionOperations";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
@@ -133,17 +135,33 @@ const acquire = Effect.fn("SessionChats.acquire")(function* (sessionId: string) 
 
 /** A Project Session whose runtime could not start (for example, its saved model is no longer
  * available) starts with the configuration the user chose instead, never a substituted one. */
-const acquireConfigured = (sessionId: string, configuration: ChatConfiguration) =>
-  acquire(sessionId).pipe(
-    Effect.catch((error) =>
-      isCakeChatSessionId(sessionId)
-        ? Effect.fail(error)
-        : findLocation({ sessionId }).pipe(
-            Effect.flatMap((location) => acquireTarget(location, sessionId, false, configuration)),
-            asError("acquire"),
-          ),
+const acquireConfigured = Effect.fn("SessionChats.acquireConfigured")(function* (
+  sessionId: string,
+  configuration: ChatConfiguration,
+) {
+  if (isCakeChatSessionId(sessionId)) {
+    const state = yield* Effect.serviceOption(ApplicationState);
+    if (
+      !isCoordinatorSelection(
+        configuration,
+        Option.isSome(state) ? { presets: state.value.snapshot().modelPresets } : undefined,
+      )
+    )
+      return yield* new SessionChatError({
+        operation: "configure",
+        message: "Permanent chats require local Pi Durable",
+      });
+    return yield* acquire(sessionId);
+  }
+  return yield* acquire(sessionId).pipe(
+    Effect.catch(() =>
+      findLocation({ sessionId }).pipe(
+        Effect.flatMap((location) => acquireTarget(location, sessionId, false, configuration)),
+        asError("acquire"),
+      ),
     ),
   );
+});
 
 /**
  * Deliberate primary-session submission updates its current renderer binding.

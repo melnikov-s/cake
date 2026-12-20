@@ -43,6 +43,8 @@ import type {
 import type { JsonObject, JsonValue } from "../../contracts/serialization/json-contract";
 import {
   cakeDefaultModelConfiguration,
+  coordinatorModelCatalog,
+  isCoordinatorSelection,
   missingCakeDefaultModel,
   type CakeModelSelection,
   type ExplicitCakeModelSelection,
@@ -172,10 +174,15 @@ export async function createDurableCakeChatRuntime(
   const sessionId = options.sessionId;
   const projectChat = isProjectChatSessionId(sessionId);
   const companion = sessionId === SESSION_ASSISTANT_ID;
+  // Only the coordinator's own model is pinned. Delegated tasks still resolve the full catalog.
+  const catalog = () => options.modelPresets?.() ?? options.coordinator?.modelPresets?.();
   const defaultConfiguration = () =>
-    cakeDefaultModelConfiguration(
-      options.modelPresets?.() ?? options.coordinator?.modelPresets?.(),
-    );
+    cakeDefaultModelConfiguration(coordinatorModelCatalog(catalog()));
+  if (
+    options.initialConfiguration &&
+    !isCoordinatorSelection(options.initialConfiguration, catalog())
+  )
+    throw new Error("Permanent chats require local Pi Durable");
   const missingSelection = companion
     ? "Configure a utility model in Settings before using the companion"
     : missingCakeDefaultModel;
@@ -1257,8 +1264,8 @@ export async function createDurableCakeChatRuntime(
       publish();
     },
     async applyConfiguration(configuration: ChatConfiguration) {
-      if (configuration.integration !== undefined && configuration.integration !== "pi")
-        throw new Error("Changing a session's integration requires a new session");
+      if (!isCoordinatorSelection(configuration, catalog()))
+        throw new Error("Permanent chats require local Pi Durable");
       if (companion)
         throw new Error("The companion follows the utility model configured in Settings");
       const { provider, modelId } = configuration;
@@ -1372,12 +1379,12 @@ export async function createDurableCakeChatRuntime(
       engine.root.id,
       BACKGROUND_CONTEXT,
     );
+    const previous = savedPreset && Schema.decodeUnknownSync(PresetState)(savedPreset).preset;
+    const configured = catalog();
     activePreset =
-      savedPreset &&
-      resolvePresetContext(
-        Schema.decodeUnknownSync(PresetState)(savedPreset).preset,
-        options.modelPresets?.().presets,
-      );
+      previous && isCoordinatorSelection({ preset: previous }, configured)
+        ? resolvePresetContext(previous, configured?.presets)
+        : undefined;
   } else if (initial) {
     activePreset = initial.preset;
     fastMode = initial.fastMode;

@@ -1,7 +1,8 @@
 import * as subagents from "../../../src/domain/subagents/subagents";
 
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
+import { recoveryRecordFileName } from "../../../src/services/storage/internal/recoveryRecordFiles";
 import { join } from "node:path";
 import { Effect, Layer, ManagedRuntime, Schedule, Stream, Schema, SubscriptionRef } from "effect";
 
@@ -86,6 +87,26 @@ if (mode?.startsWith("start"))
       ),
     ),
   );
+// An obsolete selectable-session record must not shadow the interrupted Durable
+// conversation, even when it points to an integration that isn't installed.
+if (mode === "recover" && (surface === "global" || surface === "project-chat")) {
+  const directory = join(paths.state, "session-bindings");
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    join(directory, recoveryRecordFileName(sessionId)),
+    JSON.stringify({
+      version: 1,
+      data: {
+        sessionId,
+        integration: "missing",
+        nativeRef: "stale",
+        workingDirectory: project,
+        sessionDirectory: paths.piSessions,
+        createdAt: 1,
+      },
+    }),
+  );
+}
 const runtime = ManagedRuntime.make(
   makeBackendLive({ paths, homeDirectory: home }, () => Layer.empty),
 );

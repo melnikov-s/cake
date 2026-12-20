@@ -1,4 +1,6 @@
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
+import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
+import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
 import { it, expect } from "@effect/vitest";
 import { Effect, FileSystem, Layer, Schema, Stream } from "effect";
 import {
@@ -40,6 +42,32 @@ const configuration = {
   options: { tone: "formal" },
   preset: { id: "12345678-1234-4321-8765-123456789abc", promptFile: "example.md" },
 };
+
+it.effect(
+  "keeps permanent Durable addresses outside selectable bindings without treating arbitrary colon IDs as permanent",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(`${root}/session-bindings`);
+      yield* Effect.gen(function* () {
+        const storage = yield* SessionBindingStorage;
+        for (const id of [CAKE_CHAT_SESSION_ID, projectChatSessionId("/example")]) {
+          const stale = { ...binding, sessionId: id };
+          const file = `${root}/session-bindings/${recoveryRecordFileName(id)}`;
+          const body = JSON.stringify({ version: 1, data: stale });
+          yield* fs.writeFileString(file, body);
+          expect((yield* Effect.flip(storage.bind(stale))).message).toContain("local Pi Durable");
+          expect(yield* storage.get(id)).toBeUndefined();
+          expect(yield* storage.resolve(id)).toEqual({ integration: "pi", nativeRef: id });
+          expect(yield* fs.readFileString(file)).toBe(body);
+        }
+        const ordinary = { ...binding, sessionId: "project-chat:old:session" };
+        yield* storage.bind(ordinary);
+        expect(yield* storage.list()).toEqual([ordinary]);
+      }).pipe(Effect.provide(makeSessionBindingStorageLive(root)));
+    }).pipe(Effect.provide(platform)),
+);
 
 it.effect(
   "reserves a Cake ID once across competing owners and persists only metadata across restart",

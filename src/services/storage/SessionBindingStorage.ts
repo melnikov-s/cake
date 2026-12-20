@@ -1,3 +1,4 @@
+import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { Context, Effect, Layer, Path, Schema, Semaphore } from "effect";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { makeRecoveryRecordFiles } from "./internal/recoveryRecordFiles";
@@ -84,8 +85,12 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           }),
       });
       const writes = yield* Semaphore.make(1);
+      // Permanent conversations are local Durable addresses, not selectable sessions.
+      // A stale record must not displace one or prevent recovery. Leave old files intact.
+      const get = (sessionId: string) =>
+        isCakeChatSessionId(sessionId) ? Effect.succeed(undefined) : records.get(sessionId);
       const resolve = Effect.fn("SessionBindingStorage.resolve")(function* (sessionId: string) {
-        const binding = yield* records.get(sessionId);
+        const binding = yield* get(sessionId);
         if (binding?.deleted)
           return yield* new SessionBindingError({
             operation: "resolve",
@@ -97,6 +102,11 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           : { integration: "pi", nativeRef: sessionId };
       });
       const bind = Effect.fn("SessionBindingStorage.bind")(function* (binding: SessionBinding) {
+        if (isCakeChatSessionId(binding.sessionId))
+          return yield* new SessionBindingError({
+            operation: "bind",
+            message: "Permanent chats always use local Pi Durable",
+          });
         const current = yield* records.get(binding.sessionId);
         if (current) {
           if (
@@ -119,7 +129,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
         patch: SessionMetadata,
         deleted: boolean,
       ) {
-        const current = yield* records.get(sessionId);
+        const current = yield* get(sessionId);
         if (!current || current.deleted)
           return yield* new SessionBindingError({
             operation: "update",
@@ -153,9 +163,12 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
         yield* records.update(Object.freeze(next));
       }, writes.withPermit);
       return SessionBindingStorage.of({
-        get: records.get,
+        get,
         resolve,
-        list: records.list,
+        list: () =>
+          records
+            .list()
+            .pipe(Effect.map((rows) => rows.filter((row) => !isCakeChatSessionId(row.sessionId)))),
         bind,
         updateMetadata: (sessionId, patch) => update(sessionId, patch, false),
         // Keep the ID reserved. Deletion must never make a named session look like legacy Pi.

@@ -2,6 +2,8 @@
 
 An integration runs inside the Cake backend, **not in a sandbox**. Review the code before approving it. It has the same file, network and credential access as the backend.
 
+Global Cake Chat and each permanent Project Chat always run on local Pi Durable. Their reserved addresses never consult selectable-session bindings, and their own model choices and memory summaries use Pi only. If an ordinary default names an integration, the coordinator uses the first configured Pi preset or stays unconfigured when none exists. A stored Durable conversation resumes its own model and history. Its native side chats remain forks. This restriction does not apply to delegated tasks: ordinary sessions can select any installed integration and default to regular Pi when no integration is specified.
+
 Write one standalone `.ts` module that default-exports a `CakeIntegration`. The [public SDK](../../src/integration-sdk.ts) is type-only. Use `import type { CakeIntegration } from "cake/integration-sdk"` where the Cake package is available, or copy that standalone contract into your project for local type checking. The packaged app includes `src/integration-sdk.ts`. Use `node:` specifiers for runtime imports; bundle other dependencies into your file before installing. Cake does not run package installers or resolve project-relative modules.
 
 - Choose a permanent ID matching `[a-z][a-z0-9._-]{0,127}`. `pi` is reserved. Reusing an ID grants access to that integration's existing sessions.
