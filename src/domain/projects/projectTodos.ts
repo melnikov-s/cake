@@ -436,17 +436,32 @@ export const related = Effect.fn("ProjectTodos.related")(function* (
 ) {
   const value = yield* list(scope);
   const archive = (yield* ApplicationState).todoArchive;
-  if (archive && value.archiveRevision)
-    return yield* archive
-      .byTargets({ scope, revision: value.archiveRevision }, keys, 100)
-      .pipe(mapError);
-  const targets = new Set(keys);
-  return value.items
-    .filter(
-      (item) =>
-        item.state === "done" && projectTodoResultKeys(item).some((key) => targets.has(key)),
-    )
-    .slice(0, 100);
+  const address = value.archiveRevision ? { scope, revision: value.archiveRevision } : undefined;
+  const find = Effect.fnUntraced(function* (targets: readonly string[], limit: number) {
+    if (archive && address) return yield* archive.byTargets(address, targets, limit).pipe(mapError);
+    const selected = new Set(targets);
+    return value.items
+      .filter(
+        (item) =>
+          item.state === "done" && projectTodoResultKeys(item).some((key) => selected.has(key)),
+      )
+      .slice(0, limit);
+  });
+  const page = yield* find(keys, 100);
+  if (page.length < 100 || keys.length < 2) return page;
+  // Up to 100 distinct targets per RPC. Reserve one representative for each
+  // before filling the rest of the bounded response in archive order. A dense
+  // result card cannot crowd out an unrelated card mounted in the same frame.
+  const first = new Map<string, ProjectTodo>();
+  for (const item of page)
+    for (const key of projectTodoResultKeys(item)) if (!first.has(key)) first.set(key, item);
+  const selected = new Map<string, ProjectTodo>();
+  for (const key of new Set(keys)) {
+    const item = first.get(key) ?? (yield* find([key], 1))[0];
+    if (item) selected.set(item.id, item);
+  }
+  for (const item of page) selected.set(item.id, item);
+  return [...selected.values()].slice(0, 100);
 });
 
 export const archivePage = Effect.fn("ProjectTodos.archivePage")(function* (
@@ -501,6 +516,32 @@ export const linkedArchive = Effect.fn("ProjectTodos.linkedArchive")(function* (
   return candidates.filter((item) =>
     projectTodoSessionIds(item).some((id) => sameSession(id, sessionId)),
   );
+});
+
+/** Write ahead of the external restore, not as a consequence of its notification.
+ * Only linked automatic completions need recovery. The lifecycle fence keeps a
+ * concurrent join from clearing this marker while the session still looks resolved. */
+export const prepareRestore = Effect.fn("ProjectTodos.prepareRestore")(function* (
+  scopes: readonly string[],
+  memberIds: readonly string[],
+) {
+  const application = yield* ApplicationState;
+  let durable = false;
+  for (const scope of scopes) {
+    const ids = new Set<string>();
+    for (const member of memberIds)
+      for (const item of yield* linkedArchive(scope, member))
+        if (item.completion?.by === "sessions" || item.completion?.by === "agent") ids.add(item.id);
+    if (!ids.size) continue;
+    durable = true;
+    yield* change(scope, [], (value) =>
+      Effect.succeed({
+        ...value,
+        pendingReopens: [...new Set([...(value.pendingReopens ?? []), ...ids])],
+      }),
+    );
+  }
+  if (durable && application.sync) yield* application.sync().pipe(mapError);
 });
 
 export const read = Effect.fn("ProjectTodos.read")(function* (scope: string, id: string) {

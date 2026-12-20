@@ -19,7 +19,7 @@ import { cakeChatControlTools } from "../../contracts/application/window-control
 import * as projectSessionLocations from "../project-sessions/projectSessionLocations";
 import { CAKE_CHAT_TODO_SCOPE } from "../../contracts/projects/project-todos";
 import { completeLinked } from "../projects/projectTodoResolution";
-import { linkedArchive } from "../projects/projectTodos";
+import { linkedArchive, prepareRestore } from "../projects/projectTodos";
 import { ScheduledMessages } from "../../services/scheduled-messages/ScheduledMessages";
 import { transferOwnership } from "../scheduled-messages/scheduledMessages";
 import { acquireOptions as acquireProjectSessionOptions } from "../project-sessions/projectSessionRuntime";
@@ -157,6 +157,28 @@ interface SidecarConfiguration {
   readonly hooks?: Pick<CakeSessionRuntimeAcquireOptions, "admitTurn" | "onTurnSettled">;
 }
 
+/** Explicit restore and admitting a new prompt both change the same authority. */
+const commitResolution = Effect.fn("DiscussionSessions.commitResolution")(function* (
+  record: DiscussionSessionRecord,
+  resolved: boolean,
+) {
+  const environment = yield* DiscussionSessionEnvironment;
+  const sidecar = record.sidecarSessionId;
+  if (!sidecar || cakeChatSideChatConversationId(sidecar) === undefined)
+    return yield* environment.setResolved(record, resolved);
+  const application = yield* ApplicationState;
+  return yield* application.todoLifecycle.transition(
+    Effect.gen(function* () {
+      if (!resolved)
+        yield* prepareRestore(
+          [CAKE_CHAT_TODO_SCOPE, ...application.snapshot().projects.map((project) => project.path)],
+          [sidecar],
+        );
+      return yield* environment.setResolved(record, resolved);
+    }),
+  );
+});
+
 const acquireRecord = Effect.fn("DiscussionSessions.acquireRecord")(function* (
   record: DiscussionSessionRecord,
   configuration: SidecarConfiguration,
@@ -164,7 +186,9 @@ const acquireRecord = Effect.fn("DiscussionSessions.acquireRecord")(function* (
 ) {
   const environment = yield* DiscussionSessionEnvironment;
   const sessions = yield* CakeSessionRuntimes;
-  const services = yield* Effect.context<RefreshServices>();
+  const services = yield* Effect.context<
+    RefreshServices | ApplicationState | DiscussionSessionEnvironment
+  >();
   const rendererRequests = yield* RendererRequestCoordinator;
   const catalogChanges = yield* SessionCatalogChanges;
   const run = makePiCallbackExecutor(services);
@@ -207,7 +231,7 @@ const acquireRecord = Effect.fn("DiscussionSessions.acquireRecord")(function* (
       current.pipe(
         Effect.flatMap((latest) =>
           latest.status === "resolved"
-            ? environment.setResolved(latest, false).pipe(Effect.asVoid)
+            ? commitResolution(latest, false).pipe(Effect.provide(services), Effect.asVoid)
             : Effect.void,
         ),
         // The projection points at a stable path, so refreshing it never
@@ -909,7 +933,7 @@ export const setResolved = Effect.fn("DiscussionSessions.setResolved")(function*
     .get(target.workingDirectory, target.parentSessionId, target.threadId)
     .pipe(asError("setResolved"));
   const thread = projectThread(
-    yield* environment.setResolved(record, resolved).pipe(asError("setResolved")),
+    yield* commitResolution(record, resolved).pipe(asError("setResolved")),
   );
   const sidecar = record.sidecarSessionId;
   if (sidecar && cakeChatSideChatConversationId(sidecar) !== undefined) {

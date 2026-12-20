@@ -1,6 +1,9 @@
 import { Effect, Stream } from "effect";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
+import { ApplicationState } from "../../services/storage/ApplicationState";
+import { CAKE_CHAT_TODO_SCOPE } from "../../contracts/projects/project-todos";
+import { prepareRestore } from "../projects/projectTodos";
 import { completeLinkedForProject, recordLifecycle } from "../projects/projectTodoResolution";
 import {
   ResolutionRejected,
@@ -160,7 +163,9 @@ const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function*
   // Checkout cleanup remains interruptible and is not part of this commit.
   yield* Effect.gen(function* () {
     if (namespace === "active") {
-      yield* projectSessionLocations.archive(sessionId, location).pipe(asError(operation));
+      yield* (yield* ApplicationState).todoLifecycle
+        .transition(projectSessionLocations.archive(sessionId, location))
+        .pipe(asError(operation));
       yield* recordActivity({
         kind: "resolution",
         title:
@@ -202,7 +207,18 @@ const restoreAuthority = Effect.fn("ProjectSessions.restoreAuthority")(function*
   if (!namespace) return yield* error(operation, "Only a resolved Project Session can be restored");
   const restored =
     namespace === "resolved"
-      ? yield* projectSessionLocations.restore(sessionId, location).pipe(asError(operation))
+      ? yield* (yield* ApplicationState).todoLifecycle
+          .transition(
+            Effect.gen(function* () {
+              const family = yield* (yield* SessionFamilyStorage).familyForMember(sessionId);
+              yield* prepareRestore(
+                [location.projectPath, CAKE_CHAT_TODO_SCOPE],
+                family ? familyMemberIds(family) : [sessionId],
+              );
+              return yield* projectSessionLocations.restore(sessionId, location);
+            }),
+          )
+          .pipe(asError(operation))
       : location;
   if (publish) {
     yield* publishCatalogStatus(sessionId, restored, false).pipe(asError(operation));

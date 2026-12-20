@@ -1,4 +1,9 @@
 import { Effect, Schedule } from "effect";
+import {
+  CAKE_CHAT_TODO_SCOPE,
+  PROJECT_TODO_OPEN_LIMIT,
+} from "../../contracts/projects/project-todos";
+import { ApplicationState } from "../../services/storage/ApplicationState";
 import { expireOverdue } from "./projectTodos";
 import { completeLinked } from "./projectTodoResolution";
 
@@ -8,12 +13,38 @@ import { completeLinked } from "./projectTodoResolution";
  * Expiry only publishes visibility. It never sends inputs or starts/stops session work.
  */
 export const initialize = Effect.fn("ProjectTodoSnoozes.initialize")(function* () {
+  const application = yield* ApplicationState;
+  // A temporarily unknown roster must not starve the next restore. Rotate
+  // bounded batches without persisting a cursor or rewriting undecided IDs.
+  const cursors = new Map<string, number>();
   const pass = Effect.fn("ProjectTodoSnoozes.expire")(
     function* () {
       const scopes = yield* expireOverdue();
       // Expiry increments revisions. Reconcile just the affected lists so a resolution join
       // racing that revision cannot leave already-resolved work active until the next access.
       for (const scope of scopes) yield* completeLinked(scope);
+      const state = application.snapshot();
+      for (const { scope, todos } of [
+        { scope: CAKE_CHAT_TODO_SCOPE, todos: state.cakeChatTodos },
+        ...state.projects.map(({ path, todos }) => ({ scope: path, todos })),
+      ]) {
+        const pending = todos?.pendingReopens;
+        if (!pending?.length || !todos || todos.items.length >= PROJECT_TODO_OPEN_LIMIT) {
+          cursors.delete(scope);
+          continue;
+        }
+        const start = (cursors.get(scope) ?? 0) % pending.length;
+        const ids = pending.slice(
+          start,
+          start + Math.min(50, PROJECT_TODO_OPEN_LIMIT - todos.items.length),
+        );
+        cursors.set(scope, start + ids.length);
+        yield* completeLinked(scope, new Set(ids)).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("To-do restore reconciliation failed; retrying", cause),
+          ),
+        );
+      }
     },
     Effect.catch((cause) => Effect.logWarning("To-do snooze expiry failed; retrying", cause)),
   );

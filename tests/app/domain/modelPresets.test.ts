@@ -344,6 +344,7 @@ describe("Model Presets domain", () => {
       } satisfies ApplicationStateValue;
       const stateRef = yield* SynchronizedRef.make<ApplicationStateValue>(duplicateState);
       const duplicateOwner = ApplicationState.of({
+        todoLifecycle: ApplicationState.makeTodoLifecycle(),
         initialize: Effect.fn("ApplicationState.Test.initialize")(() =>
           Effect.succeed(duplicateState),
         ),

@@ -165,6 +165,7 @@ const applicationLayer = Layer.effect(
   Effect.gen(function* () {
     const projection = yield* SubscriptionRef.make({ revision: 0, state: applicationValue });
     return ApplicationState.of({
+      todoLifecycle: ApplicationState.makeTodoLifecycle(),
       initialize: () => Effect.succeed(applicationValue),
       current: () => SubscriptionRef.get(projection).pipe(Effect.map((value) => value.state)),
       snapshot: () => SubscriptionRef.getUnsafe(projection).state,

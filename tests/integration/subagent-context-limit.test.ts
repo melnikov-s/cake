@@ -176,6 +176,7 @@ async function setUp(work: (afterTool: boolean) => Reply) {
       };
       const projection = yield* SubscriptionRef.make({ revision: 0, state: value });
       return ApplicationState.of({
+        todoLifecycle: ApplicationState.makeTodoLifecycle(),
         initialize: () => Effect.succeed(value),
         current: () => SubscriptionRef.get(projection).pipe(Effect.map((item) => item.state)),
         snapshot: () => SubscriptionRef.getUnsafe(projection).state,

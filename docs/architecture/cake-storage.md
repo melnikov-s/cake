@@ -178,9 +178,16 @@ Cake Chat in `application.json`. The 1,000-item limit applies to open work,
 including snoozed items. Completion moves the item to `todo-archive.sqlite`
 without a retention limit. Reopening moves it back. Indexed ID, session and
 link lookups do not enumerate completed tasks. Only an explicit archive query
-accesses a page of history. A recorded session restore keeps just the matching
-IDs pending until reconciliation, so an interruption or a full open list does
-not require searching the archive to resume the restore.
+accesses a page of history.
+
+Before restoring a Project Session, Session Family or native Side Chat, Cake
+persists the IDs of its automatically completed to-dos in each affected list.
+A failed intent write or sync blocks the restore. A metadata join that overlaps
+an authority change is repeated before its result can be committed. On startup
+and during the existing backend deadline pass, Cake checks pending IDs in
+bounded batches as open slots become available. It keeps unknown links pending,
+clears unused intent if the session stayed resolved, and never reverses Human
+Done. Recovery needs neither an open Workspace nor a scan of completed history.
 
 Migration from version 11 validates the inline lists and stages all completed
 rows before replacing the document. The application document's per-list

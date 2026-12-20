@@ -258,31 +258,36 @@ export const updateMany = Effect.fn("ProjectTodos.updateManyWithAssociations")(f
         ]
       : [];
   });
-  const joined = yield* join(scope, candidates);
-  const resolved = new Set(
-    joined
-      .filter(
-        ({ sessions }) => sessions.length && sessions.every((session) => session.resolved === true),
-      )
-      .map(({ item }) => item.id),
+  const { todoLifecycle } = yield* ApplicationState;
+  yield* todoLifecycle.reconcile(join(scope, candidates), (joined) =>
+    Effect.gen(function* () {
+      const resolved = new Set(
+        joined
+          .filter(
+            ({ sessions }) =>
+              sessions.length && sessions.every((session) => session.resolved === true),
+          )
+          .map(({ item }) => item.id),
+      );
+      for (const input of canonical) {
+        if (input.state !== "done") continue;
+        const candidate = joined.find(({ item }) => item.id === input.id);
+        if (
+          candidate &&
+          (candidate.sessions.length > 0
+            ? !resolved.has(input.id)
+            : input.remainingWork === undefined
+              ? candidate.item.remainingWork
+              : input.remainingWork)
+        )
+          return yield* new ProjectError({
+            operation: "projectTodoAssociations",
+            message: "Cannot complete to-do: remaining work or unresolved required sessions",
+          });
+      }
+      yield* todos.updateMany(scope, canonical, false, resolved);
+    }),
   );
-  for (const input of canonical) {
-    if (input.state !== "done") continue;
-    const candidate = joined.find(({ item }) => item.id === input.id);
-    if (
-      candidate &&
-      (candidate.sessions.length > 0
-        ? !resolved.has(input.id)
-        : input.remainingWork === undefined
-          ? candidate.item.remainingWork
-          : input.remainingWork)
-    )
-      return yield* new ProjectError({
-        operation: "projectTodoAssociations",
-        message: "Cannot complete to-do: remaining work or unresolved required sessions",
-      });
-  }
-  yield* todos.updateMany(scope, canonical, false, resolved);
   // Recheck only these items in case resolution raced their commit. Lifecycle/list-access
   // reconciliation owns other items; cheap edits must not wait on unrelated discovery.
   yield* completeLinked(scope, new Set(canonical.map((input) => input.id)));
@@ -295,20 +300,27 @@ export const create = Effect.fn("ProjectTodos.createWithAssociations")(function*
 ) {
   const input = yield* Schema.decodeUnknownEffect(ProjectTodoCreate)(request).pipe(asError);
   const associations = yield* validate(scope, input.associations ?? []);
-  const [joined] = yield* join(scope, [
-    {
-      ...input,
-      associations,
-      id: "00000000-0000-4000-8000-000000000000",
-      state: "open",
-      revision: 0,
-      status: input.status ?? "",
-    },
-  ]);
-  const resolved = Boolean(
-    joined?.sessions.length && joined.sessions.every((session) => session.resolved === true),
+  const { todoLifecycle } = yield* ApplicationState;
+  const item = yield* todoLifecycle.reconcile(
+    join(scope, [
+      {
+        ...input,
+        associations,
+        id: "00000000-0000-4000-8000-000000000000",
+        state: "open",
+        revision: 0,
+        status: input.status ?? "",
+      },
+    ]),
+    ([joined]) =>
+      todos.create(
+        scope,
+        { ...input, associations },
+        Boolean(
+          joined?.sessions.length && joined.sessions.every((session) => session.resolved === true),
+        ),
+      ),
   );
-  const item = yield* todos.create(scope, { ...input, associations }, resolved);
   yield* completeLinked(scope, new Set([item.id]));
   return yield* todos.read(scope, item.id);
 });

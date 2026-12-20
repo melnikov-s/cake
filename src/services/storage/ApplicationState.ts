@@ -1,4 +1,13 @@
-import { Clock, Context, Effect, Layer, Semaphore, SubscriptionRef, type Stream } from "effect";
+import {
+  Clock,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Semaphore,
+  SubscriptionRef,
+  type Stream,
+} from "effect";
 import {
   defaultApplicationState,
   type ApplicationState as ApplicationStateValue,
@@ -20,6 +29,43 @@ type Transition<E> = (
   stageArchive?: (changes: TodoArchiveChanges) => void,
 ) => Effect.Effect<ApplicationStateValue, E>;
 
+/** Per application, not per renderer. The session authority and application.json
+ * cannot commit atomically. Fence only the authority change and the write based on
+ * a metadata join; roster reads must not hold up a restore or unrelated edits. */
+function makeTodoLifecycle() {
+  const gate = Semaphore.makeUnsafe(1);
+  let version = 0;
+  const transition = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    gate.withPermits(1)(
+      effect.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            version++;
+          }),
+        ),
+      ),
+    );
+  const reconcile = Effect.fn("ApplicationState.reconcileTodos")(function* <A, E, R, B, E2, R2>(
+    read: Effect.Effect<A, E, R>,
+    commit: (input: A) => Effect.Effect<B, E2, R2>,
+  ) {
+    let result: Option.Option<B>;
+    do {
+      const before = version;
+      const input = yield* read;
+      result = yield* gate.withPermits(1)(
+        Effect.suspend(() =>
+          before === version
+            ? commit(input).pipe(Effect.map(Option.some))
+            : Effect.succeed(Option.none<B>()),
+        ),
+      );
+    } while (Option.isNone(result));
+    return result.value;
+  });
+  return { transition, reconcile };
+}
+
 export class ApplicationState extends Context.Service<
   ApplicationState,
   {
@@ -28,11 +74,14 @@ export class ApplicationState extends Context.Service<
     readonly snapshot: () => ApplicationStateValue;
     readonly changes: () => Stream.Stream<ApplicationStateProjection>;
     readonly todoArchive?: TodoArchive;
+    readonly sync?: () => Effect.Effect<void, ApplicationWriteError>;
+    readonly todoLifecycle: ReturnType<typeof makeTodoLifecycle>;
     readonly transact: <E>(
       transition: Transition<E>,
     ) => Effect.Effect<ApplicationStateValue, ApplicationEncodeError | ApplicationWriteError | E>;
   }
 >()("cake/services/storage/ApplicationState") {
+  static readonly makeTodoLifecycle = makeTodoLifecycle;
   static readonly layer = Layer.effect(
     ApplicationState,
     Effect.gen(function* () {
@@ -130,6 +179,8 @@ export class ApplicationState extends Context.Service<
         initialize,
         current,
         ...(storage.todoArchive ? { todoArchive: storage.todoArchive } : null),
+        ...(storage.sync ? { sync: storage.sync } : null),
+        todoLifecycle: makeTodoLifecycle(),
         snapshot: () => SubscriptionRef.getUnsafe(projection).state,
         changes: () => SubscriptionRef.changes(projection),
         transact,

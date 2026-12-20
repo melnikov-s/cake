@@ -14,6 +14,7 @@ type Service = ApplicationState["Service"];
 const neutralApplicationState = (
   projection: SubscriptionRef.SubscriptionRef<ApplicationStateProjection>,
 ): Service => ({
+  todoLifecycle: ApplicationState.makeTodoLifecycle(),
   initialize: () => SubscriptionRef.get(projection).pipe(Effect.map((value) => value.state)),
   current: () => SubscriptionRef.get(projection).pipe(Effect.map((value) => value.state)),
   snapshot: () => SubscriptionRef.getUnsafe(projection).state,

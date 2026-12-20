@@ -76,7 +76,10 @@ try {
     ],
   };
   const layer = Layer.mergeAll(
-    Layer.mock(ApplicationState, { snapshot: () => state }),
+    Layer.mock(ApplicationState, {
+      todoLifecycle: ApplicationState.makeTodoLifecycle(),
+      snapshot: () => state,
+    }),
     Layer.succeed(ProjectSessionConfiguration, {
       agentDirectory: join(directory, "agent"),
       sessionDirectory: sessionRoot,

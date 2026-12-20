@@ -402,6 +402,7 @@ const makeLayer = (
     Effect.gen(function* () {
       const projection = yield* SubscriptionRef.make({ revision: 0, state: configuredInitial });
       return ApplicationState.of({
+        todoLifecycle: ApplicationState.makeTodoLifecycle(),
         initialize: () => Effect.succeed(SubscriptionRef.getUnsafe(projection).state),
         current: () => SubscriptionRef.get(projection).pipe(Effect.map((current) => current.state)),
         snapshot: () => SubscriptionRef.getUnsafe(projection).state,

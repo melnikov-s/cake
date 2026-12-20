@@ -168,6 +168,7 @@ function services(options: {
     cakePrompts: { ...defaults.cakePrompts, ...options.prompts },
   };
   const application = ApplicationState.of({
+    todoLifecycle: ApplicationState.makeTodoLifecycle(),
     initialize: () => Effect.succeed(state),
     current: () => Effect.succeed(state),
     snapshot: () => ({
@@ -743,6 +744,7 @@ describe("WorktreeLandings", () => {
       Effect.provideService(
         ApplicationState,
         ApplicationState.of({
+          todoLifecycle: ApplicationState.makeTodoLifecycle(),
           initialize: () => Effect.succeed(defaultApplicationState()),
           current: () => Effect.succeed(defaultApplicationState()),
           snapshot: () => defaultApplicationState(),
