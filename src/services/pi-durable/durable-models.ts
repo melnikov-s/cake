@@ -15,6 +15,7 @@ import {
   observeFastModeResponse,
   supportsFastMode,
 } from "../pi/fast-mode";
+import { createCodexFastRouting } from "../pi/codex-fast-routing";
 import { durableModelFacade } from "./durable-model-facade";
 import type { RequestInspection } from "./request-inspection";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
@@ -108,32 +109,38 @@ export function durableModels(
       }),
     });
   };
+  const routeCodex = createCodexFastRouting();
   const streamSimple: Models["streamSimple"] = (model, context, options) => {
-    const capture = inspection?.begin(sessionId, model, options, fastMode());
+    const fast = fastMode();
+    const capture = inspection?.begin(sessionId, model, options, fast);
     let observeResponse: ReturnType<typeof observeFastModeResponse> | undefined;
     return relay(
       async () =>
-        runtime.streamSimple(model, await projectContext(context, options?.signal), {
-          ...options,
-          fetch: capture ? capture.fetch(options?.fetch) : options?.fetch,
-          onPayload: async (payload, selected) => {
-            const enabled = fastMode() && supportsFastMode(selected);
-            observeResponse = enabled ? observeFastModeResponse(selected) : undefined;
-            const transformed = applyFastModePayload(
-              Schema.decodeUnknownSync(FastModePayload)(
-                (await options?.onPayload?.(payload, selected)) ?? payload,
-              ),
-              selected,
-              enabled,
-            );
-            capture?.payload(transformed);
-            return transformed;
-          },
-          onProviderStreamEvent: async (data, selected) => {
-            if (observeResponse) Option.map(decodeFastModeResponseEvent(data), observeResponse);
-            await options?.onProviderStreamEvent?.(data, selected);
-          },
-        }),
+        runtime.streamSimple(
+          model,
+          await projectContext(context, options?.signal),
+          routeCodex(model, fast, {
+            ...options,
+            fetch: capture ? capture.fetch(options?.fetch) : options?.fetch,
+            onPayload: async (payload, selected) => {
+              const enabled = fast && supportsFastMode(selected);
+              observeResponse = enabled ? observeFastModeResponse(selected) : undefined;
+              const transformed = applyFastModePayload(
+                Schema.decodeUnknownSync(FastModePayload)(
+                  (await options?.onPayload?.(payload, selected)) ?? payload,
+                ),
+                selected,
+                enabled,
+              );
+              capture?.payload(transformed);
+              return transformed;
+            },
+            onProviderStreamEvent: async (data, selected) => {
+              if (observeResponse) Option.map(decodeFastModeResponseEvent(data), observeResponse);
+              await options?.onProviderStreamEvent?.(data, selected);
+            },
+          }),
+        ),
       model,
       capture,
     );

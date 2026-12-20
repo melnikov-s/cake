@@ -303,6 +303,7 @@ describe("Anthropic Fast mode through Pi's Messages adapter", () => {
       { fetch, maxRetries: 0 },
     );
     const request = requests[0]!;
+    expect(request.headers.has("x-codex-routing-hint")).toBe(false);
     return { body: JSON.parse(await request.text()), beta: request.headers.get("anthropic-beta") };
   };
 
@@ -324,25 +325,20 @@ describe("Anthropic Fast mode through Pi's Messages adapter", () => {
   });
 });
 
-it.each([
-  ["gpt-6.2-sol", false],
-  ["gpt-6.2-sol", true],
-  ["gpt-6.3-astra", false],
-  ["gpt-6.3-astra", true],
-] as const)("sends the Codex %s request with Fast mode set to %s", async (id, fast) => {
+const codexBackend = "https://chatgpt.com/backend-api";
+function codexFixture(id: string, authBaseUrl?: string) {
   const model: Model<"openai-codex-responses"> = {
     provider: "openai-codex",
     api: "openai-codex-responses",
     id,
     name: id,
-    baseUrl: "https://codex.example.invalid",
+    baseUrl: codexBackend,
     reasoning: true,
     input: ["text"],
     contextWindow: 200_000,
     maxTokens: 8192,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
-  expect(supportsFastMode(model)).toBe(true);
   const claims = btoa(
     JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "fixture" } }),
   );
@@ -353,13 +349,26 @@ it.each([
       auth: {
         apiKey: {
           name: "Fixture",
-          resolve: async () => ({ auth: { apiKey: `fixture.${claims}.fixture` } }),
+          resolve: async () => ({
+            auth: { apiKey: `fixture.${claims}.fixture`, baseUrl: authBaseUrl },
+          }),
         },
       },
       models: [model],
       api: { stream: codexResponses.stream, streamSimple: codexResponses.streamSimple },
     }),
   );
+  return { model, runtime };
+}
+
+it.each([
+  ["gpt-6.2-sol", false],
+  ["gpt-6.2-sol", true],
+  ["gpt-6.3-astra", false],
+  ["gpt-6.3-astra", true],
+] as const)("sends the Codex %s request with Fast mode set to %s", async (id, fast) => {
+  const { model, runtime } = codexFixture(id);
+  expect(supportsFastMode(model)).toBe(true);
   const fetch = vi.fn<typeof globalThis.fetch>(async () => {
     const event = {
       type: "response.completed",
@@ -380,6 +389,12 @@ it.each([
   expect(result.stopReason, result.errorMessage).toBe("stop");
   expect(fetch).toHaveBeenCalledTimes(1);
   const request = new Request(...fetch.mock.calls[0]!);
+  expect(request.url).toBe(`${codexBackend}/codex/responses`);
+  expect(request.headers.get("x-codex-routing-hint")).toBe(
+    fast ? `model=${id};tier=priority` : null,
+  );
+  expect(request.headers.get("authorization")).toMatch(/^Bearer fixture\./);
+  expect(request.headers.get("chatgpt-account-id")).toBe("fixture");
   const body = JSON.parse(
     request.headers.get("content-encoding") === "zstd"
       ? zstdDecompressSync(await request.bytes()).toString()
@@ -388,6 +403,76 @@ it.each([
   expect(body).toMatchObject({ model: id, stream: true });
   if (fast) expect(body).toHaveProperty("service_tier", "priority");
   else expect(body).not.toHaveProperty("service_tier");
+});
+
+it("isolates concurrent Codex headers, respecting overrides, eligibility and the resolved destination", async () => {
+  const { model, runtime } = codexFixture("gpt-6.3-astra");
+  let fast = true;
+  const models = durableModels(runtime, () => fast);
+  const shared = Object.freeze({ "x-trace": "caller" });
+  const send = async (
+    target = model,
+    headers: Record<string, string | null> = {},
+    source = models,
+  ) => {
+    const requests: Request[] = [];
+    const result = await source.completeSimple(
+      target,
+      normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }] }),
+      {
+        headers,
+        transformHeaders: async (merged) =>
+          Object.keys(merged).length ? { ...merged, ...shared } : shared,
+        transport: "sse",
+        maxRetries: 0,
+        fetch: async (input, init) => {
+          requests.push(new Request(input, init));
+          return new Response(
+            'data: {"type":"response.completed","response":{"status":"completed","service_tier":"priority"}}\n\n',
+            {
+              headers: { "content-type": "text/event-stream" },
+            },
+          );
+        },
+      },
+    );
+    expect(result.stopReason, result.errorMessage).toBe("stop");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.headers.get("x-trace")).toBe("caller");
+    return requests[0]!.headers.get("x-codex-routing-hint");
+  };
+  const proxy = codexFixture(model.id, "https://chatgpt.com.example.invalid/backend-api");
+  const hinted = send();
+  fast = false;
+  const standard = send();
+  fast = true;
+  expect(
+    await Promise.all([
+      hinted,
+      standard,
+      send(model, { "X-Codex-Routing-Hint": "custom" }),
+      send(model, { "X-Codex-Routing-Hint": null }),
+      send(model, { "X-Codex-Guardian": "reviewer" }),
+      send({ ...model, id: "gpt-5.4-mini" }),
+      send({ ...model, baseUrl: "https://chatgpt.com/other" }),
+      send(
+        proxy.model,
+        {},
+        durableModels(proxy.runtime, () => true),
+      ),
+      send({ ...model, baseUrl: codexBackend + "/codex/responses/" }),
+    ]),
+  ).toEqual([
+    "model=gpt-6.3-astra;tier=priority",
+    null,
+    "custom",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "model=gpt-6.3-astra;tier=priority",
+  ]);
 });
 
 describe("session runtime Fast mode extension", () => {

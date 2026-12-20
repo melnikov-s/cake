@@ -1,5 +1,6 @@
 import { composePresetPrompt } from "../../../contracts/model-presets/preset-context";
 import { loadPresetContext } from "../../storage/load-preset-context";
+import { createCodexFastRouting } from "../codex-fast-routing";
 import { refreshPiModelRuntime } from "../runtime/refresh-pi-model-runtime";
 import { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/compat";
@@ -327,6 +328,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
           catch: (cause) => cause,
         });
       });
+      const routeCodex = createCodexFastRouting();
       const complete = Effect.fn("PiModelsLive.complete")(function* (
         input: BoundedCompletionInput,
         observeRequest?: ProviderRequestObservation,
@@ -448,7 +450,11 @@ export const makePiModelsLive = (agentDirectory: string) =>
               }));
             let response;
             try {
-              response = await runtime.completeSimple(model, modelContext, options);
+              response = await runtime.completeSimple(
+                model,
+                modelContext,
+                routeCodex(model, fastMode, options),
+              );
               capture?.settle(response.stopReason === "error" || response.stopReason === "aborted");
               observeUsage?.({
                 input: response.usage.input,

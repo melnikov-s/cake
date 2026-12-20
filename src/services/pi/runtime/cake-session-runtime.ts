@@ -133,6 +133,7 @@ import type {
   CakeOperationDefinition,
   CakeOperationInvocation,
 } from "../../../contracts/agent/cake-operation";
+import { createCodexFastRouting } from "../codex-fast-routing";
 import { createPromptCacheLineage } from "./prompt-cache-lineage";
 import { emptyToolErrorExtension } from "./tool-error-text";
 import { projectCakeOperationRuntime } from "./cake-operation-context";
@@ -421,6 +422,15 @@ export async function createCakeSessionRuntime(
     options.fastMode,
     options.modelPresets,
   );
+  // Keep the SDK's stream function and auth flow intact, including extension header hooks.
+  const routeCodex = createCodexFastRouting();
+  const streamSimple = modelRuntime.streamSimple.bind(modelRuntime);
+  modelRuntime.streamSimple = (model, context, request) =>
+    streamSimple(
+      model,
+      context,
+      request && routeCodex(model, configurationState.enabledFastMode(), request),
+    );
   const promptCacheLineage = createPromptCacheLineage();
   const capabilities = await createCakeSessionRuntimeCapabilities({
     options,
