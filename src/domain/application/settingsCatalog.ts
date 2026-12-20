@@ -40,7 +40,10 @@ import {
   defaultCakeChatPreferences,
   defaultAssistantPreferences,
 } from "../../contracts/cake-chats/cake-chat-preferences";
-import { CakeModelChoice } from "../../contracts/model-presets/cake-model-selection";
+import {
+  CakeModelChoice,
+  coordinatorModelCatalog,
+} from "../../contracts/model-presets/cake-model-selection";
 import { NonChatModelReference } from "../../contracts/models/non-chat-model-data";
 import {
   piSettingUpdateSchema,
@@ -368,6 +371,13 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
         key === "cakeChat.summarizationModel" ? "summarizationModel" : "subagentDefaultModel";
       const choice = yield* typed(CakeModelChoice, key, value);
       const state = (yield* ApplicationState).snapshot();
+      const defaultPresetId =
+        setting === "summarizationModel" && choice.source === "default"
+          ? coordinatorModelCatalog({
+              presets: state.modelPresets,
+              defaultPresetId: state.defaultModelPresetId,
+            }).defaultPresetId
+          : state.defaultModelPresetId;
       const chosen =
         choice.source === "model"
           ? choice.model
@@ -377,8 +387,7 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
               ? undefined
               : state.modelPresets.find(
                   (preset) =>
-                    preset.id ===
-                    (choice.source === "preset" ? choice.presetId : state.defaultModelPresetId),
+                    preset.id === (choice.source === "preset" ? choice.presetId : defaultPresetId),
                 );
       if (isRetiredModel(chosen))
         return yield* new SettingsCatalogError({ message: retiredModelMessage });

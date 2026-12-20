@@ -1,4 +1,8 @@
-import { DateTime, Effect, Schema } from "effect";
+import { DateTime, Effect, Equal, Schema } from "effect";
+import {
+  isCoordinatorSelection,
+  isPiSelection,
+} from "../../contracts/model-presets/cake-model-selection";
 import { isRetiredModel, retiredModelMessage } from "../../contracts/model-presets/retired-model";
 import {
   changeLeftToolbarPreferences,
@@ -141,10 +145,8 @@ export const setCakeChatPreferences = Effect.fn("Application.setCakeChatPreferen
   preferences: CakeChatPreferences,
   companion = false,
 ) {
-  return yield* update((current) => ({
-    ...current,
-    [companion ? "assistantPreferences" : "cakeChatPreferences"]: preferences,
-  }));
+  if (!companion) return yield* updateCakeChatPreferences(() => preferences);
+  return yield* update((current) => ({ ...current, assistantPreferences: preferences }));
 });
 
 export const updateAssistantPreferences = Effect.fn("Application.updateAssistantPreferences")(
@@ -159,10 +161,27 @@ export const updateAssistantPreferences = Effect.fn("Application.updateAssistant
 /** Change part of the Cake Chat preferences without replacing fields edited elsewhere. */
 export const updateCakeChatPreferences = Effect.fn("Application.updateCakeChatPreferences")(
   function* (change: (current: CakeChatPreferences) => CakeChatPreferences) {
-    return yield* update((current) => ({
-      ...current,
-      cakeChatPreferences: change(current.cakeChatPreferences ?? defaultCakeChatPreferences()),
-    }));
+    const owner = yield* ApplicationStateOwner;
+    return yield* owner.transact((current) => {
+      const previous = current.cakeChatPreferences ?? defaultCakeChatPreferences();
+      const next = change(previous);
+      const choice = next.summarizationModel;
+      // A plugin preset can be used by a delegated child, never by the local coordinator's memory.
+      // Allow unrelated edits to legacy preferences without rewriting their saved selection.
+      if (
+        !Equal.equals(choice, previous.summarizationModel) &&
+        ((choice?.source === "model" &&
+          !isCoordinatorSelection(choice.model, { presets: current.modelPresets })) ||
+          (choice?.source === "preset" &&
+            !isPiSelection(current.modelPresets.find((preset) => preset.id === choice.presetId))))
+      )
+        return Effect.fail(
+          new ApplicationPolicyError({
+            message: "Permanent chat summaries require a local Pi model or preset.",
+          }),
+        );
+      return validate({ ...current, cakeChatPreferences: next });
+    });
   },
 );
 

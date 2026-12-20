@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
+import { modelHandlers } from "../../../src/ipc/server/ModelHandlers";
 import { ModelPresetCreateInput } from "../../../src/contracts/model-presets/model-preset-data";
 import { ModelPreset } from "../../../src/contracts/application/application-data";
 import { modelPresetConfiguration } from "../../../src/contracts/model-presets/cake-model-selection";
@@ -17,6 +18,39 @@ import {
   IntegrationRegistry,
   makeIntegrationRegistry,
 } from "../../../src/services/integrations/IntegrationRegistry";
+
+it.effect(
+  "coordinator discovery reads only Pi, without enumerating or querying installed plugins",
+  () => {
+    const reads: string[] = [];
+    const registry = makeIntegrationRegistry(fixture("pi", reads, []));
+    return Effect.gen(function* () {
+      yield* registry.register(fixture("other", reads, []));
+      const directory = yield* modelHandlers["models.coordinatorList"]().pipe(
+        Effect.provideService(IntegrationRegistry, {
+          ...registry,
+          list: () => Effect.die("unexpected discovery"),
+        }),
+      );
+      assert.deepStrictEqual(
+        directory.integrations.map((owner) => owner.integration),
+        ["pi"],
+      );
+      assert.deepStrictEqual(
+        directory.models.map((row) => row.name),
+        ["pi"],
+      );
+      assert.deepStrictEqual(reads, ["pi:load"]);
+      const ordinary = yield* modelHandlers["models.list"]().pipe(
+        Effect.provideService(IntegrationRegistry, registry),
+      );
+      assert.deepStrictEqual(
+        ordinary.models.map((row) => row.name),
+        ["pi", "other"],
+      );
+    });
+  },
+);
 
 const identity = { provider: "same", modelId: "model" };
 const selection = { ...identity, thinkingLevel: "off" as const, fastMode: false };

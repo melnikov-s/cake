@@ -12,6 +12,7 @@ export const modelHandlers = ModelRpc.of({
   "nonChatModels.list": () => Effect.flatMap(PiModels, (models) => models.listNonChat()),
   "nonChatModels.updatePreference": (input) => updateNonChatModelPreference(input),
   "models.list": () => modelDirectory(),
+  "models.coordinatorList": () => modelDirectory("pi"),
   "models.refresh": () => Effect.asVoid(listIntegrationModels(undefined, true)),
   "modelPresets.list": () => modelPresets.list(),
   "modelPresets.readPrompt": ({ id }) => modelPresets.readPrompt(id),

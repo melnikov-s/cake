@@ -908,6 +908,37 @@ it.effect("model switch validates model, identity and Companion before stopping 
   }),
 );
 
+it.effect("model switch rejects plugin configurations before lookup for both permanent chats", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture(true);
+    const plugin = {
+      ...switchSelection,
+      thinkingLevel: "off" as const,
+      integration: "missing",
+      id: "00000000-0000-4000-8000-000000000099",
+      name: "Other",
+    };
+    yield* Context.get(f.context, ApplicationState).transact((state) =>
+      Effect.succeed({ ...state, modelPresets: [plugin], defaultModelPresetId: plugin.id }),
+    );
+    const before = [...f.runtimeCreates];
+    for (const sessionId of [CAKE_CHAT_SESSION_ID, projectChatSessionId("/project")]) {
+      for (const model of [
+        { ...switchSelection, integration: plugin.integration },
+        { ...switchSelection, preset: { id: plugin.id } },
+      ]) {
+        const result = yield* f.direct("sessions.set-model", { sessionId, model });
+        expect(result).toMatchObject({
+          ok: false,
+          error: expect.stringContaining("local Pi model"),
+        });
+      }
+    }
+    expect(f.runtimeCreates).toEqual(before);
+    expect(f.stops).toEqual([]);
+  }),
+);
+
 it.effect("model switch rejects launcher-owned private subagents without stopping", () =>
   Effect.gen(function* () {
     const f = yield* fixture();

@@ -38,7 +38,7 @@ export const sessionModelSwitchDefinitions = [
       "Explicit sessionId and model required. model is a configured preset name or {provider, modelId, thinkingLevel, fastMode?}; use models.list for choices.",
       "Validates before stopping. Idle: configuration only. Running: stop, join provider/tool cleanup, configure, then admit one Continue. History and queued human input remain intact.",
       "Self-switch returns accepted, not completed, and waits for this tool's receipt before stopping. Read sessions.model-switch-status to verify completion or failure; do not send another Continue.",
-      "Project/Automation sessions, discussion Side Chats and permanent Global/Project chats are supported. Companion follows Settings' utility model. Private subagents are single-turn tasks owned by their launcher; cancel/relaunch through their owner instead.",
+      "Project/Automation sessions, discussion Side Chats and permanent Global/Project chats are supported. Permanent chats accept local Pi models and presets only. Companion follows Settings' utility model. Private subagents are single-turn tasks owned by their launcher; cancel/relaunch through their owner instead.",
       "One handoff per target at a time; overlapping requests fail rather than adding duplicate Continue turns. Status is process-local and unavailable after runtime release/restart. A continued receipt proves admission, not a successful model answer.",
     ],
     examples: [{ input: { sessionId: "parent", model: "Fast" } }],

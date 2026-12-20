@@ -49,6 +49,10 @@ export const ModelRpc = RpcGroup.make(
     success: ModelDirectory,
     error: ModelCatalogError,
   }),
+  Rpc.make("models.coordinatorList", {
+    success: ModelDirectory,
+    error: ModelCatalogError,
+  }),
   Rpc.make("models.refresh", { error: ModelCatalogError }),
   Rpc.make("modelPresets.list", { success: ModelPresetProjection }),
   Rpc.make("modelPresets.readPrompt", {

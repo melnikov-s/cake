@@ -3,6 +3,8 @@ import { Schema } from "effect";
 import { describe, it } from "vitest";
 import {
   CakeModelSelection,
+  coordinatorModelCatalog,
+  cakeDefaultModelConfiguration,
   type CakeModelPresetCatalog,
   type ExplicitCakeModelSelection,
   type CakeModelChoice,
@@ -33,6 +35,22 @@ const catalog: CakeModelPresetCatalog = {
 
 const preset = (index: number) => ({ id: catalog.presets[index]!.id });
 describe("Cake model selection", () => {
+  it("uses the first local preset only when a plugin is the ordinary default", () => {
+    const plugin = { ...catalog.presets[0]!, integration: "offline" };
+    const local = { ...catalog.presets[1]!, integration: "pi" };
+    const ordinary = { presets: [plugin, local], defaultPresetId: plugin.id };
+    const coordinator = coordinatorModelCatalog(ordinary);
+    assert.deepEqual(coordinator.presets, [local]);
+    assert.equal(cakeDefaultModelConfiguration(coordinator)?.preset?.id, local.id);
+    assert.equal(cakeDefaultModelConfiguration(ordinary)?.preset?.id, plugin.id);
+    assert.equal(coordinatorModelCatalog({ presets: [local] }).defaultPresetId, undefined);
+    assert.equal(
+      coordinatorModelCatalog({ presets: [plugin], defaultPresetId: plugin.id }).defaultPresetId,
+      undefined,
+    );
+    assert.deepEqual(coordinatorModelCatalog(catalog), catalog);
+  });
+
   it("keeps different prompts on presets of the exact same model configuration", () => {
     const first = { ...catalog.presets[0]!, promptFile: "/cake/prompts/concise.md" };
     const second = {

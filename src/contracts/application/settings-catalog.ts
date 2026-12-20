@@ -296,7 +296,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     category: "Cake Chat",
     label: "Summarization model",
     description:
-      "Summarizes permanent-chat history when cache expires, is uncertain, or the active context limit is reached.",
+      "Use a local Pi model or preset to summarize permanent-chat history when cache expires, is uncertain, or the active context limit is reached.",
     value: CakeModelChoice,
     type: modelChoiceType,
   }),
