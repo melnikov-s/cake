@@ -1210,6 +1210,11 @@ const inspectAt = Effect.fn("ProjectSessions.inspectAt")(function* (
     ...(preview.contextMetadata ? { contextMetadata: preview.contextMetadata } : null),
     resolved: namespace === "resolved",
   };
+  if (preview.historyCursor !== undefined)
+    Object.assign(projected, { historyCursor: preview.historyCursor });
+  if (preview.usage) Object.assign(projected, { usage: preview.usage });
+  if (preview.diagnostics) Object.assign(projected, { diagnostics: preview.diagnostics });
+  if (preview.extensionUi) Object.assign(projected, { extensionUi: preview.extensionUi });
   const firstUserMessage = preview.parts.find(
     (part) => part.kind === "text" && part.role === "user",
   );

@@ -2,7 +2,11 @@ import { SessionPurpose } from "./session-purpose";
 import { validModelIdentity } from "../models/integration-model-data";
 import { Schema } from "effect";
 import { SessionContextMetadata } from "../conversations/session-context-metadata";
-import { SESSION_TITLE_MAX_LENGTH } from "../conversations/session-contract";
+import {
+  conversationSnapshotSchema,
+  sessionUsageSchema,
+  SESSION_TITLE_MAX_LENGTH,
+} from "../conversations/session-contract";
 import { IntegrationCapabilities } from "../integrations/plugins";
 import { ManagedWorktreeContext } from "../worktrees/managed-worktree-data";
 import { CakeChatLaunchReport } from "./session-reporting";
@@ -78,6 +82,10 @@ export const ProjectSessionPreview = Schema.Struct({
   integration: Schema.optionalKey(boundedId),
   integrationCapabilities: Schema.optionalKey(IntegrationCapabilities),
   contextMetadata: Schema.optionalKey(SessionContextMetadata),
+  historyCursor: conversationSnapshotSchema.fields.historyCursor,
+  usage: Schema.optionalKey(sessionUsageSchema),
+  diagnostics: Schema.optionalKey(conversationSnapshotSchema.fields.diagnostics),
+  extensionUi: Schema.optionalKey(Schema.toType(conversationSnapshotSchema.fields.extensionUi)),
   sessionId: boundedId,
   projectPath: boundedPath,
   workingDirectory: boundedPath,
@@ -88,13 +96,19 @@ export const ProjectSessionPreview = Schema.Struct({
   resolved: Schema.Boolean,
   model: Schema.optionalKey(
     Schema.Struct({
-      provider: boundedId,
+      // A named integration may report a display model without a provider.
+      provider: Schema.String.check(Schema.isMaxLength(256)),
       modelId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
+      name: Schema.optionalKey(Schema.String),
     }),
   ),
   worktreeName: Schema.optionalKey(Schema.String),
   managedWorktree: Schema.optionalKey(ManagedWorktreeContext),
 }).check(
+  Schema.makeFilter(
+    (value) => !value.model || !!value.model.provider || (value.integration ?? "pi") !== "pi",
+    { expected: "a model provider for Pi sessions" },
+  ),
   Schema.makeFilter((value) => !!value.sessionFile || (value.integration ?? "pi") !== "pi", {
     expected: "a local transcript path for Pi sessions",
   }),

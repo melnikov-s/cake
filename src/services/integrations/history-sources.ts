@@ -12,6 +12,7 @@ import { jsonObjectSchema } from "../../contracts/serialization/json-contract";
 import { toJsonValue } from "../../utils/to-json-value";
 import { SessionBindingStorage } from "../storage/SessionBindingStorage";
 import { historyBinding, historyForTarget, type HistoryTarget } from "./history";
+import { integrationMessages } from "./projection";
 import { IntegrationRegistry } from "./IntegrationRegistry";
 
 /** Exact originals and cold forks do not need a live runtime lease. */
@@ -67,7 +68,7 @@ export const listOriginals = Effect.fn("IntegrationHistory.listOriginals")(funct
     const snapshot = await history.inspect(binding, target.workingDirectory);
     if (!snapshot || snapshot.cursor !== undefined)
       throw new Error("The integration does not provide a complete message list");
-    const messages = snapshot.messages
+    const messages = integrationMessages(snapshot)
       .filter((item) => !input.entryId || input.entryId === item.id)
       .map((item) => metadata(binding.sessionId, item))
       .filter((item) => !input.roles || input.roles.some((role) => role === item.role));
@@ -106,7 +107,8 @@ export const readOriginal = Effect.fn("IntegrationHistory.readOriginal")(functio
     if (history.readMessage)
       return history.readMessage(binding, target.workingDirectory, queryOptions(input));
     const snapshot = await history.inspect(binding, target.workingDirectory);
-    const original = snapshot?.messages.find((item) => item.id === input.entryId);
+    const original =
+      snapshot && integrationMessages(snapshot).find((item) => item.id === input.entryId);
     if (!original) throw new Error("The referenced message is unavailable in this session");
     const offset = input.offset ?? 0;
     const text = original.text.slice(offset, offset + (input.maxChars ?? 4000));

@@ -46,8 +46,16 @@ export const projectPreviewSnapshot = (preview: {
   readonly sessionId: string;
   readonly sessionFile: string;
   readonly parts: ReadonlyArray<unknown>;
-  readonly model?: { readonly provider: string; readonly modelId: string };
-  readonly currentModel?: { readonly provider: string; readonly modelId: string };
+  readonly model?: { readonly provider: string; readonly modelId: string; readonly name?: string };
+  readonly currentModel?: {
+    readonly provider: string;
+    readonly modelId: string;
+    readonly name?: string;
+  };
+  readonly usage?: RuntimeConversationSnapshot["usage"];
+  readonly diagnostics?: readonly string[];
+  readonly historyCursor?: string;
+  readonly extensionUi?: RuntimeConversationSnapshot["extensionUi"];
 }): ConversationSnapshot => {
   const model = preview.model ?? preview.currentModel;
   const projected: ConversationSnapshot = {
@@ -64,16 +72,19 @@ export const projectPreviewSnapshot = (preview: {
     thinkingLevel: "off",
     availableThinkingLevels: [],
     streaming: false,
-    diagnostics: [],
+    diagnostics: preview.diagnostics ?? [],
     commands: [],
     compatibility: { resources: [], diagnostics: [] },
-    extensionUi: { statuses: [] },
+    extensionUi: preview.extensionUi ? toJsonValue(preview.extensionUi) : { statuses: [] },
     tree: [],
   };
-  // Metadata previews and direct Pi inspections carry identity, not a catalog name.
+  if (preview.historyCursor !== undefined)
+    Object.assign(projected, { historyCursor: preview.historyCursor });
+  if (preview.usage) Object.assign(projected, { usage: toJsonValue(preview.usage) });
+  // A local preview need not load a catalog just to supply a display name.
   if (model)
     Object.assign(projected, {
-      model: { provider: model.provider, id: model.modelId, name: model.modelId },
+      model: { provider: model.provider, id: model.modelId, name: model.name ?? model.modelId },
     });
   return projected;
 };

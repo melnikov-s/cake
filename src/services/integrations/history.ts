@@ -1,6 +1,5 @@
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Option, Schema, Stream } from "effect";
 import { SessionContextMetadata } from "../../contracts/conversations/session-context-metadata";
-import { uiPartSchema } from "../../contracts/conversations/session-contract";
 import type { IntegrationHistory, SessionBinding } from "../../integration-sdk";
 import {
   SessionRuntimeError as SessionError,
@@ -46,7 +45,7 @@ export function historyForTarget(
 ) {
   return history.forTarget?.(target, options, signal) ?? history;
 }
-const catalogPresentation = Schema.Struct({
+const discoveryMetadata = Schema.Struct({
   sessionFile: Schema.optionalKey(Schema.String),
   messageCount: Schema.optionalKey(Schema.Int),
   parentSessionId: Schema.optionalKey(Schema.String),
@@ -54,9 +53,7 @@ const catalogPresentation = Schema.Struct({
   draft: Schema.optionalKey(Schema.Boolean),
   contextMetadata: Schema.optionalKey(SessionContextMetadata),
 });
-const presentation = Schema.Struct({
-  sessionFile: Schema.optionalKey(Schema.String),
-  parts: Schema.optionalKey(Schema.Array(uiPartSchema)),
+const previewMetadata = Schema.Struct({
   contextMetadata: Schema.optionalKey(SessionContextMetadata),
 });
 const historyError = (operation: string) => (cause: unknown) =>
@@ -89,6 +86,45 @@ export const historyBinding = Effect.fn("Integrations.history.binding")(function
     integrationId: row?.integration ?? "pi",
     nativeRef: row?.nativeRef ?? target.sessionId,
   } satisfies SessionBinding;
+});
+
+/** A resolved preview has no runtime. Continue through the same read-only owner;
+ * never acquire a runtime just to fetch old rows or retry a failed live page here. */
+export const readColdPage = Effect.fn("Integrations.history.readColdPage")(function* (
+  row: StoredBinding,
+  cursor: string,
+) {
+  const registry = yield* Effect.serviceOption(IntegrationRegistry);
+  if (row.deleted || Option.isNone(registry))
+    return yield* new SessionError({
+      operation: "history",
+      message: "Session history is unavailable",
+    });
+  const integration = yield* registry.value.get(row.integration);
+  const binding = {
+    sessionId: row.sessionId,
+    integrationId: row.integration,
+    nativeRef: row.nativeRef,
+  };
+  const history = integration.history;
+  if (!history)
+    return yield* new SessionError({
+      operation: "history",
+      message: "This read-only conversation does not paginate history",
+    });
+  const projection = yield* Effect.tryPromise({
+    try: async (signal) => {
+      const source = historyForTarget(history, row, signal);
+      if (!source.page) throw new Error("The integration does not support read-only history pages");
+      const snapshot = await source.page(binding, row.workingDirectory, cursor);
+      return projectSnapshot(binding, snapshot, integration.capabilities, row.workingDirectory);
+    },
+    catch: historyError("history"),
+  });
+  return {
+    parts: [...projection.parts],
+    ...(projection.historyCursor !== undefined ? { cursor: projection.historyCursor } : null),
+  };
 });
 
 /** Metadata enumeration never connects to an installed integration. Only the built-in
@@ -159,34 +195,39 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
           operation: "inspect",
           message: `Session ${target.sessionId} was not found`,
         });
-      const projection = yield* Schema.decodeUnknownEffect(presentation)(
-        snapshot.presentation ?? {},
-      );
-      const parts =
-        options?.includeParts === false
-          ? []
-          : (projection.parts ??
-            (yield* Effect.try({
-              try: () => projectSnapshot(binding, snapshot, integration.capabilities).parts,
-              catch: historyError("inspect"),
-            })));
+      const { contextMetadata } = yield* Schema.decodeUnknownEffect(previewMetadata)(snapshot);
+      // Cold and live projections must apply the same validation, ownership and rich-part precedence.
+      const projection = yield* Effect.try({
+        try: () =>
+          projectSnapshot(binding, snapshot, integration.capabilities, target.workingDirectory),
+        catch: historyError("inspect"),
+      });
       const preview = {
         sessionId: binding.sessionId,
         workspacePath: target.workingDirectory,
-        sessionFile: integration.id === "pi" ? (projection.sessionFile ?? "") : "",
-        parts,
+        sessionFile: projection.sessionFile,
+        parts: options?.includeParts === false ? [] : projection.parts,
       };
       if (integration.id !== "pi")
         Object.assign(preview, {
           integration: integration.id,
           integrationCapabilities: integration.capabilities ?? {},
         });
-      if (snapshot.model?.provider && snapshot.model.modelId)
+      if (projection.model && (projection.model.provider || integration.id !== "pi"))
         Object.assign(preview, {
-          currentModel: { provider: snapshot.model.provider, modelId: snapshot.model.modelId },
+          currentModel: {
+            provider: projection.model.provider,
+            modelId: projection.model.id,
+            ...(snapshot.model?.name !== undefined ? { name: projection.model.name } : null),
+          },
         });
-      if (projection.contextMetadata)
-        Object.assign(preview, { contextMetadata: projection.contextMetadata });
+      if (contextMetadata) Object.assign(preview, { contextMetadata });
+      if (history.page && projection.historyCursor !== undefined)
+        Object.assign(preview, { historyCursor: projection.historyCursor });
+      if (projection.usage) Object.assign(preview, { usage: projection.usage });
+      if (projection.diagnostics.length)
+        Object.assign(preview, { diagnostics: projection.diagnostics });
+      if (snapshot.extensionUi) Object.assign(preview, { extensionUi: projection.extensionUi });
       return preview;
     },
     Effect.mapError(historyError("inspect")),
@@ -228,9 +269,7 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
               Stream.mapEffect(
                 Effect.fn("Integrations.history.discoveryEntry")(
                   function* (entry) {
-                    const fields = yield* Schema.decodeUnknownEffect(catalogPresentation)(
-                      entry.presentation ?? {},
-                    );
+                    const fields = yield* Schema.decodeUnknownEffect(discoveryMetadata)(entry);
                     const created =
                       entry.createdAt ?? entry.modifiedAt ?? new Date(0).toISOString();
                     return {

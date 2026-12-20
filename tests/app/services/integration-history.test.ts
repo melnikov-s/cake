@@ -1,11 +1,14 @@
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { it } from "@effect/vitest";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
-import { Effect, FileSystem, Layer, Stream } from "effect";
+import { Effect, FileSystem, Layer, Schema, Stream } from "effect";
 import { expect, vi } from "vitest";
 import { join } from "node:path";
 import { makeCakeSessionRuntimesLive } from "../../../src/services/pi/CakeSessionRuntimes";
-import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  SessionRuntimeError,
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
 import { makeRuntimeRecoveryStorageTestLayer } from "../helpers/piRuntimeFixture";
 import { makePiHistory } from "../../../src/services/pi/integration-history";
@@ -26,7 +29,11 @@ import {
 } from "../../../src/services/storage/SessionBindingStorage";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { messageReference } from "../../../src/contracts/conversations/message-reference";
-import type { CakeIntegration } from "../../../src/integration-sdk";
+import type { CakeIntegration, IntegrationSnapshot } from "../../../src/integration-sdk";
+import { projectSnapshot } from "../../../src/services/integrations/projection";
+import { history as readHistory } from "../../../src/domain/conversations/sessionChats";
+import { projectPreviewSnapshot } from "../../../src/domain/conversations/conversations";
+import { ProjectSessionPreview } from "../../../src/contracts/project-sessions/project-session-data";
 
 const platform = Layer.merge(NodeFileSystem.layer, NodePath.layer);
 const noOpen = async () => {
@@ -160,6 +167,187 @@ it.effect(
 );
 
 it.effect(
+  "uses the live projector for rich cold history and preserves display IDs through a read-only preview",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const target = {
+        sessionId: "bound",
+        workingDirectory: root,
+        sessionDirectory: join(root, "sessions"),
+      };
+      const binding = {
+        sessionId: target.sessionId,
+        integrationId: "other",
+        nativeRef: "native:7",
+      };
+      const snapshot: IntegrationSnapshot = {
+        messages: [],
+        streaming: false,
+        model: { modelId: "medium", name: "Example medium" },
+        contextMetadata: { estimatedTokens: 100 },
+        extensionUi: { title: "Published", statuses: [{ key: "build", text: "Complete" }] },
+        diagnostics: ["Tool failed"],
+        usage: {
+          tokens: { input: 4, output: 7, total: 11, cacheRead: 0, cacheWrite: 0 },
+          cost: 0.5,
+        },
+        parts: [
+          {
+            kind: "text",
+            id: "user-display",
+            role: "user",
+            entryId: "entry",
+            text: "Create a chart",
+            status: "complete",
+          },
+          {
+            kind: "attachment",
+            id: "pic",
+            attachmentKind: "image",
+            mediaType: "image/png",
+            name: "chart.png",
+            data: "AA==",
+          },
+          { kind: "reasoning", id: "note", text: "Choose a legend", status: "complete" },
+          {
+            kind: "tool",
+            id: "run",
+            name: "edit",
+            input: '{"path":"data"}',
+            state: "error",
+            output: "conflict",
+            outputContent: [
+              { type: "text", text: "conflict" },
+              { type: "image", data: "AA==", mimeType: "image/png" },
+            ],
+            filePath: "data",
+            diff: "-old\n+new",
+            nestedCalls: {
+              calls: [
+                {
+                  id: "child",
+                  name: "read",
+                  input: "{}",
+                  state: "success",
+                  outputAvailability: "unavailable",
+                },
+              ],
+              complete: true,
+            },
+          },
+          { kind: "notice", id: "failed", tone: "error", title: "Edit failed" },
+          {
+            kind: "text",
+            id: "answer-display",
+            entryId: "assistant-entry",
+            role: "assistant",
+            text: "Check the file.",
+            status: "complete",
+          },
+        ],
+      };
+      const registry = makeIntegrationRegistry({ id: "pi", name: "Pi", open: noOpen });
+      const inspect = vi.fn(async () => snapshot);
+      yield* registry.register({
+        id: binding.integrationId,
+        name: "Other",
+        open: noOpen,
+        history: { inspect },
+      });
+      yield* Effect.gen(function* () {
+        yield* (yield* SessionBindingStorage).bind({
+          ...target,
+          integration: binding.integrationId,
+          nativeRef: binding.nativeRef,
+          createdAt: 1,
+        });
+        const sessions = yield* makeIntegrationHistory(yield* CakeSessionRuntimes);
+        const cold = yield* sessions.inspect(target);
+        const live = projectSnapshot(binding, snapshot, {}, root);
+        const preview = yield* Schema.decodeUnknownEffect(ProjectSessionPreview)({
+          ...cold,
+          workingDirectory: root,
+          projectPath: root,
+          resolved: true,
+          model: cold.currentModel,
+        });
+        const projected = projectPreviewSnapshot(preview);
+        expect(projected.parts).toEqual(live.parts);
+        expect(projected.parts).toEqual(snapshot.parts);
+        expect(projected).toMatchObject({
+          usage: snapshot.usage,
+          model: { provider: "", id: "medium", name: "Example medium" },
+          diagnostics: snapshot.diagnostics,
+          extensionUi: snapshot.extensionUi,
+          sessionId: binding.sessionId,
+          sessionFile: "",
+        });
+        expect(preview.contextMetadata).toEqual(snapshot.contextMetadata);
+        expect(inspect).toHaveBeenCalledExactlyOnceWith(binding, root);
+        const page = yield* listOriginals(target, { sessionId: target.sessionId });
+        expect(page.messages.map((item) => item.entryId)).toEqual(["entry", "assistant-entry"]);
+        expect((yield* readOriginal(target, { entryId: "assistant-entry" })).text).toBe(
+          "Check the file.",
+        );
+        const richer = {
+          ...snapshot,
+          messages: [{ role: "assistant" as const, id: "assistant-entry", text: "original body" }],
+        };
+        inspect.mockResolvedValue(richer);
+        expect((yield* sessions.inspect(target)).parts).toEqual(live.parts);
+        expect((yield* readOriginal(target, { entryId: "assistant-entry" })).text).toBe(
+          "original body",
+        );
+        expect((yield* sessions.inspect(target, { includeParts: false })).parts).toEqual([]);
+        inspect.mockResolvedValue({ ...snapshot, cursor: "older:1" });
+        expect((yield* sessions.inspect(target)).historyCursor).toBeUndefined();
+        yield* registry.remove("other");
+        const pageRead = vi.fn(async () => ({ ...snapshot, cursor: "older:2" }));
+        yield* registry.register({
+          id: "other",
+          name: "Other",
+          open: noOpen,
+          history: { inspect, page: pageRead },
+        });
+        const paged = projectPreviewSnapshot(yield* sessions.inspect(target));
+        expect(paged.historyCursor).toBe("older:1");
+        const earlier = yield* readHistory({ sessionId: target.sessionId, cursor: "older:1" });
+        expect(earlier).toEqual({ parts: live.parts, cursor: "older:2" });
+        expect(pageRead).toHaveBeenCalledExactlyOnceWith(binding, root, "older:1");
+        const liveFailure = yield* readHistory({
+          sessionId: target.sessionId,
+          cursor: "older:1",
+        }).pipe(
+          Effect.provide(
+            fakeCakeSessionRuntimes({
+              hasCurrent: () => Effect.succeed(true),
+              acquireSession: () =>
+                Effect.fail(
+                  new SessionRuntimeError({
+                    operation: "acquireSession",
+                    message: "Live owner unavailable",
+                  }),
+                ),
+            }),
+          ),
+          Effect.flip,
+        );
+        expect(liveFailure.message).toContain("Live owner unavailable");
+        expect(pageRead).toHaveBeenCalledTimes(1);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            fakeCakeSessionRuntimes(),
+            Layer.succeed(IntegrationRegistry, registry),
+            makeSessionBindingStorageLive(root),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(platform)),
+);
+
+it.effect(
   "uses Pi's exact IDs across an SDK cold workspace fork and reads original bodies on demand",
   () =>
     Effect.gen(function* () {
@@ -193,10 +381,16 @@ it.effect(
       yield* Effect.gen(function* () {
         const sessions = yield* makeIntegrationHistory(yield* CakeSessionRuntimes);
         expect(yield* Stream.runCollect(sessions.sessionIds(target))).toEqual([sessionId]);
+        const file = manager.getSessionFile();
+        if (!file) throw new Error("Missing original");
         expect(yield* Stream.runCollect(sessions.catalog(target))).toMatchObject([
-          { id: sessionId, title: "Original" },
+          { id: sessionId, title: "Original", sessionFile: file, resolved: false, messageCount: 0 },
         ]);
-        expect((yield* sessions.inspect(target)).parts).toHaveLength(2);
+        const preview = yield* sessions.inspect(target);
+        expect(preview.parts).toHaveLength(2);
+        expect(preview.sessionFile).toBe(file);
+        expect(preview.contextMetadata?.estimatedTokens).toBeGreaterThan(0);
+        expect((yield* sessions.inspect(target, { includeParts: false })).parts).toEqual([]);
         const result = yield* forkOriginal(target, {
           messageId: first,
           title: "Fork",
@@ -216,8 +410,6 @@ it.effect(
         expect((yield* readOriginal(fork, { entryId: first })).text).toBe("Original");
         expect((yield* listOriginals(target, { sessionId })).messages).toHaveLength(2);
 
-        const file = manager.getSessionFile();
-        if (!file) throw new Error("Missing original");
         const fs = yield* FileSystem.FileSystem;
         yield* fs.writeFileString(file, "");
         expect((yield* Effect.flip(sessions.inspect(target))).message).toMatch(

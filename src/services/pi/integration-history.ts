@@ -9,7 +9,7 @@ import type {
 } from "../integrations/CakeSessionRuntimes";
 import { piAgentDirectory } from "./PiPaths";
 import * as originals from "./PiMessageHistory";
-import { piMessages, piJson, piPresentation } from "./integration-projection";
+import { piMessages, piJson, piOptions } from "./integration-projection";
 import {
   findSessionFile,
   forkWorkspaceSession,
@@ -66,11 +66,12 @@ export function makePiHistory(
         streaming: false,
         messages: piMessages(preview.parts),
         model: preview.currentModel,
-        presentation: piPresentation({
-          sessionFile: preview.sessionFile,
-          parts: preview.parts,
-          contextMetadata: preview.contextMetadata,
-        }),
+        parts: preview.parts,
+        sessionFile: preview.sessionFile,
+        ...(preview.usage ? { usage: preview.usage } : null),
+        ...(preview.diagnostics ? { diagnostics: preview.diagnostics } : null),
+        ...(preview.extensionUi ? { extensionUi: preview.extensionUi } : null),
+        ...(preview.contextMetadata ? { contextMetadata: preview.contextMetadata } : null),
       };
     },
     async *discover(workingDirectory, options) {
@@ -96,7 +97,14 @@ export function makePiHistory(
           title: entry.title,
           createdAt: entry.created,
           modifiedAt: entry.modified,
-          presentation: piPresentation(entry),
+          messageCount: entry.messageCount,
+          resolved: entry.resolved,
+          ...(entry.sessionFile !== undefined ? { sessionFile: entry.sessionFile } : null),
+          ...(entry.parentSessionId !== undefined
+            ? { parentSessionId: entry.parentSessionId }
+            : null),
+          ...(entry.draft !== undefined ? { draft: entry.draft } : null),
+          ...(entry.contextMetadata ? { contextMetadata: entry.contextMetadata } : null),
         };
       }
     },
@@ -130,7 +138,7 @@ export function makePiHistory(
       );
       return {
         nativeRef: fork.sessionId,
-        artifactPointers: fork.artifactPointers.map(piPresentation),
+        artifactPointers: fork.artifactPointers.map(piOptions),
       };
     },
   };

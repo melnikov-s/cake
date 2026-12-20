@@ -15,6 +15,8 @@ import { messageReference } from "../../contracts/conversations/message-referenc
 import { toJsonValue } from "../../utils/to-json-value";
 import type { AttachmentReadInput } from "../../contracts/conversations/attachment-reference-control";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
+import { readColdPage } from "../../services/integrations/history";
+import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { Cause, Duration, Effect, Option } from "effect";
 import * as cakeChatDigest from "../cake-chats/cakeChatDigest";
@@ -514,6 +516,12 @@ export const abort = Effect.fn("SessionChats.abort")(function* (
 export const history = Effect.fn("SessionChats.history")(function* (
   input: SessionChatTarget & { readonly cursor: string },
 ) {
+  const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+  const row = Option.isSome(bindings)
+    ? yield* bindings.value.get(input.sessionId).pipe(asError("history"))
+    : undefined;
+  if (row && !(yield* (yield* CakeSessionRuntimes).hasCurrent(row)))
+    return yield* readColdPage(row, input.cursor).pipe(asError("history"));
   const handle = yield* acquire(input.sessionId);
   if (!handle.history)
     return yield* new SessionChatError({

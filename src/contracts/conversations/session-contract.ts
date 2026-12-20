@@ -725,7 +725,7 @@ export const conversationSnapshotSchema = Schema.Struct({
   sessionFile: stringMax(4_096),
   sessionListed: Schema.optional(Schema.Boolean),
   parts: ipcProjectionArray(uiPartSchema, 50_000),
-  /** Opaque cursor for older originals. Only disk-backed coordinators paginate. */
+  /** Opaque cursor for older originals from a paginated history source. */
   historyCursor: Schema.optionalKey(stringMax(8_192)),
   model: Schema.optional(
     Schema.Struct({ provider: Schema.String, id: Schema.String, name: Schema.String }),
@@ -777,13 +777,21 @@ export type PiSettings = typeof piSettingsSchema.Type;
 export type PiSettingUpdate = typeof piSettingUpdateSchema.Type;
 export type ConversationSnapshot = typeof conversationSnapshotSchema.Type;
 export interface PiSessionPreview {
+  readonly historyCursor?: string;
+  readonly usage?: SessionUsage;
+  readonly extensionUi?: ExtensionUiState;
+  readonly diagnostics?: readonly string[];
   readonly integration?: string;
   readonly integrationCapabilities?: typeof IntegrationCapabilities.Type;
   readonly workspacePath: string;
   readonly sessionId: string;
   readonly sessionFile: string;
   readonly parts: ReadonlyArray<UiPart>;
-  readonly currentModel?: { readonly provider: string; readonly modelId: string };
+  readonly currentModel?: {
+    readonly provider: string;
+    readonly modelId: string;
+    readonly name?: string;
+  };
   readonly contextMetadata?: SessionContextMetadata;
 }
 export interface PiSessionSummary {
