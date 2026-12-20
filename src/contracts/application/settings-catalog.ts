@@ -52,8 +52,7 @@ export interface SettingDefinition {
 
 const setting = (definition: SettingDefinition) => definition;
 
-const modelChoiceType =
-  "{source:default|inherit|utility} | {source:preset,presetId} | {source:model,model:{provider,modelId,thinkingLevel,fastMode?}}";
+const modelChoiceType = "{source:default|inherit|utility} | {source:preset,presetId}";
 
 const promptKeys = [
   [
@@ -298,15 +297,15 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     description:
       "Summarizes permanent-chat history when cache expires, is uncertain, or the active context limit is reached.",
     value: CakeModelChoice,
-    type: modelChoiceType,
+    type: `${modelChoiceType} | {source:model,model:{provider,modelId,thinkingLevel,fastMode?}} (Pi only)`,
   }),
   setting({
     key: "cakeChat.subagentDefaultModel",
     category: "Cake Chat",
     label: "Subagent default model",
-    description: "Used when Cake Chat starts a subagent without choosing a model.",
+    description: "Used when Cake Chat or Project Chat starts a subagent without choosing a model.",
     value: CakeModelChoice,
-    type: modelChoiceType,
+    type: `${modelChoiceType} | {source:model,model:{integration?,provider,modelId,thinkingLevel,fastMode?,options?}}`,
   }),
   setting({
     key: "companion.contextLimitTokens",

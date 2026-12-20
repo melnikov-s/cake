@@ -1,3 +1,9 @@
+import { resolveCakeModelSelection } from "../../../src/domain/model-presets/cake-model-selection";
+import type {
+  CakeModelChoice,
+  CakeModelSelection,
+  ExplicitCakeModelSelection,
+} from "../../../src/contracts/model-presets/cake-model-selection";
 import * as projectTodos from "../../../src/domain/projects/projectTodos";
 import { fork as forkAgentContext } from "../../../src/domain/subagents/agentContextFork";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
@@ -196,6 +202,7 @@ interface Fixture {
   readonly constructedOptions: Ref.Ref<ReadonlyArray<CakeSessionRuntimeSetup>>;
   readonly active: Ref.Ref<number>;
   readonly maximumActive: Ref.Ref<number>;
+  readonly completionRecipients: Ref.Ref<readonly string[]>;
   readonly completions: Ref.Ref<ReadonlyArray<unknown>>;
   readonly reports: Queue.Queue<unknown>;
   readonly parentMessages: Ref.Ref<ReadonlyArray<string>>;
@@ -233,6 +240,7 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
   const constructedOptions = yield* Ref.make<ReadonlyArray<CakeSessionRuntimeSetup>>([]);
   const active = yield* Ref.make(0);
   const maximumActive = yield* Ref.make(0);
+  const completionRecipients = yield* Ref.make<readonly string[]>([]);
   const completions = yield* Ref.make<ReadonlyArray<unknown>>([]);
   const reports = yield* Queue.unbounded<unknown>();
   const parentMessages = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -347,6 +355,7 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
           const result = Object.fromEntries(
             Object.entries(internal.details as object).filter(([key]) => key !== "completionId"),
           );
+          await Effect.runPromise(Ref.update(completionRecipients, (ids) => [...ids, sessionId]));
           await Effect.runPromise(Ref.update(completions, (values) => [...values, result]));
           await Effect.runPromise(Queue.offer(reports, result));
           return;
@@ -506,6 +515,7 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
     active,
     maximumActive,
     completions,
+    completionRecipients,
     reports,
     parentMessages,
     parentOrigins,
@@ -632,6 +642,125 @@ const invokeWorker = (registry: CakeOperationRegistry, command: string, input: o
     { command, input },
     { signal: new AbortController().signal, toolCallId: "input-test", runtime: {} },
   );
+
+const workerModelRegistry = () =>
+  makeIntegrationRegistry({
+    id: "scripted",
+    name: "Scripted",
+    open: async () => {
+      throw new Error("Runtime provided by fixture");
+    },
+    models: {
+      catalog: async () => ({
+        providers: [{ id: "test", name: "Test" }],
+        models: [
+          {
+            provider: "test",
+            id: "model",
+            name: "Model",
+            options: [{ id: "tier", label: "Tier", type: "string" }],
+          },
+        ],
+      }),
+    },
+  });
+
+it.effect.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/project")])(
+  "subagents.start preserves explicit and default worker ownership under %s",
+  (parentId) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      const caller = cakeChatParent(fixture);
+      const options = {
+        ...caller.options,
+        runtime: { ...caller.options.runtime, sessionId: parentId },
+      };
+      const pi = {
+        provider: "test",
+        modelId: "model",
+        thinkingLevel: "off" as const,
+        fastMode: false,
+      };
+      const plugin = { ...pi, integration: "scripted", options: { tier: "fast" } };
+      const preset = { ...plugin, id: "00000000-0000-4000-8000-000000000001", name: "Inspector" };
+      yield* Effect.gen(function* () {
+        const context = yield* Effect.context<SubagentControlRequirements>();
+        const control = makeSubagentControl({
+          runEffect: (effect, signal) =>
+            Effect.runPromise(Effect.provide(effect, context), { signal }),
+        })(() => options, caller.workingDirectory);
+        let subagentDefaultModel: CakeModelChoice = { source: "inherit" };
+        const operations = new CakeOperationRegistry(
+          createAgentControlOperations(
+            control,
+            () => parentId,
+            (selection, launch) =>
+              resolveCakeModelSelection(
+                selection,
+                { presets: [preset], subagentDefaultModel },
+                pi,
+                launch,
+              ),
+            true,
+          ),
+        );
+        const start = (input: { model?: CakeModelSelection }) =>
+          invokeWorker(operations, "subagents.start", { task: "Inspect", ...input });
+        const verify = Effect.fn("SubagentsTest.verifyWorker")(function* (
+          input: { model?: CakeModelSelection },
+          expected: ExplicitCakeModelSelection,
+          usesPreset = false,
+        ) {
+          const receipt = Schema.decodeUnknownSync(subagentData.SubagentStartReceipt)(
+            (yield* Effect.promise(() => start(input))).json,
+          );
+          const id = yield* Queue.take(fixture.childStarted);
+          const worker = (yield* Ref.get(fixture.constructedOptions)).find(
+            (item) => item.sessionId === id,
+          );
+          assert.deepEqual(worker?.initialConfiguration, {
+            ...expected,
+            ...(usesPreset ? { preset: { id: preset.id } } : null),
+          });
+          const saved = yield* (yield* SubagentCoordinator).storage.get(receipt.handleId);
+          assert.equal(saved?.parentSessionId, parentId);
+          assert.equal(receipt.resolvedModel.integration, expected.integration);
+          assert.deepEqual(receipt.resolvedModel.options, expected.options);
+          assert.deepEqual(receipt.resolvedModel.fallbacks, []);
+          assert.deepEqual(saved?.resolvedModel, receipt.resolvedModel);
+          yield* completeChild(fixture, id);
+          const report = Schema.decodeUnknownSync(subagentData.SubagentResult)(
+            yield* Queue.take(fixture.reports),
+          );
+          assert.equal(report.status, "complete");
+          assert.equal(report.handleId, receipt.handleId);
+          assert.deepEqual(report.resolvedModel, receipt.resolvedModel);
+        });
+        yield* verify({}, pi);
+        yield* verify({ model: plugin }, plugin);
+        yield* verify({ model: preset.name }, plugin, true);
+        subagentDefaultModel = { source: "preset", presetId: preset.id };
+        yield* verify({}, plugin, true);
+        subagentDefaultModel = { source: "model", model: plugin };
+        yield* verify({}, plugin);
+        yield* verify({ model: pi }, pi);
+        const missing = { ...plugin, integration: "removed" };
+        yield* Effect.promise(() =>
+          assert.rejects(start({ model: missing }), /Integration unavailable: removed/),
+        );
+        subagentDefaultModel = { source: "model", model: missing };
+        yield* Effect.promise(() => assert.rejects(start({}), /Integration unavailable: removed/));
+        assert.equal((yield* Ref.get(fixture.childPrompts)).length, 6);
+        assert.deepEqual(
+          yield* Ref.get(fixture.completionRecipients),
+          Array.from({ length: 6 }, () => parentId),
+        );
+      }).pipe(
+        Effect.provideService(IntegrationRegistry, workerModelRegistry()),
+        Effect.provide(fixture.layer),
+      );
+    }),
+);
 
 describe("subagent exact message references", () => {
   it.effect.each(
@@ -2944,26 +3073,7 @@ describe("Subagents", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture();
-        const registry = makeIntegrationRegistry({
-          id: "scripted",
-          name: "Scripted",
-          open: async () => {
-            throw new Error("Runtime provided by fixture");
-          },
-          models: {
-            catalog: async () => ({
-              providers: [{ id: "test", name: "Test" }],
-              models: [
-                {
-                  provider: "test",
-                  id: "model",
-                  name: "Model",
-                  options: [{ id: "tier", label: "Tier", type: "string" }],
-                },
-              ],
-            }),
-          },
-        });
+        const registry = workerModelRegistry();
         yield* Effect.gen(function* () {
           const worker = yield* subagents.start(
             {
