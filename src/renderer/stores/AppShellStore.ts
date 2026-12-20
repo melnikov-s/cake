@@ -156,6 +156,7 @@ export class AppShellStore extends Store<AppShellStoreProps> {
   }
   @snapshot private readonly sessionHistory: SessionHistoryEntry[] = observable([]);
   @snapshot private sessionHistoryCursor = -1;
+  projectVisitVersion = 0;
   private pendingTraversal: { entry: SessionHistoryEntry; cursor: number } | undefined;
 
   private get metadata() {
@@ -173,7 +174,10 @@ export class AppShellStore extends Store<AppShellStoreProps> {
       });
     this.reaction(
       () => (this.selection.kind === "project-session" ? this.selection.sessionId : undefined),
-      (current, previous) => this.props.onProjectSessionSelectionChanged(current, previous),
+      (current, previous) => {
+        this.projectVisitVersion++;
+        this.props.onProjectSessionSelectionChanged(current, previous);
+      },
     );
     this.reaction(
       () => {

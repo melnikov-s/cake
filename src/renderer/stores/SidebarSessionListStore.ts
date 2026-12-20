@@ -100,7 +100,9 @@ export class SidebarSessionListStore extends Store<{
 
   @computed
   get activeProjectSessionFamilies() {
-    const sessions = this.props.catalog.activeSessions;
+    const sessions = this.props.catalog.activeSessions.filter((session) =>
+      this.props.catalog.visibleInSessionList(session.sessionId),
+    );
     const byId = new Map(sessions.map((session) => [session.sessionId, session]));
     const roots = sessions.filter(
       (session) =>
@@ -239,7 +241,7 @@ export class SidebarSessionListStore extends Store<{
     // Cold running identities remain keyboard-navigable without opening the list.
     const knownIds = new Set(conversations.map((conversation) => conversation.sessionId));
     conversations.push(
-      ...this.props.catalog.backgroundSessions
+      ...this.props.catalog.visibleBackgroundSessions
         .filter((session) => !knownIds.has(session.sessionId))
         .map((session) => ({
           kind: "project-session" as const,

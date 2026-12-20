@@ -28,8 +28,14 @@ export class SessionRetirementStore extends Store<SessionRetirementStoreProps> {
   async setProjectSessionResolved(sessionId: string, resolved: boolean) {
     const projectPath = this.props.catalog.find(sessionId)?.projectPath;
     const viewedSessionId = this.props.shell.activeConversation?.sessionId;
+    const visit = this.props.shell.projectVisitVersion;
     return this.management.resolveSession(sessionId, resolved, async (ids) => {
-      if (!this.signal.aborted) await this.forgetProjectSessions(ids, projectPath, viewedSessionId);
+      if (!this.signal.aborted)
+        await this.forgetProjectSessions(
+          ids,
+          projectPath,
+          visit === this.props.shell.projectVisitVersion ? viewedSessionId : undefined,
+        );
     });
   }
 
@@ -39,13 +45,19 @@ export class SessionRetirementStore extends Store<SessionRetirementStoreProps> {
     origin: "user" | "agent" = "user",
   ) {
     const activeId = this.props.shell.activeConversation?.sessionId;
+    const visit = this.props.shell.projectVisitVersion;
     const projectPath = activeId ? this.props.catalog.find(activeId)?.projectPath : undefined;
     return this.management.resolveSessionsById(
       sessionIds,
       resolved,
       origin === "user"
         ? async (ids) => {
-            if (!this.signal.aborted) await this.forgetProjectSessions(ids, projectPath, activeId);
+            if (!this.signal.aborted)
+              await this.forgetProjectSessions(
+                ids,
+                projectPath,
+                visit === this.props.shell.projectVisitVersion ? activeId : undefined,
+              );
           }
         : undefined,
       origin,

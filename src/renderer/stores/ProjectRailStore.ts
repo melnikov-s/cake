@@ -38,6 +38,7 @@ export class ProjectRailStore extends Store<{
         if (
           path &&
           projects.find(path) &&
+          !catalog.isResolving(sessionId) &&
           catalog.isUserSession(sessionId) &&
           catalog.resolutionState(sessionId) === false
         )

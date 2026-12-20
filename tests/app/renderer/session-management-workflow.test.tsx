@@ -13,6 +13,8 @@ import {
   ResolutionCleanupFailed,
 } from "../../../src/contracts/project-sessions/project-session-resolution";
 import { WorkbenchErrorNotice } from "./workbench-error-notice";
+import { applySessionCatalogGroupUpdate } from "../../../src/renderer/reducers/CatalogReducer";
+import { applySessionSignalsUpdate } from "../../../src/renderer/reducers/SessionSignalsReducer";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { ToastHost } from "../../../src/renderer/components/toast-host";
 import { Chat } from "../../../src/renderer/components/chat";
@@ -253,13 +255,118 @@ describe("Session management workflow", () => {
       }),
     ).toBeDefined();
     // The delayed catalog is still authoritative: retirement must not forge its resolution state.
-    expect(region().getByText("parent")).toBeDefined();
-    expect(region().getByText("child")).toBeDefined();
+    expect(fixture.root.sessionCatalogStore.resolutionState("parent")).toBe(false);
+    expect(fixture.root.sessionCatalogStore.resolutionState("child")).toBe(false);
+    expect(region().queryByText("parent")).toBeNull();
+    expect(region().queryByText("child")).toBeNull();
     await fixture.publishSessions(
       sessions.map((session) => ({ ...session, resolved: session.sessionId !== "other" })),
     );
     expect(region(true).getByText("child")).toBeDefined();
     expect(resolve).toHaveBeenCalledOnce();
+  });
+
+  it("hides independent resolves immediately, restoring only the rejected row with its latest metadata", async () => {
+    const first = deferred<void>();
+    const second = deferred<void>();
+    const sessions = [projectSession("one"), projectSession("two"), projectSession("current")];
+    using fixture = await renderManagement({
+      client: {
+        projectSessions: {
+          resolve: ({ sessionId }) => (sessionId === "one" ? first.promise : second.promise),
+        },
+      },
+      sessions,
+      history: ["one", "two", "current"],
+    });
+    const recent = () => fixture.root.projectRailStore.recents.map((row) => row.sessionId);
+    expect(recent()).toEqual(["current", "two", "one"]);
+    await fixture.user.click(region().getByRole("button", { name: "Resolve one" }));
+    await fixture.user.click(region().getByRole("button", { name: "Resolve two" }));
+    expect(recent()).toEqual(["current"]);
+    expect(fixture.root.sidebarStore.sessionSearchStore.search("one")).toEqual([]);
+    expect(fixture.root.sessionCatalogStore.resolutionState("one")).toBe(false);
+    await act(async () => second.resolve());
+    await fixture.publishSessions([{ ...sessions[0]!, title: "New title" }, ...sessions.slice(1)]);
+    expect(region().queryByText("New title")).toBeNull();
+    expect(region().queryByText("two")).toBeNull();
+    await act(async () => first.reject(new Error("A child is running")));
+    expect(await screen.findByText("A child is running")).toBeDefined();
+    expect(region().getByText("New title")).toBeDefined();
+    expect(recent()).toEqual(["current", "one"]);
+    expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("current");
+    await fixture.publishSessions(
+      sessions.map((session) => ({ ...session, resolved: session.sessionId === "two" })),
+    );
+    expect(region(true).getByText("two")).toBeDefined();
+    await fixture.publishSessions(sessions);
+    expect(region().getByRole("button", { name: "Resolve two" })).toBeDefined();
+  });
+
+  it("ignores a stale active batch after resolution and preserves a newer restore before the RPC reply", async () => {
+    const pending = deferred<void>();
+    const target = projectSession("prior");
+    using fixture = await renderManagement({
+      client: { projectSessions: { resolve: () => pending.promise } },
+      sessions: [target, projectSession("current")],
+      history: ["prior", "current"],
+    });
+    const catalog = fixture.root.props.projection.sessionCatalog;
+    await fixture.user.click(region().getByRole("button", { name: "Resolve prior" }));
+    act(() => applySessionSignalsUpdate(catalog, { _tag: "Resolved", sessionId: "prior" }));
+    expect(region(true).getByText("prior")).toBeDefined();
+    act(() =>
+      applySessionCatalogGroupUpdate(
+        catalog,
+        { projectPath, resolved: false },
+        {
+          _tag: "Event",
+          revision: 1,
+          event: {
+            _tag: "UpsertedBatch",
+            sessions: [
+              target,
+              ...Array.from({ length: 220 }, (_, i) => projectSession(`unrelated-${i}`)),
+            ],
+          },
+        },
+      ),
+    );
+    expect(
+      fixture.root.sessionCatalogStore
+        .projectSessions(projectPath, false)
+        .some((s) => s.sessionId === "prior"),
+    ).toBe(false);
+    act(() => applySessionSignalsUpdate(catalog, { _tag: "Upserted", session: target }));
+    await act(async () => pending.resolve());
+    expect(fixture.root.projectRailStore.recents.map((row) => row.sessionId)).toEqual([
+      "current",
+      "prior",
+    ]);
+    expect(fixture.root.sessionRegistry.findSession("prior")).toBeDefined();
+  });
+
+  it("does not retire an archive reopened while cleanup is pending", async () => {
+    const pending = deferred<void>();
+    using fixture = await renderManagement({
+      client: { projectSessions: { resolve: () => pending.promise } },
+      sessions: [projectSession("current")],
+      history: ["current"],
+    });
+    await fixture.user.click(region().getByRole("button", { name: "Resolve current" }));
+    expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("current");
+    await fixture.publishSessions([projectSession("current", { resolved: true })]);
+    await waitFor(() =>
+      expect(fixture.root.appShellStore.activeConversation?.kind).toBe("cake-chat"),
+    );
+    act(() => {
+      fixture.root.navigationStore.selectProjectSession("current");
+      fixture.root.projectWorkbenchStore.showLoadedSession("current");
+      fixture.root.sessionLayoutStore.ensureSession("current");
+    });
+    expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("current");
+    await act(async () => pending.resolve());
+    expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("current");
   });
 
   it("shows the family blocker in the window when resolving a background row", async () => {
@@ -575,8 +682,10 @@ describe("Session management workflow", () => {
     expect(button.getAttribute("aria-description")).toContain("cancel any requests paused by Stop");
     await fixture.user.hover(button);
     expect(await screen.findByText(/Resume them first to keep working/)).toBeDefined();
-    await fixture.user.click(region().getByRole("button", { name: "Resolve Family parent" }));
-    await fixture.user.click(region().getByRole("button", { name: "Resolve Family parent" }));
+    await fixture.user.click(button);
+    expect(region().queryByText("Family parent")).toBeNull();
+    expect(region().queryByText("Family child")).toBeNull();
+    await fixture.root.sidebarStore.setSessionResolved("parent", true);
     expect(resolve).toHaveBeenCalledOnce();
     expect(resolve).toHaveBeenCalledWith(
       { sessionId: "parent", workingDirectory: projectPath, userInitiated: true },

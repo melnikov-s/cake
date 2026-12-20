@@ -1,4 +1,4 @@
-import { untracked, Store, computed, observable, type ReadonlySignal } from "r-state-tree";
+import { batch, untracked, Store, computed, observable, type ReadonlySignal } from "r-state-tree";
 import type { SessionCatalog } from "../models/SessionCatalog";
 import type { SessionSummary } from "../models/SessionSummary";
 import type { WorktreeCatalog } from "../models/WorktreeCatalog";
@@ -50,8 +50,52 @@ export class SessionCatalogStore extends Store<{
     new Map<string, ReadonlySignal<ReadonlyArray<SessionSummary | PendingSessionSummary>>>(),
   );
 
+  // Presentation only. Keep command eligibility, history, to-do links and live
+  // selection on authoritative data until the lifecycle actually commits.
+  private readonly resolving = observable(new Map<string, "pending" | "committed">());
+
+  beginResolution(ids: readonly string[]) {
+    batch(() => {
+      for (const id of ids) this.resolving.set(id, "pending");
+    });
+  }
+
+  finishResolution(ids: readonly string[], committedIds: readonly string[] = []) {
+    // Cleanup failures carry the exact committed membership, which can differ
+    // from the family that was loaded at click time.
+    const committed = new Set(committedIds);
+    batch(() => {
+      for (const id of ids) {
+        if (!committed.delete(id)) this.resolving.delete(id);
+        else if (this.resolving.has(id)) this.resolving.set(id, "committed");
+      }
+      for (const id of committed) this.resolving.set(id, "committed");
+    });
+  }
+
+  isResolving(sessionId: string) {
+    return this.resolving.has(sessionId);
+  }
+
+  @computed
+  get visibleBackgroundSessions() {
+    return this.backgroundSessions.filter(({ sessionId }) => this.visibleInSessionList(sessionId));
+  }
+
   constructor(props: SessionCatalogStore["props"]) {
     super(props);
+    // RPC, list and background signals can arrive in any order. Don't resurrect a
+    // stale active row on success, or keep masking a later authoritative restore.
+    this.reaction(
+      () =>
+        [...this.resolving].flatMap(([id, phase]) => {
+          const state = this.resolutionState(id);
+          return state === true || (phase === "committed" && state === undefined) ? [id] : [];
+        }),
+      (settled) => {
+        for (const id of settled) this.resolving.delete(id);
+      },
+    );
     this.reaction(
       () => this.props.worktrees.worktrees.map((worktree) => worktree.worktreePath),
       (projectedPaths) => {
@@ -105,6 +149,10 @@ export class SessionCatalogStore extends Store<{
       ...sessions,
       ...(this.props.pendingSessions?.().filter((session) => !ids.has(session.sessionId)) ?? []),
     ];
+  }
+
+  visibleInSessionList(sessionId: string) {
+    return !this.isResolving(sessionId) && !this.props.model.signals.isResolved(sessionId);
   }
 
   sessionPurpose(sessionId: string) {
@@ -200,7 +248,8 @@ export class SessionCatalogStore extends Store<{
           .filter(
             (session) =>
               session.projectPath === projectPath &&
-              (resolved === undefined || session.resolved === resolved),
+              (resolved === undefined || session.resolved === resolved) &&
+              (resolved !== false || this.visibleInSessionList(session.sessionId)),
           )
           .sort((left, right) => {
             if (left.resolved !== right.resolved) return left.resolved ? 1 : -1;

@@ -106,13 +106,33 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
     }
     if (session.familyParentSessionId && session.familyParentSessionId !== sessionId) return false;
     const transitionSessionId = session.sessionId;
-    if (this.transitioningSessionIds.has(transitionSessionId)) return false;
+    if (
+      this.transitioningSessionIds.has(transitionSessionId) ||
+      (resolved && this.props.catalog.isResolving(sessionId))
+    )
+      return false;
     this.transitioningSessionIds.add(transitionSessionId);
     const familyId = "familyId" in session ? session.familyId : undefined;
     const family = familyId
-      ? this.props.catalog.sessions.filter((member) => member.familyId === familyId)
+      ? [...this.props.catalog.sessionsById.values()].filter(
+          (member) => member.familyId === familyId,
+        )
       : undefined;
     const resolutionSessionIds = family?.map((member) => member.sessionId) ?? [sessionId];
+    const optimistic = resolved && origin === "user";
+    if (optimistic) this.props.catalog.beginResolution(resolutionSessionIds);
+    // An authoritative resolve followed by a restore can precede the RPC reply.
+    // Don't retire the new live visit on behalf of the old command.
+    const retire = async (ids: readonly string[]) => {
+      if (
+        optimistic &&
+        !this.props.catalog.isResolving(sessionId) &&
+        this.props.catalog.resolutionState(sessionId) === false
+      )
+        return;
+      await onResolved?.(ids);
+    };
+    let committedIds: readonly string[] | undefined;
     const resolvingStoppedFamily =
       resolved &&
       origin === "user" &&
@@ -129,6 +149,8 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
       if (resolved) await this.client.projectSessions.resolve(target, { signal: this.signal });
       else await this.client.projectSessions.restore(target, { signal: this.signal });
       if (this.signal.aborted) return false;
+      if (resolved) committedIds = resolutionSessionIds;
+      else this.props.catalog.finishResolution(resolutionSessionIds);
       if (resolvingStoppedFamily)
         ToastContext.consume(this)!.show({
           title: "Family resolved",
@@ -136,13 +158,14 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
             "Any requests paused by Stop were canceled. Restoring the family won’t restart them.",
           coalesceKey: `resolve:${sessionId}`,
         });
-      if (resolved) await onResolved?.(resolutionSessionIds);
+      if (resolved) await retire(resolutionSessionIds);
       return !this.signal.aborted;
     } catch (error) {
       if (this.signal.aborted) return false;
       const failure = error instanceof ClientError ? error.domainFailure : undefined;
       if (resolved && failure?._tag === "ResolutionCleanupFailed") {
-        await onResolved?.(failure.resolvedSessionIds);
+        committedIds = failure.resolvedSessionIds;
+        await retire(failure.resolvedSessionIds);
         if (this.signal.aborted) return false;
         this.props.reportError(
           new Error(
@@ -168,6 +191,8 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
       else this.props.reportError(error);
       return false;
     } finally {
+      if (optimistic && !this.signal.aborted)
+        this.props.catalog.finishResolution(resolutionSessionIds, committedIds);
       this.transitioningSessionIds.delete(transitionSessionId);
     }
   }

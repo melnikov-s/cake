@@ -17,7 +17,9 @@ export class SessionSearchStore extends Store<{
 
   @computed
   get search() {
-    const sessions = this.props.catalog.sessions;
+    const sessions = this.props.catalog.sessions.filter(
+      (session) => session.resolved || this.props.catalog.visibleInSessionList(session.sessionId),
+    );
     const index = createSessionSearchIndex(
       this.includeResolved ? sessions : sessions.filter((session) => !session.resolved),
     );
@@ -52,7 +54,11 @@ export class SessionSearchStore extends Store<{
 
   select(id: string) {
     const session = this.props.catalog.find(id);
-    if (this.mode !== "active" || !session || (!this.includeResolved && session.resolved))
+    if (
+      this.mode !== "active" ||
+      !session ||
+      (session.resolved ? !this.includeResolved : !this.props.catalog.visibleInSessionList(id))
+    )
       return false;
     this.close();
     return true;

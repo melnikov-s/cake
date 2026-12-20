@@ -483,15 +483,20 @@ describe("App shell navigation workflow", () => {
   );
 
   it("keeps the viewed session and draft when manual resolution fails", async () => {
-    const resolve = vi.fn<Client["projectSessions"]["resolve"]>(async () => {
-      throw new Error("Session is still running");
-    });
+    const pending = Promise.withResolvers<void>();
+    const resolve = vi.fn<Client["projectSessions"]["resolve"]>(() => pending.promise);
     using fixture = renderAppShellNavigation({ projectSessions: { resolve } });
     await selectProjectSession(fixture, "beta");
     await fixture.user.type(screen.getByRole("combobox", { name: "Message" }), "Keep my draft");
     await fixture.showSessions();
+    const recent = () => screen.queryByRole("button", { name: "Open beta conversation in beta" });
+    expect(recent()).not.toBeNull();
     await fixture.user.click(screen.getByRole("button", { name: "Resolve beta conversation" }));
+    expect(recent()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Resolve beta conversation" })).toBeNull();
+    await act(async () => pending.reject(new Error("Session is still running")));
     expect(await screen.findByText("Session is still running")).toBeDefined();
+    expect(recent()).not.toBeNull();
     expect(fixture.root.appShellStore.activeConversation).toEqual({
       kind: "project-session",
       sessionId: "beta",
@@ -648,7 +653,11 @@ describe("App shell navigation workflow", () => {
     act(() => {
       resolving = fixture.root.sessionRetirementStore.setProjectSessionResolved("beta", true);
     });
-    await selectProjectSession(fixture, "beta");
+    // Active search omits pending rows, but a direct session link still works.
+    await act(async () => {
+      await fixture.root.navigationStore.openSession("beta");
+    });
+    expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("beta");
     await act(async () => {
       finish();
       await resolving;

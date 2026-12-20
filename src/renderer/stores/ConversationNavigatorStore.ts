@@ -310,7 +310,7 @@ export class ConversationNavigatorStore extends Store<{
 
   projectUnread(projectPath: string) {
     const catalog = this.props.catalog;
-    return catalog.backgroundSessions.some(
+    return catalog.visibleBackgroundSessions.some(
       (session) =>
         session.projectPath === projectPath &&
         !session.resolved &&
@@ -334,7 +334,7 @@ export class ConversationNavigatorStore extends Store<{
   get mySessionsTotal() {
     const catalog = this.props.catalog;
     const projects = new Set(this.projectPaths);
-    const sessions = catalog.backgroundSessions.filter((session) => {
+    const sessions = catalog.visibleBackgroundSessions.filter((session) => {
       if (!projects.has(session.projectPath) || session.resolved) return false;
       // A turn can be running before there is a row, unless a pending submission
       // (or an already listed summary) represents it in the catalog.
@@ -352,7 +352,7 @@ export class ConversationNavigatorStore extends Store<{
   summaryCounts(projectPath?: string) {
     const model = this.props.projection;
     const projects = new Set(this.viewScopes(projectPath, false));
-    const sessions = this.props.catalog.backgroundSessions.filter(
+    const sessions = this.props.catalog.visibleBackgroundSessions.filter(
       (session) => projects.has(session.projectPath) && !session.resolved,
     );
     const chats = model.cakeChatCatalog.sessions.filter(
@@ -649,7 +649,7 @@ export class ConversationNavigatorStore extends Store<{
     // Every family with a user-owned member belongs to My sessions. Background
     // summaries include those members even before the list or a page is loaded.
     return new Set(
-      this.props.catalog.backgroundSessions
+      this.props.catalog.visibleBackgroundSessions
         .filter((session) => sessionKind(session) === "user")
         .map((session) => session.projectPath),
     );
