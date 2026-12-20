@@ -1,5 +1,5 @@
 import { stripPresentationModeReminder } from "../../contracts/conversations/presentation-mode-reminders";
-import { maskCodeSpans } from "../../utils/speech-code";
+import { speechMarkdown } from "../../utils/speech-code";
 import { stripResponseModeReminder } from "../../contracts/conversations/response-mode-reminders";
 
 export interface SpokenPhrases {
@@ -13,6 +13,7 @@ const spoken = (text: string) =>
     .replace(/https?:\/\/\S+/g, "")
     .replace(/<[^>]*>/g, "")
     .replace(/[`*_~]/g, "")
+    .replace(/\s+([.!?])/g, "$1")
     .replace(/^\s*(?:#{1,6}\s+|>\s*|[-+]\s+|\d+\.\s+)/gm, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -27,15 +28,14 @@ export function takeSpokenPhrases(
   const rawLength = text.length;
   text = stripResponseModeReminder(text);
   // Preserve raw offsets. Never flush an unfinished code span as prose, even
-  // when the turn ends mid-token. Leave standalone fence runs for the scanner.
+  // when the turn ends mid-token.
   text = text.replace(/<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)/g, (value) =>
     value.replace(/[^\n]/g, " "),
   );
   const withoutPresentation = stripPresentationModeReminder(text);
-  text = maskCodeSpans(text);
+  text = speechMarkdown(text).prose;
   const presentationOffset = text.length - withoutPresentation.length;
   let consumed = Math.max(presentationOffset, Math.min(consumedCharacters, text.length));
-  let fence: { character: string; length: number } | undefined;
   let proseStart = consumed;
   const emit = (end: number) => {
     if (end <= consumed) return;
@@ -59,25 +59,7 @@ export function takeSpokenPhrases(
     const complete = newline >= 0;
     const end = complete ? newline + 1 : text.length;
     const line = text.slice(lineStart, end);
-    const match = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line);
-    const marker = match?.[1];
-    if (marker || fence) {
-      if (lineStart >= consumed) emit(lineStart);
-      if (!complete && !final) break;
-      if (marker && match) {
-        if (!fence) fence = { character: marker.charAt(0), length: marker.length };
-        else if (
-          marker[0] === fence.character &&
-          marker.length >= fence.length &&
-          line.slice(match[0].length).trim() === ""
-        )
-          fence = undefined;
-      }
-      if (end > consumed) {
-        consumed = end;
-        proseStart = end;
-      }
-    } else if (line.includes("|") || /^(?: {4}|\t)/.test(line)) {
+    if (line.includes("|") || /^(?: {4}|\t)/.test(line)) {
       if (!complete && !final) break;
       if (lineStart >= consumed) emit(lineStart);
       if (end > consumed) {

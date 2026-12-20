@@ -359,44 +359,50 @@ export function partsFromMessage(
     const incomplete =
       stopReason === "aborted" || stopReason === "error" || stopReason === "length";
     const lines = projectVoiceLines(visible, streaming || incomplete);
+    let previousText: { text: string } | undefined;
     const parts = visible.flatMap((item, index): UiPart[] => {
       if (typeof item !== "object" || item === null) return [];
       const type = Reflect.get(item, "type");
       if (type === "text") {
         const line = lines.get(index);
         const text = line?.text ?? String(Reflect.get(item, "text") ?? "");
-        // Attribution filtering can leave only whitespace; it is not a response surface.
-        if (!text.trim()) return [];
-        return [
-          {
-            id: `${baseId}-text-${index}`,
-            kind: "text",
-            role: "assistant",
-            entryId,
-            // Live parts use stream ids and settled parts use entry ids. Pi keeps
-            // the assistant message timestamp from stream start through
-            // persistence, so it lets the renderer keep one mounted message
-            // (and any open fullscreen view) across the settled snapshot.
-            renderKey:
-              typeof requestedAt === "number" && Number.isFinite(requestedAt)
-                ? `assistant-${requestedAt}-text-${index}`
-                : undefined,
-            // Unlike `response`, every text part carries this, even after reasoning or tools.
-            requestedAt:
-              typeof requestedAt === "number" && Number.isFinite(requestedAt) && requestedAt >= 0
-                ? requestedAt
-                : undefined,
-            text,
-            ...line,
-            ...(incomplete && !streaming ? { incompleteResponse: true } : null),
-            status: streaming
-              ? "streaming"
-              : Reflect.get(message, "errorMessage") && !deliberateAbort
-                ? "error"
-                : "complete",
-            response: takeResponse(),
-          },
-        ];
+        // Keep a standalone line break on the preceding surface. Dropping
+        // it can turn a closing fence and the next reply into one line.
+        // Metadata-only originals still must not create empty response rows.
+        if (!text.trim()) {
+          if (previousText && text.includes("\n")) previousText.text += text;
+          return [];
+        }
+        const part: Extract<UiPart, { kind: "text" }> = {
+          id: `${baseId}-text-${index}`,
+          kind: "text",
+          role: "assistant",
+          entryId,
+          // Live parts use stream ids and settled parts use entry ids. Pi keeps
+          // the assistant message timestamp from stream start through
+          // persistence, so it lets the renderer keep one mounted message
+          // (and any open fullscreen view) across the settled snapshot.
+          renderKey:
+            typeof requestedAt === "number" && Number.isFinite(requestedAt)
+              ? `assistant-${requestedAt}-text-${index}`
+              : undefined,
+          // Unlike `response`, every text part carries this, even after reasoning or tools.
+          requestedAt:
+            typeof requestedAt === "number" && Number.isFinite(requestedAt) && requestedAt >= 0
+              ? requestedAt
+              : undefined,
+          text,
+          ...line,
+          ...(incomplete && !streaming ? { incompleteResponse: true } : null),
+          status: streaming
+            ? "streaming"
+            : Reflect.get(message, "errorMessage") && !deliberateAbort
+              ? "error"
+              : "complete",
+          response: takeResponse(),
+        };
+        previousText = part;
+        return [part];
       }
       if (type === "thinking") {
         return [

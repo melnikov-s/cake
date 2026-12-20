@@ -682,6 +682,190 @@ it.each(["streamed", "settled"])(
     expect(document.body.textContent).toContain("Private details.");
   },
 );
+const markdownEdges = [
+  ["Escape a backtick as \\`.", "Escape a backtick as."],
+  ["Escaped \\` then `code` here.", "Escaped then here."],
+  ["Checking. `unfinished", "Checking."],
+  ["Checking. ``unfinished", "Checking."],
+  ["Checking.\n```ts\nSecret code.\n```", "Checking."],
+  ["Checking.\n~~~~\nSecret code.\n~~~~", "Checking."],
+] as const;
+const privacyEdges = [
+  ...markdownEdges,
+  ["Checking.\n```ts\nUnfinished fence.", "Checking."],
+  ["Checking.\n~~~\nUnfinished fence.", "Checking."],
+] as const;
+const textSlot = (text: string) => ({ type: "text", text });
+const thought = { type: "thinking", thinking: "Thinking." };
+const markdownGaps = [
+  [thought],
+  [textSlot("\n")],
+  [textSlot("\n"), thought],
+  [{ type: "toolCall", id: "tool", name: "read", arguments: {} }, textSlot("\n")],
+];
+
+it.each(["streamed", "settled"])(
+  "never sends display payloads after escaped, unmatched or fenced Markdown to synthesis (%s)",
+  async (schedule) => {
+    using f = cakeChatVoiceFixture();
+    await f.enter();
+    const human = {
+      kind: "text",
+      id: "prompt",
+      role: "user",
+      text: "Hello",
+      status: "complete",
+    } as const;
+    const marker = "[[cake:display]]";
+    const expected: string[] = [];
+    const base = Date.now();
+    for (const [markdown, spoken] of privacyEdges) {
+      for (const [index, gap] of markdownGaps.entries()) {
+        const timestamp = base + expected.length;
+        const split = [0, 1, 5, marker.length - 1][index]!;
+        const publish = (tail: string, live: boolean) =>
+          f.publish(
+            [
+              human,
+              ...partsFromMessage(
+                {
+                  role: "assistant",
+                  timestamp,
+                  content: [
+                    textSlot(markdown),
+                    ...gap,
+                    textSlot(marker.slice(0, split)),
+                    textSlot(tail),
+                  ],
+                },
+                "reply",
+                live,
+                live ? undefined : String(timestamp),
+              ),
+            ],
+            live,
+          );
+        const tail =
+          marker.slice(split) +
+          " Example: `Private sentinel.`\n```\nPrivate text.\n~~~\nStill private. ";
+        if (schedule === "streamed") {
+          publish("", true);
+          publish(tail.slice(0, -17), true);
+          publish(tail, true);
+        }
+        publish(tail, false);
+        expected.push(spoken);
+      }
+    }
+    await waitFor(() => expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected));
+    expect(document.body.textContent).toContain("Private sentinel.");
+  },
+);
+it.each(["streamed", "settled"])(
+  "keeps raw integration display text private across malformed formatting (%s)",
+  async (schedule) => {
+    using f = cakeChatVoiceFixture();
+    await f.enter();
+    const binding = { sessionId: "other", integrationId: "other", nativeRef: "other" };
+    const expected: string[] = [];
+    for (const [markdown, spoken] of privacyEdges) {
+      const id = String(expected.length);
+      const publish = (tail: string, live: boolean) => {
+        const parts = [markdown, "\n", "[[ca", tail].map((text, i) => ({
+          kind: "text" as const,
+          role: "assistant" as const,
+          id: id + "-" + i,
+          text,
+          responseToTurnIds: [id],
+          status: live ? ("streaming" as const) : ("complete" as const),
+        }));
+        f.publish(
+          [
+            ...projectSnapshot(binding, {
+              messages: [],
+              streaming: live,
+              parts: [
+                { kind: "text", id: "prompt", role: "user", status: "complete", text: "Hello" },
+                ...parts,
+              ],
+            }).parts,
+          ],
+          live,
+        );
+      };
+      const details =
+        "ke:display]] Example: `Private sentinel.`\n```\nPrivate text.\n~~~\nStill private. ";
+      if (schedule === "streamed") {
+        publish("", true);
+        publish(details, true);
+      }
+      publish(details, false);
+      expected.push(spoken);
+    }
+    await waitFor(() => expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected));
+    expect(document.body.textContent).toContain("Private sentinel.");
+  },
+);
+it.each(["streamed", "settled"])(
+  "announces the real finding once after plain or acknowledged Markdown (%s)",
+  async (schedule) => {
+    using f = cakeChatVoiceFixture({ project: true });
+    await f.enter();
+    vi.useFakeTimers();
+    const marker = "[[cake:result]]";
+    const expected: string[] = [];
+    const base = Date.now();
+    for (const ack of ["", "[[cake:ack]] "]) {
+      for (const [markdown] of markdownEdges) {
+        const start = expected.length;
+        const findings = markdownGaps.map((_, i) => "Finding " + (start + i) + ".");
+        const publish = (live: boolean, partial = false) =>
+          f.publish(
+            markdownGaps.flatMap((gap, i) => {
+              const id = "original-" + (start + i);
+              const split = [0, 1, 5, marker.length - 1][i]!;
+              return partsFromMessage(
+                {
+                  role: "assistant",
+                  timestamp: base + start + i,
+                  content: [
+                    textSlot(ack + markdown),
+                    ...gap,
+                    textSlot(marker.slice(0, split)),
+                    textSlot(
+                      partial
+                        ? ""
+                        : marker.slice(split) + " " + findings[i] + "\nPrivate sentinel.",
+                    ),
+                  ],
+                },
+                id,
+                live,
+                live ? undefined : id,
+              ).map((part) => (part.kind === "text" ? { ...part, backgroundInputId: id } : part));
+            }),
+            live,
+          );
+        if (schedule === "streamed") {
+          publish(true, true);
+          publish(true);
+          await act(async () => vi.advanceTimersByTimeAsync(800));
+          expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected);
+        }
+        publish(false);
+        await act(async () => vi.advanceTimersByTimeAsync(3000));
+        publish(false);
+        await act(async () => vi.advanceTimersByTimeAsync(800));
+        expected.push(...findings);
+        expect(
+          f.synthesize.mock.calls.map(([req]) => req.text),
+          ack + markdown,
+        ).toEqual(expected);
+      }
+    }
+    expect(document.body.textContent).toContain("Private sentinel.");
+  },
+);
 it("does not announce unsolicited integration results from snapshots or live updates", async () => {
   using f = cakeChatVoiceFixture({ project: true });
   await f.enter();

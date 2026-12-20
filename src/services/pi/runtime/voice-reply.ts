@@ -1,7 +1,7 @@
 import { textFromContent } from "./tool-projection";
 import { visibleTaskAttributionContent } from "./task-attribution-presentation";
 import {
-  maskCodeSpans,
+  speechMarkdown,
   trailingVoicePrefix as trailingPrefix,
   voiceChannels as channels,
 } from "../../../utils/speech-code";
@@ -14,7 +14,7 @@ const display = "[[cake:display]]";
 // inside code, and withhold unfinished controls until the next delta.
 function markedText(text: string) {
   const body = /^[^\n]*\n\s*/.exec(text)?.[0].length ?? text.length;
-  const prose = maskCodeSpans(text, []);
+  const { controls: prose } = speechMarkdown(text);
   const last = trailingPrefix(prose);
   if (last >= 0 && last <= body) text = text.slice(0, last);
   return text.replace(
@@ -44,15 +44,33 @@ function textRuns(blocks: readonly unknown[]) {
     run.end = text.length;
   }
   const offsets = runs.flatMap((run) => run.offsets);
-  const insideInline = new Set<number>();
-  let slot = 0;
-  const masked = maskCodeSpans(text, offsets, (start, end) => {
-    while (slot < offsets.length && offsets[slot]! < end) {
-      const offset = offsets[slot++]!;
-      if (offset > start) insideInline.add(offset);
+  const breaks = runs.slice(1).map((run) => run.offsets[0]!);
+  const { controls: masked, insideInline, privacyEnd } = speechMarkdown(text, offsets, breaks);
+  // A result at a slot boundary starts a separate reply,
+  // even when an acknowledgement and a result have only a newline between
+  // them. Display content belongs to the preceding reply, never a new one.
+  const replies: typeof runs = [];
+  for (const run of runs) {
+    let start = 0;
+    for (let slot = 1; slot < run.offsets.length; slot++) {
+      const offset = run.offsets[slot]!;
+      if (privacyEnd >= 0 && privacyEnd <= offset) break;
+      const next = run.offsets[slot + 1] ?? run.end;
+      const indent = text.slice(offset, next).match(/^\s*/)?.[0].length ?? 0;
+      if (offset + indent >= next || !masked.startsWith("[[cake:result]]", offset + indent))
+        continue;
+      replies.push({
+        first: run.first + start,
+        offsets: run.offsets.slice(start, slot),
+        end: offset,
+      });
+      start = slot;
     }
-  });
-  return { runs, text, masked, insideInline };
+    replies.push(
+      start ? { ...run, first: run.first + start, offsets: run.offsets.slice(start) } : run,
+    );
+  }
+  return { runs: replies, text, masked, insideInline, privacyEnd };
 }
 
 /** A marker can be interrupted by several non-text blocks. Give just the
@@ -72,11 +90,12 @@ function alignHeader(masked: string, end: number) {
 
 export function projectVoiceLines(blocks: readonly unknown[], streaming: boolean) {
   const projected = new Map<number, VoiceText>();
-  const { runs, text, masked, insideInline } = textRuns(blocks);
+  const { runs, text, masked, insideInline, privacyEnd } = textRuns(blocks);
   let marked = false;
   let from = 0;
   for (const { first, offsets, end: originalEnd } of runs) {
     const to = originalEnd === text.length ? originalEnd : alignHeader(masked, originalEnd);
+    const alreadySilent = privacyEnd >= 0 && privacyEnd < from;
     const raw = text.slice(from, to);
     const prose = masked.slice(from, to);
     const starts = offsets.map((offset, slot) => (slot === 0 ? 0 : Math.min(offset, to) - from));
@@ -109,7 +128,7 @@ export function projectVoiceLines(blocks: readonly unknown[], streaming: boolean
         const channel = channels.find((name) => prose.startsWith(`[[cake:${name}]]`, offset));
         if (channel) {
           const line = raw.slice(offset + `[[cake:${channel}]]`.length).replace(/^[ \t]+/, "");
-          reply = { text: markedText(line), voiceLine: channel };
+          reply = { text: markedText(line), voiceLine: alreadySilent ? "display" : channel };
         } else if (offset === partial) {
           reply = {
             text: streaming || raw.startsWith("[[ca", offset) ? "" : raw.slice(start),

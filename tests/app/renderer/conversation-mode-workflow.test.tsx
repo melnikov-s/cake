@@ -1359,6 +1359,48 @@ describe("Project Session conversation mode", () => {
       expect(document.body.textContent).toContain("Private details.");
     },
   );
+  it.each(["streamed", "settled"])(
+    "keeps real line boundaries after fenced examples, including standalone newline slots (%s)",
+    async (schedule) => {
+      using f = fixture();
+      await f.enter();
+      const expected: string[] = [];
+      const base = Date.now();
+      for (const fence of ["```", "~~~"]) {
+        for (const gap of [
+          [{ type: "text", text: "\n" }],
+          [{ type: "thinking", thinking: "Pause." }],
+        ]) {
+          const timestamp = base + expected.length;
+          const slots = [
+            { type: "text", text: "Start.\n" + fence + "ts\nPrivate sentinel.\n" + fence },
+            ...gap,
+            { type: "text", text: "Resume. " },
+          ];
+          const publish = (count: number, live: boolean) =>
+            f.publish([
+              consumed(),
+              ...partsFromMessage(
+                {
+                  role: "assistant",
+                  timestamp,
+                  content: slots.slice(0, count),
+                },
+                "reply",
+                live,
+                live ? undefined : String(timestamp),
+              ),
+            ]);
+          if (schedule === "streamed") for (let i = 1; i <= slots.length; i++) publish(i, true);
+          publish(slots.length, false);
+          expected.push("Start.", "Resume.");
+        }
+      }
+      await waitFor(() =>
+        expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected),
+      );
+    },
+  );
   it("reports the partially played acknowledgement, not a later answer already synthesized ahead", async () => {
     const buffers: ((duration: number, gap: number) => void)[] = [];
     using f = fixture({

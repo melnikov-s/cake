@@ -1,5 +1,5 @@
 import type { UiPart } from "../../contracts/conversations/session-contract";
-import { maskCodeSpans, trailingVoicePrefix } from "../../utils/speech-code";
+import { speechMarkdown, trailingVoicePrefix } from "../../utils/speech-code";
 
 type TextPart = Extract<UiPart, { kind: "text" }>;
 
@@ -40,15 +40,18 @@ export function speechProjection(parts: readonly UiPart[], needsSpeech: (key: st
       return;
     }
     let raw = "";
-    const starts = group.map(({ part }) => {
+    const breaks: number[] = [];
+    const starts = group.map(({ part, index }, slot) => {
       const start = raw.length;
+      if (slot && (group[slot - 1]!.index + 1 !== index || part.voiceLine)) breaks.push(start);
       raw += part.text;
       return start;
     });
-    const prose = maskCodeSpans(raw, starts);
+    const { prose, controls, privacyEnd } = speechMarkdown(raw, starts, breaks);
     // Any remaining raw control is a boundary, not something to pronounce.
-    const marker = prose.search(/\[\[cake:(?:display|answer|ack|result)\]\]/);
-    const cutoff = marker < 0 ? trailingVoicePrefix(prose) : marker;
+    const marker = controls.search(/\[\[cake:(?:display|answer|ack|result)\]\]/);
+    const prefix = marker < 0 ? trailingVoicePrefix(controls) : marker;
+    const cutoff = privacyEnd >= 0 && (prefix < 0 || privacyEnd < prefix) ? privacyEnd : prefix;
     // Single-slot Markdown is already handled by the cumulative speech
     // scanner. Across slots its open fence/span must follow the original.
     const splitCode = group.length > 1 && prose !== raw;
@@ -82,7 +85,15 @@ export function speechProjection(parts: readonly UiPart[], needsSpeech: (key: st
     )
       continue;
     const prior = group.at(-1)?.part;
-    if (prior && separateResponses(prior, part, turns)) flush();
+    // A projected, trusted result is its own speech line. An unfinished
+    // inline example in prior commentary cannot consume that line. Never
+    // accept a raw integration channel as a reset of a privacy boundary.
+    if (
+      prior &&
+      (separateResponses(prior, part, turns) ||
+        (part.backgroundInputId && part.voiceLine === "result"))
+    )
+      flush();
     if (part.responseToTurnIds?.length) turns = part.responseToTurnIds;
     group.push({ part, index });
   }
