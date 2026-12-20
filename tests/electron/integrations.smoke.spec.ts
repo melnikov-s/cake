@@ -44,7 +44,8 @@ async function send(page: Page, text: string) {
   await expect(input).toHaveValue("");
 }
 async function currentSession(page: Page) {
-  const active = page.locator(".session-item.active");
+  // The Sessions accessory can be closed; read the focused conversation itself.
+  const active = page.locator('[data-slot="session-pane"][data-focused="true"]');
   await expect(active).toHaveCount(1);
   const id = await active.getAttribute("data-session-id");
   if (!id) throw new Error("Session not promoted");
@@ -176,11 +177,15 @@ test("scripted session streams, reconnects and stops; cold catalog and reinstall
       await expect(stop).toHaveCount(0);
       await send(page, "Second turn");
       await expect(page.getByText("Scripted answer: Second turn", { exact: true })).toBeVisible();
+      await expect(stop).toHaveCount(0);
       let start = 0;
       page = await restart(async () => {
         await seedColdMetadata(cakeHome, project);
         start = (await calls()).length;
       });
+      await expect(
+        page.getByRole("combobox", { name: "Message Cake Chat", exact: true }),
+      ).toBeVisible();
       await page
         .getByRole("navigation", { name: "Projects and global utilities" })
         .getByRole("button", { name: "Search sessions", exact: true })
