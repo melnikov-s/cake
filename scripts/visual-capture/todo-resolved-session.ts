@@ -83,7 +83,7 @@ export function createTodoResolvedSessionScenario(
     async prepare(page) {
       await base.prepare(page, "open");
       const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
-      const done = workspace.getByRole("button", { name: "Done (3)", exact: true });
+      const done = workspace.getByRole("button", { name: "Show completed", exact: true });
       await expect(done).toBeVisible();
       if ((await done.getAttribute("aria-expanded")) !== "true") await done.click();
       const row = workspace.locator('[data-todo-id="00000000-0000-4000-8000-000000000012"]');

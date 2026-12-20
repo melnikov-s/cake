@@ -262,7 +262,7 @@ test("action-first attention: keyboard reason editor, dismiss/restore, snooze, c
     await expect(row).toContainText("Approve the revised scope");
     await row.hover();
     await row.getByRole("button", { name: `Mark done: ${title}` }).click();
-    await panel.getByRole("button", { name: "Done (1)" }).click();
+    await panel.getByRole("button", { name: "Show completed" }).click();
     await expect(category("Done").locator(`[data-todo-id="${id}"]`)).toHaveCount(1);
     await row.hover();
     await row.getByRole("button", { name: `Reopen: ${title}` }).click();
@@ -289,7 +289,9 @@ test("action-first attention: keyboard reason editor, dismiss/restore, snooze, c
     await expect
       .poll(async () => {
         const saved = JSON.parse(await readFile(file, "utf8"));
-        return saved.data.projects[0].todos.items[1].attentionReason;
+        return saved.data.projects[0].todos.items.find(
+          ({ id }: { id: string }) => id === "00000000-0000-4000-8000-000000000012",
+        ).attentionReason;
       })
       .toBe("Choose sidebar or tabs");
     await page.reload();

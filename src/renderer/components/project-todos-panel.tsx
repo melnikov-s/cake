@@ -122,8 +122,7 @@ export const ProjectTodosPanel = observer(function ProjectTodosPanel({
         key: "done",
         title: "Done",
         items: classified.done,
-        open: store.doneExpanded,
-        toggle: () => store.toggleDone(),
+        open: true,
       },
     ].filter((section) => section.items.length > 0);
 

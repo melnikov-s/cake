@@ -293,7 +293,8 @@ export const ChatTranscript = observer(function ChatTranscript({
   useLayoutEffect(() => {
     const todos = behavior.todos;
     const request = todos?.transcriptFocusRequest;
-    if (!request || !taskSections) return;
+    if (!request || !taskSections || (!focused && todos.focusedItemIds.includes(request.todoId)))
+      return;
     const target = allItems.findLast(
       (item, index) =>
         item.kind !== "loading-state" &&
@@ -312,9 +313,11 @@ export const ChatTranscript = observer(function ChatTranscript({
   });
   // Normal mode retains contiguous sections and their manual folding choices.
   // Filtering the view avoids zero-height rows in the virtualizer.
-  const availableTodos = new Map(
-    supportsTodoFocus ? behavior.todos?.value?.items.map((todo) => [todo.id, todo]) : undefined,
-  );
+  const availableTodos = supportsTodoFocus ? behavior.todos?.transcriptTodos : undefined;
+  // Leave historical identities in the virtual rows. Only mounted rails and the
+  // visible window of timeline ticks demand the referenced records.
+  const hasArchive = supportsTodoFocus && Boolean(behavior.todos?.value?.archiveRevision);
+  const canResolve = (id: string) => hasArchive || availableTodos?.has(id);
   const projectChat = isProjectChatSessionId(store.id);
   const hasEarlier = Boolean(history?.hasMore || history?.loading);
   const sections = projectChat
@@ -322,14 +325,14 @@ export const ChatTranscript = observer(function ChatTranscript({
     : transcriptTopicSections(
         allItems,
         taskSections?.sections.map((section) =>
-          section.todoId && availableTodos.has(section.todoId) ? section : undefined,
+          section.todoId && canResolve(section.todoId) ? section : undefined,
         ),
         hasEarlier,
       );
   const sectionViews = sections.map((section, index) => {
     if (!section) return undefined;
     const todoId =
-      projectChat || (section.todoId && availableTodos.has(section.todoId))
+      projectChat || (section.todoId && canResolve(section.todoId))
         ? section.todoId
         : undefined;
     if (!todoId && !section.title) return undefined;
@@ -429,10 +432,10 @@ export const ChatTranscript = observer(function ChatTranscript({
     for (const rowIndex of stickyIndices) {
       const { kind, key, section } = rows[rowIndex]!;
       if (kind !== "task-heading" || !section) continue;
-      const todo = section.todoId ? availableTodos.get(section.todoId) : undefined;
+      const todo = section.todoId ? availableTodos?.get(section.todoId) : undefined;
       const title = todo?.title ?? section.title ?? section.fallbackTitle;
       if (title)
-        timelineMarks.push({ key, todo, title, kind: section.todoId ? "todo" : "topic", rowIndex });
+        timelineMarks.push({ key, todoId: section.todoId, title, kind: section.todoId ? "todo" : "topic", rowIndex });
     }
   }
   const resultItemIndex = resultPartId
@@ -776,7 +779,7 @@ export const ChatTranscript = observer(function ChatTranscript({
           className="bg-background pb-3 has-[[data-slot=task-section-disclosure][aria-expanded=false]]:pb-0"
         >
           <div className="mx-auto w-full max-w-3xl min-w-0 [&_[data-slot=task-section-label]]:mb-0 [&_[data-slot=conversation-section-label]]:mb-0 [&_[data-slot=task-section-label]]:bg-background">
-            {section.todoId && availableTodos.has(section.todoId) && todos ? (
+            {section.todoId && availableTodos?.has(section.todoId) && todos ? (
               <TaskSectionRail
                 todoId={section.todoId}
                 start
@@ -837,7 +840,7 @@ export const ChatTranscript = observer(function ChatTranscript({
           isTranscriptHumanTurn(item) &&
           item.topicTitle &&
           item.topicTitle !==
-            (availableTodos.get(section.todoId)?.title ?? section.fallbackTitle) && (
+            (availableTodos?.get(section.todoId)?.title ?? section.fallbackTitle) && (
             <h3
               data-slot="topic-section-header"
               className="mx-auto w-full max-w-3xl min-w-0 pb-3 text-sm leading-snug font-semibold wrap-anywhere"

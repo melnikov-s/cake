@@ -211,11 +211,22 @@ async function renderChat(kind: ChatKind) {
   const state = () => runtime.runPromise(Effect.map(ApplicationState, (value) => value.snapshot()));
   const project = (value: ApplicationStateValue) => {
     revision += 1;
-    applyCakeChatTodosProjection(fixture.models.cakeChatTodos, { revision, state: value });
+    // This in-memory domain fixture retains inline records. Publish an invalidation
+    // token too, so archive access still goes through the explicit read boundary.
+    const token = (todos: typeof value.cakeChatTodos) =>
+      todos?.items.some((item) => item.state === "done")
+        ? { ...todos, archiveRevision: String(revision) }
+        : todos;
+    applyCakeChatTodosProjection(fixture.models.cakeChatTodos, {
+      revision,
+      state: { ...value, cakeChatTodos: token(value.cakeChatTodos) },
+    });
     applyProjectCatalogUpdate(fixture.models.projects, {
       _tag: "Snapshot",
       revision,
-      projects: value.projects,
+      projects: value.projects.map((project) =>
+        project.todos ? { ...project, todos: token(project.todos) } : project,
+      ),
     });
   };
   /** Commit through the domain, then publish the application projection to the window. */
@@ -233,7 +244,13 @@ async function renderChat(kind: ChatKind) {
       cakeChats: { open: async () => undefined },
       artifacts: { effective: async () => [] },
       electron: { setFullscreenSurfaceOpen: async () => undefined },
-      projectTodos: { mutateUser },
+      projectTodos: {
+        mutateUser,
+        archive: ({ scope, query, offset, limit }) =>
+          runtime.runPromise(projectTodos.archivePage(scope, query, offset, limit)),
+        lookup: ({ scope, ids }) => runtime.runPromise(projectTodos.lookup(scope, ids)),
+        related: ({ scope, keys }) => runtime.runPromise(projectTodos.related(scope, keys)),
+      },
     },
   });
   applySnapshot(fixture.models.cakeChatCatalog, {
@@ -326,17 +343,18 @@ async function renderChat(kind: ChatKind) {
     /** The pane's own open/done rows, expanding Done history when needed. */
     async paneState(title: string) {
       const panel = await pane();
-      const done = within(panel).queryByRole("button", { name: /^Done \(\d+\)$/ });
-      if (done?.getAttribute("aria-expanded") === "false") await user.click(done);
       if (within(panel).queryByRole("button", { name: `Mark done: ${title}` })) return "open";
+      const done = within(panel).queryByRole("button", { name: "Show completed" });
+      if (done) await user.click(done);
+      await waitFor(() => expect(chat.todos.archive.loading).toBe(false));
       if (within(panel).queryByRole("button", { name: `Reopen: ${title}` })) return "done";
       return "absent";
     },
     async clickPane(action: "Mark done" | "Reopen", title: string) {
       const panel = await pane();
-      const done = within(panel).queryByRole("button", { name: /^Done \(\d+\)$/ });
-      if (done?.getAttribute("aria-expanded") === "false") await user.click(done);
-      await user.click(within(panel).getByRole("button", { name: `${action}: ${title}` }));
+      const done = within(panel).queryByRole("button", { name: "Show completed" });
+      if (done && action === "Reopen") await user.click(done);
+      await user.click(await within(panel).findByRole("button", { name: `${action}: ${title}` }));
     },
     async [Symbol.asyncDispose]() {
       view.unmount();

@@ -414,7 +414,7 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     await review.hover();
     await review.getByRole("button", { name: "Mark done: Review conversations" }).click();
     await expect(toggle).toHaveAccessibleName("To-dos 2");
-    await panel.getByRole("button", { name: "Done (1)" }).click();
+    await panel.getByRole("button", { name: "Show completed" }).click();
     await review.hover();
     await panel.getByRole("button", { name: "Reopen: Review conversations" }).click();
     await expect(toggle).toHaveAccessibleName("To-dos 3");
@@ -456,9 +456,8 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     const resolveReceipt = latestToolResult();
     expect(resolveReceipt).toContain('"resolved": true');
     expect(resolveReceipt).toContain('"sessionCount": 1');
-    const done = panel.getByRole("button", { name: "Done (1)" });
-    await expect(done).toBeVisible();
-    if ((await done.getAttribute("aria-expanded")) !== "true") await done.click();
+    const done = panel.getByRole("button", { name: "Show completed" });
+    if (await done.isVisible()) await done.click();
     await expect(panel.getByRole("button", { name: "Reopen: Compaction follow-up" })).toBeVisible();
     // First implementation is still open, so the linked to-do stays open.
     await expect(linked).toHaveAttribute("data-todo-section", "Active");
@@ -468,7 +467,8 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     const committedTodos = persisted.data.projects[0].todos;
     expect(
       committedTodos.items.find((item: { id: string }) => item.id === standaloneTodoId),
-    ).toMatchObject({ state: "done", revision: 2 });
+    ).toBeUndefined();
+    expect(committedTodos.archiveRevision).toBeTruthy();
     expect(committedTodos.sequence).toBeGreaterThan(beforeToolResolve);
     expect(committedTodos.selectedId ?? null).toBeNull();
     expect(
@@ -490,7 +490,7 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     const requestsBeforeReload = requests.length;
     await page.reload();
     await returnToTodos();
-    const restoredDone = panel.getByRole("button", { name: "Done (1)" });
+    const restoredDone = panel.getByRole("button", { name: "Show completed" });
     if ((await restoredDone.getAttribute("aria-expanded")) !== "true") await restoredDone.click();
     await expect(panel.getByRole("button", { name: "Reopen: Compaction follow-up" })).toBeVisible();
     await expect(

@@ -117,9 +117,9 @@ it("updates row and transcript labels as links, assignments, resolution and labe
         sessions: [],
         resolvedSessionIds: ["first", "second"],
       });
-      store.doneExpanded = true;
     });
     update({ state: "done" }, assignments);
+    act(() => store.reveal(store.transcriptTodos.get(item.id)!));
     checkBoth(archivedNames, archivedColor);
     act(() =>
       applySnapshot(fixture.models.sessionCatalog, { sessions: [{ ...first, resolved: true }] }),

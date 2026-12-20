@@ -115,8 +115,11 @@ for (const theme of ["light", "dark"] as const) {
 
         await search.pressSequentially("PRIORITIES");
         await expect(panel.getByRole("region", { name: "Active", exact: true })).toHaveCount(0);
-        await expect(panel.getByRole("status")).toHaveCount(0);
-        const done = panel.getByRole("button", { name: "Done (1)" });
+        await expect(panel.getByRole("status")).toHaveText("No matching to-dos.");
+        await expect(
+          panel.getByRole("button", { name: "Reopen: Discuss the next milestone" }),
+        ).toHaveCount(0);
+        const done = panel.getByRole("button", { name: "Show completed" });
         await expect(done).toBeVisible();
         if ((await done.getAttribute("aria-expanded")) !== "true") await done.click();
         await expect(
@@ -124,7 +127,12 @@ for (const theme of ["light", "dark"] as const) {
         ).toBeVisible();
         await clear.click();
         await expect(selected).toHaveAttribute("aria-pressed", "true");
-        await expect(done).toHaveAttribute("aria-expanded", "true");
+        const hide = panel.getByRole("button", { name: "Hide completed" });
+        await expect(hide).toHaveAttribute("aria-expanded", "true");
+        await hide.click();
+        await expect(
+          panel.getByRole("button", { name: "Reopen: Discuss the next milestone" }),
+        ).toHaveCount(0);
       }
     } finally {
       await app?.close();

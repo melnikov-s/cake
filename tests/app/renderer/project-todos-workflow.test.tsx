@@ -30,6 +30,7 @@ import { SidebarNavigationControls } from "../../../src/renderer/components/side
 import { applySessionCatalogGroupUpdate } from "../../../src/renderer/reducers/CatalogReducer";
 import { applySessionSignalsUpdate } from "../../../src/renderer/reducers/SessionSignalsReducer";
 import { applyWorktreeOperationCatalogUpdate } from "../../../src/renderer/reducers/WorktreeOperationReducer";
+import { activeProjection, todoArchive } from "./fixtures/todo-archive";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
@@ -125,8 +126,9 @@ function renderTodos(
       path: "/cake",
       settings: { ...defaultProjectSettings(), worktreeLanding: landing },
     }),
-    todos,
+    todos: activeProjection(todos),
   });
+  const history = todoArchive(() => todos.items);
   const sessions =
     initial?.sessions ??
     (withSidebar ? ["first", "second", "third"] : ["first", "second"]).map((sessionId) =>
@@ -154,6 +156,7 @@ function renderTodos(
         },
       },
       projectTodos: {
+        ...history,
         reconcile: async ({ scope }) => {
           reconciliationScopes.push(scope);
           if (initial?.reconcile) {
@@ -269,6 +272,7 @@ function renderTodos(
     root,
     store,
     todos: () => todos,
+    history,
     mutations,
     autoMergeChanges,
     reconciliationScopes,
@@ -450,9 +454,10 @@ it("repairs only the opened list through the real backend and projection, never 
     resolved.add("first");
     resolved.add("second");
     await fixture.user.click(screen.getByRole("button", { name: "Open Workspace" }));
-    await waitFor(() =>
-      expect(fixture.store.doneItems.map((value) => value.id)).toEqual([item.id]),
-    );
+    await waitFor(() => expect(fixture.store.value?.items).toEqual([]));
+    expect(fixture.history.archive).not.toHaveBeenCalled();
+    await fixture.user.click(screen.getByRole("button", { name: "Show completed" }));
+    expect(fixture.store.archive.rows.map(({ item }) => item.id)).toEqual([item.id]);
     expect(fixture.reconciliationScopes).toEqual(["/cake"]);
     expect(indexReads).toBe(1);
     expect((await runtime.runPromise(projectTodos.read("/other", other.id))).state).toBe("open");
@@ -460,8 +465,10 @@ it("repairs only the opened list through the real backend and projection, never 
     expect(fixture.reconciliationScopes).toEqual(["/cake"]);
     await fixture.user.click(screen.getAllByRole("button", { name: "Close Workspace" })[0]!);
     await fixture.user.click(screen.getByRole("button", { name: "Open Workspace" }));
-    await waitFor(() => expect(fixture.reconciliationScopes).toEqual(["/cake", "/cake"]));
-    expect(indexReads).toBe(2); // Recheck automatic completion in case a required session was restored.
+    expect(screen.getByRole("button", { name: "Show completed" })).toBeDefined();
+    expect(fixture.reconciliationScopes).toEqual(["/cake"]);
+    expect(fixture.history.archive).toHaveBeenCalledTimes(1);
+    expect(indexReads).toBe(1); // No active work to reconcile on the second open.
   } finally {
     await runtime.dispose();
   }
@@ -575,7 +582,6 @@ it("orders Ready to Merge between attention and Active, preserves collapse, and 
     "Ready to Merge",
     "Active",
     "Snoozed",
-    "Done",
   ]);
   const workspace = () => within(screen.getByRole("complementary", { name: "Workspace" }));
   const toggle = () => workspace().queryByRole("switch", { name: /Auto-merge/ });
@@ -712,7 +718,7 @@ it.each([
       sessions: [session],
       autoMergeRequests: [mergeRequest("ready", request)],
     });
-    await fixture.user.click(screen.getByRole("button", { name: "Done (1)" }));
+    await fixture.user.click(screen.getByRole("button", { name: "Show completed" }));
     await fixture.user.click(screen.getByRole("button", { name: `Show 1 link for ${item.title}` }));
     expect(screen.getByRole("status", { name: "Session status for ready" }).textContent).toBe(
       "Resolved",
@@ -737,7 +743,7 @@ it("shows resolved cold links without loading archived session details, and foll
     autoMergeRequests: [mergeRequest("cold", { state: "failed", message: "Stale readiness" })],
   });
   await fixture.updateSignals({ _tag: "Snapshot", sessions: [], resolvedSessionIds: ["cold"] });
-  await fixture.user.click(screen.getByRole("button", { name: "Done (1)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Show completed" }));
   await fixture.user.click(screen.getByRole("button", { name: `Show 1 link for ${item.title}` }));
   expect(screen.getByRole("status", { name: "Session status for cold" }).textContent).toBe(
     "Resolved",
@@ -793,7 +799,7 @@ it.each(["unique", "resolved collision", "active collision"] as const)(
           : [],
       resolvedSessionIds: variant === "resolved collision" ? [canonical, collision] : [canonical],
     });
-    await fixture.user.click(screen.getByRole("button", { name: "Done (1)" }));
+    await fixture.user.click(screen.getByRole("button", { name: "Show completed" }));
     await fixture.user.click(screen.getByRole("button", { name: "Show 1 link for Task 228" }));
     expect(screen.getByRole("link", { name: suffix }).getAttribute("href")).toBe(
       `cake://session/${suffix}`,
@@ -875,7 +881,7 @@ it("waits for every associated session and removes successful work only through 
     items: [{ ...item, state: "done", revision: 1, completion: { revision: 1, by: "sessions" } }],
   });
   expect(screen.queryByRole("region", { name: "Ready to Merge" })).toBeNull();
-  await fixture.user.click(screen.getByRole("button", { name: "Done (1)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Show completed" }));
   expect(
     todoSection("Done to-dos").getByRole("button", {
       name: item.title,
@@ -967,7 +973,7 @@ it("counts accepted declarations while waiting for completion or idle, independe
 
 it("renders only nonempty categories with separators between visible sections and preserves disclosure across filtering", async () => {
   using fixture = renderTodos(false, { todos: emptyProjectTodos(), sessions: [] });
-  const categories = ["Needs attention", "Active", "Snoozed", "Done"];
+  const categories = ["Needs attention", "Active", "Snoozed"];
   const visibleCategories = () => todoRegions().map((region) => region.getAttribute("aria-label"));
   expect(visibleCategories()).toEqual([]);
   expect(screen.getByRole("status").textContent).toBe("No to-dos.");
@@ -1075,7 +1081,6 @@ it("shows action-first requests, dismisses without selection/lifecycle effects, 
     "Needs attention",
     "Active",
     "Snoozed",
-    "Done",
   ]);
   await fixture.user.click(screen.getByRole("button", { name: `${item.title}` }));
   const selection = fixture.todos().selectedId;
@@ -1125,7 +1130,7 @@ it("shows action-first requests, dismisses without selection/lifecycle effects, 
   expect(todoSection("Current to-dos").getByText(item.attentionReason)).toBeDefined();
   expect(fixture.todos().selectedId).toBe(selection);
   await fixture.user.click(screen.getByRole("button", { name: "Active (1)" }));
-  await fixture.user.click(screen.getByRole("button", { name: "Done (1)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Show completed" }));
   expect(screen.getByRole("button", { name: "Snoozed (1)" }).getAttribute("aria-expanded")).toBe(
     "true",
   );
@@ -1197,7 +1202,6 @@ it("places Focus above the other four sections without duplicating focused rows"
       "Needs attention",
       "Active",
       "Snoozed",
-      "Done",
     ]),
   );
   expect(fixture.container.querySelectorAll(`[data-todo-id="${todo(101).id}"]`)).toHaveLength(1);
@@ -1216,7 +1220,7 @@ it("restores underlying sections on Focus toggle or explicit unfocus and preserv
     { ...todo(103), state: "done" },
   ];
   using fixture = renderTodos(false, { todos: { ...emptyProjectTodos(), items }, sessions: [] });
-  await fixture.user.click(screen.getByRole("button", { name: "Done (1)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Show completed" }));
   const focus = () => todoSection("Current to-dos");
   await fixture.user.click(screen.getByRole("button", { name: `${items[0]!.title}` }));
   expect(focus().getAllByRole("button", { name: /^All messages:/ })).toHaveLength(1);
@@ -1321,7 +1325,7 @@ it("uses a manual reason editor for Mark/Edit, rejects blank, supports cancel, a
     todoSection("Needs attention to-dos").getByText("Review the change before merging"),
   ).toBeDefined();
   await fixture.user.click(screen.getByRole("button", { name: `Mark done: ${item.title}` }));
-  await fixture.user.click(screen.getByRole("button", { name: "Done (1)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Show completed" }));
   await fixture.user.click(screen.getByRole("button", { name: `Reopen: ${item.title}` }));
   expect(
     todoSection("Active to-dos").getByRole("button", {
@@ -1343,7 +1347,7 @@ function todo(id: number, createdAt?: string, sessionIds: string[] = []): Projec
   };
 }
 
-it("virtualizes thousands of Done rows in the pane's one list and excludes collapsed sections", async () => {
+it("keeps thousands of completed tasks out of the projection and pages only by explicit request", async () => {
   const done = Array.from({ length: 5000 }, (_, index): ProjectTodo => ({
     ...todo(index + 1000),
     state: "done",
@@ -1354,34 +1358,46 @@ it("virtualizes thousands of Done rows in the pane's one list and excludes colla
   });
   const pane = screen.getByRole("list", { name: "To-dos" });
   expect(pane.querySelectorAll('[data-todo-section="Done"]')).toHaveLength(0);
-  expect(pane.querySelector("[aria-setsize]")?.getAttribute("aria-setsize")).toBe("3");
+  expect(pane.querySelector("[aria-setsize]")?.getAttribute("aria-setsize")).toBe("2");
+  expect(fixture.store.value?.items).toHaveLength(1);
+  expect(fixture.history.archive).not.toHaveBeenCalled();
   await fixture.user.click(screen.getByRole("button", { name: "Active (1)" }));
   expect(pane.querySelectorAll('[data-todo-section="Active"]')).toHaveLength(0);
-  expect(pane.querySelector("[aria-setsize]")?.getAttribute("aria-setsize")).toBe("2");
+  expect(pane.querySelector("[aria-setsize]")?.getAttribute("aria-setsize")).toBe("1");
   await fixture.user.click(screen.getByRole("button", { name: "Active (1)" }));
-  await fixture.user.click(screen.getByRole("button", { name: "Done (5000)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Show completed" }));
+  expect(screen.getByText("1–20 of 5000")).toBeDefined();
+  expect(fixture.history.archive.mock.calls.map(([args]) => args)).toEqual([
+    { scope: "/cake", offset: 0, limit: 20 },
+  ]);
   await waitFor(() => {
     const mounted = pane.querySelectorAll("[data-todo-id]").length;
     expect(mounted).toBeGreaterThan(1);
-    expect(mounted).toBeLessThan(150);
+    expect(mounted).toBeLessThanOrEqual(21);
   });
-  expect(pane.querySelector("[aria-setsize]")?.getAttribute("aria-setsize")).toBe("5003");
+  expect(pane.querySelector("[aria-setsize]")?.getAttribute("aria-setsize")).toBe("23");
   expect(fixture.container.querySelectorAll('[data-slot="todo-scroll-pane"]')).toHaveLength(1);
   expect(pane.querySelectorAll('[role="list"]')).toHaveLength(0);
-  // Reveal must reach an unmounted row by key, not by querying the current DOM.
-  const last = done[0]!;
+  await fixture.user.click(screen.getByRole("button", { name: "Next completed to-dos" }));
+  expect(screen.getByText("21–40 of 5000")).toBeDefined();
+  expect(fixture.store.archive.rows[0]?.item).toEqual(done[20]);
+  await fixture.user.click(screen.getByRole("button", { name: "Previous completed to-dos" }));
+  expect(fixture.store.archive.rows[0]?.item).toEqual(done[0]);
+  // Exact navigation must not read intervening pages.
+  const last = done.at(-1)!;
   await act(async () => fixture.store.reveal(last));
   await waitFor(() => expect(screen.getByRole("button", { name: last.title })).toBeDefined());
   await fixture.updateTodos({
     ...fixture.todos(),
     items: [...fixture.todos().items, { ...todo(9000), state: "done" }],
   });
-  expect(pane.querySelectorAll("[data-todo-id]").length).toBeLessThan(150);
+  expect(pane.querySelectorAll("[data-todo-id]").length).toBe(2);
+  expect(fixture.history.archive).toHaveBeenCalledTimes(3);
   // A background update must not replay the completed reveal.
   expect(fixture.store.paneRequest).toBeUndefined();
-  await act(async () => fixture.store.toggleDone());
+  await act(async () => fixture.store.setQuery("Task 1"));
   await waitFor(() => expect(pane.querySelectorAll('[data-todo-section="Done"]')).toHaveLength(0));
-  expect(pane.querySelector("[aria-setsize]")?.getAttribute("aria-setsize")).toBe("3");
+  expect(pane.querySelector("[aria-setsize]")?.getAttribute("aria-setsize")).toBe("2");
 });
 
 const activityTime = (day: number) => `2026-02-${String(day).padStart(2, "0")}T00:00:00.000Z`;
@@ -1408,16 +1424,25 @@ it("keeps attention FIFO and other sections newest-created first through additio
     todos: { ...emptyProjectTodos(), items },
     sessions: [],
   });
-  await fixture.user.click(screen.getByRole("button", { name: "Done (3)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Show completed" }));
   const sectionOrder = (category: string) =>
     Array.from(todoSection(`${category} to-dos`).querySelectorAll("[data-todo-id]"), (row) =>
       row.getAttribute("data-todo-id"),
     );
   const checkOrder = (days: number[], attentionDays: number[]) => {
-    expect(todoRegions().map((region) => region.getAttribute("aria-label"))).toEqual(categories);
+    // Legend List keeps mounted DOM nodes when a filtered archive page rejoins the list.
+    const position = (region: HTMLElement) =>
+      Number(region.closest("[aria-posinset]")?.getAttribute("aria-posinset"));
+    expect(
+      todoRegions()
+        .sort((a, b) => position(a) - position(b))
+        .map((region) => region.getAttribute("aria-label")),
+    ).toEqual(categories);
     categories.forEach((category, section) =>
       expect(sectionOrder(category)).toEqual(
-        (section === 0 ? attentionDays : days).map((day) => todo(section * 10 + day).id),
+        (section === 0 || section === 3 ? attentionDays : days).map(
+          (day) => todo(section * 10 + day).id,
+        ),
       ),
     );
   };
@@ -1556,16 +1581,23 @@ it("filters titles and descriptions without changing selection or the authoritat
   expect(screen.getAllByRole("button", { name: /^Mark done:/ })).toHaveLength(2);
 });
 
-it("keeps matching done items grouped and preserves disclosure and done/reopen actions", async () => {
+it("searches only open items until archive opt-in, then includes Done results and reopen", async () => {
   using fixture = renderTodos();
   const search = screen.getByRole("searchbox", { name: "Search to-dos" });
   await fixture.user.click(screen.getByRole("button", { name: "Mark done: Follow up" }));
   await fixture.user.type(search, "STEP");
   expect(screen.queryByRole("region", { name: "Active" })).toBeNull();
-  expect(screen.queryByRole("status")).toBeNull();
-  const done = screen.getByRole("button", { name: "Done (1)" });
+  expect(screen.getByRole("status").textContent).toBe("No matching to-dos.");
+  expect(fixture.history.archive).not.toHaveBeenCalled();
+  const done = screen.getByRole("button", { name: "Show completed" });
   expect(done.getAttribute("aria-expanded")).toBe("false");
   await fixture.user.click(done);
+  expect(fixture.history.archive.mock.calls[0]?.[0]).toEqual({
+    scope: "/cake",
+    query: "STEP",
+    offset: 0,
+    limit: 20,
+  });
   expect(
     todoSection("Done to-dos").getByRole("button", {
       name: "Follow up",
@@ -1578,7 +1610,7 @@ it("keeps matching done items grouped and preserves disclosure and done/reopen a
     }),
   ).toBeDefined();
   await fixture.user.click(screen.getByRole("button", { name: "Mark done: Follow up" }));
-  expect(screen.getByRole("button", { name: "Done (1)" }).getAttribute("aria-expanded")).toBe(
+  expect(screen.getByRole("button", { name: "Hide completed" }).getAttribute("aria-expanded")).toBe(
     "true",
   );
   await fixture.user.clear(search);
@@ -1848,7 +1880,7 @@ it("validates custom local time, changes an existing deadline, searches snoozed 
     fixture.container.querySelectorAll(`[data-todo-id="${fixture.todos().items[0]!.id}"]`),
   ).toHaveLength(1);
   await fixture.user.click(screen.getByRole("button", { name: `Mark done: ${title}` }));
-  await fixture.user.click(screen.getByRole("button", { name: "Done (1)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Show completed" }));
   expect(
     todoSection("Done to-dos").getByRole("button", {
       name: title,

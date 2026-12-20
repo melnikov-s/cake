@@ -64,9 +64,13 @@ function projectSnapshot(project: ProjectRecord) {
   return { ...project, todoRecommendation: project.todoRecommendation };
 }
 
-/** Done items still belong to the list. Only an addition to a known empty list qualifies. */
+/** Reopening from the archive is not creation, even when no tasks were open. */
 function startsTodoList(existing: Project | undefined, incoming: { todos?: Project["todos"] }) {
-  return existing?.todos.items.length === 0 && (incoming.todos?.items.length ?? 0) > 0;
+  return (
+    existing?.todos.items.length === 0 &&
+    (incoming.todos?.items.length ?? 0) > 0 &&
+    existing.todos.archiveRevision === incoming.todos?.archiveRevision
+  );
 }
 
 export function applySessionCatalogGroupUpdate(

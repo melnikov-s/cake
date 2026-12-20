@@ -3,6 +3,7 @@ import { MarkdownLink } from "./ai-elements/markdown";
 import { Button } from "./ui/button";
 import { LinkIcon } from "./ui/icons";
 import { observer } from "r-state-tree/react";
+import { useResultTodos } from "./use-result-todos";
 import type { SourceLocation } from "../../contracts/editor/source-location";
 import type { SessionUpdateEntryStore } from "../stores/SessionUpdateEntryStore";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
@@ -31,7 +32,7 @@ export const SessionUpdateEntry = observer(function SessionUpdateEntry({
     todos,
   };
   const systemUpdate = !source && Boolean(entry.autoMergeOutcome || entry.systemDetail);
-  const linkedTodos = systemUpdate && todo.origin ? (todos?.itemsForResult(todo.origin) ?? []) : [];
+  const linkedTodos = useResultTodos(todos, systemUpdate ? todo.origin : undefined);
   const title = useSessionSourceLabel({
     sessionId: systemUpdate ? entry.sessionId : undefined,
     recordedTitle: entry.title,

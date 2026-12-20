@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
@@ -17,6 +17,7 @@ import { ProjectTodosPanel } from "../../../src/renderer/components/project-todo
 import { ProjectTodoSelectionBar } from "../../../src/renderer/components/project-todo-selection-bar";
 import { applyPartUpdate } from "../../../src/renderer/reducers/SessionPartReducer";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { activeProjection, todoArchive } from "./fixtures/todo-archive";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { settleListLayout } from "./settle-list-layout";
 
@@ -64,11 +65,13 @@ for (const global of [false, true]) {
       items: [todo(a, "Task A"), todo(b, "Task B")],
     };
     const mutations: ProjectTodoUserMutation[] = [];
-    const project = () => ({ ...projectRecord({ path: "/cake" }), todos });
+    const history = todoArchive(() => todos.items);
+    const project = () => ({ ...projectRecord({ path: "/cake" }), todos: activeProjection(todos) });
     using fixture = createRendererStoreFixture({
       projects: [global ? projectRecord({ path: "/cake" }) : project()],
       client: {
         projectTodos: {
+          ...history,
           mutateUser: async ({ mutation }) => {
             mutations.push(mutation);
             throw new Error("View focus must not mutate to-dos");
@@ -77,7 +80,7 @@ for (const global of [false, true]) {
       },
     });
     function publish() {
-      if (global) applySnapshot(fixture.models.cakeChatTodos, { todos });
+      if (global) applySnapshot(fixture.models.cakeChatTodos, { todos: activeProjection(todos) });
       else applySnapshot(fixture.models.projects, { projects: [project()] });
     }
     publish();
@@ -215,7 +218,16 @@ for (const global of [false, true]) {
           };
           publish();
         });
-        expect(store.focusedItems.map((item) => item.id)).toEqual([a]);
+        expect(
+          store.focusedItems.map((item) => item.id),
+          `Focus while ${changes.state}`,
+        ).toEqual([a]);
+        await waitFor(() => expect(store.focusedItems[0]?.state).toBe(changes.state));
+        if (changes.state === "done") {
+          expect(history.lookup.mock.calls.at(-1)?.[0].ids).toEqual([a]);
+          expect(history.archive).not.toHaveBeenCalled();
+          expect(panel.getByRole("button", { name: "Reopen: Task A" })).toBeDefined();
+        }
         // The removed heading's status lives on the selection bar.
         const bar = view.container.querySelector<HTMLElement>('[data-slot="selection-bar"]')!;
         expect(

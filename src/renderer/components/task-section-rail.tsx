@@ -1,5 +1,6 @@
 import { observer } from "r-state-tree/react";
 import { ProjectTodoLabelPicker } from "./project-todo-label-picker";
+import { useTodoReferences } from "./use-todo-references";
 import { MarginRail } from "./ui/margin-rail";
 import { ProjectTodoStateAction } from "./project-todo-state-action";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
@@ -23,7 +24,8 @@ export const TaskSectionRail = observer(function TaskSectionRail({
   topicTitle?: string;
   editable?: boolean;
 }) {
-  const item = todos.value?.items.find((todo) => todo.id === todoId);
+  useTodoReferences(todos, [todoId]);
+  const item = todos.transcriptTodos.get(todoId);
   if (!item) return null;
   return (
     <MarginRail

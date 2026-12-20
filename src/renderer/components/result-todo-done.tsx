@@ -1,4 +1,5 @@
 import { observer } from "r-state-tree/react";
+import { useResultTodos } from "./use-result-todos";
 import { Button } from "@/components/ui/button";
 import { CheckIcon, CircleIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
@@ -18,7 +19,7 @@ export const ResultTodoDone = observer(function ResultTodoDone({
   todos,
   readOnly = false,
 }: ResultTodoLink & { readOnly?: boolean }) {
-  const items = origin && todos ? todos.itemsForResult(origin) : [];
+  const items = useResultTodos(todos, origin);
   if (!todos || !items.length) return null;
   return (
     <div

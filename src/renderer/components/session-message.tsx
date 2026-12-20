@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
+import { useResultTodos } from "./use-result-todos";
 import { MarkdownLink, useMarkdownLinkActions } from "./ai-elements/markdown";
 import { Message } from "./ai-elements/message";
 import { MessageActions } from "./ai-elements/message-actions";
@@ -65,7 +66,7 @@ export const SessionMessage = observer(function SessionMessage({
   const [fullscreen, setFullscreen] = useState(false);
   const linkedSession = source?.href ? parseSessionLink(source.href) : undefined;
   const id = source?.sessionId?.trim() || linkedSession?.sessionId;
-  const linkedTodos = todo?.origin ? (todo.todos?.itemsForResult(todo.origin) ?? []) : [];
+  const linkedTodos = useResultTodos(todo?.todos, todo?.origin);
   const title = useSessionSourceLabel({
     sessionId: id,
     recordedTitle: source?.title,

@@ -1,4 +1,4 @@
-import { computed, observable, snapshot, Store } from "r-state-tree";
+import { child, computed, createStore, observable, snapshot, Store } from "r-state-tree";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import { classifyProjectTodos, type ProjectTodoCategory } from "../lib/classify-project-todos";
 import {
@@ -19,6 +19,8 @@ import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
 import { ClientContext } from "./context/ClientContext";
 import { SessionMetadataContext } from "./context/SessionMetadataContext";
 import { ToastContext } from "./context/ToastContext";
+import { TodoArchiveStore } from "./TodoArchiveStore";
+import { TodoReferencesStore } from "./TodoReferencesStore";
 import { describeError } from "../lib/error-details";
 
 export type ProjectTodoFilter = "all" | "needs_me" | "running" | "idle";
@@ -125,9 +127,12 @@ export class ProjectTodosStore extends Store<{
   filter: ProjectTodoFilter = "all";
   readyExpanded = true;
   activeExpanded = true;
-  doneExpanded = false;
+  // A task can leave the active projection while its conversation is still open.
+  // Keep that one selection readable until lookup returns its authoritative state.
+  private selectedSnapshot: ProjectTodo | undefined;
+  private inspectedSnapshot: ProjectTodo | undefined;
   snoozedExpanded = true;
-  /** Window-local disclosure by ID so virtualized rows can unmount without losing it. */
+  /** Keep only disclosure flags, not records, across virtualization, completion and reopen. */
   private readonly itemDisclosures = observable(
     new Map<string, { readonly details: boolean; readonly links: boolean }>(),
   );
@@ -155,13 +160,16 @@ export class ProjectTodosStore extends Store<{
       () => this.focusedItems.map((item) => item.id).join(","),
       () => {
         this.transcriptSections = {};
-        if (this.focusedItemIds.length && !this.focusedItems.length) {
-          this.clearFocus();
-          ToastContext.consume(this)?.show({
-            title: "To-do no longer available",
-            message: "Showing all messages.",
-            tone: "error",
-          });
+        if (this.focusedItemIds.length && !this.focusedItems.length && !this.value?.archiveRevision)
+          this.unavailable();
+      },
+    );
+    this.reaction(
+      () => this.visible,
+      (visible) => {
+        if (!visible) {
+          this.archive.close();
+          this.clearInspection();
         }
       },
     );
@@ -169,15 +177,6 @@ export class ProjectTodosStore extends Store<{
       () => this.source?.owner.todoCreationRevision ?? 0,
       (revision, previous) => {
         if (revision > previous) this.open();
-      },
-    );
-    this.reaction(
-      () => this.paneItems.map((item) => item.id).join(","),
-      () => {
-        const ids = new Set(this.paneItems.map((item) => item.id));
-        for (const id of this.itemDisclosures.keys()) {
-          if (!ids.has(id)) this.itemDisclosures.delete(id);
-        }
       },
     );
   }
@@ -198,11 +197,12 @@ export class ProjectTodosStore extends Store<{
   get grouped() {
     return this.isAggregate && WorkspaceNavigatorContext.consume(this)?.todoLayout === "project";
   }
-  get paneSources() {
+  private get allSources() {
     const source = this.source;
-    return [...(this.props.registeredLists?.() ?? []), ...(source ? [source] : [])].filter(
-      ({ owner }) => owner.todos.items.length > 0,
-    );
+    return [...(this.props.registeredLists?.() ?? []), ...(source ? [source] : [])];
+  }
+  get paneSources() {
+    return this.allSources.filter(({ owner }) => owner.todos.items.length > 0);
   }
   private get paneItems() {
     return this.paneSources.flatMap(({ owner }) => owner.todos.items);
@@ -212,12 +212,19 @@ export class ProjectTodosStore extends Store<{
   get globalProjectReferencesKey() {
     if (!this.isAggregate) return "";
     const keys = new Set<string>();
-    for (const item of this.value?.items ?? [])
+    for (const { scope, item } of this.paneEntries) {
+      if (!isCakeChatTodoScope(scope)) continue;
       for (const link of item.associations) {
         const reference = projectTodoProjectReference(link);
         if (reference) keys.add(reference.key);
       }
-    return keys.size ? JSON.stringify([...keys].sort()) : "";
+    }
+    return keys.size ? JSON.stringify([[...keys].sort(), this.globalArchiveIds]) : "";
+  }
+  private get globalArchiveIds() {
+    return this.paneEntries.flatMap(({ scope, item }) =>
+      isCakeChatTodoScope(scope) && item.state === "done" ? [item.id] : [],
+    );
   }
   async refreshGlobalProjectPaths(signal: AbortSignal) {
     if (!this.globalProjectReferencesKey) {
@@ -225,8 +232,9 @@ export class ProjectTodosStore extends Store<{
       return;
     }
     try {
+      const ids = this.globalArchiveIds;
       const paths = await ClientContext.consume(this)!.projectTodos.globalProjectPaths(
-        {},
+        ids.length ? { ids } : {},
         { signal },
       );
       if (!signal.aborted) this.globalProjectPaths = paths;
@@ -245,36 +253,125 @@ export class ProjectTodosStore extends Store<{
     }
     return [...paths].sort();
   }
+  @child
+  get archive(): TodoArchiveStore {
+    return createStore(TodoArchiveStore, {
+      sources: () => this.allSources,
+      query: () => this.query,
+      showFirst: (item) => this.requestPane(item, "nearest", false),
+    });
+  }
+  @child
+  get references(): TodoReferencesStore {
+    return createStore(TodoReferencesStore, {
+      source: () => this.source,
+      kind: "ids",
+      pinned: () => [
+        ...this.focusedItemIds,
+        ...(this.inspectedSnapshot ? [this.inspectedSnapshot.id] : []),
+      ],
+      missing: (ids) => {
+        if (this.focusedItemIds.some((id) => ids.includes(id))) this.unavailable();
+        if (this.inspectedItemId && ids.includes(this.inspectedItemId)) this.clearInspection();
+      },
+      failed: (message) => {
+        this.error = message;
+      },
+    });
+  }
+  @child
+  get results(): TodoReferencesStore {
+    return createStore(TodoReferencesStore, {
+      source: () => this.source,
+      kind: "targets",
+      failed: (message) => {
+        this.error = message;
+      },
+    });
+  }
+  private unavailable() {
+    this.clearFocus();
+    ToastContext.consume(this)?.show({
+      title: "To-do no longer available",
+      message: "Showing all messages.",
+      tone: "error",
+    });
+  }
+  private clearInspection() {
+    this.inspectedItemId = undefined;
+    this.inspectedSnapshot = undefined;
+  }
+  @computed
+  get transcriptTodos() {
+    const items = new Map<string, ProjectTodo>();
+    for (const item of this.results.items) items.set(item.id, item);
+    for (const item of this.references.items) items.set(item.id, item);
+    for (const item of this.value?.items ?? []) items.set(item.id, item);
+    return items;
+  }
   @computed
   get paneEntries() {
     const catalog = ProjectCatalogContext.consume(this);
-    return this.paneSources.flatMap(({ scope, owner }) => {
+    const entries = this.allSources.flatMap(({ scope, owner }) => {
+      const items = owner.todos.items.filter((item) => item.state === "open");
+      const page = this.archive.rows.filter((row) => row.scope === scope).map((row) => row.item);
+      const displayed = new Set(items.map((item) => item.id));
+      for (const item of page)
+        if (!displayed.has(item.id)) {
+          items.push(item);
+          displayed.add(item.id);
+        }
+      if (scope === this.source?.scope && !this.query.trim() && this.filter === "all") {
+        const inspected =
+          this.inspectedItemId &&
+          (this.transcriptTodos.get(this.inspectedItemId) ?? this.inspectedSnapshot);
+        for (const item of [...this.focusedItems, ...(inspected ? [inspected] : [])])
+          if (!displayed.has(item.id)) {
+            items.push(item);
+            displayed.add(item.id);
+          }
+      }
       const allowsCakeMerge = catalog?.find(scope)?.settings.worktreeLanding !== "pull-request";
-      return owner.todos.items.map((item) => {
+      return items.map((item) => {
         const paths = this.projectPaths(item, scope);
         return {
           item,
+          scope,
           groupKey: todoProjectGroupKey(paths),
           projects: paths.flatMap((path) => catalog?.find(path) ?? []),
           allowsCakeMerge,
         };
       });
     });
+    return entries;
   }
   get paneOpenCount() {
     return this.paneItems.filter((item) => item.state === "open" && !item.snoozedUntil).length;
   }
   /** Route actions through the original item reference, not a synthetic aggregate scope. */
   private sourceFor(item: ProjectTodo) {
+    const scope = this.archive.rows.find((row) => row.item === item)?.scope;
+    if (scope) return this.allSources.find((source) => source.scope === scope);
+    if (
+      this.transcriptTodos.get(item.id) === item ||
+      this.selectedSnapshot === item ||
+      this.inspectedSnapshot === item
+    )
+      return this.source;
     return this.paneSources.find((source) => source.owner.todos.items.includes(item));
   }
   @computed
   get focusedItems() {
     // Rows also observe the authority revision here: snapshot reconciliation can
     // retain plain item identities while updating their content in place.
-    const items = new Map(this.value?.items.map((item) => [item.id, item]));
     if (this.focusedItemIds.length === 0) return [];
-    return this.focusedItemIds.flatMap((id) => items.get(id) ?? []);
+    return this.focusedItemIds.flatMap(
+      (id) =>
+        this.transcriptTodos.get(id) ??
+        (this.value?.archiveRevision && this.selectedSnapshot?.id === id
+          ? this.selectedSnapshot
+          : []),
+    );
   }
   /** Narrowly derived membership for row reads, not a cache of list classification. */
   @computed
@@ -400,10 +497,15 @@ export class ProjectTodosStore extends Store<{
       filter === "all"
         ? undefined
         : (item, category) => this.matchesSignalFilter(filter, item, category, getReadiness),
+      this.archive.expanded,
     );
   }
   setFilter(filter: ProjectTodoFilter) {
     this.filter = filter;
+    if (filter !== "all") {
+      this.archive.close();
+      this.clearInspection();
+    }
   }
   itemDisclosure(id: string) {
     return this.itemDisclosures.get(id);
@@ -420,9 +522,6 @@ export class ProjectTodosStore extends Store<{
   }
   get openItems() {
     return this.value?.items.filter((item) => item.state === "open" && !item.snoozedUntil) ?? [];
-  }
-  get doneItems() {
-    return this.value?.items.filter((item) => item.state === "done") ?? [];
   }
   /** Composer queue is independent of Workspace search and transcript view focus. */
   get attentionItems() {
@@ -445,6 +544,8 @@ export class ProjectTodosStore extends Store<{
   }
   setQuery(query: string) {
     this.query = query;
+    this.clearInspection();
+    this.archive.search();
     for (const scope of Object.keys(this.searchCollapsedProjects))
       delete this.searchCollapsedProjects[scope];
   }
@@ -467,7 +568,7 @@ export class ProjectTodosStore extends Store<{
 
   @computed
   private get resultIndex() {
-    return this.indexResults(this.value?.items ?? []);
+    return this.indexResults([...this.transcriptTodos.values()]);
   }
 
   /**
@@ -475,18 +576,22 @@ export class ProjectTodosStore extends Store<{
    * message shows whatever the pane shows, whoever (user, agent or session resolution)
    * last changed them.
    */
+  resultKeys(origin: TodoResultOrigin) {
+    const { message, subagent } = origin;
+    return [
+      ...(origin.sessionIds ?? []).map(sessionKey),
+      ...(origin.references ?? []).map(referenceKey),
+      ...(message ? [messageKey(message.sessionId, message.entryId)] : []),
+      ...(subagent ? [workerKey(subagent.parentSessionId, subagent.handleId)] : []),
+    ];
+  }
   itemsForResult(origin: TodoResultOrigin): readonly ProjectTodo[] {
     const { buckets, order } = this.resultIndex;
     const matches: ProjectTodo[][] = [];
-    const include = (key: string) => {
+    for (const key of this.resultKeys(origin)) {
       const bucket = buckets.get(key);
       if (bucket) matches.push(bucket);
-    };
-    for (const id of origin.sessionIds ?? []) include(sessionKey(id));
-    for (const ref of origin.references ?? []) include(referenceKey(ref));
-    const { message, subagent } = origin;
-    if (message) include(messageKey(message.sessionId, message.entryId));
-    if (subagent) include(workerKey(subagent.parentSessionId, subagent.handleId));
+    }
     if (matches.length <= 1) return matches[0] ?? [];
     return [...new Set(matches.flat())].sort((a, b) => order.get(a)! - order.get(b)!);
   }
@@ -521,14 +626,17 @@ export class ProjectTodosStore extends Store<{
   }
   /** Inspect a transcript task without changing view focus or the next message. */
   reveal(item: ProjectTodo) {
+    this.archive.close();
     this.query = "";
     this.filter = "all";
     this.inspectedItemId = item.id;
+    this.inspectedSnapshot = item.state === "done" ? item : undefined;
     this.requestPane(item, "nearest", false);
-    if (item.state === "done") this.doneExpanded = true;
-    else if (item.snoozedUntil) this.snoozedExpanded = true;
-    else if (this.isReadyToMerge(item)) this.readyExpanded = true;
-    else if (!item.needsAttention) this.activeExpanded = true;
+    if (item.state === "open") {
+      if (item.snoozedUntil) this.snoozedExpanded = true;
+      else if (this.isReadyToMerge(item)) this.readyExpanded = true;
+      else if (!item.needsAttention) this.activeExpanded = true;
+    }
     this.open();
   }
   toggleReady() {
@@ -537,8 +645,13 @@ export class ProjectTodosStore extends Store<{
   toggleActive() {
     this.activeExpanded = !this.activeExpanded;
   }
-  toggleDone() {
-    this.doneExpanded = !this.doneExpanded;
+  toggleArchive() {
+    this.clearInspection();
+    if (this.archive.expanded) this.archive.close();
+    else {
+      this.filter = "all";
+      this.archive.open();
+    }
   }
   toggleSnoozed() {
     this.snoozedExpanded = !this.snoozedExpanded;
@@ -633,14 +746,25 @@ export class ProjectTodosStore extends Store<{
     }
     const workspace = WorkspaceNavigatorContext.consume(this);
     if (workspace?.openTodoOwner(source.scope, item.id, this.props.conversationId)) return;
-    this.selectConversation(item.id);
+    this.selectConversation(item.id, item);
   }
-  selectConversation(id: string) {
-    const item = this.value?.items.find((todo) => todo.id === id);
+  selectConversation(id: string, row?: ProjectTodo) {
+    const item = this.transcriptTodos.get(id) ?? row;
+    this.clearInspection();
+    if (!item && this.value?.archiveRevision) {
+      // An aggregate archive row opened its Project Chat. Demand this ID there,
+      // not a page from the owner's archive.
+      this.focusedItemIds = [id];
+      this.selectedSnapshot = undefined;
+      this.transcriptFocusRequest = { todoId: id };
+      return;
+    }
     if (!item) {
       this.error = "This to-do is no longer available.";
       return;
     }
+    // Projection reconciliation may reuse the vacated array slot for a different task.
+    this.selectedSnapshot = { ...item };
     this.focusedItemIds = [item.id];
     this.transcriptFocusRequest = { todoId: item.id };
     // Focus is first within its project, not necessarily first in the aggregate pane.
@@ -648,15 +772,21 @@ export class ProjectTodosStore extends Store<{
   }
   leaveConversation(item: ProjectTodo) {
     if (!this.isFocused(item.id)) return;
+    if (item.state === "done" && !this.archive.expanded) {
+      this.inspectedItemId = item.id;
+      this.inspectedSnapshot = item;
+    }
     this.clearFocus();
-    if (item.state === "done") this.doneExpanded = true;
-    else if (item.snoozedUntil) this.snoozedExpanded = true;
-    else if (this.isReadyToMerge(item)) this.readyExpanded = true;
-    else if (!item.needsAttention) this.activeExpanded = true;
+    if (item.state === "open") {
+      if (item.snoozedUntil) this.snoozedExpanded = true;
+      else if (this.isReadyToMerge(item)) this.readyExpanded = true;
+      else if (!item.needsAttention) this.activeExpanded = true;
+    }
     this.requestPane(item, "none", true);
   }
   clearFocus() {
     this.focusedItemIds = [];
+    this.selectedSnapshot = undefined;
     this.completeTranscriptFocusRequest();
   }
   completeTranscriptFocusRequest() {

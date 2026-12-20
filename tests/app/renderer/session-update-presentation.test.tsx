@@ -206,7 +206,8 @@ it("opens the associated to-do from the compact title without selecting context 
     .setup()
     .click(screen.getByRole("button", { name: `View linked to-do: ${item.title}` }));
   expect(todos.inspectedItemId).toBe(item.id);
-  expect(todos.doneExpanded).toBe(true);
+  expect(todos.archive.expanded).toBe(false);
+  expect(todos.paneEntries.map((entry) => entry.item)).toEqual([item]);
   expect(pane.open).toHaveBeenCalledOnce();
   expect(todos.focusedItemIds).toEqual([]);
   expect(attachTodoContext).not.toHaveBeenCalled();

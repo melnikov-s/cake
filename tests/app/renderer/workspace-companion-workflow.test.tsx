@@ -13,6 +13,7 @@ import {
   renderEmbeddedEditor,
 } from "./embedded-editor-workflow-fixture";
 import { SessionSummary } from "../../../src/renderer/models/SessionSummary";
+import { activeProjection, todoArchive } from "./fixtures/todo-archive";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 
 beforeEach(() => {
@@ -53,7 +54,10 @@ it.each(["browser", "vscode"] as const)(
         },
       ],
     };
-    const project = () => ({ ...projectRecord({ path: "/project", name: "Project" }), todos });
+    const project = () => ({
+      ...projectRecord({ path: "/project", name: "Project" }),
+      todos: activeProjection(todos),
+    });
     const other = projectRecord({ path: "/other", name: "Other" });
     const browserState = {
       sessionId: editorSessionId,
@@ -84,7 +88,7 @@ it.each(["browser", "vscode"] as const)(
     using fixture = renderEmbeddedEditor({
       vscode: { open: openEditor, release: releaseEditor },
       browser: { open: openBrowser, updateBounds: async () => browserState },
-      projectTodos: { mutateUser: mutate },
+      projectTodos: { ...todoArchive(() => todos.items), mutateUser: mutate },
     });
     act(() => {
       applySnapshot(fixture.models.projects, { projects: [project(), other] });
@@ -193,7 +197,7 @@ it.each(["browser", "vscode"] as const)(
     act(() => fixture.root.navigationStore.selectCakeChat("project-chat:/project"));
     const navigator = within(screen.getByRole("complementary", { name: "Workspace" }));
     await fixture.user.click(navigator.getByRole("button", { name: /^To-dos/ }));
-    await fixture.user.click(navigator.getByRole("button", { name: "Done (1)" }));
+    await fixture.user.click(navigator.getByRole("button", { name: "Show completed" }));
     expect(
       await navigator.findByRole("button", { name: "Reopen: Project-owned task" }),
     ).toBeDefined();

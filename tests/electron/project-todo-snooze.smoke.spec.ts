@@ -226,7 +226,7 @@ test("to-do context submenu, custom local deadline, renderer reload, reschedulin
     await page.keyboard.press("Enter");
     await expect(row.locator("time")).toHaveCount(1);
     await row.getByRole("button", { name: `Mark done: ${title}` }).click();
-    await panel.getByRole("button", { name: "Done (1)" }).click();
+    await panel.getByRole("button", { name: "Show completed" }).click();
     await expect(
       panel
         .locator('[data-todo-id][data-todo-section="Done"]')

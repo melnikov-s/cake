@@ -117,6 +117,10 @@ test("label picker never completes or selects the row, and right actions remain 
     await page.getByRole("menuitemradio", { name: customLabel, exact: true }).click();
     await expect(label(customLabel)).toBeFocused();
     await expect(row.getByRole("button", { name: title, exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    await expect(row.getByRole("button", { name: `Details: ${title}` })).toHaveAttribute(
       "aria-expanded",
       "false",
     );
@@ -139,7 +143,7 @@ test("label picker never completes or selects the row, and right actions remain 
     await expect(label("Unlabelled")).toBeVisible();
 
     await done.press("Enter");
-    await workspace.getByRole("button", { name: "Done (1)", exact: true }).click();
+    await workspace.getByRole("button", { name: "Show completed", exact: true }).click();
     await row.getByRole("button", { name: `Reopen: ${title}`, exact: true }).press("Enter");
     await expect(done).toBeVisible();
   } finally {

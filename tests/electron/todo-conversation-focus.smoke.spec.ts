@@ -288,6 +288,23 @@ for (const global of [false, true])
       await clear.click();
       await expect(bar).toHaveCount(0);
       await expect(selectB).toHaveAttribute("aria-pressed", "false");
+      // Leaving focus releases the exception in the live pane, not the archived
+      // heading. The exact title link can still reveal and reopen its task.
+      await expect(selectA).toHaveCount(0);
+      await transcript
+        .getByRole("button", { name: `Show in To-do: ${titleA}`, exact: true })
+        .first()
+        .click();
+      await expect(selectA).toHaveAttribute("aria-pressed", "false");
+      await expect(panel.getByRole("button", { name: "Show completed" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      await selectA.hover();
+      await panel.getByRole("button", { name: `Reopen: ${titleA}`, exact: true }).click();
+      await expect(
+        panel.getByRole("button", { name: `Mark done: ${titleA}`, exact: true }),
+      ).toBeVisible();
       await expect(removeContext).toBeVisible();
       await removeContext.click();
       await expect(composer).toHaveValue("Keep this unsent draft. With context.");

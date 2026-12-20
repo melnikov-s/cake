@@ -22,6 +22,8 @@ export function classifyProjectTodos(
   query: string,
   isReadyToMerge: (item: ProjectTodo) => boolean,
   matchesFilter?: (item: ProjectTodo, category: ProjectTodoCategory, ready: boolean) => boolean,
+  // A fetched page is already searched and ordered by the archive authority.
+  archivePage = false,
 ) {
   const focusedIds = new Set(focusedItemIds);
   const focused = new Map<string, ProjectTodo>();
@@ -36,6 +38,7 @@ export function classifyProjectTodos(
     const category = projectTodoCategory(item);
     if (
       search &&
+      !(archivePage && category === "done") &&
       !item.title.toLowerCase().includes(search) &&
       !item.description.toLowerCase().includes(search) &&
       !(category === "attention" && item.attentionReason?.toLowerCase().includes(search))
@@ -60,6 +63,6 @@ export function classifyProjectTodos(
     ready: ready.sort(newestFirst).map(({ item }) => item),
     active: active.sort(newestFirst).map(({ item }) => item),
     snoozed: snoozed.sort(newestFirst).map(({ item }) => item),
-    done: done.sort(newestFirst).map(({ item }) => item),
+    done: (archivePage ? done : done.sort(newestFirst)).map(({ item }) => item),
   };
 }

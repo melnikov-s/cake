@@ -166,7 +166,7 @@ it.effect(
         expect(store.focusedItems).toEqual([]);
         expect(sidePanel.target).toBeUndefined(); // Reconciliation never opens a pane.
         expect(f.persisted().projects[0]?.todos?.selectedId).toBeNull();
-        expect(store.doneItems.map((item) => item.id)).toEqual([
+        expect((yield* todos.archivePage(project)).items.map((item) => item.id)).toEqual([
           ids.canonical,
           ids.suffix,
           ids.closed,

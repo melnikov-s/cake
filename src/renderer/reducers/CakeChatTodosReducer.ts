@@ -9,8 +9,12 @@ export function applyCakeChatTodosProjection(
 ) {
   if (projection.revision <= model.revision) return;
   const todos: ProjectTodos = projection.state.cakeChatTodos ?? emptyProjectTodos();
-  // Like a Project list: only an addition to a known, empty list opens the pane.
-  const created = model.revision >= 0 && model.todos.items.length === 0 && todos.items.length > 0;
+  // Reopening from the archive isn't a new task.
+  const created =
+    model.revision >= 0 &&
+    model.todos.items.length === 0 &&
+    todos.items.length > 0 &&
+    model.todos.archiveRevision === todos.archiveRevision;
   batch(() => {
     applySnapshot(model, { revision: projection.revision, todos });
     if (created) model.todoCreationRevision += 1;

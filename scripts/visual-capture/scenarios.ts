@@ -3491,8 +3491,12 @@ const projectChatTodos: VisualCaptureScenario = {
       await panel.getByRole("button", { name: "Mark done: Startup investigation" }).click();
       await panel.getByRole("button", { name: "Mark done: Improve project navigation" }).click();
     }
-    if (state === "done" || state === "restore-hover")
-      await page.getByRole("button", { name: "Done (1)" }).click();
+    if (state === "done" || state === "restore-hover") {
+      await workspace.getByRole("button", { name: "Show completed" }).click();
+      await expect(
+        workspace.getByRole("button", { name: "Reopen: Discuss the next milestone" }),
+      ).toBeVisible();
+    }
     if (state === "label-hover" || state === "restore-hover") {
       const title =
         state === "label-hover" ? "Improve project navigation" : "Discuss the next milestone";
@@ -3591,7 +3595,10 @@ const projectChatTodos: VisualCaptureScenario = {
       ? page.getByRole("dialog", { name: "Custom", exact: true })
       : state === "snooze-menu"
         ? page.getByRole("menu", { name: "Actions for Improve project navigation", exact: true })
-        : state === "label-hover" || state === "restore-hover"
+        : state === "label-hover" ||
+            state === "restore-hover" ||
+            state === "open" ||
+            state === "done"
           ? page.getByRole("complementary", { name: "Workspace", exact: true })
           : page.locator('[data-slot="side-chat-layout"]'),
 };
@@ -3815,7 +3822,7 @@ const projectChatAttention: VisualCaptureScenario = {
     await expect(panel.getByRole("heading", { name: "Needs attention 1" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Active (1)" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Snoozed (1)" })).toBeVisible();
-    await expect(panel.getByRole("button", { name: "Done (1)" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Show completed" })).toBeVisible();
     if (state === "reason-editor") {
       await panel
         .locator('[data-todo-id="00000000-0000-4000-8000-000000000014"]')

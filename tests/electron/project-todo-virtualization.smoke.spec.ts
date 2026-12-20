@@ -9,23 +9,19 @@ import { emptyProjectTodos, type ProjectTodo } from "../../src/contracts/project
 const repository = resolve(import.meta.dirname, "../..");
 
 for (const theme of ["light", "dark"] as const) {
-  test(`one measured To-dos scrollport bounds maximum persisted history and preserves navigation (${theme})`, async ({}, info) => {
+  test(`one measured To-dos scrollport pages completed history and virtualizes maximum active work (${theme})`, async ({}, info) => {
     test.setTimeout(90_000);
     const directory = await mkdtemp(join(tmpdir(), "cake-todo-virtualization-"));
     const project = join(directory, "project");
     const cakeHome = join(directory, "cake");
     const file = join(cakeHome, "state", "application.json");
-    // Persistence currently caps a list at 1000 items. The renderer-only regression
-    // separately exercises 5000 Done items without changing that domain contract.
-    const items: ProjectTodo[] = Array.from({ length: 1000 }, (_, index) => ({
+    // The open limit is independent of completed history. Leave room for one reopen.
+    const items: ProjectTodo[] = Array.from({ length: 1997 }, (_, index) => ({
       id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-      title:
-        index < 2
-          ? `Active task ${index}`
-          : `Completed task ${index}${index % 3 === 0 ? " — investigate variable-height history with a longer finding that wraps across several lines" : ""}`,
+      title: `${index < 999 ? "Active" : "Completed"} task ${index}${index % 3 === 0 ? " — investigate variable-height history with a longer finding that wraps across several lines" : ""}`,
       description: `Detailed findings for task ${index}. ${"Review the original session findings and verify the expected project behavior before taking the next action. ".repeat(4).trim()}`,
       status: "",
-      state: index < 2 ? "open" : "done",
+      state: index < 999 ? "open" : "done",
       revision: 0,
       associations: [],
     }));
@@ -79,11 +75,16 @@ for (const theme of ["light", "dark"] as const) {
         await page.locator('[data-slot="shell-workspace-toggle"]').click();
       await panel.getByRole("button", { name: /^To-dos / }).click();
       const pane = panel.locator('[data-slot="todo-scroll-pane"]');
-      const done = panel.getByRole("button", { name: "Done (998)", exact: true });
+      const search = panel.getByRole("searchbox", { name: "Search to-dos" });
+      await search.fill("Completed task");
+      await expect(panel.getByText("No matching to-dos.")).toBeVisible();
+      const done = panel.getByRole("button", { name: "Show completed", exact: true });
       await expect(done).toHaveAttribute("aria-expanded", "false");
       await expect(pane.locator('[data-todo-section="Done"]')).toHaveCount(0);
       await done.press("Enter");
-      await expect(done).toHaveAttribute("aria-expanded", "true");
+      const hide = panel.getByRole("button", { name: "Hide completed", exact: true });
+      await expect(hide).toHaveAttribute("aria-expanded", "true");
+      await expect(panel.getByText("1–20 of 998")).toBeVisible();
       const metrics = () =>
         pane.evaluate((element) => ({
           mounted: element.querySelectorAll("[data-todo-id]").length,
@@ -103,16 +104,28 @@ for (const theme of ["light", "dark"] as const) {
       await expect.poll(async () => (await metrics()).mounted).toBeGreaterThan(4);
       expect((await metrics()).mounted).toBeLessThan(60);
       expect((await metrics()).nestedScrollports).toBe(0);
-      expect((await metrics()).scrollHeight).toBeGreaterThan(40_000);
+      expect((await metrics()).mounted).toBeLessThanOrEqual(20);
       expect(new Set((await metrics()).heights).size).toBeGreaterThan(1);
       await page.screenshot({ path: info.outputPath(`expanded-done-${theme}.png`) });
       const opening = await metrics();
-      await done.press("Space");
+      await panel.getByRole("button", { name: "Next completed to-dos" }).click();
+      await expect(panel.getByText("21–40 of 998")).toBeVisible();
+      const second = pane.getByRole("button", { name: "Completed task 1019", exact: true });
+      await expect(second).toBeVisible();
+      await second.hover();
+      await pane.getByRole("button", { name: "Reopen: Completed task 1019", exact: true }).click();
+      await expect(second.locator("xpath=ancestor::li[@data-todo-id]")).toHaveAttribute(
+        "data-todo-section",
+        "Active",
+      );
+      await expect(panel.getByText("21–40 of 997")).toBeVisible();
+      await hide.press("Space");
       await expect(done).toHaveAttribute("aria-expanded", "false");
       await expect(pane.locator('[data-todo-section="Done"]')).toHaveCount(0);
       expect((await metrics()).scrollTop).toBe(0);
-      await done.press("Space");
-      await expect(done).toHaveAttribute("aria-expanded", "true");
+      await search.fill("");
+      await expect(panel.getByRole("button", { name: "Active (1000)", exact: true })).toBeVisible();
+      await expect.poll(async () => (await metrics()).scrollHeight).toBeGreaterThan(40_000);
       await expect.poll(async () => (await metrics()).mounted).toBeGreaterThan(4);
 
       // Move the ONE pane through unmounted history, then exercise a real mutation above
@@ -120,21 +133,31 @@ for (const theme of ["light", "dark"] as const) {
       await pane.evaluate((element) => {
         element.scrollTop = element.scrollHeight * 0.55;
       });
-      const readingAnchor = () =>
+      await expect.poll(async () => (await metrics()).scrollTop).toBeGreaterThan(10_000);
+      // The overscan can change between driver calls while variable heights settle.
+      // Capture the reading anchor and act on a mounted row above it in one frame.
+      const mutateAbove = () =>
         pane.evaluate((element) => {
           const top = element.getBoundingClientRect().top;
-          const row = Array.from(element.querySelectorAll<HTMLElement>("[data-todo-id]")).find(
+          const rows = Array.from(element.querySelectorAll<HTMLElement>("[data-todo-id]"));
+          const row = rows.find(
             (row) =>
               row.getBoundingClientRect().top >= top &&
               row.getBoundingClientRect().top < top + element.clientHeight,
           );
-          return row
-            ? { id: row.dataset.todoId!, offset: row.getBoundingClientRect().top - top }
-            : null;
+          const prior = rows.find((row) => row.getBoundingClientRect().bottom < top);
+          if (!row || !prior) return;
+          const anchor = {
+            id: row.dataset.todoId!,
+            offset: row.getBoundingClientRect().top - top,
+            priorId: prior.dataset.todoId!,
+          };
+          prior.querySelector<HTMLButtonElement>('button[aria-label^="Mark done:"]')!.click();
+          return anchor;
         });
-      await expect.poll(async () => (await metrics()).scrollTop).toBeGreaterThan(10_000);
-      await expect.poll(readingAnchor).not.toBeNull();
-      const anchor = (await readingAnchor())!;
+      let sample: Awaited<ReturnType<typeof mutateAbove>>;
+      await expect.poll(async () => (sample = await mutateAbove())).toBeDefined();
+      const anchor = sample!;
       const anchorOffset = () =>
         pane
           .locator(`[data-todo-id="${anchor.id}"]`)
@@ -143,22 +166,15 @@ for (const theme of ["light", "dark"] as const) {
               row.getBoundingClientRect().top -
               row.closest('[data-slot="todo-scroll-pane"]')!.getBoundingClientRect().top,
           );
-      const priorId = await pane.evaluate((element) => {
-        const top = element.getBoundingClientRect().top;
-        const row = Array.from(element.querySelectorAll<HTMLElement>("[data-todo-id]")).find(
-          (row) => row.getBoundingClientRect().bottom < top,
-        )!;
-        row.querySelector<HTMLButtonElement>('button[aria-label^="Reopen:"]')!.click();
-        return row.dataset.todoId!;
-      });
+      const { priorId } = anchor;
       await expect
-        .poll(
-          async () =>
-            JSON.parse(await readFile(file, "utf8")).data.projects[0].todos.items.find(
-              (item: ProjectTodo) => item.id === priorId,
-            ).state,
+        .poll(async () =>
+          JSON.parse(await readFile(file, "utf8")).data.projects[0].todos.items.find(
+            (item: ProjectTodo) => item.id === priorId,
+          ),
         )
-        .toBe("open");
+        .toBeUndefined();
+      await expect(panel.getByRole("button", { name: /^To-dos 999$/ })).toBeVisible();
       await expect
         .poll(async () => Math.abs((await anchorOffset()) - anchor.offset))
         .toBeLessThan(3);
@@ -191,7 +207,7 @@ for (const theme of ["light", "dark"] as const) {
       const firstId = await pane.evaluate(
         (element) =>
           Array.from(
-            element.querySelectorAll<HTMLElement>('[data-todo-id][data-todo-section="Done"]'),
+            element.querySelectorAll<HTMLElement>('[data-todo-id][data-todo-section="Active"]'),
           )
             .filter((row) => row.getBoundingClientRect().height > 0)
             .sort(
@@ -214,7 +230,7 @@ for (const theme of ["light", "dark"] as const) {
         .toBe(String(position - 1));
       expect((await metrics()).mounted).toBeLessThan(60);
 
-      // Explicit title focus moves an offscreen historical item into Focus and restores
+      // Explicit title focus moves an offscreen active item into Focus and restores
       // keyboard ownership there; unfocus materializes its original section again.
       const selectedId = await page.evaluate(
         () => document.activeElement!.closest<HTMLElement>("[data-todo-id]")!.dataset.todoId!,
@@ -232,7 +248,7 @@ for (const theme of ["light", "dark"] as const) {
       await selectedRow.getByRole("button", { name: /^All messages:/ }).click();
       await expect(focus).toHaveAttribute("aria-pressed", "false");
       await expect(focus).toBeFocused();
-      await expect(selectedRow).toHaveAttribute("data-todo-section", "Done");
+      await expect(selectedRow).toHaveAttribute("data-todo-section", "Active");
       if ((await title.getAttribute("aria-expanded")) !== "true") await title.press("Enter");
       await expect(title).toHaveAttribute("aria-expanded", "true");
       await expect(selectedRow.getByText(/Detailed findings for task/)).toHaveCSS(

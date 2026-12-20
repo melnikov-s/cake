@@ -19,6 +19,7 @@ import {
 import type { Client } from "../../../src/renderer/client/Client";
 import { WorkspaceNavigatorContent } from "../../../src/renderer/components/workspace-navigator-content";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { todoArchive } from "./fixtures/todo-archive";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 
 const projectChat = `project-chat:${"a".repeat(64)}`;
@@ -54,6 +55,8 @@ function setup({
   const a = task(1, "Investigate startup", { needsAttention: true });
   const b = task(2, "Improve navigation");
   const global = task(3, "Plan my week");
+  const archived = new Map([["/beta", [task(4, "Shipped", { state: "done" })]]]);
+  const history = todoArchive((scope) => archived.get(scope) ?? []);
   const fixture = createRendererStoreFixture({
     projects: [
       {
@@ -72,11 +75,8 @@ function setup({
         ...projectRecord({ path: "/beta", name: "Beta" }),
         todos: {
           ...emptyProjectTodos(),
-          items: [
-            b,
-            task(4, "Shipped", { state: "done" }),
-            task(5, "Later", { snoozedUntil: "2099-01-01T00:00:00.000Z" }),
-          ],
+          archiveRevision: "beta-v1",
+          items: [b, task(5, "Later", { snoozedUntil: "2099-01-01T00:00:00.000Z" })],
         },
       },
     ],
@@ -84,6 +84,7 @@ function setup({
     client: {
       workspaces: { setTodoListLayout },
       projectTodos: {
+        ...history,
         mutateUser,
         activateAttention,
         reconcile,
@@ -154,6 +155,8 @@ function setup({
     ...fixture,
     store,
     session,
+    history,
+    archived,
     mutateUser,
     activateAttention,
     reconcile,
@@ -174,10 +177,9 @@ it("projects multiple registered lists and unassigned items without copying, omi
   expect(screen.queryByText("Empty")).toBeNull();
   for (const title of ["Investigate startup", "Improve navigation", "Plan my week", "Later"])
     expect(screen.getByRole("button", { name: title })).toBeDefined();
-  expect(screen.getByRole("button", { name: "Done (1)" }).getAttribute("aria-expanded")).toBe(
-    "false",
-  );
-  await f.user.click(screen.getByRole("button", { name: "Done (1)" }));
+  expect(screen.queryByRole("region", { name: "Done" })).toBeNull();
+  expect(f.history.archive).not.toHaveBeenCalled();
+  await f.user.click(screen.getByRole("button", { name: "Show completed" }));
   expect(screen.getByRole("button", { name: "Shipped" })).toBeDefined();
   const alpha = f.models.projects.find("/alpha")!;
   const beta = f.models.projects.find("/beta")!;
@@ -200,7 +202,7 @@ it("projects multiple registered lists and unassigned items without copying, omi
   expect(screen.queryByText("Unassigned")).toBeNull();
   expect(screen.getByRole("button", { name: "Improve navigation" })).toBeDefined();
   act(() => f.store.setQuery(""));
-  expect(screen.getByRole("button", { name: "Done (1)" }).getAttribute("aria-expanded")).toBe(
+  expect(screen.getByRole("button", { name: "Hide completed" }).getAttribute("aria-expanded")).toBe(
     "true",
   );
   act(() =>
@@ -224,7 +226,7 @@ it("discloses each project independently and retains disclosure across pane swit
   expect(alpha.getAttribute("aria-expanded")).toBe("true");
   expect(beta.getAttribute("aria-expanded")).toBe("true");
 
-  await f.user.click(header("Done (1)"));
+  await f.user.click(header("Show completed"));
   act(() => alpha.focus());
   await f.user.keyboard("{Enter}");
   expect(document.activeElement).toBe(alpha);
@@ -259,6 +261,8 @@ it("discloses each project independently and retains disclosure across pane swit
 
   const saved = toSnapshot(f.store);
   await f.user.click(header("Beta"));
+  expect(taskRow("Shipped")).toBeNull();
+  await f.user.click(header("Show completed"));
   expect(taskRow("Shipped")).not.toBeNull();
   act(() => applySnapshot(f.store, saved));
   expect(header("Beta").getAttribute("aria-expanded")).toBe("false");
@@ -299,7 +303,7 @@ it("defaults to flat and toggles without losing lifecycle sections or project as
   expect((await screen.findByRole("tooltip")).textContent).toBe("Alpha, Beta");
   expect(projectIcons("No project from arbitrary source")).toHaveLength(0);
 
-  await f.user.click(screen.getByRole("button", { name: "Done (1)" }));
+  await f.user.click(screen.getByRole("button", { name: "Show completed" }));
   await f.user.selectOptions(layout, "project");
   expect(f.setTodoListLayout.mock.calls[0]?.[0]).toBe("project");
   expect(groups()).toEqual(["Unassigned", "Alpha", "Beta", "Multiple projects"]);
@@ -346,12 +350,13 @@ it("searches collapsed projects without overwriting disclosure and reveals only 
   expect(header("Alpha").getAttribute("aria-expanded")).toBe("false");
   expect(header("Beta").getAttribute("aria-expanded")).toBe("false");
 
-  const done = f.models.projects.find("/beta")!.todos.items.find((item) => item.state === "done")!;
-  act(() => f.store.reveal(done));
+  const target = f.models.projects.find("/beta")!.todos.items[0]!;
+  act(() => f.store.reveal(target));
   expect(header("Beta").getAttribute("aria-expanded")).toBe("true");
-  expect(header("Shipped")).toBeDefined();
+  expect(header(target.title)).toBeDefined();
+  expect(f.history.archive).not.toHaveBeenCalled();
   expect(header("Alpha").getAttribute("aria-expanded")).toBe("false");
-  expect(f.store.inspectedItemId).toBe(done.id);
+  expect(f.store.inspectedItemId).toBe(target.id);
   expect(f.store.focusedItems).toEqual([]);
 });
 
@@ -394,7 +399,7 @@ it("routes projected actions to the same original item and scope, including glob
     scope: "/beta",
     mutation: { _tag: "Snooze", id: beta.id },
   });
-  const later = f.models.projects.find("/beta")!.todos.items[2]!;
+  const later = f.models.projects.find("/beta")!.todos.items[1]!;
   await act(async () => {
     await f.store.unsnooze(later);
   });
@@ -430,17 +435,23 @@ it("routes projected actions to the same original item and scope, including glob
   expect(f.store.attentionItems).toEqual([]);
   expect(f.store.value!.items[0]).toBe(global);
   // Authoritative edits to the original list appear in both views, without copying or local writes.
+  f.archived.set("/beta", [{ ...beta, title: "Navigation delivered", state: "done", revision: 4 }]);
   act(() =>
     applySnapshot(f.models.projects.find("/beta")!, {
       ...projectRecord({ path: "/beta", name: "Beta" }),
       todos: {
         ...emptyProjectTodos(),
-        items: [{ ...beta, title: "Navigation delivered", state: "done", revision: 4 }],
+        items: [],
+        archiveRevision: "beta-v2",
       },
     }),
   );
   expect(screen.queryByRole("button", { name: "Improve navigation" })).toBeNull();
-  await f.user.click(screen.getByRole("button", { name: "Done (1)" }));
+  await f.user.click(screen.getByRole("button", { name: "Show completed" }));
   const done = within(screen.getByRole("list", { name: "To-dos" }));
-  expect(done.getByRole("button", { name: "Reopen: Navigation delivered" })).toBeDefined();
+  await f.user.click(done.getByRole("button", { name: "Reopen: Navigation delivered" }));
+  expect(f.mutateUser.mock.calls.at(-1)![0]).toEqual({
+    scope: "/beta",
+    mutation: { _tag: "SetState", id: beta.id, expectedRevision: 4, state: "open" },
+  });
 });

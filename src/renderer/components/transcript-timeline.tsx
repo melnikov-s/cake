@@ -1,13 +1,13 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { observer } from "r-state-tree/react";
-import type { ProjectTodo } from "../../contracts/projects/project-todos";
+import { useTodoReferences } from "./use-todo-references";
 import { mergedSessionLabelColor } from "../../utils/session-label-color";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 
 export interface TimelineMark {
   key: string;
-  todo?: ProjectTodo;
+  todoId?: string;
   title: string;
   kind: "topic" | "todo";
   rowIndex: number;
@@ -84,6 +84,11 @@ export const TranscriptTimeline = observer(function TranscriptTimeline({
     travel > 0 && marks.length > 1
       ? Math.round((Math.max(0, low - 1) * travel) / (marks.length - 1))
       : 0;
+  const visible = marks.slice(start, start + capacity);
+  useTodoReferences(
+    todos,
+    visible.flatMap((mark) => mark.todoId ?? []),
+  );
   const button =
     "relative grid h-5 w-6 shrink-0 place-items-center rounded-sm focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring";
   return (
@@ -94,9 +99,10 @@ export const TranscriptTimeline = observer(function TranscriptTimeline({
       className="pointer-events-none absolute inset-s-1 top-14 bottom-[calc(var(--composer-dock-height,0px)+0.5rem)] z-10 flex w-6 flex-col in-[.chat-layout-compact]:top-7"
     >
       <span ref={measure} aria-hidden className="invisible absolute h-5" />
-      {marks.slice(start, start + capacity).map((mark, index) => {
-        const label = mark.title;
-        const picker = mark.todo && todos.labelPickerState(mark.todo, false);
+      {visible.map((mark, index) => {
+        const todo = mark.todoId ? todos.transcriptTodos.get(mark.todoId) : undefined;
+        const label = todo?.title ?? mark.title;
+        const picker = todo && todos.labelPickerState(todo, false);
         const color =
           picker &&
           mergedSessionLabelColor(
