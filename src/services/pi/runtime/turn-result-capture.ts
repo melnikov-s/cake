@@ -4,6 +4,7 @@ import { substantiveTurnResult, type PiTurnResult } from "../../../contracts/pi/
 import { parseCrossSessionMessage } from "../../../contracts/conversations/cross-session-message";
 import { splitContextReminders } from "./session-context-reminders";
 import { textFromContent } from "./tool-projection";
+import { assistantDisplayText } from "./voice-reply";
 
 /** Token limits of the model that answered; absent when the runtime has no model. */
 export interface TurnModelLimits {
@@ -85,7 +86,7 @@ export function createTurnResultCapture(
           : undefined);
       finalAssistantResult = {
         stopReason: event.message.stopReason,
-        text: textFromContent(event.message.content),
+        text: assistantDisplayText(event.message.content),
         ...(errorMessage ? { errorMessage } : null),
         ...(respondsTo ? { respondsToSessionId: respondsTo } : null),
       };

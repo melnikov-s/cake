@@ -441,6 +441,10 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       target: conversationModeTarget({
         sessionId: this.sessionId,
         parts: () => this.model.uiParts,
+        busy: () => this.model.streaming || this.model.activeTurnIds.length > 0,
+        waiting: () =>
+          this.conversationSessionStore.chatStore.submitting ||
+          this.conversationSessionStore.chatStore.queuedPrompts.length > 0,
         composer: () => this.conversationSessionStore.chatStore,
         // An unmaterialized Cake Chat starts through its own creation path; voice joins after.
         canEnter: () =>
@@ -517,8 +521,9 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
           this.props.pendingSessions.conversation(sessionId)?.applyGeneratedDraftName(title),
         editorText: (entryId) =>
           this.model.tree.find((entry) => entry.piId === entryId)?.editorText,
-        responseMode: () =>
-          ConversationModeContext.consume(this)?.responseModeFor(this.sessionId) ?? "text",
+        responseMode: (edit) =>
+          ConversationModeContext.consume(this)?.captureResponseMode(this.sessionId, edit) ??
+          "text",
       },
       configuration: {
         coordinator:

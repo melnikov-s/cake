@@ -96,6 +96,7 @@ import {
   addResponseModeReminder,
   responseModeReminders,
   type ConversationResponseMode,
+  type ResponseStyle,
 } from "../../../../src/contracts/conversations/response-mode-reminders";
 
 const cleanup: Array<() => Promise<void>> = [];
@@ -1545,10 +1546,17 @@ it("adds voice guidance only on transitions, recovering the mode from durable st
     mode: "voice",
     remind: true,
   });
-  expect(await admit(f.engine, "Spoken follow-up", "voice-2", "voice")).toEqual({
-    mode: "voice",
-    remind: false,
-  });
+  const playback = { status: "interrupted", kind: "answer", phrases: 1, partial: true } as const;
+  expect(await admit(f.engine, "Spoken follow-up", "voice-2", { mode: "voice", playback })).toEqual(
+    {
+      mode: "voice",
+      remind: false,
+      playback,
+    },
+  );
+  expect(
+    JSON.stringify(f.requests[2]).match(/Cake voice playback at submission: interrupted/g),
+  ).toHaveLength(1);
   // Worker reports and cross-session messages keep the conversation's mode silently.
   expect(await admit(f.engine, "Background report", "report", undefined)).toEqual({
     mode: "voice",
@@ -1875,7 +1883,7 @@ it("reads the previous modes from queued input ahead of committed history", asyn
   );
   const queued = (
     mode: "steer" | "followUp",
-    response: ConversationResponseMode,
+    response: ResponseStyle,
     presentation: ProjectSessionPresentationMode,
   ) => ({
     id: 99 as never,

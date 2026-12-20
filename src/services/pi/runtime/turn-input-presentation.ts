@@ -8,6 +8,7 @@ import type { Attachment, UiPart } from "../../../contracts/conversations/sessio
 import type { ProjectSessionPresentationMode } from "../../../contracts/project-sessions/project-session-presentation";
 import {
   addResponseModeReminder,
+  addPlaybackObservation,
   responseModeFromReminder,
   stripResponseModeReminder,
   type ConversationResponseMode,
@@ -129,9 +130,11 @@ export function turnInputContent(input: {
     presentationMode === undefined
       ? content
       : addPresentationModeReminder(content, previous.presentation, presentationMode);
-  return responseMode === previous.response
-    ? presented
-    : addResponseModeReminder(presented, responseMode);
+  const mode = typeof responseMode === "string" ? responseMode : responseMode.mode;
+  return addPlaybackObservation(
+    mode === previous.response ? presented : addResponseModeReminder(presented, mode),
+    typeof responseMode === "object" ? responseMode.playback : undefined,
+  );
 }
 
 export function projectPendingInputParts(

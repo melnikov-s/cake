@@ -77,6 +77,7 @@ function displayPart(value: UiPart): UiPart {
         "draft",
         "deliveryState",
         "subagentReport",
+        "backgroundInputId",
         "agentSource",
         "scheduled",
         "taskTodoId",

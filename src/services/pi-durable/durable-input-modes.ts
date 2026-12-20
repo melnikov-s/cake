@@ -1,7 +1,10 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Conversation, InboxItem } from "@earendil-works/pi-durable";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
-import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
+import type {
+  ConversationResponseMode,
+  ResponseStyle,
+} from "../../contracts/conversations/response-mode-reminders";
 import { durableInputPresentation, type DurableInputResponse } from "./durable-input-presentation";
 
 // Committed history is newest first; only a short tail is read per admission.
@@ -30,7 +33,7 @@ export async function previousDurableInputModes(
   root: Pick<Conversation, "entries">,
   inbox: readonly InboxItem[],
   delivery: "prompt" | "steer" | "follow-up",
-): Promise<{ response: ConversationResponseMode; presentation: ProjectSessionPresentationMode }> {
+): Promise<{ response: ResponseStyle; presentation: ProjectSessionPresentationMode }> {
   const queued = inbox.filter(
     (item): item is Extract<InboxItem, { content: unknown }> =>
       item.mode !== "write" && (delivery !== "steer" || item.mode === "steer"),
@@ -85,9 +88,10 @@ export async function previousDurableArtifactTarget(
 
 /** Inputs without an explicit mode (reports, cross-session messages) inherit it silently. */
 export function durableInputResponse(
-  previous: ConversationResponseMode,
+  previous: ResponseStyle,
   requested: ConversationResponseMode | undefined,
 ): DurableInputResponse {
+  if (typeof requested === "object") return { ...requested, remind: requested.mode !== previous };
   const mode = requested ?? previous;
   return { mode, remind: mode !== previous };
 }

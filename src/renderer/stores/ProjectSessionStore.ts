@@ -492,6 +492,10 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
     return conversationModeTarget({
       sessionId: this.sessionId,
       parts: () => this.model.uiParts,
+      busy: () => this.model.streaming || this.model.activeTurnIds.length > 0,
+      waiting: () =>
+        this.conversationSessionStore.chatStore.submitting ||
+        this.conversationSessionStore.chatStore.queuedPrompts.length > 0,
       composer: () => this.conversationSessionStore.chatStore,
       canEnter: () =>
         this.props.isActive() && this.canSubmit() && !this.pending.isTemporary(this.sessionId),
@@ -545,8 +549,9 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
       composer: {
         projectPath: () => this.workspacePath,
         presentationMode: () => this.presentationMode,
-        responseMode: () =>
-          ConversationModeContext.consume(this)?.responseModeFor(this.sessionId) ?? "text",
+        responseMode: (edit) =>
+          ConversationModeContext.consume(this)?.captureResponseMode(this.sessionId, edit) ??
+          "text",
         openCommandPane: (pane) => CommandPaneContext.consume(this)!.open(pane),
         createSideChat: (prompt) => this.createSideChat(prompt),
         renameSession: (name) => management.renameSession(this.sessionId, name),

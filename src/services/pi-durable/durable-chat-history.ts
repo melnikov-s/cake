@@ -79,7 +79,7 @@ export interface DurableLiveProjection {
 
 type ResponseIdentity = Pick<
   Extract<UiPart, { kind: "text" }>,
-  "taskTodoId" | "taskAttributionPending"
+  "taskTodoId" | "taskAttributionPending" | "backgroundInputId"
 >;
 
 function liveResponseProjector(identity: ResponseIdentity) {
@@ -310,7 +310,7 @@ export async function readDurableOriginalPage(
         input.subagentReport ||
         parseCrossSessionMessage(input.text)
       )
-        return {};
+        return input.responseMode === "voice" ? { backgroundInputId: entryId } : {};
       const attribution = attributions[entryId];
       return attribution?.pending || (!attribution && input.attribution)
         ? { taskAttributionPending: true as const }

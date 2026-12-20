@@ -1,24 +1,32 @@
 import { observable, Store, createContext, untracked } from "r-state-tree";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { TextProcessingMode } from "../../contracts/dictation/dictation-data";
-import type { SpeechOutputSettings } from "../../contracts/speech/speech-output-data";
+import type {
+  SpeechOutputAudio,
+  SpeechOutputSettings,
+} from "../../contracts/speech/speech-output-data";
 import type { SpeechOutputCommands, Client } from "../client/Client";
 import { encodePcm, type Microphone, type MicrophoneCapture } from "../dictation/microphone";
 import { openSpeechCapture } from "../dictation/speech-capture";
 import type { ProvisionalTextSpan } from "../dictation/provisional-text";
 import type { SpeechPlayback } from "../speech/playback";
 import { takeSpokenPhrases } from "../speech/spoken-text";
-import { recordVoiceDiagnostic, voiceDiagnosticReport } from "../speech/diagnostics";
+import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
+import { VoiceReplyProgress, type VoicePhrase } from "../speech/voice-reply-progress";
+import { recordVoiceDiagnostic, voiceDiagnosticReport, VoiceTrace } from "../speech/diagnostics";
 import { isSpeechInterruption } from "../speech/interruption";
 import type { SpeechInputSettingsStore } from "./SpeechInputSettingsStore";
 import {
   defaultSpeechInputPreferences,
   speechRecognitionSettings,
+  speechInputControls,
 } from "../../utils/speech-input-settings";
 
 export interface ConversationModeTarget {
   readonly sessionId: string;
   parts(): readonly UiPart[];
+  busy?(): boolean;
+  waiting?(): boolean;
   canEnter(): boolean;
   draft(): string;
   setDraft(text: string): void;
@@ -39,12 +47,16 @@ interface ConversationModeComposer {
 export function conversationModeTarget(input: {
   sessionId: string;
   parts(): readonly UiPart[];
+  busy?(): boolean;
+  waiting?(): boolean;
   composer(): ConversationModeComposer;
   canEnter(): boolean;
 }): ConversationModeTarget {
   return {
     sessionId: input.sessionId,
     parts: input.parts,
+    busy: input.busy,
+    waiting: input.waiting,
     canEnter: input.canEnter,
     draft: () => input.composer().draft,
     setDraft: (text) => input.composer().setDraft(text),
@@ -60,6 +72,7 @@ export interface ConversationModeStoreProps {
   postProcess: Client["workspaces"]["postProcessDictation"];
   textProcessingMode(): TextProcessingMode;
   playback: SpeechPlayback;
+  otherPlayback?(): boolean;
   settings(): SpeechOutputSettings | undefined;
   enabled(): boolean;
   onError(message: string, details?: string): void;
@@ -72,7 +85,13 @@ export const ConversationModeContext = createContext<ConversationModeStore | und
 // Microphone PCM is 16 kHz. Preferences are captured once per voice-mode entry.
 // Three 256 ms detector frames keep progressive recognition close to its existing 800 ms cadence.
 const RECOGNITION_BATCH_SAMPLES = 12_288;
+type ReportPhrase = VoicePhrase & {
+  origin: string;
+  expires: number;
+  prepared?: SpeechOutputAudio[];
+};
 interface Utterance {
+  trace: VoiceTrace;
   id: string;
   chunks: Float32Array[];
   samples: number;
@@ -120,10 +139,17 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private outputRunning = false;
   // Ephemeral output-generation wakeup: lets synthesis continue while audio drains.
   private outputWake: (() => void) | undefined;
-  private readonly phrases: string[] = observable([]);
+  private readonly phrases: (VoicePhrase | ReportPhrase)[] = observable([]);
+  private readonly reports: ReportPhrase[] = observable([]);
+  private readonly announced = observable(new Set<string>());
+  private readonly submissions: VoiceTrace[] = observable([]);
+  private submitting: VoiceTrace | undefined;
+  private currentTrace: VoiceTrace | undefined;
+  private latest: VoiceReplyProgress | undefined;
+  private foregroundStreaming = false;
+  private readonly replies = observable(new Map<string, VoiceReplyProgress>());
   private cursors = observable(new Map<string, number>());
   private users = observable(new Set<string>());
-  private liveReplies = observable(new Set<string>());
   private outputEligible = false;
   /** Wall-clock entry time; assistant messages requested later are new replies, not history. */
   private enteredAt = Number.POSITIVE_INFINITY;
@@ -159,6 +185,20 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         if (copy && this.phase === "active") this.consumeParts(copy);
       });
     });
+    // Only the spoken summary waits. The original report and the visible
+    // coordinator response are already in Pi; no second wake or model call.
+    this.effect(() => {
+      if (!this.reportGap) return;
+      const timer = setTimeout(() => {
+        if (!this.reportGap) return;
+        const report = this.reports.shift();
+        if (!report || report.expires < performance.now()) return;
+        this.announced.add(report.origin);
+        this.phrases.push(report);
+        void this.pumpOutput();
+      }, 450);
+      return () => clearTimeout(timer);
+    });
     this.effect(() => {
       if (this.phase === "off") return;
       const releasable = this.props.canReleaseRecognition();
@@ -177,9 +217,37 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   isActiveSession(sessionId: string): boolean {
     return this.props.activeSessionId() === sessionId;
   }
-  /** Inputs submitted while voice mode owns this conversation ask for spoken replies. */
-  responseModeFor(sessionId: string): "voice" | "text" {
-    return this.phase === "active" && this.sessionId === sessionId ? "voice" : "text";
+  private get reportGap() {
+    return this.reports.length > 0 && !this.speaking && !this.outputRunning && this.clearForReport;
+  }
+  private get clearForReport() {
+    return (
+      this.phase === "active" &&
+      !this.onset &&
+      !this.utterance &&
+      !this.finalizing.length &&
+      !this.recognitionRunning &&
+      !this.phrases.length &&
+      !this.foregroundStreaming &&
+      !this.target?.busy?.() &&
+      !this.target?.waiting?.() &&
+      !this.props.otherPlayback?.()
+    );
+  }
+  /** Called once when reserving a composer submission, not when reading settings. */
+  captureResponseMode(sessionId: string, edit = false): ConversationResponseMode {
+    if (this.phase !== "active" || this.sessionId !== sessionId || !this.isActiveSession(sessionId))
+      return "text";
+    if (edit) return "voice";
+    const busy = this.target?.busy?.() ?? false;
+    const trace = this.submitting ?? new VoiceTrace();
+    trace.stage("submit");
+    trace.busyAtSubmission = busy;
+    this.submissions.push(trace);
+    if (this.submissions.length > 20) this.submissions.shift();
+    const reply = this.latest;
+    this.latest = undefined;
+    return reply ? { mode: "voice", playback: reply.observation(busy) } : "voice";
   }
   async enter(target: ConversationModeTarget): Promise<boolean> {
     if (!this.enabled) return false;
@@ -201,7 +269,6 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.outputEligible = false;
     this.users.clear();
     this.cursors.clear();
-    this.liveReplies.clear();
     this.consumeParts(target.parts());
     const controller = new AbortController();
     this.controller = controller;
@@ -213,7 +280,12 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       recordVoiceDiagnostic("enter", {
         provider: settings?.provider,
         phase: this.phase,
-        preferences: { ...this.preferences },
+        // The shared preference object also holds private dictation phrases,
+        // filters and speaker IDs. Only numeric tuning and the toggle are safe.
+        preferences: {
+          ...Object.fromEntries(speechInputControls.map(({ key }) => [key, this.preferences[key]])),
+          shortCommands: this.preferences.shortCommands,
+        },
       });
       if (settings?.provider === "pocket-tts") {
         if (!settings.localModel.supported)
@@ -260,13 +332,20 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.controller = undefined;
     this.stopInput();
     this.stopOutput();
+    this.reports.splice(0);
+    this.announced.clear();
+    this.submissions.splice(0);
+    this.replies.clear();
+    this.submitting = undefined;
+    this.currentTrace = undefined;
+    this.latest = undefined;
+    this.foregroundStreaming = false;
     this.target = undefined;
     this.sessionId = undefined;
     this.phase = "off";
     this.muted = false;
     this.cursors.clear();
     this.users.clear();
-    this.liveReplies.clear();
     this.outputEligible = false;
     // Do not use the disposed Store signal: release is resource cleanup, not agent cancellation.
     this.cleanup = this.cleanup
@@ -374,6 +453,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   }
   interrupt(): void {
     recordVoiceDiagnostic("interrupt", { state: this.speaking ? "speaking" : "idle" });
+    if (this.latest) {
+      this.latest.interrupted = true;
+      this.latest.trace.stage("interrupted");
+    }
     this.stopOutput();
     this.outputEligible = false;
     // Advance raw cursors now; the interrupted reply never gets replayed.
@@ -493,6 +576,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       // Only the transcript-confirmed barge-in path below suppresses output.
       const tentative = this.speaking;
       run = {
+        trace: new VoiceTrace(),
         id: crypto.randomUUID(),
         // The utterance owns these chunks after the reusable preroll is cleared.
         chunks: observable(this.preroll.slice()),
@@ -527,6 +611,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     }
     run.duration += samples.length;
     if (speech) {
+      run.trace.stage("vadLastSpeechProxy");
       if (run.quiet > 0 && !run.draftInvalid) run.autoSend = true;
       run.quiet = 0;
     } else run.quiet += samples.length;
@@ -541,6 +626,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       run.duration >= this.preferences.maximumUtteranceSeconds * 16000
     ) {
       run.autoSend = run.autoSend && run.quiet >= this.preferences.sendPauseSeconds * 16000;
+      if (run.quiet < this.preferences.sendPauseSeconds * 16000) run.trace.stage("suspectedCutoff");
       run.finishing = true;
       this.finalizing.push(run);
       this.utterance = undefined;
@@ -565,7 +651,11 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     const final = run.finishing;
     this.recognitionRunning = true;
     const started = performance.now();
-    recordVoiceDiagnostic("recognition-start", { state: final ? "final" : "progressive" });
+    if (final) run.trace.stage("finalRecognitionStart");
+    recordVoiceDiagnostic("recognition-start", {
+      turn: run.trace.ordinal,
+      state: final ? "final" : "progressive",
+    });
     try {
       let text = await this.props.recognition.transcribe(
         {
@@ -578,7 +668,9 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         // The capture signal/revision below still discards stale words immediately.
         { signal: this.signal },
       );
+      if (final) run.trace.stage("finalRecognitionEnd");
       recordVoiceDiagnostic("recognition-complete", {
+        turn: run.trace.ordinal,
         state: signal.aborted || revision !== this.revision ? "discarded" : "current",
         characters: text.length,
         elapsedMillis: Math.round(performance.now() - started),
@@ -592,6 +684,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           this.interrupt();
         } else if (final) this.rejectInterruption(run);
       }
+      if (final && run.interruption?.state === "confirmed" && !text.trim())
+        run.trace.stage("suspectedFalseInterruption");
       const rejected = run.interruption?.state === "rejected";
       this.transcript = rejected ? "" : text;
       // Cumulative recognition may withdraw a provisional word. Remove only
@@ -631,7 +725,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           !this.utterance &&
           !this.finalizing.length
         ) {
+          this.submitting = run.trace;
           const accepted = await this.target.submitUtterance();
+          if (this.submitting === run.trace) this.submitting = undefined;
+          if (accepted) run.trace.stage("accepted");
           if (revision !== this.revision || signal.aborted) return;
           if (!accepted) {
             this.fail(
@@ -650,61 +747,126 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     }
   }
   private consumeParts(parts: readonly UiPart[]) {
-    for (const part of parts) {
+    this.foregroundStreaming = parts.some(
+      (part) => part.kind === "text" && part.role === "assistant" && part.status === "streaming",
+    );
+    // Paging older history above a known human turn cannot rearm a stopped reply.
+    const knownHuman = parts.findLastIndex(
+      (part) =>
+        (part.kind === "skill" || (part.kind === "text" && part.role === "user")) &&
+        this.users.has(part.renderKey ?? part.entryId ?? part.id),
+    );
+    for (const [index, part] of parts.entries()) {
+      if (part.originalHistory || part.sideChatImport) continue;
       if (
         part.kind === "skill" ||
-        (part.kind === "text" && part.role === "user" && !part.deliveryState && !part.draft)
+        (part.kind === "text" &&
+          part.role === "user" &&
+          !part.deliveryState &&
+          !part.draft &&
+          !part.crossSession &&
+          !part.agentSource &&
+          !part.subagentReport &&
+          !part.scheduled)
       ) {
-        // A saved snapshot replaces live IDs; it must not count as another input
-        // and re-enable speech from a reply the user already interrupted.
         const key = part.renderKey ?? part.entryId ?? part.id;
         if (!this.users.has(key)) {
           this.users.add(key);
-          if (this.phase === "active") this.outputEligible = true;
+          if (this.phase === "active" && index > knownHuman) {
+            this.outputEligible = true;
+            this.currentTrace = this.submissions.shift() ?? new VoiceTrace();
+            this.currentTrace.stage("inputProjected");
+            this.latest = new VoiceReplyProgress(this.currentTrace, "prose");
+          }
         }
       }
       if (part.kind !== "text" || part.role !== "assistant") continue;
       const key = part.renderKey ?? part.id;
-      const offset = this.cursors.get(key) ?? 0;
       const firstSeen = !this.cursors.has(key);
-      // A fast reply can first reach us already complete: plain Pi's live
-      // message_end has no entryId, and a Durable runtime may publish only the
-      // settled original. Either is new when requested after entry. Older
-      // history, reconnection snapshots and parts present at entry stay sealed.
+      const background = part.backgroundInputId ?? (part.voiceLine === "result" ? key : undefined);
+      // Entry snapshots (including already streaming text), older pages and
+      // interrupted streams stay sealed through live-to-durable ID changes.
       if (
+        firstSeen &&
         this.phase === "active" &&
+        (this.outputEligible || background) &&
+        ((!part.entryId && (!background || part.requestedAt === undefined)) ||
+          (part.requestedAt ?? -1) >= this.enteredAt) &&
+        part.status !== "error" &&
+        !part.incompleteResponse
+      ) {
+        const trace = background ? new VoiceTrace() : (this.currentTrace ?? new VoiceTrace());
+        trace.stage("firstAssistantText");
+        const kind = background
+          ? "result"
+          : part.voiceLine === "ack" || part.voiceLine === "answer"
+            ? part.voiceLine
+            : "prose";
+        const reply = new VoiceReplyProgress(trace, kind);
+        this.replies.set(key, reply);
+        if (!background && part.voiceLine !== "display") this.latest = reply;
+      }
+      if (
+        firstSeen &&
+        this.phase === "active" &&
+        part.incompleteResponse &&
         this.outputEligible &&
-        (part.status === "streaming" ||
-          (part.status === "complete" &&
-            firstSeen &&
-            (!part.entryId || (part.requestedAt ?? -1) >= this.enteredAt)))
-      )
-        this.liveReplies.add(key);
-      if (this.phase === "active" && firstSeen)
+        !background
+      ) {
+        this.currentTrace?.stage("incompleteReply");
+        if (this.latest) this.latest.interrupted = true;
+      }
+      if (firstSeen && this.phase === "active")
         recordVoiceDiagnostic("reply", {
           status: part.status,
           characters: part.text.length,
-          state: this.outputEligible ? "eligible" : "ineligible",
-          decision:
-            part.status === "error"
-              ? "error"
-              : !this.outputEligible
-                ? "ineligible"
-                : this.liveReplies.has(key)
-                  ? "speak"
-                  : "sealed-history",
+          decision: this.replies.has(key) ? (background ? "defer" : "speak") : "sealed-history",
         });
-      if (part.status === "complete" && !this.liveReplies.has(key)) {
-        this.cursors.set(key, part.text.length);
+      const offset = this.cursors.get(key) ?? 0;
+      this.cursors.set(key, part.text.length);
+      const reply = this.replies.get(key);
+      if (!reply) continue;
+      if (part.incompleteResponse || part.status === "error") {
+        reply.trace.stage("incompleteReply");
+        reply.interrupted = true;
+        this.replies.delete(key);
         continue;
       }
-      if (!this.outputEligible || this.phase !== "active" || part.status === "error") {
-        this.cursors.set(key, part.text.length);
+      if (!background && !this.outputEligible) {
+        this.replies.delete(key);
         continue;
       }
-      const result = takeSpokenPhrases(part.text, offset, part.status === "complete");
+      reply.settled = part.status === "complete";
+      if (reply.settled) this.replies.delete(key);
+      if (part.voiceLine === "display" || (background && part.voiceLine === "ack")) continue;
+      const newline = part.voiceLine ? part.text.indexOf("\n") : -1;
+      const spokenText = newline < 0 ? part.text : part.text.slice(0, newline);
+      if (background && !reply.settled) continue;
+      const result = takeSpokenPhrases(
+        spokenText,
+        background ? 0 : offset,
+        reply.settled || newline >= 0,
+      );
       this.cursors.set(key, result.consumedCharacters);
-      this.phrases.push(...result.phrases);
+      if (background) {
+        // Never read a worker message or tool result. Announce only the
+        // coordinator's first short sentence, once, after its turn settles.
+        const summary = result.phrases[0];
+        if (summary && summary.length <= 320 && !this.announced.has(background)) {
+          // Tool continuations can contribute multiple assistant messages to
+          // one report. The final finding supersedes intermediate commentary.
+          const pending = this.reports.findIndex((item) => item.origin === background);
+          if (pending >= 0) this.reports.splice(pending, 1);
+          if (this.reports.length >= 8) this.reports.shift();
+          this.reports.push({
+            ...reply.phrase(summary),
+            origin: background,
+            expires: performance.now() + 120000,
+          });
+        }
+      } else {
+        for (const phrase of result.phrases) this.phrases.push(reply.phrase(phrase));
+      }
     }
     if (this.phrases.length > 64) {
       this.fail(
@@ -718,11 +880,12 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private async pumpOutput() {
     if (this.outputRunning || !this.phrases.length || !this.controller) return;
     this.outputRunning = true;
+    const unmarked: VoicePhrase[] = [];
     const revision = this.outputRevision;
     const controller = new AbortController();
     this.outputController = controller;
     const signal = AbortSignal.any([controller.signal, this.controller.signal, this.signal]);
-    this.speaking = true;
+    this.speaking = this.phrases[0]?.reply.kind !== "result";
     // Only the wait before a reply's first audio is silent; later sentences overlap playback.
     const loading = setTimeout(() => {
       if (revision === this.outputRevision) this.loadingVoice = true;
@@ -734,8 +897,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     try {
       await this.props.playback.start(signal);
       while (!signal.aborted && revision === this.outputRevision) {
-        const text = this.phrases.shift();
-        if (!text) {
+        const phrase = this.phrases.shift();
+        if (!phrase) {
           // Race arrival of the next sentence with actual playback completion.
           // Do not insert a drain barrier between synthesis requests, including
           // sentences that arrive while the previous audio is still playing.
@@ -749,15 +912,44 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
               this.props.playback.drain(signal).then(() => true),
               ready.then(() => false),
             ]);
-            if (drained && !this.phrases.length) break;
+            if (drained && !signal.aborted && revision === this.outputRevision) {
+              for (const { reply, number } of unmarked.splice(0)) {
+                reply.completed = Math.max(reply.completed, number);
+                reply.trace.output(reply.kind, "drained");
+              }
+              if (!this.phrases.length) break;
+            }
           } finally {
             if (this.outputWake === wake) this.outputWake = undefined;
           }
           continue;
         }
+        const { reply, number, text } = phrase;
+        const report = "expires" in phrase ? phrase : undefined;
+        if (!report) this.speaking = true;
+        const enqueue = async (audio: SpeechOutputAudio) => {
+          await this.props.playback.enqueue(audio, signal, (duration, gap) => {
+            if (signal.aborted || revision !== this.outputRevision) return;
+            reply.rendered = Math.max(reply.rendered, number);
+            reply.trace.rendered(reply.kind, duration, gap);
+          });
+        };
+        if (report?.prepared) {
+          if (!this.clearForReport) {
+            this.reports.unshift(report);
+            continue;
+          }
+          this.latest = reply;
+          this.speaking = true;
+          for (const audio of report.prepared) await enqueue(audio);
+          unmarked.push(phrase);
+          continue;
+        }
+        reply.trace.output(reply.kind, "firstSynthesis");
         const started = performance.now();
         let chunks = 0;
         recordVoiceDiagnostic("synthesis-start", {
+          turn: reply.trace.ordinal,
           provider: this.props.settings()?.provider,
           characters: text.length,
           phrases: this.phrases.length,
@@ -768,17 +960,39 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
             if (!signal.aborted && revision === this.outputRevision) {
               if (++chunks === 1) {
                 loaded();
+                reply.trace.output(reply.kind, "firstAudio");
                 recordVoiceDiagnostic("first-audio", {
+                  turn: reply.trace.ordinal,
                   elapsedMillis: Math.round(performance.now() - started),
                 });
               }
-              await this.props.playback.enqueue(audio, signal);
+              // Synthesis may have outlasted the gap. Retain the short
+              // announcement until the next gap without a second paid request.
+              if (report && chunks === 1) {
+                if (!this.clearForReport) report.prepared = [];
+                else {
+                  this.latest = reply;
+                  this.speaking = true;
+                }
+              }
+              if (report?.prepared) report.prepared.push(audio);
+              else await enqueue(audio);
             }
           },
           { signal },
         );
         if (signal.aborted || revision !== this.outputRevision) break;
+        if (report?.prepared) this.reports.unshift(report);
+        else if (chunks) {
+          unmarked.push(phrase);
+          this.props.playback.mark?.(() => {
+            if (signal.aborted || revision !== this.outputRevision) return;
+            reply.completed = Math.max(reply.completed, number);
+          });
+        }
+        reply.trace.output(reply.kind, "lastSynthesisEnd");
         recordVoiceDiagnostic("synthesis-complete", {
+          turn: reply.trace.ordinal,
           chunks,
           elapsedMillis: Math.round(performance.now() - started),
         });

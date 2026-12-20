@@ -3830,6 +3830,11 @@ describe("Subagents", () => {
           parent(fixture),
         );
         const childId = yield* Queue.take(fixture.childStarted);
+        const sibling = yield* subagents.start(
+          { task: "Unrelated investigation", continuation: "resume" },
+          parent(fixture),
+        );
+        const siblingId = yield* Queue.take(fixture.childStarted);
         const childOptions = (yield* Ref.get(fixture.constructedOptions)).find(
           (options) => options.sessionId === childId,
         );
@@ -3860,6 +3865,12 @@ describe("Subagents", () => {
         );
         assert.equal(handle?.result?.status, "aborted");
         assert.match(JSON.stringify(handle?.result?.parts), /Partial evidence gathered/);
+        yield* completeChild(fixture, siblingId);
+        const result = yield* subagents.wait("parent", sibling.handleId);
+        assert.equal(
+          Schema.decodeUnknownSync(subagentData.SubagentResult)(result).status,
+          "complete",
+        );
       });
       yield* program.pipe(Effect.provide(fixture.layer));
     }),

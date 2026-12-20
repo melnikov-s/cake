@@ -45,6 +45,7 @@ interface WidgetSpeechRequest {
 }
 
 export interface WidgetSpeechDependencies {
+  readonly activityChanged?: (active: boolean) => void;
   readonly synthesize: SpeechOutputCommands["synthesize"];
   readonly createPlayback: () => PausableSpeechPlayback;
 }
@@ -108,6 +109,7 @@ export function createWidgetSpeech(dependencies: WidgetSpeechDependencies): Widg
     const current = active;
     if (!current || current.owner !== owner) return;
     active = undefined;
+    dependencies.activityChanged?.(false);
     current.controller.abort();
     current.playback.stop();
     if (notify) current.notify();
@@ -152,6 +154,7 @@ export function createWidgetSpeech(dependencies: WidgetSpeechDependencies): Widg
           ...state,
         });
       active = session;
+      dependencies.activityChanged?.(true);
 
       // Producer/consumer hand-off. Synthesis never waits on playback, so a long
       // pause does not hold a provider stream open; it only stops looking ahead.
@@ -234,6 +237,7 @@ export function createWidgetSpeech(dependencies: WidgetSpeechDependencies): Widg
           controller.abort();
           playback.stop();
           chunk = chunks.length - 1;
+          dependencies.activityChanged?.(false);
           emit({ status: "ended" });
         },
         (error: unknown) => {
@@ -241,6 +245,7 @@ export function createWidgetSpeech(dependencies: WidgetSpeechDependencies): Widg
           active = undefined;
           controller.abort();
           playback.stop();
+          dependencies.activityChanged?.(false);
           emit({ status: "error", error: error instanceof Error ? error.message : String(error) });
         },
       );

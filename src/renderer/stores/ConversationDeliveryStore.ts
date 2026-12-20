@@ -53,7 +53,7 @@ export interface ConversationDeliveryStoreProps {
   requestFocus(): void;
   editorText?(entryId: string): string | undefined;
   presentationMode?(): ProjectSessionPresentationMode;
-  responseMode?(): ConversationResponseMode;
+  responseMode?(edit?: boolean): ConversationResponseMode;
 }
 
 /** Owns optimistic projection, operation correlation, editing, and delivery failure recovery. */
@@ -269,7 +269,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     this.addPending(operationId, text, attachments, "prompt", renderUserMessageAsMarkdown, entryId);
     try {
       const presentationMode = this.props.presentationMode?.();
-      const responseMode = this.props.responseMode?.() ?? "text";
+      const responseMode = this.props.responseMode?.(true) ?? "text";
       await this.props.editMessage({
         sessionId,
         entryId,

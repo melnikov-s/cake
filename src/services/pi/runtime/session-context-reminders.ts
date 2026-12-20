@@ -1,6 +1,6 @@
 import { splitArtifactPresentationReminder } from "../../../contracts/artifacts/artifact-presentation-context";
 import {
-  responseModeReminders,
+  responseModeReminderBoundary,
   stripResponseModeReminder,
 } from "../../../contracts/conversations/response-mode-reminders";
 import { stripPresentationModeReminder } from "../../../contracts/conversations/presentation-mode-reminders";
@@ -50,7 +50,7 @@ export function splitContextReminders(text: string, origin?: InternalInput) {
   if (todos.reminder) reminders.push(projectTodoContextPresentation(todos.reminder));
   if (batch.reminder) reminders.push({ title: "Cake · batched updates", text: batch.reminder });
   if (withoutResponse !== text) {
-    const block = Object.values(responseModeReminders).find((reminder) => text.includes(reminder));
+    const block = responseModeReminderBoundary(text)?.reminder;
     if (block) reminders.push({ title: "Cake · response mode", text: block });
   }
   return { text: body, reminders };

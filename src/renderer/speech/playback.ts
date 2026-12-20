@@ -5,7 +5,13 @@ const RESUME_TIMEOUT_MS = 5000;
 
 export interface SpeechPlayback {
   start(signal: AbortSignal): Promise<void>;
-  enqueue(audio: SpeechOutputAudio, signal: AbortSignal): Promise<void>;
+  enqueue(
+    audio: SpeechOutputAudio,
+    signal: AbortSignal,
+    ended?: (durationMs: number, gapMs: number) => void,
+  ): Promise<void>;
+  /** A rendered-buffer boundary, not a synthesis or scheduling receipt. */
+  mark?(callback: () => void): void;
   drain(signal: AbortSignal): Promise<void>;
   stop(): void;
 }
@@ -125,7 +131,7 @@ export function createSpeechPlayback(): PausableSpeechPlayback {
         if (cancelled) signal.removeEventListener("abort", cancelled);
       }
     },
-    async enqueue(audio, signal) {
+    async enqueue(audio, signal, ended) {
       const revision = generation;
       current(revision, signal);
       if (
@@ -157,8 +163,11 @@ export function createSpeechPlayback(): PausableSpeechPlayback {
       node.buffer = buffer;
       node.connect(ctx.destination);
       nodes.add(node);
+      const start = Math.max(tail, ctx.currentTime);
+      const gap = tail ? start - tail : 0;
       node.onended = () => {
-        nodes.delete(node);
+        if (revision !== generation || signal.aborted || !nodes.delete(node)) return;
+        ended?.(duration * 1000, gap * 1000);
         node.disconnect();
         const callbacks = marks.get(node);
         marks.delete(node);
@@ -166,7 +175,6 @@ export function createSpeechPlayback(): PausableSpeechPlayback {
         wake();
       };
       last = node;
-      const start = Math.max(tail, ctx.currentTime);
       tail = start + duration;
       node.start(start);
       // First chunk of a batch is enough to establish amplitude/device state;

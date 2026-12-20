@@ -80,6 +80,17 @@ describe("spoken assistant prose parser", () => {
     expect(last.consumedCharacters).toBe(raw.length);
     expect(takeSpokenPhrases(raw, last.consumedCharacters, true).phrases).toEqual([]);
   });
+  it("never reads inline, indented, or unfinished code, even after splits inside a sentence", () => {
+    const raw = "Use `secret. More.` here.\n    private();\nNext. `unfinished. ";
+    let consumed = 0;
+    const phrases: string[] = [];
+    for (let i = 1; i <= raw.length; i++) {
+      const result = takeSpokenPhrases(raw.slice(0, i), consumed, i === raw.length);
+      phrases.push(...result.phrases);
+      consumed = result.consumedCharacters;
+    }
+    expect(phrases).toEqual(["Use here.", "Next."]);
+  });
   it("bounds every synthesis phrase to 2000 characters without truncating the visible answer", () => {
     const text = "word ".repeat(1300);
     const result = takeSpokenPhrases(text, 0, true);

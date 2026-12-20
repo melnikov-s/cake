@@ -65,6 +65,9 @@ export function messageSnapshots(
         // Reused Models need an explicit reset when JSON omits presentation metadata.
         renderAs: part.renderAs,
         requestedAt: part.requestedAt,
+        voiceLine: part.voiceLine,
+        backgroundInputId: part.backgroundInputId,
+        incompleteResponse: part.incompleteResponse,
         responseToTurnIds: part.responseToTurnIds,
         taskTodoId: part.taskTodoId,
         taskAttributionPending: part.taskAttributionPending,

@@ -1170,6 +1170,7 @@ export class RootStore extends Store<{
       textProcessingMode: () => this.dictationStore.textProcessingMode,
       microphone: this.props.microphone ?? microphone,
       playback: this.props.speechPlayback ?? this.defaultSpeechPlayback,
+      otherPlayback: () => this.inlineWidgetStore.speechActive,
       settings: () => this.speechSettingsStore.settings,
       enabled: () => this.speechSettingsStore.enabled,
       onError: (message, details) =>

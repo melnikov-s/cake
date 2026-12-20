@@ -342,6 +342,11 @@ export const uiPartSchema = Schema.Union([
     entryId: Schema.optional(stringRange(1, 256)),
     /** Presentation identity shared by a live streamed part and its settled durable projection. */
     renderKey: Schema.optional(stringRange(1, 256)),
+    /** First line of this assistant part only. Unmarked prose uses ordinary speech filtering. */
+    voiceLine: Schema.optionalKey(Schema.Literals(["answer", "ack", "result", "display"])),
+    /** Original automatic input owning this response, across tools, snapshots and pages. */
+    backgroundInputId: Schema.optionalKey(stringRange(1, 256)),
+    incompleteResponse: Schema.optionalKey(Schema.Boolean),
     /** Assistant message request time, shared by its live and settled projections. */
     requestedAt: Schema.optional(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
     /** Exact SDK input receipts this assistant response answers; not inferred from chronology. */

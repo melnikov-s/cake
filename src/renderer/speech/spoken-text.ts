@@ -16,6 +16,35 @@ const spoken = (text: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** Replace code with same-length spaces, retaining fence lines for the
+ * cumulative scanner. Even a partial span can contain sentence punctuation. */
+function maskCodeSpans(text: string) {
+  if (!text.includes("`")) return text;
+  let span = 0;
+  let fence: string | undefined;
+  return text.replace(/[^\n]+/g, (line) => {
+    const marker = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (marker?.startsWith(fence) && line.trim() === marker) fence = undefined;
+      return line;
+    }
+    if (marker && !span) {
+      fence = marker;
+      return line;
+    }
+    if (!span && !line.includes("`")) return line;
+    return line.replace(/`+|[^`]+/g, (run) => {
+      if (run[0] === "`") {
+        if (!span) span = run.length;
+        else if (span === run.length) span = 0;
+        return " ".repeat(run.length);
+      }
+      // Non-space padding avoids mistaking a masked leading span for an indented block.
+      return span ? "\u00a0".repeat(run.length) : run;
+    });
+  });
+}
+
 /** Scan cumulative raw text, including earlier fences, so offsets retain markup context. */
 export function takeSpokenPhrases(
   text: string,
@@ -25,7 +54,13 @@ export function takeSpokenPhrases(
   const phrases: string[] = [];
   const rawLength = text.length;
   text = stripResponseModeReminder(text);
+  // Preserve raw offsets. Never flush an unfinished code span as prose, even
+  // when the turn ends mid-token. Leave standalone fence runs for the scanner.
+  text = text.replace(/<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)/g, (value) =>
+    value.replace(/[^\n]/g, " "),
+  );
   const withoutPresentation = stripPresentationModeReminder(text);
+  text = maskCodeSpans(text);
   const presentationOffset = text.length - withoutPresentation.length;
   let consumed = Math.max(presentationOffset, Math.min(consumedCharacters, text.length));
   let fence: { character: string; length: number } | undefined;
@@ -70,7 +105,7 @@ export function takeSpokenPhrases(
         consumed = end;
         proseStart = end;
       }
-    } else if (line.includes("|")) {
+    } else if (line.includes("|") || /^(?: {4}|\t)/.test(line)) {
       if (!complete && !final) break;
       if (lineStart >= consumed) emit(lineStart);
       if (end > consumed) {

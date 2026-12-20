@@ -22,6 +22,7 @@ import { createSystemContextProjector } from "./system-context-projection";
 import { toolPruneEntryType, toolPruneMarkerSchema } from "./tool-prune-provenance";
 import { partsFromMessage, type AbortPresentation } from "./message-projection";
 import { boundedProjectionKey, formatUnknown, textFromContent } from "./tool-projection";
+import { assistantDisplayText } from "./voice-reply";
 import { visibleUserMessageText } from "./user-message-transport";
 import { splitContextReminders } from "./session-context-reminders";
 import { inheritedContextEntryIds } from "./agent-context-fork";
@@ -240,7 +241,7 @@ export function projectSessionEntries(
       for (const part of partsFromMessage(
         entry.message,
         `entry-${entry.id}`,
-        false,
+        options.live && entry.message.role === "assistant",
         entry.id,
         userMessagePresentations.get(entry.id) === "markdown",
         undefined,
@@ -418,7 +419,11 @@ function entryPreview(entry: SessionEntry, userText?: string) {
     const message = entry.message;
     const role = message.role;
     const rawText = splitContextReminders(
-      "content" in message ? textFromContent(message.content) : "",
+      role === "assistant"
+        ? assistantDisplayText(message.content)
+        : "content" in message
+          ? textFromContent(message.content)
+          : "",
     ).text;
     const displayText = role === "user" ? (userText ?? visibleUserMessageText(rawText)) : rawText;
     const text = displayText.replace(/[\n\t]+/g, " ").trim();

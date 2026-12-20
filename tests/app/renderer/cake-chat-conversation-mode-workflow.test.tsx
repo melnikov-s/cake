@@ -11,6 +11,8 @@ import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
 import type { Microphone } from "../../../src/renderer/dictation/microphone";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
+import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
+import { partsFromMessage } from "../../../src/services/pi/runtime/message-projection";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
 import type { SpeechPlayback } from "../../../src/renderer/speech/playback";
 import { detectFixtureSpeech } from "../../helpers/speech-detection";
@@ -18,9 +20,20 @@ import { speechOutputSettings } from "../../helpers/speech-output";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
-function cakeChatVoiceFixture(options: { materialized?: boolean; streaming?: boolean } = {}) {
+function cakeChatVoiceFixture(
+  options: {
+    materialized?: boolean;
+    streaming?: boolean;
+    project?: boolean;
+    drain?: SpeechPlayback["drain"];
+  } = {},
+) {
+  const sessionId = options.project ? projectChatSessionId("/project") : CAKE_CHAT_SESSION_ID;
   let onAudio: ((samples: Float32Array) => void) | undefined;
   const stopCapture = vi.fn();
   const microphone: Microphone = {
@@ -33,7 +46,7 @@ function cakeChatVoiceFixture(options: { materialized?: boolean; streaming?: boo
   const playback: SpeechPlayback = {
     start: vi.fn(async () => {}),
     enqueue: vi.fn(async () => {}),
-    drain: vi.fn(async () => {}),
+    drain: vi.fn(options.drain ?? (async () => {})),
     stop: vi.fn(),
   };
   const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
@@ -73,28 +86,28 @@ function cakeChatVoiceFixture(options: { materialized?: boolean; streaming?: boo
   });
   // The permanent Cake Chat is pending until its first message reaches the backend.
   if (options.materialized === false)
-    root.cakeChatCollectionStore.pendingSessions.create(CAKE_CHAT_SESSION_ID, "Cake Chat");
+    root.cakeChatCollectionStore.pendingSessions.create(sessionId, "Cake Chat");
   else
     applySnapshot(fixture.models.cakeChatCatalog, {
       loaded: true,
-      sessions: [{ sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" }],
+      sessions: [{ sessionId, title: "Cake Chat" }],
     });
-  const chat = root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID);
-  root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID);
+  const chat = root.cakeChatCollectionStore.registry.load(sessionId);
+  root.navigationStore.selectCakeChat(sessionId);
   let revision = 0;
-  const publish = (parts: UiPart[]) =>
+  const publish = (parts: UiPart[], streaming = options.streaming ?? false) =>
     act(() => {
       applyConversationUpdate(chat.model, {
         _tag: "Snapshot",
         revision: ++revision,
         snapshot: {
-          sessionId: CAKE_CHAT_SESSION_ID,
+          sessionId,
           sessionFile: "/cake-chat.sqlite",
           parts,
           models: [],
           thinkingLevel: "off",
           availableThinkingLevels: ["off"],
-          streaming: options.streaming ?? false,
+          streaming,
           diagnostics: [],
           commands: [],
           compatibility: { resources: [], diagnostics: [] },
@@ -124,6 +137,7 @@ function cakeChatVoiceFixture(options: { materialized?: boolean; streaming?: boo
     chat,
     prompt,
     start,
+    playback,
     synthesize,
     stopCapture,
     user,
@@ -131,6 +145,11 @@ function cakeChatVoiceFixture(options: { materialized?: boolean; streaming?: boo
     async enter() {
       await user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
       await waitFor(() => expect(root.conversationModeStore.phase).toBe("active"));
+    },
+    async audio(value: number, frames: number) {
+      await act(async () => {
+        for (let i = 0; i < frames; i++) onAudio?.(new Float32Array(4096).fill(value));
+      });
     },
     async say() {
       await act(async () => {
@@ -258,6 +277,169 @@ it("typed Cake Chat turns carry voice style only while voice mode is active", as
   await f.user.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(f.prompt).toHaveBeenCalledTimes(2));
   expect(f.prompt.mock.calls[1]?.[0].responseMode).toBe("text");
+});
+
+it("Project Chat answers an unrelated turn before slow work returns and speaks one coordinator result only in a gap", async () => {
+  let finish!: () => void;
+  const draining = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const drain = vi
+    .fn(async () => {})
+    .mockImplementationOnce(async () => {})
+    .mockImplementationOnce(() => draining);
+  using f = cakeChatVoiceFixture({ project: true, drain });
+  await f.enter();
+  const conversation = f.chat.conversationSessionStore.chatStore;
+  const submit = async (text: string) =>
+    act(async () => {
+      expect(await conversation.submit(text)).toBe(true);
+    });
+  const human = (id: string, text: string): UiPart => ({
+    kind: "text",
+    id,
+    entryId: id,
+    role: "user",
+    status: "complete",
+    text,
+  });
+  const time = Date.now();
+  const reply = (n: number, text: string) =>
+    partsFromMessage(
+      { role: "assistant", timestamp: time + n, content: [{ type: "text", text }] },
+      String(n),
+      false,
+      String(n),
+    );
+  const first = "Investigate slow startup";
+  await submit(first);
+  const parts: UiPart[] = [
+    human("1", first),
+    ...reply(2, "[[cake:ack]] I'll check startup."),
+    {
+      kind: "tool",
+      id: "launch",
+      name: "cake",
+      command: "sessions.fork",
+      state: "success",
+      input: "Startup",
+      output: "worker-handle",
+    },
+    ...reply(3, "[[cake:display]] Startup is running."),
+  ];
+  f.publish(parts);
+  await waitFor(() => expect(drain).toHaveBeenCalledOnce());
+  const quick = "What day is it?";
+  await submit(quick);
+  expect(f.prompt.mock.calls.map(([input]) => input.text)).toEqual([first, quick]);
+  parts.push(human("4", quick), ...reply(5, "[[cake:answer]] It's Tuesday.\nFull calendar."));
+  f.publish(parts);
+  await waitFor(() => expect(drain).toHaveBeenCalledTimes(2));
+  const spoken = () => f.synthesize.mock.calls.map(([input]) => input.text);
+  expect(spoken()).toEqual(["I'll check startup.", "It's Tuesday."]);
+  vi.useFakeTimers();
+  parts.push(
+    ...reply(6, "Checking a log.").map((p) => ({ ...p, backgroundInputId: "worker-input" })),
+    ...reply(9, "Startup waits for indexing. Full diagnostic evidence.").map((p) => ({
+      ...p,
+      backgroundInputId: "worker-input",
+    })),
+  );
+  f.publish(parts);
+  await act(async () => vi.advanceTimersByTimeAsync(800));
+  expect(spoken()).toHaveLength(2);
+  await act(async () => finish());
+  // Speech begins before the quiet gap. Even after the visible result is
+  // replayed in a snapshot it cannot start during input or a foreground turn.
+  await f.audio(0.1, 4);
+  f.publish(parts, true);
+  await act(async () => vi.advanceTimersByTimeAsync(800));
+  expect(spoken()).toHaveLength(2);
+  await f.audio(0, 14);
+  await act(async () => vi.advanceTimersByTimeAsync(800));
+  expect(spoken()).toHaveLength(2);
+  expect(f.prompt).toHaveBeenCalledTimes(3);
+  expect(conversation.queuedPrompts).toHaveLength(1);
+  parts.push(
+    human("7", "What is running right now"),
+    ...reply(8, "[[cake:answer]] The review is running."),
+  );
+  f.publish(parts);
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  expect(spoken()).toEqual([
+    "I'll check startup.",
+    "It's Tuesday.",
+    "The review is running.",
+    "Startup waits for indexing.",
+  ]);
+  f.publish(parts);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(spoken()).toHaveLength(4);
+  expect(document.body.textContent).toContain("Full diagnostic evidence.");
+  expect(document.body.textContent).not.toContain("[[cake:");
+});
+it("rechecks the gap after slow synthesis and reuses the same audio after widget playback", async () => {
+  using f = cakeChatVoiceFixture({ project: true });
+  await f.enter();
+  vi.useFakeTimers();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  f.synthesize.mockImplementationOnce(async (_request, consume) => {
+    await gate;
+    await consume({ encoding: "pcm_s16le", sampleRate: 24000, pcm: "AAA=" });
+  });
+  const parts: UiPart[] = [
+    {
+      kind: "text",
+      role: "assistant",
+      id: "deferred",
+      text: "Indexing finished.\nDetails.",
+      voiceLine: "result",
+      status: "complete",
+    },
+  ];
+  f.publish(parts);
+  await act(async () => vi.advanceTimersByTimeAsync(500));
+  expect(f.synthesize).toHaveBeenCalledOnce();
+  act(() => {
+    f.root.inlineWidgetStore.speechActive = true;
+  });
+  await act(async () => {
+    release();
+    await vi.advanceTimersByTimeAsync(800);
+  });
+  expect(f.playback.enqueue).not.toHaveBeenCalled();
+  act(() => {
+    f.root.inlineWidgetStore.speechActive = false;
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(800));
+  expect(f.playback.enqueue).toHaveBeenCalledOnce();
+  expect(f.synthesize).toHaveBeenCalledOnce();
+});
+it("drops waiting speech on exit without removing the result or reading it on reentry", async () => {
+  using f = cakeChatVoiceFixture({ project: true });
+  await f.enter();
+  const part: UiPart = {
+    kind: "text",
+    role: "assistant",
+    text: "A result.",
+    status: "complete",
+    requestedAt: Date.now(),
+    id: "result",
+    voiceLine: "result",
+  };
+  f.publish([part], true);
+  await act(async () => {
+    await f.root.conversationModeStore.exit();
+  });
+  await f.enter();
+  vi.useFakeTimers();
+  f.publish([part]);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(f.synthesize).not.toHaveBeenCalled();
+  expect(f.chat.model.uiParts).toContainEqual(expect.objectContaining({ text: "A result." }));
 });
 
 it("leaving Cake Chat for a Project Session exits voice mode and releases capture", async () => {

@@ -75,6 +75,30 @@ describe("streaming speech playback", () => {
     expect(contexts[0]!.nodes[1]!.startAt).toBe(3 / 24000);
     playback.stop();
   });
+  it("confirms only ended buffers, measures rendered duration and audio-clock gaps, and discards late stop callbacks", async () => {
+    const contexts = webAudio(),
+      playback = createSpeechPlayback(),
+      signal = new AbortController().signal;
+    await playback.start(signal);
+    const ended = vi.fn(),
+      first = vi.fn();
+    await playback.enqueue(audio(Array(240).fill(1)), signal, ended);
+    playback.mark(first);
+    expect(ended).not.toHaveBeenCalled();
+    expect(first).not.toHaveBeenCalled();
+    const ctx = contexts[0]!;
+    ctx.nodes[0]!.end();
+    expect(ended).toHaveBeenCalledWith(10, 0);
+    expect(first).toHaveBeenCalledOnce();
+    ctx.currentTime = 0.03;
+    await playback.enqueue(audio([1]), signal, ended);
+    ctx.nodes[1]!.end();
+    expect(ended.mock.calls[1]?.[1]).toBeCloseTo(20);
+    await playback.enqueue(audio([2]), signal, ended);
+    playback.stop();
+    ctx.nodes[2]!.end();
+    expect(ended).toHaveBeenCalledTimes(2);
+  });
   it("backpressures enqueue to a bounded five-second scheduled-audio window", async () => {
     const contexts = webAudio(),
       playback = createSpeechPlayback(),

@@ -1,4 +1,5 @@
 import { widgetItemPart } from "../../../utils/widget-item-parts";
+import { projectVoiceLines } from "./voice-reply";
 import { visibleTaskAttributionContent } from "./task-attribution-presentation";
 import { parseSkillBlock, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { Tool } from "@earendil-works/pi-ai";
@@ -351,14 +352,19 @@ export function partsFromMessage(
       response = undefined;
       return current;
     };
-    const parts = visibleTaskAttributionContent(
+    const visible = visibleTaskAttributionContent(
       content,
       streaming || stopReason === "aborted" || stopReason === "error",
-    ).flatMap((item, index): UiPart[] => {
+    );
+    const incomplete =
+      stopReason === "aborted" || stopReason === "error" || stopReason === "length";
+    const lines = projectVoiceLines(visible, streaming || incomplete);
+    const parts = visible.flatMap((item, index): UiPart[] => {
       if (typeof item !== "object" || item === null) return [];
       const type = Reflect.get(item, "type");
       if (type === "text") {
-        const text = String(Reflect.get(item, "text") ?? "");
+        const line = lines.get(index);
+        const text = line?.text ?? String(Reflect.get(item, "text") ?? "");
         // Attribution filtering can leave only whitespace; it is not a response surface.
         if (!text.trim()) return [];
         return [
@@ -381,6 +387,8 @@ export function partsFromMessage(
                 ? requestedAt
                 : undefined,
             text,
+            ...(line?.voiceLine ? { voiceLine: line.voiceLine } : null),
+            ...(incomplete && !streaming ? { incompleteResponse: true } : null),
             status: streaming
               ? "streaming"
               : Reflect.get(message, "errorMessage") && !deliberateAbort

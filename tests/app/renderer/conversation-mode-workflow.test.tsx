@@ -8,7 +8,11 @@ import { detectFixtureSpeech } from "../../helpers/speech-detection";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { createLiveMessageProjector } from "../../../src/services/pi/runtime/message-projection";
+import { voiceDiagnosticReport } from "../../../src/renderer/speech/diagnostics";
+import {
+  createLiveMessageProjector,
+  partsFromMessage,
+} from "../../../src/services/pi/runtime/message-projection";
 import { projectConversationDisplay } from "../../../src/services/pi/runtime/conversation-display-projection";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { Client } from "../../../src/renderer/client/Client";
@@ -79,6 +83,7 @@ function fixture(
     synthesize?: Client["speechOutput"]["synthesize"];
     enqueue?: SpeechPlayback["enqueue"];
     drain?: SpeechPlayback["drain"];
+    mark?: SpeechPlayback["mark"];
     microphoneError?: Error;
     openMicrophone?: Microphone["open"];
     streaming?: boolean;
@@ -101,6 +106,7 @@ function fixture(
     start: vi.fn(async () => {}),
     enqueue: vi.fn(options.enqueue ?? (async () => {})),
     drain: vi.fn(options.drain ?? (async () => {})),
+    mark: options.mark,
     stop: vi.fn(),
   };
   const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
@@ -1090,6 +1096,122 @@ describe("Project Session conversation mode", () => {
     await waitFor(() => expect(f.prompt).toHaveBeenCalledTimes(2));
     expect(f.prompt.mock.calls[1]?.[0].responseMode).toBe("text");
   });
+  it("plays a split answer before display details, renders both without controls and reports only actually completed phrases", async () => {
+    const marks: (() => void)[] = [];
+    const buffers: ((duration: number, gap: number) => void)[] = [];
+    using f = fixture({
+      drain: untilAborted,
+      mark: (callback) => marks.push(callback),
+      enqueue: async (_audio, _signal, ended) => {
+        if (ended) buffers.push(ended);
+      },
+    });
+    f.root.speechInputSettingsStore.setDictationSendPhrase("Private dictation command");
+    f.root.speechInputSettingsStore.setDictationVoiceIds(["00000000-0000-4000-8000-000000000777"]);
+    await f.enter();
+    await f.say();
+    const timestamp = Date.now();
+    const publish = (text: string, finished = false) =>
+      f.publish([
+        consumed(),
+        ...partsFromMessage(
+          {
+            role: "assistant",
+            timestamp,
+            content: [
+              { type: "text", text: "<cake-todo>{}</cake-todo>[[ca" },
+              { type: "text", text },
+            ],
+          },
+          finished ? "saved" : "live",
+          !finished,
+          finished ? "original" : undefined,
+        ),
+      ]);
+    publish("ke:ans");
+    expect(document.body.textContent).not.toContain("[[ca");
+    publish("ke:answer]] First sentence. Second sentence. ");
+    await waitFor(() => expect(marks).toHaveLength(2));
+    publish(
+      "ke:answer]] First sentence. Second sentence. \n\n**Visual evidence.**\n\n\`\`\`ts\nsecret()\n\`\`\`",
+      true,
+    );
+    await screen.findByText("Visual evidence.");
+    expect(document.body.textContent).toContain("First sentence.");
+    expect(document.body.textContent).not.toMatch(/\[\[cake|cake-todo/);
+    expect(f.synthesize.mock.calls.map(([input]) => input.text)).toEqual([
+      "First sentence.",
+      "Second sentence.",
+    ]);
+    buffers[0]?.(80, 0);
+    marks[0]?.();
+    buffers[1]?.(80, 24);
+    act(() => f.root.conversationModeStore.interrupt());
+    marks[1]?.();
+    await act(async () => {
+      await f.session.conversationSessionStore.chatStore.submit("Continue");
+    });
+    await waitFor(() => expect(f.prompt).toHaveBeenCalledTimes(2));
+    expect(f.prompt.mock.calls[1]?.[0].responseMode).toEqual({
+      mode: "voice",
+      playback: { status: "interrupted", kind: "answer", phrases: 1, partial: true },
+    });
+    expect(f.abort).not.toHaveBeenCalled();
+    const report = voiceDiagnosticReport();
+    expect(report).not.toMatch(
+      /First sentence|Second sentence|Visual evidence|Recognized speech|10000000-|original|secret\(|"pcm"/,
+    );
+    expect(report).not.toMatch(
+      /dictationVoiceIds|dictationDiscardFilters|dictationSendPhrase|Private dictation command|000000000777/,
+    );
+    const { turns } = JSON.parse(report);
+    expect(turns.at(-2)).toMatchObject({
+      offsetsMs: {
+        vadLastSpeechProxy: expect.any(Number),
+        finalRecognitionStart: expect.any(Number),
+        finalRecognitionEnd: expect.any(Number),
+        submit: expect.any(Number),
+        accepted: expect.any(Number),
+        firstAssistantText: expect.any(Number),
+        interrupted: expect.any(Number),
+      },
+      submitToProjectionProxyMs: expect.any(Number),
+      vadEndToFirstBufferEndProxyMs: expect.any(Number),
+      renderedMs: 160,
+      audioClockGapsMs: 24,
+      outputOffsetsMs: {
+        answer: {
+          firstPhrase: expect.any(Number),
+          firstSynthesis: expect.any(Number),
+          firstAudio: expect.any(Number),
+          firstBufferEnded: expect.any(Number),
+        },
+      },
+    });
+  });
+  it("distinguishes completed playback from pending work without repeating a previous observation", async () => {
+    using f = fixture();
+    await f.enter();
+    f.publish([consumed(), assistant("One answer.", "complete")]);
+    await waitFor(() => expect(f.playback.drain).toHaveBeenCalled());
+    const submit = async () =>
+      act(async () => {
+        const chat = f.session.conversationSessionStore.chatStore;
+        chat.setDraft("Next");
+        await chat.submit();
+      });
+    await submit();
+    expect(f.prompt.mock.calls[0]?.[0].responseMode).toMatchObject({
+      playback: { status: "completed", phrases: 1, partial: false },
+    });
+    f.publish([consumed(), assistant("One answer.", "complete"), consumed("second")]);
+    await submit();
+    expect(f.prompt.mock.calls[1]?.[0].responseMode).toMatchObject({
+      playback: { status: "working", phrases: 0 },
+    });
+    await submit();
+    expect(f.prompt.mock.calls[2]?.[0].responseMode).toBe("voice");
+  });
   it("only new assistant prose is synthesized in phrase order before the full answer completes", async () => {
     using f = fixture();
     await f.enter();
@@ -1362,6 +1484,9 @@ describe("Project Session conversation mode", () => {
     await f.frames(0, 33);
     await waitFor(() => expect(f.prompt).toHaveBeenCalledTimes(1));
     expect(f.prompt.mock.calls[0]![0].text).toBe("Actually change that approach please");
+    expect(f.prompt.mock.calls[0]![0].responseMode).toMatchObject({
+      playback: { status: "interrupted", phrases: 0, partial: false },
+    });
     gate.resolve();
   });
   it("barge-in suppresses the interrupted reply until the next user input is consumed rather than merely queued", async () => {

@@ -84,7 +84,11 @@ export class InlineWidgetStore extends Store<{
   }
 
   /** Read-aloud for inline and attached widgets: one speaking frame at a time. */
+  speechActive = false;
   readonly speech: WidgetSpeech = createWidgetSpeech({
+    activityChanged: (active) => {
+      this.speechActive = active;
+    },
     synthesize: (request, consume, options) =>
       ClientContext.consume(this)!.speechOutput.synthesize(request, consume, options),
     createPlayback: createSpeechPlayback,

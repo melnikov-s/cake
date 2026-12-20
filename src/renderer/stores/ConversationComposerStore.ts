@@ -63,7 +63,7 @@ export interface ConversationComposerStoreProps extends Pick<
   sessionCreationChoice?(): WorktreeDraftChoice;
   editorText?(entryId: string): string | undefined;
   presentationMode?(): ProjectSessionPresentationMode;
-  responseMode?(): ConversationResponseMode;
+  responseMode?(edit?: boolean): ConversationResponseMode;
 }
 
 /** Coordinates draft, queue, pending-session, command, and delivery composer capabilities. */

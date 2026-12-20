@@ -73,6 +73,7 @@ import {
   TaskAttributionDoc,
   TASK_ATTRIBUTION_INSTRUCTIONS,
   PROJECT_WORK_INSTRUCTIONS,
+  PROJECT_VOICE_INSTRUCTIONS,
   prepareProjectWork,
 } from "./durable-task-attribution";
 import { TOPIC_ONLY_INSTRUCTIONS } from "../pi/runtime/task-attribution-presentation";
@@ -208,6 +209,7 @@ export async function createDurableCakeChatRuntime(
       commands.instructions(),
       options.cakeChatTodos ? TASK_ATTRIBUTION_INSTRUCTIONS : TOPIC_ONLY_INSTRUCTIONS,
       projectChat && !scope ? PROJECT_WORK_INSTRUCTIONS : "",
+      projectChat && !scope ? PROJECT_VOICE_INSTRUCTIONS : "",
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -385,11 +387,8 @@ export async function createDurableCakeChatRuntime(
                 )
               : undefined;
           const request =
-            work?.todoId &&
-            envelope.command === "sessions.create" &&
-            envelope.input &&
-            !envelope.input.todoId
-              ? { ...envelope, input: { ...envelope.input, todoId: work.todoId } }
+            work && envelope.input
+              ? { ...envelope, input: work.launchInput(envelope.input) }
               : input;
           const result = await operations.invoke(request, {
             signal,

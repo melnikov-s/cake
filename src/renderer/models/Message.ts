@@ -32,6 +32,9 @@ export class Message extends Model {
   piId: string | undefined;
   renderKey: string | undefined;
   requestedAt: number | undefined;
+  voiceLine: Extract<UiPart, { kind: "text" }>["voiceLine"];
+  backgroundInputId: string | undefined;
+  incompleteResponse: boolean | undefined;
   responseToTurnIds: readonly string[] | undefined;
   text: string | undefined;
   content: string | undefined;
@@ -109,6 +112,9 @@ export class Message extends Model {
         this.piId = part.entryId;
         this.renderKey = part.renderKey;
         this.requestedAt = part.requestedAt;
+        this.voiceLine = part.voiceLine;
+        this.backgroundInputId = part.backgroundInputId;
+        this.incompleteResponse = part.incompleteResponse;
         this.text = part.text;
         this.status = part.status;
         this.deliveryState = part.deliveryState;
@@ -236,6 +242,9 @@ export class Message extends Model {
           entryId: this.piId,
           renderKey: this.renderKey,
           requestedAt: this.requestedAt,
+          ...(this.voiceLine ? { voiceLine: this.voiceLine } : null),
+          ...(this.backgroundInputId ? { backgroundInputId: this.backgroundInputId } : null),
+          ...(this.incompleteResponse ? { incompleteResponse: true } : null),
           ...(this.responseToTurnIds ? { responseToTurnIds: this.responseToTurnIds } : null),
           text: this.text!,
           status: this.status as TextStatus,

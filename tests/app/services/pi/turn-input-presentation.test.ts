@@ -1,6 +1,9 @@
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
-import { addResponseModeReminder } from "../../../../src/contracts/conversations/response-mode-reminders";
+import {
+  addResponseModeReminder,
+  stripResponseModeReminder,
+} from "../../../../src/contracts/conversations/response-mode-reminders";
 import type { InternalInput } from "../../../../src/contracts/conversations/internal-input";
 import {
   projectPendingInputParts,
@@ -49,6 +52,50 @@ describe("turn input presentation", () => {
         delivery: "prompt",
       }),
     ).toBe("Next input");
+  });
+
+  it("captures voice playback once at admission without changing a recovered queue row or repeating style guidance", () => {
+    const sessionManager = SessionManager.inMemory("/project");
+    const input = {
+      session: {
+        sessionManager,
+        isStreaming: true,
+        getSteeringMessages: () => [],
+        getFollowUpMessages: () => [],
+      },
+      heldInputs: [],
+      busy: true,
+      internalInput: () => undefined,
+      text: "Continue",
+      attachments: [],
+      delivery: "follow-up" as const,
+    };
+    const playback = { kind: "answer", status: "interrupted", phrases: 1, partial: true } as const;
+    const content = turnInputContent({ ...input, responseMode: { mode: "voice", playback } });
+    expect(content).toContain("confirmed through 1 full phrases and part of the next");
+    const hint = "[Image converted from image/heic to image/png.]";
+    expect(stripResponseModeReminder(content + "\n\n" + hint)).toBe("Continue\n\n" + hint);
+    sessionManager.appendMessage({ role: "user", content, timestamp: 1 });
+    expect(turnInputContent({ ...input, responseMode: "voice" })).toBe("Continue");
+    expect(turnInputContent({ ...input, responseMode: "text" })).toBe(
+      addResponseModeReminder("Continue", "text"),
+    );
+    const rows = projectPendingInputParts(
+      {
+        steering: [],
+        "follow-up": [
+          {
+            content,
+            text: "Continue",
+            itemId: "a",
+            attachments: [],
+            renderUserMessageAsMarkdown: false,
+          },
+        ],
+      },
+      () => undefined,
+    );
+    expect(JSON.stringify(rows)).not.toContain("playback");
   });
 
   it("leaves slash command input undecorated even when queued styles differ", () => {

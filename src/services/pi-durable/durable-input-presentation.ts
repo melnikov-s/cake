@@ -24,7 +24,9 @@ import { addPresentationModeReminder } from "../../contracts/conversations/prese
 import { SubagentReportOrigin } from "../../contracts/subagents/subagent-data";
 import {
   addResponseModeReminder,
-  ConversationResponseMode,
+  ResponseStyle,
+  type VoicePlayback,
+  addPlaybackObservation,
 } from "../../contracts/conversations/response-mode-reminders";
 
 /** Captured at admission: explicit selection wins over per-turn inference. */
@@ -62,7 +64,7 @@ const Presentation = Schema.Struct({
   imageNames: Schema.Array(Schema.String),
   subagentReport: Schema.optionalKey(SubagentReportOrigin),
   /** Effective response mode of this input; absent on inputs admitted before voice support. */
-  responseMode: Schema.optionalKey(ConversationResponseMode),
+  responseMode: Schema.optionalKey(ResponseStyle),
   presentationMode: Schema.optionalKey(ProjectSessionPresentationMode),
   artifactTarget: Schema.optionalKey(Schema.Boolean),
   taskContext: Schema.optionalKey(DurableTaskContext),
@@ -77,7 +79,8 @@ const prefix = /^<cake-input-presentation>([^\n]*)<\/cake-input-presentation>\n/
 
 /** Response mode recorded with an input, and whether its model text carries the transition reminder. */
 export interface DurableInputResponse {
-  readonly mode: ConversationResponseMode;
+  readonly mode: ResponseStyle;
+  readonly playback?: VoicePlayback;
   readonly remind: boolean;
 }
 
@@ -127,7 +130,7 @@ export function durableInputText(
   };
   // Presentation guidance starts the body; response guidance ends it. These are
   // the existing injection boundaries the shared projection reads as context pills.
-  return `<cake-input-presentation>${JSON.stringify(metadata).replaceAll("<", "\\u003c")}</cake-input-presentation>\n${response.remind ? addResponseModeReminder(presented, response.mode) : presented}`;
+  return `<cake-input-presentation>${JSON.stringify(metadata).replaceAll("<", "\\u003c")}</cake-input-presentation>\n${addPlaybackObservation(response.remind ? addResponseModeReminder(presented, response.mode) : presented, response.playback)}`;
 }
 
 export function durableInputPresentation(value: string) {

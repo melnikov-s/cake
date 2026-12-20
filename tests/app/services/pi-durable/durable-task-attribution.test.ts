@@ -85,7 +85,7 @@ const metadata = (turnId: string, todoId: string | null) =>
 async function fixture(
   database?: string,
   attach?: AttachTodoResponse,
-  projectWork?: "create" | "automatic" | "reuse" | "lookup",
+  projectWork?: "create" | "automatic" | "reuse" | "lookup" | "fork",
 ) {
   let decision: string | null | undefined = A;
   let response: ((request: Context, index: number) => AssistantMessage) | undefined;
@@ -100,6 +100,7 @@ async function fixture(
       ),
   );
   const classify = vi.spyOn(f.models, "completeSimple");
+  const launches: Record<string, unknown>[] = [];
   const registry = createRegistry();
   const tool = defineTool({
     name: "create_task",
@@ -108,7 +109,12 @@ async function fixture(
     replay: "safe",
     execute: async () => {
       if (projectWork) {
-        const command = projectWork === "create" ? "todos.create" : "sessions.create";
+        const command =
+          projectWork === "create"
+            ? "todos.create"
+            : projectWork === "fork"
+              ? "sessions.fork"
+              : "sessions.create";
         const work = await prepareProjectWork(
           engine.root,
           engine.harness,
@@ -116,6 +122,12 @@ async function fixture(
           () => items,
           command,
         );
+        if (work && projectWork === "fork") {
+          launches.push(
+            work.launchInput({ name: "Startup" }),
+            work.launchInput({ name: "Review", resultDelivery: "notification" }),
+          );
+        }
         if (projectWork === "create") {
           items.push(todo(B));
           await work?.bind({ id: B, committed: true });
@@ -252,6 +264,7 @@ async function fixture(
     ...f,
     engine,
     classify,
+    launches,
     submit,
     openAttention,
     openDiscussion,
@@ -732,6 +745,89 @@ it("projects a newly admitted input pending while an old group exists, even befo
   expect(
     (await f.page()).parts.findLast((part) => part.kind === "text" && part.role === "user"),
   ).toMatchObject({ taskTodoId: B });
+});
+
+it("keeps an investigation asynchronous on a placed Project Chat voice input, accepts unrelated questions, then projects the worker continuation once", async () => {
+  const f = await fixture(undefined, undefined, "fork");
+  f.setResponse((request, index) => {
+    const turn = turnIds(request).at(-1)!;
+    if (index === 1 || index === 5)
+      return durableAnswer("", [
+        {
+          type: "text",
+          text:
+            metadata(turn, A) +
+            (index === 1 ? "[[cake:ack]] I'll check startup." : "Checking startup."),
+        },
+        { type: "toolCall", id: "investigate-" + index, name: "create_task", arguments: {} },
+      ]);
+    if (index === 3)
+      return durableAnswer(
+        metadata(turn, null) + "[[cake:answer]] It's Tuesday.\nCalendar details.",
+      );
+    if (index === 4)
+      return durableAnswer("[[cake:result]] Startup waits on indexing.\nEvidence and next steps.");
+    return durableAnswer(index === 2 ? "[[cake:display]] Startup is running." : "Started.");
+  });
+  const submit = async (text: string, id: string, report = false, voice = true) => {
+    const content = durableInputText(
+      text,
+      [],
+      false,
+      false,
+      report
+        ? {
+            handleId: A,
+            task: "Startup",
+            status: "complete",
+            fastMode: false,
+            resolvedModel: {
+              requested: "current",
+              source: "current",
+              provider: "fixture",
+              modelId: "fixture",
+              thinkingLevel: "off",
+              fallbacks: [],
+            },
+          }
+        : undefined,
+      { mode: voice ? "voice" : "text", remind: !report },
+      undefined,
+      undefined,
+      false,
+      report ? undefined : f.engine.root.id,
+    );
+    const admission = await f.engine.root.submit(
+      { type: "input", content, requestId: id, whenBusy: "followUp" },
+      context,
+    );
+    expect((await admission.wait(context)).status).toBe("done");
+  };
+  await submit("Investigate startup", "slow");
+  expect(f.launches).toEqual([
+    { name: "Startup", resultDelivery: "reply" },
+    { name: "Review", resultDelivery: "notification" },
+  ]);
+  await submit("What day is it?", "quick");
+  expect((await f.page()).parts.at(-1)).toMatchObject({
+    voiceLine: "answer",
+    text: "It's Tuesday.\nCalendar details.",
+  });
+  await submit("Indexing evidence", "report", true);
+  await submit("Indexing evidence", "report", true);
+  const parts = (await f.page()).parts.filter((p) => p.kind === "text" && p.role === "assistant");
+  expect(parts).toHaveLength(4);
+  expect(parts[0]).toMatchObject({ voiceLine: "ack", text: "I'll check startup.", taskTodoId: A });
+  expect(parts.at(-1)).toMatchObject({
+    backgroundInputId: expect.any(String),
+    voiceLine: "result",
+    text: "Startup waits on indexing.\nEvidence and next steps.",
+  });
+  expect(JSON.stringify(parts)).not.toMatch(/cake-todo|\[\[cake:/);
+  expect(f.requests).toHaveLength(4);
+  expect(f.classify).not.toHaveBeenCalled();
+  await submit("Check startup in text", "text", false, false);
+  expect(f.launches[2]).toEqual({ name: "Startup" });
 });
 
 it.each(["create", "automatic", "reuse", "lookup"] as const)(

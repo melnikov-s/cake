@@ -8,6 +8,7 @@ import { stripResponseModeReminder } from "../../../contracts/conversations/resp
 import { stripPresentationModeReminder } from "../../../contracts/conversations/presentation-mode-reminders";
 import { jsonValueSchema } from "../../../contracts/serialization/json-contract";
 import { textFromContent } from "./tool-projection";
+import { assistantDisplayText } from "./voice-reply";
 import {
   toolPruneEntryType,
   toolPruneMarkerSchema,
@@ -49,7 +50,13 @@ function projectEntry(entry: SessionEntry, active: boolean): MutableHistoryEntry
     }
     base.role = message.role;
     base.text = stripResponseModeReminder(
-      stripPresentationModeReminder("content" in message ? textFromContent(message.content) : ""),
+      stripPresentationModeReminder(
+        message.role === "assistant"
+          ? assistantDisplayText(message.content)
+          : "content" in message
+            ? textFromContent(message.content)
+            : "",
+      ),
     );
     if (message.role === "bashExecution") {
       tools.push({ name: "bash", arguments: message.command });
