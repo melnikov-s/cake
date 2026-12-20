@@ -47,6 +47,7 @@ export const validationCommands = {
         "src",
         "tests/fixtures/scripted-integration.ts",
         "tests/fixtures/queued-integration.ts",
+        "tests/fixtures/rich-integration.ts",
       ],
     ],
   },

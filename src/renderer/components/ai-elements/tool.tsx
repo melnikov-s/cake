@@ -237,7 +237,11 @@ export const Tool = observer(function Tool({
           <DisclosureTrigger
             className={cn("flex-1 select-text", path && "min-w-max")}
             title={title}
-            subtitle={part.nestedCalls ? `${part.nestedCalls.calls.length} tool calls` : undefined}
+            subtitle={
+              part.nestedCalls
+                ? `${part.nestedCalls.calls.length} tool call${part.nestedCalls.calls.length === 1 ? "" : "s"}`
+                : undefined
+            }
             showChevron={false}
             status={
               part.state === "running"

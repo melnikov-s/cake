@@ -11,7 +11,7 @@ import type {
 import { artifactPointerSchema } from "../../contracts/artifacts/artifact-contract";
 import type {
   CakeIntegration,
-  IntegrationEvent,
+  IntegrationObservation,
   IntegrationHost,
   IntegrationInput,
   IntegrationSnapshot,
@@ -27,7 +27,12 @@ import type {
 import type { RuntimeRecoveryInput } from "../storage/RuntimeRecoveryStorage";
 import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
 import { run, runtimeError, sessionCommands, unsupported } from "./commands";
-import { PresentationEvent, projectSnapshot } from "./projection";
+import {
+  completedReply,
+  integrationMessages,
+  projectActivity,
+  projectSnapshot,
+} from "./projection";
 import { toJsonValue } from "../../utils/to-json-value";
 
 const object = <A>(value: A) => Schema.decodeUnknownSync(Schema.JsonObject)(toJsonValue(value));
@@ -57,7 +62,7 @@ function sdkInput(input: Admission): IntegrationInput {
     delivery,
     text,
     metadata: object(metadata),
-    ...(attachments.length ? { attachments: attachments.map(object) } : null),
+    ...(attachments.length ? { attachments } : null),
   };
 }
 interface OpenContext {
@@ -87,7 +92,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   let capabilities = integration.capabilities;
   const updates = yield* PubSub.unbounded<SessionRuntimeUpdate>();
   const lifecycle = yield* PubSub.unbounded<ConversationLifecycle>();
-  const events = yield* Queue.unbounded<IntegrationEvent>();
+  const events = yield* Queue.unbounded<IntegrationObservation>();
   const turns = new Map<string, { lease?: Scope.Closeable; sender?: string; stop?: TurnStop }>();
   const admissions = yield* Semaphore.make(1);
   if (retain)
@@ -110,7 +115,13 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     value: IntegrationSnapshot,
     queue?: readonly IntegrationInput[],
   ): ConversationSnapshot =>
-    projectSnapshot({ ...binding, sessionId }, value, capabilities, runtime.cwd, queue);
+    projectSnapshot(
+      { ...binding, sessionId },
+      value.cursor && !session.history ? { ...value, cursor: undefined } : value,
+      capabilities,
+      runtime.cwd,
+      queue,
+    );
   const hydrate = (value: IntegrationSnapshot) => {
     executingIds = value.activeTurnIds ?? (value.streaming ? active() : []);
     status = { ...status, streaming: value.streaming, pending: turns.size > 0 };
@@ -166,23 +177,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         Effect.catch((error) => Effect.logError("Queue projection refresh failed", error)),
       )
     : Effect.void;
-  const presentation = (raw: Extract<IntegrationEvent, { type: "presentation" }>["event"]) => {
-    const event = Schema.decodeUnknownSync(PresentationEvent)(raw);
-    if (event.type === "snapshot-updated")
-      return {
-        ...event,
-        snapshot: {
-          ...event.snapshot,
-          sessionId,
-          ...(retain
-            ? { integration: integrationId, integrationCapabilities: capabilities ?? {} }
-            : null),
-        },
-      };
-    return { ...event, sessionId };
-  };
-  const publish = Effect.fn("Integrations.publish")(function* (event: IntegrationEvent) {
+  const publish = Effect.fn("Integrations.publish")(function* (event: IntegrationObservation) {
     switch (event.type) {
+      case "snapshot-updated":
       case "snapshot": {
         const snapshot = yield* run("snapshot", () => projectLive(event.snapshot));
         if (status.streaming !== snapshot.streaming)
@@ -194,15 +191,37 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         hydrate(event.snapshot);
         yield* PubSub.publish(updates, {
           _tag: "Event",
-          event: { type: "snapshot-updated", snapshot },
+          event: {
+            type: "snapshot-updated",
+            snapshot,
+            ...(event.type === "snapshot-updated" && event.projectionRevision !== undefined
+              ? { projectionRevision: event.projectionRevision }
+              : null),
+          },
         });
         return;
       }
-      case "presentation": {
+      case "lifecycle":
+      case "turn-accepted":
+        // Admission belongs to the host for independently submitted turns.
+        return;
+      case "streaming":
+      case "part-updated":
+      case "part-removed":
+      case "usage-updated":
+      case "extension-ui": {
         const value = yield* Effect.try({
-          try: () => presentation(event.event),
+          try: () => projectActivity(sessionId, event, false),
           catch: (error) => runtimeError("event", error),
         });
+        if (value.type === "streaming" && status.streaming !== value.streaming) {
+          hydrate({ messages: [], streaming: value.streaming });
+          yield* PubSub.publish(lifecycle, {
+            _tag: "StreamingChanged",
+            sessionId,
+            streaming: value.streaming,
+          });
+        }
         yield* PubSub.publish(updates, { _tag: "Event", event: value });
         return;
       }
@@ -214,8 +233,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         yield* PubSub.shutdown(lifecycle);
         return;
       }
+      case "turn-settled":
       case "settled": {
-        const { turnId, outcome, message, result } = event;
+        const { turnId, outcome, message } = event;
+        const result = event.type === "settled" ? event.result : undefined;
         if (outcomes.has(turnId)) return;
         const turn = yield* admissions.withPermit(Effect.sync(() => turns.get(turnId)));
         if (!turn) return;
@@ -264,7 +285,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           const current = hydrate(yield* run("snapshot", () => session.snapshot()));
           yield* storage.updateMetadata(sessionId, {
             modifiedAt: lastCompletedAt,
-            messageCount: current.messages.length,
+            messageCount: integrationMessages(current).length,
           });
           yield* changed;
         });
@@ -316,18 +337,16 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       const state = hydrate(yield* run("reconnect", () => session.snapshot()));
       for (const id of turns.keys()) {
         if (executingIds.includes(id)) continue;
-        const result = state.messages.findLast(
-          (item) => item.role === "assistant" && item.turnId === id,
-        );
+        const result = completedReply(state, id);
         const receipt = yield* run("receipt", async () => session.receipt?.(id));
         if (receipt === "canceled")
           yield* Queue.offer(events, { type: "settled", turnId: id, outcome: "aborted" });
-        else if (receipt === "consumed" && result && !state.streaming)
+        else if (receipt === "consumed" && result !== undefined && !state.streaming)
           yield* Queue.offer(events, {
             type: "settled",
             turnId: id,
             outcome: "complete",
-            result: result.text,
+            result,
           });
       }
     }
@@ -357,9 +376,13 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
               try: (): SessionRuntimeUpdate => {
                 if (event.type === "snapshot")
                   return { _tag: "Snapshot", snapshot: project(event.snapshot) };
-                if (event.type === "presentation")
-                  return { _tag: "Event", event: presentation(event.event) };
-                throw new Error(event.message ?? "Unexpected event");
+                if (event.type === "snapshot-updated")
+                  return { _tag: "Event", event: { ...event, snapshot: project(event.snapshot) } };
+                if (event.type === "disconnected" || event.type === "settled")
+                  throw new Error(event.message ?? "Unexpected event");
+                if (event.type === "lifecycle")
+                  throw new Error("Unexpected lifecycle event on update feed");
+                return { _tag: "Event", event: projectActivity(sessionId, event, true) };
               },
               catch: (error) => runtimeError("updates", error),
             }),
@@ -377,7 +400,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       ? feed("lifecycle").pipe(
           Stream.mapEffect((event) =>
             Schema.decodeUnknownEffect(ConversationLifecycle)(
-              event.type === "presentation" ? event.event : undefined,
+              event.type === "lifecycle" ? event.event : undefined,
             ),
           ),
           Stream.mapError((error) => runtimeError("lifecycle", error)),

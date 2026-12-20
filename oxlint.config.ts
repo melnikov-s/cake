@@ -83,7 +83,11 @@ export default defineConfig({
       },
     },
     {
-      files: ["tests/fixtures/scripted-integration.ts", "tests/fixtures/queued-integration.ts"],
+      files: [
+        "tests/fixtures/scripted-integration.ts",
+        "tests/fixtures/queued-integration.ts",
+        "tests/fixtures/rich-integration.ts",
+      ],
       rules: {
         "no-restricted-imports": [
           "error",

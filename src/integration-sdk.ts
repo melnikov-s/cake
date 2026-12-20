@@ -149,7 +149,7 @@ export interface IntegrationInput {
   readonly turnId: string;
   readonly text: string;
   readonly delivery: "prompt" | "steer" | "follow-up";
-  readonly attachments?: readonly Options[];
+  readonly attachments?: readonly IntegrationAttachment[];
   readonly metadata?: Options;
 }
 export type InputReceipt = "pending" | "consumed" | "canceled";
@@ -160,20 +160,322 @@ export interface IntegrationMessage {
   readonly turnId?: string;
   readonly timestamp?: number;
 }
+export interface IntegrationSourcePosition {
+  readonly line: number;
+  readonly column?: number;
+}
+export interface IntegrationSourceRange {
+  readonly start: IntegrationSourcePosition;
+  readonly end?: IntegrationSourcePosition;
+}
+export interface IntegrationSourceLocation {
+  readonly path: string;
+  readonly view?: "changes";
+  readonly side?: "before" | "after";
+  readonly base?: string;
+  readonly revision?: string;
+  readonly range?: IntegrationSourceRange;
+  readonly ranges?: readonly IntegrationSourceRange[];
+}
+export interface IntegrationAnnotation {
+  readonly id: string;
+  readonly messageId: string;
+  readonly artifactId?: string;
+  readonly entryId?: string;
+  readonly selectedText: string;
+  readonly startOffset: number;
+  readonly endOffset: number;
+  readonly contextBefore: string;
+  readonly contextAfter: string;
+  readonly comment?: string;
+}
+export interface IntegrationInputReference {
+  readonly kind: "input";
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly byteLength: number;
+}
+interface IntegrationWidgetItem {
+  readonly itemId: string;
+  readonly data?: Json;
+  readonly widget: {
+    readonly lineageId: string;
+    readonly revision: number;
+    readonly title?: string;
+  };
+}
+/** Input data comes from the host. Paths are backend-local; do not send to a remote service without permission. */
+export type IntegrationAttachment =
+  | IntegrationInputReference
+  | { readonly kind: "forwarded-input"; readonly name: string; readonly reference: string }
+  | ({ readonly inputReference?: IntegrationInputReference } & (
+      | { readonly kind: "text"; readonly name: string; readonly text: string }
+      | { readonly kind: "file"; readonly name: string; readonly path: string }
+      | {
+          readonly kind: "image";
+          readonly name: string;
+          readonly mimeType: string;
+          readonly data: string;
+          readonly originalPath?: string;
+        }
+      | {
+          readonly kind: "source";
+          readonly name: string;
+          readonly location: IntegrationSourceLocation;
+          readonly selectedText?: string;
+          readonly comment?: string;
+          readonly document?: {
+            readonly uri: string;
+            readonly side: "before" | "after";
+            readonly range: IntegrationSourceRange;
+          };
+        }
+      | {
+          readonly kind: "browser";
+          readonly name: string;
+          readonly url: string;
+          readonly tagName: string;
+          readonly selector: string;
+          readonly outerHTML: string;
+          readonly text: string;
+        }
+      | { readonly kind: "annotation"; readonly annotations: readonly IntegrationAnnotation[] }
+      | ({ readonly kind: "widget-item"; readonly name: string } & IntegrationWidgetItem)
+    ));
+export type IntegrationOutputContent =
+  | { readonly type: "text"; readonly text: string }
+  | {
+      readonly type: "image";
+      readonly mimeType: string;
+      /** Base64 without a data URL prefix. */ readonly data: string;
+    };
+export interface IntegrationToolActivity {
+  readonly name: string;
+  readonly command?: string;
+  /** Display arguments, usually JSON.stringify(args), or a growing string while inputStreaming. */
+  readonly input: string;
+  readonly output?: string;
+  readonly outputContent?: readonly IntegrationOutputContent[];
+  readonly filePath?: string;
+  /** Unified diff. */
+  readonly diff?: string;
+  readonly state: "approval" | "running" | "success" | "error" | "denied" | "interrupted";
+  readonly durationMs?: number;
+}
+export interface IntegrationNestedTool extends IntegrationToolActivity {
+  readonly id: string;
+  readonly outputAvailability: "live" | "unavailable";
+  readonly inputUnavailable?: boolean;
+  readonly argumentsBytes?: number;
+  readonly errorSummary?: string;
+}
+export interface IntegrationResponse {
+  readonly provider: string;
+  readonly modelId: string;
+  readonly retention: "short" | "long";
+  readonly requestedAt: number;
+  readonly inputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+}
+interface IntegrationWorkLog {
+  readonly origin?: "compacted";
+}
+/** Stable, ordered display units. Reuse the same id when updating a part or restoring history. */
+export type IntegrationPart = { readonly id: string; readonly originalHistory?: boolean } & (
+  | {
+      readonly kind: "text";
+      readonly role: "user" | "assistant";
+      /** Original user input identity, separate from the native message and display IDs. */
+      readonly turnId?: string;
+      readonly text: string;
+      readonly status: "streaming" | "complete" | "error";
+      readonly entryId?: string;
+      readonly renderKey?: string;
+      readonly renderAs?: "markdown";
+      readonly requestedAt?: number;
+      readonly responseToTurnIds?: readonly string[];
+      readonly response?: IntegrationResponse;
+    }
+  | { readonly kind: "context"; readonly title: string; readonly text: string }
+  | {
+      readonly kind: "skill";
+      readonly name: string;
+      readonly content: string;
+      readonly entryId?: string;
+      readonly renderKey?: string;
+    }
+  | (IntegrationWorkLog & {
+      /** Only summaries the provider makes visible to users. */ readonly kind: "reasoning";
+      readonly text: string;
+      readonly status: "streaming" | "complete";
+      readonly response?: IntegrationResponse;
+    })
+  | (IntegrationWorkLog & {
+      readonly kind: "command";
+      readonly command: string;
+      readonly output: string;
+      readonly excludeFromContext: boolean;
+      readonly state: "running" | "success" | "error";
+    })
+  | (IntegrationWorkLog &
+      IntegrationToolActivity & {
+        readonly kind: "tool";
+        readonly inputStreaming?: boolean;
+        readonly startedAt?: number | null;
+        readonly nestedCalls?: {
+          readonly calls: readonly IntegrationNestedTool[];
+          readonly complete?: boolean;
+        };
+        readonly response?: IntegrationResponse;
+      })
+  | {
+      readonly kind: "attachment";
+      readonly name: string;
+      readonly mediaType: string;
+      readonly attachmentKind: "file" | "image" | "source" | "browser" | "widget-item";
+      readonly data?: string;
+      readonly location?: IntegrationSourceLocation;
+      readonly selectedText?: string;
+      readonly comment?: string;
+      readonly url?: string;
+      readonly tagName?: string;
+      readonly selector?: string;
+      readonly outerHTML?: string;
+      readonly browserText?: string;
+      readonly widgetItem?: IntegrationWidgetItem;
+      readonly inputReference?: IntegrationInputReference;
+    }
+  | { readonly kind: "annotation"; readonly annotations: readonly IntegrationAnnotation[] }
+  | {
+      readonly kind: "notice";
+      readonly tone: "info" | "warning" | "error";
+      readonly title: string;
+      readonly detail?: string;
+      readonly retryAt?: number;
+      readonly stopSource?: { readonly title: string; readonly href: string };
+    }
+  | {
+      readonly kind: "review-run";
+      readonly operationId: string;
+      readonly threadIds: readonly string[];
+      readonly commentCount: number;
+      readonly status: "running" | "complete" | "error";
+    }
+  | {
+      readonly kind: "compaction";
+      readonly summary: string;
+      readonly tokensBefore: number;
+      readonly firstKeptEntryId?: string;
+    }
+);
+export interface IntegrationContextMetadata {
+  readonly estimatedTokens: number;
+  readonly lastModelActivityAt?: string;
+  readonly cacheObservation?: {
+    readonly provider: string;
+    readonly observedAt: string;
+    readonly readTokens: number;
+    readonly writeTokens: number;
+    readonly write1hTokens?: number;
+  };
+}
+export interface IntegrationUsage {
+  readonly tokens: {
+    readonly input: number;
+    readonly output: number;
+    readonly cacheRead: number;
+    readonly cacheWrite: number;
+    readonly total: number;
+  };
+  /** Cumulative session cost in USD. */
+  readonly cost: number;
+  readonly context?: {
+    readonly tokens: number | null;
+    readonly contextWindow: number;
+    readonly percent: number | null;
+  };
+}
+export interface IntegrationExtensionUi {
+  readonly title?: string;
+  readonly statuses: readonly { readonly key: string; readonly text: string }[];
+}
+export type IntegrationExtensionEvent =
+  | { readonly kind: "status"; readonly key: string; readonly text?: string }
+  | { readonly kind: "title"; readonly title: string }
+  | {
+      readonly kind: "diagnostic";
+      readonly diagnostic: {
+        readonly id: string;
+        readonly severity: "info" | "warning" | "error";
+        readonly source: "extension" | "skill" | "prompt" | "package" | "compatibility" | "runtime";
+        readonly message: string;
+        readonly path?: string;
+        readonly method?: string;
+      };
+    };
+export type IntegrationActivityEvent =
+  | {
+      readonly type: "part-updated";
+      readonly part: IntegrationPart;
+      readonly projectionRevision?: number;
+    }
+  | { readonly type: "part-removed"; readonly partId: string }
+  | { readonly type: "streaming"; readonly streaming: boolean }
+  | {
+      readonly type: "usage-updated";
+      readonly usage: IntegrationUsage;
+      readonly diagnostics?: readonly string[];
+      readonly projectionRevision?: number;
+    }
+  | { readonly type: "extension-ui"; readonly event: IntegrationExtensionEvent }
+  | {
+      readonly type: "snapshot-updated";
+      readonly snapshot: IntegrationSnapshot;
+      readonly projectionRevision?: number;
+    };
+export type IntegrationLifecycle =
+  | {
+      readonly _tag: "Runtime";
+      readonly sessionId: string;
+      readonly ready: boolean;
+      readonly streaming: boolean;
+      readonly activeTurnIds: readonly string[];
+    }
+  | { readonly _tag: "StreamingChanged"; readonly sessionId: string; readonly streaming: boolean }
+  | {
+      readonly _tag: "TurnAccepted";
+      readonly sessionId: string;
+      readonly turnId: string;
+      readonly delivery: string;
+    }
+  | {
+      readonly _tag: "TurnSettled";
+      readonly sessionId: string;
+      readonly turnId: string;
+      readonly outcome: "complete" | "failed" | "aborted";
+      readonly message?: string;
+      readonly stopped?: boolean;
+    };
 export interface IntegrationSnapshot {
   readonly messages: readonly IntegrationMessage[];
-  /** Optional rich Cake rendering (parts, extension UI, usage). Cake validates before projection. */
-  readonly presentation?: Options;
+  /** When present these replace messages for display. Keep recoverable originals in messages or use text parts with entryId and responseToTurnIds. */
+  readonly parts?: readonly IntegrationPart[];
+  readonly usage?: IntegrationUsage;
+  readonly contextMetadata?: IntegrationContextMetadata;
+  readonly diagnostics?: readonly string[];
+  readonly extensionUi?: IntegrationExtensionUi;
   readonly streaming: boolean;
   readonly title?: string;
-  readonly model?: ModelSelection;
+  readonly model?: ModelSelection & { readonly name?: string };
   readonly cursor?: string;
   readonly activeTurnIds?: readonly string[];
   /** Include the live pause state when queue.pause is supported. */
   readonly queuePaused?: boolean;
 }
 export type IntegrationEvent =
-  | { readonly type: "presentation"; readonly event: Options }
+  | IntegrationActivityEvent
   | { readonly type: "snapshot"; readonly snapshot: IntegrationSnapshot }
   | {
       readonly type: "settled";
@@ -183,6 +485,31 @@ export type IntegrationEvent =
       readonly result?: string;
     }
   | { readonly type: "disconnected"; readonly message: string };
+/** Observers may also report runtime facts on a host-managed lifecycle feed.
+ * These are not submissions or commands; emit ordinary session events via request.emit. */
+export type IntegrationObservation =
+  | IntegrationEvent
+  /** Only an already-registered host companion can receive state. Never registers code. */
+  | {
+      readonly type: "extension-ui";
+      readonly event:
+        | IntegrationExtensionEvent
+        | { readonly kind: "companion-state"; readonly id: string; readonly state: Json };
+    }
+  /** Independently observed lifecycle facts. Use settled for work submitted through the host. */
+  | { readonly type: "lifecycle"; readonly event: IntegrationLifecycle }
+  | {
+      readonly type: "turn-accepted";
+      readonly turnId: string;
+      readonly delivery: IntegrationInput["delivery"];
+    }
+  | {
+      readonly type: "turn-settled";
+      readonly turnId: string;
+      readonly outcome: "complete" | "failed" | "aborted";
+      readonly stopped?: boolean;
+      readonly message?: string;
+    };
 /** One owner. Return only inputs that have not been consumed, with the same IDs as submit.
  * Emit a snapshot when the queue changes independently, and settled/aborted for withdrawn inputs. */
 export interface IntegrationQueue {
@@ -199,7 +526,10 @@ export interface IntegrationSession {
   /** Resolved native identity when the host did not request a specific session. */
   readonly nativeRef?: string;
   /** Lazy feeds are an alternative to host.emit. Subscribe before yielding the initial state. */
-  observe?(channel: "updates" | "lifecycle", signal: AbortSignal): AsyncIterable<IntegrationEvent>;
+  observe?(
+    channel: "updates" | "lifecycle",
+    signal: AbortSignal,
+  ): AsyncIterable<IntegrationObservation>;
   /** Optional integration-specific extensions, distinct from standard session capabilities. */
   readonly extensions?: readonly string[];
   invoke?(
@@ -227,6 +557,12 @@ export interface IntegrationSession {
   }>;
 }
 export interface IntegrationHistory {
+  /** Read a page of archived history without opening a live session. */
+  page?(
+    binding: SessionBinding,
+    workingDirectory: string,
+    cursor: string,
+  ): Promise<IntegrationSnapshot>;
   listMessages?(binding: SessionBinding, workingDirectory: string, query: Options): Promise<Json>;
   readMessage?(binding: SessionBinding, workingDirectory: string, query: Options): Promise<Json>;
   fork?(
@@ -247,7 +583,11 @@ export interface IntegrationHistory {
     readonly title?: string;
     readonly createdAt?: string;
     readonly modifiedAt?: string;
-    readonly presentation?: Options;
+    readonly messageCount?: number;
+    readonly parentSessionId?: string;
+    readonly resolved?: boolean;
+    readonly draft?: boolean;
+    readonly contextMetadata?: IntegrationContextMetadata;
   }>;
   receipt?(
     binding: SessionBinding,

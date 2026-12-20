@@ -364,7 +364,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       },
       withdrawQueuedPrompt: async (partId) => {
         await this.client.sessionChats.removeQueuedMessage(
-          { sessionId: this.sessionId, partId },
+          { sessionId: this.sessionId, partId: this.queueTarget(partId) },
           { signal: this.signal },
         );
       },
@@ -531,12 +531,18 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     }
   }
 
+  /** Queue rows have their own display namespace; public queue operations use turn IDs. */
+  private queueTarget(partId: string) {
+    if (this.configurationStore.integration === "pi") return partId;
+    return this.runtimeQueuedPrompts.find((row) => row.id === partId)?.turnId ?? partId;
+  }
+
   private async stopAndSendQueuedPrompt(partId: string) {
     try {
       await this.client.sessionChats.sendQueuedMessageNow(
         {
           sessionId: this.sessionId,
-          partId,
+          partId: this.queueTarget(partId),
         },
         { signal: this.signal },
       );
@@ -571,7 +577,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       return false;
     try {
       await this.client.sessionChats.updateQueuedMessage(
-        { sessionId: this.sessionId, partId: id, text },
+        { sessionId: this.sessionId, partId: this.queueTarget(id), text },
         { signal: this.signal },
       );
       return true;
@@ -587,7 +593,10 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
         ? this.client.sessionChats.removeQueuedMessage
         : this.client.sessionChats.steerQueuedMessage;
     try {
-      await command({ sessionId: this.sessionId, partId }, { signal: this.signal });
+      await command(
+        { sessionId: this.sessionId, partId: this.queueTarget(partId) },
+        { signal: this.signal },
+      );
       return true;
     } catch (error) {
       if (!this.signal.aborted) this.composerStore.reportError(error, "Queued prompt");

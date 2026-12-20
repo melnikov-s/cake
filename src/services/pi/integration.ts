@@ -3,7 +3,7 @@ import { SessionChatConfiguration } from "../../contracts/conversations/conversa
 import { TurnStop } from "../../contracts/conversations/turn-stop";
 import type {
   CakeIntegration,
-  IntegrationEvent,
+  IntegrationObservation,
   IntegrationInput,
   IntegrationQueue,
   IntegrationSession,
@@ -103,7 +103,7 @@ function observe(handle: CakeSessionHandle, channel: "updates" | "lifecycle", si
   const events =
     channel === "updates"
       ? handle.updates.pipe(
-          Stream.map((update): IntegrationEvent => {
+          Stream.map((update): IntegrationObservation => {
             if (update._tag === "Snapshot")
               return { type: "snapshot", snapshot: piSnapshot(update.snapshot) };
             const { event } = update;
@@ -113,7 +113,7 @@ function observe(handle: CakeSessionHandle, channel: "updates" | "lifecycle", si
           }),
         )
       : handle.lifecycle.pipe(
-          Stream.map((event): IntegrationEvent => ({
+          Stream.map((event): IntegrationObservation => ({
             type: "lifecycle",
             event,
           })),

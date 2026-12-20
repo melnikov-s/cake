@@ -1,13 +1,19 @@
 import queuedIntegration from "../../../fixtures/queued-integration";
 import { it } from "@effect/vitest";
 import { expect } from "vitest";
-import { Deferred, Effect, Layer, Scope, Stream } from "effect";
+import { Deferred, Effect, Layer, Scope, Stream, Fiber } from "effect";
 import type {
   CakeIntegration,
   IntegrationInput,
+  IntegrationEvent,
+  IntegrationPart,
   IntegrationSnapshot,
 } from "../../../../src/integration-sdk";
 import { makeIntegrationRegistry } from "../../../../src/services/integrations/IntegrationRegistry";
+import {
+  integrationMessages,
+  projectSnapshot,
+} from "../../../../src/services/integrations/projection";
 import { openIntegrationSession } from "../../../../src/services/integrations/session";
 import { SessionBindingStorage } from "../../../../src/services/storage/SessionBindingStorage";
 import { options } from "../../helpers/piRuntimeFixture";
@@ -315,7 +321,7 @@ it.effect(
       const id = yield* handle.followUp("queued");
       expect(yield* handle.snapshot()).toMatchObject({
         integrationCapabilities: { queueEdit: true, queueSteer: true, queueSendNow: false },
-        parts: [{ id, text: "queued", queuedInput: { turnId: id, itemId: id } }],
+        parts: [{ id: `queue:${id}`, text: "queued", queuedInput: { turnId: id, itemId: id } }],
       });
       yield* handle.updateQueuedMessage(id, "edited");
       yield* Deferred.await(edited);
@@ -334,6 +340,298 @@ it.effect(
       expect(yield* handle.listQueuedMessages()).toEqual({ followUp: [], steering: [] });
     }).pipe(Effect.provide(metadata)),
 );
+
+it("renders typed parts once and reserves Cake actions and companion registration for the host", () => {
+  const text = {
+    kind: "text" as const,
+    id: "out",
+    role: "assistant" as const,
+    status: "complete" as const,
+    text: "ready",
+    responseToTurnIds: ["input"],
+  };
+  const tool = {
+    kind: "tool" as const,
+    id: "call",
+    name: "apply",
+    input: "{}",
+    state: "success" as const,
+    artifactId: "forged",
+    diff: "@@ -1 +1 @@\n-old\n+new",
+  };
+  const extensionUi = {
+    statuses: [{ key: "job", text: "Done" }],
+    companions: [
+      {
+        id: "plugin",
+        name: "Plugin",
+        slot: "composer.above",
+        moduleUrl: "file:///untrusted",
+        actions: [],
+        state: null,
+      },
+    ],
+  };
+  const state = {
+    streaming: false,
+    parts: [tool, text],
+    messages: [{ id: "out", role: "assistant" as const, text: "ready" }],
+    extensionUi,
+    presentation: { sessionFile: "/invalid", parts: [] },
+  };
+  const rendered = projectSnapshot(binding, state);
+  expect(rendered.parts).toEqual([
+    { kind: "tool", id: "call", name: "apply", input: "{}", state: "success", diff: tool.diff },
+    text,
+  ]);
+  expect(rendered.extensionUi).toEqual({ statuses: extensionUi.statuses });
+  expect(rendered.sessionFile).toBe("");
+  expect(integrationMessages({ ...state, messages: [] })).toEqual([
+    { id: "out", role: "assistant", text: "ready", turnId: "input" },
+  ]);
+  const draft = { ...text, draft: true };
+  expect(integrationMessages({ streaming: false, messages: [], parts: [draft] })).toEqual([]);
+});
+
+it.effect(
+  "a public-only session updates a nested tool, image, usage and status in place and reopens its native view",
+  () =>
+    Effect.gen(function* () {
+      const usage = {
+        tokens: { input: 4, output: 3, cacheRead: 1, cacheWrite: 0, total: 8 },
+        cost: 0.01,
+      };
+      const initial: IntegrationPart = {
+        kind: "tool",
+        id: "t",
+        state: "running",
+        input: '{"file":"x"}',
+        name: "preview",
+      };
+      const done: IntegrationPart = {
+        ...initial,
+        state: "success",
+        outputContent: [{ type: "image", data: "AQ==", mimeType: "image/png" }],
+        nestedCalls: {
+          calls: [
+            {
+              id: "nested",
+              name: "read",
+              input: "{}",
+              state: "success",
+              outputAvailability: "live",
+              output: "text",
+            },
+          ],
+          complete: true,
+        },
+      };
+      let state: IntegrationSnapshot = {
+        messages: [],
+        streaming: true,
+        parts: [initial],
+        cursor: "unsupported",
+      };
+      let emit: (event: IntegrationEvent) => void = () => {
+        throw new Error("Not open");
+      };
+      const integration: CakeIntegration = {
+        id: binding.integrationId,
+        name: "Typed",
+        async open(request) {
+          emit = request.emit;
+          return {
+            async snapshot() {
+              return state;
+            },
+            async stop() {},
+            async submit() {},
+            async close() {},
+          };
+        },
+      };
+      const storage = yield* SessionBindingStorage;
+      const cleanupScope = yield* Scope.Scope;
+      const open = () =>
+        openIntegrationSession({
+          integration,
+          binding,
+          storage,
+          cleanupScope,
+          host,
+          retain: () => Effect.void,
+          options: options(),
+        });
+      const first = yield* Deferred.make<void>();
+      const transient: IntegrationPart = {
+        kind: "notice",
+        id: "working",
+        tone: "info",
+        title: "Working",
+      };
+      const streamed = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { handle } = yield* open();
+          expect((yield* handle.snapshot()).historyCursor).toBeUndefined();
+          const updates = yield* handle.updates.pipe(
+            Stream.tap((update) =>
+              update._tag === "Snapshot" ? Deferred.succeed(first, undefined) : Effect.void,
+            ),
+            Stream.take(7),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(first);
+          emit({ type: "part-updated", part: transient });
+          emit({ type: "part-updated", part: done });
+          emit({ type: "part-removed", partId: "working" });
+          emit({ type: "usage-updated", usage });
+          emit({ type: "extension-ui", event: { kind: "status", key: "job", text: "Done" } });
+          state = {
+            messages: [],
+            streaming: false,
+            parts: [done],
+            usage,
+            extensionUi: { statuses: [{ key: "job", text: "Done" }] },
+          };
+          emit({ type: "streaming", streaming: false });
+          return yield* Fiber.join(updates);
+        }),
+      );
+      expect(streamed).toMatchObject([
+        { _tag: "Snapshot", snapshot: { parts: [initial] } },
+        { event: { type: "part-updated", part: transient } },
+        { event: { type: "part-updated", sessionId: binding.sessionId, part: done } },
+        { event: { type: "part-removed", partId: "working" } },
+        { event: { type: "usage-updated", usage } },
+        { event: { type: "extension-ui", event: { key: "job", text: "Done" } } },
+        { event: { type: "streaming", streaming: false } },
+      ]);
+      const { handle } = yield* open();
+      expect(yield* handle.snapshot()).toMatchObject({
+        parts: [done],
+        usage,
+        extensionUi: state.extensionUi,
+        streaming: false,
+      });
+    }).pipe(Effect.provide(metadata)),
+);
+
+it("deduplicates queued inputs by turn ID rather than native message ID", () => {
+  const queueTurn = crypto.randomUUID();
+  const snapshot: IntegrationSnapshot = {
+    streaming: false,
+    messages: [
+      {
+        role: "user",
+        id: "native-q",
+        turnId: queueTurn,
+        text: "once",
+      },
+    ],
+  };
+  const out = projectSnapshot(binding, snapshot, { queue: true }, "/repo", [
+    { turnId: queueTurn, text: "once", delivery: "follow-up" },
+  ]);
+  expect(out.parts).toHaveLength(1);
+});
+
+it("the queue retains an unrelated tool sharing its turn ID", () => {
+  const queueTurn = crypto.randomUUID();
+  const snapshot: IntegrationSnapshot = {
+    streaming: false,
+    messages: [],
+    parts: [
+      {
+        kind: "tool",
+        id: queueTurn,
+        name: "read",
+        state: "success",
+        input: "{}",
+      },
+    ],
+  };
+  const out = projectSnapshot(binding, snapshot, { queue: true }, "/repo", [
+    { turnId: queueTurn, text: "once", delivery: "follow-up" },
+  ]);
+  expect(out.parts.map((p) => p.kind)).toEqual(["tool", "text"]);
+  expect(out.parts.map((p) => p.id)).toEqual([queueTurn, `queue:${queueTurn}`]);
+});
+
+for (const status of ["error", "streaming", "complete"] as const) {
+  const turnId = crypto.randomUUID();
+  const canceled = crypto.randomUUID();
+  it.effect(`recovers a consumed turn as successful only with a complete reply: ${status}`, () =>
+    Effect.gen(function* () {
+      const done = yield* Deferred.make<void>();
+      const settlements: string[] = [];
+      const integration: CakeIntegration = {
+        id: binding.integrationId,
+        name: "Alt",
+        async open() {
+          return {
+            async snapshot() {
+              return {
+                streaming: false,
+                messages: [],
+                parts: [
+                  {
+                    kind: "text",
+                    role: "assistant",
+                    entryId: "entry",
+                    id: "a",
+                    text: "partial",
+                    status,
+                    responseToTurnIds: [turnId],
+                  },
+                ],
+              };
+            },
+            async receipt(id) {
+              return id === turnId ? "consumed" : "canceled";
+            },
+            async close() {},
+            async submit() {},
+            async stop() {},
+          };
+        },
+      };
+      yield* openIntegrationSession({
+        binding,
+        integration,
+        storage: yield* SessionBindingStorage,
+        cleanupScope: yield* Scope.Scope,
+        host,
+        retain: () => Effect.void,
+        options: {
+          ...options({ sessionId: binding.sessionId }),
+          onTurnSettled: (e) =>
+            Effect.gen(function* () {
+              settlements.push(e.turnId + ":" + e.outcome);
+              if (e.turnId === canceled) yield* Deferred.succeed(done, undefined);
+            }),
+        },
+      });
+      yield* Deferred.await(done);
+      expect(settlements.includes(turnId + ":complete")).toBe(status === "complete");
+    }).pipe(
+      Effect.provide(
+        Layer.mock(SessionBindingStorage, {
+          get: () =>
+            Effect.succeed({
+              ...binding,
+              integration: binding.integrationId,
+              sessionDirectory: "/sessions",
+              workingDirectory: "/tmp",
+              createdAt: 1,
+              pendingTurns: [{ turnId }, { turnId: canceled }],
+            }),
+          updateMetadata: () => Effect.void,
+        }),
+      ),
+    ),
+  );
+}
 
 it.effect("a disconnect requests eviction instead of leaving a dead cached lease", () =>
   Effect.gen(function* () {

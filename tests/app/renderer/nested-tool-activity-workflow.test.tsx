@@ -13,7 +13,7 @@ it("updates the same nested activity in place and replaces live output with meta
   const summary = (await screen.findByText("Work log")).closest("summary");
   if (!summary) throw new Error("Missing work log disclosure");
   await fixture.user.click(summary);
-  await fixture.user.click(await screen.findByRole("button", { name: /^codemode/ }));
+  await fixture.user.click(await screen.findByRole("button", { name: /^codemode.*1 tool call\b/ }));
   const region = await screen.findByRole("region", { name: "Nested tool activity" });
   const read = within(region).getByRole("button", { name: /^read/ });
   await fixture.user.click(read);

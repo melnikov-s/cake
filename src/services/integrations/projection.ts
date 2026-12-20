@@ -1,7 +1,9 @@
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 import type {
   IntegrationCapabilities,
   IntegrationInput,
+  IntegrationMessage,
+  IntegrationObservation,
   IntegrationSnapshot,
   SessionBinding,
 } from "../../integration-sdk";
@@ -12,8 +14,81 @@ import {
   uiPartSchema,
   type ConversationSnapshot,
   type UiPart,
+  type SessionUsage,
 } from "../../contracts/conversations/session-contract";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+
+/** The native messages view is authoritative when supplied. A parts-only
+ * adapter can still identify exact originals and settled assistant turns. */
+export function integrationMessages(snapshot: IntegrationSnapshot): readonly IntegrationMessage[] {
+  if (snapshot.messages.length || !snapshot.parts) return snapshot.messages;
+  return snapshot.parts.flatMap((part): IntegrationMessage[] => {
+    if (
+      part.kind !== "text" ||
+      ("pendingIncoming" in part && part.pendingIncoming) ||
+      ("draft" in part && part.draft) ||
+      ("deliveryState" in part && part.deliveryState)
+    )
+      return [];
+    const turnId = part.responseToTurnIds?.length === 1 ? part.responseToTurnIds[0] : undefined;
+    return [
+      {
+        id: part.entryId ?? part.id,
+        role: part.role,
+        text: part.text,
+        ...(turnId ? { turnId } : null),
+        ...(part.requestedAt !== undefined ? { timestamp: part.requestedAt } : null),
+      },
+    ];
+  });
+}
+
+/** A consumed receipt proves admission, never that a partial or failed reply finished. */
+export function completedReply(snapshot: IntegrationSnapshot, turnId: string) {
+  const answer = snapshot.parts?.findLast(
+    (part) =>
+      part.kind === "text" && part.role === "assistant" && part.responseToTurnIds?.includes(turnId),
+  );
+  if (answer?.kind === "text") return answer.status === "complete" ? answer.text : undefined;
+  return snapshot.messages.findLast(
+    (message) => message.role === "assistant" && message.turnId === turnId,
+  )?.text;
+}
+
+// A renderer projection is display data, not authority to manufacture a Cake
+// admission, task link, interview, artifact action or coordinator memory state.
+function displayPart(value: UiPart): UiPart {
+  const { pendingIncoming: _pending, sideChatImport: _import, ...part } = value;
+  switch (part.kind) {
+    case "tool":
+      return Struct.omit(part, [
+        "interview",
+        "interviewResult",
+        "artifactId",
+        "artifactRevision",
+        "artifactReference",
+        "messageReference",
+      ]);
+    case "context":
+      return Struct.omit(part, ["taskTodoId"]);
+    case "text":
+      return Struct.omit(part, [
+        "queuedInput",
+        "draft",
+        "deliveryState",
+        "subagentReport",
+        "agentSource",
+        "scheduled",
+        "taskTodoId",
+        "topicTitle",
+        "taskAttributionPending",
+        "crossSession",
+      ]);
+    default:
+      return part;
+  }
+}
+const displayUsage = (usage: SessionUsage) => Struct.pick(usage, ["tokens", "cost", "context"]);
 
 export function projectSnapshot(
   binding: SessionBinding,
@@ -22,9 +97,10 @@ export function projectSnapshot(
   workspacePath = "",
   queue: readonly IntegrationInput[] = [],
 ): ConversationSnapshot {
-  const { model, messages, presentation } = snapshot;
+  const { model, messages } = snapshot;
+  const builtin = binding.integrationId === "pi";
   const parts =
-    presentation?.parts ??
+    snapshot.parts ??
     messages.map((message, index): UiPart => {
       const { role, id, text, turnId } = message;
       if (role === "system" || role === "tool")
@@ -44,7 +120,26 @@ export function projectSnapshot(
             : "complete",
       };
     });
-  return Schema.decodeUnknownSync(conversationSnapshotSchema)({
+  // Projection IDs and input IDs have different owners. A tool may have the
+  // same ID as its input, and a pending user row may already have a native ID.
+  const queuedIds = new Set(queue.map((item) => item.turnId));
+  const pendingUsers = new Set(
+    messages
+      .filter((item) => item.role === "user" && item.turnId && queuedIds.has(item.turnId))
+      .map((item) => item.id),
+  );
+  const originals = queue.length
+    ? parts.filter(
+        (part) =>
+          part.kind !== "text" ||
+          part.role !== "user" ||
+          !(
+            queuedIds.has(("turnId" in part && part.turnId) || part.id) ||
+            pendingUsers.has(part.entryId ?? part.id)
+          ),
+      )
+    : parts;
+  const decoded = Schema.decodeUnknownSync(conversationSnapshotSchema)({
     workspacePath,
     sessionFile: "",
     models: [],
@@ -52,38 +147,51 @@ export function projectSnapshot(
     availableThinkingLevels: [],
     diagnostics: [],
     commands: [],
-    ...(model?.modelId
-      ? { model: { provider: model.provider ?? "", id: model.modelId, name: model.modelId } }
-      : null),
     ...(snapshot.cursor ? { historyCursor: snapshot.cursor } : null),
-    ...presentation,
+    ...(builtin
+      ? snapshot
+      : {
+          diagnostics: snapshot.diagnostics ?? [],
+          ...(snapshot.usage ? { usage: displayUsage(snapshot.usage) } : null),
+          ...(snapshot.extensionUi
+            ? { extensionUi: Struct.pick(snapshot.extensionUi, ["title", "statuses"]) }
+            : null),
+        }),
+    ...(model?.modelId
+      ? {
+          model: {
+            provider: model.provider ?? "",
+            id: model.modelId,
+            name: model.name ?? model.modelId,
+          },
+        }
+      : null),
     ...(snapshot.queuePaused !== undefined ? { queuePaused: snapshot.queuePaused } : null),
-    parts:
-      queue.length && Array.isArray(parts)
-        ? [
-            ...parts,
-            ...queue.map((item) => {
-              const cross = parseCrossSessionMessage(item.text);
-              const text = cross?.text ?? item.text;
-              return {
-                kind: "text",
-                id: item.turnId,
-                role: "user",
+    parts: queue.length
+      ? [
+          ...originals,
+          ...queue.map((item) => {
+            const cross = parseCrossSessionMessage(item.text);
+            const text = cross?.text ?? item.text;
+            return {
+              kind: "text",
+              id: `queue:${item.turnId}`,
+              role: "user",
+              text,
+              status: "complete",
+              ...(cross ? { crossSession: cross.metadata } : null),
+              deliveryState: item.delivery === "steer" ? "steering" : "queued",
+              queuedInput: {
+                itemId: item.turnId,
+                turnId: item.turnId,
                 text,
-                status: "complete",
-                ...(cross ? { crossSession: cross.metadata } : null),
-                deliveryState: item.delivery === "steer" ? "steering" : "queued",
-                queuedInput: {
-                  itemId: item.turnId,
-                  turnId: item.turnId,
-                  text,
-                  attachments: item.attachments ?? [],
-                  renderUserMessageAsMarkdown: item.metadata?.markdown === true,
-                },
-              };
-            }),
-          ]
-        : parts,
+                attachments: item.attachments ?? [],
+                renderUserMessageAsMarkdown: item.metadata?.markdown === true,
+              },
+            };
+          }),
+        ]
+      : parts,
     sessionId: binding.sessionId,
     streaming: snapshot.streaming,
     ...(binding.integrationId === "pi"
@@ -96,11 +204,22 @@ export function projectSnapshot(
           sessionFile: "",
         }),
   });
+  if (builtin || !snapshot.parts) return decoded;
+  return {
+    ...decoded,
+    parts: decoded.parts.map((part, index) =>
+      index >= originals.length ? part : displayPart(part),
+    ),
+  };
 }
 
 const id = Schema.String;
 export const PresentationEvent = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("snapshot-updated"), snapshot: conversationSnapshotSchema }),
+  Schema.Struct({
+    type: Schema.Literal("snapshot-updated"),
+    snapshot: conversationSnapshotSchema,
+    projectionRevision: Schema.optionalKey(Schema.Number),
+  }),
   Schema.Struct({
     type: Schema.Literal("part-updated"),
     sessionId: id,
@@ -136,3 +255,29 @@ export const PresentationEvent = Schema.Union([
     stopped: Schema.optionalKey(Schema.Boolean),
   }),
 ]);
+
+export function projectActivity(
+  sessionId: string,
+  event: Exclude<
+    IntegrationObservation,
+    { type: "snapshot" | "snapshot-updated" | "lifecycle" | "disconnected" | "settled" }
+  >,
+  builtin: boolean,
+) {
+  const decoded = Schema.decodeUnknownSync(PresentationEvent)({ ...event, sessionId });
+  if (builtin) return decoded;
+  switch (decoded.type) {
+    case "part-updated":
+      return { ...decoded, part: displayPart(decoded.part) };
+    case "usage-updated":
+      return { ...decoded, usage: displayUsage(decoded.usage) };
+    case "extension-ui":
+      if (decoded.event.kind === "companion-state")
+        throw new Error("Companion actions are not integration display data");
+      return decoded;
+    case "snapshot-updated":
+      throw new Error("Use a typed integration snapshot");
+    default:
+      return decoded;
+  }
+}
