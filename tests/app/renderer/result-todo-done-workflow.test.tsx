@@ -44,7 +44,7 @@ import { SessionMessage } from "../../../src/renderer/components/session-message
 import { ResultTodoDone } from "../../../src/renderer/components/result-todo-done";
 import { ChatTextMessage } from "../../../src/renderer/components/chat-message";
 import { formatCrossSessionReportText } from "../../../src/contracts/conversations/cross-session-message";
-import { resultTodoOrigin } from "../../../src/renderer/lib/result-todo-origin";
+import { resultTodoOrigin } from "../../../src/utils/result-todo-origin";
 import { projectTranscriptBehaviorFor } from "../../../src/renderer/lib/project-transcript-behavior";
 import { nestedTranscriptBehaviorFor } from "../../../src/renderer/lib/nested-transcript-behavior";
 import { cakeChatTranscriptBehaviorFor } from "../../../src/renderer/lib/cake-chat-transcript-behavior";

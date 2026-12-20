@@ -1,4 +1,5 @@
 import { child, computed, createStore, observable, snapshot, Store } from "r-state-tree";
+import type { TodoResultOrigin } from "../../contracts/cake-chats/project-chat-sections";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import { classifyProjectTodos, type ProjectTodoCategory } from "../lib/classify-project-todos";
 import {
@@ -55,17 +56,6 @@ export interface TodoListSource {
   readonly scope: string;
   readonly chat: TodoChat;
   readonly owner: TodoListOwner;
-}
-
-/** What a transcript result message came from, for finding the to-dos tracking it. */
-export interface TodoResultOrigin {
-  /** Canonical sessions that produced the result (sender or completion links). */
-  readonly sessionIds?: readonly string[];
-  /** A private worker report in this chat. */
-  readonly subagent?: { readonly parentSessionId: string; readonly handleId: string };
-  /** The exact result message, as a `cake://session/<chat>?message=<entry>` source link. */
-  readonly message?: { readonly sessionId: string; readonly entryId: string };
-  readonly references?: readonly string[];
 }
 
 const sessionKey = (id: string) => "session:" + id;

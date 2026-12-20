@@ -1,10 +1,6 @@
-import type { UiPart } from "../../contracts/conversations/session-contract";
-import { systemPromptBaselineFirst } from "../../utils/system-prompt-baseline";
-import {
-  isCompactedWorkLogPart,
-  isWorkLogPart,
-  workLogGroupKey,
-} from "../../utils/work-log-groups";
+import type { UiPart } from "../contracts/conversations/session-contract";
+import { systemPromptBaselineFirst } from "./system-prompt-baseline";
+import { isCompactedWorkLogPart, isWorkLogPart, workLogGroupKey } from "./work-log-groups";
 
 export type UserContentPart = Extract<UiPart, { kind: "attachment" | "annotation" }>;
 
@@ -65,6 +61,12 @@ function sameContentPart(previous: TranscriptContentPart, next: TranscriptConten
     previousFields.length === nextFields.size &&
     previousFields.every(([key, value]) => nextFields.has(key) && nextFields.get(key) === value)
   );
+}
+
+/** The original message ID that identifies a grouped or ordinary row. */
+export function transcriptAnchorId(item: TranscriptItem) {
+  if (item.kind === "history-divider") return undefined;
+  return "parts" in item ? item.parts[0]?.id : item.id;
 }
 
 export function errorNoticeFollowsUser(items: TranscriptItem[], index: number) {
@@ -134,7 +136,7 @@ export function groupUserMessageContent(parts: readonly UiPart[]): TranscriptCon
   return ordered;
 }
 
-export function groupTranscriptParts(parts: UiPart[]): TranscriptItem[] {
+export function groupTranscriptParts(parts: readonly UiPart[]): TranscriptItem[] {
   // Empty live/older projected text must not leave a bubble, actions or a spacer.
   // Filter parts, not turns: tools, reasoning, attachments and notices remain.
   parts = parts.filter(
@@ -158,7 +160,7 @@ export function groupTranscriptParts(parts: UiPart[]): TranscriptItem[] {
   return groupTranscriptDialogue(parts);
 }
 
-function groupTranscriptDialogue(parts: UiPart[]): TranscriptItem[] {
+function groupTranscriptDialogue(parts: readonly UiPart[]): TranscriptItem[] {
   const items: TranscriptItem[] = [];
   let imported: Extract<TranscriptItem, { kind: "side-chat-import" }> | undefined;
   const flushImported = () => {

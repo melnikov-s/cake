@@ -7,6 +7,7 @@ import {
   AttachmentDisplayContent,
 } from "../../contracts/conversations/attachment-reference-control";
 import { Schema } from "effect";
+import { ProjectChatSectionIndex } from "../../contracts/cake-chats/project-chat-sections";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
   QueuedSessionCommand,
@@ -52,6 +53,11 @@ export const SessionChatRpc = RpcGroup.make(
       cursor: Schema.String.check(Schema.isMaxLength(8_192)),
     },
     success: ConversationHistoryPage,
+    error: SessionChatError,
+  }),
+  Rpc.make("sessionChats.projectChatSections", {
+    payload: SessionChatTarget,
+    success: ProjectChatSectionIndex,
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.setQueuePaused", {

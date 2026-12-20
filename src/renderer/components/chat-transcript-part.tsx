@@ -1,5 +1,5 @@
 import { observer } from "r-state-tree/react";
-import type { UserContentPart } from "./chat-transcript-items";
+import type { UserContentPart } from "../../utils/chat-transcript-items";
 import { InlineArtifactContext } from "./inline-artifact-context";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { Reasoning } from "@/components/ai-elements/reasoning";
@@ -37,7 +37,7 @@ import { SessionMessage } from "./session-message";
 import { parseSessionLink } from "../../contracts/conversations/message-reference";
 import { subagentTaskTitle } from "../../contracts/subagents/subagent-presentation";
 import { parseSubagentLink, subagentLink } from "../../contracts/subagents/subagent-reference";
-import { referenceTodoOrigin, resultTodoOrigin } from "../lib/result-todo-origin";
+import { referenceTodoOrigin, resultTodoOrigin } from "../../utils/result-todo-origin";
 
 const artifactReferenceInText =
   /(?:^|\s)cake:\/\/artifact\/[A-Za-z0-9][A-Za-z0-9._:-]*(?:@r[1-9][0-9]*)?(?=$|[\s),.;!?])/;

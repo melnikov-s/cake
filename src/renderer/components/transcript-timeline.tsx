@@ -6,11 +6,10 @@ import { mergedSessionLabelColor } from "../../utils/session-label-color";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 
 export interface TimelineMark {
-  key: string;
-  todoId?: string;
+  anchor: string;
+  cursor?: string;
+  todoId: string | undefined;
   title: string;
-  kind: "topic" | "todo";
-  rowIndex: number;
 }
 
 // Subscribe after the sibling list attaches. Only sticky boundaries and the
@@ -36,13 +35,19 @@ function useTimelineRow(listRef: RefObject<LegendListRef | null>, lastStickyInde
   return row;
 }
 export const TranscriptTimeline = observer(function TranscriptTimeline({
-  marks,
+  indexed,
+  indexedCount,
+  local,
+  activeRows,
   todos,
   listRef,
   lastStickyIndex,
   onJump,
 }: {
-  marks: readonly TimelineMark[];
+  indexed: readonly TimelineMark[];
+  indexedCount: number;
+  local: readonly TimelineMark[];
+  activeRows: readonly { rowIndex: number; index: number }[];
   todos: ProjectTodosStore;
   listRef: RefObject<LegendListRef | null>;
   lastStickyIndex: number;
@@ -67,24 +72,48 @@ export const TranscriptTimeline = observer(function TranscriptTimeline({
     observer.observe(slot);
     return () => observer.disconnect();
   }, []);
-  // Find the last heading at or before the sticky row. The opening spacer
-  // belongs to row 1.
+  // Locate the sticky occurrence using only mapped rows for this message window.
   const heading = row < 0 ? 1 : row;
   let low = 0;
-  let high = marks.length;
+  let high = activeRows.length;
   while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-    if (marks[mid]!.rowIndex <= heading) low = mid + 1;
+    const mid = (low + high) >>> 1;
+    if (activeRows[mid]!.rowIndex <= heading) low = mid + 1;
     else high = mid;
   }
-  // Map passage progress onto the available travel. The start advances by
-  // at most one per passage, and both ends have a full window.
-  const travel = marks.length - capacity;
-  const start =
-    travel > 0 && marks.length > 1
-      ? Math.round((Math.max(0, low - 1) * travel) / (marks.length - 1))
-      : 0;
-  const visible = marks.slice(start, start + capacity);
+  const current = activeRows[Math.max(0, low - 1)]?.index ?? 0;
+  const count = indexedCount + local.length;
+  const travel = Math.max(0, count - capacity);
+  const following = count > 1 ? Math.round((current * travel) / (count - 1)) : 0;
+  const [browse, setBrowse] = useState<{ current: number; start: number }>();
+  const [seek, setSeek] = useState<{ index: number; start: number }>();
+  // Keep the activated button mounted while a different message window attaches
+  // and reports its initial sticky row, before it scrolls to the requested heading.
+  const seeking = seek && seek.index !== current;
+  const start = Math.min(
+    travel,
+    seeking ? seek.start : browse?.current === current ? browse.start : following,
+  );
+  useEffect(() => {
+    if (seek && !seeking) setSeek(undefined);
+  }, [seek, seeking]);
+  const focusBrowse = useRef(false);
+  const moveWindow = (next: number, focus: boolean) => {
+    const position = Math.max(0, Math.min(travel, next));
+    if (position === start) return;
+    focusBrowse.current = focus;
+    setSeek(undefined);
+    setBrowse({ current, start: position });
+  };
+  useLayoutEffect(() => {
+    if (!focusBrowse.current) return;
+    focusBrowse.current = false;
+    space.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [start]);
+  const visible = Array.from({ length: Math.max(0, Math.min(capacity, count - start)) }, (_, i) => {
+    const index = start + i;
+    return (index < indexedCount ? indexed[index] : local[index - indexedCount])!;
+  });
   useTodoReferences(
     todos,
     visible.flatMap((mark) => mark.todoId ?? []),
@@ -95,7 +124,37 @@ export const TranscriptTimeline = observer(function TranscriptTimeline({
     <nav
       ref={space}
       aria-label="Transcript timeline"
+      aria-description={
+        travel ? "Scroll or use Page Up, Page Down, Home and End to browse sections." : undefined
+      }
       data-slot="transcript-timeline"
+      data-timeline-count={count}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setSeek(undefined);
+      }}
+      onWheel={(event) => {
+        if (event.deltaY && travel)
+          moveWindow(
+            start + Math.sign(event.deltaY) * Math.max(1, Math.floor(capacity / 3)),
+            false,
+          );
+      }}
+      onKeyDown={(event) => {
+        if (!travel) return;
+        const next =
+          event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? travel
+              : event.key === "PageUp"
+                ? start - capacity
+                : event.key === "PageDown"
+                  ? start + capacity
+                  : undefined;
+        if (next === undefined) return;
+        event.preventDefault();
+        moveWindow(next, true);
+      }}
       className="pointer-events-none absolute inset-s-1 top-14 bottom-[calc(var(--composer-dock-height,0px)+0.5rem)] z-10 flex w-6 flex-col in-[.chat-layout-compact]:top-7"
     >
       <span ref={measure} aria-hidden className="invisible absolute h-5" />
@@ -111,17 +170,20 @@ export const TranscriptTimeline = observer(function TranscriptTimeline({
               : picker.inheritedLabels
             ).map((entry) => entry.color),
           );
-        const isCurrent = mark.rowIndex === heading;
+        const isCurrent = start + index === current;
         return (
           <button
-            key={mark.key}
+            key={mark.anchor}
             type="button"
-            aria-label={`${mark.kind === "todo" ? "To-do" : "Topic"}: ${label}`}
-            data-timeline-mark={mark.kind}
+            aria-label={`${mark.todoId ? "To-do" : "Topic"}: ${label}`}
+            data-timeline-mark={mark.todoId ? "todo" : "topic"}
             data-timeline-index={start + index}
             aria-current={isCurrent ? "location" : undefined}
             className={`${button} group pointer-events-auto hover:z-10`}
-            onClick={() => onJump(mark)}
+            onClick={() => {
+              if (mark.cursor) setSeek({ index: start + index, start });
+              onJump(mark);
+            }}
           >
             <span
               aria-hidden

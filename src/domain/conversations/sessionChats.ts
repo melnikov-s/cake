@@ -550,6 +550,23 @@ export const history = Effect.fn("SessionChats.history")(function* (
   return yield* handle.history(input.cursor).pipe(asError("history"));
 });
 
+export const projectChatSections = Effect.fn("SessionChats.projectChatSections")(function* (
+  target: SessionChatTarget,
+) {
+  if (!isProjectChatSessionId(target.sessionId))
+    return yield* new SessionChatError({
+      operation: "projectChatSections",
+      message: "Not a Project Chat",
+    });
+  const handle = yield* acquire(target.sessionId);
+  if (!handle.projectChatSections)
+    return yield* new SessionChatError({
+      operation: "projectChatSections",
+      message: "This conversation does not have a section index",
+    });
+  return yield* handle.projectChatSections().pipe(asError("projectChatSections"));
+});
+
 export const listQueuedMessages = Effect.fn("SessionChats.listQueuedMessages")(function* (
   target: SessionChatTarget,
 ) {

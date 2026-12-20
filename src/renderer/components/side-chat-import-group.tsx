@@ -7,7 +7,7 @@ import { Link } from "./ui/link";
 import { messageReference } from "../../contracts/conversations/message-reference";
 import { ChatTextMessage, type CanonicalTranscriptBehavior } from "./chat-message";
 import { TranscriptPart, UserMessageContent } from "./chat-transcript-part";
-import type { TranscriptItem } from "./chat-transcript-items";
+import type { TranscriptItem } from "../../utils/chat-transcript-items";
 
 /** Historical dialogue remains a quiet, collapsed entry at the point it was imported. */
 export const SideChatImportGroup = observer(function SideChatImportGroup({

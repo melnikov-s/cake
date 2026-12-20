@@ -2,6 +2,7 @@ import {
   isRetiredModel,
   retiredModelMessage,
 } from "../../../contracts/model-presets/retired-model";
+import type { ProjectChatSectionIndex } from "../../../contracts/cake-chats/project-chat-sections";
 import type { IntegrationHost } from "../../../integration-sdk";
 import { createSubagentParentTool } from "../subagent-parent-tool";
 import { retiredSessionModel } from "./retired-session-model";
@@ -322,6 +323,7 @@ export interface CakeSessionRuntime {
   getReviewParentContext?(): ReviewParentContext;
   recordReviewRun(run: ReviewRunEntry): void;
   snapshot(): Promise<RuntimeConversationSnapshot>;
+  projectChatSections?(): Promise<ProjectChatSectionIndex>;
   history?(cursor: string): Promise<{ parts: UiPart[]; cursor?: string }>;
   /** Runtimes with their own durable inbox; others admit worker reports as ordinary input. */
   notifySubagentCompletion?(result: JsonValue, completionId?: string): Promise<void>;

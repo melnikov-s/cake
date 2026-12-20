@@ -8,7 +8,7 @@ import { ActivityGroup } from "./work-log-activity-group";
 import { ReviewRunMessage } from "./chat-transcript-elements";
 import { TranscriptPart } from "./chat-transcript-part";
 import type { CanonicalTranscriptBehavior } from "./chat-message";
-import type { TranscriptItem } from "./chat-transcript-items";
+import { transcriptAnchorId, type TranscriptItem } from "../../utils/chat-transcript-items";
 
 interface ChatTranscriptItemProps {
   /** Stable row identity (the React/list key) used for reveals. */
@@ -39,16 +39,6 @@ function sameItem(left: TranscriptItem, right: TranscriptItem) {
   if (left.kind === "context-group" && right.kind === "context-group")
     return sameParts(left.parts, right.parts);
   return left.kind === "loading-state" || left.kind === "history-divider";
-}
-
-/** The message id that identifies a row in a saved reading position. */
-export function transcriptAnchorId(item: TranscriptItem) {
-  if (item.kind === "history-divider") return undefined;
-  return item.kind === "side-chat-import" ||
-    item.kind === "activity-group" ||
-    item.kind === "context-group"
-    ? item.parts[0]?.id
-    : item.id;
 }
 
 /** Keeps collection-level streaming updates from re-rendering unchanged transcript items. */

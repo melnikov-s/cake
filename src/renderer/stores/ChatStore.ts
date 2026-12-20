@@ -1,3 +1,4 @@
+import type { ProjectChatTimelineStore } from "./ProjectChatTimelineStore";
 import type { ConversationHistoryStore } from "./ConversationHistoryStore";
 import { DraftMoveContext } from "./context/DraftMoveContext";
 import type { ComposerDraftStore } from "./ComposerDraftStore";
@@ -71,7 +72,28 @@ export interface QueuedPrompt {
   editable?: boolean;
 }
 
+function visibleTranscriptParts(input: readonly UiPart[]) {
+  const parts = input.filter(
+    (part) =>
+      part.kind !== "text" ||
+      (part.deliveryState !== "queued" && part.deliveryState !== "steering"),
+  );
+  const incoming = incomingMessageReferences(parts);
+  const deliveries = new Set<string>();
+  return parts.filter((part) => {
+    // Keep the Pi receipt in history, but do not mount a second source surface.
+    if (part.kind === "tool" && part.messageReference && incoming.has(part.messageReference))
+      return false;
+    if (part.kind !== "text" || !part.crossSession) return true;
+    const id = part.crossSession.messageId;
+    if (deliveries.has(id)) return false;
+    deliveries.add(id);
+    return true;
+  });
+}
+
 export interface ChatStoreProps {
+  projectChatTimeline?: ProjectChatTimelineStore;
   /** Live projection demand owned by the actual transcript consumer. */
   retainTranscript?(): () => void;
   /** Optional disk-history workflow, shared by every chat surface. */
@@ -279,6 +301,9 @@ export class ChatStore extends Store<ChatStoreProps> {
       this.cancelEnterContinuation();
   }
 
+  get projectChatTimeline() {
+    return this.props.projectChatTimeline;
+  }
   get history() {
     return this.props.history;
   }
@@ -352,7 +377,7 @@ export class ChatStore extends Store<ChatStoreProps> {
   get transcriptInteraction(): TranscriptInteractionStore {
     return createStore(TranscriptInteractionStore, {
       // Selection must use the same visible projection as the transcript, not queued inputs.
-      parts: () => this.parts,
+      parts: () => this.transcriptParts,
       loading: () => this.loading,
       userMessagePresentation: this.props.userMessagePresentation,
     });
@@ -392,25 +417,12 @@ export class ChatStore extends Store<ChatStoreProps> {
   }
   @computed
   get parts() {
-    const parts = this.props
-      .parts()
-      .filter(
-        (part) =>
-          part.kind !== "text" ||
-          (part.deliveryState !== "queued" && part.deliveryState !== "steering"),
-      );
-    const incoming = incomingMessageReferences(parts);
-    const deliveries = new Set<string>();
-    return parts.filter((part) => {
-      // Keep the Pi receipt in history, but do not mount a second source surface.
-      if (part.kind === "tool" && part.messageReference && incoming.has(part.messageReference))
-        return false;
-      if (part.kind !== "text" || !part.crossSession) return true;
-      const id = part.crossSession.messageId;
-      if (deliveries.has(id)) return false;
-      deliveries.add(id);
-      return true;
-    });
+    return visibleTranscriptParts(this.props.parts());
+  }
+  @computed
+  get transcriptParts() {
+    const historical = this.projectChatTimeline?.window;
+    return historical ? visibleTranscriptParts(historical.parts) : this.parts;
   }
   get streaming() {
     return this.props.streaming();

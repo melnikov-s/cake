@@ -4187,8 +4187,13 @@ const compactTodoResponses: VisualCaptureScenario = {
   region: (page) => page.locator('[data-slot="side-chat-layout"]'),
 };
 
-const chatTopicTimeline = (longHistory = false): VisualCaptureScenario => ({
-  name: longHistory ? "chat-topic-timeline-long" : "chat-topic-timeline",
+const chatTopicTimeline = (longHistory = false, reviews = 48): VisualCaptureScenario => ({
+  name:
+    reviews > 48
+      ? "chat-topic-timeline-paged"
+      : longHistory
+        ? "chat-topic-timeline-long"
+        : "chat-topic-timeline",
   description: "Project Chat passage ticks for repeated to-do discussions",
   states: ["default", "expanded"],
   async seed(paths, theme) {
@@ -4222,7 +4227,7 @@ const chatTopicTimeline = (longHistory = false): VisualCaptureScenario => ({
     ];
     const tasks = [copy.id, copy.id, todo.id, null, copy.id];
     if (longHistory) {
-      for (let i = 0; i < 48; i++) {
+      for (let i = 0; i < reviews; i++) {
         text.push(text[i % 2 ? 0 : 4]!, text[i % 2 ? 1 : 5]!);
         // Exercise a missing owner next to a real archived owner.
         tasks.push(
@@ -4263,7 +4268,10 @@ const chatTopicTimeline = (longHistory = false): VisualCaptureScenario => ({
     );
     await seedDurableChat(
       join(paths.cakeHome, "pi", "global-chat"),
-      [...text, ...Array.from({ length: 42 }, (_, index) => `Release follow-up ${index + 1}`)],
+      [
+        ...text.slice(0, 110),
+        ...Array.from({ length: 42 }, (_, index) => `Release follow-up ${index + 1}`),
+      ],
       [...Array<string | null>(26).fill(null)],
       { titles: [...titles, ...Array<null>(21).fill(null)] },
     );
@@ -4281,7 +4289,7 @@ const chatTopicTimeline = (longHistory = false): VisualCaptureScenario => ({
       .first();
     await expect(
       timeline.getByRole("button", { name: "To-do: Name the Workspace toggle" }).first(),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: reviews > 48 ? 15_000 : 5_000 });
     await expect(mark).toBeVisible();
     if (state === "expanded") await mark.hover();
     else await page.mouse.move(1, 1);
@@ -10835,6 +10843,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   chatFirstNavigation,
   chatTopicTimeline(),
   chatTopicTimeline(true),
+  chatTopicTimeline(true, 540),
   createSidebarSurfacesScenario(chatFirstNavigation),
   ...sidebarSessionGroupsScenarios,
   createProjectThumbnailsScenario(

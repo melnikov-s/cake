@@ -41,9 +41,20 @@ import {
   type TranscriptItem,
   type TranscriptSelectionCapture,
 } from "./chat-transcript-parts";
-import { transcriptItemParts, type TranscriptContentPart } from "./chat-transcript-items";
-import { ChatTranscriptItem, transcriptAnchorId } from "./chat-transcript-item";
-import { sameTranscriptItem, transcriptItemKeys } from "./chat-transcript-items";
+import {
+  transcriptAnchorId,
+  transcriptItemParts,
+  type TranscriptContentPart,
+  sameTranscriptItem,
+  transcriptItemKeys,
+} from "../../utils/chat-transcript-items";
+import { ChatTranscriptItem } from "./chat-transcript-item";
+import {
+  createProjectChatTimeline,
+  firstIndexedRow,
+  historicalPassages,
+  indexedPrefix,
+} from "../lib/project-chat-timeline";
 import {
   isTranscriptHumanTurn,
   projectChatPassages,
@@ -60,7 +71,7 @@ import {
 import { TaskSectionRail } from "./task-section-rail";
 import { useFocusHistory } from "./use-focus-history";
 import { todoMessageMatches } from "../lib/todo-message-matches";
-import { resultTodoOrigin, referenceTodoOrigin } from "../lib/result-todo-origin";
+import { resultTodoOrigin, referenceTodoOrigin } from "../../utils/result-todo-origin";
 import {
   isCakeChatSessionId,
   isProjectChatSessionId,
@@ -223,13 +234,20 @@ export const ChatTranscript = observer(function ChatTranscript({
   useLayoutEffect(() => {
     if (!presentedFullscreens) uncoveredParts.current = matchingParts;
   });
-  const parts = store.parts;
+  const timeline = store.projectChatTimeline;
+  useEffect(
+    () => (transcriptVisible && !focused ? timeline?.retain() : undefined),
+    [timeline, transcriptVisible, focused],
+  );
+  const historical = !focused ? timeline?.window : undefined;
+  const parts = focused ? store.parts : store.transcriptParts;
   const loadingStartedAt = store.transcriptInteraction.loadingStartedAt;
   const loadingLabel = store.contextInspector?.activityLabel;
   const visibleParts = store.hideThinking
     ? parts.filter((part) => part.kind !== "reasoning")
     : parts;
   const showAssistantLoading =
+    !historical &&
     !focused &&
     (Boolean(loadingLabel) ||
       chatWorkIsActive(
@@ -319,9 +337,30 @@ export const ChatTranscript = observer(function ChatTranscript({
   const hasArchive = supportsTodoFocus && Boolean(behavior.todos?.value?.archiveRevision);
   const canResolve = (id: string) => hasArchive || availableTodos?.has(id);
   const projectChat = isProjectChatSessionId(store.id);
-  const hasEarlier = Boolean(history?.hasMore || history?.loading);
+  const hasEarlier = historical
+    ? Boolean(historical.cursor)
+    : Boolean(history?.hasMore || history?.loading);
+  const facts = timeline?.facts;
+  const sourceFacts = useMemo(() => facts?.filter((fact) => fact.source), [facts]);
+  // Read source ownership outside memo so only source-link changes rebuild the index.
+  const sourceOwners = JSON.stringify(
+    sourceFacts?.flatMap(({ anchor, source }) => {
+      const owners = source && behavior.todos?.itemsForResult(source);
+      return owners?.length === 1 ? [[anchor, owners[0]!.id]] : [];
+    }) ?? [],
+  );
+  const indexedTimeline = useMemo(
+    () =>
+      facts?.length
+        ? createProjectChatTimeline(facts, new Map<string, string>(JSON.parse(sourceOwners)))
+        : undefined,
+    [facts, sourceOwners],
+  );
+  const historicalSections =
+    historical && indexedTimeline ? historicalPassages(indexedTimeline, allItems) : undefined;
   const sections = projectChat
-    ? projectChatPassages(allItems, hasEarlier, taskSections?.sections)
+    ? (historicalSections?.sections ??
+      projectChatPassages(allItems, hasEarlier, taskSections?.sections))
     : transcriptTopicSections(
         allItems,
         taskSections?.sections.map((section) =>
@@ -425,22 +464,48 @@ export const ChatTranscript = observer(function ChatTranscript({
     itemKeys,
     visibleSectionViews,
   );
-  const timelineMarks: TimelineMark[] = [];
+  const localMarks: TimelineMark[] = [];
+  const activeTimelineRows: { rowIndex: number; index: number }[] = [];
+  const headingByAnchor = new Map<string, number>();
+  let indexedCount = 0;
   if (projectChat && !focused && !presentedFullscreens) {
+    const first = indexedTimeline && firstIndexedRow(indexedTimeline, allItems);
+    const prefix = indexedTimeline && first ? indexedPrefix(indexedTimeline, first.position) : 0;
+    indexedCount = historicalSections ? indexedTimeline!.marks.length : prefix;
     for (const rowIndex of stickyIndices) {
-      const { kind, key, section } = rows[rowIndex]!;
+      const { kind, section, item, index } = rows[rowIndex]!;
       if (kind !== "task-heading" || !section) continue;
+      const anchor = transcriptAnchorId(item);
       const title = section.title ?? section.fallbackTitle;
-      if (title)
-        timelineMarks.push({
-          key,
-          todoId: section.todoId,
-          title,
-          kind: section.todoId ? "todo" : "topic",
-          rowIndex,
-        });
+      if (!anchor || !title) continue;
+      const historicalOwner = historicalSections?.owners.get(visibleIndices[index]!);
+      if (historicalOwner !== undefined) {
+        if (indexedTimeline?.marks[historicalOwner]?.anchor === anchor)
+          headingByAnchor.set(anchor, rowIndex);
+        activeTimelineRows.push({ rowIndex, index: historicalOwner });
+        continue;
+      }
+      // The first loaded heading can be a continuation, not another occurrence.
+      const prior = indexedTimeline?.marks[prefix - 1];
+      // A real boundary at the first visible original remains a separate stop.
+      if (
+        rowIndex === stickyIndices[0] &&
+        prior &&
+        indexedTimeline?.stopIndex.get(anchor) === undefined &&
+        prior.todoId === section.todoId
+      ) {
+        activeTimelineRows.push({ rowIndex, index: prefix - 1 });
+        continue;
+      }
+      headingByAnchor.set(anchor, rowIndex);
+      activeTimelineRows.push({ rowIndex, index: indexedCount + localMarks.length });
+      localMarks.push({ anchor, title, todoId: section.todoId });
     }
   }
+  useLayoutEffect(() => {
+    // Follow an explicit result request in the live/paged transcript, not a detached window.
+    if (resultReveal && historical && !presentedFullscreens) timeline?.returnToRecent();
+  }, [resultReveal, historical, presentedFullscreens, timeline]);
   const resultItemIndex = resultPartId
     ? items.findIndex((item) => transcriptItemParts(item).some((part) => part.id === resultPartId))
     : -1;
@@ -502,23 +567,41 @@ export const ChatTranscript = observer(function ChatTranscript({
   });
   const { followEnd, stopFollowing } = follow;
   const timelineTarget = useRef<string | undefined>(undefined);
+  const [requestedStop, setRequestedStop] = useState<{ anchor: string }>();
   const jumpFromTimeline = (mark: TimelineMark) => {
-    timelineTarget.current = mark.key;
-    const section = rows[mark.rowIndex]?.section;
-    if (section && !section.expanded) behavior.todos?.expandTranscriptSection(section.key);
     store.transcriptInteraction.clearMessageSelection();
     store.transcriptInteraction.cancelResultReveal();
     stopFollowing();
-    const list = listRef.current;
-    if (!list) return;
-    const target = { key: mark.key, animated: false, viewPosition: 0 };
-    void list.scrollToKey(target).then(() => {
-      // The jump resolves before the newly mounted rows finish measuring.
-      // Keep the destination, not the old viewport's anchor, until reader input.
-      if (timelineTarget.current === target.key && list === listRef.current)
-        list.anchorVisibleContent({ key: target.key });
-    });
+    timelineTarget.current = undefined;
+    const stop = { anchor: mark.anchor };
+    setRequestedStop(stop);
+    if (headingByAnchor.has(mark.anchor)) {
+      timeline?.cancelRead();
+      return;
+    }
+    if (historical && store.parts.some((part) => part.id === mark.anchor))
+      timeline?.returnToRecent();
+    else if (mark.cursor) {
+      void timeline?.jump(mark.cursor, mark.anchor).then((loaded) => {
+        if (!loaded) setRequestedStop((request) => (request === stop ? undefined : request));
+      });
+    }
   };
+  const targetRowIndex = requestedStop && headingByAnchor.get(requestedStop.anchor);
+  const targetHeading = targetRowIndex === undefined ? undefined : rows[targetRowIndex];
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!targetHeading?.section || !list) return;
+    setRequestedStop(undefined);
+    const { key, section } = targetHeading;
+    timelineTarget.current = key;
+    if (!section.expanded) behavior.todos?.expandTranscriptSection(section.key);
+    void list.scrollToKey({ key, animated: false, viewPosition: 0 }).then(() => {
+      // Preserve the destination while the newly mounted rows finish measuring.
+      if (timelineTarget.current === key && list === listRef.current)
+        list.anchorVisibleContent({ key });
+    });
+  }, [behavior.todos, targetHeading]);
   // The opening position belongs to this list's mount; later movement is the reader's or an
   // explicit navigation below.
   const opening = useRef<
@@ -561,9 +644,13 @@ export const ChatTranscript = observer(function ChatTranscript({
     handledBottomRequest.current = bottomRequest;
     handledEnterRequest.current = enterRequest;
     // A covered transcript must keep the row that owns the fullscreen reader mounted.
-    if (!covered) followEnd();
-  }, [bottomRequest, enterRequest, covered, followEnd]);
-  const jumpVisible = follow.jumpVisible && !covered;
+    if (!covered) {
+      setRequestedStop(undefined);
+      timeline?.returnToRecent();
+      followEnd();
+    }
+  }, [bottomRequest, enterRequest, covered, followEnd, timeline]);
+  const jumpVisible = (follow.jumpVisible || historical) && !covered;
   useEffect(() => {
     if (!jumpVisible || !scroller) return;
     onBottomNavigationChange?.({
@@ -614,8 +701,10 @@ export const ChatTranscript = observer(function ChatTranscript({
     readerApproached.current = false;
     if (focused) {
       if (focusHistory.page?.kind === "match") focusHistory.page.apply();
+    } else if (timeline?.window) {
+      if (!timeline.error) timeline.loadEarlier();
     } else if (history?.hasMore && !history.loading && !history.error) void history.load();
-  }, [store, focused, focusHistory.page]);
+  }, [store, focused, focusHistory.page, timeline]);
   useEffect(() => {
     if (!scroller) return;
     // Scrolling up at the very top moves nothing, so the list reports no reader scroll.
@@ -687,8 +776,8 @@ export const ChatTranscript = observer(function ChatTranscript({
   const recordPosition = useCallback(() => {
     const list = listRef.current;
     const position = list && captureScrollPosition(list, currentAnchorIds.current);
-    if (position) store.transcriptInteraction.setTranscriptScrollPosition(position);
-  }, [store]);
+    if (position && !historical) store.transcriptInteraction.setTranscriptScrollPosition(position);
+  }, [store, historical]);
   const reportedError = errorOverride ?? store.error;
   const errorKey = reportedError?.message ? footerNoticeKey(reportedError) : undefined;
   // A different notice, or none, forgets an earlier dismissal.
@@ -875,13 +964,19 @@ export const ChatTranscript = observer(function ChatTranscript({
       </FullscreenTranscriptContext>
     );
   };
-  const pagingError = focused ? focusHistory.error : history?.error;
-  const earlier = focused ? focusHistory.page?.kind === "match" : history?.hasMore;
+  const pagingError = focused ? focusHistory.error : historical ? timeline?.error : history?.error;
+  const earlier = focused
+    ? focusHistory.page?.kind === "match"
+    : historical
+      ? historical.cursor
+      : history?.hasMore;
   const historyHeader = (earlier || pagingError) && (
     <div className="grid min-h-10 justify-items-center gap-2 px-6 py-2">
       {earlier && (
         <span role="status" className="text-xs text-muted-foreground" aria-live="polite">
-          {history?.loading ? "Loading earlier messages…" : "Earlier messages"}
+          {(historical ? timeline?.loading : history?.loading)
+            ? "Loading earlier messages…"
+            : "Earlier messages"}
         </span>
       )}
       {focused && !pagingError && (
@@ -896,7 +991,13 @@ export const ChatTranscript = observer(function ChatTranscript({
             variant="ghost"
             size="sm"
             disabled={history?.loading}
-            onClick={() => (focused ? focusHistory.retry() : void history?.load())}
+            onClick={() =>
+              focused
+                ? focusHistory.retry()
+                : historical
+                  ? timeline?.loadEarlier()
+                  : void history?.load()
+            }
           >
             Retry loading earlier messages
           </Button>
@@ -925,9 +1026,24 @@ export const ChatTranscript = observer(function ChatTranscript({
       {selectionOverlays}
       {showsList ? (
         <div className="relative h-full min-h-0 min-w-0">
-          {timelineMarks.length > 0 && behavior.todos && (
+          {!focused && (timeline?.indexError || timeline?.error) && (
+            <div className="absolute start-10 top-2 z-20 max-w-sm">
+              <Callout variant="error" role="alert">
+                {timeline.error ?? timeline.indexError}
+                {timeline.indexError && (
+                  <Button size="sm" variant="ghost" onClick={() => timeline.refreshIndex()}>
+                    Retry section index
+                  </Button>
+                )}
+              </Callout>
+            </div>
+          )}
+          {indexedCount + localMarks.length > 0 && behavior.todos && (
             <TranscriptTimeline
-              marks={timelineMarks}
+              indexed={indexedTimeline?.marks ?? []}
+              indexedCount={indexedCount}
+              local={localMarks}
+              activeRows={activeTimelineRows}
               todos={behavior.todos}
               listRef={listRef}
               lastStickyIndex={stickyIndices.at(-1)!}
@@ -942,6 +1058,7 @@ export const ChatTranscript = observer(function ChatTranscript({
             role="region"
             aria-label="Conversation"
             data-transcript-selection-owner={selectionOwnerId}
+            data-transcript-loaded-parts={parts.length}
             className={scrollerClassName}
             contentContainerClassName="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-6 ps-9 max-[620px]:pe-4 in-[.chat-layout-compact]:pe-3"
             data={rows}
@@ -992,7 +1109,12 @@ export const ChatTranscript = observer(function ChatTranscript({
                 />
               </>
             }
-            ListFooterComponent={<ChatTranscriptFooter footer={footer} error={error} />}
+            ListFooterComponent={
+              <ChatTranscriptFooter
+                footer={historical ? undefined : footer}
+                error={historical ? undefined : error}
+              />
+            }
           />
         </div>
       ) : (

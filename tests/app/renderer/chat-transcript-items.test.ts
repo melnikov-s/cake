@@ -4,7 +4,7 @@ import {
   groupTranscriptParts,
   groupUserMessageContent,
   transcriptItemKeys,
-} from "../../../src/renderer/components/chat-transcript-items";
+} from "../../../src/utils/chat-transcript-items";
 
 function tool(id: string, origin?: "compacted"): UiPart {
   return { id, kind: "tool", name: "read", input: id, state: "success", origin };

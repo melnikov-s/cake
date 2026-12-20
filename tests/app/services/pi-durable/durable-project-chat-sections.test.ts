@@ -1,0 +1,116 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { Harness, UserEntry, createRegistry, type EntryId } from "@earendil-works/pi-durable";
+import { createModels } from "@earendil-works/pi-durable-ai";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { expect, it, vi } from "vitest";
+import { readProjectChatSections } from "../../../../src/services/pi-durable/durable-project-chat-sections";
+import { readDurableOriginalPage } from "../../../../src/services/pi-durable/durable-chat-history";
+import { TaskAttributionDoc } from "../../../../src/services/pi-durable/durable-task-attribution";
+import { createProjectChatTimeline } from "../../../../src/renderer/lib/project-chat-timeline";
+
+const ctx = BACKGROUND_CONTEXT;
+const A = "todo-a";
+const B = "todo-b";
+const sessionId = "project-chat:fixture";
+
+it("resumes a bounded backfill, reads only index metadata after restart, and overlays corrections", async () => {
+  const path = await mkdtemp(join(tmpdir(), "cake-chat-section-index-"));
+  const open = async () => {
+    const storage = await openNodeSqliteStorage(join(path, "chat.sqlite"));
+    const reads = vi.spyOn(storage, "scanEntries");
+    const harness = await Harness.open(
+      storage,
+      { models: createModels(), registry: createRegistry() },
+      ctx,
+    );
+    const chat = await harness.root(ctx);
+    return { reads, harness, chat };
+  };
+  let runtime = await open();
+  let closed = false;
+  const restart = async () => {
+    await runtime.harness.close(ctx);
+    closed = true;
+    runtime = await open();
+    closed = false;
+    runtime.reads.mockClear();
+  };
+  const index = () => readProjectChatSections(runtime.chat, sessionId);
+  const append = async (titles: readonly string[], assign: (i: number) => string | null) =>
+    runtime.chat.commit(async (tx) => {
+      const doc = await tx.doc(TaskAttributionDoc, runtime.chat.id);
+      const ids: EntryId[] = [];
+      for (const [i, title] of titles.entries()) {
+        const entry = await tx.appendEntry(UserEntry, runtime.chat.id, {
+          model: [
+            { role: "user", content: title + "\n" + "original body ".repeat(50), timestamp: i },
+          ],
+        });
+        ids.push(entry.id);
+        doc.inputs[String(entry.id)] = { pending: false, todoId: assign(i), topicTitle: title };
+      }
+      return ids;
+    }, ctx);
+  try {
+    const titles = Array.from({ length: 510 }, (_, i) => `Topic ${i + 1}`);
+    const ids = await append(titles, (i) => (i % 2 ? B : A));
+    runtime.reads.mockClear();
+    expect(await index()).toEqual({});
+    expect(runtime.reads.mock.calls.map((call) => call[1])).toEqual([120]);
+    await restart();
+    expect(await index()).toEqual({});
+    const resumedFrom = runtime.reads.mock.calls.find(([, limit]) => limit === 120)?.[0].minEntryId;
+    expect(resumedFrom).toBeGreaterThan(ids[100]!);
+    expect(resumedFrom).toBeLessThan(ids[130]!);
+    await index();
+    await index();
+    const initial = (await index()).facts!;
+    expect(initial).toHaveLength(510);
+    expect(initial.slice(0, 3).map(({ anchor, todoId, title }) => [anchor, todoId, title])).toEqual(
+      [
+        [`entry-${ids[0]}-text`, A, "Topic 1"],
+        [`entry-${ids[1]}-text`, B, "Topic 2"],
+        [`entry-${ids[2]}-text`, A, "Topic 3"],
+      ],
+    );
+    expect(JSON.stringify(initial)).not.toContain("original body");
+    await restart();
+    const cold = (await index()).facts!;
+    expect(cold).toEqual(initial);
+    // The SDK initializes its cached latest ID with one recent record, not a history scan.
+    expect(runtime.reads.mock.calls.map(([, limit]) => limit)).toEqual([1]);
+    const page = await readDurableOriginalPage(runtime.chat, cold[9]!.cursor);
+    expect(page.parts.some((part) => part.id === cold[9]!.anchor)).toBe(true);
+    expect(page.parts.length).toBeLessThanOrEqual(200);
+    expect(page.parts.some((part) => part.id === cold.at(-1)!.anchor)).toBe(false);
+
+    runtime.reads.mockClear();
+    await runtime.chat.commit(async (tx) => {
+      const doc = await tx.doc(TaskAttributionDoc, runtime.chat.id);
+      doc.inputs[String(ids[1]!)]!.todoId = A;
+    }, ctx);
+    const corrected = (await index()).facts!;
+    expect(
+      createProjectChatTimeline(corrected, new Map())
+        .marks.slice(0, 2)
+        .map((mark) => mark.anchor),
+    ).toEqual([initial[0]!.anchor, initial[3]!.anchor]);
+    expect(runtime.reads).not.toHaveBeenCalled();
+    const [newInput] = await append(["Live topic"], () => null);
+    const updated = (await index()).facts!;
+    expect(updated.at(-1)).toMatchObject({
+      anchor: `entry-${newInput}-text`,
+      title: "Live topic",
+      newTopic: true,
+    });
+    expect(runtime.reads.mock.calls).toHaveLength(1);
+    expect(runtime.reads.mock.calls[0]?.[0].minEntryId).toBeGreaterThan(ids.at(-1)!);
+    expect(runtime.reads.mock.calls[0]?.[0].minEntryId).toBeLessThanOrEqual(newInput!);
+  } finally {
+    if (!closed) await runtime.harness.close(ctx);
+    await rm(path, { recursive: true, force: true });
+  }
+});

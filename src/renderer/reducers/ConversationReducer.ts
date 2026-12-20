@@ -232,7 +232,10 @@ function applyTurnLifecycle(
 
 function applyConversationEvent(model: Conversation, event: ConversationEvent) {
   if (event._tag === "SnapshotUpdated") {
-    applyConversationSnapshot(model, event.snapshot, true);
+    batch(() => {
+      applyConversationSnapshot(model, event.snapshot, true);
+      model.transcriptSnapshotRevision += 1;
+    });
     return;
   }
   batch(() => {

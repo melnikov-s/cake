@@ -748,10 +748,16 @@ is a refactoring signal, not precedent.
   null). It updates settled identity-only attribution, never originals or the to-do itself;
   pending turns, non-user entries and entries outside the owning conversation are rejected.
   Known incoming session/subagent/exact-message associations are projected without a model call.
-  In Project Chat, each loaded section has a pinned Topic or To-do heading and a
-  chronological Scroll Navigator stop. Confirmed tasks retain their identity even
-  outside the loaded list. Other discussions use the saved subject or a short
-  label from the original and split at subject changes or twelve human turns.
+  In Project Chat, the Scroll Navigator keeps each chronological Topic or To-do
+  occurrence, including sections outside the loaded transcript. A derived Durable
+  index keeps only bounded labels, source identities and original-history addresses.
+  Older chats backfill in bounded steps while the navigator is visible; completed
+  steps survive restart. Attribution remains in its original metadata document.
+  Choosing an older stop opens one addressable message window, without extending
+  the ordinary pager across the gap. Scroll the navigator or use Page Up, Page Down,
+  Home and End to browse its stops independently of the transcript. Confirmed tasks
+  retain their identity outside the loaded task list. Other discussions split at
+  subject changes or twelve human turns.
   Make to-do validates the original inputs, creates a project item and records
   the assignment in Durable. Replies inherit those inputs, not adjacent reports.
   Other chats retain their existing topic and legacy to-do presentation.

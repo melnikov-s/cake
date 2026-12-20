@@ -7,7 +7,7 @@ import {
   transcriptTaskSections,
   transcriptTopicSections,
 } from "../../../src/renderer/lib/transcript-task-sections";
-import { groupTranscriptParts } from "../../../src/renderer/components/chat-transcript-items";
+import { groupTranscriptParts } from "../../../src/utils/chat-transcript-items";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { researchOrigin } from "../../fixtures/subagent-report";
 

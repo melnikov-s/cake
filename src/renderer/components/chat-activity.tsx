@@ -3,4 +3,4 @@ export {
   errorNoticeFollowsUser,
   groupTranscriptParts,
   type TranscriptItem,
-} from "./chat-transcript-items";
+} from "../../utils/chat-transcript-items";

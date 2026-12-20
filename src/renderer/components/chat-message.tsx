@@ -57,11 +57,11 @@ import {
 import { crossSessionPresentation } from "../lib/cross-session-presentation";
 import type { MessageReferencePreviewStore } from "../stores/MessageReferencePreviewStore";
 import type { ResultTodoLink } from "./result-todo-done";
-import { resultTodoOrigin } from "../lib/result-todo-origin";
+import { resultTodoOrigin } from "../../utils/result-todo-origin";
 import { canFullscreenText } from "../lib/text-fullscreen";
 
 export function chatWorkIsActive(
-  parts: UiPart[],
+  parts: readonly UiPart[],
   streaming: boolean,
   submitting: boolean,
   waitingForUser = false,

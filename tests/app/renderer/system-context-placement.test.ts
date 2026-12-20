@@ -14,7 +14,7 @@ import {
   applyConversationUpdate,
   applyDiscussionSessionUpdate,
 } from "../../../src/renderer/reducers/ConversationReducer";
-import { groupTranscriptParts } from "../../../src/renderer/components/chat-transcript-items";
+import { groupTranscriptParts } from "../../../src/utils/chat-transcript-items";
 import { createCakeSessionRuntimeEventProjection } from "../../../src/services/pi/runtime/cake-session-runtime-event-projection";
 import { projectCakeSessionRuntimeSnapshot } from "../../../src/services/pi/runtime/cake-session-runtime-snapshot";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";

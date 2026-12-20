@@ -65,6 +65,7 @@ export function piActions(handle: CakeSessionHandle) {
         optional(Schema.decodeUnknownSync(ProjectSessionPresentationMode), presentation),
         optional(Schema.decodeUnknownSync(ConversationResponseMode), response),
       ),
+    ...(handle.projectChatSections ? { projectChatSections: handle.projectChatSections } : null),
     convertTopic: ([topic]) =>
       handle.convertTopic?.(Schema.decodeUnknownSync(ProjectChatTopic)(topic)),
     setUserMessageMarkdown: ([id, markdown]) =>

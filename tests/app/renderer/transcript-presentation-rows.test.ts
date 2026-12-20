@@ -4,7 +4,7 @@ import {
   groupTranscriptParts,
   sameTranscriptItem,
   transcriptItemKeys,
-} from "../../../src/renderer/components/chat-transcript-items";
+} from "../../../src/utils/chat-transcript-items";
 import {
   transcriptPresentationRows,
   transcriptRowsEqual,

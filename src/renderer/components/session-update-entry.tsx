@@ -7,7 +7,7 @@ import { useResultTodos } from "./use-result-todos";
 import type { SourceLocation } from "../../contracts/editor/source-location";
 import type { SessionUpdateEntryStore } from "../stores/SessionUpdateEntryStore";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
-import { referenceTodoOrigin } from "../lib/result-todo-origin";
+import { referenceTodoOrigin } from "../../utils/result-todo-origin";
 import { ReportMessageBody } from "./report-message-body";
 import { SessionMessage } from "./session-message";
 import { useSessionSourceLabel } from "../hooks/use-session-source-label";

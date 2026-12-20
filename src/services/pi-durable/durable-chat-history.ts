@@ -162,6 +162,7 @@ export async function readDurableOriginalPage(
   originalHistoryThrough?: number,
   liveResponse?: DurableLiveResponse,
   projectChat = false,
+  indexBatch?: { records: readonly EntryRecord[]; previousInput?: EntryRecord; earlier?: EntryId },
 ): Promise<{ parts: UiPart[]; cursor?: string; live?: DurableLiveProjection }> {
   // SAFETY: the cursor holds a validated entry ID; Pi enforces the conversation's fork bounds.
   let next = cursor === undefined ? undefined : (decodeHistoryCursor(cursor) as EntryId);
@@ -170,8 +171,13 @@ export async function readDurableOriginalPage(
     if (attributions[entryId]?.topicTitle !== undefined)
       trackedFrom = Math.min(trackedFrom, Number(entryId));
   do {
-    const page = await readOriginalRecords(root, next);
-    next = page.earlier;
+    const page = indexBatch
+      ? {
+          items: indexBatch.records.filter(isDurableTranscriptEntry).reverse(),
+          earlier: indexBatch.earlier,
+        }
+      : await readOriginalRecords(root, next);
+    next = indexBatch ? undefined : page.earlier;
     const entries: SessionEntry[] = page.items
       .slice()
       .reverse()
@@ -365,7 +371,10 @@ export async function readDurableOriginalPage(
       firstInputOrReply?.kind !== "pi.user" &&
       (firstInputOrReply || liveResponse)
     ) {
-      for await (const earlier of scanHistory(root, page.earlier)) {
+      const earlierBatches = indexBatch
+        ? [indexBatch.previousInput ? [indexBatch.previousInput] : []]
+        : scanHistory(root, page.earlier);
+      for await (const earlier of earlierBatches) {
         const input = earlier.find(
           (entry) =>
             entry.kind === "pi.user" && entry.model?.some((message) => message.role === "user"),

@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import { ProjectChatSectionIndex } from "../../contracts/cake-chats/project-chat-sections";
 import { CakeChatMemoryHealResult } from "../../contracts/cake-chats/memory-heal";
 import { IdleCompactionResult } from "../../contracts/project-sessions/session-compaction";
 import {
@@ -240,6 +241,9 @@ export function sessionCommands(
     sendQueuedMessageNow: (id) =>
       update("sendQueuedMessageNow", [id], id ? queue?.sendNow?.bind(queue, id) : undefined),
     editMessage: (...args) => send("editMessage", ...args),
+    ...(supports("projectChatSections")
+      ? { projectChatSections: () => command("projectChatSections", ProjectChatSectionIndex, []) }
+      : null),
     convertTopic: (topic) => command("convertTopic", Schema.String, [topic]),
     setUserMessageMarkdown: (...args) => send("setUserMessageMarkdown", ...args),
     queueCommand: (input) => command("queueCommand", QueuedSessionCommandReceipt, [input]),

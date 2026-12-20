@@ -59,6 +59,7 @@ export class Conversation extends Model {
   historyCursor: string | undefined;
   /** Originals explicitly paged by the user, never persisted in window snapshots. */
   @transient earlierParts: UiPart[] = observable([]);
+  @transient transcriptSnapshotRevision = 0;
   @transient incomingAnchors: IncomingPartAnchor[] = observable([]);
   /** Rebuilt from durable inbox state on observation/reconnect; never window-persisted. */
   @transient incomingParts: UiPart[] = observable([]);

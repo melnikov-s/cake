@@ -2,6 +2,7 @@ import type {
   CakeChatMemoryHealRequest,
   CakeChatMemoryHealResult,
 } from "../../contracts/cake-chats/memory-heal";
+import type { ProjectChatSectionIndex } from "../../contracts/cake-chats/project-chat-sections";
 import type { ProjectChatTopic } from "../../contracts/cake-chats/project-chat-topic";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import type { InternalInput } from "../../contracts/conversations/internal-input";
@@ -233,6 +234,7 @@ export interface CakeSessionHandle {
     presentationMode?: ProjectSessionPresentationMode,
     responseMode?: ConversationResponseMode,
   ) => Effect.Effect<string, SessionRuntimeError>;
+  readonly projectChatSections?: () => Effect.Effect<ProjectChatSectionIndex, SessionRuntimeError>;
   readonly history?: (
     cursor: string,
   ) => Effect.Effect<{ parts: UiPart[]; cursor?: string }, SessionRuntimeError>;

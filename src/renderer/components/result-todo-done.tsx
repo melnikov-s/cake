@@ -3,7 +3,8 @@ import { useResultTodos } from "./use-result-todos";
 import { Button } from "@/components/ui/button";
 import { CheckIcon, CircleIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
-import type { ProjectTodosStore, TodoResultOrigin } from "../stores/ProjectTodosStore";
+import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
+import type { TodoResultOrigin } from "../../contracts/cake-chats/project-chat-sections";
 
 export interface ResultTodoLink {
   origin?: TodoResultOrigin;

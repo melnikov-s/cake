@@ -7,7 +7,7 @@ import { promptText } from "../../../src/services/pi/runtime/user-message-transp
 import {
   transcriptItemParts,
   groupTranscriptParts,
-} from "../../../src/renderer/components/chat-transcript-items";
+} from "../../../src/utils/chat-transcript-items";
 import { orderingAnnotation, orderingFile } from "../../fixtures/user-message-content";
 import { renderTranscriptRendering } from "./transcript-rendering-workflow-fixture";
 

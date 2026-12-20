@@ -1079,6 +1079,11 @@ export function createSessionRuntimeHandle(input: {
         return runtime.importSideChatHistory(input);
       }),
     inspectSession: (query) => call("inspectSession", (runtime) => runtime.inspectSession(query)),
+    projectChatSections: () =>
+      call("projectChatSections", (runtime) => {
+        if (!runtime.projectChatSections) throw new Error("Not a Project Chat");
+        return runtime.projectChatSections();
+      }),
     history: (cursor) =>
       call("history", (runtime) => {
         if (!runtime.history) throw new Error("This conversation does not paginate history");

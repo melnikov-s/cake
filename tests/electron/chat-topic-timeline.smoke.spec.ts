@@ -308,7 +308,125 @@ test("timeline fills the rail and slides with the current occurrence", async ({}
   });
 });
 
-async function withTimeline(longHistory: boolean, run: (page: Page) => Promise<void>) {
+test("cold Project Chat navigates indexed sections without loading intervening messages", async ({}, info) => {
+  await withTimeline(
+    true,
+    async (firstPage, restart) => {
+      const scenario = findVisualCaptureScenario("chat-topic-timeline-paged")!;
+      await scenario.prepare(firstPage, "default");
+      await expect(firstPage.getByRole("navigation", { name: "Transcript timeline" }).last())
+        .toHaveAttribute("data-timeline-count", "545", { timeout: 15_000 })
+        .catch(async (error) => {
+          const diagnostics = await firstPage
+            .getByRole("button", { name: "Retry section index" })
+            .evaluateAll((nodes) => nodes.map((node) => node.parentElement?.textContent));
+          await info.attach("Index diagnostics", {
+            contentType: "text/plain",
+            body: JSON.stringify(diagnostics),
+          });
+          throw error;
+        });
+
+      const page = await restart();
+      await scenario.prepare(page, "default");
+      const chat = page.locator('[data-slot="chat"]').last();
+      const transcript = chat.getByRole("region", { name: "Conversation" });
+      const timeline = chat.getByRole("navigation", { name: "Transcript timeline" });
+      const mark = (index: number) => timeline.locator(`[data-timeline-index="${index}"]`);
+      const ticks = timeline.locator("[data-timeline-mark]");
+      const count = async () =>
+        Number(await transcript.getAttribute("data-transcript-loaded-parts"));
+      await expect(timeline).toHaveAttribute("data-timeline-count", "545");
+      await expect(transcript.getByRole("heading", { name: "Shortcut hints" })).toBeInViewport();
+      const initial = await count();
+      expect(initial).toBeLessThanOrEqual(202);
+      // Browse section metadata, leaving the recent message window intact.
+      await ticks.last().press("Home");
+      for (const [index, name] of [
+        [0, "To-do: Name the Workspace toggle"],
+        [1, "To-do: Restore focus when Workspace closes"],
+        [2, "Topic: Release note timing"],
+        [3, "To-do: Name the Workspace toggle"],
+      ] as const)
+        await expect(mark(index)).toHaveAccessibleName(name);
+      expect(await count()).toBe(initial);
+      await expect(
+        transcript.getByText("When should we publish the release notes?", { exact: true }),
+      ).toHaveCount(0);
+      await mark(2).press("Enter");
+      await expect(mark(2)).toBeFocused();
+      await expect(mark(2)).toHaveAttribute("aria-current", "location");
+      await expect(
+        transcript.getByRole("heading", { name: "Release note timing" }),
+      ).toBeInViewport();
+      await expect(
+        transcript.getByText("When should we publish the release notes?", { exact: true }),
+      ).toBeInViewport();
+      const older = await count();
+      expect(older).toBeLessThanOrEqual(202);
+      // Show both nearby A occurrences are independently addressable.
+      await mark(3).click();
+      await expect(transcript.getByRole("heading", { name: "Workspace tooltip" })).toBeInViewport();
+      await mark(3).press("Home");
+      await mark(0).click();
+      await expect(
+        transcript.getByRole("heading", { name: "Workspace toggle copy" }),
+      ).toBeInViewport();
+      await mark(2).click();
+      await mark(2).hover();
+      await chat.screenshot({
+        path: info.outputPath("older-stop-after-cold-restart.png"),
+        animations: "disabled",
+      });
+      // Historical attribution changes update the same indexed occurrence in place.
+      await transcript.getByRole("button", { name: "Make to-do" }).click();
+      await expect(mark(2)).toHaveAccessibleName("To-do: Release note timing");
+      await expect(timeline).toHaveAttribute("data-timeline-count", "545");
+      await mark(2).press("End");
+      await mark(544).click();
+      await expect(transcript.getByRole("heading", { name: "Shortcut hints" })).toBeInViewport();
+      expect(await count()).toBe(initial);
+      await chat.screenshot({
+        path: info.outputPath("latest-stop-after-return.png"),
+        animations: "disabled",
+      });
+      // Navigate into a different old window, then page from its own earlier
+      // cursor and exercise keyboard message selection inside that window.
+      await mark(544).press("Home");
+      for (let i = 0; i < 5; i++) await ticks.first().press("PageDown");
+      const middle = Number(await ticks.first().getAttribute("data-timeline-index"));
+      await mark(middle).click();
+      await expect(mark(middle)).toHaveAttribute("aria-current", "location");
+      const middleParts = await count();
+      expect(middleParts).toBeLessThanOrEqual(202);
+      await transcript.press("ArrowUp");
+      await expect(
+        transcript.locator('[data-slot="transcript-item"][aria-current="true"]'),
+      ).toBeInViewport();
+      await transcript.press("Escape");
+      await transcript.evaluate((element) => {
+        element.scrollTop = 0;
+      });
+      await transcript.hover({ position: { x: 80, y: 110 } });
+      await page.mouse.wheel(0, -150);
+      await expect.poll(count).toBeGreaterThan(middleParts);
+      expect(await count()).toBeLessThanOrEqual(middleParts + 202);
+      await chat.locator("[data-chat-scroll-to-bottom]").click();
+      await expect(transcript.getByRole("heading", { name: "Shortcut hints" })).toBeInViewport();
+      expect(await count()).toBe(initial);
+      console.log(
+        `Cold Project Chat: 545 stops / 1,094 text messages; loaded ${initial} recent and ${older} on the old jump.`,
+      );
+    },
+    true,
+  );
+});
+
+async function withTimeline(
+  longHistory: boolean,
+  run: (page: Page, restart: () => Promise<Page>) => Promise<void>,
+  paged = false,
+) {
   test.setTimeout(90_000);
   const root = await mkdtemp(join(tmpdir(), "cake-topic-timeline-"));
   const paths = {
@@ -317,26 +435,34 @@ async function withTimeline(longHistory: boolean, run: (page: Page) => Promise<v
     userData: join(root, "user-data"),
   };
   const scenario = findVisualCaptureScenario(
-    longHistory ? "chat-topic-timeline-long" : "chat-topic-timeline",
+    paged
+      ? "chat-topic-timeline-paged"
+      : longHistory
+        ? "chat-topic-timeline-long"
+        : "chat-topic-timeline",
   )!;
   let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
   try {
     await scenario.seed(paths, longHistory ? "light" : "dark");
-    app = await electron.launch({
-      args: [repository],
-      cwd: repository,
-      env: {
-        ...process.env,
-        CAKE_ELECTRON_SMOKE: "1",
-        CAKE_HOME: paths.cakeHome,
-        CAKE_ELECTRON_USER_DATA: paths.userData,
-        PI_CODING_AGENT_DIR: join(paths.cakeHome, "pi"),
-        PI_CODING_AGENT_SESSION_DIR: "",
-      },
-    });
-    const page = await app.firstWindow();
-    await page.setViewportSize({ width: 1440, height: 1050 });
-    await run(page);
+    const restart = async () => {
+      await app?.close();
+      app = await electron.launch({
+        args: [repository],
+        cwd: repository,
+        env: {
+          ...process.env,
+          CAKE_ELECTRON_SMOKE: "1",
+          CAKE_HOME: paths.cakeHome,
+          CAKE_ELECTRON_USER_DATA: paths.userData,
+          PI_CODING_AGENT_DIR: join(paths.cakeHome, "pi"),
+          PI_CODING_AGENT_SESSION_DIR: "",
+        },
+      });
+      const page = await app.firstWindow();
+      await page.setViewportSize({ width: 1440, height: 1050 });
+      return page;
+    };
+    await run(await restart(), restart);
   } finally {
     await app?.close();
     await rm(root, { recursive: true, force: true });

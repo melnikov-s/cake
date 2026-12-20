@@ -143,6 +143,7 @@ import {
   previousDurableArtifactTarget,
 } from "./durable-input-modes";
 import { applyArtifactExitTransition } from "../../contracts/artifacts/artifact-presentation-context";
+import { readProjectChatSections } from "./durable-project-chat-sections";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 
@@ -1133,6 +1134,9 @@ export async function createDurableCakeChatRuntime(
       throw new Error("Project review runs do not belong to permanent chats");
     },
     history,
+    ...(projectChat
+      ? { projectChatSections: () => readProjectChatSections(engine.root, sessionId) }
+      : null),
     async queueCommand() {
       throw new Error("Queued Pi slash commands are available only in Project Sessions");
     },

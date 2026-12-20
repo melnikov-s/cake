@@ -65,6 +65,7 @@ interface ConversationChatCapabilities {
   contextUsage?: boolean;
   estimatedContextUsage?: boolean;
   history?: ChatStoreProps["history"];
+  projectChatTimeline?: ChatStoreProps["projectChatTimeline"];
   commands(): ConversationSnapshot["commands"];
   placeholder(): string;
   inputLabel(): string;
@@ -357,6 +358,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       focusRequestRevision: () => this.composerStore.draftStore.focusRequestRevision,
       focusRequestIsExplicit: () => this.composerStore.draftStore.focusRequestIsExplicit,
       history: capabilities.history,
+      projectChatTimeline: capabilities.projectChatTimeline,
       usage: () => this.model.usage,
       contextInspector: capabilities.contextUsage ? this.contextInspectorStore : undefined,
       estimatedContextUsage: capabilities.estimatedContextUsage,

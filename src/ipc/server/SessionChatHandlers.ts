@@ -48,6 +48,7 @@ export const sessionChatHandlers = SessionChatRpc.of({
   "sessionChats.followUp": (input) => deliverFromRenderer(input, "follow-up"),
   "sessionChats.abort": sessionChats.abort,
   "sessionChats.history": sessionChats.history,
+  "sessionChats.projectChatSections": sessionChats.projectChatSections,
   "sessionChats.listQueuedMessages": sessionChats.listQueuedMessages,
   "sessionChats.reorderQueuedMessage": sessionChats.reorderQueuedMessage,
   "sessionChats.clearQueue": sessionChats.clearQueue,
