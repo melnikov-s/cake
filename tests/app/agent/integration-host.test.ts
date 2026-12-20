@@ -105,7 +105,11 @@ it.effect(
       ])
         expect(resources.instructions).toContain(value);
       expect(resources.instructions).not.toContain("Pi owns");
-      expect(resources.skills?.map((s) => s.name)).toEqual(["cake:prototype-ui", "publish"]);
+      expect(resources.skills?.map((s) => s.name)).toEqual([
+        "cake:create-integration",
+        "cake:prototype-ui",
+        "publish",
+      ]);
       expect(calls).toEqual([]);
       expect(
         yield* Effect.promise(() => host.workspace?.status?.() ?? Promise.resolve(null)),

@@ -1,5 +1,7 @@
 # Install a trusted integration
 
+In Cake, ask for `cake:create-integration` or run `/skill:cake:create-integration`. The built-in skill includes the current SDK, runnable examples, and offline build and verification instructions. It does not require a Cake checkout.
+
 An integration runs inside the Cake backend, **not in a sandbox**. Review the code before approving it. It has the same file, network and credential access as the backend.
 
 Global Cake Chat and each permanent Project Chat always run on local Pi Durable. Their reserved addresses never consult selectable-session bindings, and their own model choices and memory summaries use Pi only. If an ordinary default names an integration, the coordinator uses the first configured Pi preset or stays unconfigured when none exists. A stored Durable conversation resumes its own model and history. Its native side chats remain forks. This restriction does not apply to delegated tasks: ordinary sessions can select any installed integration and default to regular Pi when no integration is specified.

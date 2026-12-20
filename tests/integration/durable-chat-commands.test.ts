@@ -73,6 +73,7 @@ it("discovers Pi project and global skills without loading project executable ex
       }),
       expect.objectContaining({ name: "skill:global-fixture", source: "skill" }),
       expect.objectContaining({ name: "skill:cake:prototype-ui", source: "skill" }),
+      expect.objectContaining({ name: "skill:cake:create-integration", source: "skill" }),
     ]),
   );
   expect(
@@ -114,6 +115,12 @@ it("expands built-in namespaced skills with the same Pi envelope and arguments",
   expect(expanded).toContain("### Present five alternatives in one widget");
   expect(expanded).toContain("</skill>\n\nprototype the settings screen");
   expect(commands.instructions()).toContain("cake:prototype-ui");
+  expect(commands.instructions()).toContain("cake:create-integration");
+  expect(commands.instructions()).not.toContain("settings.integrations.install");
+  const integration = await commands.expand("/skill:cake:create-integration use our private agent");
+  expect(integration).toContain('<skill name="cake:create-integration"');
+  expect(integration).toContain("settings.integrations.install");
+  expect(integration).toContain("</skill>\n\nuse our private agent");
   await commands.reload();
   expect(
     commands.catalog().filter((command) => command.name === "skill:cake:prototype-ui"),

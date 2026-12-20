@@ -1,4 +1,9 @@
 import { DefaultResourceLoader, formatSkillsForPrompt } from "@earendil-works/pi-coding-agent";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { build } from "esbuild";
+import { Effect } from "effect";
+import { loadIntegration } from "../../../../src/services/integrations/plugins/loadIntegration";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,11 +58,76 @@ describe("built-in Cake skills", () => {
     expect(prompt).toContain(prototype.filePath);
     expect(prompt).not.toContain("## Gather the app's design context");
     const again = await cakeBuiltinSkillsOverride(agentDir);
-    expect(again({ skills: [], diagnostics: [] }).skills[0]!.filePath).toBe(prototype.filePath);
+    expect(
+      again({ skills: [], diagnostics: [] }).skills.find((skill) => skill.name === prototype.name)
+        ?.filePath,
+    ).toBe(prototype.filePath);
     await loader.reload();
     expect(loader.getSkills().skills.filter((skill) => skill.name === prototype.name)).toHaveLength(
       1,
     );
+  });
+
+  it("ships a lazy standalone SDK, examples, and an executable offline check outside the source tree", async () => {
+    const { loader, root } = await fixture();
+    const { skills } = loader.getSkills();
+    const skill = skills.find((item) => item.name === "cake:create-integration")!;
+    const prompt = formatSkillsForPrompt(skills);
+    expect(prompt).toContain("cake:create-integration");
+    expect(prompt).toContain(skill.filePath);
+    expect(prompt).not.toContain("settings.integrations.install");
+    const resource = (file: string) => readFile(join(skill.baseDir, file), "utf8");
+    const instructions = await resource("SKILL.md");
+    for (const [, target] of instructions.matchAll(/\]\(([^)]+)\)/g))
+      expect((await resource(target!)).length).toBeGreaterThan(0);
+    expect(await resource("integration-sdk.ts")).toEqual(
+      await readFile(new URL("../../../../src/integration-sdk.ts", import.meta.url), "utf8"),
+    );
+    for (const name of ["minimal", "queued", "scripted"]) {
+      const source = await resource(name + ".ts");
+      expect(source).toContain('from "./integration-sdk"');
+      const agent = await Effect.runPromise(loadIntegration(source));
+      expect(agent.id).toBe(name === "minimal" ? "local-echo" : name);
+    }
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [join(skill.baseDir, "check.mjs")],
+      { cwd: root },
+    );
+    expect(stdout).toContain("Three offline examples passed");
+  });
+
+  it("loads the documented single-file output with a bundled local dependency", async () => {
+    const { loader, root } = await fixture();
+    const { baseDir } = loader
+      .getSkills()
+      .skills.find((skill) => skill.name === "cake:create-integration")!;
+    await writeFile(
+      join(root, "adapter.ts"),
+      'import echo from "./vendor"; export default {...echo, id:"bundled-example"}',
+    );
+    await writeFile(join(root, "vendor.ts"), await readFile(join(baseDir, "minimal.ts"), "utf8"));
+    const outfile = join(root, "agent-bundle.ts");
+    await build({
+      entryPoints: [join(root, "adapter.ts")],
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      target: "node22",
+      outfile,
+    });
+    await rm(join(root, "vendor.ts"));
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [join(baseDir, "check.mjs"), outfile],
+      { cwd: root },
+    );
+    expect(stdout).toContain("bundled-example");
+    const agent = await Effect.runPromise(loadIntegration(await readFile(outfile, "utf8")));
+    expect((await agent.models?.catalog())?.defaults).toEqual({
+      provider: "echo",
+      modelId: "local",
+    });
   });
 
   it("packages surface-specific styling, readable viewports and rendered visual checks", async () => {
@@ -93,7 +163,7 @@ describe("built-in Cake skills", () => {
       "---\nname: prototype-ui\ndescription: Project-specific prototype workflow\n---\nProject instructions.",
     );
     const project = {
-      ...loader.getSkills().skills[0]!,
+      ...loader.getSkills().skills.find((skill) => skill.name === "cake:prototype-ui")!,
       name: "prototype-ui",
       filePath: join(directory, "SKILL.md"),
     };
@@ -101,6 +171,7 @@ describe("built-in Cake skills", () => {
     const collision = { ...project, name: "cake:prototype-ui" };
     const result = override({ skills: [project, manual, collision], diagnostics: [] });
     expect(result.skills.map((skill) => skill.name)).toEqual([
+      "cake:create-integration",
       "cake:prototype-ui",
       "prototype-ui",
       "manual",
