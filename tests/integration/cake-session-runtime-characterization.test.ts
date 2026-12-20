@@ -12,6 +12,7 @@ import { createProjectSessionRuntime as createCakeSessionRuntime } from "../../s
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 import { observe } from "../../src/domain/conversations/conversations";
+import { expectPiProjection } from "../helpers/expectPiProjection";
 import { familyStorageHarness } from "../app/helpers/familyStorageHarness";
 import * as runtimeSnapshot from "../../src/services/pi/runtime/cake-session-runtime-snapshot";
 import { makeCakeSessionRuntimesLayer } from "../../src/services/pi/CakeSessionRuntimes";
@@ -1493,6 +1494,7 @@ describe("CakeSessionRuntime characterization", () => {
     expect(streamingPart?.type).toBe("part-updated");
     if (streamingPart?.type !== "part-updated") throw new Error("Missing streamed response");
     expect(liveSnapshot.parts).toContainEqual(streamingPart.part);
+    expectPiProjection(liveSnapshot);
     expect(events).toEqual(
       expect.arrayContaining([
         { type: "streaming", sessionId: runtime.sessionId, streaming: true },
@@ -1537,6 +1539,7 @@ describe("CakeSessionRuntime characterization", () => {
     );
     const settled = await runtime.snapshot();
     expect(settled.streaming).toBe(false);
+    expectPiProjection(settled);
     expect(settled.parts).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ kind: "text", text: "Inspecting.", status: "complete" }),

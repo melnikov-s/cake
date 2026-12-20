@@ -224,11 +224,12 @@ export function partsFromMessage(
         return;
       }
       if (attachment.kind === "input" || attachment.kind === "file") {
+        const inputReference = attachment.kind === "input" ? attachment : attachment.inputReference;
         parts.push({
           id: `${baseId}-input-${index}`,
           kind: "attachment",
           name: attachment.name,
-          inputReference: attachment.kind === "input" ? attachment : attachment.inputReference,
+          ...(inputReference ? { inputReference } : null),
           mediaType: attachment.kind === "input" ? attachment.mimeType : "application/octet-stream",
           attachmentKind: "file",
         });

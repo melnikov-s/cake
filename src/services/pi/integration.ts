@@ -20,7 +20,7 @@ import {
 import { piActions } from "./integration-actions";
 import { makePiHistory } from "./integration-history";
 import { makePiModels } from "./integration-models";
-import { piMessages, piPresentation, piSnapshot } from "./integration-projection";
+import { piMessages, piOptions, piSnapshot } from "./integration-projection";
 
 const decodeInput = Schema.decodeUnknownSync(RuntimeRecoveryInput);
 function nativeInput(input: IntegrationInput) {
@@ -54,7 +54,7 @@ function piQueue(handle: CakeSessionHandle): IntegrationQueue {
     async list() {
       return (await pending()).map((item) => ({
         turnId: item.inputId ?? item.turnId ?? item.itemId,
-        metadata: piPresentation({
+        metadata: piOptions({
           itemId: item.itemId,
           partId: item.partId,
           position: item.position,
@@ -103,16 +103,19 @@ function observe(handle: CakeSessionHandle, channel: "updates" | "lifecycle", si
   const events =
     channel === "updates"
       ? handle.updates.pipe(
-          Stream.map((update): IntegrationEvent =>
-            update._tag === "Snapshot"
-              ? { type: "snapshot", snapshot: piSnapshot(update.snapshot) }
-              : { type: "presentation", event: piPresentation(update.event) },
-          ),
+          Stream.map((update): IntegrationEvent => {
+            if (update._tag === "Snapshot")
+              return { type: "snapshot", snapshot: piSnapshot(update.snapshot) };
+            const { event } = update;
+            return event.type === "snapshot-updated"
+              ? { ...event, snapshot: piSnapshot(event.snapshot) }
+              : event;
+          }),
         )
       : handle.lifecycle.pipe(
           Stream.map((event): IntegrationEvent => ({
-            type: "presentation",
-            event: piPresentation(event),
+            type: "lifecycle",
+            event,
           })),
         );
   return Stream.toAsyncIterable(events.pipe(Stream.interruptWhen(canceled)));
@@ -160,7 +163,7 @@ function piSession(handle: CakeSessionHandle, lease: Scope.Closeable): Integrati
       const page = await Effect.runPromise(handle.history(cursor));
       return {
         messages: piMessages(page.parts),
-        presentation: piPresentation(page),
+        parts: page.parts,
         streaming: false,
         ...(page.cursor ? { cursor: page.cursor } : null),
       };
@@ -170,7 +173,7 @@ function piSession(handle: CakeSessionHandle, lease: Scope.Closeable): Integrati
       return {
         nativeRef: fork.sessionId,
         location: fork.sessionFile,
-        artifactPointers: fork.artifactPointers.map(piPresentation),
+        artifactPointers: fork.artifactPointers.map(piOptions),
       };
     },
     ...piActions(handle),

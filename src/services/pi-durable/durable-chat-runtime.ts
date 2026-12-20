@@ -1031,7 +1031,7 @@ export async function createDurableCakeChatRuntime(
                   )
                 ).items,
           ),
-          historyCursor: page.cursor,
+          ...(page.cursor === undefined ? null : { historyCursor: page.cursor }),
           model: agent.model && {
             provider: agent.model.provider,
             id: agent.model.modelId,

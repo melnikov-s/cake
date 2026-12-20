@@ -1,4 +1,4 @@
-import { Schema, Struct } from "effect";
+import { Schema } from "effect";
 import { toJsonValue } from "../../utils/to-json-value";
 import type { ConversationSnapshot, UiPart } from "../../contracts/conversations/session-contract";
 import type { IntegrationMessage, IntegrationSnapshot, Json, Options } from "../../integration-sdk";
@@ -10,7 +10,7 @@ export function piJson<A>(value: A): Json {
   return toJsonValue(value);
 }
 
-export function piPresentation<A>(value: A): Options {
+export function piOptions<A>(value: A): Options {
   if (Schema.is(Schema.JsonObject)(value)) return value;
   return Schema.decodeUnknownSync(Schema.JsonObject)(toJsonValue(value));
 }
@@ -37,19 +37,21 @@ export function piMessages(parts: readonly UiPart[]): readonly IntegrationMessag
   return messages;
 }
 
+/** The Pi renderer projection already implements the rich part contract. Keep
+ * its stable rows (including queue rows and native-only metadata) intact; the
+ * messages list is the text view, never an additional set of display rows. */
 export function piSnapshot(snapshot: ConversationSnapshot): IntegrationSnapshot {
+  const { model, ...view } = snapshot;
   return {
+    ...view,
     messages: piMessages(snapshot.parts),
-    presentation: piPresentation(
-      Struct.omit(snapshot, ["sessionId", "workspacePath", "streaming"]),
-    ),
-    streaming: snapshot.streaming,
     ...(snapshot.historyCursor ? { cursor: snapshot.historyCursor } : null),
-    ...(snapshot.model
+    ...(model
       ? {
           model: {
-            provider: snapshot.model.provider,
-            modelId: snapshot.model.id,
+            provider: model.provider,
+            modelId: model.id,
+            name: model.name,
             options: {
               thinkingLevel: snapshot.thinkingLevel,
               fastMode: snapshot.fastMode ?? false,

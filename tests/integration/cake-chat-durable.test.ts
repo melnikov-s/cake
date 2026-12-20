@@ -1,3 +1,4 @@
+import { expectPiProjection } from "../helpers/expectPiProjection";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MEMORY_SUMMARY_ATTEMPTS } from "../../src/contracts/cake-chats/memory-blocker";
 import { durableArchiveRecallInstructions } from "../../src/services/pi-durable/durable-archive-recall";
@@ -736,6 +737,7 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/streaming")])(
       expect.objectContaining({ text: reply, status: "streaming" }),
     );
     expect(reconnected.parts.filter((part) => historyIds.has(part.id))).toHaveLength(32);
+    expectPiProjection(reconnected);
 
     const finalText = `${reply} final`;
     stream.push({ type: "done", reason: "stop", message: live(finalText) });
@@ -3095,7 +3097,9 @@ it("keeps side-chat forks across restart and inherits declared Cake controls", a
   const second = await f.open(controls);
   expect((await second.runtime.snapshot()).parts).toEqual(parentParts);
   const reopened = await f.openSideChat(fork.sessionId, undefined, controls);
-  const reopenedText = sideTextParts((await reopened.runtime.snapshot()).parts);
+  const reopenedSnapshot = await reopened.runtime.snapshot();
+  expectPiProjection(reopenedSnapshot);
+  const reopenedText = sideTextParts(reopenedSnapshot.parts);
   expect(reopenedText.inherited).toEqual([
     { role: "user", text: "Parent question" },
     { role: "assistant", text: "Parent answer" },

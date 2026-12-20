@@ -414,7 +414,7 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
             sessionFile: host.sessionFile,
             sessionListed: false,
             parts,
-            historyCursor: page.cursor,
+            ...(page.cursor === undefined ? null : { historyCursor: page.cursor }),
             model: ref
               ? { provider: ref.provider, id: ref.modelId, name: selected?.name ?? ref.modelId }
               : undefined,

@@ -385,7 +385,11 @@ describe("CakeSessionRuntimes queue settlement", () => {
         const abort = new AbortController();
         const events = observe("lifecycle", abort.signal)[Symbol.asyncIterator]();
         const initial = yield* Effect.promise(() => events.next());
-        assert.ok(!initial.done && initial.value.type === "presentation");
+        assert.ok(
+          !initial.done &&
+            initial.value.type === "lifecycle" &&
+            initial.value.event._tag === "Runtime",
+        );
         assert.deepEqual(initial.value.event.activeTurnIds, [active.turnId]);
         abort.abort();
         assert.equal((yield* Effect.promise(() => events.next())).done, true);
