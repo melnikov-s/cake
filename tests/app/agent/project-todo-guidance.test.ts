@@ -60,6 +60,22 @@ it("retains bounded admission-time previews independently of list page sizes", (
   expect(baseline).not.toContain('"title":"Task 20"');
 });
 
+it("describes explicit archive access without adding completed work to the open preview", () => {
+  const list = fullProjectTodos();
+  const preview = projectTodoBaseline({
+    ...list,
+    items: list.items.map((item, index) =>
+      index === 0 ? { ...item, title: "Archived title", state: "done" } : item,
+    ),
+  });
+  expect(preview).not.toContain("Archived title");
+  expect(preview).not.toContain("doneCount");
+  for (const text of [preview, registry.operationHelp("todos.list")]) {
+    expect(text).toContain("state=done");
+    expect(text).toContain("state=all");
+  }
+});
+
 it("shares exact link, attention and description rules in mutation help", () => {
   for (const command of ["todos.create", "todos.update", "todos.update-many"]) {
     expect(registry.operationHelp(command)).toContain(PROJECT_TODO_LINK_GUIDANCE);

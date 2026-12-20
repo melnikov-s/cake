@@ -4,6 +4,7 @@ import * as discussionSessionReferences from "../discussion-sessions/discussionS
 import { resolveSessionReference } from "../../contracts/project-sessions/session-reference";
 import {
   CAKE_CHAT_TODO_SCOPE,
+  PROJECT_TODO_OPEN_LIMIT,
   isCakeChatTodoScope,
   projectTodoSessionIds as workReferences,
   type ProjectTodo,
@@ -113,12 +114,26 @@ export const completeLinked = Effect.fn("ProjectTodos.completeLinked")(function*
   scope: string,
   itemIds?: ReadonlySet<string>,
 ) {
-  const candidates = (yield* todos.list(scope)).items.filter(
+  const value = yield* todos.list(scope);
+  // Only a recorded lifecycle transition can request recovery. Normal open-list
+  // discovery never needs to find which historical sessions might have changed.
+  const pending = itemIds
+    ? []
+    : (value.pendingReopens?.slice(0, Math.max(0, PROJECT_TODO_OPEN_LIMIT - value.items.length)) ??
+      []);
+  const items = itemIds
+    ? yield* todos.lookup(scope, [...itemIds])
+    : pending.length
+      ? [
+          ...value.items,
+          ...(yield* todos.lookup(scope, pending)).filter((item) => item.state === "done"),
+        ]
+      : value.items;
+  const candidates = items.filter(
     (item) =>
-      (item.state === "open" ||
-        item.completion?.by === "sessions" ||
-        item.completion?.by === "agent") &&
-      (!itemIds || itemIds.has(item.id)),
+      item.state === "open" ||
+      item.completion?.by === "sessions" ||
+      item.completion?.by === "agent",
   );
   const joined = yield* join(scope, candidates);
   yield* todos.completeResolved(
@@ -140,6 +155,7 @@ export const completeLinked = Effect.fn("ProjectTodos.completeLinked")(function*
           item.state === "done" && sessions.some((session) => session.resolved === false),
       )
       .map(({ item }) => item),
+    pending,
   );
 });
 
@@ -158,11 +174,23 @@ export const recordLifecycle = Effect.fn("ProjectTodos.recordLifecycle")(functio
   for (const scope of [projectPath, CAKE_CHAT_TODO_SCOPE]) {
     const value = yield* todos.list(scope);
     for (const memberId of members) {
-      const link = value.items
+      const history = yield* todos.linkedArchive(scope, memberId);
+      const link = [...value.items, ...history]
         .flatMap((item) => item.associations)
         .find((link) => link.kind === "session" && link.sessionId === memberId);
-      if (!link && isCakeChatTodoScope(scope)) continue;
-      yield* todos.recordSessionChange(scope, memberId, link?.title ?? "Project Session", resolved);
+      if (!link && !history.length && isCakeChatTodoScope(scope)) continue;
+      const restoreIds = resolved
+        ? []
+        : history
+            .filter((item) => item.completion?.by === "sessions" || item.completion?.by === "agent")
+            .map((item) => item.id);
+      yield* todos.recordSessionChange(
+        scope,
+        memberId,
+        link?.title ?? "Project Session",
+        resolved,
+        restoreIds,
+      );
     }
   }
 });

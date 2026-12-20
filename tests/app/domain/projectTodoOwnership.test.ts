@@ -13,7 +13,7 @@ import {
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import * as todos from "../../../src/domain/projects/projectTodos";
-import { projectTodoLayer } from "../helpers/projectTodoHarness";
+import { fullProjectTodos, projectTodoLayer } from "../helpers/projectTodoHarness";
 
 const project = "/project";
 const a = "00000000-0000-4000-8000-000000000011";
@@ -196,6 +196,71 @@ it.effect.each(["automatic-first", "explicit-first"] as const)(
     }).pipe(Effect.provide(projectTodoLayer())),
 );
 
+it.effect("serializes the last open slot across manual and automatic creation and reopens", () => {
+  const full = fullProjectTodos();
+  const history: ProjectTodo = {
+    id: "10000000-0000-4000-8000-000000000001",
+    title: "Historical work",
+    description: "",
+    status: "",
+    revision: 3,
+    state: "done",
+    completion: { by: "sessions", revision: 3 },
+    associations: [link(a)],
+  };
+  const items = full.items
+    .slice(0, -1)
+    .map((item, index) =>
+      index === 0
+        ? { ...item, snoozedUntil: "2099-01-01T00:00:00Z" }
+        : index === 1
+          ? { ...item, needsAttention: true, attentionReason: "Review" }
+          : item,
+    );
+  const initialTodos = { ...full, items: [history, ...items] };
+  return Effect.gen(function* () {
+    const results = yield* Effect.all(
+      [
+        create().pipe(Effect.asVoid, Effect.result),
+        todos.ensureSession(project, b, "Automatic", "").pipe(Effect.result),
+      ],
+      { concurrency: "unbounded" },
+    );
+    expect(results.filter(Result.isSuccess)).toHaveLength(1);
+    expect(results.find(Result.isFailure)?.failure.message).toContain("1000 open");
+    const atLimit = yield* todos.list(project);
+    expect(atLimit.items).toHaveLength(1001);
+    expect(Schema.is(ProjectTodos)(atLimit)).toBe(true);
+    expect(
+      Schema.is(ProjectTodos)({
+        ...atLimit,
+        items: [{ ...history, state: "open" }, ...atLimit.items.slice(1)],
+      }),
+    ).toBe(false);
+    yield* todos.ensureSession(project, a, "Retry", "");
+    const reopen = { id: history.id, expectedRevision: history.revision, state: "open" as const };
+    expect((yield* todos.update(project, reopen).pipe(Effect.flip)).message).toContain("1000 open");
+    yield* todos.reopenRestored(project, [history]);
+    expect(yield* todos.list(project)).toEqual(atLimit);
+
+    const existing = items[2];
+    if (!existing) throw new Error("Missing fixture item");
+    const [reopened] = yield* todos.updateMany(project, [
+      reopen,
+      { id: existing.id, expectedRevision: existing.revision, state: "done" },
+    ]);
+    expect(reopened).toMatchObject({
+      id: history.id,
+      revision: 4,
+      state: "open",
+      associations: [link(a)],
+    });
+    expect((yield* create(CAKE_CHAT_TODO_SCOPE, [a]).pipe(Effect.flip)).message).toContain(
+      history.id,
+    );
+  }).pipe(Effect.provide(projectTodoLayer({ initialTodos })));
+});
+
 it.effect("automatic bookkeeping reuses done owners even when the destination list is full", () => {
   const owner: ProjectTodo = {
     id: "10000000-0000-4000-8000-000000000001",
@@ -214,14 +279,7 @@ it.effect("automatic bookkeeping reuses done owners even when the destination li
     Effect.provide(
       projectTodoLayer({
         initialTodos: { ...emptyProjectTodos(), items: [owner] },
-        initialCakeChatTodos: {
-          ...emptyProjectTodos(),
-          items: Array.from({ length: 1000 }, (_, i) => ({
-            ...owner,
-            id: `20000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
-            associations: [],
-          })),
-        },
+        initialCakeChatTodos: fullProjectTodos(),
       }),
     ),
   );

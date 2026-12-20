@@ -19,6 +19,7 @@ import { cakeChatControlTools } from "../../contracts/application/window-control
 import * as projectSessionLocations from "../project-sessions/projectSessionLocations";
 import { CAKE_CHAT_TODO_SCOPE } from "../../contracts/projects/project-todos";
 import { completeLinked } from "../projects/projectTodoResolution";
+import { linkedArchive } from "../projects/projectTodos";
 import { ScheduledMessages } from "../../services/scheduled-messages/ScheduledMessages";
 import { transferOwnership } from "../scheduled-messages/scheduledMessages";
 import { acquireOptions as acquireProjectSessionOptions } from "../project-sessions/projectSessionRuntime";
@@ -910,7 +911,8 @@ export const setResolved = Effect.fn("DiscussionSessions.setResolved")(function*
   const thread = projectThread(
     yield* environment.setResolved(record, resolved).pipe(asError("setResolved")),
   );
-  if (resolved && cakeChatSideChatConversationId(record.sidecarSessionId) !== undefined) {
+  const sidecar = record.sidecarSessionId;
+  if (sidecar && cakeChatSideChatConversationId(sidecar) !== undefined) {
     const state = (yield* ApplicationState).snapshot();
     const scopes = [
       { scope: CAKE_CHAT_TODO_SCOPE, items: state.cakeChatTodos?.items ?? [] },
@@ -919,17 +921,22 @@ export const setResolved = Effect.fn("DiscussionSessions.setResolved")(function*
         items: project.todos?.items ?? [],
       })),
     ];
-    for (const { scope, items } of scopes)
-      if (
+    for (const { scope, items } of scopes) {
+      if (!resolved) {
+        const linked = yield* linkedArchive(scope, sidecar).pipe(asError("setResolved"));
+        if (linked.length)
+          yield* completeLinked(scope, new Set(linked.map((item) => item.id))).pipe(
+            asError("setResolved"),
+          );
+      } else if (
         items.some(
           (item) =>
             item.state === "open" &&
-            item.associations.some(
-              (link) => link.kind === "session" && link.sessionId === record.sidecarSessionId,
-            ),
+            item.associations.some((link) => link.kind === "session" && link.sessionId === sidecar),
         )
       )
         yield* completeLinked(scope).pipe(asError("setResolved"));
+    }
   }
   return thread;
 });

@@ -19,7 +19,7 @@ Read current state and supply expectedRevision; preserve explicit user decisions
 state:done on already-done is a state no-op; other edits may still commit when automatic completion was the only intervening change. The receipt note explains; other changes still conflict.
 For reconciliation make one todos.list {state:"open",view:"reconciliation"}, joining canonical session IDs/effective resolved facts (null with reason when unknown), then atomic update-many batches of at most 50.
 Any batch conflict commits nothing and names identity/current revision. Receipts follow input order, with new revisions, canonical attention and unexpected changes. detail:true opts into content; read gives exact detail.
-Default list is bounded title/id/state/revision/attention/reason/snooze metadata, offset/limit pagination with a default page size of 20. Choose any positive safe integer limit; use nextOffset to continue. category:attention|active|snoozed|done filters visibility; state:open includes snoozed.
+Lists and title searches default to open, including attention and snoozed. Request state:"done" or category:"done" for the archive, state:"all" for open followed by archived. Read any item by ID. Totals and offsets reflect the selected filters. Pages default to 20 and return up to 1,000 results. Use nextOffset to continue.
 
 ## Attention and dismissal
 

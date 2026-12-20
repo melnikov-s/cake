@@ -2,6 +2,8 @@ import { ProjectChatTopic } from "../../contracts/cake-chats/project-chat-topic"
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
+  ProjectTodo,
+  ProjectTodoListInput,
   ProjectTodoRecommendation,
   ProjectTodoUserMutation,
   ProjectTodos,
@@ -9,9 +11,50 @@ import {
 import { ProjectError } from "../../contracts/projects/project-error";
 import { AttentionActivation } from "../../contracts/projects/attention-activation";
 
+const scope = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096));
+const pageIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const ProjectTodoRpc = RpcGroup.make(
+  Rpc.make("projectTodos.archive", {
+    payload: Schema.Struct({
+      scope,
+      query: ProjectTodoListInput.fields.query,
+      offset: ProjectTodoListInput.fields.offset,
+      limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
+    }),
+    success: Schema.Struct({
+      items: Schema.Array(ProjectTodo).check(Schema.isMaxLength(100)),
+      total: pageIndex,
+      offset: pageIndex,
+      nextOffset: Schema.NullOr(pageIndex),
+    }),
+    error: ProjectError,
+  }),
+  Rpc.make("projectTodos.lookup", {
+    payload: Schema.Struct({
+      scope,
+      ids: Schema.Array(ProjectTodo.fields.id).check(
+        Schema.isMinLength(1),
+        Schema.isMaxLength(100),
+      ),
+    }),
+    success: Schema.Array(ProjectTodo).check(Schema.isMaxLength(100)),
+    error: ProjectError,
+  }),
+  Rpc.make("projectTodos.related", {
+    payload: Schema.Struct({
+      scope,
+      keys: Schema.Array(Schema.String.check(Schema.isMaxLength(8192))).check(
+        Schema.isMinLength(1),
+        Schema.isMaxLength(100),
+      ),
+    }),
+    success: Schema.Array(ProjectTodo).check(Schema.isMaxLength(100)),
+    error: ProjectError,
+  }),
   Rpc.make("projectTodos.globalProjectPaths", {
-    payload: Schema.Struct({}),
+    payload: Schema.Struct({
+      ids: Schema.optionalKey(Schema.Array(ProjectTodo.fields.id).check(Schema.isMaxLength(100))),
+    }),
     success: Schema.Record(Schema.String, Schema.String),
     error: ProjectError,
   }),

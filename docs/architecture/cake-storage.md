@@ -20,6 +20,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 ~/.cake/
 ├── state/
 │   ├── application.json
+│   ├── todo-archive.sqlite         # ApplicationStorage; completed to-dos
 │   ├── scheduled-messages.json
 │   ├── worktrees.json
 │   ├── session-metadata/
@@ -169,6 +170,29 @@ Versioned files are the default. Introduce a database only when a concrete
 capability needs cross-record queries, multi-entity transactions, indexing,
 high write concurrency, or scale that files cannot support. Using Pi Durable's
 supplied SQLite adapter for Cake Chat does not change this Cake-owned storage default.
+
+### Completed to-dos
+
+Application document version 12 keeps the open items of each Project and global
+Cake Chat in `application.json`. The 1,000-item limit applies to open work,
+including snoozed items. Completion moves the item to `todo-archive.sqlite`
+without a retention limit. Reopening moves it back. Indexed ID, session and
+link lookups do not enumerate completed tasks. Only an explicit archive query
+accesses a page of history. A recorded session restore keeps just the matching
+IDs pending until reconciliation, so an interruption or a full open list does
+not require searching the archive to resume the restore.
+
+Migration from version 11 validates the inline lists and stages all completed
+rows before replacing the document. The application document's per-list
+`archiveRevision` selects a committed SQLite generation. During an edit the old
+generation remains readable until the atomic document replacement selects the
+new one. On restart an absent database or missing referenced revision is an
+error, not an empty archive. A Project removed and later registered at the same
+path does not inherit the old list.
+
+Back up and restore the state directory **as a unit with the backend stopped**.
+Do not restore just the JSON file, pair it with a database from another point
+in time, or use an older Cake build with the new document.
 
 ## Workflow recovery boundaries
 

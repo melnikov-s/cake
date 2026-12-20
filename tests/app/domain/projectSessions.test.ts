@@ -6192,7 +6192,7 @@ describe("Project Sessions domain", () => {
   });
 
   it.effect(
-    "40 open and 960 done: My Sessions start once, but only existing tasks can be linked",
+    "40 open and 960 done: My Sessions start once and create or link their actual task",
     () => {
       const full = fullProjectTodos();
       const initialTodos = {
@@ -6204,10 +6204,10 @@ describe("Project Sessions domain", () => {
       const warnings: string[] = [];
       const prompts: string[] = [];
       return Effect.gen(function* () {
-        const failure = yield* projectTodos
-          .create("/project", { title: "New outcome", description: "New work" })
-          .pipe(Effect.flip);
-        assert.match(failure.message, /To-do list is full/);
+        const manual = yield* projectTodos.create("/project", {
+          title: "New outcome",
+          description: "New work",
+        });
         const input = {
           workingDirectory: "/project",
           text: "Investigate startup",
@@ -6216,7 +6216,12 @@ describe("Project Sessions domain", () => {
         };
         yield* projectSessionOperations.start({ ...input, sessionId: "new-outcome" });
         assert.deepEqual(prompts, ["new-outcome"]);
-        assert.deepEqual((yield* projectTodos.list("/project")).items, initialTodos.items);
+        const admitted = (yield* projectTodos.list("/project")).items;
+        assert.equal(admitted.length, 1002);
+        assert.deepEqual(admitted.slice(0, -1), [...initialTodos.items, manual]);
+        assert.deepEqual(admitted.at(-1)?.associations, [
+          { kind: "session", sessionId: "new-outcome", title: input.text },
+        ]);
         assert.deepEqual((yield* projectTodos.list(CAKE_CHAT_TODO_SCOPE)).items, []);
         const existing = initialTodos.items[0];
         assert.ok(existing);
@@ -6230,10 +6235,9 @@ describe("Project Sessions domain", () => {
         assert.deepEqual(items[0]?.associations, [
           { kind: "session", sessionId: "known-outcome", title: "Startup" },
         ]);
-        assert.deepEqual(items.slice(1), initialTodos.items.slice(1));
+        assert.deepEqual(items.slice(1), admitted.slice(1));
         assert.deepEqual(prompts, ["new-outcome", "known-outcome"]);
-        assert.equal(warnings.length, 1);
-        assert.match(warnings[0] ?? "", /To-do list is full/);
+        assert.deepEqual(warnings, []);
       }).pipe(
         Effect.provide(
           Layer.merge(

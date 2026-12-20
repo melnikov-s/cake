@@ -55,7 +55,7 @@ export function createProjectTodoOperations(
   const guidance = [
     `${PROJECT_TODO_AUTO_COMPLETION_RULE} Run sessions.resolve, then edit only title, Latest update (description), or stored status if needed.`,
     `${PROJECT_TODO_CREATION_RULE} No polling/wakes merely for open items.`,
-    "Default list is title/id/state/revision, needsAttention and retained attentionReason, plus snoozedUntil when snoozed. Filter category=attention|active|snoozed|done; state=open includes Needs attention, Active and Snoozed. List limit defaults to 20; choose any positive safe integer page size and page with nextOffset. For reconciliation use todos.list with state=open, view=reconciliation, then todos.update-many in batches of at most 50 with expectedRevision per item. No transcript reads or per-session inspection needed.",
+    "Lists and title searches default to open (Needs attention, Active and Snoozed). Use state=done or category=done for the archive, state=all for open then archived. Totals and offsets reflect these filters. Limit defaults to 20; any positive safe integer is accepted, with up to 1,000 results per page. Continue with nextOffset. For reconciliation use todos.list with state=open, view=reconciliation, then todos.update-many in batches of at most 50 with expectedRevision per item. No transcript reads or per-session inspection needed.",
     "Reconciliation sessions contain canonical required session IDs and authoritative effective resolved (null means unknown), not execution done/stopped. All actual session associations must resolve before automatic closure, including historical items and late associations. Source/report links are context: they never veto completion and source-only discussion items remain open. Reports/run completion never close items.",
     `${PROJECT_TODO_CLOSING_RULE} Restore reopens session-linked Done, except Human Done. Agent to-do edits never resolve/restore, stop, delete or merge sessions. Human Mark done resolves required linked sessions first and exposes blockers without claiming Done. Cake reconciles linked Open items automatically; no assistant update, report acknowledgment, polling or wake is required.`,
     "remainingWork records implementation/review context; null clears it. It never vetoes closure once all required sessions resolve. Link required follow-up sessions before resolving current work. Standalone agent completion still requires clearing remainingWork. Never close then reopen for phase changes. Read details by ID only when needed. Pass expectedRevision; on revision conflict reread; preserve explicit user closure/reopen. state=done on an already-done item is a no-op for state: alone it commits nothing; other edits still apply, including when the only change since your revision was that completion (for example by sessions.resolve). The receipt note says why it was already done; any other intervening change is a conflict. Association updates replace the complete merged list. Mutations return compact committed receipts; detail=true opts into content.",
@@ -141,7 +141,7 @@ export function createProjectTodoOperations(
     {
       command: "todos.list",
       topic: "todos",
-      summary: "List to-dos/lifecycle",
+      summary: "List open to-dos; request state=done for archived or state=all for both",
       guidance: [guidance[2], guidance[3]],
       inputSchema: ProjectTodoListInput,
       outputSchema: ProjectTodoList,
@@ -159,7 +159,7 @@ export function createProjectTodoOperations(
       topic: "todos",
       summary: "Read to-do details",
       guidance: [
-        "Exact details by ID; use todos.list for cheap discovery and reconciliation.",
+        "Exact details by ID, including archived to-dos; use todos.list for discovery and reconciliation.",
         guidance[6],
       ],
       inputSchema: Schema.Struct({ id: ProjectTodo.fields.id }),

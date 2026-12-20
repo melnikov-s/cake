@@ -9,6 +9,7 @@ import {
   addSessionDigestReminder,
   splitSessionDigestReminder,
 } from "../../contracts/cake-chats/session-digest-reminder";
+import type { TodoArchive } from "../../services/storage/TodoArchive";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import type { ApplicationState as ApplicationStateValue } from "../../contracts/application/application-data";
 import {
@@ -32,8 +33,11 @@ import {
   projectTodoRecommendationItem,
   type ProjectTodoRecommendation,
   projectTodoSessionIds,
+  projectTodoResultKeys,
   projectTodoAssociationKey,
   ProjectTodoCreate,
+  PROJECT_TODO_OPEN_LIMIT,
+  openProjectTodoCount,
   PROJECT_TODO_TITLE_LIMIT,
   projectTodoCompletionSummary,
   type ProjectTodoCompletion,
@@ -125,14 +129,33 @@ const todoLists = (state: ApplicationStateValue) => [
   { scope: CAKE_CHAT_TODO_SCOPE, todos: state.cakeChatTodos },
   ...state.projects.map((project) => ({ scope: project.path, todos: project.todos })),
 ];
-function owners(state: ApplicationStateValue, sessionId: string) {
-  return todoLists(state).flatMap(({ scope, todos }) =>
-    (todos?.items ?? []).flatMap((item) =>
-      ownedSessions(item).some((id) => sameSession(id, sessionId)) ? [{ scope, item }] : [],
-    ),
-  );
+interface Owner {
+  readonly scope: string;
+  readonly item: ProjectTodo;
 }
-const ownershipError = (sessionId: string, existing: ReturnType<typeof owners>) =>
+
+const owners = Effect.fn("ProjectTodos.owners")(function* (
+  state: ApplicationStateValue,
+  sessionId: string,
+  archive?: TodoArchive,
+) {
+  const result: Owner[] = [];
+  for (const { scope, todos } of todoLists(state)) {
+    if (!todos) continue;
+    const matches = (item: ProjectTodo) =>
+      ownedSessions(item).some((id) => sameSession(id, sessionId));
+    for (const item of todos.items) if (matches(item)) result.push({ scope, item });
+    if (!archive || !todos.archiveRevision) continue;
+    // A batch can transfer ownership from an archived item. Its edited version
+    // in the transaction takes precedence over its still-committed index entry.
+    for (const item of yield* archive.bySession(scope, sessionId).pipe(mapError))
+      if (matches(item) && !todos.items.some((current) => current.id === item.id))
+        result.push({ scope, item });
+  }
+  return result;
+});
+
+const ownershipError = (sessionId: string, existing: readonly Owner[]) =>
   error(
     `Project Session ${sessionId} already belongs to ${existing
       .map(({ scope, item }) => `to-do ${item.id} (${JSON.stringify(item.title)}, scope ${scope})`)
@@ -146,8 +169,9 @@ const ownershipError = (sessionId: string, existing: ReturnType<typeof owners>) 
 const validateOwnership = Effect.fn("ProjectTodos.validateOwnership")(function* (
   current: ApplicationStateValue,
   scope: string,
-  previous: ProjectTodos,
+  priorItems: ReadonlyMap<string, ProjectTodo>,
   updated: ProjectTodos,
+  archive?: TodoArchive,
 ) {
   const finalState = isCakeChatTodoScope(scope)
     ? { ...current, cakeChatTodos: updated }
@@ -158,10 +182,11 @@ const validateOwnership = Effect.fn("ProjectTodos.validateOwnership")(function* 
         ),
       };
   for (const item of updated.items) {
-    const old = previous.items.find((candidate) => candidate.id === item.id);
+    const old = priorItems.get(item.id);
+    if (old?.associations === item.associations) continue;
     for (const sessionId of ownedSessions(item)) {
       if (old && ownedSessions(old).includes(sessionId)) continue;
-      const existing = owners(finalState, sessionId).filter(
+      const existing = (yield* owners(finalState, sessionId, archive)).filter(
         (owner) => owner.scope !== scope || owner.item.id !== item.id,
       );
       if (existing.length) return yield* ownershipError(sessionId, existing);
@@ -169,32 +194,62 @@ const validateOwnership = Effect.fn("ProjectTodos.validateOwnership")(function* 
   }
 });
 
+/** Load only the named missing rows. The result is local to a single operation and
+ * must never replace the open projection. */
+const archivedItems = Effect.fn("ProjectTodos.archivedItems")(function* (
+  scope: string,
+  value: ProjectTodos,
+  ids: readonly string[],
+  archive?: TodoArchive,
+) {
+  const items: ProjectTodo[] = [];
+  if (!archive || !value.archiveRevision || !ids.length) return items;
+  const present = new Set(value.items.map((item) => item.id));
+  for (const id of new Set(ids)) {
+    if (present.has(id)) continue;
+    const item = yield* archive.get(scope, id).pipe(mapError);
+    if (item) items.push(item);
+  }
+  return items;
+});
+
 /** All edits serialize against the existing ApplicationStorage authority; no parallel queue/file.
  * `scope` is a registered Project path or CAKE_CHAT_TODO_SCOPE for global Cake Chat. */
 const change = Effect.fn("ProjectTodos.change")(function* (
   scope: string,
+  ids: readonly string[],
   transition: (
     todos: ProjectTodos,
     current: ApplicationStateValue,
+    archive?: TodoArchive,
   ) => Effect.Effect<ProjectTodos, ProjectError>,
 ) {
   const application = yield* ApplicationState;
+  let committed: ProjectTodos | undefined;
   const next = yield* application
-    .transact((current) =>
+    .transact((current, stageArchive) =>
       Effect.gen(function* () {
         const global = isCakeChatTodoScope(scope);
         if (!global && !current.projects.some((item) => item.path === scope))
           return yield* error("Unknown registered project");
-        const previous = stored(current, scope) ?? emptyProjectTodos();
-        const updated = yield* transition(previous, current);
-        yield* validateOwnership(current, scope, previous, updated);
-        const modifiedAt = DateTime.formatIso(yield* DateTime.now);
+        const active = stored(current, scope) ?? emptyProjectTodos();
+        const archived = yield* archivedItems(scope, active, ids, application.todoArchive);
+        const previous = archived.length
+          ? { ...active, items: [...active.items, ...archived] }
+          : active;
+        const updated = yield* transition(previous, current, application.todoArchive);
+        // Check the final batch under the storage lock. Reopening and completing can
+        // exchange a slot atomically; retries that reuse an owner need no new slot.
+        if (openProjectTodoCount(updated.items) > PROJECT_TODO_OPEN_LIMIT)
+          return yield* error(`To-do list is full (${PROJECT_TODO_OPEN_LIMIT} open to-dos)`);
         const priorItems = new Map(previous.items.map((item) => [item.id, item]));
-        let attentionSequence = Math.max(
+        yield* validateOwnership(current, scope, priorItems, updated, application.todoArchive);
+        const modifiedAt = DateTime.formatIso(yield* DateTime.now);
+        let attentionSequence = previous.items.reduce(
+          (max, item) => Math.max(max, item.attentionSequence ?? 0),
           0,
-          ...previous.items.map((item) => item.attentionSequence ?? 0),
         );
-        const todos = clearCompletedProjectTodoSelection({
+        committed = clearCompletedProjectTodoSelection({
           ...updated,
           items: updated.items.map((item) => {
             const prior = priorItems.get(item.id);
@@ -212,6 +267,20 @@ const change = Effect.fn("ProjectTodos.change")(function* (
             };
           }),
         });
+        let todos = committed;
+        if (stageArchive) {
+          const changes = committed.items.filter((item) => {
+            const prior = priorItems.get(item.id);
+            return item !== prior && (item.state === "done" || prior?.state === "done");
+          });
+          if (changes.length) stageArchive({ scope, items: changes });
+          if (changes.length || archived.length)
+            todos = {
+              ...committed,
+              ...(changes.length ? { archiveRevision: randomUUID() } : null),
+              items: committed.items.filter((item) => item.state === "open"),
+            };
+        }
         return global
           ? { ...current, cakeChatTodos: todos }
           : {
@@ -229,7 +298,9 @@ const change = Effect.fn("ProjectTodos.change")(function* (
       }),
     )
     .pipe(mapError);
-  return stored(next, scope) ?? emptyProjectTodos();
+  // Callers constructing mutation receipts need the committed versions even
+  // for items that moved out of the projection in this very transaction.
+  return committed ?? stored(next, scope) ?? emptyProjectTodos();
 });
 
 /** Only the owning Project Chat is given this operation. Validate against committed items. */
@@ -269,7 +340,7 @@ export const expireOverdue = Effect.fn("ProjectTodos.expireOverdue")(function* (
   const expiredScopes: string[] = [];
   for (const scope of scopes) {
     if (!stored(state, scope)?.items.some((item) => due(item, now))) continue;
-    yield* change(scope, (value) =>
+    yield* change(scope, [], (value) =>
       Effect.gen(function* () {
         const at = DateTime.toEpochMillis(yield* DateTime.now);
         return {
@@ -291,7 +362,7 @@ export const applyReportDescription = Effect.fn("ProjectTodos.applyReportDescrip
   candidate: ProjectTodo,
   description: string,
 ) {
-  yield* change(scope, (value) =>
+  yield* change(scope, [], (value) =>
     Effect.succeed({
       ...value,
       items: value.items.map((item) =>
@@ -309,10 +380,9 @@ export const applyReportDescription = Effect.fn("ProjectTodos.applyReportDescrip
 /** Automatic evidence does not edit work, user state, or its optimistic revision. */
 export const attachAttributedResponse = Effect.fn("ProjectTodos.attachAttributedResponse")(
   function* (scope: string, todoId: string, ref: string, score: number) {
-    const current = stored((yield* ApplicationState).snapshot(), scope);
-    const prior = current?.items.find((item) => item.id === todoId);
+    const [prior] = yield* lookup(scope, [todoId]);
     if (!prior || prior.responses?.refs.includes(ref)) return;
-    yield* change(scope, (value) => {
+    yield* change(scope, [todoId], (value) => {
       const item = value.items.find((candidate) => candidate.id === todoId);
       if (!item || item.responses?.refs.includes(ref)) return Effect.succeed(value);
       const previous = item.responses;
@@ -347,8 +417,86 @@ export const list = Effect.fn("ProjectTodos.list")(function* (scope: string) {
   return stored(state, scope) ?? emptyProjectTodos();
 });
 
+export const lookup = Effect.fn("ProjectTodos.lookup")(function* (
+  scope: string,
+  ids: readonly string[],
+) {
+  const value = yield* list(scope);
+  const archive = (yield* ApplicationState).todoArchive;
+  const byId = new Map(value.items.map((item) => [item.id, item]));
+  for (const item of yield* archivedItems(scope, value, ids, archive)) byId.set(item.id, item);
+  return [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
+});
+
+export const related = Effect.fn("ProjectTodos.related")(function* (
+  scope: string,
+  keys: readonly string[],
+) {
+  const value = yield* list(scope);
+  const archive = (yield* ApplicationState).todoArchive;
+  if (archive && value.archiveRevision)
+    return yield* archive.byTargets(scope, keys, 100).pipe(mapError);
+  const targets = new Set(keys);
+  return value.items
+    .filter(
+      (item) =>
+        item.state === "done" && projectTodoResultKeys(item).some((key) => targets.has(key)),
+    )
+    .slice(0, 100);
+});
+
+export const archivePage = Effect.fn("ProjectTodos.archivePage")(function* (
+  scope: string,
+  query?: string,
+  offset = 0,
+  limit = 20,
+  includeDetails = false,
+) {
+  const value = yield* list(scope);
+  const archive = (yield* ApplicationState).todoArchive;
+  const search = query?.toLowerCase();
+  const page =
+    archive && value.archiveRevision
+      ? yield* archive.page(scope, search, offset, limit, includeDetails).pipe(mapError)
+      : inlineArchivePage(value, search, offset, limit, includeDetails);
+  const next = offset + page.items.length;
+  return { ...page, offset, nextOffset: limit > 0 && next < page.total ? next : null };
+});
+
+function inlineArchivePage(
+  value: ProjectTodos,
+  query: string | undefined,
+  offset: number,
+  limit: number,
+  includeDetails: boolean,
+) {
+  const items = value.items.filter(
+    (item) =>
+      item.state === "done" &&
+      (!query ||
+        item.title.toLowerCase().includes(query) ||
+        (includeDetails &&
+          (item.description.toLowerCase().includes(query) ||
+            item.attentionReason?.toLowerCase().includes(query)))),
+  );
+  return { items: items.slice(offset, offset + limit), total: items.length };
+}
+
+export const linkedArchive = Effect.fn("ProjectTodos.linkedArchive")(function* (
+  scope: string,
+  sessionId: string,
+) {
+  const value = yield* list(scope);
+  const archive = (yield* ApplicationState).todoArchive;
+  if (!archive || !value.archiveRevision) return [];
+  const candidates = yield* archive.bySession(scope, sessionId).pipe(mapError);
+  return candidates.filter((item) =>
+    projectTodoSessionIds(item).some((id) => sameSession(id, sessionId)),
+  );
+});
+
 export const read = Effect.fn("ProjectTodos.read")(function* (scope: string, id: string) {
-  const item = (yield* list(scope)).items.find((item) => item.id === id);
+  const [item] = yield* lookup(scope, [id]);
   if (!item) return yield* error("Unknown to-do in this list");
   return item;
 });
@@ -373,10 +521,8 @@ export const create = Effect.fn("ProjectTodos.create")(function* (
   };
   if (input.needsAttention && !input.attentionReason)
     return yield* error("Needs attention requires an attention reason");
-  const next = yield* change(scope, (value) =>
-    value.items.length >= 1000
-      ? Effect.fail(error("To-do list is full"))
-      : Effect.succeed({ ...value, items: [...value.items, item] }),
+  const next = yield* change(scope, [], (value) =>
+    Effect.succeed({ ...value, items: [...value.items, item] }),
   );
   return next.items.find((candidate) => candidate.id === item.id)!;
 });
@@ -399,7 +545,8 @@ export const updateMany = Effect.fn("ProjectTodos.updateMany")(function* (
   resolved: ReadonlySet<string> = new Set(),
 ) {
   const inputs = yield* Schema.decodeUnknownEffect(ProjectTodoUpdates)(requests).pipe(mapError);
-  const next = yield* change(scope, (value) =>
+  const ids = inputs.map((input) => input.id);
+  const next = yield* change(scope, ids, (value) =>
     Effect.gen(function* () {
       let result = value;
       for (const input of inputs) {
@@ -608,40 +755,45 @@ export const reviewDelegatedResult = Effect.fn("ProjectTodos.reviewDelegatedResu
   const application = yield* ApplicationState;
   const { input, owner } = plan;
   const { sessionId, id, reason } = input;
-  const ownership = (state: ApplicationStateValue) => {
-    if (state.projects === plan.state.projects && state.cakeChatTodos === plan.state.cakeChatTodos)
+  const ownership = Effect.fnUntraced(function* (state: ApplicationStateValue) {
+    if (
+      state.projects === plan.state.projects &&
+      state.cakeChatTodos === plan.state.cakeChatTodos &&
+      !todoLists(state).some(({ todos }) => todos?.archiveRevision)
+    )
       return owner;
-    const linked = owners(state, sessionId);
+    const linked = yield* owners(state, sessionId, application.todoArchive);
     return linked.length === 1 ? linked[0] : undefined;
-  };
-  const current = ownership(application.snapshot());
+  });
+  const current = yield* ownership(application.snapshot());
   const matches = (item: ProjectTodo) =>
     item === owner.item ||
     (projectTodoSessionIds(item).includes(sessionId) && matchesCompletionReview(item, input));
   if (!current || current.scope !== owner.scope || !matches(current.item)) return;
   const disposition = yield* assess;
   if (disposition === "skip") return;
-  yield* change(owner.scope, (value, current) => {
-    const latest = ownership(current);
-    if (!latest || latest.scope !== owner.scope || !matches(latest.item))
-      return Effect.succeed(value);
-    const updated = commit(
-      latest.item,
-      {
-        // Record a clean decision once so unrelated snapshot changes don't recheck Git
-        // or attribute later work in this checkout to the completed task.
-        ...(disposition === "review"
-          ? { needsAttention: true, attentionReason: reason, attentionRequestId: id }
-          : null),
-        completionReviews: { ...latest.item.completionReviews, [sessionId]: id },
-      },
-      "agent",
-    );
-    return Effect.succeed({
-      ...value,
-      items: value.items.map((item) => (item === latest.item ? updated : item)),
-    });
-  });
+  yield* change(owner.scope, [], (value, current) =>
+    Effect.gen(function* () {
+      const latest = yield* ownership(current);
+      if (!latest || latest.scope !== owner.scope || !matches(latest.item)) return value;
+      const updated = commit(
+        latest.item,
+        {
+          // Record a clean decision once so unrelated snapshot changes don't recheck Git
+          // or attribute later work in this checkout to the completed task.
+          ...(disposition === "review"
+            ? { needsAttention: true, attentionReason: reason, attentionRequestId: id }
+            : null),
+          completionReviews: { ...latest.item.completionReviews, [sessionId]: id },
+        },
+        "agent",
+      );
+      return {
+        ...value,
+        items: value.items.map((item) => (item === latest.item ? updated : item)),
+      };
+    }),
+  );
 });
 
 /** Persist automatic completion through the same authority/projection as explicit user edits.
@@ -652,7 +804,7 @@ export const completeResolved = Effect.fn("ProjectTodos.completeResolved")(funct
   candidates: readonly Pick<ProjectTodo, "id" | "revision">[],
 ) {
   if (!candidates.length) return;
-  yield* change(scope, (value) => {
+  yield* change(scope, [], (value) => {
     let result = value;
     for (const candidate of candidates) {
       const item = result.items.find((item) => item.id === candidate.id);
@@ -678,34 +830,53 @@ export const completeResolved = Effect.fn("ProjectTodos.completeResolved")(funct
 export const reopenRestored = Effect.fn("ProjectTodos.reopenRestored")(function* (
   scope: string,
   candidates: readonly Pick<ProjectTodo, "id" | "revision">[],
+  checked: readonly string[] = [],
 ) {
-  if (!candidates.length) return;
-  yield* change(scope, (value) => {
-    let result = value;
-    for (const candidate of candidates) {
-      const item = result.items.find((item) => item.id === candidate.id);
-      if (
-        !item ||
-        item.state !== "done" ||
-        (item.completion?.by !== "sessions" && item.completion?.by !== "agent") ||
-        projectTodoSessionIds(item).length === 0 ||
-        item.revision !== candidate.revision
-      )
-        continue;
-      const updated = commit(item, { state: "open" }, "sessions");
-      result = enqueue(
-        { ...result, items: result.items.map((other) => (other.id === item.id ? updated : other)) },
-        {
-          _tag: "ItemState",
-          id: item.id,
-          title: item.title,
-          state: "open",
-          sequence: result.sequence + 1,
-        },
-      );
-    }
-    return Effect.succeed(result);
-  });
+  if (!candidates.length && !checked.length) return;
+  yield* change(
+    scope,
+    candidates.map((candidate) => candidate.id),
+    (value) => {
+      let result = value;
+      // Never lose a restore if another admission fills the last slot during the join.
+      const pending = new Set(value.pendingReopens);
+      for (const id of checked) pending.delete(id);
+      let slots = PROJECT_TODO_OPEN_LIMIT - openProjectTodoCount(value.items);
+      for (const candidate of candidates) {
+        const item = result.items.find((item) => item.id === candidate.id);
+        if (
+          !item ||
+          item.state !== "done" ||
+          (item.completion?.by !== "sessions" && item.completion?.by !== "agent") ||
+          projectTodoSessionIds(item).length === 0
+        )
+          continue;
+        if (slots <= 0 || item.revision !== candidate.revision) {
+          if (value.archiveRevision) pending.add(candidate.id);
+          continue;
+        }
+        pending.delete(candidate.id);
+        slots--;
+        const updated = commit(item, { state: "open" }, "sessions");
+        result = enqueue(
+          {
+            ...result,
+            items: result.items.map((other) => (other.id === item.id ? updated : other)),
+          },
+          {
+            _tag: "ItemState",
+            id: item.id,
+            title: item.title,
+            state: "open",
+            sequence: result.sequence + 1,
+          },
+        );
+      }
+      if (pending.size) return Effect.succeed({ ...result, pendingReopens: [...pending] });
+      const { pendingReopens: _, ...settled } = result;
+      return Effect.succeed(settled);
+    },
+  );
 });
 
 const changeKey = (entry: ProjectTodoUserChange) =>
@@ -745,7 +916,7 @@ export const mutateUser = Effect.fn("ProjectTodos.mutateUser")(function* (
     return yield* list(scope);
   }
   if (input._tag === "SetLabel") {
-    return yield* change(scope, (value, current) =>
+    yield* change(scope, [input.id], (value, current) =>
       Effect.gen(function* () {
         const item = value.items.find((candidate) => candidate.id === input.id);
         if (!item) return yield* error("Unknown to-do in this list");
@@ -771,6 +942,7 @@ export const mutateUser = Effect.fn("ProjectTodos.mutateUser")(function* (
         };
       }),
     );
+    return yield* list(scope);
   }
   if (input._tag === "SetAttention") {
     yield* update(
@@ -793,7 +965,7 @@ export const mutateUser = Effect.fn("ProjectTodos.mutateUser")(function* (
     );
     return yield* list(scope);
   }
-  return yield* change(scope, (value) => {
+  return yield* change(scope, [], (value) => {
     if (
       input.selectedId !== null &&
       !value.items.some(
@@ -821,11 +993,13 @@ export const existingTaskScope = Effect.fn("ProjectTodos.existingTaskScope")(fun
   const allowed = new Set([
     ...(projectPath ? [projectPath] : []),
     ...(chatScope ? [chatScope] : []),
-    ...(callerSessionId ? owners(state, callerSessionId).map((owner) => owner.scope) : []),
+    ...(callerSessionId
+      ? (yield* owners(state, callerSessionId, application.todoArchive)).map((owner) => owner.scope)
+      : []),
   ]);
-  const matches = [...allowed].filter((scope) =>
-    stored(state, scope)?.items.some((item) => item.id === todoId),
-  );
+  const matches: string[] = [];
+  for (const scope of allowed)
+    if (stored(state, scope) && (yield* lookup(scope, [todoId])).length) matches.push(scope);
   if (matches.length !== 1) return yield* error("Unknown or inaccessible to-do for this Project");
   const scope = matches[0];
   if (scope === undefined) return yield* error("Unknown to-do");
@@ -842,7 +1016,7 @@ export const attachExisting = Effect.fn("ProjectTodos.attachExisting")(function*
   association: ProjectTodo["associations"][number],
 ) {
   let attached = false;
-  yield* change(scope, (value) =>
+  yield* change(scope, [], (value) =>
     Effect.gen(function* () {
       const item = value.items.find((item) => item.id === todoId);
       if (!item || item.state !== "open")
@@ -868,7 +1042,7 @@ export const detachAdmission = Effect.fn("ProjectTodos.detachAdmission")(functio
   association: ProjectTodo["associations"][number],
 ) {
   const key = projectTodoAssociationKey(association);
-  yield* change(scope, (value) =>
+  yield* change(scope, [todoId], (value) =>
     Effect.succeed({
       ...value,
       items: value.items.map((item) =>
@@ -905,29 +1079,30 @@ export const ensureSession = Effect.fn("ProjectTodos.ensureSession")(function* (
       ? normalized
       : "New Project Session";
   let created = false;
-  const next = yield* change(scope, (value, current) => {
-    const existing = owners(current, sessionId);
-    if (existing.length > 1) return Effect.fail(ownershipError(sessionId, existing));
-    if (existing.length || value.items.some((item) => item.id === id)) return Effect.succeed(value);
-    if (value.items.length >= 1000) return Effect.fail(error("To-do list is full"));
-    created = true;
-    return Effect.succeed({
-      ...value,
-      items: [
-        ...value.items,
-        {
-          id,
-          title: name,
-          description: "",
-          status: "",
-          needsAttention: false,
-          state: "open" as const,
-          revision: 0,
-          associations: [{ kind: "session" as const, sessionId, title: name }],
-        },
-      ],
-    });
-  });
+  const next = yield* change(scope, [id], (value, current, archive) =>
+    Effect.gen(function* () {
+      const existing = yield* owners(current, sessionId, archive);
+      if (existing.length > 1) return yield* ownershipError(sessionId, existing);
+      if (existing.length || value.items.some((item) => item.id === id)) return value;
+      created = true;
+      return {
+        ...value,
+        items: [
+          ...value.items,
+          {
+            id,
+            title: name,
+            description: "",
+            status: "",
+            needsAttention: false,
+            state: "open" as const,
+            revision: 0,
+            associations: [{ kind: "session" as const, sessionId, title: name }],
+          },
+        ],
+      };
+    }),
+  );
   // Only the transaction that created the durable item queues advisory work. Retries,
   // restores and concurrent admission paths reuse the owner without resummarizing it.
   const candidate = created ? next.items.find((item) => item.id === id) : undefined;
@@ -967,8 +1142,9 @@ export const recordSessionChange = Effect.fn("ProjectTodos.recordSessionChange")
   sessionId: string,
   title: string,
   resolved: boolean,
+  restoreIds: readonly string[] = [],
 ) {
-  yield* change(scope, (value) =>
+  yield* change(scope, [], (value) =>
     Effect.succeed(
       enqueue(
         resolved
@@ -982,7 +1158,12 @@ export const recordSessionChange = Effect.fn("ProjectTodos.recordSessionChange")
                   : item,
               ),
             }
-          : value,
+          : restoreIds.length
+            ? {
+                ...value,
+                pendingReopens: [...new Set([...(value.pendingReopens ?? []), ...restoreIds])],
+              }
+            : value,
         {
           _tag: "SessionState",
           sequence: value.sequence + 1,
@@ -1042,7 +1223,7 @@ export const acknowledge = Effect.fn("ProjectTodos.acknowledge")(function* (
     value.deliveryToken === receipt.token && value.sequence === receipt.sequence;
   const value = yield* list(scope);
   if (!value.pending.length || !matches(value)) return;
-  yield* change(scope, (current) =>
+  yield* change(scope, [], (current) =>
     Effect.succeed(matches(current) ? { ...current, pending: [], deliveryToken: null } : current),
   );
 });

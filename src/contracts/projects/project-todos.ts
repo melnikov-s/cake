@@ -69,6 +69,26 @@ export const projectTodoAssociationKey = (link: ProjectTodoAssociation) =>
     : link.kind === "subagent"
       ? `subagent:${JSON.stringify([link.parentSessionId, link.handleId])}`
       : `source:${link.ref}`;
+/** Indexed targets for historical result footers. Match the renderer's exact link keys. */
+export function projectTodoResultKeys(item: ProjectTodo): readonly string[] {
+  const keys = new Set<string>();
+  for (const link of item.associations) {
+    if (link.kind === "session") {
+      keys.add("session:" + link.sessionId);
+      continue;
+    }
+    const worker = link.kind === "subagent" ? link : parseSubagentLink(link.ref);
+    if (worker) keys.add(JSON.stringify(["worker", worker.parentSessionId, worker.handleId]));
+    if (link.kind !== "source") continue;
+    keys.add("ref:" + link.ref);
+    const target = parseSessionLink(link.ref);
+    if (!target || target.attachmentId) continue;
+    if (target.messageId) keys.add(JSON.stringify(["message", target.sessionId, target.messageId]));
+    else keys.add("session:" + target.sessionId);
+  }
+  return [...keys];
+}
+
 /** Project attribution uses the typed destination, not a title, path prefix or arbitrary URL. */
 export function projectTodoProjectReference(link: ProjectTodoAssociation) {
   const worker =
@@ -282,9 +302,24 @@ export const ProjectTodoUserChange = Schema.TaggedUnion({
 });
 export type ProjectTodoUserChange = typeof ProjectTodoUserChange.Type;
 
+/** Snoozed and attention items are still open. Completed history never consumes a slot. */
+export const PROJECT_TODO_OPEN_LIMIT = 1_000;
+export const openProjectTodoCount = (items: readonly Pick<ProjectTodo, "state">[]) =>
+  items.reduce((count, item) => (item.state === "open" ? count + 1 : count), 0);
+
+export const projectTodoCapacityCheck = Schema.makeFilter(
+  (items: readonly Pick<ProjectTodo, "state">[]) =>
+    openProjectTodoCount(items) <= PROJECT_TODO_OPEN_LIMIT,
+  { expected: `at most ${PROJECT_TODO_OPEN_LIMIT} open to-dos` },
+);
+
 /** ApplicationStorage owns this document with its Project. Pending context is not a transcript. */
 export const ProjectTodos = Schema.Struct({
-  items: Schema.Array(ProjectTodo).check(Schema.isMaxLength(1000)),
+  items: Schema.Array(ProjectTodo).check(projectTodoCapacityCheck),
+  /** Opaque change token for this list's independently indexed Done history. */
+  archiveRevision: Schema.optionalKey(identity),
+  /** Exact targets of committed restores awaiting reconciliation or an open slot. */
+  pendingReopens: Schema.optionalKey(Schema.Array(identity).check(Schema.isUnique())),
   selectedId: Schema.NullOr(identity),
   sequence: revision,
   deliveryToken: Schema.NullOr(identity),
@@ -379,7 +414,7 @@ export type ProjectTodoUserMutation = typeof ProjectTodoUserMutation.Type;
 export const ProjectTodoListInput = Schema.Struct({
   ...AgentListInput.fields,
   limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-  state: Schema.optionalKey(ProjectTodo.fields.state),
+  state: Schema.optionalKey(Schema.Literals(["open", "done", "all"])),
   category: Schema.optionalKey(Schema.Literals(["attention", "active", "snoozed", "done"])),
   view: Schema.optionalKey(Schema.Literals(["summary", "reconciliation"])),
 });
@@ -465,7 +500,6 @@ interface ProjectTodoContextData {
   }>;
   readonly activeCount?: number;
   readonly attentionCount?: number;
-  readonly doneCount?: number;
   readonly snoozedCount?: number;
   readonly sequence?: number;
   readonly token?: string | null;
@@ -514,8 +548,8 @@ export function projectTodoBaseline(value: ProjectTodos, chat: TodoChat = "Proje
     PROJECT_TODO_CLOSING_RULE,
     PROJECT_TODO_DESCRIPTION_GUIDANCE,
     PROJECT_TODO_ATTENTION_GUIDANCE,
-    "Sections: Needs attention, Ready to Merge, Active, Snoozed, Done. Snooze only hides; never pauses/wakes work. Restore reopens session-linked Done, except Human Done.",
-    "Use todos.list/read for current state; edit with expectedRevision. Preserve user decisions and required associations (replaced as a whole). Link exact findings originals. No extra guide reads needed.",
+    "Open: Needs attention, Ready to Merge, Active, Snoozed. Snooze only hides; never pauses/wakes work. Restore reopens session-linked Done, except Human Done.",
+    "todos.list defaults to open, including searches. Request state=done for the archive or state=all for both. Use todos.read by ID; edit with expectedRevision. Preserve user decisions and required associations (replaced as a whole). Link exact findings originals. No extra guide reads needed.",
     ...(chat === "Project Chat"
       ? [
           'My Sessions stay user-controlled. For session links beyond this preview use todos.list with view:"reconciliation"; pass nextOffset as offset.',
@@ -545,7 +579,6 @@ export function projectTodoBaseline(value: ProjectTodos, chat: TodoChat = "Proje
       attentionCount: value.items.filter((item) => projectTodoCategory(item) === "attention")
         .length,
       snoozedCount: value.items.filter((item) => item.state === "open" && item.snoozedUntil).length,
-      doneCount: value.items.filter((item) => item.state === "done").length,
     }),
   ].join("\n");
 }

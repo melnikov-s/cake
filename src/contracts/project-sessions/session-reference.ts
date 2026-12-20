@@ -21,7 +21,7 @@ const referenceHex = (id: string) =>
 // A disjoint namespace keeps existing long suffixes valid. Resolve against
 // the authorized roster even if the original suffix collision later disappears.
 const alternatePattern = /^s[0-9a-z]{7}$/;
-function alternateReference(id: string) {
+export function alternateReference(id: string) {
   let hash = 2166136261;
   for (const char of id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
   return "s" + (hash >>> 0).toString(36).padStart(7, "0");

@@ -4,6 +4,7 @@ import { parseSubagentLink, subagentLink } from "../../contracts/subagents/subag
 import { Effect, Schema } from "effect";
 import { parseSessionLink, sessionLink } from "../../contracts/conversations/message-reference";
 import {
+  CAKE_CHAT_TODO_SCOPE,
   projectTodoProjectReference,
   ProjectTodoCreate,
   ProjectTodoUpdate,
@@ -25,7 +26,6 @@ import { ApplicationState } from "../../services/storage/ApplicationState";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import * as messageReferences from "../conversations/messageReferences";
 import * as todos from "./projectTodos";
-import { agentListPage } from "../../contracts/agent/agent-list-data";
 import { join, completeLinked } from "./projectTodoResolution";
 
 const asError = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
@@ -116,12 +116,15 @@ const validate = Effect.fn("ProjectTodos.validateAssociations")(function* (
  * Archived sessions use their retained route. A worker can belong to a different
  * project than its parent, so use the public handle record, not parent ownership.
  */
-export const globalProjectPaths = Effect.fn("ProjectTodos.globalProjectPaths")(function* () {
+export const globalProjectPaths = Effect.fn("ProjectTodos.globalProjectPaths")(function* (
+  ids: readonly string[],
+) {
   const state = (yield* ApplicationState).snapshot();
   const projects = new Set(state.projects.map((project) => project.path));
   const chats = new Map(state.projects.map(({ path }) => [projectChatSessionId(path), path]));
+  const archived = ids.length ? yield* todos.lookup(CAKE_CHAT_TODO_SCOPE, ids) : [];
   const references = new Map(
-    (state.cakeChatTodos?.items ?? []).flatMap((item) =>
+    [...(state.cakeChatTodos?.items ?? []), ...archived].flatMap((item) =>
       item.associations.flatMap((link) => {
         const reference = projectTodoProjectReference(link);
         return reference ? [[reference.key, reference] as const] : [];
@@ -170,15 +173,33 @@ export const list = Effect.fn("ProjectTodos.listForAgent")(function* (
   // appear in Done rather than leaking stale Open rows after an interrupted commit.
   yield* completeLinked(scope);
   const value = yield* todos.list(scope);
-  const page = agentListPage(
-    value.items.filter(
-      (item) =>
-        (!input.state || item.state === input.state) &&
-        (!input.category || projectTodoCategory(item) === input.category) &&
-        (!query || item.title.toLowerCase().includes(query)),
-    ),
-    input,
-  );
+  const state = input.state ?? (input.category === "done" ? "done" : "open");
+  const open =
+    state === "done"
+      ? []
+      : value.items.filter(
+          (item) =>
+            item.state === "open" &&
+            (!input.category || projectTodoCategory(item) === input.category) &&
+            (!query || item.title.toLowerCase().includes(query)),
+        );
+  const offset = input.offset ?? 0;
+  // Preserve the previous maximum response size even for an unbounded archive.
+  const limit = Math.min(input.limit ?? 20, 1000);
+  const activePage = open.slice(offset, offset + limit);
+  const history =
+    state !== "open" && (!input.category || input.category === "done")
+      ? yield* todos.archivePage(
+          scope,
+          query,
+          Math.max(0, offset - open.length),
+          limit - activePage.length,
+        )
+      : { items: [], total: 0 };
+  const items = [...activePage, ...history.items];
+  const total = open.length + history.total;
+  const next = offset + items.length;
+  const page = { items, total, offset, nextOffset: next < total ? next : null };
   const summary = (item: (typeof value.items)[number]) => ({
     id: item.id,
     title: item.title,

@@ -3,6 +3,7 @@ import {
   defaultApplicationState,
   type ApplicationState as ApplicationStateValue,
 } from "../../contracts/application/application-data";
+import type { TodoArchive, TodoArchiveChanges } from "./TodoArchive";
 import { ApplicationStorage, type ApplicationStorageError } from "./ApplicationStorage";
 import {
   type ApplicationEncodeError,
@@ -14,6 +15,11 @@ export interface ApplicationStateProjection {
   readonly state: ApplicationStateValue;
 }
 
+type Transition<E> = (
+  current: ApplicationStateValue,
+  stageArchive?: (changes: TodoArchiveChanges) => void,
+) => Effect.Effect<ApplicationStateValue, E>;
+
 export class ApplicationState extends Context.Service<
   ApplicationState,
   {
@@ -21,8 +27,9 @@ export class ApplicationState extends Context.Service<
     readonly current: () => Effect.Effect<ApplicationStateValue>;
     readonly snapshot: () => ApplicationStateValue;
     readonly changes: () => Stream.Stream<ApplicationStateProjection>;
+    readonly todoArchive?: TodoArchive;
     readonly transact: <E>(
-      transition: (current: ApplicationStateValue) => Effect.Effect<ApplicationStateValue, E>,
+      transition: Transition<E>,
     ) => Effect.Effect<ApplicationStateValue, ApplicationEncodeError | ApplicationWriteError | E>;
   }
 >()("cake/services/storage/ApplicationState") {
@@ -52,7 +59,7 @@ export class ApplicationState extends Context.Service<
         SubscriptionRef.get(projection).pipe(Effect.map((current) => current.state)),
       );
       const transact = Effect.fn("ApplicationState.transact")(function* <E>(
-        transition: (current: ApplicationStateValue) => Effect.Effect<ApplicationStateValue, E>,
+        transition: Transition<E>,
       ) {
         const clock = yield* Clock.Clock;
         const startedAt = clock.monotonicTimeNanosUnsafe();
@@ -72,11 +79,21 @@ export class ApplicationState extends Context.Service<
             Effect.gen(function* () {
               enter("transition");
               const current = yield* SubscriptionRef.get(projection);
-              const next = yield* transition(current.state);
+              // Only the transition holding the application lock can stage a change to
+              // Done history. Its visibility token and the open list commit together.
+              let changes: TodoArchiveChanges | undefined;
+              const next = yield* transition(
+                current.state,
+                storage.todoArchive
+                  ? (batch) => {
+                      changes = batch;
+                    }
+                  : undefined,
+              );
               enter("persist");
               // The callback and lock wait remain interruptible. Once saving starts,
               // finish disk commit (including cleanup) and publication together.
-              yield* storage.save(next).pipe(
+              yield* storage.save(next, changes).pipe(
                 Effect.andThen(() => {
                   enter("publish");
                   return SubscriptionRef.set(projection, {
@@ -112,6 +129,7 @@ export class ApplicationState extends Context.Service<
       return ApplicationState.of({
         initialize,
         current,
+        ...(storage.todoArchive ? { todoArchive: storage.todoArchive } : null),
         snapshot: () => SubscriptionRef.getUnsafe(projection).state,
         changes: () => SubscriptionRef.changes(projection),
         transact,

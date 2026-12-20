@@ -12,14 +12,18 @@ import type {
   SubagentHistory,
 } from "../../../src/services/storage/SubagentStorage";
 import { it } from "@effect/vitest";
+import { NodeFileSystem } from "@effect/platform-node-shared";
 import { seedHistoricalTodo } from "../helpers/projectTodoHarness";
 import { TestClock } from "effect/testing";
 import * as snoozes from "../../../src/domain/projects/projectTodoSnoozes";
 import { expect } from "vitest";
-import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
+import { Deferred, Effect, Fiber, FileSystem, Layer, Path, Schema, Stream } from "effect";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
-import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
+import {
+  ApplicationStorage,
+  makeApplicationStorageLive,
+} from "../../../src/services/storage/ApplicationStorage";
 import { SessionArchiveStorage } from "../../../src/services/storage/SessionArchiveStorage";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { sessionDirectoryPath } from "../../../src/services/storage/session-files";
@@ -40,6 +44,8 @@ import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-
 import {
   CAKE_CHAT_TODO_SCOPE,
   ProjectTodoList,
+  emptyProjectTodos,
+  projectTodoBaseline,
   type ProjectTodoControl,
 } from "../../../src/contracts/projects/project-todos";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
@@ -222,7 +228,7 @@ it.effect(
         ],
       });
       const archive = yield* SessionArchiveStorage;
-      const paths = yield* controls.globalProjectPaths().pipe(
+      const paths = yield* controls.globalProjectPaths([]).pipe(
         Effect.provideService(SessionArchiveStorage, {
           ...archive,
           resolvedProjectEntry: (sessionId) =>
@@ -772,6 +778,179 @@ it.effect(
   },
 );
 
+it.effect("isolates the live working set from history and restores only the indexed owner", () => {
+  const f = fixture();
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "cake-todo-archive-" });
+    const item = (n: number) => ({
+      id: `20000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+      title: `Archived ${n}`,
+      description: "History",
+      status: "",
+      revision: 3,
+      state: "done" as const,
+      completion: { by: "sessions" as const, revision: 3 },
+      associations: [link(n === 0 ? a.slice(-8) : `old-${n}`)],
+    });
+    const active = {
+      id: "30000000-0000-4000-8000-000000000000",
+      title: "Active",
+      description: "Current",
+      status: "",
+      revision: 0,
+      state: "open" as const,
+      associations: [],
+    };
+    const history = Array.from({ length: 4096 }, (_, i) => item(i));
+    const data = {
+      ...defaultApplicationState(),
+      projects: [
+        {
+          path: project,
+          name: "Project",
+          addedAt: "2026-01-01T00:00:00Z",
+          lastOpenedAt: "2026-01-01T00:00:00Z",
+          todos: { ...emptyProjectTodos(), items: [...history, active] },
+        },
+      ],
+    };
+    yield* fs.writeFileString(`${dir}/application.json`, JSON.stringify({ version: 11, data }));
+    const live = makeApplicationStorageLive(dir, `${dir}/prompts`);
+    const reads: string[] = [];
+    const traced = Layer.effect(
+      ApplicationStorage,
+      Effect.gen(function* () {
+        const storage = yield* ApplicationStorage;
+        const archive = storage.todoArchive;
+        if (!archive) return yield* Effect.die("Missing archive reader");
+        return ApplicationStorage.of({
+          ...storage,
+          todoArchive: {
+            get: (...args) => {
+              reads.push("get");
+              return archive.get(...args);
+            },
+            bySession: (...args) => {
+              reads.push("session");
+              return archive.bySession(...args);
+            },
+            byTargets: (...args) => {
+              reads.push("targets");
+              return archive.byTargets(...args);
+            },
+            page: (...args) => {
+              reads.push("page");
+              return archive.page(...args);
+            },
+          },
+        });
+      }),
+    ).pipe(Layer.provide(live));
+    const owner = ApplicationState.layer.pipe(Layer.provide(traced));
+    const ref = sessionLink(a, "42");
+    yield* Effect.gen(function* () {
+      yield* (yield* ApplicationState).initialize();
+      const working = yield* todos.list(project);
+      expect(working.items).toEqual([active]);
+      expect(projectTodoBaseline(working)).not.toContain("Archived 0");
+      expect(yield* controls.list(project, {})).toMatchObject({
+        total: 1,
+        items: [{ id: active.id }],
+      });
+      expect(yield* controls.list(project, { query: "archived" })).toMatchObject({
+        total: 0,
+        items: [],
+      });
+      yield* todos.update(project, { id: active.id, expectedRevision: 0, status: "New" });
+      expect(reads).toEqual([]);
+      expect(yield* controls.list(project, { state: "all", limit: 2 })).toMatchObject({
+        total: 4097,
+        nextOffset: 2,
+        items: [{ id: active.id }, { id: item(0).id }],
+      });
+      expect(yield* controls.list(project, { state: "done", offset: 4095 })).toMatchObject({
+        total: 4096,
+        nextOffset: null,
+        items: [{ id: item(4095).id }],
+      });
+      expect(
+        yield* controls.list(project, { category: "done", query: "aRchIved 4095" }),
+      ).toMatchObject({ total: 1, items: [{ id: item(4095).id }] });
+      expect(reads).toEqual(["page", "page", "page"]);
+      reads.length = 0;
+      yield* todos.ensureSession(CAKE_CHAT_TODO_SCOPE, a, "Already owned", "");
+      expect((yield* todos.list(CAKE_CHAT_TODO_SCOPE)).items).toEqual([]);
+      const conflict = yield* todos
+        .create(project, { title: "Duplicate", description: "", associations: [link(a)] })
+        .pipe(Effect.flip);
+      expect(conflict.message).toContain(item(0).id);
+      yield* todos.attachAttributedResponse(project, item(0).id, ref, 3);
+      const edited = yield* todos.update(project, {
+        id: item(0).id,
+        expectedRevision: 3,
+        status: "Late correction",
+      });
+      expect(edited).toMatchObject({ revision: 4, state: "done", responses: { refs: [ref] } });
+      expect(yield* todos.related(project, ["session:" + a.slice(-8)])).toEqual([edited]);
+      expect((yield* todos.list(project)).items).toHaveLength(1);
+      expect(reads).not.toContain("page");
+    }).pipe(Effect.provide(owner, { local: true }));
+    reads.length = 0;
+    yield* Effect.gen(function* () {
+      yield* (yield* ApplicationState).initialize();
+      expect(yield* controls.list(project, { query: "Active" })).toMatchObject({ total: 1 });
+      expect(reads).toEqual([]);
+      yield* recordLifecycle(project, a, false);
+      expect((yield* todos.list(project)).pendingReopens).toEqual([item(0).id]);
+    }).pipe(Effect.provide(owner, { local: true }));
+    // Restart after committing the restore event but before reconciling the linked to-do.
+    yield* Effect.gen(function* () {
+      yield* (yield* ApplicationState).initialize();
+      yield* completeLinkedForProject(project);
+      expect((yield* todos.list(project)).pendingReopens).toBeUndefined();
+      expect(yield* todos.read(project, item(0).id)).toMatchObject({
+        state: "open",
+        revision: 5,
+        status: "Late correction",
+        responses: { refs: [ref] },
+      });
+      expect(reads).not.toContain("page");
+      expect(yield* todos.archivePage(project, undefined, 0, 1)).toMatchObject({
+        total: 4095,
+        items: [{ id: item(1).id }],
+      });
+      f.resolved.add(a);
+      yield* completeLinked(project);
+      expect((yield* todos.list(project)).items).toHaveLength(1);
+      expect(yield* todos.read(project, item(0).id)).toMatchObject({ revision: 6, state: "done" });
+      expect((yield* todos.archivePage(project)).total).toBe(4096);
+
+      const transfer = { id: active.id, expectedRevision: 1, associations: [link(a)] };
+      // The archive index must respect both sides of a transfer in the final batch,
+      // but neither side can move when another edit made the batch stale.
+      const release = { id: item(0).id, expectedRevision: 6, associations: [] };
+      const stale = yield* todos
+        .updateMany(project, [release, { ...transfer, expectedRevision: 0 }])
+        .pipe(Effect.flip);
+      expect(stale.message).toContain("current revision 1");
+      expect((yield* todos.read(project, item(0).id)).associations).toEqual([link(a.slice(-8))]);
+      yield* todos.updateMany(project, [transfer, release]);
+    }).pipe(Effect.provide(owner, { local: true }));
+    yield* Effect.gen(function* () {
+      yield* (yield* ApplicationState).initialize();
+      expect((yield* todos.read(project, item(0).id)).associations).toEqual([]);
+      expect((yield* todos.read(project, active.id)).associations).toEqual([link(a)]);
+      yield* todos.ensureSession(project, a, "Retry", "");
+      expect((yield* todos.list(project)).items).toHaveLength(1);
+    }).pipe(Effect.provide(owner, { local: true }));
+  }).pipe(
+    Effect.provide(f.layer),
+    Effect.provide(NodeFileSystem.layer),
+    Effect.provide(Path.layer),
+  );
+});
+
 it.effect(
   "honors caller-selected to-do page sizes through the tool and backend without changing defaults, filters or scope",
   () => {
@@ -808,7 +987,29 @@ it.effect(
       yield* todos.create(CAKE_CHAT_TODO_SCOPE, { title: "Task global", description: "Work." });
 
       const defaults = yield* controls.list(project, {});
-      expect(defaults).toMatchObject({ total: 134, offset: 0, nextOffset: 20 });
+      expect(defaults).toMatchObject({ total: 133, offset: 0, nextOffset: 20 });
+      expect(yield* controls.list(project, { query: "task done" })).toEqual({
+        items: [],
+        total: 0,
+        offset: 0,
+        nextOffset: null,
+      });
+      expect(
+        (yield* controls.list(project, { query: "task done", state: "done" })).items.map(
+          (item) => item.id,
+        ),
+      ).toEqual([done.id]);
+      const combined = yield* controls.list(project, { state: "all", offset: 132, limit: 1 });
+      expect(combined).toMatchObject({
+        total: 134,
+        nextOffset: 133,
+        items: [{ title: "Other work" }],
+      });
+      expect(yield* controls.list(project, { state: "all", offset: 133, limit: 1 })).toMatchObject({
+        total: 134,
+        nextOffset: null,
+        items: [{ id: done.id }],
+      });
       expect(defaults.items.map((item) => item.id)).toEqual(
         active.slice(0, 20).map((item) => item.id),
       );
@@ -818,7 +1019,7 @@ it.effect(
           expect(page.items.map((item) => item.id)).toEqual(
             active.slice(0, limit).map((item) => item.id),
           );
-          expect(page).toMatchObject({ total: 134, offset: 0, nextOffset: limit });
+          expect(page).toMatchObject({ total: 133, offset: 0, nextOffset: limit });
           expect(Schema.is(ProjectTodoList)(page)).toBe(true);
           if (view === "reconciliation")
             expect(page.items.every((item) => "sessions" in item)).toBe(true);
@@ -878,7 +1079,7 @@ it.effect(
       expect(page.items.map((item) => item.id)).toEqual(
         active.slice(0, 100).map((item) => item.id),
       );
-      expect(page).toMatchObject({ total: 134, nextOffset: 100 });
+      expect(page).toMatchObject({ total: 133, nextOffset: 100 });
     }).pipe(Effect.provide(f.layer));
   },
 );

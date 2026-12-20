@@ -21,6 +21,8 @@ Example: “The report-card fix passed review. We just need to verify that the c
 Read current revision before edits; preserve user decisions on conflict. Associations replace the whole list: retain required sessions and supporting subagent evidence. Sources do not affect closure. Use public worker handles, never private Pi IDs.
 needsAttention requires an action-oriented attentionReason for an explicit human request. Routine report arrival never flags attention; results remain in the quiet inbox/digest unless linked to an already flagged request. Use a stable attentionRequestId for an explicit request, reused on retries/rewording; a genuinely different request may share the same reason. Do not change identity to revive a dismissed request; only a new request reflags.
 snooze/unsnooze changes visibility only: id, expectedRevision, future UTC until. No work pause or agent wake.
+Lists and searches default to open, including attention and snoozed. For archived work use todos.list {state:"done"}; for open then archived use {state:"all"}. Read any item by ID.
+
 Reconcile with todos.list {state:"open",view:"reconciliation"}, then atomic update-many batches of at most 50. No per-session history reads.
 Side chats share the parent's list. messages.set-todo corrects requested historical attribution only; never rewrite transcript text.
 
