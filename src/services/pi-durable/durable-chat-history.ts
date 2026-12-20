@@ -18,6 +18,7 @@ import type { InterviewEntry } from "../../contracts/interviews/interview";
 import { durableToolInterview, withDurableToolInterview } from "./durable-side-chat-interviews";
 import { internalInputEntryType } from "../pi/runtime/internal-input-projection";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import { partsFromMessage } from "../pi/runtime/message-projection";
 import { boundedProjectionKey } from "../pi/runtime/tool-projection";
 import {
   projectSessionEntries,
@@ -84,28 +85,10 @@ type ResponseIdentity = Pick<
 
 function liveResponseProjector(identity: ResponseIdentity) {
   return ({ id, message }: DurableLiveResponse): UiPart[] =>
-    projectSessionEntries(
-      [
-        {
-          type: "message",
-          id,
-          parentId: null,
-          timestamp: new Date(message.timestamp).toISOString(),
-          message,
-        },
-      ],
-      undefined,
-      { live: true },
-    ).map((part) =>
-      part.kind === "text"
-        ? {
-            ...part,
-            ...identity,
-            // A live projection key is not an original entry or receipt evidence.
-            entryId: undefined,
-            status: "streaming" as const,
-          }
-        : part,
+    // Only this uncommitted response is streaming. A live session's branch
+    // still consists of settled originals (including stop notices).
+    partsFromMessage(message, `entry-${id}`, true).map((part) =>
+      part.kind === "text" ? { ...part, ...identity } : part,
     );
 }
 
@@ -351,13 +334,22 @@ export async function readDurableOriginalPage(
         }
       }
     }
-    const identities = new Map<string, typeof responseIdentity>();
+    const identities = new Map<string, ResponseIdentity & { voiceLine?: "display" }>();
     for (const entry of chronological) {
       for (const message of entry.model ?? []) {
         if (entry.kind === "pi.user" && message.role === "user")
           responseIdentity = identityForInput(message, String(entry.id));
+        // Never announce tool-round narration, even if the final request
+        // fails without producing another text part.
         if (entry.kind === "pi.user" || entry.kind === "pi.assistant")
-          identities.set(String(entry.id), responseIdentity);
+          identities.set(
+            String(entry.id),
+            responseIdentity.backgroundInputId &&
+              message.role === "assistant" &&
+              message.stopReason === "toolUse"
+              ? { ...responseIdentity, voiceLine: "display" }
+              : responseIdentity,
+          );
       }
     }
     const origins = new Map(

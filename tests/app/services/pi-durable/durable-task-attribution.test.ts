@@ -815,7 +815,7 @@ it("keeps an investigation asynchronous on a placed Project Chat voice input, ac
   const f = await fixture(undefined, undefined, "fork");
   f.setResponse((request, index) => {
     const turn = turnIds(request).at(-1)!;
-    if (index === 1 || index === 5)
+    if (index === 1 || index === 6)
       return durableAnswer("", [
         {
           type: "text",
@@ -830,6 +830,11 @@ it("keeps an investigation asynchronous on a placed Project Chat voice input, ac
         metadata(turn, null) + "[[cake:answer]] It's Tuesday.\nCalendar details.",
       );
     if (index === 4)
+      return durableAnswer("", [
+        { type: "text", text: "Checking a log." },
+        { type: "toolCall", id: "check", name: "create_task", arguments: {} },
+      ]);
+    if (index === 5)
       return durableAnswer("[[cake:result]] Startup waits on indexing.\nEvidence and next steps.");
     return durableAnswer(index === 2 ? "[[cake:display]] Startup is running." : "Started.");
   });
@@ -880,7 +885,12 @@ it("keeps an investigation asynchronous on a placed Project Chat voice input, ac
   await submit("Indexing evidence", "report", true);
   await submit("Indexing evidence", "report", true);
   const parts = (await f.page()).parts.filter((p) => p.kind === "text" && p.role === "assistant");
-  expect(parts).toHaveLength(4);
+  expect(parts).toHaveLength(5);
+  expect(parts[3]).toMatchObject({
+    backgroundInputId: expect.any(String),
+    voiceLine: "display",
+    text: "Checking a log.",
+  });
   expect(parts[0]).toMatchObject({ voiceLine: "ack", text: "I'll check startup.", taskTodoId: A });
   expect(parts.at(-1)).toMatchObject({
     backgroundInputId: expect.any(String),
@@ -888,7 +898,7 @@ it("keeps an investigation asynchronous on a placed Project Chat voice input, ac
     text: "Startup waits on indexing.\nEvidence and next steps.",
   });
   expect(JSON.stringify(parts)).not.toMatch(/cake-todo|\[\[cake:/);
-  expect(f.requests).toHaveLength(4);
+  expect(f.requests).toHaveLength(5);
   expect(f.classify).not.toHaveBeenCalled();
   await submit("Check startup in text", "text", false, false);
   expect(f.launches[2]).toEqual({ name: "Startup" });
@@ -993,6 +1003,19 @@ it("links exact persisted prose after create/select, never partials, acknowledge
     durableAnswer(metadata(turnIds(request).at(-1)!, A) + "**Got it. I’ll take a look.**"),
   );
   await f.send("Continue startup");
+  for (const text of [
+    "[[cake:ack]] Got it.",
+    "[[cake:ack]] I'll investigate startup.",
+    "[[cake:answer]] Noted.",
+  ]) {
+    f.setResponse((request) =>
+      durableAnswer("", [
+        { type: "text", text: metadata(turnIds(request).at(-1)!, A) + text.slice(0, 6) },
+        { type: "text", text: text.slice(6) },
+      ]),
+    );
+    await f.send("Keep checking startup");
+  }
   f.setResponse((request) =>
     durableAnswer(
       `<cake-todo>${JSON.stringify({ turnId: turnIds(request).at(-1), todoId: null, newTopic: true })}</cake-todo>Different topic: configure three hostnames.`,

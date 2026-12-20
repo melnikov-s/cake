@@ -1096,6 +1096,91 @@ describe("Project Session conversation mode", () => {
     await waitFor(() => expect(f.prompt).toHaveBeenCalledTimes(2));
     expect(f.prompt.mock.calls[1]?.[0].responseMode).toBe("text");
   });
+  it("ends speech at an adjacent display slot even as its prefix streams across slots", async () => {
+    using f = fixture();
+    await f.enter();
+    const timestamp = Date.now();
+    const marker = "[[cake:display]]";
+    const publish = (slots: string[], settled = false) =>
+      f.publish([
+        consumed(),
+        ...partsFromMessage(
+          {
+            role: "assistant",
+            timestamp,
+            content: slots.map((text) => ({ type: "text", text })),
+          },
+          settled ? "saved" : "live",
+          !settled,
+          settled ? "saved" : undefined,
+        ),
+      ]);
+    const answer = "[[cake:answer]] Summary.";
+    for (let split = 1; split <= marker.length; split++) {
+      publish([answer, marker.slice(0, split)]);
+      expect(document.body.textContent).not.toContain("[[cake:");
+    }
+    publish([
+      answer,
+      marker.slice(0, 5),
+      marker.slice(5) + " Private details. More private prose. ",
+    ]);
+    await waitFor(() => expect(f.synthesize).toHaveBeenCalled());
+    expect(f.synthesize.mock.calls.map(([input]) => input.text)).toEqual(["Summary."]);
+    publish([answer, marker + " Private details. More private prose."], true);
+    await act(async () => {});
+    expect(document.body.textContent).toContain("Private details.");
+    expect(document.body.textContent).not.toContain("[[cake:");
+    expect(f.synthesize.mock.calls.map(([input]) => input.text)).toEqual(["Summary."]);
+  });
+  it("reports the partially played acknowledgement, not a later answer already synthesized ahead", async () => {
+    const buffers: ((duration: number, gap: number) => void)[] = [];
+    using f = fixture({
+      drain: untilAborted,
+      enqueue: async (_audio, _signal, ended) => {
+        if (ended) buffers.push(ended);
+      },
+      mark: () => {},
+    });
+    await f.enter();
+    const ack = { ...assistant("I'll check.", "complete"), voiceLine: "ack" as const };
+    f.publish([consumed(), ack]);
+    await waitFor(() => expect(buffers).toHaveLength(1));
+    buffers[0]?.(80, 0);
+    f.publish([
+      consumed(),
+      ack,
+      {
+        ...assistant("It's ready.", "complete", "next"),
+        renderKey: "later",
+        voiceLine: "answer",
+      },
+    ]);
+    await waitFor(() => expect(buffers).toHaveLength(2));
+    act(() => f.root.conversationModeStore.interrupt());
+    buffers[1]?.(80, 0);
+    await act(async () => {
+      await f.session.conversationSessionStore.chatStore.submit("Continue");
+    });
+    expect(f.prompt.mock.calls[0]?.[0].responseMode).toEqual({
+      mode: "voice",
+      playback: { status: "interrupted", kind: "ack", phrases: 0, partial: true },
+    });
+    expect(f.abort).not.toHaveBeenCalled();
+  });
+  it("settles a display-only reply without claiming playback or pending work", async () => {
+    using f = fixture();
+    await f.enter();
+    for (const status of ["streaming", "complete"] as const)
+      f.publish([consumed(), { ...assistant("Only in chat.", status), voiceLine: "display" }]);
+    await act(async () => {
+      await f.session.conversationSessionStore.chatStore.submit("Next");
+    });
+    expect(f.synthesize).not.toHaveBeenCalled();
+    expect(f.prompt.mock.calls[0]?.[0].responseMode).toMatchObject({
+      playback: { status: "unknown", phrases: 0, partial: false },
+    });
+  });
   it("plays a split answer before display details, renders both without controls and reports only actually completed phrases", async () => {
     const marks: (() => void)[] = [];
     const buffers: ((duration: number, gap: number) => void)[] = [];

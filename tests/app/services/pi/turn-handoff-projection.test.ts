@@ -110,6 +110,35 @@ describe("Deliberate stop presentation", () => {
     data: { timestamp: 10, stop },
   });
 
+  it("keeps previous originals actionable and stopped notices visible during a new stream", () => {
+    const completed = assistant("Previous answer");
+    completed.stopReason = "stop";
+    completed.timestamp = 9;
+    delete completed.errorMessage;
+    const branch: SessionEntry[] = [
+      {
+        type: "message",
+        id: "done",
+        parentId: null,
+        timestamp: new Date(9).toISOString(),
+        message: completed,
+      },
+      ...entries("Partial", false),
+      stopEntry({ by: "user" }),
+    ];
+    const parts = projectSessionEntries(branch, branch, { live: true });
+    expect(parts).toMatchObject([
+      {
+        kind: "text",
+        status: "complete",
+        entryId: "done",
+        text: "Previous answer",
+        response: { requestedAt: 9 },
+      },
+      { kind: "text", status: "complete", text: "Partial", incompleteResponse: true },
+      { kind: "notice", title: "Stopped", detail: "Stopped by you" },
+    ]);
+  });
   it.each(["aborted", "error"] as const)(
     "projects a deliberate %s cancellation live and on reopen",
     (stopReason) => {

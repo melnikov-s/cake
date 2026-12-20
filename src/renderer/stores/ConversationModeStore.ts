@@ -146,6 +146,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private submitting: VoiceTrace | undefined;
   private currentTrace: VoiceTrace | undefined;
   private latest: VoiceReplyProgress | undefined;
+  // Synthesis and projection can both run ahead of the audio clock.
+  private played: VoiceReplyProgress | undefined;
   private foregroundStreaming = false;
   private readonly replies = observable(new Map<string, VoiceReplyProgress>());
   private cursors = observable(new Map<string, number>());
@@ -245,7 +247,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     trace.busyAtSubmission = busy;
     this.submissions.push(trace);
     if (this.submissions.length > 20) this.submissions.shift();
-    const reply = this.latest;
+    const reply = this.played ?? this.latest;
+    this.played = undefined;
     this.latest = undefined;
     return reply ? { mode: "voice", playback: reply.observation(busy) } : "voice";
   }
@@ -427,6 +430,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         : undefined;
   }
   private stopOutput() {
+    this.played = undefined;
     this.outputRevision++;
     this.outputController?.abort();
     this.outputController = undefined;
@@ -453,6 +457,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   }
   interrupt(): void {
     recordVoiceDiagnostic("interrupt", { state: this.speaking ? "speaking" : "idle" });
+    this.latest = this.played ?? this.latest;
     if (this.latest) {
       this.latest.interrupted = true;
       this.latest.trace.stage("interrupted");
@@ -783,18 +788,24 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       if (part.kind !== "text" || part.role !== "assistant") continue;
       const key = part.renderKey ?? part.id;
       const firstSeen = !this.cursors.has(key);
-      const background = part.backgroundInputId ?? (part.voiceLine === "result" ? key : undefined);
+      // A model or an integration can select a presentation channel, not
+      // authorize an announcement. Only Cake supplies the input identity.
+      const background = part.backgroundInputId;
       // Entry snapshots (including already streaming text), older pages and
       // interrupted streams stay sealed through live-to-durable ID changes.
       if (
         firstSeen &&
         this.phase === "active" &&
-        (this.outputEligible || background) &&
+        (background || (this.outputEligible && part.voiceLine !== "result")) &&
         ((!part.entryId && (!background || part.requestedAt === undefined)) ||
-          (part.requestedAt ?? -1) >= this.enteredAt) &&
-        part.status !== "error" &&
-        !part.incompleteResponse
+          (part.requestedAt ?? -1) >= this.enteredAt)
       ) {
+        // Supersede commentary even if the continuation is silent, fails,
+        // or never produces a sentence short enough to announce.
+        if (background) {
+          const pending = this.reports.findIndex((item) => item.origin === background);
+          if (pending >= 0) this.reports.splice(pending, 1);
+        }
         const trace = background ? new VoiceTrace() : (this.currentTrace ?? new VoiceTrace());
         trace.stage("firstAssistantText");
         const kind = background
@@ -804,17 +815,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
             : "prose";
         const reply = new VoiceReplyProgress(trace, kind);
         this.replies.set(key, reply);
-        if (!background && part.voiceLine !== "display") this.latest = reply;
-      }
-      if (
-        firstSeen &&
-        this.phase === "active" &&
-        part.incompleteResponse &&
-        this.outputEligible &&
-        !background
-      ) {
-        this.currentTrace?.stage("incompleteReply");
-        if (this.latest) this.latest.interrupted = true;
+        if (!background && (part.voiceLine !== "display" || !this.latest?.queued))
+          this.latest = reply;
       }
       if (firstSeen && this.phase === "active")
         recordVoiceDiagnostic("reply", {
@@ -853,10 +855,6 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         // coordinator's first short sentence, once, after its turn settles.
         const summary = result.phrases[0];
         if (summary && summary.length <= 320 && !this.announced.has(background)) {
-          // Tool continuations can contribute multiple assistant messages to
-          // one report. The final finding supersedes intermediate commentary.
-          const pending = this.reports.findIndex((item) => item.origin === background);
-          if (pending >= 0) this.reports.splice(pending, 1);
           if (this.reports.length >= 8) this.reports.shift();
           this.reports.push({
             ...reply.phrase(summary),
@@ -930,6 +928,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         const enqueue = async (audio: SpeechOutputAudio) => {
           await this.props.playback.enqueue(audio, signal, (duration, gap) => {
             if (signal.aborted || revision !== this.outputRevision) return;
+            this.played = reply;
             reply.rendered = Math.max(reply.rendered, number);
             reply.trace.rendered(reply.kind, duration, gap);
           });
@@ -987,6 +986,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           unmarked.push(phrase);
           this.props.playback.mark?.(() => {
             if (signal.aborted || revision !== this.outputRevision) return;
+            this.played = reply;
             reply.completed = Math.max(reply.completed, number);
           });
         }
@@ -1005,6 +1005,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       loaded();
       this.outputRunning = false;
       if (revision === this.outputRevision) {
+        this.played = undefined;
         this.speaking = false;
         recordVoiceDiagnostic("output-complete", {
           state: signal.aborted ? "cancelled" : "finished",

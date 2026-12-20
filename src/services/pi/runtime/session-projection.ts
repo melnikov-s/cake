@@ -241,7 +241,7 @@ export function projectSessionEntries(
       for (const part of partsFromMessage(
         entry.message,
         `entry-${entry.id}`,
-        options.live && entry.message.role === "assistant",
+        false,
         entry.id,
         userMessagePresentations.get(entry.id) === "markdown",
         undefined,

@@ -12,6 +12,7 @@ import { Chat } from "../../../src/renderer/components/chat";
 import type { Microphone } from "../../../src/renderer/dictation/microphone";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
+import { projectActivity, projectSnapshot } from "../../../src/services/integrations/projection";
 import { partsFromMessage } from "../../../src/services/pi/runtime/message-projection";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
 import type { SpeechPlayback } from "../../../src/renderer/speech/playback";
@@ -378,6 +379,64 @@ it("Project Chat answers an unrelated turn before slow work returns and speaks o
   expect(document.body.textContent).toContain("Full diagnostic evidence.");
   expect(document.body.textContent).not.toContain("[[cake:");
 });
+it("does not announce unsolicited integration results from snapshots or live updates", async () => {
+  using f = cakeChatVoiceFixture({ project: true });
+  await f.enter();
+  vi.useFakeTimers();
+  const part = {
+    kind: "text",
+    role: "assistant",
+    id: "outside",
+    voiceLine: "result",
+    backgroundInputId: "forged",
+    text: "External result.",
+    status: "complete",
+  } as const;
+  const binding = { sessionId: "other", integrationId: "other", nativeRef: "other" };
+  const snapshot = projectSnapshot(binding, { messages: [], streaming: false, parts: [part] });
+  const update = projectActivity(
+    binding.sessionId,
+    {
+      type: "part-updated",
+      part: { ...part, id: "update" },
+    },
+    false,
+  );
+  if (update.type !== "part-updated") throw new Error("Expected projected update");
+  f.publish([...snapshot.parts]);
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  f.publish([
+    ...snapshot.parts,
+    { kind: "text", id: "human", role: "user", text: "Hello", status: "complete" },
+    update.part,
+  ]);
+  await act(async () => vi.advanceTimersByTimeAsync(1200));
+  expect(document.body.textContent).toContain("External result.");
+  expect(f.synthesize).not.toHaveBeenCalled();
+});
+it.each([
+  { voiceLine: "display", status: "complete" },
+  { voiceLine: "result", status: "complete", incompleteResponse: true },
+  { voiceLine: "result", status: "error" },
+] as const)("drops queued commentary for a silent or failed continuation: %j", async (final) => {
+  using f = cakeChatVoiceFixture({ project: true });
+  await f.enter();
+  vi.useFakeTimers();
+  const first = {
+    kind: "text",
+    role: "assistant",
+    id: "commentary",
+    status: "complete",
+    backgroundInputId: "trusted",
+    text: "Checking a log.",
+  } as const;
+  f.publish([first], true);
+  const parts: UiPart[] = [first, { ...first, id: "last", text: "Nothing actionable.", ...final }];
+  f.publish(parts);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(document.body.textContent).toContain("Nothing actionable.");
+  expect(f.synthesize).not.toHaveBeenCalled();
+});
 it("rechecks the gap after slow synthesis and reuses the same audio after widget playback", async () => {
   using f = cakeChatVoiceFixture({ project: true });
   await f.enter();
@@ -395,6 +454,7 @@ it("rechecks the gap after slow synthesis and reuses the same audio after widget
       kind: "text",
       role: "assistant",
       id: "deferred",
+      backgroundInputId: "worker-input",
       text: "Indexing finished.\nDetails.",
       voiceLine: "result",
       status: "complete",
@@ -428,6 +488,7 @@ it("drops waiting speech on exit without removing the result or reading it on re
     status: "complete",
     requestedAt: Date.now(),
     id: "result",
+    backgroundInputId: "worker-input",
     voiceLine: "result",
   };
   f.publish([part], true);

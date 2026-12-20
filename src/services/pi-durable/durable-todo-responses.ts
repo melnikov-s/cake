@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { messageReference } from "../../contracts/conversations/message-reference";
 import { cakeChatSideChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
+import { projectVoiceLines } from "../pi/runtime/voice-reply";
 import { visibleTaskAttributionContent } from "../pi/runtime/task-attribution-presentation";
 
 /** Only in-flight generation identities. The SDK task owns the exact persisted answer ID. */
@@ -37,8 +38,17 @@ function responseScore(entry: EntryRecord | undefined) {
       message.stopReason !== "toolUse")
   )
     return 0;
-  const prose = visibleTaskAttributionContent(message.content)
-    .flatMap((block) => (block.type === "text" ? [block.text] : []))
+  const visible = visibleTaskAttributionContent(message.content);
+  const lines = projectVoiceLines(visible, false);
+  const prose = visible
+    .flatMap((block, index) => {
+      if (block.type !== "text") return [];
+      const line = lines.get(index);
+      // An explicit ack labels only the first line. Keep substantive details.
+      return [
+        line?.voiceLine === "ack" ? line.text.replace(/^[^\n]*/, "") : (line?.text ?? block.text),
+      ];
+    })
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();

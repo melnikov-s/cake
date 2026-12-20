@@ -64,6 +64,7 @@ import {
 import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage";
 import { AttachmentUploadError } from "../../../src/contracts/filesystem/attachment-uploads-errors";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
+import { voiceWorkerParent } from "../helpers/voice-worker-fixture";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import { TestClock } from "effect/testing";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
@@ -188,6 +189,7 @@ interface Fixture {
     | SessionFamilyStorage
     | TaskInputStorage
   >;
+  readonly parentAdapter: Pick<CakeSessionRuntime, "notifySubagentCompletion">;
   readonly parentOptions: CakeSessionRuntimeAcquireOptions;
   readonly childStarted: Queue.Queue<string>;
   readonly persisted: Map<string, () => ConversationSnapshot>;
@@ -228,6 +230,7 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
   childTurnResult?: PiTurnResult,
   familyFiles = new Map<string, string>(),
 ): Effect.fn.Return<Fixture> {
+  const parentAdapter: Fixture["parentAdapter"] = {};
   const persisted = savedTranscripts;
   const childStarted = yield* Queue.unbounded<string>();
   const childTurns = yield* Queue.unbounded<{
@@ -314,6 +317,7 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
     return {
       sessionId,
       sessionFile: `/sessions/${sessionId}.jsonl`,
+      ...(isParent ? parentAdapter : null),
       get streaming() {
         return streaming;
       },
@@ -504,6 +508,7 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
   };
   return {
     layer,
+    parentAdapter,
     parentOptions,
     childStarted,
     childTurns,
@@ -1910,6 +1915,141 @@ describe("Cake Chat project investigators", () => {
           assert.equal(yield* Queue.size(fixture.childStarted), 0);
         }).pipe(Effect.provide(fixture.layer));
       }),
+  );
+  it.effect(
+    "a gated voice fork survives interruption and a window switch, admits one durable result and never wakes for FYI",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture(false, [], "Startup waits on indexing.");
+        const sessionId = projectChatSessionId("/project");
+        const base = cakeChatParent(fixture);
+        const caller = {
+          ...base,
+          parentSessionId: sessionId,
+          workingDirectory: "/project",
+          options: {
+            ...base.options,
+            runtime: { ...base.options.runtime, sessionId, cwd: "/project" },
+          },
+        };
+        yield* Effect.gen(function* () {
+          const environment = yield* SubagentEnvironment;
+          const services =
+            yield* Effect.context<Effect.Services<ReturnType<typeof forkAgentContext>>>();
+          const parent = yield* Effect.acquireRelease(
+            Effect.promise(() =>
+              voiceWorkerParent(sessionId, async (input) => {
+                const started = await Effect.runPromiseWith(services)(
+                  forkAgentContext(input, caller, "/project", "tool-launch").pipe(
+                    Effect.provideService(SubagentEnvironment, {
+                      ...environment,
+                      prepareContextFork: () =>
+                        Effect.succeed({ entryId: "settled", seed: () => Effect.void }),
+                    }),
+                  ),
+                );
+                return started.handleId;
+              }),
+            ),
+            (parent) => Effect.promise(() => parent.close()),
+          );
+          fixture.parentAdapter.notifySubagentCompletion = parent.notify;
+          assert.ok(yield* Effect.promise(parent.enter));
+          yield* Effect.promise(() => parent.ask("Investigate startup"));
+          const worker = yield* Queue.take(fixture.childTurns);
+          assert.equal(yield* Ref.get(fixture.active), 1);
+          assert.deepEqual(parent.spoken, ["I'll check startup."]);
+          assert.ok(parent.voice.speaking);
+          parent.voice.interrupt();
+          yield* Effect.promise(() => parent.ask("What day is it?"));
+          assert.deepEqual(parent.spoken, ["I'll check startup.", "It's Tuesday."]);
+          assert.equal(parent.requests.length, 3);
+          parent.window.sessionId = "another";
+          assert.equal(parent.voice.phase, "off");
+          assert.equal(yield* Ref.get(fixture.active), 1);
+
+          const id = crypto.randomUUID();
+          yield* sessionChats.deliver(
+            {
+              sessionId,
+              text: "A passive note",
+              attachments: [],
+              renderUserMessageAsMarkdown: false,
+              crossSession: {
+                version: 1,
+                messageId: id,
+                threadId: id,
+                sequence: 1,
+                expectsResponse: false,
+                resultDelivery: "ignore",
+                sender: { sessionId: "other", kind: "project-session", title: "Other" },
+              },
+            },
+            "fyi",
+          );
+          const storage = yield* SessionFamilyStorage;
+          assert.equal((yield* storage.state()).passiveNotices?.[0]?.id, id);
+          assert.equal(parent.requests.length, 3);
+          assert.deepEqual(yield* Ref.get(fixture.parentMessages), []);
+          const coordinator = yield* SubagentCoordinator;
+          const [running] = yield* coordinator.storage.list();
+          assert.ok(running);
+          assert.equal(running.privateSessionId, worker.sessionId);
+          assert.equal(running.continuation, "resume");
+          yield* Deferred.succeed(worker.gate, undefined);
+          while (
+            (yield* coordinator.storage.get(running.handleId))?.completionDisposition !== "notified"
+          )
+            yield* Effect.yieldNow;
+          assert.equal((yield* coordinator.storage.get(running.handleId))?.status, "complete");
+          assert.deepEqual(parent.deliveries, [running.completionId]);
+          assert.equal(parent.requests.length, 4);
+          const reports = parent.parts.filter(
+            (part) => part.kind === "text" && part.subagentReport?.handleId === running.handleId,
+          );
+          assert.equal(reports.length, 1);
+          const report = reports[0];
+          assert.ok(report?.kind === "text" && report.entryId);
+          assert.match(report.text, /Startup waits on indexing/);
+          assert.doesNotMatch(report.text, /PRIVATE_TOOL_OUTPUT/);
+          const results = parent.parts.filter(
+            (part) => part.kind === "text" && part.voiceLine === "result",
+          );
+          assert.equal(results.length, 1);
+          const result = results[0];
+          assert.ok(result?.kind === "text");
+          assert.equal(result.backgroundInputId, report.entryId);
+          assert.equal(result.text, "Indexing delays startup.");
+          assert.deepEqual(parent.spoken, ["I'll check startup.", "It's Tuesday."]);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              fixture.layer,
+              fakeProjectAccess({
+                isAllowed: () => Effect.succeed(true),
+                allow: () => Effect.void,
+              }),
+              fakePiModels(),
+              fakeTaskInputStorage({ isRecipient: () => Effect.succeed(false) }),
+              fakeManagedWorktrees({
+                createCheckout: () =>
+                  Effect.succeed({
+                    projectPath: "/project",
+                    worktreePath: "/managed/startup",
+                    branch: "agent/startup",
+                    baseBranch: "main",
+                    createdAt: "2026-01-01",
+                    state: "active" as const,
+                    parentWorktreePath: undefined,
+                    baseCommit: "base",
+                    resolvedFrom: undefined,
+                  }),
+                awaitSetup: () => Effect.void,
+              }),
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped),
   );
   it.effect(
     "starts project-free isolated research, delivers once, follows up on the same handle and expires",
