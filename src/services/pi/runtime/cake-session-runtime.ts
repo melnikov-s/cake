@@ -212,9 +212,14 @@ export interface CakeSessionRuntimeOptions {
   worktreeLanding?: "merge" | "pull-request";
   /** Permanent chats reread project-owned guidance at each message; never used by coding runtimes. */
   cakeChatSystemPrompt?(scope?: "side-chat"): string;
-  /** Live list for background turn attribution. */
+  /** Live open list for background turn attribution and selected reply admission. */
   cakeChatTodos?(): readonly ProjectTodo[];
   createTopicTodo?(title: string): Promise<string>;
+  /** Explicit historical references only; includes completed items in this chat's scope. */
+  lookupCakeChatTodos?(
+    ids: readonly string[],
+    signal: AbortSignal,
+  ): Promise<readonly ProjectTodo[]>;
   /** Attach a proven original to this chat's own list, independently of agent edits. */
   onCakeChatTodoResponse?(todoId: string, ref: string, score: number): Promise<void>;
   /** Durable calls this only for committed, consumed input, never send preparation or queued rows. */

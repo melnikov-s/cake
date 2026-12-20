@@ -317,7 +317,7 @@ export async function createDurableCakeChatRuntime(
   };
   const attributionOperations = taskAttributionOperations({
     conversation: () => engine.root,
-    todos: () => options.cakeChatTodos?.() ?? [],
+    todos: options.lookupCakeChatTodos ?? (() => []),
   });
   const operations = new CakeOperationRegistry(
     [

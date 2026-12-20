@@ -674,6 +674,9 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               ? (application.snapshot().projects.find((item) => item.path === project.path)?.todos
                   ?.items ?? [])
               : (application.snapshot().cakeChatTodos?.items ?? []),
+      lookupCakeChatTodos: companion
+        ? undefined
+        : (ids, signal) => run(projectTodos.lookup(todoScope, ids), { signal }),
       onCakeChatTodoResponse:
         companion || sideChatSessionId
           ? undefined

@@ -393,6 +393,26 @@ it("keeps selected turns through queueing, unrelated replies and SQLite reopen w
   ]);
 });
 
+it("keeps an admitted reply when its task leaves the open list but rejects new selection and inference", async () => {
+  const f = await fixture();
+  const held = f.hold();
+  const first = await f.submit("Startup");
+  const request = await held.started;
+  const queued = await f.submit("Navigation", f.engine.root, "followUp", B);
+  f.setTodos([todo(A)]);
+  held.finish(request);
+  await first.wait(context);
+  const result = await queued.wait(context);
+  if (result.status !== "done" || result.type !== "input") throw new Error("Expected input");
+  expect((await f.doc())?.inputs[String(result.entry)]?.todoId).toBe(B);
+  await expect(f.submit("Another reply", f.engine.root, "followUp", B)).rejects.toThrow(
+    /unavailable/,
+  );
+  f.setDecision(B);
+  const inferred = await f.send("Unselected message");
+  expect((await f.doc())?.inputs[String(inferred.entry)]?.todoId).toBeNull();
+});
+
 it("rejects stale, foreign, completed and snoozed choices without reopening or falling back", () => {
   for (const items of [
     undefined,
@@ -1238,14 +1258,19 @@ it("keeps omitted and explicit decisions and manual corrections across SQLite re
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, "chat.sqlite");
   const f = await fixture(database);
+  f.setTodos([todo(A)]);
   const first = await f.send("Startup");
   f.setDecision(undefined);
   const second = await f.send("Missing decision");
   const originals = await f.engine.root.entries({}, 100, undefined, context);
+  const archived = { ...todo(B), state: "done" as const };
+  const lookup = vi.fn(async (ids: readonly string[], _signal: AbortSignal) =>
+    [todo(A), archived].filter((item) => ids.includes(item.id)),
+  );
   const registry = new CakeOperationRegistry(
     taskAttributionOperations({
       conversation: () => f.engine.root,
-      todos: () => [todo(A), { ...todo(B), state: "done" }],
+      todos: lookup,
     }),
   );
   const invoke = (entryId: string, todoId: string | null) =>
@@ -1254,9 +1279,11 @@ it("keeps omitted and explicit decisions and manual corrections across SQLite re
       { signal: new AbortController().signal, toolCallId: "repair", runtime: {} },
     );
   await invoke(String(first.entry), B);
+  expect(lookup).toHaveBeenCalledWith([B], expect.any(AbortSignal));
   // Once prose has started, omitted metadata is settled and explicitly repairable.
   await invoke(String(second.entry), null);
   await expect(invoke("9007199254740992", A)).rejects.toThrow("Invalid original");
+  expect(lookup).toHaveBeenCalledTimes(1);
   await expect(invoke(String(first.entry), "00000000-0000-4000-8000-000000000099")).rejects.toThrow(
     "not in this chat",
   );
@@ -1267,6 +1294,7 @@ it("keeps omitted and explicit decisions and manual corrections across SQLite re
   ).toEqual(originals.items.filter((entry) => entry.kind.startsWith("pi.")));
   await f.close();
   const reopened = await fixture(database);
+  reopened.setTodos([todo(A)]);
   expect((await reopened.doc())?.inputs[String(first.entry)]).toMatchObject({
     pending: false,
     todoId: B,

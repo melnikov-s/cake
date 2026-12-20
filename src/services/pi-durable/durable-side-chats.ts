@@ -644,7 +644,7 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
             }),
             ...taskAttributionOperations({
               conversation: () => conversation,
-              todos: () => options.cakeChatTodos?.() ?? [],
+              todos: options.lookupCakeChatTodos ?? (() => []),
             }),
           ],
           options.sessionReferences?.project,

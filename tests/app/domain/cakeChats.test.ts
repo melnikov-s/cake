@@ -579,6 +579,7 @@ describe("permanent Cake Chat", () => {
         expect(options.runtime.cakeChatSystemPrompt?.()).toContain('sessionId: "parent"');
         expect(options.runtime.cakeChatSystemPrompt?.()).toContain("schedules to yourself");
         expect(options.runtime.cakeChatTodos).toBeUndefined();
+        expect(options.runtime.lookupCakeChatTodos).toBeUndefined();
         expect(options.runtime.vscodeControl).toBeDefined();
         yield* Effect.promise(() =>
           expect(
@@ -1079,6 +1080,16 @@ describe("permanent Cake Chat", () => {
         expect(globalPrompt()).toContain(globalTodo.id);
         expect(global.runtime.cakeChatTodos?.().map((item) => item.id)).toEqual([globalTodo.id]);
         expect(options.runtime.cakeChatTodos?.().map((item) => item.id)).toEqual([todo.id]);
+        for (const [chat, expected] of [
+          [configured, todo.id],
+          [sideChat.runtime, todo.id],
+          [global.runtime, globalTodo.id],
+        ] as const) {
+          const lookup = chat.lookupCakeChatTodos;
+          if (!lookup) throw new Error("Expected chat-scoped to-do lookup");
+          const found = yield* Effect.promise(() => lookup([todo.id, globalTodo.id], todoSignal));
+          expect(found.map((item) => item.id)).toEqual([expected]);
+        }
         const utilityModel = { provider: "p", modelId: "cheap", thinkingLevel: "off" } as const;
         f.setState({ ...f.state(), utilityModel });
         expect(global.runtime.utilityModel?.()).toEqual(utilityModel);

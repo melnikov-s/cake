@@ -13,7 +13,10 @@ const Input = Schema.Struct({
 /** Explicit repair of settled display metadata, never of transcript originals. */
 export function taskAttributionOperations(options: {
   conversation(): Conversation;
-  todos(): readonly ProjectTodo[];
+  todos(
+    ids: readonly string[],
+    signal: AbortSignal,
+  ): readonly ProjectTodo[] | Promise<readonly ProjectTodo[]>;
 }): CakeOperationDefinition[] {
   return [
     {
@@ -29,11 +32,14 @@ export function taskAttributionOperations(options: {
       examples: [{ input: { entryId: "42", todoId: null } }],
       result:
         "The corrected entryId and todoId; transcript projections refresh from this metadata.",
-      async execute(input) {
+      async execute(input, { signal }) {
         const { entryId, todoId } = await Schema.decodeUnknownPromise(Input)(input);
         const id = Number(entryId);
         if (!Number.isSafeInteger(id)) throw new Error("Invalid original user entry ID");
-        if (todoId !== null && !options.todos().some((todo) => todo.id === todoId))
+        if (
+          todoId !== null &&
+          !(await options.todos([todoId], signal)).some((todo) => todo.id === todoId)
+        )
           throw new Error("The to-do is not in this chat");
         const conversation = options.conversation();
         await conversation.commit(async (tx) => {
