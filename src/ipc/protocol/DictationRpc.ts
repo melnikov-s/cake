@@ -14,7 +14,8 @@ import {
   DictationVoiceIds,
   DictationVoiceList,
   VoiceEnrollment,
-  DictationVoice,
+  VoiceEdit,
+  VoiceSelection,
   SpeechDetectionAudio,
   SpeakerRoundId,
 } from "../../contracts/dictation/dictation-data";
@@ -41,18 +42,23 @@ export const DictationRpc = RpcGroup.make(
   Rpc.make("dictation.remove", { success: Schema.Void, error: DictationError }),
   Rpc.make("dictation.prepare", { success: Schema.Void, error: DictationError }),
   Rpc.make("dictation.listVoices", { success: DictationVoiceList, error: DictationError }),
+  Rpc.make("dictation.selectVoices", {
+    payload: { selection: VoiceSelection },
+    success: DictationVoiceList,
+    error: DictationError,
+  }),
   Rpc.make("dictation.enrollVoice", {
     payload: VoiceEnrollment,
     success: DictationVoiceList,
     error: DictationError,
   }),
   Rpc.make("dictation.renameVoice", {
-    payload: DictationVoice,
+    payload: VoiceEdit,
     success: DictationVoiceList,
     error: DictationError,
   }),
   Rpc.make("dictation.deleteVoice", {
-    payload: { id: DictationVoiceId },
+    payload: { id: DictationVoiceId, selection: VoiceSelection },
     success: DictationVoiceList,
     error: DictationError,
   }),

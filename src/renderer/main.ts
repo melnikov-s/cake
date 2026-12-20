@@ -202,6 +202,9 @@ async function mountDesktop(
     projection,
     connection,
   );
+  // A failed window read cannot establish a legacy grant to everyone.
+  // A valid encrypted policy, if present, supersedes this blocked fallback.
+  if (!windowStateReady) rootStore.speechInputSettingsStore.setDictationVoiceIds([]);
   rendererStartupTiming("window-state-hydrated");
   rendererStartupTiming("renderer-observers-start");
   const stopObservingConnection = reactiveEffect(() => {

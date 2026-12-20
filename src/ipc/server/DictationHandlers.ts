@@ -35,10 +35,12 @@ export const dictationHandlers = DictationRpc.of({
   "dictation.remove": () => Effect.flatMap(Dictation, (service) => service.remove()),
   "dictation.prepare": () => Effect.flatMap(Dictation, (service) => service.prepare()),
   "dictation.listVoices": () => Effect.flatMap(Dictation, (service) => service.listVoices()),
+  "dictation.selectVoices": ({ selection }) =>
+    Effect.flatMap(Dictation, (service) => service.selectVoices(selection)),
   "dictation.renameVoice": (voice) =>
     Effect.flatMap(Dictation, (service) => service.renameVoice(voice)),
-  "dictation.deleteVoice": ({ id }) =>
-    Effect.flatMap(Dictation, (service) => service.deleteVoice(id)),
+  "dictation.deleteVoice": ({ id, selection }) =>
+    Effect.flatMap(Dictation, (service) => service.deleteVoice(id, selection)),
   "dictation.enrollVoice": (input) =>
     withConsent(Effect.flatMap(Dictation, (service) => service.enrollVoice(input))),
   "dictation.prepareSpeaker": ({ voiceIds }) =>

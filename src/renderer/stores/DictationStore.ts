@@ -148,6 +148,7 @@ export class DictationStore extends Store<{
   postProcess: Client["workspaces"]["postProcessDictation"];
   beforeCapture?(): Promise<void>;
   canReleaseRecognition?(): boolean;
+  routedVoices?: boolean;
 }> {
   state: DictationState | undefined;
   @snapshot enabled = false;
@@ -253,9 +254,19 @@ export class DictationStore extends Store<{
     return createStore(DictationVoicesStore, {
       client: this.props.client,
       preferences: this.props.preferences,
+      routed: this.props.routedVoices === true,
       microphone: this.props.microphone,
       deviceId: () => this.deviceId,
       pause: () => this.pauseCapture("enrollment"),
+      policyChanging: () => {
+        this.cancelSpeakerPreload();
+        const run = this.utterance;
+        if (run) void this.start(run.target, "speaker-filter");
+      },
+      failed: (message) => {
+        this.cancelSpeakerPreload();
+        if (this.utterance) this.reportError(new Error(message));
+      },
       beforeRecord: async () => {
         this.pauseCapture("enrollment");
         this.cancelSpeakerPreload();
@@ -563,6 +574,10 @@ export class DictationStore extends Store<{
       if (!this.utterance && this.phase !== "error") this.preloadFailure = error;
       return;
     }
+    // Do not yield between model readiness and registering the speaker warmup:
+    // a focus already awaiting the same model must be able to join it.
+    if ((this.voices.status !== "ready" || this.voices.busy) && !(await this.voices.ensureLoaded()))
+      return;
     const voiceIds = this.props.preferences.values.dictationVoiceIds;
     if (
       reason === "launch" &&
@@ -866,6 +881,18 @@ export class DictationStore extends Store<{
     try {
       await this.props.beforeCapture?.();
       if (this.utterance !== run) return;
+      const restored = await this.voices.ensureLoaded();
+      if (this.utterance !== run) return;
+      if (!restored) {
+        this.reportError(
+          new Error("Could not restore allowed voices. Retry in Voice & Dictation settings."),
+        );
+        return;
+      }
+      if (!sameVoices(run.voiceIds, this.props.preferences.values.dictationVoiceIds)) {
+        void this.start(target, "speaker-filter");
+        return;
+      }
       if (run.voiceIds?.length === 0) {
         this.reportError(
           new Error("Select or record a voice in Voice & Dictation settings before dictating."),

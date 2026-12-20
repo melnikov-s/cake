@@ -170,13 +170,11 @@ export function normalizeSpeechInputPreferences(
     readBoolean(input?.shortCommands),
     () => result.shortCommands,
   );
-  // A legacy opt-in or damaged selection must never authorize every speaker.
+  // Only fresh preferences have an implicit Everyone default. Missing or
+  // malformed fields in restored preferences (including a legacy opt-in)
+  // stay blocked unless the encrypted library supplies an explicit policy.
   result.dictationVoiceIds =
-    input?.dictationVoiceIds === undefined
-      ? input?.dictationFirstSpeaker === true
-        ? []
-        : null
-      : Option.getOrElse(readVoiceIds(input.dictationVoiceIds), () => []);
+    input === undefined ? null : Option.getOrElse(readVoiceIds(input?.dictationVoiceIds), () => []);
   result.dictationVoiceSend = input?.dictationVoiceSend === true;
   result.dictationSendPhrase = Option.getOrElse(
     readString(input?.dictationSendPhrase),

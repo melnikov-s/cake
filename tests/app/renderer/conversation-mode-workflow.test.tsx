@@ -131,6 +131,7 @@ function fixture(
     client: {
       dictation: {
         prepare: options.prepare ?? (async () => {}),
+        listVoices: async () => ({ voices: [] }),
         prepareSpeaker: async () => ({ reused: false }),
         release,
         transcribe,

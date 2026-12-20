@@ -185,9 +185,11 @@ async function executeAgentSettings(
       dictation();
       return client.dictation.changeVocabulary(invocation.arguments, options);
     case "settings.dictation.get": {
-      const view = dictationView();
-      const { voices } = await client.dictation.listVoices(options);
-      return { ...view, enrolledVoiceIds: voices.map(({ id }) => id) };
+      const library = dictation().voices;
+      if (!(await library.refresh()))
+        throw new Error(library.error ?? "Cannot load allowed voices.");
+      signal.throwIfAborted();
+      return { ...dictationView(), enrolledVoiceIds: library.selectableIds };
     }
     case "settings.dictation.update": {
       const store = dictation();
@@ -195,13 +197,14 @@ async function executeAgentSettings(
       // These window preferences remain editable in UI during native installation/error.
       switch (input.action) {
         case "voices": {
-          if (input.voiceIds?.length) {
-            const { voices } = await client.dictation.listVoices(options);
-            signal.throwIfAborted();
-            if (input.voiceIds.some((id) => !voices.some((voice) => voice.id === id)))
-              throw new Error("Choose enrolled voice IDs from settings.dictation.get.");
-          }
-          settings.speechInput.setDictationVoiceIds(input.voiceIds);
+          const library = store.voices;
+          if (!(await library.ensureLoaded()))
+            throw new Error(library.error ?? "Cannot load allowed voices.");
+          signal.throwIfAborted();
+          if (input.voiceIds?.some((id) => !library.selectableIds.includes(id)))
+            throw new Error("Choose enrolled voice IDs from settings.dictation.get.");
+          if (!(await library.select(input.voiceIds, signal)))
+            throw new Error(library.error ?? "Cannot save allowed voices while editing.");
           return dictationView();
         }
         case "voice-submit":

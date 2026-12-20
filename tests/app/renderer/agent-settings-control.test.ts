@@ -1057,6 +1057,10 @@ describe("Agent Settings through the real application-control/Client/domain boun
         release,
         setModelPath,
         listVoices: async () => ({ voices: [{ id: "me", name: "Private" }] }),
+        selectVoices: vi.fn<Client["dictation"]["selectVoices"]>(async ({ selection }) => ({
+          selection,
+          voices: [{ id: "me", name: "Private" }],
+        })),
       },
       speechOutput: { setVoice, listVoices },
     };
@@ -1183,7 +1187,10 @@ describe("Agent Settings through the real application-control/Client/domain boun
         Object.keys(defaultSpeechInputPreferences).sort(),
       );
       expect(await call("settings.dictation.get")).toMatchObject({
-        value: { speechInput: defaultSpeechInputPreferences, enrolledVoiceIds: ["me"] },
+        value: {
+          speechInput: { ...defaultSpeechInputPreferences, dictationVoiceIds: [] },
+          enrolledVoiceIds: ["me"],
+        },
       });
       origin.root.dictationStore.busy = true;
       origin.root.dictationStore.error = "Native model unavailable";

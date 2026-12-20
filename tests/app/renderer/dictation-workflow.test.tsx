@@ -224,6 +224,8 @@ function renderDictation(
     client: {
       ...options.client,
       dictation: {
+        listVoices: async () => ({ voices: [] }),
+        selectVoices: async ({ selection }) => ({ voices: [], selection }),
         listVocabulary: async () => ({ revision: 0, entries: [], total: 0, nextOffset: null }),
         prepare,
         prepareSpeaker,
@@ -3741,22 +3743,172 @@ describe("Dictation writing-field workflow", () => {
     },
   );
 
+  it("starts the first dictation filtered when the window has lost its saved selection", async () => {
+    const mine = { id: "me", name: "Quiet" };
+    const second = { id: crypto.randomUUID(), name: "Across the room", personal: true };
+    const guest = { id: crypto.randomUUID(), name: "Guest" };
+    const loading = deferred<{ voices: (typeof mine)[]; selection: string[] }>();
+    using f = renderDictation({ client: { dictation: { listVoices: () => loading.promise } } });
+    await f.user.click(mode());
+    await f.user.click(message());
+    expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+    await act(async () => loading.resolve({ voices: [mine, second, guest], selection: ["me"] }));
+    await waitFor(listening);
+    expect(f.prepareSpeaker).toHaveBeenCalledExactlyOnceWith(
+      { voiceIds: ["me"] },
+      expect.anything(),
+    );
+    expect(f.audio.getUserMedia).toHaveBeenCalledOnce();
+    await f.audio.push(new Float32Array(12_800).fill(0.1));
+    expect(f.requests[0]?.audio.voiceIds).toEqual(["me"]);
+    expect(screen.getByRole("switch", { name: "Include Guest" }).getAttribute("aria-checked")).toBe(
+      "false",
+    );
+    expect(screen.getByText(second.name)).toBeDefined();
+  });
+
+  it("blocks capture through cold load and failure, then restores the encrypted filter over a stale window", async () => {
+    const loading = deferred<{ voices: []; selection: null }>();
+    const listVoices = vi
+      .fn<Client["dictation"]["listVoices"]>()
+      .mockReturnValueOnce(loading.promise)
+      .mockResolvedValue({ voices: [{ id: "me", name: "Quiet" }], selection: ["me"] });
+    using f = renderDictation({ client: { dictation: { listVoices } } });
+    expect(screen.getByText("Loading saved voices…")).toBeDefined();
+    await f.user.click(mode());
+    await f.user.click(message());
+    expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+    await act(async () => loading.reject(new Error("Encrypted storage unavailable")));
+    expect(screen.getByText(/Dictation paused. Encrypted storage unavailable/)).toBeDefined();
+    expect(screen.queryByText("No saved voice samples.")).toBeNull();
+    expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+    await f.user.click(
+      within(document.getElementById("setting-dictation-voices")!).getByRole("button", {
+        name: "Retry",
+      }),
+    );
+    expect(screen.getByRole("button", { name: "Only my voice" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    await f.user.click(trial());
+    await waitFor(listening);
+    expect(f.prepareSpeaker).toHaveBeenCalledWith({ voiceIds: ["me"] }, expect.anything());
+  });
+
+  it("blocks a partial window snapshot with no selection even when there are no recordings", async () => {
+    using f = renderDictation({
+      snapshot: {
+        children: {
+          speechInputSettingsStore: { state: { preferences: { shortCommands: false } } },
+        },
+      },
+    });
+    await f.user.click(mode());
+    await f.user.click(message());
+    expect(f.root.speechInputSettingsStore.values.dictationVoiceIds).toEqual([]);
+    expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("does not interpret a legacy library without a saved filter as Everyone", async () => {
+    using f = renderDictation({
+      client: {
+        dictation: { listVoices: async () => ({ voices: [{ id: "me", name: "Quiet" }] }) },
+      },
+    });
+    await f.user.click(mode());
+    await f.user.click(message());
+    expect(f.root.speechInputSettingsStore.values.dictationVoiceIds).toEqual([]);
+    expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+    expect(screen.getByText(/paused until you select/)).toBeDefined();
+  });
+
+  it("holds quit for a pending save and reports a failed change without granting Everyone", async () => {
+    const saved = deferred<{ voices: []; selection: ["me"] }>();
+    const selectVoices = vi
+      .fn<Client["dictation"]["selectVoices"]>()
+      .mockReturnValueOnce(saved.promise)
+      .mockRejectedValueOnce(new Error("Write failed"));
+    using f = renderDictation({ client: { dictation: { selectVoices } } });
+    await screen.findByText("No saved voice samples.");
+    await f.user.click(screen.getByRole("button", { name: "Only my voice" }));
+    const flushed = vi.fn();
+    const library = f.root.dictationStore.voices;
+    const closing = library.flush().then(flushed);
+    await act(async () => {});
+    expect(flushed).not.toHaveBeenCalled();
+    await act(async () => {
+      saved.resolve({ voices: [], selection: ["me"] });
+      await closing;
+    });
+    expect(flushed).toHaveBeenCalledOnce();
+    await f.user.click(screen.getByRole("button", { name: "Everyone" }));
+    expect(f.root.speechInputSettingsStore.values.dictationVoiceIds).toEqual(["me"]);
+    expect(screen.getByText(/Write failed/)).toBeDefined();
+  });
+
+  it("waits for enrollment on immediate quit without enabling a newly recorded guest", async () => {
+    const me = { id: "me", name: "Quiet" };
+    const done = deferred<void>();
+    const enrollVoice = vi.fn<Client["dictation"]["enrollVoice"]>(
+      async ({ id, name, personal, selection }) => {
+        await done.promise;
+        return { voices: [me, { id, name, personal }], selection };
+      },
+    );
+    using f = renderDictation({
+      client: {
+        dictation: { listVoices: async () => ({ voices: [me], selection: ["me"] }), enrollVoice },
+      },
+    });
+    await f.user.click(await screen.findByRole("button", { name: "Add another person" }));
+    await f.user.click(screen.getByRole("button", { name: "Record sample" }));
+    await f.audio.push(new Float32Array(128000).fill(0.25));
+    await f.user.click(screen.getByRole("button", { name: "Save sample" }));
+    const flushed = vi.fn();
+    const closing = f.root.dictationStore.voices.flush().then(flushed);
+    await act(async () => {});
+    expect(flushed).not.toHaveBeenCalled();
+    expect(enrollVoice.mock.calls[0]?.[0]).toMatchObject({ personal: false, selection: ["me"] });
+    await act(async () => {
+      done.resolve();
+      await closing;
+    });
+    expect(flushed).toHaveBeenCalledOnce();
+    expect(
+      screen.getByRole("switch", { name: "Include Voice 1" }).getAttribute("aria-checked"),
+    ).toBe("false");
+  });
+
   it("enrolls one bounded sample at a time and manages allowed voices independently", async () => {
-    let voices: { id: string; name: string }[] = [];
-    const enrollVoice = vi.fn<Client["dictation"]["enrollVoice"]>(async ({ id, name }) => ({
-      voices: (voices = [...voices, { id, name }]),
-    }));
-    const renameVoice = vi.fn<Client["dictation"]["renameVoice"]>(async (voice) => ({
-      voices: (voices = voices.map((old) => (old.id === voice.id ? voice : old))),
-    }));
-    const deleteVoice = vi.fn<Client["dictation"]["deleteVoice"]>(async ({ id }) => ({
+    let voices: { id: string; name: string; personal?: boolean }[] = [];
+    const enrollVoice = vi.fn<Client["dictation"]["enrollVoice"]>(
+      async ({ id, name, personal, selection }) => ({
+        selection,
+        voices: (voices = [...voices, { id, name, personal }]),
+      }),
+    );
+    const renameVoice = vi.fn<Client["dictation"]["renameVoice"]>(
+      async ({ selection, ...voice }) => ({
+        selection,
+        voices: (voices = voices.map((old) => (old.id === voice.id ? voice : old))),
+      }),
+    );
+    const deleteVoice = vi.fn<Client["dictation"]["deleteVoice"]>(async ({ id, selection }) => ({
+      selection,
       voices: (voices = voices.filter((v) => v.id !== id)),
     }));
     using f = renderDictation({
       client: {
-        dictation: { listVoices: async () => ({ voices }), enrollVoice, deleteVoice, renameVoice },
+        dictation: {
+          listVoices: async () => ({ voices }),
+          selectVoices: async ({ selection }) => ({ voices, selection }),
+          enrollVoice,
+          deleteVoice,
+          renameVoice,
+        },
       },
     });
+    await screen.findByText("No saved voice samples.");
     const click = (name: string, index = 0) =>
       f.user.click(screen.getAllByRole("button", { name })[index]!);
     const selected = () => f.root.speechInputSettingsStore.values.dictationVoiceIds;
@@ -3777,7 +3929,11 @@ describe("Dictation writing-field workflow", () => {
     expect(f.audio.tracks.at(-1)?.stop).toHaveBeenCalledOnce();
     await click("Save sample");
     const second = voices[1]!.id;
-    expect(selected()).toEqual(["me", second]);
+    expect(selected()).toEqual(["me"]);
+    expect(voices.every((v) => v.personal)).toBe(true);
+    expect(screen.getByRole("button", { name: "Only my voice" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
     const samples = enrollVoice.mock.calls.flatMap(([input]) =>
       input.samples.map((encoded) => Buffer.from(encoded, "base64")),
     );
@@ -3789,8 +3945,17 @@ describe("Dictation writing-field workflow", () => {
       target: { value: "Soft" },
     });
     await click("Save name");
-    expect(renameVoice.mock.calls[0]![0]).toEqual({ id: second, name: "Soft" });
+    expect(renameVoice.mock.calls[0]![0]).toEqual({
+      id: second,
+      name: "Soft",
+      personal: true,
+      selection: ["me"],
+    });
+    await click("Not mine");
+    expect(selected()).toEqual(["me"]);
     const toggle = screen.getByRole("switch", { name: "Include Soft" });
+    await f.user.click(toggle);
+    expect(selected()).toEqual(["me", second]);
     await f.user.click(toggle);
     expect(selected()).toEqual(["me"]);
     await f.user.click(toggle);
@@ -3802,7 +3967,7 @@ describe("Dictation writing-field workflow", () => {
     expect(enrollVoice).toHaveBeenCalledTimes(2);
     await click("Delete", 1);
     await click("Delete");
-    expect(deleteVoice.mock.calls[0]![0]).toEqual({ id: second });
+    expect(deleteVoice.mock.calls[0]![0]).toEqual({ id: second, selection: ["me"] });
     expect(selected()).toEqual(["me"]);
     await click("Delete");
     await click("Delete");
@@ -3920,13 +4085,15 @@ describe("Dictation writing-field workflow", () => {
     expect(f.requests).toHaveLength(0);
   });
 
-  it("switches from legacy unfiltered dictation to a new speaker round and back without losing the draft", async () => {
+  it("switches from explicitly unfiltered dictation to a new speaker round and back without losing the draft", async () => {
     const endRound = vi.fn<Client["dictation"]["endRound"]>(async () => undefined);
     using f = renderDictation({
       client: { dictation: { endRound } },
       snapshot: {
         children: {
-          speechInputSettingsStore: { state: { preferences: { shortCommands: false } } },
+          speechInputSettingsStore: {
+            state: { preferences: { shortCommands: false, dictationVoiceIds: null } },
+          },
         },
       },
     });

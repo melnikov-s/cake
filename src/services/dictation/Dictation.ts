@@ -10,7 +10,7 @@ import type {
   DictationState,
   DictationVoiceList,
   VoiceEnrollment,
-  DictationVoice,
+  VoiceEdit,
   SpeechDetectionAudio,
 } from "../../contracts/dictation/dictation-data";
 
@@ -37,10 +37,14 @@ export class Dictation extends Context.Service<
     readonly enrollVoice: (
       input: VoiceEnrollment,
     ) => Effect.Effect<DictationVoiceList, DictationError>;
-    readonly renameVoice: (
-      voice: DictationVoice,
+    readonly renameVoice: (voice: VoiceEdit) => Effect.Effect<DictationVoiceList, DictationError>;
+    readonly selectVoices: (
+      selection: readonly string[] | null,
     ) => Effect.Effect<DictationVoiceList, DictationError>;
-    readonly deleteVoice: (id: string) => Effect.Effect<DictationVoiceList, DictationError>;
+    readonly deleteVoice: (
+      id: string,
+      selection: readonly string[] | null,
+    ) => Effect.Effect<DictationVoiceList, DictationError>;
     readonly prepareSpeaker: (
       voiceIds: readonly string[],
     ) => Effect.Effect<{ reused: boolean }, DictationError>;

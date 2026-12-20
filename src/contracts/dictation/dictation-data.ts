@@ -65,15 +65,25 @@ export const DictationVoiceId = Schema.Union([
 export const DictationVoiceIds = Schema.Array(DictationVoiceId).check(Schema.isUnique());
 export const DictationVoice = Schema.Struct({
   id: DictationVoiceId,
+  personal: Schema.optionalKey(Schema.Boolean),
   name: Schema.String.check(Schema.isMaxLength(80), Schema.isPattern(/\S/)),
 });
 export interface DictationVoice extends Schema.Schema.Type<typeof DictationVoice> {}
-export const DictationVoiceList = Schema.Struct({ voices: Schema.Array(DictationVoice) });
+export const VoiceSelection = Schema.NullOr(DictationVoiceIds);
+export const DictationVoiceList = Schema.Struct({
+  voices: Schema.Array(DictationVoice),
+  // Absent only on a fresh install or before the first encrypted policy save.
+  selection: Schema.optionalKey(VoiceSelection),
+});
+export const isPersonalVoice = (voice: DictationVoice) =>
+  voice.id === "me" || voice.personal === true;
+export const VoiceEdit = Schema.Struct({ ...DictationVoice.fields, selection: VoiceSelection });
+export interface VoiceEdit extends Schema.Schema.Type<typeof VoiceEdit> {}
 export interface DictationVoiceList extends Schema.Schema.Type<typeof DictationVoiceList> {}
 
 /** One independent 2–8 second recording. Only the derived embedding is persisted. */
 export const VoiceEnrollment = Schema.Struct({
-  ...DictationVoice.fields,
+  ...VoiceEdit.fields,
   samples: Schema.Array(
     Schema.String.check(
       Schema.isMinLength(170_668),

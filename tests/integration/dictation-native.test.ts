@@ -146,14 +146,14 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
           decrypt: async (data: Uint8Array) => Buffer.from(data).toString(),
         };
         const user = { id: "me", name: "Reader", embedding };
-        await voiceProfiles(f.root, codec).save([user]);
+        await voiceProfiles(f.root, codec).save([user], ["me"]);
         f.worker.close();
         await using restarted = await fixture();
         const { worker } = restarted;
         await worker.ready;
         const stored = await voiceProfiles(f.root, codec).load();
-        expect(stored).toEqual([user]);
-        const prepare = () => worker.prepareSpeaker(stored.map((v) => v.embedding));
+        expect(stored).toEqual({ voices: [user], selection: ["me"] });
+        const prepare = () => worker.prepareSpeaker(stored.voices.map((v) => v.embedding));
         expect(await prepare()).toEqual({ reused: false });
         expect(
           await worker.transcribe({
@@ -240,8 +240,8 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
           embedding: await enroll(worker, f.root, competitor),
         };
         const profiles = voiceProfiles(f.root, codec);
-        await profiles.save([...stored, second]);
-        const both = await profiles.load();
+        await profiles.save([...stored.voices, second], ["me", second.id]);
+        const { voices: both } = await profiles.load();
         await worker.prepareSpeaker(both.map((v) => v.embedding));
         const voiceIds = both.map((v) => v.id);
         for (const [id, pcm, phrase] of [
@@ -266,7 +266,10 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
         );
         expect(await finish("disabled", "disabled")).toBe("");
         await worker.endRound("disabled");
-        await profiles.save(both.filter((v) => v.id !== second.id));
+        await profiles.save(
+          both.filter((v) => v.id !== second.id),
+          ["me"],
+        );
         expect(await voiceProfiles(f.root, codec).load()).toEqual(stored);
       },
       180_000,

@@ -44,6 +44,7 @@ function captureDictation(
     | ScreenCaptureSnapshot
     | Promise<ScreenCaptureSnapshot>
     | (() => Promise<ScreenCaptureSnapshot>),
+  savedSelection?: readonly string[] | null,
 ) {
   const finishScreenCapture = vi.fn(async () => {});
   const stop = vi.fn();
@@ -56,6 +57,10 @@ function captureDictation(
   const client = createTestClient({
     dictation: {
       transcribe,
+      listVoices: async () => ({
+        voices: [],
+        ...(savedSelection !== undefined && { selection: savedSelection }),
+      }),
       detectSpeech: async () => true,
       endRound: async () => {},
       prepare: async () => {},
@@ -171,7 +176,7 @@ describe("Capture dictation mute", () => {
     if (!Exit.isSuccess(decoded)) throw new Error("Capture response failed");
     expect(decoded.value.routing.dictation.muted).toBeUndefined();
     expect(decoded.value.routing.dictation.voiceIds).toBeUndefined();
-    await using overlay = captureDictation(decoded.value);
+    await using overlay = captureDictation(decoded.value, null);
     await overlay.initialize();
     await overlay.annotate();
     expect(overlay.store.dictationStore.muted).toBe(true);

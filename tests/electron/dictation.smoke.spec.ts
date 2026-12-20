@@ -79,7 +79,11 @@ test("adds an allowed sample in settings without losing the chat draft", async (
       await expect(voices.getByText(/^[2-7]\.\d \/ 8 s$/)).toBeVisible({ timeout: 10000 });
       await voices.getByRole("button", { name: "Stop recording" }).click();
       await voices.getByRole("button", { name: "Save sample" }).click();
-      await expect(voices.getByRole("switch", { name: "Include Near microphone" })).toBeChecked();
+      await expect(voices.getByText("Near microphone")).toBeVisible();
+      await expect(voices.getByRole("button", { name: "Only my voice" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
       await expect(voices.getByRole("switch", { name: "Include My voice" })).toBeChecked();
       await voices.screenshot({ path: join(".visual-captures", "allowed-voices.png") });
       await page.getByRole("button", { name: "Back to chat" }).click();

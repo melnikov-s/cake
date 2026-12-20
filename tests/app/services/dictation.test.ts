@@ -39,7 +39,7 @@ const native = vi.hoisted(() => ({
   remove: vi.fn(async () => {}),
 }));
 const sample = Buffer.alloc(128_000).toString("base64");
-const registration = { id: "me", name: "Private name", samples: [sample] };
+const registration = { id: "me", name: "Private name", selection: ["me"], samples: [sample] };
 const me = { id: "me", name: "Private name", embedding: Array(256).fill(0.5) };
 const other = {
   id: "58253b00-6df6-4036-9675-d69a26591fa4",
@@ -190,7 +190,8 @@ it.effect("re-record and deletion revoke the prepared voice before more audio", 
     yield* service.prepare();
     yield* service.prepareSpeaker(["me"]);
     expect(native.prepareSpeaker).toHaveBeenLastCalledWith([Array(256).fill(0.75)]);
-    expect(yield* dictationHandlers["dictation.deleteVoice"]({ id: "me" })).toEqual({
+    expect(yield* dictationHandlers["dictation.deleteVoice"]({ id: "me", selection: [] })).toEqual({
+      selection: [],
       voices: [{ id: other.id, name: other.name }],
     });
     yield* service.prepare();
@@ -201,6 +202,42 @@ it.effect("re-record and deletion revoke the prepared voice before more audio", 
   }).pipe(Effect.provide(live())),
 );
 
+it.effect(
+  "prepares every personal recording independently, but never infers ownership of a legacy UUID",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* Dictation;
+      const id = "bf93746c-e6ad-44e3-8562-2ce9022793cd";
+      yield* service.enrollVoice({ ...registration, id, personal: true });
+      expect((yield* service.listVoices()).selection).toEqual(["me"]);
+      yield* service.prepareSpeaker(["me"]);
+      expect(native.prepareSpeaker).toHaveBeenLastCalledWith([me.embedding, Array(256).fill(0.75)]);
+      yield* service.renameVoice({
+        id: other.id,
+        name: other.name,
+        personal: true,
+        selection: ["me"],
+      });
+      expect(native.close).toHaveBeenCalledOnce();
+      yield* service.prepare();
+      yield* service.prepareSpeaker(["me"]);
+      expect(native.prepareSpeaker).toHaveBeenLastCalledWith([
+        me.embedding,
+        other.embedding,
+        Array(256).fill(0.75),
+      ]);
+      yield* service.deleteVoice("me", ["me"]);
+      yield* service.prepare();
+      yield* service.prepareSpeaker(["me"]);
+      expect(native.prepareSpeaker).toHaveBeenLastCalledWith([
+        other.embedding,
+        Array(256).fill(0.75),
+      ]);
+      yield* dictationHandlers["dictation.selectVoices"]({ selection: [] });
+      expect((yield* service.listVoices()).selection).toEqual([]);
+    }).pipe(Effect.provide(live())),
+);
+
 it.effect("adds, renames and disables individual samples without changing existing matches", () =>
   Effect.gen(function* () {
     const service = yield* Dictation;
@@ -208,13 +245,17 @@ it.effect("adds, renames and disables individual samples without changing existi
     yield* service.enrollVoice({ ...registration, id });
     yield* service.prepareSpeaker(["me", id]);
     expect(native.prepareSpeaker).toHaveBeenLastCalledWith([me.embedding, Array(256).fill(0.75)]);
-    const renamed = yield* dictationHandlers["dictation.renameVoice"]({ id, name: "Quiet" });
+    const renamed = yield* dictationHandlers["dictation.renameVoice"]({
+      id,
+      name: "Quiet",
+      selection: ["me", id],
+    });
     expect(renamed.voices.at(-1)).toEqual({ id, name: "Quiet" });
     expect(yield* service.listVoices()).toEqual(renamed);
     expect(native.close).not.toHaveBeenCalled();
     yield* service.prepareSpeaker(["me"]);
     expect(native.prepareSpeaker).toHaveBeenLastCalledWith([me.embedding]);
-    yield* service.deleteVoice(id);
+    yield* service.deleteVoice(id, ["me"]);
     expect(native.close).not.toHaveBeenCalled();
     expect(
       yield* service.transcribe({

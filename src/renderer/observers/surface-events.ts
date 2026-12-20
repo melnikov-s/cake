@@ -10,8 +10,10 @@ export const observeSurfaceEvents = (runtime: Runtime, root: RootStore) =>
         void root.screenCaptureStore.attach(event);
       // Main requests this flush only before closing the window or quitting.
       if (event.type === "window-state-flush-requested")
-        void root.projectWorkbenchStore
-          .acknowledgeSelectedSession()
+        void Promise.all([
+          root.projectWorkbenchStore.acknowledgeSelectedSession(),
+          root.dictationStore.voices.flush(),
+        ])
           .then(() => root.props.flushWindowState())
           .then(
             () => root.props.client.windowState.respondFlush({ requestId: event.requestId }),

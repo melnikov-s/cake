@@ -11,6 +11,7 @@ import {
   DICTATION_PREPARATION_TIMEOUT_MS,
   DictationError,
   speakerPreparationMessage,
+  isPersonalVoice,
   VoiceEnrollment,
   type DictationAudio,
   type DictationState,
@@ -270,12 +271,18 @@ export const makeDictationLive = (
       });
       const saveProfiles = Effect.fn("Dictation.saveProfiles")(function* (
         voices: readonly VoiceProfile[],
+        selection: readonly string[] | null,
         changedId?: string,
+        personalChanged = false,
       ) {
-        yield* native(() => profiles.save(voices));
+        yield* native(() => profiles.save(voices, selection));
         // The helper retains the actual embeddings. Drop it on replacement or deletion.
-        if (changedId && preparedIds.includes(changedId)) yield* resetAfterInterruption(false);
-        return publicVoices(voices);
+        if (
+          (changedId && preparedIds.includes(changedId)) ||
+          (personalChanged && preparedIds.includes("me"))
+        )
+          yield* resetAfterInterruption(false);
+        return publicVoices({ voices, selection });
       }, Effect.uninterruptible);
 
       return Dictation.of({
@@ -390,23 +397,47 @@ export const makeDictationLive = (
         listVoices: Effect.fn("Dictation.listVoices")(function* () {
           return publicVoices(yield* lock.withPermits(1)(native(profiles.load)));
         }),
-        renameVoice: Effect.fn("Dictation.renameVoice")(function* ({ id, name }) {
+        selectVoices: Effect.fn("Dictation.selectVoices")(function* (selection) {
           return yield* lock.withPermits(1)(
             Effect.gen(function* () {
-              const current = yield* native(profiles.load);
-              if (!current.some((voice) => voice.id === id)) return yield* selectionError();
+              const { voices } = yield* native(profiles.load);
+              return yield* saveProfiles(voices, selection);
+            }),
+          );
+        }),
+        renameVoice: Effect.fn("Dictation.renameVoice")(function* ({
+          id,
+          name,
+          personal,
+          selection,
+        }) {
+          return yield* lock.withPermits(1)(
+            Effect.gen(function* () {
+              const { voices: current } = yield* native(profiles.load);
+              const existing = current.find((voice) => voice.id === id);
+              if (!existing) return yield* selectionError();
+              const updated = {
+                ...existing,
+                name: name.trim(),
+                ...(personal !== undefined && { personal }),
+              };
               return yield* saveProfiles(
-                current.map((voice) => (voice.id === id ? { ...voice, name: name.trim() } : voice)),
+                current.map((voice) => (voice.id === id ? updated : voice)),
+                selection,
+                undefined,
+                isPersonalVoice(existing) !== isPersonalVoice(updated),
               );
             }),
           );
         }),
-        deleteVoice: Effect.fn("Dictation.deleteVoice")(function* (id) {
+        deleteVoice: Effect.fn("Dictation.deleteVoice")(function* (id, selection) {
           return yield* lock.withPermits(1)(
             Effect.gen(function* () {
-              const current = yield* native(profiles.load);
+              const { voices: current } = yield* native(profiles.load);
               const next = current.filter((voice) => voice.id !== id);
-              return yield* saveProfiles(next, id);
+              const removed = current.find((voice) => voice.id === id);
+              if (!removed) return yield* selectionError();
+              return yield* saveProfiles(next, selection, id, isPersonalVoice(removed));
             }),
           );
         }),
@@ -419,7 +450,7 @@ export const makeDictationLive = (
           yield* prepare();
           return yield* guarded(
             Effect.gen(function* () {
-              const current = yield* native(profiles.load);
+              const { voices: current } = yield* native(profiles.load);
               const active = worker;
               if (!active)
                 return yield* new DictationError({
@@ -438,11 +469,17 @@ export const makeDictationLive = (
                     }),
                 ),
               );
-              const replacement = { id, name: name.trim(), embedding };
+              const personal = existing?.personal ?? input.personal;
+              const replacement = {
+                id,
+                name: name.trim(),
+                embedding,
+                ...(personal !== undefined && { personal }),
+              };
               const next = existing
                 ? current.map((voice) => (voice.id === id ? replacement : voice))
                 : [...current, replacement];
-              return yield* saveProfiles(next, id);
+              return yield* saveProfiles(next, input.selection, id, isPersonalVoice(replacement));
             }),
             false,
           );
@@ -451,13 +488,18 @@ export const makeDictationLive = (
           return yield* guarded(
             Effect.gen(function* () {
               if (!voiceIds.length) return yield* selectionError();
-              const voices = yield* native(profiles.load);
-              const embeddings: (readonly number[])[] = [];
+              const { voices } = yield* native(profiles.load);
+              // "me" is a group, including after deletion of the original recording.
+              // Native VoiceReferences compares each embedding independently (OR).
+              const selected = new Set<VoiceProfile>();
               for (const id of voiceIds) {
-                const voice = voices.find((voice) => voice.id === id);
-                if (!voice) return yield* selectionError();
-                embeddings.push(voice.embedding);
+                const matches = voices.filter((voice) =>
+                  id === "me" ? isPersonalVoice(voice) : voice.id === id,
+                );
+                if (!matches.length) return yield* selectionError();
+                for (const voice of matches) selected.add(voice);
               }
+              const embeddings = Array.from(selected, (voice) => voice.embedding);
               const active = worker;
               if (!active)
                 return yield* new DictationError({

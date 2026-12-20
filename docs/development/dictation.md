@@ -32,15 +32,16 @@ pages, widgets or OS-wide typing. It requires Apple Silicon and macOS 14+.
 Install Parakeet, then open **Settings → Voice & Dictation → Allowed voices**
 and choose **Add voice sample**. Record **one** 2–8 second example
 in a quiet room with the TV off. Speak naturally; the suggested sentence is optional.
-Save to enable it. For another speaking style, microphone distance or consenting person,
-add another sample. After a miss, record a new example without the competing sound.
-Each sample can be renamed, turned off, re-recorded or deleted independently.
+Save to add it to **My voice**. For another speaking style or microphone distance,
+add another sample. Use **Add another person** for a consenting speaker; turn on
+their switch to include them in a filtered selection. Each sample can be renamed,
+re-recorded or deleted independently.
 
-- **Everyone** (default) uses ordinary dictation without running speaker models.
-- **Only my voice** uses the first sample (“My voice”). Record yourself first.
-- **Selected voices** accepts a confident match to **any** enabled sample, without
-  requiring a match to the first one. Adding another example enables it alongside
-  the others. More samples can improve recall but also increase false accepts.
+- **Everyone** (default on a fresh installation) uses ordinary dictation without speaker models.
+- **Only my voice** accepts a match to **any** personal sample. In older libraries only
+  “My voice” was identified. Use **Mark as mine** for your other recordings.
+- **Selected voices** accepts a match to your enabled group or any enabled other
+  speaker. More samples can improve recall but also increase false accepts.
 
 No enabled samples in Selected voices, a missing selected sample, preparation failure
 or locked storage blocks filtered recognition. The former first-speaker opt-in starts
@@ -121,8 +122,11 @@ Recognition, enrollment and filtering run offline. The helper checks enrollment
 for sustained speech, overlap and multiple predicted speakers; this cannot tell
 a lone TV presenter from a person speaking to the mic. The native process returns
 only a normalized 256-value WeSpeaker embedding. The main process encrypts names,
-IDs and embeddings with Electron safeStorage in `<userData>/dictation/voices.enc`
-(mode 0600); window preferences hold the selection IDs, not embeddings.
+IDs, personal sample membership, embeddings and the allowed selection together with
+Electron safeStorage in `<userData>/dictation/voices.enc` (mode 0600). Quit waits for
+pending changes. The encrypted selection takes precedence over window snapshots.
+An older library without a restrictive snapshot starts paused until the user chooses
+a policy. A failed read blocks dictation; retry in Allowed voices.
 No enrollment audio is saved to disk, uploaded or logged. Optional utility cleanup
 and submission are separate provider operations on accepted text.
 

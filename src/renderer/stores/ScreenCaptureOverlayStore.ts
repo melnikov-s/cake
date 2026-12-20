@@ -81,6 +81,7 @@ export class ScreenCaptureOverlayStore extends Store<{
     return createStore(DictationStore, {
       ...this.props.speech,
       preferences: this.speechPreferences,
+      routedVoices: true,
     });
   }
 
