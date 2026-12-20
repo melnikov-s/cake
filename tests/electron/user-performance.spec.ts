@@ -405,10 +405,11 @@ test("user-visible performance collection @performance", async ({ browserName },
           "data: [DONE]\n\n",
       );
       pending = undefined;
+      // Settlement and transcript visibility are distinct, untimed postconditions.
+      await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
       await expect(
         page.locator(live).getByText(`Fixture acknowledgement ${i}`, { exact: true }),
       ).toBeVisible();
-      await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
     }
     expect(calls).toBe(n + 3);
     expect(errors).toEqual([]);
