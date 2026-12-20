@@ -286,7 +286,7 @@ test("scripted session streams, reconnects and stops; cold catalog and reinstall
 test("the first install and last removal change ordinary sessions but never permanent chat pickers", async () => {
   await isolated(
     pi.id,
-    async ({ page, plugin }) => {
+    async ({ page, plugin, restart }) => {
       await copyFile(join(repository, "tests/fixtures/rich-integration.ts"), plugin);
       await plainSettings(page, "before");
       await createSessionInProject(page, /^Project\b/i);
@@ -298,6 +298,7 @@ test("the first install and last removal change ordinary sessions but never perm
       await modelChoice(page, "project-chat");
       await createSessionInProject(page, /^Project\b/i);
       await modelChoice(page, "mixed-draft");
+      const namedDraft = await currentSession(page);
       await integrations(page);
       await page.getByRole("button", { name: "Remove rich-fixture", exact: true }).click();
       await page
@@ -317,6 +318,12 @@ test("the first install and last removal change ordinary sessions but never perm
       await page.keyboard.press("Escape");
       await plainSettings(page, "removed");
       await createSessionInProject(page, /^Project\b/i);
+      // New session refocuses the existing staged draft in the same project.
+      expect(await currentSession(page)).toBe(namedDraft);
+      await expect(selection).toContainText("Unavailable");
+      page = await restart();
+      await createSessionInProject(page, /^Project\b/i);
+      expect(await currentSession(page)).not.toBe(namedDraft);
       await modelChoice(page, "removed");
     },
     piReply,
