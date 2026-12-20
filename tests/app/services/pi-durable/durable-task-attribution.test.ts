@@ -38,6 +38,12 @@ import {
   TASK_ATTRIBUTION_INSTRUCTIONS,
 } from "../../../../src/services/pi-durable/durable-task-attribution";
 import { taskAttributionOperations } from "../../../../src/services/pi-durable/durable-task-attribution-operations";
+import { projectChatTopicPromotion } from "../../../../src/services/pi-durable/durable-topic-promotion";
+import { durableAssistantEntryId } from "../../../../src/services/pi-durable/durable-operation-context";
+import { readProjectChatSections } from "../../../../src/services/pi-durable/durable-project-chat-sections";
+import { groupTranscriptParts } from "../../../../src/utils/chat-transcript-items";
+import { projectChatPassages } from "../../../../src/renderer/lib/transcript-task-sections";
+import { createProjectChatTimeline } from "../../../../src/renderer/lib/project-chat-timeline";
 import { CakeOperationRegistry } from "../../../../src/services/agent/runtime/cake-operation-registry";
 import {
   durableInputText,
@@ -87,7 +93,7 @@ const metadata = (turnId: string, todoId: string | null) =>
 async function fixture(
   database?: string,
   attach?: AttachTodoResponse,
-  projectWork?: "create" | "automatic" | "reuse" | "lookup" | "fork",
+  projectWork?: "create" | "automatic" | "reuse" | "lookup" | "fork" | "promotion",
 ) {
   let decision: string | null | undefined = A;
   let response: ((request: Context, index: number) => AssistantMessage) | undefined;
@@ -144,14 +150,54 @@ async function fixture(
       return { output: [{ type: "text", text: JSON.stringify(todo(B)) }] };
     },
   });
-  registry.install(defineExtension({ name: "test", tools: [tool] }));
+  const createPromotion = vi.fn(async (title: string, turnId: string) => {
+    items = [...items, { ...todo(turnId), title }];
+    return turnId;
+  });
+  const promotionResults: unknown[] = [];
+  const promotion = new CakeOperationRegistry([
+    projectChatTopicPromotion({
+      conversation: () => engine.root,
+      todos: () => items,
+      create: createPromotion,
+    }),
+  ]);
+  const promote = defineTool({
+    name: "promote_topic",
+    description: "Promote topic",
+    parameters: Type.Object({
+      turnId: Type.String(),
+      target: Type.Object({}, { additionalProperties: true }),
+    }),
+    replay: "unsafe",
+    executionMode: "sequential",
+    async execute(input, api, caller) {
+      try {
+        const result = await promotion.invoke(
+          { command: "todos.promote-topic", input },
+          {
+            signal: caller.abortSignal ?? new AbortController().signal,
+            toolCallId: api.callId,
+            runtime: { assistantEntryId: await durableAssistantEntryId(api, caller) },
+          },
+        );
+        promotionResults.push(result.json);
+        return { output: result.content };
+      } catch (error) {
+        promotionResults.push(String(error));
+        throw error;
+      }
+    },
+  });
+  const tools = projectWork === "promotion" ? [tool, promote] : [tool];
+  registry.install(defineExtension({ name: "test", tools }));
   const engine = await openDurableChatEngine({
     storage: database ? await openNodeSqliteStorage(database) : new MemoryStorage(),
     models: f.models,
     registry,
     agent: {
       model: { provider: "fixture", modelId: "fixture" },
-      tools: [tool],
+      tools,
       instructions: TASK_ATTRIBUTION_INSTRUCTIONS,
     },
     memory: { budget: () => 4000, summarize: async () => "memory" },
@@ -247,6 +293,9 @@ async function fixture(
       undefined,
       undefined,
       (await doc(conversation))?.inputs,
+      undefined,
+      undefined,
+      projectWork === "promotion",
     );
   const hold = () => {
     const stream = createAssistantMessageEventStream();
@@ -273,6 +322,8 @@ async function fixture(
     engine,
     classify,
     launches,
+    promotionResults,
+    createPromotion,
     submit,
     openAttention,
     openDiscussion,
@@ -972,9 +1023,11 @@ it.each(["create", "automatic", "reuse", "lookup"] as const)(
     const f = await fixture(database, undefined, mode);
     const items = [todo(A)];
     f.setTodos(items);
+    f.setDecision(null);
+    const earlier = await f.send("How should navigation work?");
     f.setResponse((request, index) => {
       const turn = turnIds(request).at(-1)!;
-      if (index === 1)
+      if (index === 2)
         return durableAnswer("", [
           { type: "text", text: metadata(turn, null) + "Checking the project." },
           { type: "toolCall", id: "work", name: "create_task", arguments: {} },
@@ -988,9 +1041,10 @@ it.each(["create", "automatic", "reuse", "lookup"] as const)(
     expect((await f.doc())?.inputs[String(sent.entry)]?.todoId).toBe(expected);
     expect(
       (await f.page()).parts.flatMap((p) => (p.kind === "text" ? [p.taskTodoId] : [])),
-    ).toEqual([expected, expected, expected]);
+    ).toEqual([null, null, expected, expected, expected]);
+    expect((await f.doc())?.inputs[String(earlier.entry)]?.todoId).toBeNull();
     expect(items).toHaveLength(expected === A ? 1 : 2);
-    expect(f.requests).toHaveLength(2);
+    expect(f.requests).toHaveLength(3);
     f.setResponse(() => durableAnswer("It is Tuesday."));
     await f.send("What day is it?");
     expect(
@@ -1003,10 +1057,307 @@ it.each(["create", "automatic", "reuse", "lookup"] as const)(
     const reopened = await fixture(database);
     expect(
       (await reopened.page()).parts.flatMap((p) => (p.kind === "text" ? [p.taskTodoId] : [])),
-    ).toEqual([expected, expected, expected, null, null]);
+    ).toEqual([null, null, expected, expected, expected, null, null]);
     expect(reopened.requests).toHaveLength(0);
   },
 );
+
+const topicPrefix = (turnId: string, topicTitle: string) =>
+  `<cake-todo>${JSON.stringify({ turnId, todoId: null, newTopic: true, topicTitle })}</cake-todo>`;
+const promotionCall = (
+  turnId: string,
+  target: { title: string } | { todoId: string },
+  id = "promote",
+) => ({ type: "toolCall", id, name: "promote_topic", arguments: { turnId, target } }) as const;
+
+async function sectionFacts(f: Awaited<ReturnType<typeof fixture>>) {
+  // Test fixtures span at most three index backfill batches plus final read.
+  for (let i = 0; i < 4; i++) {
+    const index = await readProjectChatSections(f.engine.root, projectChatSessionId("/project"));
+    if (index.facts) return index.facts;
+  }
+  throw new Error("Index did not finish");
+}
+
+it.each(["create", "link"] as const)(
+  "promotes the live Topic (%s), replacing existing indexed headings without loading originals in the UI",
+  async (mode) => {
+    const directory = await mkdtemp(join(tmpdir(), "cake-promote-topic-"));
+    cleanup.push(() => rm(directory, { recursive: true, force: true }));
+    const database = join(directory, "chat.sqlite");
+    const f = await fixture(database, undefined, "promotion");
+    f.setResponse((request, index) => {
+      const id = turnIds(request).at(-1)!;
+      const prefix =
+        index < 3
+          ? topicPrefix(id, index === 1 ? "Release news" : "Focus handling")
+          : metadata(id, null);
+      return durableAnswer(prefix + `Reply ${index}`);
+    });
+    const unrelated = await f.send("Discuss release news");
+    const first = await f.send("Discuss lost focus");
+    const second = await f.send("Can we keep the focus ring?");
+    await f.engine.root.commit(async (tx) => {
+      const report = await tx.appendEntry(UserEntry, f.engine.root.id, {
+        model: [
+          {
+            role: "user",
+            timestamp: 27,
+            content: durableInputText("Worker report", [], false, false, undefined, undefined, {
+              _tag: "UpdateBatch",
+              notices: [],
+            }),
+          },
+        ],
+      });
+      expect(report.id).toBeGreaterThan(second.entry);
+      // More than one history page, all owned by the intervening report.
+      for (let i = 0; i < 201; i++)
+        await tx.appendEntry(AssistantEntry, f.engine.root.id, {
+          model: [durableAnswer(`Background reply ${i}`)],
+        });
+    }, context);
+    const original = await f.engine.root.entries({}, 250, undefined, context);
+    const before = await sectionFacts(f);
+    const marks = (facts: typeof before) => createProjectChatTimeline(facts, new Map()).marks;
+    expect(marks(before).map(({ title, todoId }) => [title, todoId])).toEqual([
+      ["Release news", undefined],
+      ["Focus handling", undefined],
+    ]);
+    const held = createAssistantMessageEventStream();
+    const finalRound = Promise.withResolvers<Context>();
+    let id = "";
+    const title = "Restore keyboard focus";
+    f.setResponse((request) => {
+      id = turnIds(request).at(-1)!;
+      const target = mode === "create" ? { title } : { todoId: A };
+      return durableAnswer("", [
+        { type: "text", text: metadata(id, null) + "Checking how to track it." },
+        promotionCall(id, target),
+        promotionCall(id, target, "retry"),
+      ]);
+    });
+    // Hold the provider's next round after both tool receipts. The renderer
+    // must be able to project the changed section before a final response.
+    const fake = vi.mocked(f.models.streamSimple);
+    const initial = fake.getMockImplementation()!;
+    fake.mockImplementationOnce((...args) => {
+      fake.mockImplementationOnce((_model, request) => {
+        finalRound.resolve(request);
+        return held;
+      });
+      return initial(...args);
+    });
+    const sent = await f.submit("Let's implement the focus fix");
+    await finalRound.promise;
+    const todoId = mode === "create" ? id : A;
+    expect(f.promotionResults).toEqual([
+      { todoId, turns: 3 },
+      { todoId, turns: 3 },
+    ]);
+    expect(f.createPromotion).toHaveBeenCalledTimes(mode === "create" ? 1 : 0);
+    const recent = await f.page();
+    expect(recent.cursor).toBeDefined();
+    expect(recent.parts).not.toContainEqual(
+      expect.objectContaining({ entryId: String(first.entry) }),
+    );
+    expect(recent.parts).toContainEqual(
+      expect.objectContaining({ text: "Checking how to track it.", taskTodoId: todoId }),
+    );
+    const background = recent.parts.find(
+      (part) => part.kind === "text" && part.text === "Background reply 200",
+    );
+    expect(background).toBeDefined();
+    expect(background).not.toHaveProperty("taskTodoId");
+    const changed = marks(await sectionFacts(f));
+    expect(changed).toEqual([marks(before)[0], { ...marks(before)[1], todoId }]);
+    const answer = durableAnswer(metadata(id, null) + "The focus work is tracked.");
+    held.push({ type: "done", reason: "stop", message: answer });
+    await sent.wait(context);
+    await f.close();
+    const reopened = await fixture(database, undefined, "promotion");
+    const originalsAfter = await reopened.engine.root.entries(
+      { maxEntryId: original.items[0]!.id },
+      250,
+      undefined,
+      context,
+    );
+    expect(originalsAfter).toEqual(original);
+    expect(marks(await sectionFacts(reopened))).toEqual(changed);
+    const latest = await reopened.page();
+    expect(latest.parts).toContainEqual(
+      expect.objectContaining({ text: "The focus work is tracked.", taskTodoId: todoId }),
+    );
+    const older = await readDurableOriginalPage(
+      reopened.engine.root,
+      latest.cursor,
+      undefined,
+      undefined,
+      undefined,
+      (await reopened.doc())?.inputs,
+      undefined,
+      undefined,
+      true,
+    );
+    const items = groupTranscriptParts(older.parts);
+    const sections = projectChatPassages(items, false);
+    for (const [entry, task] of [
+      [unrelated.entry, undefined],
+      [first.entry, todoId],
+      [second.entry, todoId],
+    ] as const) {
+      const index = items.findIndex(
+        (item) => item.kind === "text" && item.entryId === String(entry),
+      );
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(sections[index]?.todoId).toBe(task);
+      expect(items[index + 1]).toMatchObject({
+        role: "assistant",
+        ...(task ? { taskTodoId: task } : { taskTodoId: null }),
+      });
+    }
+  },
+);
+
+it("rejects stale turns, missing/archived targets and failed creation without claiming history", async () => {
+  const f = await fixture(undefined, undefined, "promotion");
+  f.setTodos([{ ...todo(B), state: "done" }]);
+  f.setDecision(null);
+  const first = await f.send("Explore startup traces");
+  const oldId = (await f.doc())!.inputs[String(first.entry)]!.turnId!;
+  f.createPromotion.mockRejectedValueOnce(new Error("To-do list is full"));
+  f.setResponse((request, index) => {
+    const id = turnIds(request).at(-1)!;
+    return index === 2
+      ? durableAnswer("", [
+          promotionCall(oldId, { title: "Stale outcome" }, "stale"),
+          promotionCall(id, { todoId: A }, "missing"),
+          promotionCall(id, { todoId: B }, "archived"),
+          promotionCall(id, { title: "Get better startup traces" }, "failed"),
+        ])
+      : durableAnswer("Could not track startup yet.");
+  });
+  const failed = await f.send("Let's get better startup traces");
+  expect(f.promotionResults).toEqual([
+    expect.stringContaining("current human"),
+    expect.stringContaining("open to-do"),
+    expect.stringContaining("open to-do"),
+    expect.stringContaining("list is full"),
+  ]);
+  expect((await f.doc())?.inputs).toMatchObject({
+    [first.entry]: { todoId: null },
+    [failed.entry]: { todoId: null },
+  });
+  f.setResponse((request, index) =>
+    index === 4
+      ? durableAnswer("", [
+          promotionCall(turnIds(request).at(-1)!, { title: "Get better startup traces" }),
+        ])
+      : durableAnswer("Tracked startup."),
+  );
+  const next = await f.send("Try tracking the same work again");
+  const info = (await f.doc())!.inputs[String(next.entry)]!;
+  expect(f.promotionResults.at(-1)).toEqual({ todoId: info.turnId, turns: 3 });
+  expect(f.createPromotion).toHaveBeenCalledTimes(2);
+});
+
+it("does not claim across a fresh tool-only topic, a historical correction, or explicit selection", async () => {
+  const f = await fixture(undefined, undefined, "promotion");
+  f.setDecision(null);
+  const previous = await f.send("Talk about release timing");
+  f.setResponse((request, index) => {
+    const id = turnIds(request).at(-1)!;
+    return index === 2
+      ? durableAnswer("", [
+          { type: "text", text: topicPrefix(id, "Focus handling") },
+          promotionCall(id, { todoId: A }),
+        ])
+      : durableAnswer("Done.");
+  });
+  const fresh = await f.send("New topic: act on focus handling");
+  expect(f.promotionResults.at(-1)).toEqual({ todoId: A, turns: 1 });
+  const [correction] = taskAttributionOperations({
+    conversation: () => f.engine.root,
+    todos: () => [todo(A), todo(B)],
+  });
+  await correction!.execute(
+    { entryId: String(fresh.entry), todoId: null },
+    { signal: new AbortController().signal, toolCallId: "correct", runtime: {} },
+  );
+  f.setResponse((request, index) =>
+    index % 2 === 0
+      ? durableAnswer("", [promotionCall(turnIds(request).at(-1)!, { todoId: B })])
+      : durableAnswer("Done."),
+  );
+  await f.send("Track this continuation separately");
+  expect(f.promotionResults.at(-1)).toEqual({ todoId: B, turns: 1 });
+  const selected = await f.submit(
+    "Continue the explicitly selected to-do",
+    f.engine.root,
+    "followUp",
+    A,
+  );
+  await selected.wait(context);
+  expect(f.promotionResults.at(-1)).toEqual(expect.stringContaining("explicit grouping"));
+  expect((await f.doc())?.inputs[String(previous.entry)]?.todoId).toBeNull();
+  expect((await f.doc())?.inputs[String(fresh.entry)]).toMatchObject({
+    todoId: null,
+    corrected: true,
+  });
+});
+
+it("reuses a concurrent manual Make to-do instead of creating a second item", async () => {
+  const f = await fixture(undefined, undefined, "promotion");
+  f.setDecision(null);
+  const earlier = await f.send("How should we handle focus?");
+  const held = f.hold();
+  const triggering = await f.submit("Let's implement it");
+  const request = await held.started;
+  await convertProjectChatTopic(
+    f.engine.root,
+    { title: "Focus handling", inputIds: [String(earlier.entry)] },
+    async () => B,
+  );
+  const id = turnIds(request).at(-1)!;
+  held.stream.push({
+    type: "done",
+    reason: "toolUse",
+    message: durableAnswer("", [
+      promotionCall(id, { title: "Focus handling" }),
+      promotionCall(id, { todoId: B }, "reuse-manual"),
+    ]),
+  });
+  await triggering.wait(context);
+  expect(f.createPromotion).not.toHaveBeenCalled();
+  expect(f.promotionResults).toEqual([expect.stringContaining(B), { todoId: B, turns: 1 }]);
+  expect(Object.values((await f.doc())!.inputs).map((input) => input.todoId)).toEqual([B, B]);
+});
+
+it("refuses promotion from a generation shared by two steered human inputs", async () => {
+  const f = await fixture(undefined, undefined, "promotion");
+  f.setDecision(null);
+  const held = f.hold();
+  const one = await f.submit("Should we improve startup?");
+  const request = await held.started;
+  const two = await f.submit("Different subject: improve navigation", f.engine.root, "steer");
+  f.setResponse((req, index) =>
+    index === 2
+      ? durableAnswer("", [promotionCall(turnIds(req).at(-1)!, { title: "Navigation changes" })])
+      : durableAnswer("The changes are separate."),
+  );
+  held.stream.push({
+    type: "done",
+    reason: "toolUse",
+    message: durableAnswer("", [
+      { type: "text", text: metadata(turnIds(request).at(-1)!, null) },
+      { type: "toolCall", id: "first-round", name: "create_task", arguments: {} },
+    ]),
+  });
+  await Promise.all([one.wait(context), two.wait(context)]);
+  expect(f.promotionResults).toEqual([expect.stringContaining("single current human")]);
+  expect(f.createPromotion).not.toHaveBeenCalled();
+  expect(Object.values((await f.doc())!.inputs).map((input) => input.todoId)).toEqual([null, null]);
+});
 
 it("supports a new to-do created mid-response without an attribution-only model/tool round", async () => {
   const f = await fixture();

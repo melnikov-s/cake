@@ -41,6 +41,35 @@ import { messageReference } from "../../../src/contracts/conversations/message-r
 
 const project = "/project";
 
+it.effect(
+  "retries promoted creation under the original turn identity without changing the item",
+  () => {
+    const f = fixture();
+    const turnId = "00000000-0000-4000-8000-000000000001";
+    const request = { title: "Track focus", description: "" };
+    return Effect.gen(function* () {
+      yield* upsertProject(project, "Project");
+      const [first, retry] = yield* Effect.all(
+        [
+          todos.create(project, request, false, turnId),
+          todos.create(project, request, false, turnId),
+        ],
+        { concurrency: 2 },
+      );
+      expect(first).toEqual(retry);
+      expect(first.id).toBe(turnId);
+      const done = yield* todos.update(project, { id: turnId, expectedRevision: 0, state: "done" });
+      expect(yield* todos.create(project, request, false, turnId)).toEqual(done);
+      const ordinary = yield* todos.create(project, request);
+      expect(ordinary.id).not.toBe(turnId);
+      expect((yield* todos.list(project)).items.map((item) => item.id)).toEqual([
+        turnId,
+        ordinary.id,
+      ]);
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
 it.effect.each(["snoozed", "done"] as const)(
   "clears a pick when its to-do is %s and never revives it without a new pick",
   (transition) => {

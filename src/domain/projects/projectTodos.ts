@@ -554,6 +554,9 @@ export const create = Effect.fn("ProjectTodos.create")(function* (
   scope: string,
   request: ProjectTodoCreate,
   resolved = false,
+  /** Only promotion passes a server-owned original human turn UUID. Ordinary
+   * creation (including Make to-do) always gets a fresh item identity. */
+  topicTurnId?: string,
 ) {
   const input = yield* Schema.decodeUnknownEffect(ProjectTodoCreate)(request).pipe(mapError);
   const { remainingWork, ...content } = input;
@@ -563,15 +566,19 @@ export const create = Effect.fn("ProjectTodos.create")(function* (
     status: input.status ?? "",
     needsAttention: resolved ? false : (input.needsAttention ?? false),
     associations: input.associations ?? [],
-    id: randomUUID(),
+    id: topicTurnId ?? randomUUID(),
     state: resolved ? ("done" as const) : ("open" as const),
     revision: 0,
     ...(resolved ? { completion: { revision: 0, by: "sessions" as const } } : null),
   };
   if (input.needsAttention && !input.attentionReason)
     return yield* error("Needs attention requires an attention reason");
-  const next = yield* change(scope, [], (value) =>
-    Effect.succeed({ ...value, items: [...value.items, item] }),
+  const next = yield* change(scope, topicTurnId ? [topicTurnId] : [], (value) =>
+    Effect.succeed(
+      value.items.some((candidate) => candidate.id === item.id)
+        ? value
+        : { ...value, items: [...value.items, item] },
+    ),
   );
   return next.items.find((candidate) => candidate.id === item.id)!;
 });

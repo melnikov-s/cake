@@ -215,7 +215,7 @@ export interface CakeSessionRuntimeOptions {
   cakeChatSystemPrompt?(scope?: "side-chat"): string;
   /** Live open list for background turn attribution and selected reply admission. */
   cakeChatTodos?(): readonly ProjectTodo[];
-  createTopicTodo?(title: string): Promise<string>;
+  createTopicTodo?(title: string, turnId?: string): Promise<string>;
   /** Explicit historical references only; includes completed items in this chat's scope. */
   lookupCakeChatTodos?(
     ids: readonly string[],

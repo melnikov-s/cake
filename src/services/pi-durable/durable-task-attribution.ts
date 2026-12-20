@@ -30,6 +30,9 @@ export const TaskAttributionDoc = defineDoc<{
       turnId?: string;
       responseStarted?: boolean;
       contextEnded?: boolean;
+      corrected?: true;
+      /** Receipt for retrying an explicit promotion of this initiating turn. */
+      promotion?: { todoId: string; turns: number; createdTitle?: string };
       /** A title starts a topic; null continues it. Missing on legacy inputs. */
       topicTitle?: string | null;
     }
@@ -119,7 +122,7 @@ export const PROJECT_VOICE_INSTRUCTIONS = `Project Chat in voice mode only: answ
 For explicit changes target the matching worker: subagents.follow-up or subagents.abort by handleId; sessions.send (delivery: steer) or sessions.abort by sessionId. Clarify ambiguous targets. Cutting off speech alone never stops work. When a result arrives, verify it and give the useful finding once with [[cake:result]]; leave evidence in chat. Don't announce FYIs, duplicate results or routine progress.`;
 
 export const PROJECT_WORK_INSTRUCTIONS =
-  "For substantial Project Chat work, find the matching open outcome before starting. Check todos.list if the preview is incomplete. Reuse its todoId through investigation, implementation and review. If none exists, use todos.create once or let sessions.create track the new outcome, never both. If commentary preceded discovery, prefix the next prose after tools with the same turn ID and the resolved todoId. Leave unrelated one-offs unassigned; never create for them.";
+  "When the current Project Chat topic turns into durable work, use todos.promote-topic with the current cake-turn id. Check todos.list if needed: link a matching open to-do or create one through promotion. Use null in early attribution until promotion decides; reuse its returned todoId in delegation (including sessions.create or sessions.fork) instead of creating another task. For unrelated new work, use normal creation or let sessions.create track it, not both; neither claims earlier turns. Leave one-offs unassigned.";
 
 /** Capture the single originating human input before dispatch. A tool receipt
  * may fill an empty attribution, never replace selection or another task. */
@@ -190,7 +193,8 @@ export async function prepareProjectWork(
         if (active?.taskId !== run.taskId) return;
         const attribution = await tx.doc(TaskAttributionDoc, conversation.id);
         const current = attribution.inputs[key];
-        if (!current || current.turnId !== input.turnId || current.todoId) return;
+        if (!current || current.turnId !== input.turnId || current.todoId || current.corrected)
+          return;
         attribution.inputs[key] = { ...current, pending: false, todoId: owner.id };
         if (attribution.topic?.through === submission.entry) attribution.topic.todoId = owner.id;
       }, BACKGROUND_CONTEXT);
@@ -306,7 +310,13 @@ export async function prepareTaskAttribution(options: {
             if (current.topicTitle !== undefined) {
               // Only a fresh prefix on a later provider round can fill the gap
               // after discovery. Never accept trailers or replace an assignment.
-              if (options.projectChat && !current.todoId && validTodo && decision?.todoId) {
+              if (
+                options.projectChat &&
+                !current.todoId &&
+                !current.corrected &&
+                validTodo &&
+                decision?.todoId
+              ) {
                 current.todoId = decision.todoId;
                 if (doc.topic?.through === entry) doc.topic.todoId = decision.todoId;
               }
@@ -329,7 +339,15 @@ export async function prepareTaskAttribution(options: {
                       ...(!context ? { responseStarted: true } : null),
                     }
                   : current;
-            if (!responseStarted) {
+            // A promotion tool can run before any prose. Preserve an explicit
+            // new-topic boundary from that tool-calling round as well.
+            const toolTopic =
+              options.projectChat &&
+              event.type === "done" &&
+              event.message.stopReason === "toolUse" &&
+              validTodo &&
+              decision?.newTopic;
+            if (!responseStarted && !toolTopic) {
               if (settled !== current) doc.inputs[String(entry)] = settled;
               continue;
             }

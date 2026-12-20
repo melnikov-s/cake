@@ -86,6 +86,7 @@ import {
 } from "./durable-task-context";
 import { isTopicHumanInput } from "../pi/runtime/internal-input-projection";
 import { taskAttributionOperations } from "./durable-task-attribution-operations";
+import { projectChatTopicPromotion } from "./durable-topic-promotion";
 import { createDurableSideChats, type DurableSideChats } from "./durable-side-chats";
 import {
   readDurableActiveTools,
@@ -211,7 +212,12 @@ export async function createDurableCakeChatRuntime(
       options.cakeChatSystemPrompt?.(scope),
       commands.instructions(),
       options.cakeChatTodos ? TASK_ATTRIBUTION_INSTRUCTIONS : TOPIC_ONLY_INSTRUCTIONS,
-      projectChat && !scope ? PROJECT_WORK_INSTRUCTIONS : "",
+      projectChat && options.createTopicTodo && options.cakeChatTodos && !scope
+        ? [
+            PROJECT_WORK_INSTRUCTIONS,
+            operations.operationReference("todos.promote-topic", [], ["target"]),
+          ].join("\n")
+        : "",
       projectChat && !scope ? PROJECT_VOICE_INSTRUCTIONS : "",
     ]
       .filter(Boolean)
@@ -334,6 +340,15 @@ export async function createDurableCakeChatRuntime(
           : operation,
       ),
       ...attributionOperations,
+      ...(projectChat && options.createTopicTodo && options.cakeChatTodos
+        ? [
+            projectChatTopicPromotion({
+              conversation: () => engine.root,
+              todos: options.cakeChatTodos,
+              create: options.createTopicTodo,
+            }),
+          ]
+        : []),
     ],
     options.sessionReferences?.project,
   );
