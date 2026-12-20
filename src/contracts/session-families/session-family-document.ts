@@ -146,6 +146,16 @@ export const FamilyTurn = Schema.Struct({
   adopted: Schema.optionalKey(Schema.Boolean),
 });
 export interface FamilyTurn extends Schema.Schema.Type<typeof FamilyTurn> {}
+
+/** Cancellation must not consume an answer, an attempted delivery or a correlated reply. */
+export const isWithdrawableRequest = (turn: FamilyTurn) =>
+  !turn.reported &&
+  (turn.outcome === undefined || turn.outcome === "aborted") &&
+  !turn.report &&
+  turn.deliveryTurnId === undefined &&
+  !turn.replyMessageIds?.length &&
+  turn.deliveryError === undefined &&
+  !turn.deliveryFailureCount;
 /** One quiet status line waiting for the user's next Cake Chat message. */
 export const CoordinatorDigestItem = Schema.Struct({
   /** Absent denotes the global chat, including existing persisted inbox items. */

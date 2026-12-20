@@ -36,6 +36,8 @@ export const RuntimeRecoveryRecord = Schema.Struct({
   lastCompletedAt: Schema.optionalKey(Schema.Number),
   deliveredDigestIds: Schema.optionalKey(Schema.Array(Schema.String)),
   canceledInputIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Unconsumed drafts withdrawn by human Resolve. Never a source for restart or admission. */
+  withdrawnInputs: Schema.optionalKey(Schema.Array(RuntimeRecoveryInput)),
 });
 export interface RuntimeRecoveryRecord extends Schema.Schema.Type<typeof RuntimeRecoveryRecord> {}
 

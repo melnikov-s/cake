@@ -43,6 +43,7 @@ export interface CakeSessionRuntimeTurnController {
   readonly idleCompactionActive: () => boolean;
   readonly toolPruningActive: () => boolean;
   readonly cancellationPending: () => boolean;
+  readonly writing: () => boolean;
   readonly waitForStop: () => Promise<void>;
   readonly bashParts: () => UiPart[];
   readonly withToolPruning: <T>(compact: () => Promise<T>) => Promise<T>;
@@ -927,6 +928,19 @@ export function createCakeSessionRuntimeTurnController(input: {
     idleCompactionActive: () => idleCompactionActive,
     toolPruningActive: () => toolPruningActive,
     cancellationPending: () => abortCleanup !== undefined,
+    writing: () =>
+      !!(
+        abortCleanup ||
+        session.isStreaming ||
+        isCompacting() ||
+        session.isBashRunning ||
+        commandRunning ||
+        restoringRun ||
+        rebuildingQueue ||
+        handingOff ||
+        flushingHeldQueue ||
+        toolPruningActive
+      ),
     waitForStop: async () => {
       await abortCleanup;
     },

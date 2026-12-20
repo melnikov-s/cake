@@ -373,7 +373,7 @@ describe("Session management workflow", () => {
     const refusal = new ResolutionRejected({
       operation: "resolve",
       sessionIds: ["parent", "child"],
-      message: "A family member has an undelivered result.",
+      message: "Session child has an undelivered result. Check delivery to parent.",
     });
     const resolve = vi.fn<Client["projectSessions"]["resolve"]>(async () => {
       throw new ClientError(
@@ -394,6 +394,8 @@ describe("Session management workflow", () => {
     await fixture.user.click(region().getByRole("button", { name: "Resolve parent" }));
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText(refusal.message)).toBeDefined();
+    expect(alert.textContent).not.toContain("ClientError");
+    expect(within(alert).queryByRole("button", { name: /details/i })).toBeNull();
     expect(resolve).toHaveBeenCalledWith(
       { sessionId: "parent", workingDirectory: projectPath, userInitiated: true },
       expect.anything(),

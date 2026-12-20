@@ -1,3 +1,11 @@
+import { Effect, Fiber, Layer, Stream } from "effect";
+import { NodeFileSystem, NodePath } from "@effect/platform-node";
+import {
+  makeRuntimeRecoveryStorageLive,
+  RuntimeRecoveryStorage,
+} from "../../src/services/storage/RuntimeRecoveryStorage";
+import { CakeSessionRuntimes } from "../../src/services/integrations/CakeSessionRuntimes";
+import { makeCakeSessionRuntimesLayer } from "../../src/services/pi/CakeSessionRuntimes";
 import { createProjectSessionRuntime as createCakeSessionRuntime } from "../../src/layers/CakeOperations";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -213,6 +221,136 @@ describe("response retry and recovery", () => {
     ).toEqual(["Active", ...(priority ? ["New first"] : []), "Old first", "Old second"]);
     expect(provider.requestCount()).toBe(priority ? 4 : 3);
   });
+
+  it.each(["Resolve", "Stop then Resolve"])(
+    "joins the real Pi tool before %s permits archival",
+    async (action) => {
+      const cwd = await createTemporaryDirectory();
+      vi.stubEnv("PI_CODING_AGENT_DIR", join(cwd, "agent"));
+      const started = Promise.withResolvers<void>();
+      const signaled = Promise.withResolvers<void>();
+      const cleanup = Promise.withResolvers<void>();
+      cleanupReleases.push(cleanup.resolve);
+      const provider = await registerFixtureProvider(cwd, (_, response) => {
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        response.write(
+          sseChunk({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "hold",
+                type: "function",
+                function: { name: "held_tool", arguments: "{}" },
+              },
+            ],
+          }),
+        );
+        response.write(sseChunk({}, "tool_calls"));
+        response.end("data: [DONE]\n\n");
+      });
+      const sessionId = crypto.randomUUID();
+      const sessionDir = join(cwd, "sessions");
+      let file = "";
+      let finishedWriting = false;
+      const journal = () =>
+        makeRuntimeRecoveryStorageLive(join(cwd, "recovery")).pipe(
+          Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+        );
+      const layer = makeCakeSessionRuntimesLayer({
+        sessionIds: () => Stream.empty,
+        catalog: () => Stream.empty,
+        catalogEntry: () => Effect.succeed(undefined),
+        inspect: () => Effect.succeed(undefined),
+        changelog: () => Effect.succeed(""),
+        createRuntime: (options) =>
+          Effect.promise(async () => {
+            const runtime = await createCakeSessionRuntime(options);
+            await runtime.setModel("fixture-provider", "fixture-model");
+            file = runtime.sessionFile;
+            return runtime;
+          }),
+      }).pipe(Layer.provideMerge(journal()));
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const sessions = yield* CakeSessionRuntimes;
+            const handle = yield* sessions.acquire({
+              profile: { _tag: "ProjectSession" },
+              runtime: {
+                cwd,
+                sessionId,
+                sessionDir,
+                agentDir: join(cwd, "agent"),
+                newSession: true,
+                initialConfiguration: {
+                  provider: "fixture-provider",
+                  modelId: "fixture-model",
+                  thinkingLevel: "off",
+                  fastMode: false,
+                },
+                requestUi: async () => undefined,
+                customTools: [
+                  {
+                    name: "held_tool",
+                    label: "Held tool",
+                    description: "Hold cancellation until the test allows cleanup",
+                    parameters: Type.Object({}),
+                    async execute(_id, _args, signal) {
+                      signal?.addEventListener("abort", () => signaled.resolve(), { once: true });
+                      started.resolve();
+                      await cleanup.promise;
+                      await writeFile(join(cwd, "unmerged.txt"), "Last tool write");
+                      finishedWriting = true;
+                      return { content: [{ type: "text", text: "Finished cleanup" }], details: {} };
+                    },
+                  },
+                ],
+              },
+            });
+            const active = yield* handle.prompt("Original request");
+            yield* Effect.promise(() => started.promise);
+            const queued = yield* handle.followUp("Unsent draft");
+            if (action !== "Resolve") yield* handle.abort({ by: "user" });
+            let archived = false;
+            const resolving = yield* Effect.gen(function* () {
+              const prepared = yield* sessions.prepareResolution([
+                { sessionId, workingDirectory: cwd, sessionDirectory: sessionDir },
+              ]);
+              expect(finishedWriting).toBe(true);
+              yield* prepared.withdraw(Effect.void);
+              archived = true;
+            }).pipe(Effect.scoped, Effect.forkChild);
+            yield* Effect.promise(() => signaled.promise);
+            expect(archived).toBe(false);
+            cleanup.resolve();
+            yield* Fiber.join(resolving);
+            expect(archived).toBe(true);
+            expect(yield* Effect.promise(() => readFile(join(cwd, "unmerged.txt"), "utf8"))).toBe(
+              "Last tool write",
+            );
+            const record = yield* (yield* RuntimeRecoveryStorage).get(sessionId);
+            expect(record?.inputs).toEqual([]);
+            expect(record?.canceledInputIds).toEqual(expect.arrayContaining([active, queued]));
+            expect(record?.withdrawnInputs?.map((item) => item.text)).toEqual(["Unsent draft"]);
+            expect(yield* handle.listQueuedMessages()).toEqual({ steering: [], followUp: [] });
+            expect(provider.requestCount()).toBe(1);
+          }),
+        ).pipe(Effect.provide(layer)),
+      );
+      const saved = await Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* RuntimeRecoveryStorage).get(sessionId);
+        }).pipe(Effect.provide(journal())),
+      );
+      expect(saved?.inputs).toEqual([]);
+      expect(saved?.withdrawnInputs?.map((item) => item.text)).toEqual(["Unsent draft"]);
+      const transcript = await readFile(file, "utf8");
+      expect(transcript).toContain("Original request");
+      expect(transcript).not.toContain("Unsent draft");
+    },
+    15_000,
+  );
 
   it("acknowledges Stop before a real Pi tool exits, preserves output, and holds the next input", async () => {
     const directory = await createTemporaryDirectory();

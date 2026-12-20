@@ -279,7 +279,30 @@ export const IntegrationSessionsLive = Layer.effect(
       reloadAll: native.reloadAll,
       reloadCakeChatContext: native.reloadCakeChatContext,
       forgetRecovery: native.forgetRecovery,
-      cancelStoppedInputs: native.cancelStoppedInputs,
+      prepareResolution: Effect.fn("Integrations.prepareResolution")(function* (targets) {
+        const pi: Target[] = [];
+        for (const target of targets) {
+          const row = yield* storage
+            .get(target.sessionId)
+            .pipe(Effect.mapError((error) => runtimeError("prepareResolution", error)));
+          if (!row || row.integration === "pi") pi.push(target);
+          else {
+            // An integration's private queue is not a Pi journal. Never cancel a different owner.
+            const owner = active(target);
+            if (
+              row.pendingTurns?.length ||
+              owner?.active().length ||
+              owner?.status().pending ||
+              owner?.status().streaming
+            )
+              return yield* runtimeError(
+                "prepareResolution",
+                `Session ${target.sessionId}: stop ${row.integration} and finish its pending inputs before resolving.`,
+              );
+          }
+        }
+        return yield* native.prepareResolution(pi);
+      }),
       currentModifiedAt: (target) =>
         storage.get(target.sessionId).pipe(
           Effect.matchEffect({

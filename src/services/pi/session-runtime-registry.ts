@@ -57,6 +57,10 @@ export interface SharedRuntime {
   /** Recent outcomes, recorded only after settlement hooks finish. */
   readonly settledOutcomes: Map<string, "complete" | "failed" | "aborted">;
   readonly queueEdits: Semaphore.Semaphore;
+  readonly stops: Semaphore.Semaphore;
+  resolving: boolean;
+  /** A turn owns its runtime until Pi and the durable settlement callbacks finish. */
+  readonly runs: Map<string, Deferred.Deferred<void, SessionRuntimeError>>;
   readonly turnAdmissions: Semaphore.Semaphore;
 }
 
@@ -304,6 +308,9 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
               activeTurns,
               activityTiming,
               queueEdits: Semaphore.makeUnsafe(1),
+              stops: Semaphore.makeUnsafe(1),
+              resolving: false,
+              runs: new Map(),
               turnAdmissions: Semaphore.makeUnsafe(1),
             };
             return shared;
@@ -430,6 +437,11 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
       };
     });
     const currentRuntimes: ReadonlySet<SharedRuntime> = activeRuntimes;
-    return { acquire, activeRuntimes: currentRuntimes, refreshModels };
+    const retainCurrent = (shared: SharedRuntime) =>
+      RcMap.getOption(
+        runtimes,
+        new RuntimeKey(runtimeTarget(shared.acquireOptions), shared.acquireOptions),
+      );
+    return { acquire, activeRuntimes: currentRuntimes, refreshModels, retainCurrent };
   },
 );

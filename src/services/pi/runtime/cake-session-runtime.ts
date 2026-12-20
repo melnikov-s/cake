@@ -294,10 +294,13 @@ export interface CakeSessionRuntime {
   readonly sessionFile: string;
   /** Returns Pi's live turn state without assembling a ConversationSnapshot. */
   readonly streaming: boolean;
+  /** Unlike the presentation flag, includes cleanup and maintenance after Stop. */
+  writing?(): boolean;
   executingTurnIds?(): ReadonlyArray<string>;
   recoverInput?(input: RuntimeRecoveryInput): Promise<void>;
   restoreInput?(input: RuntimeRecoveryInput): Promise<void>;
   hasConsumedInput?(turnId: string): boolean;
+  savedResult?(turnId: string): PiTurnResult | undefined;
   inputReceipt?(turnId: string): Promise<"consumed" | "canceled" | "pending" | undefined>;
   hasAdmittedInput?(turnId: string): Promise<boolean>;
   assertModelAvailable?(): void;
@@ -923,6 +926,10 @@ export async function createCakeSessionRuntime(
       const consumedAt = consumedInputAt(session.sessionManager.getEntries(), turnId);
       return consumedAt === undefined ? undefined : { status: "consumed", consumedAt };
     },
+    savedResult(turnId) {
+      const decision = restartDecision(session.sessionManager.getBranch(), turnId);
+      return decision.kind === "settled" ? decision.result : undefined;
+    },
     hasConsumedInput(turnId) {
       return restartDecision(session.sessionManager.getEntries(), turnId).kind !== "pending";
     },
@@ -1123,6 +1130,7 @@ export async function createCakeSessionRuntime(
       );
     },
     waitForStop: turnController.waitForStop,
+    writing: turnController.writing,
     waitForToolReceipt(toolCallId, signal) {
       return new Promise<void>((resolve, reject) => {
         let unsubscribe: () => void = () => undefined;

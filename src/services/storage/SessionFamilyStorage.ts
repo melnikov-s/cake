@@ -61,6 +61,7 @@ import {
   familyMember,
   familyMemberIds,
   type FamilyTurn,
+  isWithdrawableRequest,
   type SpawnedSession,
   type SessionParent,
   type SessionRelationship,
@@ -1558,7 +1559,8 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
           yield* update((document) => {
             const ids = new Set(expected.map((turn) => turn.turnId));
             const current = document.turns.filter((turn) => ids.has(turn.turnId));
-            if (!Equal.equals(current, expected)) return document;
+            if (!current.every(isWithdrawableRequest) || !Equal.equals(current, expected))
+              return document;
             withdrawn = true;
             return {
               ...document,

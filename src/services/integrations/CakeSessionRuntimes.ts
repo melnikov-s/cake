@@ -75,7 +75,7 @@ export class SessionRuntimeError extends Schema.TaggedError<SessionRuntimeError>
   {
     operation: Schema.String,
     message: Schema.String,
-    reason: Schema.optionalKey(Schema.Literal("side-chat-busy")),
+    reason: Schema.optionalKey(Schema.Literals(["side-chat-busy", "resolution-blocked"])),
   },
 ) {}
 
@@ -158,6 +158,7 @@ export interface CakeSessionRuntimeAcquireOptions {
     readonly message?: string;
     /** Present only on an aborted turn that a user or agent deliberately stopped. */
     readonly stop?: TurnStop;
+    readonly withdrawnByResolve?: boolean;
   }) => Effect.Effect<void, unknown>;
   /** Publishes lightweight activity after accepted turns start or settle. */
   readonly onTurnActivityChanged?: Effect.Effect<void>;
@@ -414,14 +415,18 @@ export class CakeSessionRuntimes extends Context.Service<
     readonly currentStatus: (
       target: Pick<SessionRuntimeTarget, "workingDirectory" | "sessionId" | "sessionDirectory">,
     ) => Effect.Effect<CakeSessionRuntimeStatus | undefined>;
-    /** Check every stopped queue before authorizing withdrawal. Never assembles a runtime. */
-    readonly cancelStoppedInputs: <E, R>(
-      targets: readonly Pick<
-        SessionRuntimeTarget,
-        "workingDirectory" | "sessionId" | "sessionDirectory"
-      >[],
-      authorize: (records: readonly RuntimeRecoveryRecord[]) => Effect.Effect<void, E, R>,
-    ) => Effect.Effect<void, SessionRuntimeError | E, R>;
+    /** Lease existing runtimes and fence their queues through the caller's archive commit.
+     * Join Stop outside the family lock; withdraw only after rechecking authority under it. */
+    readonly prepareResolution: (targets: readonly SessionRuntimeTarget[]) => Effect.Effect<
+      {
+        readonly records: readonly RuntimeRecoveryRecord[];
+        readonly withdraw: <E>(
+          authorize: Effect.Effect<void, E>,
+        ) => Effect.Effect<void, E | SessionRuntimeError>;
+      },
+      SessionRuntimeError,
+      Scope.Scope
+    >;
     /** Live activity only; does not read history/recovery or acquire runtimes. */
     readonly activeWorkingDirectories: () => Effect.Effect<ReadonlyArray<string>>;
     /** Last transcript write of an already-acquired runtime: one stat, never a transcript parse. */

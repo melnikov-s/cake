@@ -24,7 +24,7 @@ const neutralCakeSessionRuntimes = (): Service => ({
   acquireSession: () => unstubbed("CakeSessionRuntimes.acquireSession"),
   hasCurrent: () => Effect.succeed(false),
   currentStatus: () => Effect.succeed(undefined),
-  cancelStoppedInputs: () => unstubbed("CakeSessionRuntimes.cancelStoppedInputs"),
+  prepareResolution: () => unstubbed("CakeSessionRuntimes.prepareResolution"),
   activeWorkingDirectories: () => Effect.succeed([]),
   currentModifiedAt: () => Effect.succeed(undefined),
   currentTurnIds: () => Effect.succeed([]),

@@ -231,7 +231,11 @@ export interface AppControlHost {
     /** `stop` records who deliberately stopped the session; it is never a failure. */
     abort(sessionId: string, stop: TurnStop): Promise<void>;
     rename(sessionId: string, title: string): Promise<void>;
-    setProjectSessionsResolved(sessionIds: readonly string[], resolved: boolean): Promise<number>;
+    setProjectSessionsResolved(
+      sessionIds: readonly string[],
+      resolved: boolean,
+      onFailure: (sessionId: string, reason: string) => void,
+    ): Promise<number>;
   };
   presentation: {
     goUpOneLevel(): Promise<boolean>;
@@ -513,6 +517,7 @@ type AppControlSuccess =
       targets: ReadonlyArray<{ kind: "project" | "cake-chat"; sessionId: string }>;
       resolved: boolean;
       sessionCount: number;
+      failures?: readonly { sessionId: string; reason: string }[];
     }
   | { ok: true; command: "vscode.enter"; entered: true }
   | {
@@ -560,7 +565,14 @@ type AppControlSuccess =
 export type AppControlCommand = AppControlSuccess["command"];
 export type AppControlResult =
   | AppControlSuccess
-  | { ok: false; command: AppControlCommand; error: string };
+  | { ok: false; command: AppControlCommand; error: string }
+  | {
+      ok: false;
+      command: "sessions.resolve";
+      error: string;
+      sessionCount: number;
+      failures: readonly { sessionId: string; reason: string }[];
+    };
 
 interface SessionTarget {
   workspacePath: string;

@@ -1,4 +1,5 @@
 import { Effect, Option, Schedule } from "effect";
+import { isWithdrawableRequest } from "../../contracts/session-families/session-family-document";
 import { ActivityHistory } from "../../services/storage/ActivityHistory";
 import { messageReference } from "../../contracts/conversations/message-reference";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
@@ -226,6 +227,10 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
         const resultMessageRef = event.result?.entryId
           ? messageReference(sessionId, event.result.entryId)
           : undefined;
+        // Resolve stops executing work before taking the family lock. Don't generate a
+        // cancellation reply (and wake the parent) for a request withdrawn by that stop.
+        if (event.withdrawnByResolve && familyTurn && !report && isWithdrawableRequest(familyTurn))
+          yield* families.withdrawStoppedTurns([familyTurn]);
         yield* families
           .settleTurn(
             event.turnId,

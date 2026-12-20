@@ -93,13 +93,31 @@ export const sessionLifecycleControls = [
         if (!resolved.ok) return { ok: false, command, error: resolved.error };
         projectIds.push(resolved.sessionId);
       }
-      const projectCount = projectIds.length
-        ? await host.sessions.setProjectSessionsResolved([...new Set(projectIds)], input.resolved)
-        : 0;
+      const failures: { sessionId: string; reason: string }[] = [];
+      const requested = [...new Set(projectIds)];
+      const projectCount = await host.sessions.setProjectSessionsResolved(
+        requested,
+        input.resolved,
+        (sessionId, reason) => failures.push({ sessionId, reason }),
+      );
+      if (!projectCount)
+        return {
+          ok: false,
+          command,
+          sessionCount: 0,
+          failures,
+          error:
+            failures.map(({ sessionId, reason }) => `${sessionId}: ${reason}`).join("; ") ||
+            "No sessions changed.",
+        };
+      const failed = new Set(failures.map((item) => item.sessionId));
       return toStrictJson({
         ok: true,
         command,
-        targets: projectIds.map((sessionId) => ({ kind: "project", sessionId })),
+        ...(failures.length ? { failures } : null),
+        targets: requested
+          .filter((id) => !failed.has(id))
+          .map((sessionId) => ({ kind: "project", sessionId })),
         resolved: input.resolved,
         sessionCount: projectCount,
       });

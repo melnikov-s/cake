@@ -370,8 +370,13 @@ own transcript location never determines whether it is resolved. Resolve and
 restore requests must address the root authority; requests addressed to a child
 are rejected rather than silently redirected. Resolution
 requires all members to be inactive and no family turn to have accepted delivery
-pending consumption. Main rechecks these conditions under the family admission
-lock; it never aborts work or queues a later resolve. A resolution deferred while
+pending consumption. Only an explicit human Resolve stops running Pi turns. It
+joins tool cleanup and settlement before taking the family admission lock, then
+withdraws verified requests without generating cancellation replies. The same
+rule applies to standalone sessions. Unconsumed text and attachments stay in
+recovery metadata outside the replay queue. Restore never submits them. An answer,
+delivery attempt or uncertain request blocks withdrawal. Agent resolution, landing
+and To-do Done never stop turns to meet these conditions. A resolution deferred while
 the caller was standalone is guarded at settlement: promotion into a family
 rejects that intent rather than resolving the newly formed family.
 

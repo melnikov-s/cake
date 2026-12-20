@@ -86,6 +86,7 @@ export function createSessionRuntimeHandle(input: {
     sessionId: string,
     turnId: string,
     outcome: "complete" | "failed" | "aborted",
+    withdrawal?: "consumed" | "draft",
   ) => Effect.Effect<void, unknown>;
   readonly changelog: CakeSessionRuntimesAdapter["changelog"];
 }): CakeSessionHandle {
@@ -340,19 +341,30 @@ export function createSessionRuntimeHandle(input: {
         next.delete(turnId);
         return [true, next] as const;
       });
-      const result = retained.turnResults.get(turnId);
+      // Stop can cancel the live correlation between Pi persisting the answer and
+      // agent_settled. The transcript wins over cancellation in that narrow window.
+      const result =
+        retained.turnResults.get(turnId) ??
+        (retained.resolving && outcome === "aborted"
+          ? retained.runtime.savedResult?.(turnId)
+          : undefined);
       retained.turnResults.delete(turnId);
       // A run whose final response errored or was cut off at a token limit never
       // produced a final answer, even though Pi's prompt resolved normally.
       const unfinished = result?.stopReason === "error" || result?.stopReason === "length";
       const settledOutcome =
-        outcome !== "complete"
+        outcome !== "complete" &&
+        !(
+          retained.resolving &&
+          outcome === "aborted" &&
+          (result?.stopReason === "stop" || unfinished)
+        )
           ? outcome
           : unfinished
             ? "failed"
             : result?.stopReason === "aborted"
               ? "aborted"
-              : outcome;
+              : "complete";
       const settledMessage =
         message ?? (outcome === "complete" && unfinished ? result.errorMessage : undefined);
       if (active) {
@@ -365,9 +377,17 @@ export function createSessionRuntimeHandle(input: {
         if (settledMessage !== undefined) Object.assign(event, { message: settledMessage });
         // Settle the authoritative journal before callbacks can wait on
         // report delivery while a newer turn runs and succeeds.
-        yield* removeRecoveryInput(retained.runtime.sessionId, turnId, settledOutcome).pipe(
-          Effect.orDie,
-        );
+        const withdrawnByResolve = retained.resolving && settledOutcome === "aborted";
+        yield* removeRecoveryInput(
+          retained.runtime.sessionId,
+          turnId,
+          settledOutcome,
+          withdrawnByResolve
+            ? retained.runtime.hasConsumedInput?.(turnId)
+              ? "consumed"
+              : "draft"
+            : undefined,
+        ).pipe(Effect.orDie);
         yield* publishTurnEvent(retained, event);
         yield* options.onTurnActivityChanged ?? Effect.void;
         // Publish the outcome only after settlement hooks.
@@ -380,6 +400,7 @@ export function createSessionRuntimeHandle(input: {
             turnId,
             outcome: settledOutcome,
             ...(result ? { result } : null),
+            ...(withdrawnByResolve ? { withdrawnByResolve: true } : null),
             ...(settledMessage ? { message: settledMessage } : null),
           }) ?? Effect.void
         ).pipe(Effect.ensuring(recordOutcome));
@@ -512,8 +533,10 @@ export function createSessionRuntimeHandle(input: {
           turnId,
           delivery,
         });
+        retained.runs.set(turnId, finished);
         yield* run.pipe(
           Effect.ensuring(Deferred.succeed(finished, undefined)),
+          Effect.ensuring(Effect.sync(() => retained.runs.delete(turnId))),
           Effect.forkIn(layerScope),
         );
         yield* announceActivity;
@@ -1091,7 +1114,7 @@ export function createSessionRuntimeHandle(input: {
       // This settles accepted work, not provider/tool cleanup. The adapter fences
       // the stopped run and keeps the runtime reserved until cleanup actually ends.
       yield* settleAbortedTurns(claimed, stop);
-    }),
+    }, shared.stops.withPermit),
     executeCommand: (command, arguments_) =>
       command === "changelog"
         ? changelog().pipe(

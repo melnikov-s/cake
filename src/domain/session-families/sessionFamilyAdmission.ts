@@ -43,13 +43,15 @@ const assertAdmission = Effect.fn("SessionFamilies.assertAdmission")(function* (
   sessionId: string,
   location: SessionArchiveLocation,
 ) {
-  const storage = yield* SessionFamilyStorage;
-  const family = yield* storage.familyForMember(sessionId);
-  if (!family) return;
-  if ((yield* resolutionNamespace(sessionId, location)) === "resolved")
-    return yield* failure(
-      `Restore the family explicitly from parent ${family.parentSessionId} before starting work`,
-    );
+  // A send can have acquired its runtime before Resolve won the admission lock.
+  // A standalone session, like a family, must be restored before accepting that send.
+  if ((yield* resolutionNamespace(sessionId, location)) !== "resolved") return;
+  const family = yield* (yield* SessionFamilyStorage).familyForMember(sessionId);
+  return yield* failure(
+    family
+      ? `Restore the family explicitly from parent ${family.parentSessionId} before starting work`
+      : `Restore session ${sessionId} before starting work`,
+  );
 });
 
 export const admitTurn = Effect.fn("SessionFamilies.admitTurn")(function* <E, R>(

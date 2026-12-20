@@ -362,11 +362,12 @@ export function createRootApplicationControlHost(
         }),
       rename: (sessionId, title) =>
         capabilities.sessionManagementStore.renameSession(sessionId, title),
-      setProjectSessionsResolved: (sessionIds, resolved) =>
+      setProjectSessionsResolved: (sessionIds, resolved, onFailure) =>
         capabilities.sessionRetirementStore.setProjectSessionsResolved(
           sessionIds,
           resolved,
           "agent",
+          onFailure,
         ),
     },
     presentation: {

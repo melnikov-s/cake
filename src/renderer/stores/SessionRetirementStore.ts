@@ -43,6 +43,7 @@ export class SessionRetirementStore extends Store<SessionRetirementStoreProps> {
     sessionIds: readonly string[],
     resolved: boolean,
     origin: "user" | "agent" = "user",
+    onFailure?: (sessionId: string, reason: string) => void,
   ) {
     const activeId = this.props.shell.activeConversation?.sessionId;
     const visit = this.props.shell.projectVisitVersion;
@@ -61,6 +62,7 @@ export class SessionRetirementStore extends Store<SessionRetirementStoreProps> {
           }
         : undefined,
       origin,
+      onFailure,
     );
   }
 

@@ -2,7 +2,6 @@ import { sessionDigestReceiptIds } from "../../contracts/cake-chats/session-dige
 import {
   RuntimeRecoveryStorage,
   type RuntimeRecoveryInput,
-  type RuntimeRecoveryRecord,
 } from "../storage/RuntimeRecoveryStorage";
 import { stat } from "node:fs/promises";
 import {
@@ -10,7 +9,8 @@ import {
   snapshotSessionFiles,
   type SessionFileSnapshot,
 } from "../storage/session-files";
-import { Clock, Effect, Layer, Option, Ref, Schema, Semaphore, Stream } from "effect";
+import { prepareSessionResolution } from "./session-runtime-resolution";
+import { Clock, Effect, Layer, Ref, Schema, Semaphore, Stream } from "effect";
 import type {
   PiSessionPreview,
   PiSessionSummary,
@@ -107,6 +107,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
               profile,
               transcriptPersisted: previous?.transcriptPersisted || persisted,
               canceledInputIds: previous?.canceledInputIds ?? [],
+              ...(previous?.withdrawnInputs ? { withdrawnInputs: previous.withdrawnInputs } : null),
               ...(previous?.lastCompletedAt !== undefined
                 ? { lastCompletedAt: previous.lastCompletedAt }
                 : null),
@@ -132,6 +133,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         sessionId: string,
         turnId: string,
         outcome: "complete" | "failed" | "aborted",
+        withdrawal?: "consumed" | "draft",
       ) {
         yield* recoveryGate.withPermit(
           Effect.gen(function* () {
@@ -145,6 +147,14 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
             yield* recoveryStorage.update({
               ...record,
               inputs,
+              ...(withdrawal === "draft"
+                ? {
+                    withdrawnInputs: [
+                      ...(record.withdrawnInputs ?? []),
+                      ...record.inputs.filter((item) => item.turnId === turnId),
+                    ],
+                  }
+                : null),
               // A canceled queued input is not a completed turn.
               ...(outcome === "aborted"
                 ? null
@@ -152,8 +162,9 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
               ...(canceledInputIds ? { canceledInputIds } : null),
               // Withdrawing an input does not stop the session. Only an explicit
               // stop pauses remaining recovery work, including later settlements.
-              state:
-                inputs.length || record.state === "stopped"
+              state: withdrawal
+                ? "stopped"
+                : inputs.length || record.state === "stopped"
                   ? record.state
                   : outcome === "aborted"
                     ? "complete"
@@ -466,6 +477,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
           for (const shared of activeRuntimes) {
             if (
               shared.runtime.streaming ||
+              shared.runtime.writing?.() ||
               [...(yield* Ref.get(shared.activeTurns))].some(
                 ([id, delivery]) => delivery !== "follow-up" && !shared.settledInputIds.has(id),
               )
@@ -515,12 +527,17 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         const queued = yield* runtimeOperation("currentStatus", () =>
           shared.runtime.listQueuedMessages(),
         ).pipe(Effect.orDie);
-        // Accepted prompts bridge preparation to Pi's first event. Queued
-        // follow-ups and correlations retained after Pi stops are not work.
+        // A paused prompt or steering input can be queued without ever executing.
+        // Still count accepted prompts during preparation before Pi's first event.
+        const queuedIds =
+          queued.steering.length || queued.followUp.length
+            ? new Set(shared.runtime.pendingRecoveryInputs?.().map((input) => input.turnId))
+            : undefined;
         const streaming =
           shared.runtime.streaming ||
           [...(yield* Ref.get(shared.activeTurns))].some(
-            ([id, delivery]) => delivery !== "follow-up" && !shared.settledInputIds.has(id),
+            ([id, delivery]) =>
+              delivery !== "follow-up" && !shared.settledInputIds.has(id) && !queuedIds?.has(id),
           );
         return {
           recoveryIssue,
@@ -530,104 +547,13 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
           ...(streaming && shared.activityTiming.startedAt !== undefined
             ? { workingStartedAt: shared.activityTiming.startedAt }
             : null),
-          pending: queued.steering.length > 0 || queued.followUp.length > 0,
+          pending:
+            queued.steering.length > 0 ||
+            queued.followUp.length > 0 ||
+            (recovery?.inputs.length ?? 0) > 0 ||
+            (!streaming && shared.runtime.writing?.() === true),
           persisted: shared.runtime.sessionFile.length > 0,
         };
-      });
-
-      const cancelStoppedInputs = Effect.fn("CakeSessionRuntimes.cancelStoppedInputs")(function* <
-        E,
-        R,
-      >(
-        targets: readonly Pick<
-          SessionRuntimeTarget,
-          "workingDirectory" | "sessionId" | "sessionDirectory"
-        >[],
-        authorize: (records: readonly RuntimeRecoveryRecord[]) => Effect.Effect<void, E, R>,
-      ) {
-        const operation = "cancelStoppedInputs";
-        const busy = new SessionRuntimeError({
-          operation,
-          message:
-            "A session is running or its queue changed. Wait for it to stop and retry Resolve.",
-        });
-        const queues = targets.map((target) => ({
-          target,
-          shared: [...activeRuntimes].find((item) => item.runtime.sessionId === target.sessionId),
-        }));
-        const cancel = Effect.gen(function* () {
-          const records: RuntimeRecoveryRecord[] = [];
-          for (const { target, shared } of queues) {
-            const record = yield* recoveryStorage
-              .get(target.sessionId)
-              .pipe(sessionError(operation));
-            if (
-              record?.profile !== "ProjectSession" ||
-              record.state !== "stopped" ||
-              record.workingDirectory !== target.workingDirectory ||
-              record.sessionDirectory !== target.sessionDirectory
-            )
-              return yield* busy;
-            if (shared) {
-              const runtime = shared.runtime;
-              const pending = new Set(runtime.pendingRecoveryInputs?.().map((item) => item.turnId));
-              if (
-                shared.workingDirectory !== target.workingDirectory ||
-                shared.sessionDirectory !== target.sessionDirectory ||
-                runtime.streaming ||
-                runtime.executingTurnIds?.().length ||
-                [...(yield* Ref.get(shared.activeTurns)).keys()].some((id) => !pending.has(id)) ||
-                [...pending].some((id) => !record.inputs.some((input) => input.turnId === id))
-              )
-                return yield* busy;
-            }
-            records.push(record);
-          }
-          // Clearing Pi rejects queued promises, which immediately run settlement hooks.
-          // Withdraw obligations first so cancellation cannot enqueue a reply or wake a parent.
-          yield* authorize(records);
-          for (const { shared } of queues)
-            if (shared) yield* runtimeOperation(operation, () => shared.runtime.clearQueue());
-          yield* recoveryGate
-            .withPermit(
-              Effect.forEach(
-                records,
-                (record) =>
-                  Effect.gen(function* () {
-                    const current = yield* recoveryStorage.get(record.sessionId);
-                    if (!current || current.state !== "stopped") return yield* busy;
-                    if (!current.inputs.length) return;
-                    yield* recoveryStorage.update({
-                      ...current,
-                      inputs: [],
-                      canceledInputIds: [
-                        ...new Set([
-                          ...(current.canceledInputIds ?? []),
-                          ...current.inputs.map((input) => input.turnId),
-                        ]),
-                      ],
-                    });
-                  }),
-                { discard: true },
-              ),
-            )
-            .pipe(sessionError(operation));
-        });
-        // Admission takes queueEdits before the family lock, so never wait in reverse order.
-        const locked = queues.reduceRight<Effect.Effect<void, E | SessionRuntimeError, R>>(
-          (inner, { shared }) =>
-            shared
-              ? shared.queueEdits
-                  .withPermitsIfAvailable(1)(inner)
-                  .pipe(
-                    Effect.flatMap((result) =>
-                      Option.isSome(result) ? Effect.void : Effect.fail(busy),
-                    ),
-                  )
-              : inner,
-          cancel,
-        );
-        yield* locked;
       });
 
       const currentModifiedAt = Effect.fn("CakeSessionRuntimes.currentModifiedAt")(function* (
@@ -669,7 +595,8 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         acquireSession: (sessionId) => optionsById(sessionId).pipe(Effect.flatMap(acquire)),
         hasCurrent,
         currentStatus,
-        cancelStoppedInputs,
+        prepareResolution: (targets) =>
+          prepareSessionResolution(targets, registry, recoveryStorage, recoveryGate),
         activeWorkingDirectories,
         currentModifiedAt,
         currentTurnIds,
