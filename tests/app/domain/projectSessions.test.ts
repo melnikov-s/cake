@@ -1329,6 +1329,12 @@ describe("Project Sessions domain", () => {
           assert.equal(recovered.running, false);
           assert.equal(recovered.workingStartedAt, undefined);
           assert.equal(recovered.title, "Attachment task");
+          const tasks = yield* projectTodos.list("/project");
+          assert.equal(tasks.items.length, 1);
+          assert.deepEqual(tasks.items[0]?.associations, [
+            { kind: "session", sessionId: item.id, title: "Read the attachment" },
+          ]);
+          assert.deepEqual((yield* projectTodos.list(CAKE_CHAT_TODO_SCOPE)).items, []);
           const unknown = yield* projectSessionMetadata
             .lookup({ sessionId: "missing" })
             .pipe(Effect.exit);
@@ -5695,9 +5701,11 @@ describe("Project Sessions domain", () => {
       assert.match(error.message, /Configuration unavailable/);
       assert.equal(starts, 0);
       assert.equal(yield* (yield* RuntimeRecoveryStorage).get("not-admitted"), undefined);
+      assert.deepEqual((yield* projectTodos.list("/project")).items, []);
     }).pipe(
       Effect.provide(
         makeLayer(undefined, {
+          applicationLayer: projectTodoLayer(),
           runtime: (options) => ({
             ...fakeRuntime(options, async () => {
               starts += 1;

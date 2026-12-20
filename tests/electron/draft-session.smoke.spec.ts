@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
+import { openProjectChat, showTodos } from "./fixtures/workspace-navigation";
 import { store, windowStateChildren, windowStateDocument } from "../fixtures/window-state";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -226,6 +227,19 @@ test("restores, edits, and activates a project draft session", async () => {
     await expect(draftAssistant).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+Shift+J");
     await expect(assistantDialog.getByLabel("Ask session assistant")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(assistantDialog).toHaveCount(0);
+
+    await openProjectChat(page, "project");
+    const todos = await showTodos(page);
+    const task = todos.locator("[data-todo-id]");
+    await expect(task).toHaveCount(1);
+    await task.getByRole("button", { name: /^Show \d+ links? for Planned work$/ }).click();
+    await expect(task.locator(`a[href="cake://session/${sessionId}"]`)).toBeVisible();
+    await test.info().attach("activated-session-todo", {
+      body: await todos.screenshot({ path: test.info().outputPath("activated-session-todo.png") }),
+      contentType: "image/png",
+    });
   } finally {
     await application.close();
     server.closeAllConnections();

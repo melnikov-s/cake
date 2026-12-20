@@ -7,6 +7,20 @@ import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { acquireOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
+import { start } from "../../../src/domain/project-sessions/projectSessionOperations";
+import * as drafts from "../../../src/domain/project-sessions/savedDrafts";
+import * as todos from "../../../src/domain/projects/projectTodos";
+import {
+  CAKE_CHAT_TODO_SCOPE,
+  type ProjectTodoDetail,
+} from "../../../src/contracts/projects/project-todos";
+import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
+import { acquireOptions as chatOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
+import {
+  projectChatSessionId,
+  projectLocation,
+} from "../../../src/domain/cake-chats/cakeChatLocations";
+import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
 import {
   CakeSessionRuntimes,
   type CakeSessionHandle,
@@ -21,7 +35,11 @@ import {
   restoreObligation,
   type Call,
 } from "../../fixtures/integration-acceptance";
-import { startFixtureModelServer, writeFixtureModels } from "../../electron/fixtures/fixture-model";
+import {
+  fixtureTextReply,
+  startFixtureModelServer,
+  writeFixtureModels,
+} from "../../electron/fixtures/fixture-model";
 
 const home = process.env.CAKE_HOME;
 assert.ok(home && home === process.env.HOME && process.env.CAKE_SCRIPTED_DIRECTORY === home);
@@ -40,7 +58,10 @@ const location = {
 const workers = scenario?.startsWith("worker-")
   ? privateWorkers(scenario, home, project)
   : undefined;
-const server = await startFixtureModelServer({ assistant: workers?.assistant ?? piReply });
+const mySessions = scenario === "my-sessions";
+const server = await startFixtureModelServer({
+  assistant: mySessions ? () => fixtureTextReply("Pi reply") : (workers?.assistant ?? piReply),
+});
 const piParent = scenario === "pi-parent";
 const preset = piParent || workers ? pi : scripted;
 const lifecycle = scenario === "lifecycle";
@@ -100,6 +121,113 @@ const waitForDelivery = Effect.gen(function* () {
     Effect.timeout("10 seconds"),
   );
 });
+// Bind the real Project Chat controls before admission, without opening a chat or sending it a turn.
+const checkMySessions = Effect.fn("fixture.checkMySessions")(function* () {
+  const config = yield* CakeChatConfiguration;
+  const { runtime } = yield* chatOptions({
+    configuration: { ...config, location: projectLocation(config.location, project) },
+    target: { sessionId: projectChatSessionId(project), tools: cakeChatControlTools() },
+    newSession: false,
+  });
+  const control = runtime.projectTodos;
+  assert.ok(control);
+  const signal = new AbortController().signal;
+  const list = (offset = 0) =>
+    Effect.promise(() => control.list({ state: "open", view: "reconciliation", offset }, signal));
+  const empty = yield* drafts.create({
+    projectPath: project,
+    sessionId,
+    title: "New session",
+    text: "  ",
+    attachments: [],
+    configuration: scripted,
+  });
+  const before = yield* drafts.list();
+  const rejected = yield* drafts
+    .activate({ sessionId, expectedRevision: empty.revision })
+    .pipe(Effect.flip);
+  assert.match(rejected.message, /message or attachment/);
+  assert.deepEqual(yield* drafts.list(), before);
+  const saved = yield* drafts.update(
+    { ...empty, text: "Review plugin imports.\nKeep this detail in the session." },
+    empty.revision,
+  );
+  assert.equal((yield* list()).total, 0);
+  const piId = crypto.randomUUID();
+  const emptyStart = yield* start({
+    sessionId: piId,
+    workingDirectory: project,
+    text: "",
+    attachments: [],
+    renderUserMessageAsMarkdown: false,
+    configuration: pi,
+  }).pipe(Effect.flip);
+  assert.match(emptyStart.message, /message or attachment/);
+  assert.equal((yield* list()).total, 0);
+  yield* start({
+    sessionId: piId,
+    workingDirectory: project,
+    configuration: pi,
+    text: "Check startup latency.\nUse a cold launch.",
+    attachments: [],
+    renderUserMessageAsMarkdown: false,
+    automaticTitle: false,
+  });
+  const preview = runtime.cakeChatSystemPrompt?.() ?? "";
+  assert.ok(preview.includes(piId));
+  assert.ok(preview.includes("Check startup latency"));
+  for (let i = 1; i < 20; i++)
+    yield* todos.create(project, { title: `Older item ${i}`, description: "Existing work" });
+  const activation = { sessionId, expectedRevision: saved.revision };
+  yield* drafts.activate(activation);
+  assert.equal((yield* Effect.result(drafts.activate(activation)))._tag, "Failure");
+  const directId = crypto.randomUUID();
+  yield* start({
+    sessionId: directId,
+    workingDirectory: project,
+    configuration: scripted,
+    text: "Review caches",
+    name: "Cache behavior",
+    attachments: [],
+    renderUserMessageAsMarkdown: false,
+  });
+  const outside = runtime.cakeChatSystemPrompt?.() ?? "";
+  assert.ok(!outside.includes(sessionId));
+  assert.ok(outside.includes("reconciliation"));
+  const first = yield* list();
+  assert.equal(first.total, 22);
+  assert.equal(first.nextOffset, 20);
+  const later = yield* list(first.nextOffset);
+  assert.deepEqual(
+    later.items.map((item) => item.title),
+    ["Review plugin imports", "Cache behavior"],
+  );
+  for (const [item, id] of [
+    [first.items[0], piId],
+    [later.items[0], sessionId],
+    [later.items[1], directId],
+  ] as const) {
+    assert.ok(item);
+    const detail: ProjectTodoDetail = yield* Effect.promise(() => control.read(item.id, signal));
+    assert.deepEqual(detail.associations, [{ kind: "session", sessionId: id, title: item.title }]);
+    assert.deepEqual(detail.sessions, [{ sessionId: id, resolved: false }]);
+    const handle = yield* (yield* CakeSessionRuntimes).acquire(
+      yield* acquireOptions({ location, sessionId: id, newSession: false }),
+    );
+    yield* waitForAnswer(
+      handle,
+      id === piId
+        ? "Pi reply"
+        : `Scripted answer: ${id === sessionId ? saved.text : "Review caches"}`,
+    );
+  }
+  assert.equal((yield* list()).total, 22);
+  assert.equal((yield* todos.list(CAKE_CHAT_TODO_SCOPE)).items.length, 0);
+  const state = yield* (yield* SessionFamilyStorage).state();
+  assert.equal(state.sessionPurposes?.filter((item) => item.purpose === "user").length, 3);
+  assert.deepEqual(state.passiveNotices ?? [], []);
+  assert.deepEqual(state.turns, []);
+});
 try {
   await Promise.all([
     mkdir(project),
@@ -133,6 +261,7 @@ try {
     Effect.gen(function* () {
       const plugins = yield* IntegrationPlugins;
       yield* plugins.install(plugin, approve);
+      if (mySessions) return yield* checkMySessions();
       if (workers) {
         if (workers.missing) yield* plugins.remove(scripted.integration, approve);
         return yield* workers.run;
@@ -154,7 +283,10 @@ try {
       if (!lifecycle) yield* waitForDelivery;
     }).pipe(Effect.scoped, Effect.provide(backend())),
   );
-  if (workers) {
+  if (mySessions) {
+    assert.equal((await calls()).filter((call) => call.operation === "submit").length, 2);
+    assert.equal(server.assistantRequests.length, 1);
+  } else if (workers) {
     assert.equal(
       (await calls()).filter((call) => call.operation === "submit").length,
       workers.inherit || workers.missing ? 0 : 2,

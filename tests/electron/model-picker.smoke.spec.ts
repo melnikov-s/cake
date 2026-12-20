@@ -643,20 +643,17 @@ test("shared model and session reference pickers preserve composer input and foc
     const saved = JSON.parse(await readFile(join(cakeHome, "state", "saved-drafts.json"), "utf8"));
     const record = saved.records.find((draft: { title: string }) => draft.title === "New session");
     expect(record).toMatchObject({ projectPath: project, status: "saved" });
-    await expect
-      .poll(async () => {
-        const family = JSON.parse(
-          await readFile(join(cakeHome, "state", "session-families.json"), "utf8"),
-        );
-        return family.data.passiveNotices?.filter(
-          (notice: { id: string }) => notice.id === `created:${record.sessionId}`,
-        );
-      })
-      .toEqual([
-        expect.objectContaining({
-          text: expect.stringContaining(`cake://session/${record.sessionId}`),
-        }),
-      ]);
+    const state = JSON.parse(await readFile(join(cakeHome, "state", "application.json"), "utf8"));
+    const [owner] = (state.data ?? state).projects;
+    expect(owner.path).toBe(project);
+    expect(JSON.stringify(owner.todos ?? {})).not.toContain(record.sessionId);
+    const files = await readdir(join(cakeHome, "state"));
+    if (files.includes("session-families.json")) {
+      const family = JSON.parse(
+        await readFile(join(cakeHome, "state", "session-families.json"), "utf8"),
+      );
+      expect(JSON.stringify(family.data.passiveNotices ?? [])).not.toContain(record.sessionId);
+    }
     expect(await readdir(sessionDirectory)).toEqual(sessionFiles);
     await page.reload();
     await openSession("New session");

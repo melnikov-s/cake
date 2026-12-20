@@ -29,7 +29,10 @@ import {
   setPurpose,
   start as startProjectSession,
 } from "../../../src/domain/project-sessions/projectSessionOperations";
-import { create as saveDraft } from "../../../src/domain/project-sessions/savedDrafts";
+import {
+  activate as activateDraft,
+  create as saveDraft,
+} from "../../../src/domain/project-sessions/savedDrafts";
 import { makeSavedDraftStorageLive } from "../../../src/services/storage/SavedDraftStorage";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { acquireOptions as projectOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
@@ -1048,14 +1051,14 @@ describe("to-do view focus on admission", () => {
   );
 });
 
-describe("user-owned Project Session creation FYI", () => {
+describe("Project Session creation", () => {
   it.effect.each(["ordinary", "saved-draft", "delegated"] as const)(
-    "uses the first durable identity boundary (%s)",
+    "tracks only admitted work without a separate creation FYI (%s)",
     (kind) =>
       Effect.gen(function* () {
         const f = yield* fixture();
         const directory = yield* Effect.acquireRelease(
-          Effect.promise(() => mkdtemp(join(tmpdir(), "cake-created-notice-"))),
+          Effect.promise(() => mkdtemp(join(tmpdir(), "cake-session-todo-"))),
           (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
         );
         const draftStorage = makeSavedDraftStorageLive(directory).pipe(
@@ -1064,61 +1067,48 @@ describe("user-owned Project Session creation FYI", () => {
         const sessionId = crypto.randomUUID();
         yield* f.run(
           Effect.gen(function* () {
-            const notices = () =>
-              f.storage
-                .state()
-                .pipe(
-                  Effect.map((state) =>
-                    (state.passiveNotices ?? []).filter(
-                      (notice) => notice.crossSession.sender.sessionId === sessionId,
-                    ),
-                  ),
-                );
-            const persistedNotice = yield* f.storage.changes().pipe(
-              Stream.mapEffect(notices),
-              Stream.filter((items) => items.length > 0),
-              Stream.take(1),
-              Stream.runCollect,
-              Effect.forkScoped,
-            );
-            const start = startProjectSession({
-              sessionId,
-              workingDirectory: "/project",
-              text: "Confidential first message",
-              name: "Confidential title",
-              attachments: [],
-              renderUserMessageAsMarkdown: false,
-              purpose: kind === "delegated" ? "delegated" : "user",
-            });
+            const text = "Check imports.\nConfidential instructions";
+            const name = "Module imports";
             if (kind === "saved-draft") {
               const save = saveDraft({
                 sessionId,
                 projectPath: "/project",
-                title: "Confidential draft title",
-                text: "Confidential unsent draft",
+                title: name,
+                text,
                 attachments: [],
               });
               const record = yield* save;
-              yield* save; // Repeated create receipt for the same durable draft.
+              yield* save;
               assert.equal(record.status, "saved");
               assert.equal(f.inputs.length, 0);
               assert.equal(f.runtimeOptionsById.size, 0);
-              assert.equal((yield* notices()).length, 1);
+              assert.deepEqual((yield* f.storage.state()).passiveNotices ?? [], []);
+              assert.deepEqual((yield* projectTodos.list("/project")).items, []);
+              yield* activateDraft({ sessionId, expectedRevision: record.revision });
+            } else {
+              yield* startProjectSession({
+                sessionId,
+                workingDirectory: "/project",
+                text,
+                attachments: [],
+                renderUserMessageAsMarkdown: false,
+                ...(kind === "delegated" ? { purpose: "delegated" as const, name } : {}),
+              });
             }
-            yield* start;
             yield* Deferred.await(f.entered);
-            if (kind !== "delegated") yield* Fiber.join(persistedNotice);
             yield* Deferred.succeed(f.finish, { stopReason: "stop", text: resultText });
             yield* Deferred.await(f.settled);
-            const entries = yield* notices();
-            assert.equal(entries.length, kind === "delegated" ? 0 : 1);
-            if (kind !== "delegated") {
-              assert.equal(entries[0]?.recipientSessionId, projectChatSessionId("/project"));
-              assert.match(entries[0]?.text ?? "", new RegExp(`cake://session/${sessionId}`));
-              assert.doesNotMatch(JSON.stringify(entries), /Confidential/);
-              assert.equal(entries[0]?.crossSession.expectsResponse, false);
-              assert.ok(!entries[0]?.delivered);
-            }
+            const state = yield* f.storage.state();
+            assert.deepEqual(state.passiveNotices ?? [], []);
+            assert.deepEqual(f.recipients, []);
+            assert.equal(f.inputs.length, 1);
+            const tasks = yield* projectTodos.list("/project");
+            assert.equal(tasks.items.length, 1);
+            const title = kind === "ordinary" ? "Check imports" : name;
+            assert.equal(tasks.items[0]?.title, title);
+            assert.deepEqual(tasks.items[0]?.associations, [{ kind: "session", sessionId, title }]);
+            assert.doesNotMatch(JSON.stringify(tasks), /Confidential/);
+            assert.deepEqual(tasks.pending, []);
           }).pipe(Effect.provide(draftStorage)),
         );
       }),

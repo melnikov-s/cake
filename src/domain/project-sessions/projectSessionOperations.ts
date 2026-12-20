@@ -1,5 +1,7 @@
-import { Effect, Exit, Option, Schedule, Stream } from "effect";
+import { Context, Effect, Exit, Option, Schedule, Stream } from "effect";
+import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
 import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
+import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import type { ResultDelivery } from "../../contracts/conversations/result-delivery";
@@ -59,7 +61,12 @@ export const acquireTarget = Effect.fn("ProjectSessions.acquireTarget")(function
   sessionId: string,
   newSession: boolean,
   initialConfiguration?: ChatConfiguration,
-  historyHandoff?: ReturnType<NonNullable<CakeSessionRuntimes["Service"]["createHistoryHandoff"]>>,
+  extras?: {
+    historyHandoff?: ReturnType<
+      NonNullable<CakeSessionRuntimes["Service"]["createHistoryHandoff"]>
+    >;
+    onCreated?: Effect.Effect<void>;
+  },
 ) {
   const sessions = yield* CakeSessionRuntimes;
   // Older implicit restores could reactivate the transcript without recreating
@@ -73,10 +80,14 @@ export const acquireTarget = Effect.fn("ProjectSessions.acquireTarget")(function
     newSession,
     initialConfiguration,
   }).pipe(asError("acquire"));
-  return yield* acquireConversation(
-    sessions,
-    historyHandoff ? { ...options, runtime: { ...options.runtime, historyHandoff } } : options,
-  ).pipe(asError("acquire"));
+  const { historyHandoff, onCreated } = extras ?? {};
+  return yield* acquireConversation(sessions, {
+    ...options,
+    ...(historyHandoff ? { runtime: { ...options.runtime, historyHandoff } } : null),
+    ...(onCreated
+      ? { onSessionCreated: Effect.andThen(options.onSessionCreated ?? Effect.void, onCreated) }
+      : null),
+  }).pipe(asError("acquire"));
 });
 
 /** Maintenance may load resolved history but must never restore a retired checkout
@@ -305,10 +316,31 @@ const isNewObservation = Effect.fn("ProjectSessions.isNewObservation")(function*
   return true;
 });
 
+export function ensureStartedSessionTodo(
+  projectPath: string,
+  input: Pick<ProjectSessionStartInput, "sessionId" | "name" | "purpose" | "text" | "attachments">,
+) {
+  const brief = parseCrossSessionMessage(input.text)?.text ?? input.text;
+  const name = input.name?.trim();
+  const placeholder =
+    input.purpose !== "delegated" && (name === "New session" || name === "New chat");
+  const attachment = input.attachments[0];
+  const title =
+    (placeholder ? undefined : name) ||
+    brief.trim().split("\n", 1)[0] ||
+    (attachment && "name" in attachment ? attachment.name : "New Project Session");
+  return ensureSessionTodo(projectPath, input.sessionId, title, brief);
+}
+
 export const start = Effect.fn("ProjectSessions.start")(function* (
   input: ProjectSessionStartInput,
   onAccepted?: () => void,
 ) {
+  if (input.purpose !== "delegated" && !input.text.trim() && !input.attachments.length)
+    return yield* new ProjectSessionError({
+      operation: "start",
+      message: "Add a message or attachment before starting a session",
+    });
   const locations = yield* projectSessionLocations.locations().pipe(asError("start"));
   const location = locations.find(
     (item) =>
@@ -347,7 +379,31 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
         createdPurpose: purpose,
       })
       .pipe(asError("start"));
-    const handle = yield* acquireTarget(location, input.sessionId, true, input.configuration);
+    // Pi can persist the first message after the start RPC disconnects. Share one
+    // write between that runtime-owned event and the normal prompt receipt. Neither
+    // observation alone nor a failed preparation reaches either success boundary.
+    const task = ensureStartedSessionTodo(location.projectPath, input);
+    const shareCreation = integration === "pi" && purpose === "user" && !input.todoId;
+    const ensureTodo = shareCreation ? yield* Effect.cached(task) : task;
+    const creation = shareCreation
+      ? {
+          onCreated: ensureTodo.pipe(
+            Effect.provideContext(
+              Context.pick(
+                ApplicationState,
+                ProjectTodoReports,
+              )(yield* Effect.context<ApplicationState>()),
+            ),
+          ),
+        }
+      : undefined;
+    const handle = yield* acquireTarget(
+      location,
+      input.sessionId,
+      true,
+      input.configuration,
+      creation,
+    );
     if (input.labelIds?.length)
       yield* setProjectSessionLabels(location.projectPath, input.sessionId, input.labelIds).pipe(
         asError("start"),
@@ -357,7 +413,6 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
     if (integration === "pi" && input.configuration)
       yield* handle.applyConfiguration(input.configuration).pipe(asError("start"));
     if (input.name?.trim()) yield* handle.rename(input.name.trim()).pipe(asError("start"));
-    const brief = parseCrossSessionMessage(input.text)?.text ?? input.text;
     const turnId = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const acceptedTurn = yield* restore(
@@ -371,12 +426,7 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
         ).pipe(asError("start"));
         accepted = true;
         onAccepted?.();
-        yield* ensureSessionTodo(
-          location.projectPath,
-          input.sessionId,
-          input.name ?? brief.trim().split("\n")[0]?.slice(0, 120) ?? "New Project Session",
-          brief,
-        );
+        yield* ensureTodo;
         return TurnId.make(acceptedTurn);
       }),
     );
@@ -540,7 +590,7 @@ export const observeConversation = Effect.fn("ProjectSessions.observeConversatio
                     target.sessionId,
                     newSession,
                     newSession ? configuration : undefined,
-                    historyHandoff,
+                    historyHandoff ? { historyHandoff } : undefined,
                   ).pipe(
                     // An already-pending acquisition can win; it never needs this handoff.
                     Effect.ensuring(Effect.sync(() => historyHandoff?.clear())),

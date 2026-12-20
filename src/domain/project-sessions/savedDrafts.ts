@@ -10,7 +10,6 @@ import * as projectSessionLocations from "./projectSessionLocations";
 import * as projectSessionOperations from "./projectSessionOperations";
 import * as managedWorktrees from "../worktrees/managedWorktrees";
 import type { SavedDraft } from "../../contracts/project-sessions/saved-draft-data";
-import { announceUserSessionCreation } from "./projectSessionCreationNotice";
 
 const requireProject = Effect.fn("SavedDrafts.requireProject")(function* (projectPath: string) {
   const locations = yield* projectSessionLocations.locations();
@@ -48,6 +47,19 @@ const activationEvidence = Effect.fn("SavedDrafts.activationEvidence")(function*
   return status?.recoveryIssue ? ("uncertain" as const) : cold;
 });
 
+// A lost start receipt can leave an accepted first turn without its task. Use the
+// same idempotent bookkeeping as live admission, never replay the saved input.
+const completeAccepted = Effect.fn("SavedDrafts.completeAccepted")(function* (record: SavedDraft) {
+  if (record.text.trim() || record.attachments.length)
+    yield* projectSessionOperations.ensureStartedSessionTodo(record.projectPath, {
+      sessionId: record.sessionId,
+      name: record.title,
+      text: record.text,
+      attachments: record.attachments,
+    });
+  return yield* (yield* SavedDraftStorage).complete(record.sessionId, record.revision);
+});
+
 export const reconcileInterrupted = Effect.fn("SavedDrafts.reconcileInterrupted")(function* () {
   const storage = yield* SavedDraftStorage;
   for (const record of yield* storage.list()) {
@@ -59,7 +71,7 @@ export const reconcileInterrupted = Effect.fn("SavedDrafts.reconcileInterrupted"
       ),
     );
     if (evidence !== "accepted") continue;
-    yield* storage.complete(record.sessionId, record.revision).pipe(
+    yield* completeAccepted(record).pipe(
       Effect.catch((cause) =>
         Effect.gen(function* () {
           // Another refresh/recovery may have settled the same claim. Do not
@@ -113,7 +125,7 @@ export const recoverUncertain = Effect.fn("SavedDrafts.recoverUncertain")(functi
       (cause) => new SavedDraftError({ operation: "recover", message: cause.message }),
     ),
   );
-  if (evidence === "accepted") return yield* storage.complete(sessionId, expectedRevision);
+  if (evidence === "accepted") return yield* completeAccepted(record);
   if (evidence !== "unsubmitted")
     return yield* new SavedDraftError({
       operation: "recover",
@@ -154,20 +166,7 @@ export const create = Effect.fn("SavedDrafts.create")(function* (input: {
     revision: 1,
     status: "saved",
   };
-  const storage = yield* SavedDraftStorage;
-  return yield* Effect.uninterruptible(
-    Effect.gen(function* () {
-      const saved = yield* storage.create(record);
-      // Legacy imports already existed before entering the shared draft authority.
-      if (input.createdAt === undefined)
-        yield* announceUserSessionCreation(saved.sessionId, saved.projectPath).pipe(
-          Effect.mapError(
-            (cause) => new SavedDraftError({ operation: "create", message: cause.message }),
-          ),
-        );
-      return saved;
-    }),
-  );
+  return yield* (yield* SavedDraftStorage).create(record);
 });
 
 export const update = Effect.fn("SavedDrafts.update")(function* (
@@ -200,6 +199,11 @@ export const activate = Effect.fn("SavedDrafts.activate")(function* (input: {
   if (!existing)
     return yield* new SavedDraftError({ operation: "activate", message: "Saved Draft not found" });
   yield* requireProject(existing.projectPath);
+  if (existing.status === "saved" && !existing.text.trim() && !existing.attachments.length)
+    return yield* new SavedDraftError({
+      operation: "activate",
+      message: "Add a message or attachment before starting a saved Draft",
+    });
   if (input.workingDirectory && input.worktreeName)
     return yield* new SavedDraftError({
       operation: "activate",

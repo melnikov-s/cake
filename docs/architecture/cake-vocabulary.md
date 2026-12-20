@@ -193,8 +193,10 @@ lifecycle, importance, pinning, family membership or creator identity.
   and wait for the human, rather than starting an autonomous assignment; explicit
   human instructions to begin work take precedence. Launch intent may request
   reading, investigation and recommendations without authorizing implementation.
-  No Project Chat relay or
-  replacement session is needed to move from discussion to coding.
+  The first accepted prompt links the session to a to-do in its Project unless
+  already linked. Saving a draft does not. Project Chat can discover the session
+  through to-dos; creation sends no FYI and assigns no work to Project Chat.
+  No relay or replacement session is needed to move from discussion to coding.
 - **Delegated Session** (UI: **Delegated**): an agent-created assignment normally
   returning results to its delegator. Human steering does not silently convert it.
 

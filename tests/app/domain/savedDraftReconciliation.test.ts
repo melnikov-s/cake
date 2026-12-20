@@ -22,6 +22,8 @@ import { loadWorkspacePiSessionSummary } from "../../../src/services/pi/runtime/
 import { imageContent, promptText } from "../../../src/services/pi/runtime/user-message-transport";
 import { workingDirectorySessionPath } from "../../../src/services/storage/session-files";
 import { makeRuntimeRecoveryStorageTestLayer } from "../helpers/piRuntimeFixture";
+import { projectTodoLayer } from "../helpers/projectTodoHarness";
+import * as todos from "../../../src/domain/projects/projectTodos";
 
 const data = "a".repeat(1024 * 1024);
 const saved: SavedDraft = {
@@ -64,6 +66,7 @@ const fixture = Effect.fn("SavedDrafts.testFixture")(function* (
   const createRuntime = vi.fn(() => Effect.die("Draft recovery must not open a Pi runtime"));
   const context = yield* Layer.build(
     Layer.mergeAll(
+      projectTodoLayer(),
       makeSavedDraftStorageLive(directory).pipe(
         Layer.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
       ),
@@ -179,6 +182,13 @@ it.live.each(["refresh", "explicit recovery"] as const)(
       expect(repeated).toMatchObject({ _tag: "Failure" });
       yield* reconcileInterrupted().pipe(Effect.provideContext(f.context));
       expect(yield* f.persisted()).toBe(compacted);
+      const tasks = yield* todos.list(saved.projectPath).pipe(Effect.provideContext(f.context));
+      expect(tasks.items).toMatchObject([
+        {
+          title: saved.title,
+          associations: [{ kind: "session", sessionId: saved.sessionId, title: saved.title }],
+        },
+      ]);
       expect(yield* Effect.promise(() => readFile(f.sessionFile, "utf8"))).toContain(data);
       expect(f.catalogEntry).not.toHaveBeenCalled();
       expect(f.createRuntime).not.toHaveBeenCalled();
@@ -193,6 +203,9 @@ it.live.each(["absent", "metadata only"] as const)(
       if (kind === "metadata only") yield* f.writeMetadataOnly();
       yield* reconcileInterrupted().pipe(Effect.provideContext(f.context));
       expect(yield* f.storage.list()).toEqual([f.claimed]);
+      expect(
+        (yield* todos.list(saved.projectPath).pipe(Effect.provideContext(f.context))).items,
+      ).toEqual([]);
       const recovered = yield* recoverUncertain(saved.sessionId, f.claimed.revision).pipe(
         Effect.provideContext(f.context),
       );
@@ -380,6 +393,9 @@ it.live("two refreshes of one cold claim settle it once", () =>
       concurrency: "unbounded",
     }).pipe(Effect.provideService(CakeSessionRuntimes, sessions), Effect.provideContext(f.context));
     expect(reads).toBe(2);
+    expect(
+      (yield* todos.list(saved.projectPath).pipe(Effect.provideContext(f.context))).items,
+    ).toHaveLength(1);
     expect(yield* f.storage.list()).toMatchObject([
       { status: "activated", revision: f.claimed.revision + 1 },
     ]);
