@@ -24,7 +24,9 @@ const queued: CakeIntegration = {
       if (i < 0) throw new Error("No such queued input");
       return i;
     }
-    function consume({ text, turnId }: IntegrationInput) {
+    function consume(input: IntegrationInput) {
+      const { turnId } = input;
+      const text = input.displayText ?? input.text;
       messages.push({ role: "assistant", id: `response:${turnId}`, text, turnId });
       emit({ type: "snapshot", snapshot: snapshot() });
       emit({ type: "settled", outcome: "complete", turnId, result: text });
@@ -47,7 +49,7 @@ const queued: CakeIntegration = {
         async edit(turnId, text) {
           const i = index(turnId);
           const item = pending[i];
-          if (item) pending[i] = { ...item, text };
+          if (item) pending[i] = { ...item, text, displayText: text };
         },
         async remove(turnId) {
           pending.splice(index(turnId), 1);

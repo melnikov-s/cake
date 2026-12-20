@@ -21,9 +21,19 @@ async function load(path) {
   return agent;
 }
 
-async function report(session, history, completion, turnId) {
+function prompt(turnId, displayText) {
+  return {
+    delivery: "prompt",
+    turnId,
+    displayText,
+    text: displayText + "\n\n<system-reminder>Private test context</system-reminder>",
+  };
+}
+
+async function report(session, history, completion, input) {
+  const { turnId } = input;
   const offset = history.length;
-  await session.submit({ delivery: "prompt", turnId, text: "Show activity" });
+  await session.submit(input);
   // submit resolves on acceptance. Inspect the final snapshot only after settlement.
   const timeout = setTimeout(
     () => completion.reject(new Error("Rich example did not settle")),
@@ -43,6 +53,10 @@ async function report(session, history, completion, turnId) {
   assert.ok(events.indexOf(running) < events.indexOf(final));
   assert.ok(events.indexOf(final) < events.findIndex((event) => event.type === "settled"));
   assert.equal(state.streaming, false);
+  assert.equal(
+    state.parts.findLast((part) => part.kind === "text" && part.role === "user").text,
+    "Show activity",
+  );
   assert.equal(new Set(state.parts.map((part) => part.id)).size, state.parts.length);
   assert.ok(state.parts.some((part) => part.id === running.part.id && part.state === "success"));
   assert.ok(state.parts.some((part) => part.kind === "reasoning"));
@@ -107,10 +121,14 @@ async function exercise(directory) {
     let session = await open();
     try {
       if (name === "rich") {
-        const first = await report(session, events, completion, turnId);
+        const first = await report(session, events, completion, {
+          delivery: "prompt",
+          turnId,
+          text: "Show activity",
+        });
         completion = Promise.withResolvers();
         const nextId = randomUUID();
-        const state = await report(session, events, completion, nextId);
+        const state = await report(session, events, completion, prompt(nextId, "Show activity"));
         assert.ok(state.usage.tokens.total > first.usage.tokens.total);
         assert.ok(state.usage.cost > first.usage.cost);
         assert.deepEqual(state.parts.slice(0, first.parts.length), first.parts);
@@ -131,23 +149,24 @@ async function exercise(directory) {
         continue;
       }
       if (name === "queued") {
-        await session.submit({ delivery: "follow-up", turnId, text: "first" });
+        await session.submit({ ...prompt(turnId, "first"), delivery: "follow-up" });
         await session.queue.edit(turnId, "revised");
         assert.equal((await session.queue.list())[0].text, "revised");
         await session.queue.steer(turnId);
         assert.equal((await session.queue.list()).length, 0);
         assert.equal(events.at(-1).result, "revised");
       } else {
-        const text = name === "scripted" ? "Hold this turn" : "hello";
-        const input = { delivery: "prompt", turnId, text };
+        const text = name === "scripted" ? "Hold this turn" : "hello\n\nsecond line";
+        const input = prompt(turnId, text);
         await session.submit(input);
         await new Promise((resolve) => setImmediate(resolve));
         await session.submit(input);
         const state = await session.snapshot();
         assert.equal(state.messages.length, 2);
+        assert.equal(state.messages[0].text, text);
         assert.equal(
           state.messages[1].text,
-          name === "scripted" ? "Partial scripted response" : "Echo: hello",
+          name === "scripted" ? "Partial scripted response" : "Echo: hello\n\nsecond line",
         );
         await session.close();
         session = await open();

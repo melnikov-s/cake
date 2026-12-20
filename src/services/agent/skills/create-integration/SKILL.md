@@ -13,7 +13,7 @@ Ask which SDK/version or endpoint to use, where sessions live, how auth works, a
 
 ## Implement the smallest useful session
 
-Copy [integration-sdk.ts](integration-sdk.ts) and [minimal.ts](minimal.ts) side by side. Rename the example to `agent.ts`. Give it a permanent unique ID matching `^[a-z][a-z0-9._-]{0,127}$` except `pi`. Default-export a typed `CakeIntegration`. Keep imports and descriptors inert: Cake loads approved modules again at startup. Connect only on demand. The agent owns the transcript; Cake binds its session ID to your opaque native reference. Finish each accepted turn exactly once, including stop and failure.
+Copy [integration-sdk.ts](integration-sdk.ts) and [minimal.ts](minimal.ts) side by side. Rename the example to `agent.ts`. Give it a permanent unique ID matching `^[a-z][a-z0-9._-]{0,127}$` except `pi`. Default-export a typed `CakeIntegration`. Keep imports and descriptors inert: Cake loads approved modules again at startup. Connect only on demand. The agent owns the transcript; Cake binds its session ID to your opaque native reference. Send `input.text` to the provider; show `input.displayText ?? input.text` in the transcript so Cake reminders stay out of the human row. Finish each accepted turn exactly once, including stop and failure.
 
 Read only the relevant guides:
 

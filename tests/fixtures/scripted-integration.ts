@@ -5,7 +5,6 @@ import { join } from "node:path";
 import type {
   CakeIntegration,
   InputReceipt,
-  IntegrationInput,
   IntegrationMessage,
   IntegrationSnapshot,
   ModelSelection,
@@ -110,7 +109,7 @@ const scripted: CakeIntegration = {
         ...(outcome === "complete" ? { result: text } : { message: text }),
       });
     }
-    async function respond({ text, turnId }: IntegrationInput) {
+    async function respond(text: string, turnId: string) {
       if (closed || state.active !== turnId) return;
       const { instructions, skills } = await host.resources();
       if (closed || state.active !== turnId) return;
@@ -158,7 +157,9 @@ const scripted: CakeIntegration = {
         return snapshot(state);
       },
       async submit(input) {
-        const { turnId, text, delivery } = input;
+        const { turnId, delivery } = input;
+        // Match scripted commands and echo only the original user input.
+        const text = input.displayText ?? input.text;
         trace("submit", ref, turnId);
         if (delivery !== "prompt") throw new Error("Only prompt delivery is supported");
         if (Object.hasOwn(state.receipts, turnId)) return;
@@ -168,7 +169,8 @@ const scripted: CakeIntegration = {
         state.messages.push({ id: `${turnId}:u`, role: "user", turnId, text });
         publish();
         setImmediate(
-          () => void respond(input).catch((error) => settle(turnId, "failed", String(error))),
+          () =>
+            void respond(text, turnId).catch((error) => settle(turnId, "failed", String(error))),
         );
       },
       async receipt(turnId) {

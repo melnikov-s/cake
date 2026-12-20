@@ -38,7 +38,10 @@ const echo: CakeIntegration = {
       async snapshot() {
         return snapshot();
       },
-      async submit({ delivery, text, turnId }) {
+      async submit(input) {
+        const { delivery, turnId } = input;
+        // Echo only what the user typed. A real provider receives input.text.
+        const text = input.displayText ?? input.text;
         if (delivery !== "prompt") throw new Error("Only prompts are supported");
         if (messages.some((message) => message.turnId === turnId)) return;
         const result = "Echo: " + text;
