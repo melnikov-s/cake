@@ -107,7 +107,11 @@ export function createDurableTurnStop(options: {
         .map((part) => replacements.get(part.id) ?? part)
         .map((part) =>
           part.kind === "text" && part.status === "streaming"
-            ? { ...part, status: "complete" as const }
+            ? {
+                ...part,
+                status: "complete" as const,
+                ...(part.role === "assistant" ? { incompleteResponse: true } : null),
+              }
             : part.kind === "tool" && part.state === "running"
               ? { ...part, state: "interrupted" as const }
               : part,

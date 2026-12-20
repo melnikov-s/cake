@@ -1182,6 +1182,106 @@ describe("Project Session conversation mode", () => {
       expect(document.body.textContent).toContain("[[cake:display]]");
     },
   );
+  it.each(["streamed", "settled"])(
+    "carries display and code boundaries through reasoning, tools and slot changes (%s)",
+    async (schedule) => {
+      using f = fixture();
+      await f.enter();
+      const base = Date.now();
+      const expected: string[] = [];
+      const text = (text: string) => ({ type: "text", text });
+      const reasoning = { type: "thinking", thinking: "Thinking silently" };
+      const tool = { type: "toolCall", id: "check", name: "read", arguments: {} };
+      const run = (slots: object[], sentence: string) => {
+        const timestamp = base + expected.length;
+        const publish = (count: number, live: boolean) =>
+          f.publish([
+            consumed(),
+            ...partsFromMessage(
+              {
+                role: "assistant",
+                timestamp,
+                content: slots.slice(0, count),
+              },
+              live ? "stream" : "done",
+              live,
+              live ? undefined : "entry-" + timestamp,
+            ),
+          ]);
+        if (schedule === "streamed") {
+          for (let i = 1; i <= slots.length; i++) publish(i, true);
+        }
+        publish(slots.length, false);
+        expected.push(sentence);
+      };
+      const marker = "[[cake:display]]";
+      for (let i = 0; i <= marker.length; i++) {
+        const sentence = "Plain prose " + i + ".";
+        run(
+          [
+            text(sentence + " " + marker.slice(0, i)),
+            reasoning,
+            text(marker.slice(i) + " Private details. More private prose. "),
+          ],
+          sentence,
+        );
+      }
+      run(
+        [
+          text("Multiple gaps. [["),
+          tool,
+          text("ca"),
+          reasoning,
+          text("ke:display]] Private details. "),
+        ],
+        "Multiple gaps.",
+      );
+      for (const fence of ["```", "~~~"]) {
+        for (const gap of [[], [reasoning]]) {
+          const sentence = "Safe example " + expected.length + ".";
+          run(
+            [
+              text(sentence + "\n" + fence + "md\n"),
+              ...gap,
+              text("Secret code. [[cake:display]] literal.\n"),
+              text(fence + "\n"),
+              text(marker + " Private details. "),
+            ],
+            sentence,
+          );
+          const separate = "Separate slots " + expected.length + ".";
+          run(
+            [
+              text(separate),
+              text(fence),
+              ...gap,
+              text("Secret code. " + marker + " literal."),
+              text(fence),
+              text(marker + " Private details. "),
+            ],
+            separate,
+          );
+          const second = "Another example " + expected.length + ".";
+          run(
+            [
+              text(second + "\n"),
+              text(fence + "\n"),
+              ...gap,
+              text("Secret code. "),
+              text(marker + " literal.\n" + fence + "\n" + marker + " Private details. "),
+            ],
+            second,
+          );
+        }
+      }
+      await waitFor(() =>
+        expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected),
+      );
+      expect(document.body.textContent).toContain("Private details.");
+      expect(document.body.textContent).toContain("Secret code.");
+      expect(document.body.textContent).toContain(marker + " literal.");
+    },
+  );
   it("reports the partially played acknowledgement, not a later answer already synthesized ahead", async () => {
     const buffers: ((duration: number, gap: number) => void)[] = [];
     using f = fixture({

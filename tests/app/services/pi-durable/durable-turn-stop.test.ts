@@ -77,7 +77,12 @@ describe("Durable immediate Stop", () => {
     const stopped = f.onEvent.mock.calls[2]![0].snapshot as ConversationSnapshot;
     expect(stopped.streaming).toBe(false);
     expect(stopped.parts).toContainEqual(
-      expect.objectContaining({ id: "reply", text: "Keep the latest delta", status: "complete" }),
+      expect.objectContaining({
+        id: "reply",
+        text: "Keep the latest delta",
+        status: "complete",
+        incompleteResponse: true,
+      }),
     );
     expect(stopped.parts).toContainEqual(
       expect.objectContaining({ id: "abort-cleanup", title: "Cancellation requested" }),

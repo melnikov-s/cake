@@ -13,6 +13,8 @@ import type { Microphone } from "../../../src/renderer/dictation/microphone";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { projectActivity, projectSnapshot } from "../../../src/services/integrations/projection";
+import { createDurableTurnStop } from "../../../src/services/pi-durable/durable-turn-stop";
+import { snapshot as runtimeSnapshot } from "../helpers/piRuntimeFixture";
 import { partsFromMessage } from "../../../src/services/pi/runtime/message-projection";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
 import type { SpeechPlayback } from "../../../src/renderer/speech/playback";
@@ -433,6 +435,140 @@ it.each(["streamed", "settled"])(
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(document.body.textContent).toContain("Private result.");
     expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(["Safe."]);
+  },
+);
+it.each(["streamed", "settled"])(
+  "keeps raw integration controls and split display details out of synthesis (%s)",
+  async (schedule) => {
+    using f = cakeChatVoiceFixture();
+    await f.enter();
+    const human = {
+      kind: "text",
+      role: "user",
+      status: "complete",
+      id: "human",
+      text: "Hello",
+    } as const;
+    const binding = { sessionId: "other", integrationId: "other", nativeRef: "other" };
+    const marker = "[[cake:display]]";
+    const expected: string[] = [];
+    const time = Date.now();
+    for (let split = 0; split <= marker.length + 1; split++) {
+      const first = "Summary " + split + ". ";
+      expected.push(first.trim());
+      const head = first + marker.slice(0, split);
+      const tail = marker.slice(split) + " Private details. More secrets. ";
+      const slots = split > marker.length ? [head + tail] : [head, tail];
+      const message = (text: string, i: number) =>
+        ({
+          kind: "text",
+          role: "assistant",
+          id: split + "-" + i,
+          requestedAt: time + split,
+          status: "complete",
+          text,
+        }) as const;
+      if (schedule === "streamed") {
+        const update = (text: string, i: number) => {
+          const event = projectActivity(
+            binding.sessionId,
+            { type: "part-updated", part: { ...message(text, i), status: "streaming" } },
+            false,
+          );
+          if (event.type !== "part-updated") throw new Error("Missing integration update");
+          return event.part;
+        };
+        f.publish([human, update(head, 0)], true);
+        f.publish([human, ...slots.map(update)], true);
+      }
+      const settled = projectSnapshot(binding, {
+        messages: [],
+        streaming: false,
+        parts: [human, ...slots.map(message)],
+      });
+      f.publish([...settled.parts]);
+    }
+    await waitFor(() => expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected));
+    expect(document.body.textContent).toContain("Private details.");
+  },
+);
+it.each(["streamed", "settled"])(
+  "does not announce unfinished trusted text when Durable Stop freezes the latest delta (%s)",
+  async (schedule) => {
+    using f = cakeChatVoiceFixture({ project: true });
+    await f.enter();
+    vi.useFakeTimers();
+    const projected = (text: string) =>
+      partsFromMessage(
+        {
+          role: "assistant",
+          timestamp: time,
+          content: [{ type: "text", text: "[[cake:result]] " + text }],
+        },
+        "live",
+        true,
+      ).map((part) => ({ ...part, backgroundInputId: "worker" }));
+    const time = Date.now();
+    const controller = createDurableTurnStop({
+      stop: async () => {},
+      isDisposed: () => false,
+      publish: () => {},
+      onEvent: (event) => {
+        if (event.type === "snapshot")
+          f.publish([...event.snapshot.parts], event.snapshot.streaming);
+      },
+    });
+    const initial = { ...runtimeSnapshot, streaming: true, parts: projected("Checking a log,") };
+    controller.project(initial);
+    const partial = "Checking a log, the current theory is";
+    const delta = projected(partial);
+    controller.updateLiveParts(delta, 1);
+    if (schedule === "streamed") {
+      f.publish(initial.parts, true);
+      f.publish(delta, true);
+    }
+    await controller.abort();
+    await controller.waitForStop();
+    f.publish([...controller.project(initial).parts]);
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(document.body.textContent).toContain(partial);
+    expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual([]);
+  },
+);
+it.each(["streamed", "settled"])(
+  "announces the first sentence of the latest trusted original once, never the second slot (%s)",
+  async (schedule) => {
+    using f = cakeChatVoiceFixture({ project: true });
+    await f.enter();
+    vi.useFakeTimers();
+    const timestamp = Date.now();
+    const project = (live: boolean) =>
+      partsFromMessage(
+        {
+          role: "assistant",
+          timestamp,
+          content: [
+            { type: "text", text: "Startup takes two seconds." },
+            { type: "text", text: "Full diagnostic evidence." },
+          ],
+        },
+        live ? "live" : "saved",
+        live,
+        live ? undefined : "finding",
+      ).map((part) => ({ ...part, backgroundInputId: "worker" }));
+    if (schedule === "streamed") {
+      f.publish(project(true), true);
+      await act(async () => vi.advanceTimersByTimeAsync(800));
+      expect(f.synthesize).not.toHaveBeenCalled();
+    }
+    f.publish(project(false));
+    await act(async () => vi.advanceTimersByTimeAsync(800));
+    f.publish(project(false));
+    await act(async () => vi.advanceTimersByTimeAsync(800));
+    expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual([
+      "Startup takes two seconds.",
+    ]);
+    expect(document.body.textContent).toContain("Full diagnostic evidence.");
   },
 );
 it("does not announce unsolicited integration results from snapshots or live updates", async () => {

@@ -99,6 +99,32 @@ it("protects ordinary multiline prose through every inline display split and inc
     { text: "Use `[[cake:display]]` here." },
   ]);
 });
+it("retains the order of text, thoughts and tools at all two-gap display marker cuts", () => {
+  const marker = "[[cake:display]]";
+  const text = (text: string) => ({ type: "text", text });
+  const thinking = { type: "thinking", thinking: "Consider" };
+  const tool = { type: "toolCall", id: "search", name: "read", arguments: {} };
+  for (let i = 0; i <= marker.length; i++) {
+    for (let j = i; j <= marker.length; j++) {
+      const content = [
+        text("Plain prose. " + marker.slice(0, i)),
+        thinking,
+        text(marker.slice(i, j)),
+        tool,
+        text(marker.slice(j) + " Private details."),
+      ];
+      for (const live of [true, false]) {
+        const parts = partsFromMessage({ role: "assistant", content }, "message", live);
+        expect(parts.map((part) => part.kind)).toEqual(["text", "reasoning", "tool", "text"]);
+        expect(parts[0]).toMatchObject({ text: expect.stringMatching(/^Plain prose\.\s*$/) });
+        expect(parts[3]).toMatchObject({
+          text: expect.stringMatching(/^\s*Private details\.$/),
+          voiceLine: "display",
+        });
+      }
+    }
+  }
+});
 it("does not expose a redundant display header split across deltas", () => {
   const prefix = "[[cake:answer]] Yes.\n\n";
   const marker = "[[cake:display]]";

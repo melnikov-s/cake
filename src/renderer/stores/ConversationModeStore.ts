@@ -10,6 +10,7 @@ import { encodePcm, type Microphone, type MicrophoneCapture } from "../dictation
 import { openSpeechCapture } from "../dictation/speech-capture";
 import type { ProvisionalTextSpan } from "../dictation/provisional-text";
 import type { SpeechPlayback } from "../speech/playback";
+import { speechProjection } from "../speech/speech-projection";
 import { takeSpokenPhrases } from "../speech/spoken-text";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 import { VoiceReplyProgress, type VoicePhrase } from "../speech/voice-reply-progress";
@@ -89,7 +90,7 @@ type TextPart = Extract<UiPart, { kind: "text" }>;
 
 function speakableText(part: TextPart) {
   const newline = part.voiceLine ? part.text.indexOf("\n") : -1;
-  return part.text.slice(0, newline < 0 ? part.speechEnd : newline);
+  return part.text.slice(0, part.speechEnd).slice(0, newline < 0 ? undefined : newline);
 }
 
 function reportSummary(part: TextPart) {
@@ -786,7 +787,13 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         (part.kind === "skill" || (part.kind === "text" && part.role === "user")) &&
         this.users.has(part.renderKey ?? part.entryId ?? part.id),
     );
-    for (const [index, part] of parts.entries()) {
+    const projected = speechProjection(
+      parts,
+      (key) =>
+        this.phase === "active" &&
+        (!this.cursors.has(key) || this.replies.has(key) || !!this.cursors.get(key)?.background),
+    );
+    for (const [index, part] of projected.entries()) {
       if (part.originalHistory || part.sideChatImport) continue;
       if (
         part.kind === "skill" ||
@@ -832,12 +839,12 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         }
         if (this.cursors.get(key)?.background === background) {
           const previous = finals.get(background);
-          // Display details can share the settled message with its spoken
-          // finding. A new message, even a silent one, always supersedes it.
+          // Choose the latest original, but only its first text slot. Later
+          // slots are details, not replacements. A failed slot vetoes the whole
+          // original, and a new (even silent) original supersedes the old one.
           if (
             !part.entryId ||
             previous?.entryId !== part.entryId ||
-            part.voiceLine !== "display" ||
             part.incompleteResponse ||
             part.status !== "complete"
           )

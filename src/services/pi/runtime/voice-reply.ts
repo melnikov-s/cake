@@ -1,17 +1,20 @@
 import { textFromContent } from "./tool-projection";
 import { visibleTaskAttributionContent } from "./task-attribution-presentation";
-import { maskCodeSpans } from "../../../utils/speech-code";
+import {
+  maskCodeSpans,
+  trailingVoicePrefix as trailingPrefix,
+  voiceChannels as channels,
+} from "../../../utils/speech-code";
 import type { UiPart } from "../../../contracts/conversations/session-contract";
 
 type VoiceText = Pick<Extract<UiPart, { kind: "text" }>, "text" | "voiceLine" | "speechEnd">;
-const channels = ["answer", "ack", "display", "result"] as const;
 const display = "[[cake:display]]";
 
 // A second header can follow prose without a newline. Keep literal examples
 // inside code, and withhold unfinished controls until the next delta.
 function markedText(text: string) {
   const body = /^[^\n]*\n\s*/.exec(text)?.[0].length ?? text.length;
-  const prose = maskCodeSpans(text);
+  const prose = maskCodeSpans(text, []);
   const last = trailingPrefix(prose);
   if (last >= 0 && last <= body) text = text.slice(0, last);
   return text.replace(
@@ -23,42 +26,66 @@ function markedText(text: string) {
   );
 }
 
-function trailingPrefix(prose: string) {
-  const bracket = prose.lastIndexOf("[");
-  if (bracket < 0) return -1;
-  const last = prose[bracket - 1] === "[" ? bracket - 1 : bracket;
-  const suffix = prose.slice(last);
-  return channels.some((channel) => {
-    const marker = `[[cake:${channel}]]`;
-    return suffix.length < marker.length && marker.startsWith(suffix);
-  })
-    ? last
-    : -1;
+/** Build one lexical view of the original. Reasoning and tools stay in place;
+ * they are neither speech nor a reason to reset a code span or split a header. */
+function textRuns(blocks: readonly unknown[]) {
+  const runs: { first: number; offsets: number[]; end: number }[] = [];
+  let text = "";
+  for (const [index, block] of blocks.entries()) {
+    if (!block || typeof block !== "object" || !("type" in block) || block.type !== "text")
+      continue;
+    let run = runs.at(-1);
+    if (!run || run.first + run.offsets.length !== index) {
+      run = { first: index, offsets: [], end: text.length };
+      runs.push(run);
+    }
+    run.offsets.push(text.length);
+    if ("text" in block && typeof block.text === "string") text += block.text;
+    run.end = text.length;
+  }
+  return {
+    runs,
+    text,
+    masked: maskCodeSpans(
+      text,
+      runs.flatMap((run) => run.offsets),
+    ),
+  };
 }
 
-/** Provider slots can split either a leading channel or a display boundary
- * inside ordinary prose. Look for both on the joined run, but keep the keys
- * and streaming cursors of all plain slots preceding the affected slot. */
+/** A marker can be interrupted by several non-text blocks. Give just the
+ * control characters to the run where the marker ends, never moving prose. */
+function alignHeader(masked: string, end: number) {
+  const window = Math.max(0, end - display.length);
+  const partial = trailingPrefix(masked.slice(window, end));
+  if (partial < 0) return end;
+  const start = window + partial;
+  return channels.some((name) => {
+    const marker = `[[cake:${name}]]`;
+    return masked.startsWith(marker, start) || marker.startsWith(masked.slice(start));
+  })
+    ? start
+    : end;
+}
+
 export function projectVoiceLines(blocks: readonly unknown[], streaming: boolean) {
   const projected = new Map<number, VoiceText>();
+  const { runs, text, masked } = textRuns(blocks);
   let marked = false;
-  for (let i = 0; i < blocks.length;) {
-    const first = i;
-    const starts: number[] = [];
-    let raw = "";
-    while (i < blocks.length) {
-      const block = blocks[i];
-      if (!block || typeof block !== "object" || !("type" in block) || block.type !== "text") break;
-      starts.push(raw.length);
-      if ("text" in block && typeof block.text === "string") raw += block.text;
-      i++;
-    }
-    if (i === first) {
-      i++;
-      continue;
+  let from = 0;
+  for (const { first, offsets, end: originalEnd } of runs) {
+    const to = originalEnd === text.length ? originalEnd : alignHeader(masked, originalEnd);
+    const raw = text.slice(from, to);
+    const prose = masked.slice(from, to);
+    const starts = offsets.map((offset, slot) => (slot === 0 ? 0 : Math.min(offset, to) - from));
+    from = to;
+    if (to < originalEnd) {
+      for (const [slot, offset] of offsets.entries()) {
+        if ((offsets[slot + 1] ?? originalEnd) > to)
+          projected.set(first + slot, { text: text.slice(offset, to) });
+      }
     }
     if (!marked && !raw.includes("[")) continue;
-    const prose = maskCodeSpans(raw);
     const boundary = prose.indexOf(display);
     const partial = trailingPrefix(prose);
     const end = boundary < 0 ? partial : boundary;
@@ -102,14 +129,20 @@ export function projectVoiceLines(blocks: readonly unknown[], streaming: boolean
       if (marked && offset < next) break;
     }
     if (!reply && marked) reply = { text: raw, voiceLine: "display" };
-    // Keep a literal example split across slots inside the same code span for
-    // both Markdown and the speech scanner, without interpreting it as a tag.
-    if (!reply && starts.length > 1 && raw.includes("[[cake:") && !prose.includes("[[cake:"))
+    // Render split inline examples together. Keep fence slots separate:
+    // their edges may be the only line breaks around a code block.
+    if (
+      !reply &&
+      starts.length > 1 &&
+      raw.includes("[[cake:") &&
+      !prose.includes("[[cake:") &&
+      !/(```|~~~)/.test(raw)
+    )
       reply = { text: raw };
     if (!reply) continue;
     if (reply.voiceLine || reply.speechEnd !== undefined) marked = true;
     projected.set(index, reply);
-    for (let j = index + 1; j < i; j++) projected.set(j, { text: "" });
+    for (let j = index + 1; j < first + starts.length; j++) projected.set(j, { text: "" });
   }
   return projected;
 }
