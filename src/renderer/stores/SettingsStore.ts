@@ -56,9 +56,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
     let managingIntegrations = false;
     this.effect(() => {
       const page = this.props.visible() ? this.activePage : undefined;
-      const needsPluginNames =
-        page === "cake-chat" &&
-        this.modelPresets.presets.some((preset) => (preset.integration ?? "pi") !== "pi");
+      const needsPluginNames = page === "cake-chat" && this.hasIntegrationModelChoice;
       // Page entry owns refresh; request state must not retrigger activation.
       untracked(() => {
         // Keep the installer open for a reinstall, but don't reopen a hidden section next visit.
@@ -89,6 +87,14 @@ export class SettingsStore extends Store<SettingsStoreProps> {
         }
       });
     });
+  }
+
+  private get hasIntegrationModelChoice() {
+    const worker = this.cakeChat.preferences.subagentDefaultModel;
+    return (
+      (worker?.source === "model" && (worker.model.integration ?? "pi") !== "pi") ||
+      this.modelPresets.presets.some((preset) => (preset.integration ?? "pi") !== "pi")
+    );
   }
 
   activePage: SettingsPageId = "models";

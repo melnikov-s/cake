@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -7,7 +7,8 @@ import { defaultAssistantPreferences } from "../../../src/contracts/cake-chats/c
 import { defaultCakeChatPreferences } from "../../../src/contracts/cake-chats/cake-chat-preferences";
 import type { Client } from "../../../src/renderer/client/Client";
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
-import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-fixture";
+import { configurationModel } from "./chat-configuration-workflow-fixture";
 
 afterEach(cleanup);
 it("persists the active context limit, memory budget and dedicated instructions through the real Settings workflow", async () => {
@@ -226,6 +227,160 @@ it("limits summaries to permanent-chat presets while allowing named integrations
   } finally {
     view.unmount();
   }
+});
+
+it("picks an explicit worker integration and options without exposing it to summaries or reusing colliding model IDs", async () => {
+  const user = userEvent.setup();
+  const pi = { id: "pi", name: "Pi", builtin: true };
+  const plugin = { id: "other", name: "Other engine", builtin: false };
+  const local = configurationModel({ name: "Local model" });
+  const remote = configurationModel({
+    ...local,
+    integration: plugin.id,
+    name: "Remote model",
+    options: [{ id: "tone", label: "Tone", type: "select", choices: ["brief", "long"] }],
+  });
+  const discover = vi.fn(async () => [pi, plugin]);
+  const list = vi.fn(async () => [local, remote]);
+  const save = vi.fn<Client["workspaces"]["setCakeChatPreferences"]>(
+    async (cakeChatPreferences) => ({ ...defaultApplicationState(), cakeChatPreferences }),
+  );
+  using fixture = createRendererStoreFixture({
+    client: {
+      integrationPlugins: { list: discover, remove: async () => [pi] },
+      models: { list, coordinatorList: async () => [local, remote] },
+      workspaces: { setCakeChatPreferences: save },
+    },
+  });
+  const settings = fixture.root.settingsStore;
+  settings.applyApplicationState(0, defaultApplicationState());
+  settings.selectPage("cake-chat");
+  fixture.root.navigationStore.showSettings();
+  using _view = unmountOnDispose(render(<SettingsPage settings={settings} />));
+  await user.selectOptions(screen.getByLabelText("Summarization model"), "model");
+  const summary = screen.getByRole("button", { name: "Summarization model configuration" });
+  await user.click(summary);
+  expect(await screen.findByRole("button", { name: /Local model/ })).toBeDefined();
+  expect(screen.queryByLabelText("Integration")).toBeNull();
+  expect(discover).not.toHaveBeenCalled();
+  await user.keyboard("{Escape}");
+
+  const worker = screen.getByLabelText("Subagent default model");
+  await user.selectOptions(worker, "model");
+  const trigger = screen.getByRole("button", { name: "Subagent default model configuration" });
+  await user.click(trigger);
+  expect(list).not.toHaveBeenCalled();
+  await user.selectOptions(await screen.findByLabelText("Integration"), plugin.id);
+  expect(await screen.findByRole("button", { name: /Remote model/ })).toBeDefined();
+  expect(screen.queryByRole("button", { name: /Local model/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: /Remote model/ }));
+  await user.selectOptions(screen.getByLabelText("Tone"), "brief");
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Apply" }));
+  const model = {
+    provider: remote.provider,
+    modelId: remote.id,
+    integration: plugin.id,
+    options: { tone: "brief" },
+    thinkingLevel: "off",
+    fastMode: false,
+  };
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      { ...defaultCakeChatPreferences(), subagentDefaultModel: { source: "model", model } },
+      expect.anything(),
+    ),
+  );
+  expect(trigger.textContent).toContain(plugin.name);
+  await user.click(summary);
+  expect(screen.queryByLabelText("Integration")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Remote model/ })).toBeNull();
+  await user.keyboard("{Escape}");
+
+  await user.click(trigger);
+  await user.selectOptions(screen.getByLabelText("Integration"), "pi");
+  await user.click(screen.getByRole("button", { name: /Local model/ }));
+  expect(screen.queryByLabelText("Tone")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(trigger.textContent).toContain(plugin.name);
+  expect(save).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    await fixture.root.modelCatalogStore.integrations.change({ id: plugin.id });
+  });
+  expect(within(worker).getByRole("option", { selected: true })).toHaveProperty("disabled", true);
+  expect(within(worker).getByRole("option", { selected: true }).textContent).toContain(
+    "unavailable",
+  );
+  expect(save).toHaveBeenCalledTimes(1);
+  await user.selectOptions(worker, "model");
+  await user.click(screen.getByRole("button", { name: "Subagent default model configuration" }));
+  expect(screen.queryByLabelText("Integration")).toBeNull();
+  await user.click(screen.getByRole("button", { name: /Local model/ }));
+  await user.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenLastCalledWith(
+      {
+        ...defaultCakeChatPreferences(),
+        subagentDefaultModel: {
+          source: "model",
+          model: {
+            provider: local.provider,
+            modelId: local.id,
+            thinkingLevel: "off",
+            fastMode: false,
+          },
+        },
+      },
+      expect.anything(),
+    ),
+  );
+});
+
+it("restores an explicit worker owner without presets and never implies an empty catalog changed the default", async () => {
+  const user = userEvent.setup();
+  const pi = { id: "pi", name: "Pi", builtin: true };
+  const plugin = { id: "other", name: "Other engine", builtin: false };
+  const save = vi.fn<Client["workspaces"]["setCakeChatPreferences"]>();
+  const list = vi.fn(async () => [configurationModel()]);
+  using fixture = createRendererStoreFixture({
+    client: {
+      integrationPlugins: { list: async () => [pi, plugin] },
+      models: { list },
+      workspaces: { setCakeChatPreferences: save },
+    },
+  });
+  const settings = fixture.root.settingsStore;
+  settings.applyApplicationState(0, {
+    ...defaultApplicationState(),
+    cakeChatPreferences: {
+      ...defaultCakeChatPreferences(),
+      subagentDefaultModel: {
+        source: "model",
+        model: {
+          integration: plugin.id,
+          provider: "custom",
+          modelId: "saved",
+          thinkingLevel: "off",
+          fastMode: false,
+        },
+      },
+    },
+  });
+  settings.selectPage("cake-chat");
+  fixture.root.navigationStore.showSettings();
+  using _view = unmountOnDispose(render(<SettingsPage settings={settings} />));
+  const trigger = await screen.findByRole("button", {
+    name: "Subagent default model configuration",
+  });
+  expect(trigger.textContent).toContain(plugin.name);
+  expect(trigger.textContent).toContain("saved");
+  expect(list).not.toHaveBeenCalled();
+  await user.click(trigger);
+  await user.click(screen.getByRole("button", { name: "Change model" }));
+  expect(screen.getByText("No matching models")).toBeDefined();
+  expect(screen.queryByText("Using the integration default")).toBeNull();
+  expect(save).not.toHaveBeenCalled();
 });
 
 it("never shows a reassigned summary model as Pi or offers a removed owner's preset to subagents", async () => {

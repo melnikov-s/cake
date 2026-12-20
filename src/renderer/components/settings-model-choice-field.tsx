@@ -11,6 +11,7 @@ import {
   type CakeModelChoice,
 } from "../../contracts/model-presets/cake-model-selection";
 import type { SettingsStore } from "../stores/SettingsStore";
+import { IntegrationChoice } from "./integration-choice";
 import { integrationName } from "./settings-model-eligibility";
 import { ModelPicker } from "./model-picker";
 import { Select } from "./ui/select";
@@ -53,20 +54,32 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   const utility = settings.utilityModel.model;
   // "Specific model" needs a picked model before it can be saved.
   const [choosingModel, setChoosingModel] = useState(false);
-  const pluginModel =
+  const unavailableModel =
     stored.source === "model" &&
     (summary
       ? !isCoordinatorSelection(stored.model, settings.modelPresets)
-      : !isPiSelection(stored.model))
+      : catalog.integrations.unavailable(stored.model.integration, true))
       ? stored.model
       : undefined;
-  const piModel = stored.source === "model" && !pluginModel ? stored.model : undefined;
+  const specific = stored.source === "model" && !unavailableModel ? stored.model : undefined;
+  // Browsing another owner must not save a default or reuse matching IDs from the previous owner.
+  const [browsing, setBrowsing] = useState<string>();
+  const owner = browsing ?? specific?.integration ?? "pi";
+  const plugin = owner !== "pi";
+  const selected = (specific?.integration ?? "pi") === owner ? specific : undefined;
+  const pluginGroups =
+    plugin && catalog.integrations.available(owner) ? catalog.groupsFor(owner) : [];
+  const showIntegration = !summary && catalog.integrations.hasCustom;
+  const loadOwner = (id: string) => {
+    if (id === "pi") void catalog.coordinator.ensureLoaded();
+    else void catalog.ensureLoaded();
+  };
   const value = choosingModel
     ? "model"
     : stored.source === "preset"
       ? `${PRESET_PREFIX}${stored.presetId}`
-      : pluginModel
-        ? "plugin-model"
+      : unavailableModel
+        ? "unavailable-model"
         : stored.source;
   const missingPresetId =
     stored.source === "preset" && !presets.some((preset) => preset.id === stored.presetId)
@@ -91,7 +104,7 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
       case "utility":
         return void store.setModelChoice(setting, { source: next });
       case "model":
-        if (!piModel) setChoosingModel(true);
+        if (!specific) setChoosingModel(true);
         return;
     }
   };
@@ -170,31 +183,62 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
                 : "Deleted preset"}
             </option>
           )}
-          {pluginModel && (
-            <option value="plugin-model" disabled>
+          {unavailableModel && (
+            <option value="unavailable-model" disabled>
               {summary
                 ? "Model unavailable for permanent chats"
                 : !catalog.integrations.loaded && !catalog.integrations.error
-                  ? pluginModel.modelId || "Specific model…"
-                  : `${integrationName(catalog, pluginModel.integration)} · ${pluginModel.modelId || "Integration default"}`}
+                  ? unavailableModel.modelId || "Specific model…"
+                  : `${integrationName(catalog, unavailableModel.integration)} · ${unavailableModel.modelId || "Integration default"} (unavailable)`}
             </option>
           )}
-          <option value="model">
-            {!summary && catalog.integrations.hasCustom ? "Specific Pi model…" : "Specific model…"}
-          </option>
+          <option value="model">Specific model…</option>
         </Select>
         {value === "model" && (
           <ModelPicker
             ariaLabel={`${label} configuration`}
             placeholder="Choose model"
-            groups={() => settings.providers.catalog.coordinatorModelsByProvider}
-            onOpen={() => void settings.providers.catalog.coordinator.ensureLoaded()}
-            error={settings.providers.catalog.coordinator.error?.message}
-            value={piModel}
-            currentModelName={piModel?.modelId}
+            groups={() => (plugin ? pluginGroups : catalog.coordinatorModelsByProvider)}
+            onOpen={() => {
+              if (!summary && !catalog.integrations.loaded) void catalog.integrations.load();
+              loadOwner(owner);
+            }}
+            onOpenChange={(open) => {
+              if (!open) setBrowsing(undefined);
+            }}
+            // Browsing an empty catalog does not apply the integration's default.
+            integrationOptions={pluginGroups.length > 0}
+            configureOptions={plugin}
+            ownerLabel={showIntegration ? integrationName(catalog, owner) : undefined}
+            integrationChoice={(showModels) =>
+              showIntegration && (
+                <IntegrationChoice
+                  integrations={catalog.integrations}
+                  value={owner}
+                  onChange={(next) => {
+                    showModels();
+                    setBrowsing(next);
+                    loadOwner(next);
+                  }}
+                />
+              )
+            }
+            error={
+              plugin
+                ? (catalog.catalogs.find((info) => info.integration === owner)?.error ??
+                  catalog.error?.message)
+                : catalog.coordinator.error?.message
+            }
+            value={selected}
+            currentModelName={
+              selected?.modelId || (selected && plugin ? "Integration default" : undefined)
+            }
             onSelect={(model) => {
               setChoosingModel(false);
-              void store.setModelChoice(setting, { source: "model", model });
+              void store.setModelChoice(setting, {
+                source: "model",
+                model: plugin ? { ...model, integration: owner } : model,
+              });
             }}
           />
         )}
