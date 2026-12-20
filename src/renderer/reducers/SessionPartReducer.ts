@@ -31,7 +31,7 @@ export function messageSnapshotChanges(
   ownerId: string,
   currentParts: readonly Message[],
 ): Snapshot<Message>[] {
-  const snapshots = messageSnapshots(parts, ownerId);
+  const snapshots = messageSnapshots(parts, ownerId, currentParts.length > 0);
   if (!currentParts.length) return snapshots;
   const currentById = new Map(currentParts.map((part) => [part.id, part]));
   for (const [index, snapshot] of snapshots.entries()) {
@@ -53,6 +53,7 @@ export function messageSnapshotChanges(
 export function messageSnapshots(
   parts: ReadonlyArray<typeof uiPartSchema.Type>,
   ownerId: string,
+  resetPresentation = true,
 ): Snapshot<Message>[] {
   return systemPromptBaselineFirst(parts).map((part): Snapshot<Message> => {
     const identity = { id: projectionId(ownerId, part.id), partKey: part.id };
@@ -65,13 +66,20 @@ export function messageSnapshots(
         // Reused Models need an explicit reset when JSON omits presentation metadata.
         renderAs: part.renderAs,
         requestedAt: part.requestedAt,
-        voiceLine: part.voiceLine,
-        backgroundInputId: part.backgroundInputId,
-        incompleteResponse: part.incompleteResponse,
+        // Cold rows already get present voice and topic metadata via fields.
+        // Only reused rows need explicit clears for omitted optional keys.
+        ...(resetPresentation
+          ? {
+              voiceLine: part.voiceLine,
+              speechEnd: part.speechEnd,
+              backgroundInputId: part.backgroundInputId,
+              incompleteResponse: part.incompleteResponse,
+              topicTitle: part.topicTitle,
+            }
+          : null),
         responseToTurnIds: part.responseToTurnIds,
         taskTodoId: part.taskTodoId,
         taskAttributionPending: part.taskAttributionPending,
-        topicTitle: part.topicTitle,
         // SAFETY: runtime-validated JSON; Snapshot distributes heterogeneous
         // JSON arrays into homogeneous arrays, but its codec preserves them.
         subagentReport: subagentReport as Snapshot<Message>["subagentReport"],

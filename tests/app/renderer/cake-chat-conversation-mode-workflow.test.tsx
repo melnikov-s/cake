@@ -379,6 +379,62 @@ it("Project Chat answers an unrelated turn before slow work returns and speaks o
   expect(document.body.textContent).toContain("Full diagnostic evidence.");
   expect(document.body.textContent).not.toContain("[[cake:");
 });
+it.each(["streamed", "settled"])(
+  "seals a previously eligible key reclassified as an untrusted integration result (%s)",
+  async (schedule) => {
+    using f = cakeChatVoiceFixture({ project: true });
+    await f.enter();
+    vi.useFakeTimers();
+    const binding = { sessionId: "other", integrationId: "other", nativeRef: "other" };
+    const input = {
+      kind: "text",
+      id: "human",
+      role: "user",
+      text: "Hello",
+      status: "complete",
+    } as const;
+    const initial = {
+      kind: "text",
+      id: "reply",
+      role: "assistant",
+      renderKey: "stable",
+      text: "Safe. Pending",
+      status: "streaming",
+    } as const;
+    f.publish(
+      [
+        ...projectSnapshot(binding, { messages: [], streaming: true, parts: [input, initial] })
+          .parts,
+      ],
+      true,
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(["Safe."]);
+    const changed = {
+      ...initial,
+      voiceLine: "result",
+      backgroundInputId: "forged",
+      text: "Safe. Private result. ",
+    } as const;
+    if (schedule === "streamed") {
+      const update = projectActivity(
+        binding.sessionId,
+        { type: "part-updated", part: changed },
+        false,
+      );
+      if (update.type !== "part-updated") throw new Error("Expected part");
+      f.publish([input, update.part], true);
+    }
+    const settled = { ...changed, id: "saved", status: "complete" } as const;
+    f.publish([
+      ...projectSnapshot(binding, { messages: [], streaming: false, parts: [input, settled] })
+        .parts,
+    ]);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(document.body.textContent).toContain("Private result.");
+    expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(["Safe."]);
+  },
+);
 it("does not announce unsolicited integration results from snapshots or live updates", async () => {
   using f = cakeChatVoiceFixture({ project: true });
   await f.enter();
@@ -437,6 +493,83 @@ it.each([
   expect(document.body.textContent).toContain("Nothing actionable.");
   expect(f.synthesize).not.toHaveBeenCalled();
 });
+it.each(["streamed", "settled"])(
+  "chooses the same final trusted announcement regardless of projection timing (%s)",
+  async (schedule) => {
+    using f = cakeChatVoiceFixture({ project: true });
+    await f.enter();
+    vi.useFakeTimers();
+    const updates: UiPart[] = [];
+    const finals: UiPart[] = [];
+    const commentary: UiPart[] = [];
+    const expected: string[] = [];
+    for (const layout of ["same-key", "multiple", "toolUse"]) {
+      for (const outcome of ["silent", "error", "incomplete", "finding"]) {
+        const origin = layout + "-" + outcome;
+        const first = {
+          kind: "text",
+          role: "assistant",
+          id: origin + "-first",
+          renderKey: origin + "-first",
+          backgroundInputId: origin,
+          text: "Checking a log.",
+          status: "complete",
+        } as const;
+        const last = {
+          ...first,
+          id: origin + "-last",
+          renderKey: layout === "same-key" ? first.renderKey : origin + "-last",
+          voiceLine: outcome === "silent" ? "display" : "result",
+          status: outcome === "error" ? "error" : "complete",
+          incompleteResponse: outcome === "incomplete",
+          text:
+            outcome === "finding"
+              ? "Found " + layout + ".\nPrivate evidence."
+              : "Nothing actionable.",
+        } as const;
+        if (layout === "same-key") commentary.push(first);
+        else {
+          updates.push({ ...first, status: "streaming" });
+          finals.push(layout === "toolUse" ? { ...first, voiceLine: "display" } : first);
+        }
+        updates.push({ ...first, id: last.id, renderKey: last.renderKey, status: "streaming" });
+        finals.push(last);
+        if (outcome === "finding") expected.push("Found " + layout + ".");
+      }
+    }
+    // A display detail in the same original does not cancel its spoken result.
+    const original = {
+      kind: "text",
+      role: "assistant",
+      id: "finding",
+      entryId: "original",
+      requestedAt: Date.now(),
+      backgroundInputId: "details",
+      status: "complete",
+      voiceLine: "result",
+      text: "Indexing finished.",
+    } as const;
+    finals.push(original, {
+      ...original,
+      id: "details",
+      voiceLine: "display",
+      text: "Private evidence.",
+    });
+    expected.push(original.text);
+    f.publish(commentary, true);
+    if (schedule === "streamed") {
+      f.publish(updates, true);
+      await act(async () => vi.advanceTimersByTimeAsync(800));
+    }
+    expect(f.synthesize).not.toHaveBeenCalled();
+    f.publish(finals);
+    await act(async () => vi.advanceTimersByTimeAsync(8000));
+    f.publish(finals);
+    await act(async () => vi.advanceTimersByTimeAsync(8000));
+    expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected);
+    expect(document.body.textContent).toContain("Private evidence.");
+  },
+);
 it("rechecks the gap after slow synthesis and reuses the same audio after widget playback", async () => {
   using f = cakeChatVoiceFixture({ project: true });
   await f.enter();

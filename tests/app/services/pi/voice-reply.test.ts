@@ -64,6 +64,41 @@ it("keeps adjacent display details below the spoken line for every prefix split"
     partsFromMessage(slots(["Plain prose.", "[[ca", "ke:display]] Details."]), "a"),
   ).toMatchObject([{ text: "Plain prose." }, { text: "Details.", voiceLine: "display" }]);
 });
+it("protects ordinary multiline prose through every inline display split and incomplete prefix", () => {
+  const prefix = "First line.\nPlain prose. ";
+  const marker = "[[cake:display]]";
+  const project = (slots: string[], streaming: boolean) =>
+    partsFromMessage(
+      durableAnswer(
+        "",
+        slots.map((text) => ({ type: "text", text })),
+      ),
+      "a",
+      streaming,
+    );
+  for (const streaming of [true, false]) {
+    for (let i = 1; i <= marker.length; i++) {
+      const start = prefix + marker.slice(0, i);
+      const end = marker.slice(i) + " Private details.";
+      for (const slots of [[start + end], [start, end]]) {
+        expect(project(slots, streaming)).toMatchObject([
+          {
+            text: prefix + "\nPrivate details.",
+            speechEnd: prefix.length,
+          },
+        ]);
+      }
+      const part = project([start], streaming)[0];
+      if (part?.kind !== "text") throw new Error("Missing prose");
+      expect(part.text.slice(0, part.speechEnd)).toBe(prefix);
+    }
+  }
+  const code = "Use `[[cake:display]]` here.\n~~~\n[[cake:display]] example\n~~~\nEnd.";
+  expect(project([code], false)).toMatchObject([{ text: code }]);
+  expect(project(["Use `", "[[cake:display]]", "` here."], true)).toMatchObject([
+    { text: "Use `[[cake:display]]` here." },
+  ]);
+});
 it("does not expose a redundant display header split across deltas", () => {
   const prefix = "[[cake:answer]] Yes.\n\n";
   const marker = "[[cake:display]]";

@@ -1133,6 +1133,55 @@ describe("Project Session conversation mode", () => {
     expect(document.body.textContent).not.toContain("[[cake:");
     expect(f.synthesize.mock.calls.map(([input]) => input.text)).toEqual(["Summary."]);
   });
+  it.each(["streamed", "settled"])(
+    "never synthesizes inline display details after ordinary prose (%s)",
+    async (schedule) => {
+      using f = fixture();
+      await f.enter();
+      const base = Date.now();
+      const marker = "[[cake:display]]";
+      const parts: UiPart[] = [consumed()];
+      const spoken: string[] = [];
+      const answer = (n: number, slots: string[], live: boolean) =>
+        partsFromMessage(
+          {
+            role: "assistant",
+            timestamp: base + n,
+            content: slots.map((text) => ({ type: "text", text })),
+          },
+          live ? "live" : "saved-" + n,
+          live,
+          live ? undefined : String(n),
+        );
+      for (let n = 0; n <= marker.length + 1; n++) {
+        const prefix = "Plain prose " + n + ". ";
+        const start = prefix + marker.slice(0, n);
+        const end = marker.slice(n) + " Private details. Other secrets. ";
+        if (schedule === "streamed") {
+          f.publish([...parts, ...answer(n, [start], true)]);
+          f.publish([
+            ...parts,
+            ...answer(n, n > marker.length ? [start + end] : [start, end], true),
+          ]);
+        }
+        parts.push(...answer(n, n > marker.length ? [start + end] : [start, end], false));
+        spoken.push(prefix.trim());
+        f.publish(parts);
+      }
+      parts.push(
+        ...answer(
+          100,
+          ["First line.\nUse `[[cake:display]]` here. [[cake:display]] Private details."],
+          false,
+        ),
+      );
+      f.publish(parts);
+      spoken.push("First line.", "Use here.");
+      await waitFor(() => expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(spoken));
+      expect(document.body.textContent).toContain("Private details.");
+      expect(document.body.textContent).toContain("[[cake:display]]");
+    },
+  );
   it("reports the partially played acknowledgement, not a later answer already synthesized ahead", async () => {
     const buffers: ((duration: number, gap: number) => void)[] = [];
     using f = fixture({

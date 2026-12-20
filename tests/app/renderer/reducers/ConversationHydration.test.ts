@@ -98,6 +98,27 @@ it("measures bounded cold, repeated, changed and reopened snapshot hydration", (
   }
 });
 
+it("hydrates voice boundaries on cold rows and clears absent metadata on reused originals", () => {
+  const initial = conversationHydrationFixture(4);
+  const answer = initial.parts[3];
+  if (answer?.kind !== "text") throw new Error("Missing assistant answer");
+  using model = Conversation.create({ sessionId: initial.sessionId });
+  const metadata = {
+    ...answer,
+    speechEnd: 8,
+    voiceLine: "result" as const,
+    backgroundInputId: "report",
+    incompleteResponse: true,
+    topicTitle: null,
+  };
+  applyConversationSnapshot(model, { ...initial, parts: [...initial.parts.slice(0, 3), metadata] });
+  const row = model.parts[3];
+  expect(row?.value).toMatchObject(metadata);
+  applyConversationSnapshot(model, initial);
+  expect(model.parts[3]).toBe(row);
+  expect(row?.value).toEqual(answer);
+});
+
 it("matches full hydration, keyed identity and notifications through authoritative replacements", () => {
   using model = Conversation.create({ sessionId: "hydration" });
   using reference = Conversation.create({ sessionId: "hydration" });

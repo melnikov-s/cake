@@ -344,6 +344,8 @@ export const uiPartSchema = Schema.Union([
     renderKey: Schema.optional(stringRange(1, 256)),
     /** First line of this assistant part only. Unmarked prose uses ordinary speech filtering. */
     voiceLine: Schema.optionalKey(Schema.Literals(["answer", "ack", "result", "display"])),
+    /** End of ordinary speakable prose before an inline display-only suffix. */
+    speechEnd: Schema.optionalKey(nonNegativeInt),
     /** Original automatic input owning this response, across tools, snapshots and pages. */
     backgroundInputId: Schema.optionalKey(stringRange(1, 256)),
     incompleteResponse: Schema.optionalKey(Schema.Boolean),

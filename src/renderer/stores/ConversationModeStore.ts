@@ -85,6 +85,25 @@ export const ConversationModeContext = createContext<ConversationModeStore | und
 // Microphone PCM is 16 kHz. Preferences are captured once per voice-mode entry.
 // Three 256 ms detector frames keep progressive recognition close to its existing 800 ms cadence.
 const RECOGNITION_BATCH_SAMPLES = 12_288;
+type TextPart = Extract<UiPart, { kind: "text" }>;
+
+function speakableText(part: TextPart) {
+  const newline = part.voiceLine ? part.text.indexOf("\n") : -1;
+  return part.text.slice(0, newline < 0 ? part.speechEnd : newline);
+}
+
+function reportSummary(part: TextPart) {
+  if (
+    part.status !== "complete" ||
+    part.incompleteResponse ||
+    part.voiceLine === "ack" ||
+    part.voiceLine === "display"
+  )
+    return;
+  const summary = takeSpokenPhrases(speakableText(part), 0, true).phrases[0];
+  return summary && summary.length <= 320 ? summary : undefined;
+}
+
 type ReportPhrase = VoicePhrase & {
   origin: string;
   expires: number;
@@ -141,7 +160,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private outputWake: (() => void) | undefined;
   private readonly phrases: (VoicePhrase | ReportPhrase)[] = observable([]);
   private readonly reports: ReportPhrase[] = observable([]);
-  private readonly announced = observable(new Set<string>());
+  private readonly closedReports = observable(new Set<string>());
   private readonly submissions: VoiceTrace[] = observable([]);
   private submitting: VoiceTrace | undefined;
   private currentTrace: VoiceTrace | undefined;
@@ -150,7 +169,9 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private played: VoiceReplyProgress | undefined;
   private foregroundStreaming = false;
   private readonly replies = observable(new Map<string, VoiceReplyProgress>());
-  private cursors = observable(new Map<string, number>());
+  // Raw prose cursor, or the trusted origin of a background part admitted
+  // since entry. A settled snapshot can correct the same render key.
+  private readonly cursors = observable(new Map<string, { offset: number; background?: string }>());
   private users = observable(new Set<string>());
   private outputEligible = false;
   /** Wall-clock entry time; assistant messages requested later are new replies, not history. */
@@ -194,8 +215,9 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       const timer = setTimeout(() => {
         if (!this.reportGap) return;
         const report = this.reports.shift();
-        if (!report || report.expires < performance.now()) return;
-        this.announced.add(report.origin);
+        if (!report) return;
+        this.closedReports.add(report.origin);
+        if (report.expires < performance.now()) return;
         this.phrases.push(report);
         void this.pumpOutput();
       }, 450);
@@ -336,7 +358,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.stopInput();
     this.stopOutput();
     this.reports.splice(0);
-    this.announced.clear();
+    this.closedReports.clear();
     this.submissions.splice(0);
     this.replies.clear();
     this.submitting = undefined;
@@ -755,6 +777,9 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.foregroundStreaming = parts.some(
       (part) => part.kind === "text" && part.role === "assistant" && part.status === "streaming",
     );
+    // Decide from transcript order, not which deltas the window happened to
+    // receive. Earlier parts must never queue again as their streams settle.
+    const finals = new Map<string, TextPart>();
     // Paging older history above a known human turn cannot rearm a stopped reply.
     const knownHuman = parts.findLastIndex(
       (part) =>
@@ -787,45 +812,65 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       }
       if (part.kind !== "text" || part.role !== "assistant") continue;
       const key = part.renderKey ?? part.id;
-      const firstSeen = !this.cursors.has(key);
-      // A model or an integration can select a presentation channel, not
-      // authorize an announcement. Only Cake supplies the input identity.
+      const cursor = this.cursors.get(key);
+      const firstSeen = cursor === undefined;
       const background = part.backgroundInputId;
-      // Entry snapshots (including already streaming text), older pages and
-      // interrupted streams stay sealed through live-to-durable ID changes.
-      if (
-        firstSeen &&
+      const fresh =
         this.phase === "active" &&
-        (background || (this.outputEligible && part.voiceLine !== "result")) &&
         ((!part.entryId && (!background || part.requestedAt === undefined)) ||
-          (part.requestedAt ?? -1) >= this.enteredAt)
-      ) {
-        // Supersede commentary even if the continuation is silent, fails,
-        // or never produces a sentence short enough to announce.
-        if (background) {
-          const pending = this.reports.findIndex((item) => item.origin === background);
-          if (pending >= 0) this.reports.splice(pending, 1);
+          (part.requestedAt ?? -1) >= this.enteredAt);
+      if (background) {
+        if (firstSeen || this.replies.has(key)) {
+          this.cursors.set(key, fresh ? { offset: 0, background } : { offset: 0 });
+          this.replies.delete(key);
+          if (fresh)
+            recordVoiceDiagnostic("reply", {
+              status: part.status,
+              characters: part.text.length,
+              decision: "defer",
+            });
         }
-        const trace = background ? new VoiceTrace() : (this.currentTrace ?? new VoiceTrace());
+        if (this.cursors.get(key)?.background === background) {
+          const previous = finals.get(background);
+          // Display details can share the settled message with its spoken
+          // finding. A new message, even a silent one, always supersedes it.
+          if (
+            !part.entryId ||
+            previous?.entryId !== part.entryId ||
+            part.voiceLine !== "display" ||
+            part.incompleteResponse ||
+            part.status !== "complete"
+          )
+            finals.set(background, part);
+        }
+        continue;
+      }
+      // Recheck every delta, including the settled projection. A previously
+      // eligible prose stream is not provenance for a result on the same key.
+      if (part.voiceLine === "result" || cursor?.background || !this.outputEligible) {
+        if (firstSeen || cursor?.background) this.cursors.set(key, { offset: part.text.length });
+        const reply = this.replies.get(key);
+        if (reply) reply.settled = true;
+        this.replies.delete(key);
+        continue;
+      }
+      if (firstSeen && fresh) {
+        const trace = this.currentTrace ?? new VoiceTrace();
         trace.stage("firstAssistantText");
-        const kind = background
-          ? "result"
-          : part.voiceLine === "ack" || part.voiceLine === "answer"
-            ? part.voiceLine
-            : "prose";
+        const kind =
+          part.voiceLine === "ack" || part.voiceLine === "answer" ? part.voiceLine : "prose";
         const reply = new VoiceReplyProgress(trace, kind);
         this.replies.set(key, reply);
-        if (!background && (part.voiceLine !== "display" || !this.latest?.queued))
-          this.latest = reply;
+        if (part.voiceLine !== "display" || !this.latest?.queued) this.latest = reply;
       }
       if (firstSeen && this.phase === "active")
         recordVoiceDiagnostic("reply", {
           status: part.status,
           characters: part.text.length,
-          decision: this.replies.has(key) ? (background ? "defer" : "speak") : "sealed-history",
+          decision: this.replies.has(key) ? "speak" : "sealed-history",
         });
-      const offset = this.cursors.get(key) ?? 0;
-      this.cursors.set(key, part.text.length);
+      const offset = cursor?.offset ?? 0;
+      if (firstSeen) this.cursors.set(key, { offset: 0 });
       const reply = this.replies.get(key);
       if (!reply) continue;
       if (part.incompleteResponse || part.status === "error") {
@@ -834,38 +879,20 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         this.replies.delete(key);
         continue;
       }
-      if (!background && !this.outputEligible) {
-        this.replies.delete(key);
-        continue;
-      }
       reply.settled = part.status === "complete";
       if (reply.settled) this.replies.delete(key);
-      if (part.voiceLine === "display" || (background && part.voiceLine === "ack")) continue;
-      const newline = part.voiceLine ? part.text.indexOf("\n") : -1;
-      const spokenText = newline < 0 ? part.text : part.text.slice(0, newline);
-      if (background && !reply.settled) continue;
+      if (part.voiceLine === "display") continue;
+      const text = speakableText(part);
       const result = takeSpokenPhrases(
-        spokenText,
-        background ? 0 : offset,
-        reply.settled || newline >= 0,
+        text,
+        offset,
+        reply.settled || text.length < part.text.length,
       );
-      this.cursors.set(key, result.consumedCharacters);
-      if (background) {
-        // Never read a worker message or tool result. Announce only the
-        // coordinator's first short sentence, once, after its turn settles.
-        const summary = result.phrases[0];
-        if (summary && summary.length <= 320 && !this.announced.has(background)) {
-          if (this.reports.length >= 8) this.reports.shift();
-          this.reports.push({
-            ...reply.phrase(summary),
-            origin: background,
-            expires: performance.now() + 120000,
-          });
-        }
-      } else {
-        for (const phrase of result.phrases) this.phrases.push(reply.phrase(phrase));
-      }
+      if (result.consumedCharacters !== offset)
+        this.cursors.set(key, { offset: result.consumedCharacters });
+      for (const phrase of result.phrases) this.phrases.push(reply.phrase(phrase));
     }
+    this.updateReports(finals);
     if (this.phrases.length > 64) {
       this.fail(
         new Error("Speech output cannot keep up. Read the answer in chat and re-enter to retry."),
@@ -874,6 +901,26 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     }
     if (this.phrases.length) this.outputWake?.();
     if (this.phase === "active") void this.pumpOutput();
+  }
+  private updateReports(finals: ReadonlyMap<string, TextPart>) {
+    // A silent, incomplete or still-streaming final invalidates any earlier
+    // candidate, even on a reused key. Unchanged snapshots keep their timer.
+    for (let i = this.reports.length - 1; i >= 0; i--) {
+      const report = this.reports[i]!;
+      const part = finals.get(report.origin);
+      if (!part || reportSummary(part) !== report.text) this.reports.splice(i, 1);
+    }
+    for (const [origin, part] of finals) {
+      if (this.closedReports.has(origin) || this.reports.some((item) => item.origin === origin))
+        continue;
+      const summary = reportSummary(part);
+      if (!summary) continue;
+      if (this.reports.length >= 8) this.closedReports.add(this.reports.shift()!.origin);
+      const reply = new VoiceReplyProgress(new VoiceTrace(), "result");
+      reply.trace.stage("firstAssistantText");
+      reply.settled = true;
+      this.reports.push({ ...reply.phrase(summary), origin, expires: performance.now() + 120000 });
+    }
   }
   private async pumpOutput() {
     if (this.outputRunning || !this.phrases.length || !this.controller) return;

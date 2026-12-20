@@ -387,7 +387,7 @@ export function partsFromMessage(
                 ? requestedAt
                 : undefined,
             text,
-            ...(line?.voiceLine ? { voiceLine: line.voiceLine } : null),
+            ...line,
             ...(incomplete && !streaming ? { incompleteResponse: true } : null),
             status: streaming
               ? "streaming"

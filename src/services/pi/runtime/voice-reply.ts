@@ -1,94 +1,115 @@
 import { textFromContent } from "./tool-projection";
 import { visibleTaskAttributionContent } from "./task-attribution-presentation";
+import { maskCodeSpans } from "../../../utils/speech-code";
 import type { UiPart } from "../../../contracts/conversations/session-contract";
 
-type VoiceLine = NonNullable<Extract<UiPart, { kind: "text" }>["voiceLine"]>;
-const channels: readonly VoiceLine[] = ["answer", "ack", "display", "result"];
+type VoiceText = Pick<Extract<UiPart, { kind: "text" }>, "text" | "voiceLine" | "speechEnd">;
+const channels = ["answer", "ack", "display", "result"] as const;
+const display = "[[cake:display]]";
 
-// A second header can follow prose without a newline, including across two
-// provider slots. End the spoken line before it. Hold ambiguous suffixes until
-// the next delta so neither a control fragment nor its payload enters speech.
+// A second header can follow prose without a newline. Keep literal examples
+// inside code, and withhold unfinished controls until the next delta.
 function markedText(text: string) {
-  // A redundant header may also open the details after blank lines. Don't
-  // rewrite examples inside the body (in particular, fenced source code).
   const body = /^[^\n]*\n\s*/.exec(text)?.[0].length ?? text.length;
-  const bracket = text.lastIndexOf("[");
-  const last = text[bracket - 1] === "[" ? bracket - 1 : bracket;
-  const suffix = last >= 0 && last <= body ? text.slice(last) : "";
-  if (
-    suffix &&
-    channels.some((channel) => {
-      const marker = `[[cake:${channel}]]`;
-      return suffix.length < marker.length && marker.startsWith(suffix);
-    })
-  )
-    text = text.slice(0, last);
+  const prose = maskCodeSpans(text);
+  const last = trailingPrefix(prose);
+  if (last >= 0 && last <= body) text = text.slice(0, last);
   return text.replace(
     /\[\[cake:(?:display|answer|ack|result)\]\][ \t]*/g,
     (marker, offset: number) => {
-      if (offset > body) return marker;
+      if (offset > body || prose[offset] !== "[") return marker;
       return offset === body ? "" : "\n";
     },
   );
 }
 
-/** A prefix, not a pair of tags: losing the end of a stream can't open up the
- * details for speech. Only the first line is eligible. Plain prose is unchanged. */
-function voiceReply(raw: string, streaming = false) {
-  const start = raw.trimStart();
-  if (!start.startsWith("[")) return { text: raw };
-  for (const voiceLine of channels) {
-    const marker = `[[cake:${voiceLine}]]`;
-    if (start.startsWith(marker)) {
-      const line = start.slice(marker.length).replace(/^[ \t]+/, "");
-      return { text: markedText(line), voiceLine };
-    }
-    if (marker.startsWith(start) && (streaming || start.startsWith("[[ca")))
-      return { text: "", voiceLine: "display" as const };
-  }
-  return { text: raw };
+function trailingPrefix(prose: string) {
+  const bracket = prose.lastIndexOf("[");
+  if (bracket < 0) return -1;
+  const last = prose[bracket - 1] === "[" ? bracket - 1 : bracket;
+  const suffix = prose.slice(last);
+  return channels.some((channel) => {
+    const marker = `[[cake:${channel}]]`;
+    return suffix.length < marker.length && marker.startsWith(suffix);
+  })
+    ? last
+    : -1;
 }
 
-/** Provider text slots can split even the control prefix. Coalesce only a
- * marked run, keeping its first slot key across deltas and persisted replay.
- * Later slots after a tool/thinking boundary must opt back in to speech. */
+/** Provider slots can split either a leading channel or a display boundary
+ * inside ordinary prose. Look for both on the joined run, but keep the keys
+ * and streaming cursors of all plain slots preceding the affected slot. */
 export function projectVoiceLines(blocks: readonly unknown[], streaming: boolean) {
-  const projected = new Map<number, ReturnType<typeof voiceReply>>();
+  const projected = new Map<number, VoiceText>();
   let marked = false;
   for (let i = 0; i < blocks.length;) {
-    let first = i;
+    const first = i;
+    const starts: number[] = [];
     let raw = "";
-    const candidates: { index: number; offset: number }[] = [];
     while (i < blocks.length) {
       const block = blocks[i];
       if (!block || typeof block !== "object" || !("type" in block) || block.type !== "text") break;
-      if ("text" in block && typeof block.text === "string") {
-        if (block.text.trimStart().startsWith("["))
-          candidates.push({ index: i, offset: raw.length });
-        raw += block.text;
-      }
+      starts.push(raw.length);
+      if ("text" in block && typeof block.text === "string") raw += block.text;
       i++;
     }
     if (i === first) {
       i++;
       continue;
     }
-    let reply = voiceReply(raw, streaming);
-    // Plain slots keep their own keys and prose behavior before a marked slot.
-    if (!marked && !reply.voiceLine) {
-      for (const { index, offset } of candidates) {
-        if (!offset) continue;
-        reply = voiceReply(raw.slice(offset), streaming);
-        if (reply.voiceLine) {
-          first = index;
-          break;
+    if (!marked && !raw.includes("[")) continue;
+    const prose = maskCodeSpans(raw);
+    const boundary = prose.indexOf(display);
+    const partial = trailingPrefix(prose);
+    const end = boundary < 0 ? partial : boundary;
+    let index = first;
+    let reply: VoiceText | undefined;
+    for (const [slot, start] of starts.entries()) {
+      const next = starts[slot + 1] ?? raw.length;
+      const offset = start + (raw.slice(start, next).match(/^\s*/)?.[0].length ?? 0);
+      if (offset < next && prose[offset] === "[") {
+        const channel = channels.find((name) => prose.startsWith(`[[cake:${name}]]`, offset));
+        if (channel) {
+          const line = raw.slice(offset + `[[cake:${channel}]]`.length).replace(/^[ \t]+/, "");
+          reply = { text: markedText(line), voiceLine: channel };
+        } else if (offset === partial) {
+          reply = {
+            text: streaming || raw.startsWith("[[ca", offset) ? "" : raw.slice(start),
+            voiceLine: "display",
+          };
         }
       }
+      if (!reply && !marked && end > offset && end < next) {
+        const prefix = raw.slice(start, end);
+        if (boundary < 0) {
+          // Do not flush an unfinished sentence for an ambiguous trailing '['.
+          reply =
+            streaming || raw.startsWith("[[ca", end)
+              ? { text: prefix }
+              : { text: raw.slice(start), speechEnd: prefix.length };
+        } else {
+          const details = raw.slice(end + display.length).replace(/^[ \t]+/, "");
+          reply = {
+            text: prefix + (prefix.endsWith("\n") ? "" : "\n") + details,
+            speechEnd: prefix.length,
+          };
+        }
+      }
+      if (reply) {
+        index = first + slot;
+        break;
+      }
+      if (marked && offset < next) break;
     }
-    if (!reply.voiceLine && !marked) continue;
-    marked = true;
-    projected.set(first, reply.voiceLine ? reply : { text: raw, voiceLine: "display" });
-    for (let j = first + 1; j < i; j++) projected.set(j, { text: "" });
+    if (!reply && marked) reply = { text: raw, voiceLine: "display" };
+    // Keep a literal example split across slots inside the same code span for
+    // both Markdown and the speech scanner, without interpreting it as a tag.
+    if (!reply && starts.length > 1 && raw.includes("[[cake:") && !prose.includes("[[cake:"))
+      reply = { text: raw };
+    if (!reply) continue;
+    if (reply.voiceLine || reply.speechEnd !== undefined) marked = true;
+    projected.set(index, reply);
+    for (let j = index + 1; j < i; j++) projected.set(j, { text: "" });
   }
   return projected;
 }
