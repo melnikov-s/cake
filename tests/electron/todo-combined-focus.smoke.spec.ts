@@ -24,7 +24,7 @@ const original = [
   "I’ll add a cold-launch comparison to the same investigation.",
 ];
 
-for (const mode of ["project", "global", "history"] as const) {
+for (const mode of ["project", "global", "history", "exhausted"] as const) {
   test(`combines every repeated to-do section without folding (${mode})`, async ({}, testInfo) => {
     const root = await mkdtemp(join(tmpdir(), "cake-combined-focus-"));
     const paths = {
@@ -43,7 +43,7 @@ for (const mode of ["project", "global", "history"] as const) {
       await writeFile(file, JSON.stringify(application));
       await cp(directory, join(paths.cakeHome, "pi", "global-chat"), { recursive: true });
     }
-    if (mode === "history") {
+    if (mode === "history" || mode === "exhausted") {
       const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
       const harness = await Harness.open(
         storage,
@@ -64,9 +64,15 @@ for (const mode of ["project", "global", "history"] as const) {
             if (answer)
               await tx.appendEntry(AssistantEntry, chat.id, { model: [durableAnswer(answer)] });
           };
-          for (let i = 0; i < 410; i += 1) {
+          if (mode === "exhausted") {
+            const doc = await tx.doc(TaskAttributionDoc, chat.id);
+            for (const input of Object.values(doc.inputs))
+              if (input.todoId === todoId) input.todoId = null;
+          }
+          for (let i = 0; i < (mode === "history" ? 610 : 210); i += 1) {
             await append(`Unrelated history ${i}`, "00000000-0000-4000-8000-000000000012");
-            if (i === 199) await append("Middle task update", todoId, "Middle task answer");
+            if (mode === "history" && i === 199)
+              await append("Middle task update", todoId, "Middle task answer");
           }
           await append("Latest task update", todoId, "Latest task answer");
         }, BACKGROUND_CONTEXT);
@@ -88,6 +94,15 @@ for (const mode of ["project", "global", "history"] as const) {
       },
     });
     try {
+      if (mode === "exhausted") {
+        await app.evaluate(({ ipcMain }) => {
+          let reads = 0;
+          Object.assign(globalThis, { focusReads: () => reads });
+          ipcMain.on("cake:rpc:request", (_event, message) => {
+            if (message?._tag === "Request" && message.tag === "sessionChats.history") reads++;
+          });
+        });
+      }
       const page = await app.firstWindow();
       await page.setViewportSize({ width: 1400, height: 1800 });
       if (mode === "global")
@@ -115,7 +130,7 @@ for (const mode of ["project", "global", "history"] as const) {
           .locator(`[data-slot="task-section-header"][data-transcript-item-index="${index}"]`)
           .getByRole("button", { name: title, exact: true });
       };
-      if (mode !== "history") {
+      if (mode !== "history" && mode !== "exhausted") {
         await transcript.evaluate((element) => {
           element.scrollTop = 0;
         });
@@ -129,6 +144,27 @@ for (const mode of ["project", "global", "history"] as const) {
         .last()
         .click();
       await expect(pane.getByRole("button", { name: "Clear to-do focus" })).toBeVisible();
+      if (mode === "exhausted") {
+        await expect(transcript.getByText("Latest task answer", { exact: true })).toBeVisible();
+        const reads = () => app.evaluate(() => Reflect.get(globalThis, "focusReads")());
+        await expect.poll(reads).toBe(1);
+        for (let i = 0; i < 3; i++) {
+          await transcript.evaluate((element) => {
+            element.scrollTop = 0;
+            element.dispatchEvent(new WheelEvent("wheel", { deltaY: -680, bubbles: true }));
+          });
+        }
+        await expect(transcript.getByText("Earlier messages")).toHaveCount(0);
+        await expect(transcript.getByRole("button", { name: "Show more" })).toHaveCount(0);
+        await pane.screenshot({ path: testInfo.outputPath("focus-exhausted.png") });
+        expect(await reads()).toBe(1);
+        await pane.getByRole("button", { name: "Clear to-do focus" }).click();
+        await transcript.evaluate((element) => {
+          element.scrollTop = 0;
+        });
+        await expect(transcript.getByText("Earlier messages")).toBeVisible();
+        return;
+      }
       if (mode === "history") {
         const more = transcript.getByRole("button", { name: "Show more", exact: true });
         await expect(transcript.getByText("Latest task answer", { exact: true })).toBeVisible();
@@ -136,6 +172,8 @@ for (const mode of ["project", "global", "history"] as const) {
         await more.click();
         await expect(transcript.getByText("Middle task answer", { exact: true })).toBeVisible();
         await expect(transcript.getByText(original[0]!, { exact: true })).toHaveCount(0);
+        await expect(more).toBeVisible();
+        await pane.screenshot({ path: testInfo.outputPath("focus-sparse.png") });
         await more.click();
         await expect(more).toHaveCount(0);
       }

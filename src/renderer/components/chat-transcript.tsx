@@ -57,6 +57,7 @@ import {
   type TranscriptPresentationRow,
 } from "../lib/transcript-presentation-rows";
 import { TaskSectionRail } from "./task-section-rail";
+import { useFocusHistory } from "./use-focus-history";
 import { todoMessageMatches } from "../lib/todo-message-matches";
 import { resultTodoOrigin, referenceTodoOrigin } from "../lib/result-todo-origin";
 import {
@@ -205,6 +206,11 @@ export const ChatTranscript = observer(function ChatTranscript({
   const focusedTodos = supportsTodoFocus ? (behavior.todos?.focusedItems ?? []) : [];
   const focused = focusedTodos.length > 0;
   const history = store.history;
+  const focusHistory = useFocusHistory(
+    history,
+    focused && transcriptVisible ? focusedTodos : undefined,
+  );
+  const focusPending = history?.hasMore && focusHistory.page?.kind !== "exhausted";
   const matchingParts = focused
     ? store.parts.filter((part) =>
         focusedTodos.some((todo) => todoMessageMatches(part, store.id, todo)),
@@ -295,7 +301,7 @@ export const ChatTranscript = observer(function ChatTranscript({
         matchesFocus(item) &&
         (focused || taskSections.sections[index]?.todoId === request.todoId),
     );
-    if (!target && (history?.hasMore || history?.loading)) return;
+    if (!target && (focused ? focusPending : history?.hasMore || history?.loading)) return;
     todos.completeTranscriptFocusRequest();
     if (!target) return;
     const messageId =
@@ -589,8 +595,10 @@ export const ChatTranscript = observer(function ChatTranscript({
     const history = store.history;
     if (!readerApproached.current) return;
     readerApproached.current = false;
-    if (history?.hasMore && !history.loading && !history.error) void history.load();
-  }, [store]);
+    if (focused) {
+      if (focusHistory.page?.kind === "match") focusHistory.page.apply();
+    } else if (history?.hasMore && !history.loading && !history.error) void history.load();
+  }, [store, focused, focusHistory.page]);
   useEffect(() => {
     if (!scroller) return;
     // Scrolling up at the very top moves nothing, so the list reports no reader scroll.
@@ -841,29 +849,29 @@ export const ChatTranscript = observer(function ChatTranscript({
       </FullscreenTranscriptContext>
     );
   };
-  const historyHeader = store.history?.hasMore && (
+  const pagingError = focused ? focusHistory.error : history?.error;
+  const earlier = focused ? focusHistory.page?.kind === "match" : history?.hasMore;
+  const searchFurther = focused && focusHistory.page?.kind === "continue";
+  const historyHeader = (earlier || searchFurther || pagingError) && (
     <div className="grid min-h-10 justify-items-center gap-2 px-6 py-2">
-      <span role="status" className="text-xs text-muted-foreground" aria-live="polite">
-        {store.history.loading ? "Loading earlier messages…" : "Earlier messages"}
-      </span>
-      {focused && !store.history.error && (
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={store.history.loading}
-          onClick={() => void store.history?.load()}
-        >
-          Show more
+      {earlier && (
+        <span role="status" className="text-xs text-muted-foreground" aria-live="polite">
+          {history?.loading ? "Loading earlier messages…" : "Earlier messages"}
+        </span>
+      )}
+      {focused && !pagingError && (
+        <Button variant="ghost" size="sm" onClick={focusHistory.page?.apply}>
+          {searchFurther ? "Search further back" : "Show more"}
         </Button>
       )}
-      {store.history.error && (
+      {pagingError && (
         <>
-          <Callout variant="error">{store.history.error}</Callout>
+          <Callout variant="error">{pagingError}</Callout>
           <Button
             variant="ghost"
             size="sm"
-            disabled={store.history.loading}
-            onClick={() => void store.history?.load()}
+            disabled={history?.loading}
+            onClick={() => (focused ? focusHistory.retry() : void history?.load())}
           >
             Retry loading earlier messages
           </Button>
@@ -961,7 +969,11 @@ export const ChatTranscript = observer(function ChatTranscript({
           <Conversation className="px-6 pt-[42px] pb-[210px] max-[620px]:px-4">
             {focused ? (
               <p role="status" className="text-sm text-muted-foreground">
-                {history?.hasMore || history?.loading ? null : "No messages tagged to this to-do."}
+                {!focusPending
+                  ? "No messages tagged to this to-do."
+                  : !focusHistory.page && !pagingError
+                    ? "Checking earlier messages…"
+                    : null}
               </p>
             ) : (
               empty

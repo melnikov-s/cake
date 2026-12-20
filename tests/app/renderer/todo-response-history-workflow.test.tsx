@@ -21,6 +21,7 @@ import { applyPartUpdate } from "../../../src/renderer/reducers/SessionPartReduc
 import { readDurableOriginalPage } from "../../../src/services/pi-durable/durable-chat-history";
 import { TaskAttributionDoc } from "../../../src/services/pi-durable/durable-task-attribution";
 import { durableAnswer, durableModels } from "../../fixtures/durable-chat";
+import { scrollTranscriptEarlier } from "./scroll-transcript-earlier";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 const todoId = "00000000-0000-4000-8000-000000000011";
@@ -116,20 +117,20 @@ it.each([false, true])(
             name: `Focus to-do: ${task.title}`,
           }),
         );
-        expect(history).not.toHaveBeenCalled();
+        expect(history).toHaveBeenCalledOnce();
+        expect(session.model.earlierParts).toHaveLength(0);
         if (recentMatch) expect(chat.transcriptInteraction.selectedMessageId).not.toBeUndefined();
         expect(screen.queryByText("No messages tagged to this to-do.")).toBeNull();
         const u = userEvent.setup();
-        await u.click(screen.getByRole("button", { name: "Show more" }));
-        expect(history).toHaveBeenCalledOnce();
-        expect(screen.getByRole("button", { name: "Show more" })).toHaveProperty("disabled", true);
+        expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
         await act(async () => gate.resolve());
+        await u.click(await screen.findByRole("button", { name: "Show more" }));
         expect(await screen.findByText("Middle backend follow-up answer")).toBeDefined();
         expect(screen.queryByText("Original backend question")).toBeNull();
-        expect(history).toHaveBeenCalledOnce();
+        expect(history).toHaveBeenCalledTimes(2);
         expect(screen.queryByRole("button", { name: `Show in To-do: ${task.title}` })).toBeNull();
         expect(view.container.querySelector('[data-slot="task-section-disclosure"]')).toBeNull();
-        await u.click(screen.getByRole("button", { name: "Show more" }));
+        await u.click(await screen.findByRole("button", { name: "Show more" }));
         await waitFor(() => expect(chat.history?.hasMore).toBe(false));
         expect(history).toHaveBeenCalledTimes(2);
         expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
@@ -166,6 +167,109 @@ it.each([false, true])(
   },
 );
 
+it.each([0, 2, 4])(
+  "respects Focus exhaustion after matching page %i (0 = recent only)",
+  async (gap) => {
+    const other = { ...task, id: "00000000-0000-4000-8000-000000000012", title: "Other" };
+    const message = (text: string, taskTodoId: string) => ({
+      id: text,
+      text,
+      kind: "text" as const,
+      role: "user" as const,
+      status: "complete" as const,
+      taskTodoId,
+    });
+    const history = vi.fn<Client["sessionChats"]["history"]>(async ({ cursor }) => {
+      const index = Number(cursor);
+      return {
+        parts: [
+          index === gap ? message("Older match", todoId) : message("Other " + cursor, other.id),
+        ],
+        cursor: index <= gap ? String(index + 1) : undefined,
+      };
+    });
+    using fixture = createRendererStoreFixture({ client: { sessionChats: { history } } });
+    applySnapshot(fixture.models.cakeChatTodos, {
+      todos: { ...emptyProjectTodos(), items: [task, other] },
+    });
+    const session = fixture.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID);
+    session.model.historyCursor = "1";
+    applyPartUpdate(session.model.parts, message("Latest match", todoId), session.sessionId);
+    session.todos.open();
+    const view = render(
+      <ChatTranscript
+        store={session.conversationSessionStore.chatStore}
+        behavior={{ todos: session.todos }}
+      />,
+    );
+    try {
+      await act(async () => session.todos.toggleFocus(task));
+      const top = () => scrollTranscriptEarlier(screen.getByText("Latest match"));
+      expect(session.model.earlierParts).toHaveLength(0);
+      if (gap > 3) {
+        const search = screen.getByRole("button", { name: "Search further back" });
+        top();
+        top();
+        expect(history).toHaveBeenCalledTimes(3);
+        await userEvent.setup().click(search);
+      }
+      if (gap) {
+        expect(await screen.findByRole("button", { name: "Show more" })).toBeDefined();
+        expect(screen.queryByText("Older match")).toBeNull();
+        await act(async () => top());
+        expect(screen.getByText("Older match")).toBeDefined();
+      }
+      expect(history).toHaveBeenCalledTimes(gap + 1);
+      expect(session.history.hasMore).toBe(true);
+      expect(screen.queryByText("Earlier messages")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      await act(async () => {
+        applySnapshot(fixture.models.cakeChatTodos, {
+          todos: { ...emptyProjectTodos(), items: [{ ...task, title: "Renamed" }, other] },
+        });
+      });
+      top();
+      top();
+      expect(history).toHaveBeenCalledTimes(gap + 1);
+      expect(screen.queryByText(/^Other /)).toBeNull();
+      await act(async () => session.todos.toggleFocus(other));
+      expect(screen.getByText("Earlier messages")).toBeDefined();
+      act(() => session.todos.clearFocus());
+      await act(async () => scrollTranscriptEarlier(screen.getByText("Earlier messages")));
+      expect(session.history.hasMore).toBe(false);
+      expect(session.model.uiParts[0]?.id).toBe("Other " + (gap + 1));
+    } finally {
+      view.unmount();
+    }
+  },
+);
+
+it("shows an empty Focus only after checking earlier history without advancing it", async () => {
+  const history = vi
+    .fn<Client["sessionChats"]["history"]>()
+    .mockResolvedValue({ parts: [], cursor: undefined });
+  using fixture = createRendererStoreFixture({ client: { sessionChats: { history } } });
+  applySnapshot(fixture.models.cakeChatTodos, { todos: { ...emptyProjectTodos(), items: [task] } });
+  const session = fixture.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID);
+  session.model.historyCursor = "first";
+  session.todos.open();
+  const view = render(
+    <ChatTranscript
+      store={session.conversationSessionStore.chatStore}
+      behavior={{ todos: session.todos }}
+    />,
+  );
+  try {
+    act(() => session.todos.toggleFocus(task));
+    expect(await screen.findByText("No messages tagged to this to-do.")).toBeDefined();
+    expect(screen.queryByText("Earlier messages")).toBeNull();
+    expect(session.history.nextCursor).toBe("first");
+    expect(history).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
+  }
+});
+
 it("retries Focus paging errors without falsely declaring empty history or continuing after clear", async () => {
   const nextPage = Promise.withResolvers<Awaited<ReturnType<Client["sessionChats"]["history"]>>>();
   const history = vi
@@ -185,7 +289,7 @@ it("retries Focus paging errors without falsely declaring empty history or conti
   );
   try {
     act(() => session.todos.toggleFocus(task));
-    await userEvent.setup().click(screen.getByRole("button", { name: "Show more" }));
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     expect(await screen.findByText("Originals temporarily unavailable")).toBeDefined();
     expect(screen.queryByText("No messages tagged to this to-do.")).toBeNull();
     expect(history).toHaveBeenCalledOnce();
@@ -193,9 +297,11 @@ it("retries Focus paging errors without falsely declaring empty history or conti
       .setup()
       .click(screen.getByRole("button", { name: "Retry loading earlier messages" }));
     act(() => session.todos.clearFocus());
+    expect(history.mock.calls[1]![1]?.signal?.aborted).toBe(true);
     await act(async () => nextPage.resolve({ parts: [], cursor: "second" }));
     expect(history).toHaveBeenCalledTimes(2);
     expect(session.conversationSessionStore.chatStore.history?.hasMore).toBe(true);
+    expect(session.history.nextCursor).toBe("first");
   } finally {
     view.unmount();
   }

@@ -1,3 +1,4 @@
+import type { ConversationHistoryStore } from "./ConversationHistoryStore";
 import { DraftMoveContext } from "./context/DraftMoveContext";
 import type { ComposerDraftStore } from "./ComposerDraftStore";
 import type { CaptureDestination } from "../../contracts/desktop/screen-capture-data";
@@ -76,6 +77,8 @@ export interface ChatStoreProps {
   /** Optional disk-history workflow, shared by every chat surface. */
   history?: {
     readonly hasMore: boolean;
+    readonly nextCursor?: string;
+    readAhead?: ConversationHistoryStore["readAhead"];
     readonly loading: boolean;
     readonly error?: string;
     load(): Promise<boolean>;
