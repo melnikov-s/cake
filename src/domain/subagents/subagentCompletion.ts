@@ -22,6 +22,7 @@ import {
   subagentReportRef,
 } from "../../contracts/subagents/subagent-report";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
+import type { SubagentRecord } from "../../services/storage/SubagentStorage";
 import type { SubagentHandleId } from "../../contracts/subagents/subagent-data";
 import { SubagentError, type SubagentResult } from "../../contracts/subagents/subagent-data";
 import {
@@ -182,17 +183,23 @@ export const completeHandle = Effect.fn("Subagents.completeHandle")(function* (
   if (notify) yield* deliverCompletion(handleId, handle.recovery.completionId);
 });
 
-const reportFor = (handle: SubagentHandleState, result: SubagentResult): PendingReport => {
+export const completionReport = (
+  record: Pick<
+    SubagentRecord,
+    "completionId" | "parentSessionId" | "handleId" | "privateSessionId" | "task"
+  >,
+  result: Pick<SubagentResult, "status" | "parts" | "error">,
+): PendingReport => {
   const original = subagentFinalAnswerPart(result);
   const answer = original?.text;
   return {
-    id: handle.recovery.completionId,
-    recipientSessionId: handle.parentSessionId,
+    id: record.completionId,
+    recipientSessionId: record.parentSessionId,
     source: {
       kind: "subagent",
-      handleId: handle.handleId,
-      sessionId: handle.recovery.privateSessionId,
-      task: handle.task,
+      handleId: record.handleId,
+      sessionId: record.privateSessionId,
+      task: record.task,
       status: result.status,
       ...(original ? { messageId: original.entryId ?? original.id } : null),
     },
@@ -203,12 +210,12 @@ const reportFor = (handle: SubagentHandleState, result: SubagentResult): Pending
   };
 };
 
-const hasQuietReport = Effect.fn("Subagents.hasQuietReport")(function* (
-  handle: SubagentHandleState,
+export const hasQuietReport = Effect.fn("Subagents.hasQuietReport")(function* (
+  record: Pick<SubagentRecord, "completionId" | "parentSessionId">,
 ) {
   const state = yield* (yield* SessionFamilyStorage).state();
   const matches = (item: { id: string; recipientSessionId: string }) =>
-    item.id === handle.recovery.completionId && item.recipientSessionId === handle.parentSessionId;
+    item.id === record.completionId && item.recipientSessionId === record.parentSessionId;
   return Boolean(state.deferredReferences?.some(matches) || state.handledReports?.some(matches));
 });
 
@@ -252,12 +259,12 @@ export const settleCompletionForFollowUp = Effect.fn("Subagents.settleCompletion
         commitCompletion(
           handle,
           Effect.gen(function* () {
-            if (yield* hasQuietReport(handle)) return;
+            if (yield* hasQuietReport(handle.recovery)) return;
             if (handle.recovery.continuation !== "none") {
               const receipt = handle.parentRuntime?.inputReceipt?.(handle.recovery.completionId);
               if (receipt && (yield* receipt)) return;
             }
-            yield* storage.deferReferenceNotice(reportFor(handle, result));
+            yield* storage.deferReferenceNotice(completionReport(handle.recovery, result));
           }),
         ),
       )
@@ -289,7 +296,7 @@ export const deliverCompletion = Effect.fn("Subagents.deliverCompletion")(functi
   if (handle.recovery.continuation === "none") {
     yield* commit(
       Effect.gen(function* () {
-        const report = reportFor(handle, result);
+        const report = completionReport(handle.recovery, result);
         if (
           !(yield* projectTodoAttention.hold(report, {
             sessionId: handle.parentSessionId,
@@ -301,7 +308,7 @@ export const deliverCompletion = Effect.fn("Subagents.deliverCompletion")(functi
     );
   } else {
     const projectParent = handle.parentRuntime?.profile === "ProjectSession";
-    if (projectParent && (yield* hasQuietReport(handle).pipe(asError("completion")))) {
+    if (projectParent && (yield* hasQuietReport(handle.recovery).pipe(asError("completion")))) {
       yield* commit(Effect.void);
       return;
     }
@@ -362,12 +369,12 @@ export const deliverCompletion = Effect.fn("Subagents.deliverCompletion")(functi
         if (receipt) return;
         // A crash before the checkpoint or a racing follow-up can leave the quiet
         // report as the only receipt. Never replace it with a continuation.
-        if (projectParent && (yield* hasQuietReport(handle))) return;
+        if (projectParent && (yield* hasQuietReport(handle.recovery))) return;
         yield* parent.notifySubagentCompletion(completionResult(handle, result), completionId).pipe(
           Effect.catch((error) =>
             Effect.gen(function* () {
               if (error.reason !== "stopped-subagent-parent") return yield* error;
-              yield* storage.deferReferenceNotice(reportFor(handle, result));
+              yield* storage.deferReferenceNotice(completionReport(handle.recovery, result));
             }),
           ),
         );

@@ -1,6 +1,11 @@
-import { Deferred, Effect } from "effect";
+import { Deferred, Effect, Struct } from "effect";
+import { SubagentError } from "../../contracts/subagents/subagent-data";
 import { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
-import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  type CakeSessionRuntimeAcquireOptions,
+} from "../../services/integrations/CakeSessionRuntimes";
+import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import type { SubagentRecord } from "../../services/storage/SubagentStorage";
 import {
   RuntimeRecoveryStorage,
@@ -13,6 +18,7 @@ import { acquireOptions as projectOptions } from "../project-sessions/projectSes
 import { acquireOptions as chatOptions } from "../cake-chats/cakeChatRuntime";
 import * as chatLocations from "../cake-chats/cakeChatLocations";
 import { makeSubagentParent, type SubagentControlRequirements } from "./subagentControl";
+import { completionReport, hasQuietReport } from "./subagentCompletion";
 import { restore } from "./subagents";
 
 /** A crash can leave the worker checkpoint behind a committed runtime stop/removal. */
@@ -38,6 +44,91 @@ export function recoverWorkerIntent(
   }
   return { ...record, pendingInputs };
 }
+
+/** The worker's aborted checkpoint is the write-ahead Stop intent. On restart
+ * there is no observer left to drain it. Retire the private runtime journal and
+ * retain the outcome before replacing that checkpoint with settled metadata. */
+const reconcileInterruptedAbort = Effect.fn("SubagentRecovery.reconcileInterruptedAbort")(
+  function* (
+    record: SubagentRecord,
+    intent: RuntimeRecoveryRecord | undefined,
+    parentOptions: CakeSessionRuntimeAcquireOptions,
+  ) {
+    if (record.status !== "aborted" || record.pendingInputs.length === 0) return record;
+    if (intent) {
+      const abortedIds = new Set(record.pendingInputs.map((input) => input.turnId));
+      if (
+        intent.sessionId !== record.privateSessionId ||
+        intent.profile !== "SubagentSession" ||
+        intent.workingDirectory !== record.workingDirectory ||
+        (record.privateSessionDirectory !== undefined &&
+          intent.sessionDirectory !== record.privateSessionDirectory) ||
+        intent.inputs.some((input) => !abortedIds.has(input.turnId))
+      )
+        return yield* new SubagentError({
+          operation: "recover",
+          message: "The interrupted worker abort does not match its private runtime journal",
+        });
+      if (intent.inputs.length || intent.state === "active" || intent.state === "blocked")
+        yield* (yield* RuntimeRecoveryStorage).update({
+          ...Struct.omit(intent, ["issue"]),
+          state: "stopped",
+          inputs: [],
+          canceledInputIds: [
+            ...new Set([
+              ...(intent.canceledInputIds ?? []),
+              ...intent.inputs.map((input) => input.turnId),
+            ]),
+          ],
+        });
+    }
+
+    const error = record.error ?? "Subagent aborted";
+    const deliver =
+      record.completionDisposition === "notifying" ||
+      (record.completionDisposition === "pending" && record.notifyOnCompletion);
+    if (deliver) {
+      const families = yield* SessionFamilyStorage;
+      const sessions = yield* CakeSessionRuntimes;
+      yield* families.withNoticeDelivery(
+        record.parentSessionId,
+        "subagent.recover-abort",
+        Effect.gen(function* () {
+          if (yield* hasQuietReport(record)) return;
+          // Older recovery could mark this intermediate checkpoint notifying and even
+          // admit its report. Verify that receipt rather than duplicating it.
+          if (record.completionDisposition === "notifying" && record.continuation !== "none") {
+            const received = yield* Effect.scoped(
+              Effect.gen(function* () {
+                const parent = yield* sessions.acquire(parentOptions);
+                if (!parent.inputReceipt)
+                  return yield* new SubagentError({
+                    operation: "recover",
+                    message: "Cannot verify the interrupted abort's parent report receipt",
+                  });
+                return yield* parent.inputReceipt(record.completionId);
+              }),
+            );
+            if (received) return;
+          }
+          yield* families.deferReferenceNotice(
+            completionReport(record, { status: "aborted", error, parts: [] }),
+          );
+        }),
+      );
+    }
+
+    const settled: SubagentRecord = {
+      ...record,
+      error,
+      pendingInputs: [],
+      completionDisposition:
+        deliver || record.completionDisposition === "notified" ? "notified" : "waited",
+    };
+    yield* (yield* SubagentCoordinator).storage.update(settled);
+    return settled;
+  },
+);
 
 /** Restore handle metadata before continuations can refer to it. Settled handles hydrate on demand. */
 export const initialize = Effect.fn("SubagentRecovery.initialize")(function* () {
@@ -94,8 +185,9 @@ export const initialize = Effect.fn("SubagentRecovery.initialize")(function* () 
           (effect, signal) => run(effect, { signal }),
         );
         const intent = yield* recovery.get(record.privateSessionId);
+        const reconciled = yield* reconcileInterruptedAbort(record, intent, options);
         yield* restore(
-          recoverWorkerIntent(record, intent),
+          recoverWorkerIntent(reconciled, intent),
           parent,
           intent?.transcriptPersisted === true ||
             (record.status !== "queued" && record.status !== "running"),

@@ -5,7 +5,7 @@ import { SubagentResult } from "./subagent-data";
 import { subagentLink } from "./subagent-reference";
 
 /** Exact final assistant text only; child tool output is never a parent report. */
-export function subagentFinalAnswerPart(result: SubagentResult) {
+export function subagentFinalAnswerPart(result: Pick<SubagentResult, "parts">) {
   return result.parts
     .flatMap((part) => {
       const parsed = Schema.decodeUnknownOption(uiPartSchema)(part);

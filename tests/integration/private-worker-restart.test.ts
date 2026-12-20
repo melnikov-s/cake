@@ -26,10 +26,13 @@ it.each([
   ["worker-global", "uncertain tool"],
   ["worker-project", "busy parent report"],
   ["worker-project", "stopped parent report"],
+  ["worker-project", "interrupted abort then resolve"],
+  ["worker-project", "interrupted abort then follow-up"],
 ])(
   "preserves %s worker identity and evidence across restart after %s",
   async (surface, shutdown) => {
     const root = await mkdtemp(join(process.cwd(), ".worker-restart-test-"));
+    const interruptedAbort = shutdown.startsWith("interrupted abort");
     let started: () => void = () => undefined;
     const workerStarted = new Promise<void>((resolve) => {
       started = resolve;
@@ -110,7 +113,9 @@ it.each([
             ? "start-busy-report"
             : shutdown === "stopped parent report"
               ? "start-stopped-worker-report"
-              : "start",
+              : interruptedAbort
+                ? "start-aborting-worker"
+                : "start",
           surface,
         ],
         {
@@ -155,17 +160,24 @@ it.each([
             if (stdout.includes("restart-fixture-mutated")) resolve();
           }),
         );
+      const waitForMarker = (marker: string) => {
+        if (stdout.includes(marker)) return Promise.resolve();
+        return Promise.race([
+          new Promise<void>((resolve) => {
+            first.stdout?.on("data", () => {
+              if (stdout.includes(marker)) resolve();
+            });
+          }),
+          exited.then(() => {
+            throw new Error(`Worker did not reach ${marker}: ${stdout}\n${stderr}`);
+          }),
+        ]);
+      };
       if (shutdown === "stopped parent report") {
-        const pending = new Promise<void>((resolve, reject) => {
-          first.stdout?.on("data", () => {
-            if (stdout.includes("restart-fixture-report-pending")) resolve();
-          });
-          first.once("exit", () =>
-            reject(new Error(`Stopped worker did not settle: ${stdout}\n${stderr}`)),
-          );
-        });
         finishWorker();
-        await pending;
+        await waitForMarker("restart-fixture-report-pending");
+      } else if (interruptedAbort) {
+        await waitForMarker("restart-fixture-abort-checkpoint");
       }
       const workerDirectory = join(root, "state", "private-workers");
       const name = (await readdir(workerDirectory)).find((file) => file.endsWith(".json"));
@@ -179,7 +191,17 @@ it.each([
       };
       const reportPending =
         shutdown === "busy parent report" || shutdown === "stopped parent report";
-      expect(before.data[0].pendingInputs).toHaveLength(reportPending ? 0 : 1);
+      expect(before.data[0].pendingInputs).toHaveLength(
+        reportPending ? 0 : interruptedAbort ? 2 : 1,
+      );
+      if (interruptedAbort) {
+        expect(before.data[0]).toMatchObject({
+          status: "aborted",
+          completionDisposition: "pending",
+          continuation: "resume",
+        });
+        expect(before.data[0].pendingInputs[1].text).toBe("Never run this queued input");
+      }
       if (reportPending) {
         expect(before.data[0].status).toBe("complete");
         expect(stdout).toContain("restart-fixture-report-pending");
@@ -192,6 +214,39 @@ it.each([
         shutdown === "clean quit" ? { code: 0, signal: null } : { code: null, signal: "SIGKILL" },
       );
       expect(unexpectedNodeStderr(stderr)).toBe("");
+      if (interruptedAbort) {
+        const requestsBeforeRecovery = requests;
+        const followUp = shutdown === "interrupted abort then follow-up";
+        const action = followUp ? "follow-up-aborted-worker" : "resolve-aborted-worker";
+        const modes = followUp
+          ? ["inspect-abort-report", action, "inspect-abort-report"]
+          : [action, "inspect-abort-report"];
+        let followUpSent = false;
+        for (const [index, mode] of modes.entries()) {
+          const recovered = await exec(process.execPath, [output, mode, surface], {
+            env: environment,
+            timeout: 30_000,
+          });
+          expect(unexpectedNodeStderr(recovered.stderr)).toBe("");
+          expect(
+            JSON.parse(
+              recovered.stdout
+                .split("\n")
+                .find((line) => line.includes('"marker":"interrupted-worker-abort-recovered"')) ??
+                "null",
+            ),
+          ).toMatchObject({ ...identity, reportId: before.data[0].completionId });
+          if (mode === action && followUp) followUpSent = true;
+          expect(requests).toBe(requestsBeforeRecovery + Number(followUpSent));
+          expect(workerRequests).toBe(1 + Number(followUpSent));
+          if (followUp && index === 0) {
+            // The private journal and quiet report may have committed before
+            // a crash that left the abort checkpoint unacknowledged.
+            await writeFile(workerFile, JSON.stringify({ version: 1, data: before.data[0] }));
+          }
+        }
+        return;
+      }
       if (shutdown === "stopped parent report") {
         const requestsBeforeResolve = requests;
         for (const mode of ["resolve-stopped-worker", "inspect-resolved-worker"]) {

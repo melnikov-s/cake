@@ -17,6 +17,8 @@ import {
 import { setResolved } from "../../../src/domain/project-sessions/projectSessionUserLifecycle";
 import { inspect } from "../../../src/domain/project-sessions/projectSessionMetadata";
 import { observeWorker } from "../../../src/domain/subagents/subagentObservation";
+import { abort } from "../../../src/domain/subagents/subagentLifetime";
+import { submitUserInput } from "../../../src/domain/subagents/subagentInputs";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { SessionFamilyStorageError } from "../../../src/contracts/storage/session-family-storage-errors";
 
@@ -30,6 +32,7 @@ import { SubagentCoordinator } from "../../../src/services/subagents/SubagentCoo
 import { SubagentStorage } from "../../../src/services/storage/SubagentStorage";
 import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
 import { MessageListResult } from "../../../src/contracts/conversations/message-reference";
+import { SubagentResult } from "../../../src/contracts/subagents/subagent-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import * as cakeChatTargets from "../../../src/domain/cake-chats/cakeChatTargets";
@@ -158,6 +161,86 @@ try {
         // Production RPC admission waits for restart recovery; direct domain calls must too,
         // or a resuming prompt can race recovery restoring the held queue.
         yield* (yield* BackendRecovery).awaitReady();
+        if (
+          mode === "resolve-aborted-worker" ||
+          mode === "follow-up-aborted-worker" ||
+          mode === "inspect-abort-report"
+        ) {
+          const coordinator = yield* SubagentCoordinator;
+          const journal = yield* RuntimeRecoveryStorage;
+          const target = { sessionId, workingDirectory: project };
+          const parentBefore = yield* journal.get(sessionId);
+          const [saved] = yield* coordinator.storage.list();
+          const [historyBefore] = yield* coordinator.storage.history.list();
+          const owner = saved ?? historyBefore;
+          assert.ok(owner);
+          const privateBefore = yield* journal.get(owner.privateSessionId);
+          if (mode === "resolve-aborted-worker") {
+            yield* setResolved(target, true);
+            assert.equal((yield* inspect(target)).resolved, true);
+            assert.deepEqual(yield* coordinator.storage.list(), []);
+            assert.equal(
+              (yield* coordinator.storage.history.get(owner.handleId))?.status,
+              "aborted",
+            );
+            assert.equal(
+              (yield* coordinator.storage.history.get(owner.handleId))?.error,
+              "Subagent aborted",
+            );
+          } else if (mode === "follow-up-aborted-worker") {
+            yield* submitUserInput({
+              parentSessionId: sessionId,
+              handleId: owner.handleId,
+              text: "Human follow-up after interrupted abort",
+              renderUserMessageAsMarkdown: false,
+            }).pipe(Effect.timeout("5 seconds"));
+            yield* FiberMap.awaitEmpty(coordinator.fibers);
+            const result = yield* Schema.decodeUnknownEffect(SubagentResult)(
+              yield* subagents.wait(sessionId, owner.handleId),
+            );
+            assert.equal(result.status, "complete");
+            assert.match(JSON.stringify(result.parts), /Human follow-up after interrupted abort/);
+            assert.doesNotMatch(JSON.stringify(result.parts), /Never run this queued input/);
+            assert.deepEqual((yield* journal.get(owner.privateSessionId))?.inputs, []);
+          }
+          if (mode !== "inspect-abort-report") {
+            assert.equal(saved?.status, "aborted");
+            assert.equal(saved?.completionDisposition, "notified");
+            assert.deepEqual(saved?.pendingInputs, []);
+            assert.equal(privateBefore?.state, "stopped");
+            assert.deepEqual(privateBefore?.inputs, []);
+            assert.equal(privateBefore?.canceledInputIds?.length, 2);
+            assert.deepEqual(yield* journal.get(sessionId), parentBefore);
+          }
+          const updates = yield* observeWorker({
+            parentSessionId: sessionId,
+            handleId: owner.handleId,
+          });
+          const activity = yield* Stream.runHead(updates);
+          assert.equal(activity._tag, "Some");
+          if (activity._tag === "Some") {
+            assert.match(JSON.stringify(activity.value?.parts), /Investigate this evidence once/);
+            assert.doesNotMatch(
+              JSON.stringify(activity.value?.parts),
+              /Never run this queued input/,
+            );
+          }
+          const reports = (yield* (yield* SessionFamilyStorage).state()).deferredReferences ?? [];
+          assert.equal(reports.length, 1);
+          assert.equal(reports[0]?.recipientSessionId, sessionId);
+          assert.equal(reports[0]?.source?.handleId, owner.handleId);
+          assert.equal(reports[0]?.source?.status, "aborted");
+          assert.equal(reports[0]?.text, "Subagent aborted: Subagent aborted");
+          console.log(
+            JSON.stringify({
+              marker: "interrupted-worker-abort-recovered",
+              handleId: owner.handleId,
+              privateSessionId: owner.privateSessionId,
+              reportId: reports[0]?.id,
+            }),
+          );
+          return;
+        }
         if (mode === "resolve-stopped-worker" || mode === "inspect-resolved-worker") {
           const coordinator = yield* SubagentCoordinator;
           yield* FiberMap.awaitEmpty(coordinator.fibers);
@@ -268,24 +351,26 @@ try {
               },
               parent,
             );
-            if (mode === "start-stopped-worker-report") {
-              // Reproduce a checkpoint left by the old delivery path: the worker
-              // settles but committing its report fails before the process dies.
-              const families = yield* SessionFamilyStorage;
-              yield* startWorker.pipe(
-                Effect.provideService(SessionFamilyStorage, {
-                  ...families,
-                  deferReferenceNotice: () =>
-                    Effect.fail(
-                      new SessionFamilyStorageError({
-                        operation: "deferReferenceNotice",
-                        message: "Injected stopped-worker report write failure",
-                      }),
-                    ),
-                }),
-              );
-            } else yield* startWorker;
-            if (mode === "start-busy-report") {
+            const started = yield* mode === "start-stopped-worker-report"
+              ? Effect.gen(function* () {
+                  // Reproduce a checkpoint left by the old delivery path: the worker
+                  // settles but committing its report fails before the process dies.
+                  const families = yield* SessionFamilyStorage;
+                  return yield* startWorker.pipe(
+                    Effect.provideService(SessionFamilyStorage, {
+                      ...families,
+                      deferReferenceNotice: () =>
+                        Effect.fail(
+                          new SessionFamilyStorageError({
+                            operation: "deferReferenceNotice",
+                            message: "Injected stopped-worker report write failure",
+                          }),
+                        ),
+                    }),
+                  );
+                })
+              : startWorker;
+            if (mode === "start-busy-report" || mode === "start-aborting-worker") {
               const coordinator = yield* SubagentCoordinator;
               yield* SubscriptionRef.changes(coordinator.state).pipe(
                 Stream.filter((state) =>
@@ -303,6 +388,48 @@ try {
                 ),
                 Stream.runHead,
               );
+            }
+            if (mode === "start-aborting-worker") {
+              yield* submitUserInput({
+                parentSessionId: sessionId,
+                handleId: started.handleId,
+                text: "Never run this queued input",
+                renderUserMessageAsMarkdown: false,
+              });
+              const coordinator = yield* SubagentCoordinator;
+              const journal = yield* RuntimeRecoveryStorage;
+              console.log("restart-fixture-accepted");
+              // Execute the production abort, allowing its exact intermediate checkpoint
+              // to reach disk, but kill the process before the native Stop call.
+              yield* abort(sessionId, started.handleId).pipe(
+                Effect.provideService(SubagentCoordinator, {
+                  ...coordinator,
+                  storage: {
+                    ...coordinator.storage,
+                    update: (record) =>
+                      Effect.gen(function* () {
+                        yield* coordinator.storage.update(record);
+                        if (record.handleId !== started.handleId || record.status !== "aborted")
+                          return;
+                        const intent = yield* journal
+                          .get(record.privateSessionId)
+                          .pipe(Effect.orDie);
+                        assert.equal(record.pendingInputs.length, 2);
+                        assert.equal(intent?.state, "active");
+                        assert.deepEqual(
+                          intent?.inputs.map((input) => input.turnId),
+                          record.pendingInputs.map((input) => input.turnId),
+                        );
+                        console.log("restart-fixture-abort-checkpoint");
+                        return yield* Effect.never;
+                      }),
+                  },
+                }),
+              );
+              return;
+            }
+            if (mode === "start-busy-report") {
+              const coordinator = yield* SubagentCoordinator;
               yield* handle.prompt("Keep the parent busy while the worker completes");
               const completed = yield* coordinator.storage.list().pipe(
                 Effect.flatMap((records) => {

@@ -134,6 +134,9 @@ retain a stranded prior handoff this way without sending another continuation.
 Human Resolve can retire an undelivered handoff from a settled worker once no
 delivery is committing; the public worker handle still opens its read-only history.
 Resolve does not enqueue a replacement report or replay that handoff on restart.
+If Cake exits after saving a worker abort but before stopping its runtime, startup
+retires those saved inputs and retains any owed abort report without running the
+worker or resuming its parent.
 Bounded investigators receive only explicitly selected exact references and expose
 `messages.read` behind that allowlist, never broad discovery or navigation.
 
