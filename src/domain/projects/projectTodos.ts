@@ -148,7 +148,9 @@ const owners = Effect.fn("ProjectTodos.owners")(function* (
     if (!archive || !todos.archiveRevision) continue;
     // A batch can transfer ownership from an archived item. Its edited version
     // in the transaction takes precedence over its still-committed index entry.
-    for (const item of yield* archive.bySession(scope, sessionId).pipe(mapError))
+    for (const item of yield* archive
+      .bySession({ scope, revision: todos.archiveRevision }, sessionId)
+      .pipe(mapError))
       if (matches(item) && !todos.items.some((current) => current.id === item.id))
         result.push({ scope, item });
   }
@@ -207,7 +209,7 @@ const archivedItems = Effect.fn("ProjectTodos.archivedItems")(function* (
   const present = new Set(value.items.map((item) => item.id));
   for (const id of new Set(ids)) {
     if (present.has(id)) continue;
-    const item = yield* archive.get(scope, id).pipe(mapError);
+    const item = yield* archive.get({ scope, revision: value.archiveRevision }, id).pipe(mapError);
     if (item) items.push(item);
   }
   return items;
@@ -435,7 +437,9 @@ export const related = Effect.fn("ProjectTodos.related")(function* (
   const value = yield* list(scope);
   const archive = (yield* ApplicationState).todoArchive;
   if (archive && value.archiveRevision)
-    return yield* archive.byTargets(scope, keys, 100).pipe(mapError);
+    return yield* archive
+      .byTargets({ scope, revision: value.archiveRevision }, keys, 100)
+      .pipe(mapError);
   const targets = new Set(keys);
   return value.items
     .filter(
@@ -457,7 +461,9 @@ export const archivePage = Effect.fn("ProjectTodos.archivePage")(function* (
   const search = query?.toLowerCase();
   const page =
     archive && value.archiveRevision
-      ? yield* archive.page(scope, search, offset, limit, includeDetails).pipe(mapError)
+      ? yield* archive
+          .page({ scope, revision: value.archiveRevision }, search, offset, limit, includeDetails)
+          .pipe(mapError)
       : inlineArchivePage(value, search, offset, limit, includeDetails);
   const next = offset + page.items.length;
   return { ...page, offset, nextOffset: limit > 0 && next < page.total ? next : null };
@@ -489,7 +495,9 @@ export const linkedArchive = Effect.fn("ProjectTodos.linkedArchive")(function* (
   const value = yield* list(scope);
   const archive = (yield* ApplicationState).todoArchive;
   if (!archive || !value.archiveRevision) return [];
-  const candidates = yield* archive.bySession(scope, sessionId).pipe(mapError);
+  const candidates = yield* archive
+    .bySession({ scope, revision: value.archiveRevision }, sessionId)
+    .pipe(mapError);
   return candidates.filter((item) =>
     projectTodoSessionIds(item).some((id) => sameSession(id, sessionId)),
   );

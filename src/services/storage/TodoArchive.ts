@@ -12,22 +12,26 @@ import {
 } from "../../contracts/projects/project-todos";
 import type { ApplicationDecodeError } from "./ApplicationStorage";
 
+/** Direct storage reads see the latest rename. Snapshot consumers must pin the
+ * revision from their open list until ApplicationState publishes the next one. */
+type ArchiveScope = string | { readonly scope: string; readonly revision: string };
+
 export interface TodoArchive {
   readonly get: (
-    scope: string,
+    scope: ArchiveScope,
     id: string,
   ) => Effect.Effect<ProjectTodo | undefined, ApplicationDecodeError>;
   readonly bySession: (
-    scope: string,
+    scope: ArchiveScope,
     sessionId: string,
   ) => Effect.Effect<readonly ProjectTodo[], ApplicationDecodeError>;
   readonly byTargets: (
-    scope: string,
+    scope: ArchiveScope,
     keys: readonly string[],
     limit: number,
   ) => Effect.Effect<readonly ProjectTodo[], ApplicationDecodeError>;
   readonly page: (
-    scope: string,
+    scope: ArchiveScope,
     query: string | undefined,
     offset: number,
     limit: number,
@@ -195,13 +199,15 @@ export function makeTodoArchive(
   }
 
   function read<A>(
-    scope: string,
+    address: ArchiveScope,
     empty: A,
     query: (db: DatabaseSync, list: string, generation: number, total: number) => A,
   ) {
     return Effect.try({
       try: () => {
-        const revision = active.get(scope);
+        const { scope, revision } = Schema.is(Schema.String)(address)
+          ? { scope: address, revision: active.get(address) }
+          : address;
         if (!revision) return empty;
         return withDb(false, (db) => {
           const { list, generation, total } = revisionOf(db, scope, revision);
@@ -212,7 +218,7 @@ export function makeTodoArchive(
     });
   }
 
-  function linked(scope: string, keys: readonly string[], limit: number) {
+  function linked(scope: ArchiveScope, keys: readonly string[], limit: number) {
     if (!keys.length) return Effect.succeed([]);
     return read<readonly ProjectTodo[]>(scope, [], (db, list, generation) =>
       db
@@ -226,7 +232,7 @@ export function makeTodoArchive(
   }
 
   const reader: TodoArchive = {
-    get: Effect.fn("TodoArchive.get")((scope: string, id: string) =>
+    get: Effect.fn("TodoArchive.get")((scope: ArchiveScope, id: string) =>
       read(scope, undefined, (db, list, generation) => {
         const row = db
           .prepare(`SELECT i.body FROM items i WHERE i.id = ? AND ${visible}`)
@@ -234,11 +240,11 @@ export function makeTodoArchive(
         return row && itemOf(row);
       }),
     ),
-    bySession: Effect.fn("TodoArchive.bySession")((scope: string, id: string) =>
+    bySession: Effect.fn("TodoArchive.bySession")((scope: ArchiveScope, id: string) =>
       linked(scope, sessionKeys(id), -1),
     ),
     byTargets: Effect.fn("TodoArchive.byTargets")(
-      (scope: string, keys: readonly string[], limit: number) =>
+      (scope: ArchiveScope, keys: readonly string[], limit: number) =>
         linked(
           scope,
           keys.map((key) => `result:${key}`),
@@ -247,7 +253,7 @@ export function makeTodoArchive(
     ),
     page: Effect.fn("TodoArchive.page")(
       (
-        scope: string,
+        scope: ArchiveScope,
         query: string | undefined,
         offset: number,
         limit: number,

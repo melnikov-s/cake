@@ -25,6 +25,8 @@ import {
 import type { ScheduledMessage } from "../../../../src/contracts/scheduled-messages/scheduled-message-data";
 import { ScheduledMessages } from "../../../../src/services/scheduled-messages/ScheduledMessages";
 import { ApplicationState } from "../../../../src/services/storage/ApplicationState";
+import { CAKE_CHAT_TODO_SCOPE } from "../../../../src/contracts/projects/project-todos";
+import * as todos from "../../../../src/domain/projects/projectTodos";
 import {
   APPLICATION_DOCUMENT_NAME,
   ApplicationStorage,
@@ -75,6 +77,41 @@ const makeFileSystem = Effect.fn("StateCommitTest.makeFileSystem")(function* () 
   };
   return { directory, fileSystem, mode, cleanupStarted, releaseCleanup };
 });
+
+it.effect(
+  "an archive lookup sees the same side of a reopen as the open projection during rename cleanup",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* makeFileSystem();
+      const owner = ApplicationState.layer.pipe(
+        Layer.provide(makeApplicationStorageLive(fs.directory, `${fs.directory}/prompts`)),
+        Layer.provide(Layer.succeed(FileSystem.FileSystem, fs.fileSystem)),
+        Layer.provide(Path.layer),
+      );
+      const scope = CAKE_CHAT_TODO_SCOPE;
+      yield* Effect.gen(function* () {
+        yield* (yield* ApplicationState).initialize();
+        const { id } = yield* todos.create(scope, { title: "Archived", description: "" });
+        const done = yield* todos.update(scope, { id, expectedRevision: 0, state: "done" });
+        yield* Ref.set(fs.mode, "cleanup");
+        const reopen = yield* todos
+          .update(scope, { id, expectedRevision: done.revision, state: "open" })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(fs.cleanupStarted);
+        expect((yield* todos.list(scope)).items).toEqual([]);
+        expect(yield* todos.read(scope, id)).toEqual(done);
+        expect((yield* todos.archivePage(scope)).items).toEqual([done]);
+        yield* Deferred.succeed(fs.releaseCleanup, undefined);
+        const opened = yield* Fiber.join(reopen);
+        expect((yield* todos.list(scope)).items).toEqual([opened]);
+        expect(yield* todos.read(scope, id)).toEqual(opened);
+        expect((yield* todos.archivePage(scope)).items).toEqual([]);
+      }).pipe(
+        Effect.provide(owner),
+        Effect.ensuring(Deferred.succeed(fs.releaseCleanup, undefined)),
+      );
+    }).pipe(Effect.provide(NodeFileSystem.layer)),
+);
 
 const makeApplication = Effect.fn("StateCommitTest.makeApplication")(function* (
   directory: string,
