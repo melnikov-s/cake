@@ -6,4 +6,4 @@ For a private SDK, keep client construction lazy and map SDK objects to plain JS
 
 Reject unsupported delivery modes before side effects. Resolve submit on durable acceptance; if a vendor call resolves only on completion, use its acceptance callback or a durable native outbox. Emit ordered snapshot events, then one settled event with the original turnId, outcome complete/failed/aborted, result text on success or safe message on error. Stop must cancel the actual work and fence late callbacks. Close detaches; it is not a substitute for stop.
 
-Advertise only supported capabilities. Pair configure with configure(model), attachments with verified input mapping, and fork with native branching. Treat explicit unsupported operations as errors. The optional extensions/invoke and rich presentation hooks aren't needed for ordinary features.
+Advertise only supported capabilities. Pair configure with configure(model), attachments with verified input mapping, and fork with native branching. Treat explicit unsupported operations as errors. Use [typed rich messages](rich.md) for visible activity. Neither extensions nor invoke is required for rendering.

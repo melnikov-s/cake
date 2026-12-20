@@ -1,6 +1,6 @@
 ---
 name: create-integration
-description: Build, test, install or update a Cake integration for a private SDK, local agent or cloud agent.
+description: Build, test, install or update a Cake integration for a private SDK, local agent or cloud agent, including live tool activity and rich history.
 ---
 
 # Create a Cake integration
@@ -20,13 +20,14 @@ Read only the relevant guides:
 - [Capabilities](capabilities.md): required surface, delivery lifecycle, private SDK and cloud boundaries.
 - [Models and authentication](models.md): presets, options, credentials, cancellation.
 - [Native history and events](history.md): streaming, projection, reconnect and forks.
+- [Rich messages](rich.md): live tools, reasoning, files, usage and errors, with [rich.ts](rich.ts).
 - [Queue and steering](queue.md): owner operations and edits, with [queued.ts](queued.ts).
 - [Tools and resources](tools.md): inject instructions, scoped operations and workspace access.
 - [Recovery](recovery.md): idempotency, receipts and restart, with [scripted.ts](scripted.ts).
 
 ## Test outside Cake
 
-Copy this whole directory to an empty workspace to run `node check.mjs` on Node 24. It executes the three **bundled examples only** with temporary data. Adapt its assertions to your own agent; testing the examples does not validate your code. Write vendor-specific tests for duplicate IDs, connect errors, partial output, abort, close/reopen and every advertised optional capability.
+Copy this whole directory to an empty workspace to run `node check.mjs` on Node 24. It executes the four **bundled examples only** with temporary data. Adapt its assertions to your own agent; testing the examples does not validate your code. Write vendor-specific tests for duplicate IDs, connect errors, partial output, abort, close/reopen and every advertised optional capability.
 
 Follow [Build and validate](build.md) for strict TypeScript, dependency bundling, and testing the exact single-file artifact in isolation. Review the code and dependencies before executing anything. Report what actually ran and what still requires credentials or a real backend.
 
@@ -34,7 +35,7 @@ Follow [Build and validate](build.md) for strict TypeScript, dependency bundling
 
 An approved module has **full backend privileges**, including files, credentials and network, now and on future starts. Show the user the reviewed artifact's absolute backend path, SHA-256, data destinations and permissions. Never grant approval or edit approval records. Use Settings → Integrations or Cake tool `settings.integrations.install` with `{"path":"/absolute/path/to/agent-bundle.ts"}`. The user verifies the path and digest in Cake's confirmation. Check `settings.integrations.list` with `{}` for errors.
 
-Select the integration in a **new ordinary Project Session** via its model or preset. Global Cake Chat and permanent Project Chat stay on local Pi Durable. Verify a distinctive reply, stop, reopen with the same history, and that unrelated sessions remain cold. Verify delegated results only when tools support them. Never claim installation from a standalone test.
+In a **new ordinary Project Session**, select the integration and its model or a preset for that integration. Plugin presets apply to ordinary sessions only. A bound session can change models only within its integration. Global Cake Chat and permanent Project Chat stay on local Pi Durable. Verify a distinctive reply, stop, reopen with the same history, and that unrelated sessions remain cold. Verify delegated results only when tools support them. Never claim installation from a standalone test.
 
 ## Update or roll back
 

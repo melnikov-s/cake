@@ -77,24 +77,32 @@ describe("built-in Cake skills", () => {
     expect(prompt).toContain(skill.filePath);
     expect(prompt).not.toContain("settings.integrations.install");
     const resource = (file: string) => readFile(join(skill.baseDir, file), "utf8");
-    const instructions = await resource("SKILL.md");
-    for (const [, target] of instructions.matchAll(/\]\(([^)]+)\)/g))
-      expect((await resource(target!)).length).toBeGreaterThan(0);
+    for (const page of ["SKILL.md", "rich.md"]) {
+      const instructions = await resource(page);
+      for (const [, target] of instructions.matchAll(/\]\(([^)]+)\)/g))
+        expect((await resource(target!)).length).toBeGreaterThan(0);
+    }
     expect(await resource("integration-sdk.ts")).toEqual(
       await readFile(new URL("../../../../src/integration-sdk.ts", import.meta.url), "utf8"),
     );
-    for (const name of ["minimal", "queued", "scripted"]) {
+    for (const [name, id] of [
+      ["minimal", "local-echo"],
+      ["queued", "queued"],
+      ["scripted", "scripted"],
+      ["rich", "rich-fixture"],
+    ] as const) {
       const source = await resource(name + ".ts");
       expect(source).toContain('from "./integration-sdk"');
       const agent = await Effect.runPromise(loadIntegration(source));
-      expect(agent.id).toBe(name === "minimal" ? "local-echo" : name);
+      expect(agent.id).toBe(id);
     }
     const { stdout } = await promisify(execFile)(
       process.execPath,
       [join(skill.baseDir, "check.mjs")],
       { cwd: root },
     );
-    expect(stdout).toContain("Three offline examples passed");
+    expect(stdout).toContain("rich-fixture");
+    expect(stdout).toContain("Four offline examples passed");
   });
 
   it("loads the documented single-file output with a bundled local dependency", async () => {
@@ -209,12 +217,15 @@ describe("built-in Cake skills", () => {
       skills,
     });
     const read = tools.find((tool) => tool.name === "read")!;
+    // SAFETY: The restricted read executor consumes only the ID, params and signal,
+    // never Pi's extension context. Both invocations exercise that same executor.
+    const unusedContext = {} as never;
     const result = await read.execute(
       "read-contract",
       { path: join(prototype.baseDir, "widget.md") },
       undefined,
       undefined,
-      {} as never,
+      unusedContext,
     );
     expect(result.content).toContainEqual(
       expect.objectContaining({
@@ -225,7 +236,7 @@ describe("built-in Cake skills", () => {
     const projectFile = join(root, "DESIGN.md");
     await writeFile(projectFile, "Parent-only design research");
     await expect(
-      read.execute("read-project", { path: projectFile }, undefined, undefined, {} as never),
+      read.execute("read-project", { path: projectFile }, undefined, undefined, unusedContext),
     ).rejects.toThrow("Only widget files and discovered skill resources");
   });
 });

@@ -135,6 +135,7 @@ it.effect(
           "export default {id:'demo', name:'Missing', open(){}, history:{inspect(){}, fork:'unsupported'}}",
           "export default {id:'demo', name:'Missing', open(){}, history:{inspect(){}, listMessages:true}}",
           "export default {id:'demo', name:'Missing', open(){}, history:{inspect(){}, readMessage:1}}",
+          "export default {id:'demo', name:'Missing', open(){}, history:{inspect(){}, page:'invalid'}}",
           "export default {id:'../demo', name:'Bad', open(){}}",
           "export default { id:'pi', name:'Other', open(){} }",
         ]) {

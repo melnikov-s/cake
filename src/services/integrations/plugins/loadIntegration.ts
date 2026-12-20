@@ -28,6 +28,7 @@ const contract = Schema.Struct({
   history: Schema.optionalKey(
     Schema.Struct({
       inspect: method,
+      page: optionalMethod,
       listMessages: optionalMethod,
       readMessage: optionalMethod,
       fork: optionalMethod,

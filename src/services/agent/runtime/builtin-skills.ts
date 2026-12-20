@@ -7,6 +7,8 @@ import prototypeUiWidget from "../skills/prototype-ui/widget.md?raw";
 import integrationSdk from "../../../integration-sdk.ts?raw";
 import scripted from "../../../../tests/fixtures/scripted-integration.ts?raw";
 import queued from "../../../../tests/fixtures/queued-integration.ts?raw";
+import rich from "../../../../tests/fixtures/rich-integration.ts?raw";
+import richGuide from "../skills/create-integration/rich.md?raw";
 import SKILL from "../skills/create-integration/SKILL.md?raw";
 import build from "../skills/create-integration/build.md?raw";
 import capabilities from "../skills/create-integration/capabilities.md?raw";
@@ -26,6 +28,8 @@ const bundles = {
     "integration-sdk.ts": integrationSdk,
     "scripted.ts": standalone(scripted),
     "queued.ts": standalone(queued),
+    "rich.ts": standalone(rich),
+    "rich.md": richGuide,
     "SKILL.md": SKILL,
     "build.md": build,
     "capabilities.md": capabilities,
