@@ -86,7 +86,8 @@ export interface ModelPickerProps {
   ariaLabel?: string;
   className?: string;
   error?: string;
-  integrationChoice?: ReactNode;
+  ownerLabel?: string;
+  integrationChoice?(showModels: () => void): ReactNode;
   triggerTrailing?: ReactNode;
 }
 
@@ -155,6 +156,7 @@ export const ModelPicker = observer(function ModelPicker({
   className,
   error,
   triggerTrailing,
+  ownerLabel,
   integrationChoice,
   integrationOptions,
   configureOptions,
@@ -361,8 +363,17 @@ export const ModelPicker = observer(function ModelPicker({
           )}
           data-cake-hint-key="m"
           aria-label={ariaLabel}
+          aria-description={ownerLabel}
         >
           <span className="flex min-w-0 items-center gap-1">
+            {ownerLabel && (
+              <span className="max-w-32 shrink-0 truncate text-muted-foreground">{ownerLabel}</span>
+            )}
+            {ownerLabel && (
+              <span aria-hidden="true" className="text-muted-foreground">
+                ·
+              </span>
+            )}
             <span className="truncate font-semibold text-foreground">{activeName}</span>
             {thinkingText && (
               <span className="shrink-0 text-muted-foreground max-[520px]:hidden">
@@ -420,6 +431,7 @@ export const ModelPicker = observer(function ModelPicker({
         }}
       >
         <div className="p-3.5 space-y-3" key={view}>
+          {view !== "configure" && integrationChoice?.(showModels)}
           {view === "current" && hasValue && (
             <>
               <header className="mb-3 flex items-start justify-between gap-2">
@@ -538,7 +550,6 @@ export const ModelPicker = observer(function ModelPicker({
                   <span className="text-xs text-muted-foreground">Press Tab to search</span>
                 )}
               </header>
-              {integrationChoice}
               <div className="relative">
                 <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground">
                   <SearchIcon size={13} />
@@ -646,7 +657,7 @@ export const ModelPicker = observer(function ModelPicker({
                 ))}
                 {filteredPresets.length === 0 && filteredGroups.length === 0 && (
                   <p className="p-3 text-center text-xs text-muted-foreground">
-                    {integrationOptions && !query
+                    {integrationOptions && !query && !error
                       ? "Using the integration default"
                       : "No matching models"}
                   </p>

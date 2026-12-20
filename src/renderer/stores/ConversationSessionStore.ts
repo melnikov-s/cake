@@ -146,6 +146,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return (
       (DeliveryAvailabilityContext.consume(this)?.() ?? true) &&
       !this.model.usage?.cakeChatMemoryPause &&
+      !this.configurationStore.integrationStatus &&
       (this.configurationStore.supportsQueue ||
         (this.streaming && this.configurationStore.supportsSteering) ||
         (!this.streaming &&
@@ -418,6 +419,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   }
 
   private async deliver(input: ComposerDeliveryInput) {
+    if (this.configurationStore.integrationStatus)
+      throw new Error(this.configurationStore.pickerError ?? "Checking the session integration.");
     if (input.delivery === "steer" && !this.configurationStore.supportsSteering)
       throw new Error("This integration does not support steering.");
     if (input.attachments.length && !this.configurationStore.supportsAttachments)

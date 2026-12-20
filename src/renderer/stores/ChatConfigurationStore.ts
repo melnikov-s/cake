@@ -51,11 +51,34 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     return this.props.coordinator ? this.catalog.coordinator : this.catalog;
   }
 
-  get pickerError() {
+  get ownerLabel() {
+    if (this.props.coordinator) return "Local Pi Durable";
+    if (this.integration === "pi") return "Pi";
+    return this.catalog.integrations.available(this.integration)?.name ?? this.integration;
+  }
+
+  get integrationStatus() {
+    if (this.integration === "pi") return undefined;
+    const directory = this.catalog.integrations;
+    // A live binding is authoritative. An unsent draft only names a prospective owner.
+    if (this.canSelectIntegration && !directory.loaded)
+      return directory.error ? "Not verified" : "Checking…";
+    return directory.unavailable(this.integration) ? "Unavailable" : undefined;
+  }
+
+  get showIntegrationChoice() {
     return (
-      this.error ??
-      (this.deferred || this.props.coordinator ? this.directory.error?.message : undefined)
+      this.canSelectIntegration &&
+      (this.integration !== "pi" ||
+        this.catalog.integrations.entries.some((entry) => !entry.builtin && !entry.error))
     );
+  }
+
+  get pickerError() {
+    if (this.error) return this.error;
+    if (this.integrationStatus === "Unavailable") return `${this.ownerLabel} is unavailable.`;
+    if (this.integrationStatus === "Not verified") return this.catalog.integrations.error?.message;
+    return this.deferred || this.props.coordinator ? this.directory.error?.message : undefined;
   }
 
   openModelPicker(reference = false) {
@@ -111,6 +134,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   }
 
   get presets() {
+    if (this.integrationStatus) return [];
     return this.props
       .presets()
       .filter((preset) => (preset.integration ?? "pi") === this.integration);
@@ -144,6 +168,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
 
   private groupModels(connectedOnly: boolean) {
     const options = this.runtimeModelOptions;
+    if (!options?.length && this.integrationStatus) return [];
     const models = options?.length
       ? options
       : this.directory.models.filter((model) => (model.integration ?? "pi") === this.integration);

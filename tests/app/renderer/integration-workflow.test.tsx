@@ -108,6 +108,10 @@ describe("Integration settings and project sessions", () => {
       );
       expect(screen.queryByLabelText("Integration")).toBeNull();
       expect(screen.queryByText(preset.name)).toBeNull();
+      expect(screen.getByRole("button", { name: "Model configuration" }).textContent).toContain(
+        "Local Pi Durable",
+      );
+      expect(within(screen.getByRole("dialog")).getByText("Permanent chat")).toBeTruthy();
       expect(coordinatorList).toHaveBeenCalledTimes(1);
       await act(async () => {
         await config.selectPreset(preset);
@@ -221,6 +225,76 @@ describe("Integration settings and project sessions", () => {
     expect(root.projectSessionObservationTargets.map((entry) => entry.sessionId)).toEqual([
       bound.sessionId,
     ]);
+  });
+
+  it("keeps an unavailable draft editable and leaves a Pi-only picker after an explicit switch", async () => {
+    const user = userEvent.setup();
+    using f = createRendererStoreFixture({
+      projects: [project],
+      client: {
+        integrationPlugins: { list: async () => [pi] },
+        models: { list: async () => [base] },
+        workspaces: { loadStagedSlashCommands: async () => [] },
+      },
+    });
+    const { root } = f;
+    const session = root.sessionRegistry.pendingSessions.prepareStaged(project.path, "staged");
+    await root.sessionRegistry.pendingSessions.setConfiguration("staged", preset);
+    root.navigationStore.selectProjectSession("staged");
+    root.projectWorkbenchStore.showLoadedSession("staged");
+    const conversation = session.conversationSessionStore;
+    conversation.chatStore.setDraft("ready");
+    expect(conversation.canSubmit).toBe(false);
+    using _view = unmountOnDispose(
+      render(
+        <StoreProvider store={root}>
+          <ProjectConversationSurface browserMode={false} />
+        </StoreProvider>,
+      ),
+    );
+    const trigger = screen.getByRole("button", { name: "Model configuration" });
+    await waitFor(() => expect(trigger.textContent).toContain("Unavailable"));
+    expect(trigger.textContent).not.toContain(preset.modelId);
+    await user.click(trigger);
+    expect(screen.getByRole("alert").textContent).toContain("scripted is unavailable");
+    expect(conversation.configurationStore.integration).toBe(plugin.id);
+    await user.selectOptions(screen.getByLabelText("Integration"), "pi");
+    expect(conversation.configurationStore.integration).toBe("pi");
+    expect(conversation.canSubmit).toBe(true);
+    expect(screen.queryByLabelText("Integration")).toBeNull();
+    expect(within(screen.getByRole("dialog")).getByText("Pi")).toBeTruthy();
+  });
+
+  it("keeps unverified drafts blocked and reports why switching to Pi failed", async () => {
+    const user = userEvent.setup();
+    using f = createRendererStoreFixture({
+      projects: [project],
+      client: {
+        integrationPlugins: {
+          list: async () => {
+            throw new Error("Descriptor lookup failed");
+          },
+        },
+        models: { list: async () => [{ ...base, authenticated: false }] },
+      },
+    });
+    const { root } = f;
+    const session = root.sessionRegistry.pendingSessions.prepareStaged(project.path, "unverified");
+    await root.sessionRegistry.pendingSessions.setConfiguration("unverified", preset);
+    root.navigationStore.selectProjectSession("unverified");
+    const conversation = session.conversationSessionStore;
+    conversation.chatStore.setDraft("ready");
+    using _view = unmountOnDispose(
+      render(<ChatConfigurationSelector configuration={conversation.configurationStore} />),
+    );
+    const trigger = screen.getByRole("button", { name: "Model configuration" });
+    await waitFor(() => expect(trigger.textContent).toContain("Not verified"));
+    expect(conversation.canSubmit).toBe(false);
+    await user.click(trigger);
+    await user.selectOptions(screen.getByLabelText("Integration"), "pi");
+    expect(screen.getByRole("alert").textContent).toContain("Connect a Pi provider");
+    expect(conversation.configurationStore.integration).toBe(plugin.id);
+    expect(conversation.canSubmit).toBe(false);
   });
 
   it("skips Pi command discovery for a named default and when relocating its draft", async () => {
@@ -374,6 +448,7 @@ describe("Integration settings and project sessions", () => {
     const config = session.conversationSessionStore.configurationStore;
     using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
     await user.click(screen.getByRole("button", { name: "Model configuration" }));
+    expect(await within(screen.getByRole("dialog")).findByText(plugin.name)).toBeTruthy();
     expect(screen.queryByLabelText("Reasoning effort")).toBeNull();
     await user.click(screen.getByText("Change model"));
     expect(screen.queryByLabelText("Integration")).toBeNull();
@@ -463,7 +538,12 @@ describe("Integration settings and project sessions", () => {
     expect(chat.canPasteImages).toBe(false);
     expect(chat.canSteerQueuedPrompt).toBe(false);
     expect(chat.canEditQueuedPrompt).toBe(false);
-    expect(chat.modelPickerVisible).toBe(false);
+    expect(config.canConfigure).toBe(false);
+    using _summary = unmountOnDispose(
+      render(<ChatConfigurationSelector configuration={chat.composerConfiguration!} />),
+    );
+    expect(screen.queryByRole("button", { name: "Model configuration" })).toBeNull();
+    expect(screen.getByText(plugin.name)).toBeTruthy();
     await config.selectConfiguration({
       provider: base.provider,
       modelId: base.id,
@@ -493,10 +573,15 @@ describe("Integration settings and project sessions", () => {
       modelPresets: [preset],
     });
     const session = root.sessionRegistry.pendingSessions.prepareStaged(project.path, "draft");
+    await session.conversationSessionStore.configurationStore.selectModel("openai/gpt-5");
     const config = session.conversationSessionStore.configurationStore;
     using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
     await user.click(screen.getByRole("button", { name: "Model configuration" }));
+    expect(screen.getByText("Change model")).toBeTruthy();
     await user.selectOptions(await screen.findByLabelText("Integration"), plugin.id);
+    expect(screen.getByRole("button", { name: "Model configuration" }).textContent).toContain(
+      plugin.name,
+    );
     expect(config.connectedModelsByProvider[0]?.models.map((entry) => entry.name)).toEqual([
       model.name,
     ]);

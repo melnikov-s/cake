@@ -21,6 +21,9 @@ export const IntegrationChoice = observer(function IntegrationChoice({
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >
+        {value !== "pi" && !entries.some((entry) => entry.id === "pi") && (
+          <option value="pi">Pi</option>
+        )}
         {!entries.some((entry) => entry.id === value) && (
           <option value={value} disabled>
             {value} (unavailable)

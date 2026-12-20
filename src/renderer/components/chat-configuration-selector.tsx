@@ -1,7 +1,8 @@
+import { useEffect } from "react";
 import { observer } from "r-state-tree/react";
 import type { ChatConfigurationStore } from "../stores/ChatConfigurationStore";
 import { IntegrationChoice } from "./integration-choice";
-import { ModelPicker } from "./model-picker";
+import { ModelPicker, modelChipClassName } from "./model-picker";
 
 export const ChatConfigurationSelector = observer(function ChatConfigurationSelector({
   configuration,
@@ -10,11 +11,25 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
   configuration: ChatConfigurationStore;
   className?: string;
 }) {
-  if (!configuration.canConfigure) return null;
+  const owner = configuration.ownerLabel;
   const session = configuration.session;
   const integration = configuration.integration;
   const plugin = integration !== "pi";
   const selectedModel = session?.model;
+  const checkDraftOwner = plugin && configuration.canSelectIntegration;
+  useEffect(() => {
+    if (checkDraftOwner && !configuration.catalog.integrations.loaded)
+      void configuration.catalog.integrations.load();
+  }, [checkDraftOwner, configuration, integration]);
+  const status = configuration.integrationStatus;
+  if (!configuration.canConfigure) {
+    return (
+      <span className={modelChipClassName}>
+        <span className="truncate text-muted-foreground">{owner}</span>
+        {selectedModel && <span className="truncate">· {selectedModel.name}</span>}
+      </span>
+    );
+  }
   const sessionConfiguration = selectedModel
     ? {
         options: session?.options,
@@ -34,32 +49,40 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
       className={className}
       integrationOptions={plugin}
       configureOptions={plugin}
-      integrationChoice={
-        configuration.canSelectIntegration && (
+      ownerLabel={owner}
+      integrationChoice={(showModels) =>
+        configuration.showIntegrationChoice ? (
           <IntegrationChoice
             integrations={configuration.catalog.integrations}
             value={integration}
-            onChange={(next) => void configuration.selectIntegration(next)}
+            onChange={(next) => {
+              showModels();
+              void configuration.selectIntegration(next);
+            }}
           />
+        ) : (
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span className="shrink-0 text-muted-foreground">
+              {configuration.props.coordinator ? "Permanent chat" : "Session integration"}
+            </span>
+            <strong className="truncate font-medium">{owner}</strong>
+          </div>
         )
       }
-      placeholder={
-        plugin
-          ? (configuration.catalog.integrations.available(integration)?.name ?? integration)
-          : undefined
-      }
+      placeholder={status ?? (plugin ? "Default model" : undefined)}
       groups={() => configuration.connectedModelsByProvider}
       currentModelName={
-        effectiveConfiguration?.provider === selectedModel?.provider &&
+        status ??
+        (effectiveConfiguration?.provider === selectedModel?.provider &&
         effectiveConfiguration?.modelId === selectedModel?.modelId
           ? selectedModel?.name
-          : configuration.deferredModelName
+          : configuration.deferredModelName)
       }
       onOpen={() => configuration.openModelPicker()}
       presets={configuration.presets}
       activePreset={configuration.activePreset}
       utilityModel={configuration.utilityModel}
-      value={effectiveConfiguration}
+      value={status ? undefined : effectiveConfiguration}
       error={configuration.pickerError}
       openPresetSettings={
         configuration.canOpenPresetSettings ? () => configuration.openPresetSettings() : undefined

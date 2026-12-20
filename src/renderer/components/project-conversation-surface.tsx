@@ -140,7 +140,8 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
             <ProjectTodoSelectionBar todos={session.todos} />
             <div className="min-h-0 flex-1">{conversation}</div>
           </div>
-        ) : store.integrationUnavailable(session.sessionId) ? (
+        ) : store.integrationUnavailable(session.sessionId) &&
+          !session.conversationSessionStore.configurationStore.canSelectIntegration ? (
           <div
             role="status"
             className="grid h-full place-items-center content-center gap-2 p-6 text-center"

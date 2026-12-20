@@ -599,10 +599,8 @@ export class ChatStore extends Store<ChatStoreProps> {
   get composerVisible() {
     return this.props.composerVisible?.() ?? true;
   }
-  get modelPickerVisible() {
-    return (
-      this.configuration?.canConfigure !== false && (this.props.modelPickerVisible?.() ?? true)
-    );
+  get composerConfiguration() {
+    return this.props.modelPickerVisible?.() === false ? undefined : this.configuration;
   }
   get hideThinking() {
     return (

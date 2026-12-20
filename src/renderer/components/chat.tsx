@@ -203,7 +203,7 @@ export const Chat = observer(function Chat({
   const composerFocusRef = useRef<ComposerFocusHandle>(null);
   const [bottomNavigation, setBottomNavigation] = useState<TranscriptBottomNavigation>();
   const composerVisible = store.composerVisible;
-  const composerConfiguration = store.modelPickerVisible ? store.configuration : undefined;
+  const composerConfiguration = store.composerConfiguration;
   const activatingDraft = store.isDraftSession && !store.editingMessage;
   useComposerEnterContinuation(
     store,
