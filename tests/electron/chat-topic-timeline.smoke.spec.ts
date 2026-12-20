@@ -191,10 +191,15 @@ test("timeline fills the rail and slides with the current occurrence", async ({}
     const marks = timeline.locator("[data-timeline-mark]");
     const mark = (index: number) => timeline.locator(`[data-timeline-index="${index}"]`);
     const active = timeline.locator('[aria-current="location"]');
-    const capacity = async () =>
-      Math.floor(
-        (await timeline.boundingBox())!.height / (await marks.first().boundingBox())!.height,
-      );
+    // Resize replaces the first mark as the visible window slides. Read both
+    // dimensions in one frame so the measured button cannot detach between reads.
+    const capacity = () =>
+      timeline.evaluate((nav) => {
+        const button = nav.querySelector("button")!;
+        return Math.floor(
+          nav.getBoundingClientRect().height / button.getBoundingClientRect().height,
+        );
+      });
     const checkWindow = async (index: number, size: number) => {
       await expect(active).toHaveAttribute("data-timeline-index", String(index));
       const start = Math.round((index * (53 - size)) / 52);
