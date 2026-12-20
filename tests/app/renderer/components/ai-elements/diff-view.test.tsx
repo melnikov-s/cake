@@ -39,6 +39,35 @@ describe("DiffView", () => {
     expect(rows[1]?.querySelector("code")?.textContent).toBe("+\treturn value;");
   });
 
+  it.each([
+    {
+      format: "unified hunk",
+      diff: "@@ -7,3 +9,3 @@\n 42 context\n-123 start\n+12 checks passed\n after",
+      expected: [
+        ["7", "9", " 42 context"],
+        ["8", "", "−123 start"],
+        ["", "10", "+12 checks passed"],
+        ["9", "11", " after"],
+      ],
+    },
+    {
+      format: "Pi numbered display",
+      diff: "  7 42 context\n- 8 123 start\n+ 8 12 checks passed\n  9 after",
+      expected: [
+        ["7", "7", " 42 context"],
+        ["8", "", "−123 start"],
+        ["", "8", "+12 checks passed"],
+        ["9", "9", " after"],
+      ],
+    },
+  ])("keeps numeric content and line numbers separate in a $format", ({ diff, expected }) => {
+    act(() => root.render(<DiffView diff={diff} highlightCode={false} />));
+    const rows = container.querySelectorAll('[role="row"]:has([aria-label])');
+    expect(Array.from(rows, (row) => Array.from(row.children, (cell) => cell.textContent))).toEqual(
+      expected,
+    );
+  });
+
   it("copies the file path from the diff header", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {

@@ -19,7 +19,8 @@ function parseDiff(diff: string): DiffLine[] {
   let newNumber: number | undefined;
   return diff.split("\n").map((line, index) => {
     const displayLine = line.match(/^([ +-])(\s*\d+) (.*)$/);
-    if (displayLine) {
+    // Within a unified hunk, leading digits are source text, not Pi gutter numbers.
+    if (displayLine && newNumber === undefined) {
       const number = Number(displayLine[2]);
       const kind = displayLine[1] === "+" ? "add" : displayLine[1] === "-" ? "remove" : "context";
       return {
