@@ -55,17 +55,12 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
           ? selectedModel?.name
           : configuration.deferredModelName
       }
-      onOpen={() => {
-        if (configuration.deferred || plugin) void configuration.catalog.ensureLoaded();
-      }}
+      onOpen={() => configuration.openModelPicker()}
       presets={configuration.presets}
       activePreset={configuration.activePreset}
       utilityModel={configuration.utilityModel}
       value={effectiveConfiguration}
-      error={
-        configuration.error ??
-        (configuration.deferred ? configuration.catalog.error?.message : undefined)
-      }
+      error={configuration.pickerError}
       openPresetSettings={
         configuration.canOpenPresetSettings ? () => configuration.openPresetSettings() : undefined
       }

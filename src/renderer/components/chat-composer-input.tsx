@@ -74,7 +74,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
   ) => {
     referenceAnchor.current = anchor;
     setReference({ ...selection, model });
-    if (configuration) void configuration.catalog.ensureLoaded();
+    configuration?.openModelPicker(true);
   };
   const sessionSearch = useOptionalStore(RootStore)?.sidebarStore.sessionSearchStore;
   useChatPickerShortcuts(
@@ -93,7 +93,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
       if (!configuration) return;
       referenceAnchor.current = input;
       setReference({ draft: store.draft, start: 0, end: 0, text: "", preview: true });
-      void configuration.catalog.ensureLoaded();
+      configuration.openModelPicker(true);
       return {
         activate: (selection, via) => {
           restoreWritingFocus.current =
@@ -221,7 +221,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
             (preset) => preset.id === reference.model?.preset?.id,
           )}
           value={reference.model}
-          error={configuration.catalog.error?.message}
+          error={configuration.directory.error?.message}
           onSelect={(model) =>
             insertReference(
               serializeModelReference({

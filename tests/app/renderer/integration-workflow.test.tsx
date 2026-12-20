@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { StoreProvider } from "r-state-tree/react";
 import { ProjectConversationSurface } from "../../../src/renderer/components/project-conversation-surface";
+import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import { projectSnapshot } from "../../../src/services/integrations/projection";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
@@ -58,6 +59,68 @@ const queuedSnapshot = (actions: Parameters<typeof projectSnapshot>[2]) =>
   );
 
 describe("Integration settings and project sessions", () => {
+  it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
+    "keeps permanent %s on Pi without plugin discovery or the ordinary directory",
+    async (sessionId) => {
+      const user = userEvent.setup();
+      const discover = vi.fn(list);
+      const ordinary = vi.fn(async () => [model]);
+      const coordinatorList = vi.fn(async () => [base]);
+      const localPreset = {
+        id: "00000000-0000-4000-8000-000000000002",
+        name: "Local Pi",
+        provider: base.provider,
+        modelId: base.id,
+        thinkingLevel: "medium" as const,
+        fastMode: false,
+      };
+      using f = createRendererStoreFixture({
+        projects: [project],
+        client: {
+          integrationPlugins: { list: discover },
+          models: { list: ordinary, coordinatorList },
+        },
+      });
+      const { root } = f;
+      root.settingsStore.applyApplicationState(1, {
+        ...defaultApplicationState(),
+        modelPresets: [preset, localPreset],
+        defaultModelPresetId: preset.id,
+      });
+      const chats = root.cakeChatCollectionStore;
+      await chats.initialize();
+      chats.pendingSessions.create(sessionId);
+      const config = chats.registry.load(sessionId).conversationSessionStore.configurationStore;
+      const request = () => chats.pendingSessions.newSessionRequest(sessionId)?.configuration;
+      // The restored draft predates a preset's reassignment to a plugin.
+      const stale = { ...localPreset, preset: { id: preset.id } };
+      chats.pendingSessions.conversation(sessionId)!.setConfiguration(stale);
+      expect(request()?.preset?.id).toBe(localPreset.id);
+      expect(root.settingsStore.modelPresets.defaultConfiguration?.integration).toBe(plugin.id);
+      expect(config.integration).toBe("pi");
+      expect(config.presets).toEqual([localPreset]);
+      using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
+      await user.click(screen.getByRole("button", { name: "Model configuration" }));
+      await waitFor(() =>
+        expect(config.connectedModelsByProvider[0]?.models.map((entry) => entry.name)).toEqual([
+          base.name,
+        ]),
+      );
+      expect(screen.queryByLabelText("Integration")).toBeNull();
+      expect(screen.queryByText(preset.name)).toBeNull();
+      expect(coordinatorList).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await config.selectPreset(preset);
+        expect(config.error).toMatch(/cannot be changed/);
+        await config.selectConfiguration(stale);
+        expect(config.error).toMatch(/cannot be changed/);
+        await config.selectThinkingLevel("high");
+      });
+      expect(request()).toMatchObject({ preset: { id: localPreset.id }, thinkingLevel: "high" });
+      expect(discover).not.toHaveBeenCalled();
+      expect(ordinary).not.toHaveBeenCalled();
+    },
+  );
   it("uses projected turn identities to edit, move, pause, promote and send through the owner's queue", async () => {
     const snapshot = queuedSnapshot({
       queueSteer: true,

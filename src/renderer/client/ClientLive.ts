@@ -14,6 +14,14 @@ import type { BrowserMenuStore } from "../stores/BrowserMenuStore";
 import { browserMenus } from "./BrowserMenus";
 import { observeStream } from "../observers/observe-stream";
 import { currentEditorTheme } from "../lib/resolved-color-theme";
+import type { CatalogModel } from "../../contracts/models/catalog";
+
+const modelOption = ({ supportedThinkingLevels, input, authTypes, ...model }: CatalogModel) => ({
+  ...model,
+  availableThinkingLevels: [...supportedThinkingLevels],
+  input: [...input],
+  authTypes: [...authTypes],
+});
 
 const isolatedEditorUrl = (lease: {
   id: string;
@@ -434,6 +442,16 @@ export function makeClient(
     nonChatModels: commands("nonChatModels"),
     models: {
       ...commands("models"),
+      coordinatorList: (options) =>
+        run(
+          "models.coordinatorList",
+          withClient((client) =>
+            client.models
+              .coordinatorList()
+              .pipe(Effect.map(({ models }) => models.map(modelOption))),
+          ),
+          options,
+        ),
       list: (options) =>
         run(
           "models.list",
@@ -441,12 +459,7 @@ export function makeClient(
             client.models.list().pipe(
               Effect.map(({ models, integrations }) => {
                 options?.onIntegrations?.(integrations);
-                return models.map(({ supportedThinkingLevels, input, authTypes, ...model }) => ({
-                  ...model,
-                  availableThinkingLevels: [...supportedThinkingLevels],
-                  input: [...input],
-                  authTypes: [...authTypes],
-                }));
+                return models.map(modelOption);
               }),
             ),
           ),

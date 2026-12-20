@@ -738,6 +738,9 @@ export interface Client {
   readonly integrationPlugins: CommandGroup<CakeIpcClientService["integrationPlugins"]>;
   readonly nonChatModels: CommandGroup<CakeIpcClientService["nonChatModels"]>;
   readonly models: {
+    readonly coordinatorList: (
+      options?: ClientCommandOptions,
+    ) => Promise<ReadonlyArray<ModelOption>>;
     readonly list: (
       options?: ClientCommandOptions & {
         onIntegrations?(entries: readonly IntegrationCatalogInfo[]): void;

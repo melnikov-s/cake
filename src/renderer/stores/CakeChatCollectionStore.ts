@@ -82,6 +82,7 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
   get pendingSessions(): CakeChatPendingSessionsStore {
     return createStore(CakeChatPendingSessionsStore, {
       defaultConfiguration: this.props.defaultConfiguration,
+      modelPresets: this.props.modelPresets,
     });
   }
 

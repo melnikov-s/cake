@@ -31,9 +31,11 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   const fallback: CakeModelChoice = cakeChatModelSettingDefaults[setting];
   const stored = store.preferences[setting] ?? fallback;
   const presets = settings.modelPresets.piPresets;
-  const defaultPreset = presets.find(
-    (preset) => preset.id === settings.modelPresets.defaultPresetId,
-  );
+  const defaultId =
+    setting === "summarizationModel"
+      ? settings.modelPresets.coordinatorCatalog.defaultPresetId
+      : settings.modelPresets.defaultPresetId;
+  const defaultPreset = presets.find((preset) => preset.id === defaultId);
   const utility = settings.utilityModel.model;
   // "Specific model" needs a picked model before it can be saved.
   const [choosingModel, setChoosingModel] = useState(false);
@@ -144,7 +146,9 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
           <ModelPicker
             ariaLabel={`${label} configuration`}
             placeholder="Choose model"
-            groups={() => settings.providers.catalog.modelsByProvider}
+            groups={() => settings.providers.catalog.coordinatorModelsByProvider}
+            onOpen={() => void settings.providers.catalog.coordinator.ensureLoaded()}
+            error={settings.providers.catalog.coordinator.error?.message}
             value={stored.source === "model" ? stored.model : undefined}
             currentModelName={stored.source === "model" ? stored.model.modelId : undefined}
             onSelect={(model) => {

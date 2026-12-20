@@ -1,3 +1,4 @@
+import { isCoordinatorSelection } from "../../contracts/model-presets/cake-model-selection";
 import { Store, computed } from "r-state-tree";
 import type {
   ChatConfiguration,
@@ -15,6 +16,7 @@ export interface ChatConfigurationStoreProps {
   session(): Conversation | undefined;
   integration?(): string | undefined;
   allowIntegrationSelection?: boolean;
+  coordinator?: boolean;
   operations: {
     start(owner?: string): string;
     finish(operationId: string): void;
@@ -45,6 +47,24 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   get catalog() {
     return ModelCatalogContext.consume(this)!;
   }
+  get directory() {
+    return this.props.coordinator ? this.catalog.coordinator : this.catalog;
+  }
+
+  get pickerError() {
+    return (
+      this.error ??
+      (this.deferred || this.props.coordinator ? this.directory.error?.message : undefined)
+    );
+  }
+
+  openModelPicker(reference = false) {
+    if (this.props.coordinator) {
+      if (!this.runtimeModelOptions?.length) void this.directory.ensureLoaded();
+    } else if (reference || this.deferred || this.integration !== "pi")
+      void this.directory.ensureLoaded();
+  }
+
   get session() {
     return this.props.session();
   }
@@ -52,6 +72,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     return this.fastModeOverride ?? this.session?.fastMode ?? false;
   }
   get integration() {
+    if (this.props.coordinator) return "pi";
     return (
       (this.deferred
         ? this.effectiveConfiguration?.integration
@@ -60,7 +81,9 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   }
 
   get canSelectIntegration() {
-    return this.deferred && Boolean(this.props.allowIntegrationSelection);
+    return (
+      !this.props.coordinator && this.deferred && Boolean(this.props.allowIntegrationSelection)
+    );
   }
 
   get capabilities() {
@@ -123,7 +146,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     const options = this.runtimeModelOptions;
     const models = options?.length
       ? options
-      : this.catalog.models.filter((model) => (model.integration ?? "pi") === this.integration);
+      : this.directory.models.filter((model) => (model.integration ?? "pi") === this.integration);
     const groups = new Map<
       string,
       { name: string; models: (ModelOption | RuntimeModelOption)[] }
@@ -153,7 +176,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   get deferredModelName() {
     const selected = this.effectiveConfiguration;
     return this.deferred && selected
-      ? this.catalog.models.find(
+      ? this.directory.models.find(
           (model) =>
             (model.integration ?? "pi") === this.integration &&
             model.provider === selected.provider &&
@@ -226,6 +249,8 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   async selectConfiguration(configuration: ChatConfiguration) {
     if (
       !this.canConfigure ||
+      (this.props.coordinator &&
+        !isCoordinatorSelection(configuration, { presets: this.props.presets() })) ||
       (!this.canSelectIntegration && (configuration.integration ?? "pi") !== this.integration)
     ) {
       this.reportError(new Error("This session’s integration cannot be changed."));

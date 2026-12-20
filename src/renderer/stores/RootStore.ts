@@ -1366,8 +1366,8 @@ export class RootStore extends Store<{
       discussionSessionModel: (sessionId, workingDirectory, parentSessionId) =>
         this.props.projection.discussionConversation(sessionId, workingDirectory, parentSessionId),
       tools: () => this.applicationControlStore.tools(),
-      modelPresets: () => this.settingsStore.modelPresets.piPresets,
-      defaultConfiguration: () => this.settingsStore.modelPresets.piDefaultConfiguration,
+      modelPresets: () => this.settingsStore.modelPresets.presets,
+      defaultConfiguration: () => this.settingsStore.modelPresets.coordinatorDefaultConfiguration,
       openModelPresetSettings: () => this.navigationStore.showModelPresetSettings(),
     });
   }

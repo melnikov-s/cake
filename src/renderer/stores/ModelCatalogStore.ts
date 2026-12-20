@@ -6,8 +6,47 @@ import type { PiNonChatModel } from "../../contracts/pi/model-data";
 import { describeError } from "../lib/error-details";
 import { ClientContext } from "./context/ClientContext";
 
+/** Permanent chat pickers never start or wait on plugin discovery, including when
+ * the ordinary directory is already loading. Re-read local Pi on each picker open. */
+class CoordinatorModelCatalogStore extends Store {
+  readonly models: ModelOption[] = observable([]);
+  error: ReturnType<typeof describeError> | undefined;
+  private pending: Promise<void> | undefined;
+
+  ensureLoaded() {
+    return (this.pending ??= this.load().finally(() => {
+      this.pending = undefined;
+    }));
+  }
+
+  private async load() {
+    this.error = undefined;
+    try {
+      const rows = await ClientContext.consume(this)!.models.coordinatorList({
+        signal: this.signal,
+      });
+      if (!this.signal.aborted)
+        this.models.splice(
+          0,
+          this.models.length,
+          ...rows.filter((row) => (row.integration ?? "pi") === "pi"),
+        );
+    } catch (error) {
+      if (!this.signal.aborted) this.error = describeError(error);
+    }
+  }
+}
+
 /** Window-owned directory catalog. Runtime capabilities stay on each Conversation. */
 export class ModelCatalogStore extends Store {
+  @child get coordinator(): CoordinatorModelCatalogStore {
+    return createStore(CoordinatorModelCatalogStore);
+  }
+
+  get coordinatorModelsByProvider() {
+    return this.groupModels(this.coordinator.models);
+  }
+
   @child get integrations(): IntegrationsStore {
     return createStore(IntegrationsStore);
   }

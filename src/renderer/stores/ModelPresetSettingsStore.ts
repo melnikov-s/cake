@@ -1,3 +1,8 @@
+import {
+  coordinatorModelCatalog,
+  cakeDefaultModelConfiguration,
+  isCoordinatorSelection,
+} from "../../contracts/model-presets/cake-model-selection";
 import { Store, batch, observable, snapshot } from "r-state-tree";
 import type {
   ApplicationState,
@@ -117,6 +122,19 @@ export class ModelPresetSettingsStore extends Store {
 
   get piPresets() {
     return this.presets.filter((preset) => (preset.integration ?? "pi") === "pi");
+  }
+
+  get coordinatorCatalog() {
+    return coordinatorModelCatalog({
+      presets: this.presets,
+      defaultPresetId: this.defaultPresetId,
+    });
+  }
+
+  get coordinatorDefaultConfiguration() {
+    const selection =
+      cakeDefaultModelConfiguration(this.coordinatorCatalog) ?? this.piDefaultConfiguration;
+    return selection && isCoordinatorSelection(selection, this) ? selection : undefined;
   }
 
   get piDefaultConfiguration() {

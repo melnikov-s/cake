@@ -58,10 +58,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
       // Page entry owns refresh; request state must not retrigger activation.
       untracked(() => {
         if (page === "integrations") void this.providers.catalog.integrations.load();
-        else if (
-          page &&
-          ["models", "providers", "images", "classifiers", "cake-chat"].includes(page)
-        )
+        else if (page && ["models", "providers", "images", "classifiers"].includes(page))
           void this.providers.hydrate();
         else if (page && ["agent", "runtime", "network"].includes(page))
           void this.providers.ensureSettings();
