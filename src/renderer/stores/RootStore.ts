@@ -709,8 +709,11 @@ export class RootStore extends Store<{
         const selection = this.appShellStore.selection;
         return selection.kind === "project-session" ? selection.sessionId : undefined;
       },
-      visibleSessionIds: () =>
-        this.sessionLayoutStore.focusedSessionId ? [this.sessionLayoutStore.focusedSessionId] : [],
+      visibleSessionIds: () => {
+        // A restored project history cursor isn't a visible pane at Cake Chat startup.
+        const active = this.appShellStore.activeConversation;
+        return active?.kind === "project-session" ? [active.sessionId] : [];
+      },
       worktreeOperation: (workspacePath) => this.worktreeOperation(workspacePath),
       persistNow: () => this.props.flushWindowState(),
       modelPresets: () => this.settingsStore.modelPresets.presets,

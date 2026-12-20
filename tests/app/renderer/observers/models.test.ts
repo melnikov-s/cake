@@ -803,6 +803,7 @@ describe("focused projection lifetimes", () => {
       sessions: targets.map(({ sessionId }) => sessionSummary({ sessionId, projectPath })),
       snapshot: {
         children: {
+          sessionLayoutStore: { state: { history: [openedId], historyCursor: 0 } },
           sessionRegistry: {
             state: { targets },
             children: {
@@ -838,6 +839,9 @@ describe("focused projection lifetimes", () => {
       ),
     ];
     try {
+      // The previous window's project cursor survives, but startup shows global Cake Chat.
+      expect(root.sessionLayoutStore.focusedSessionId).toBe(openedId);
+      expect(root.appShellStore.activeConversation?.sessionId).toBe(CAKE_CHAT_SESSION_ID);
       expect(root.sessionCatalogStore.activeSessions).toHaveLength(512);
       for (const { sessionId } of targets) {
         expect(root.sessionMetadataStore.exists(sessionId)).toBe(true);
