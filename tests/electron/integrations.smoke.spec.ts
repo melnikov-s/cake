@@ -335,6 +335,7 @@ test("the first install and last removal change ordinary sessions but never perm
         "Unavailable",
       );
       await createSessionInProject(page, /^Fresh\b/i);
+      await expect(page.getByPlaceholder("Ask Cake to work in Fresh…")).toBeVisible();
       expect(await currentSession(page)).not.toBe(namedDraft);
       await modelChoice(page, "removed");
     },
