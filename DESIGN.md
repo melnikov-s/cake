@@ -118,8 +118,7 @@ Only permanent Project Chat has a left-gutter timeline. Each tick jumps to one
 contiguous to-do discussion in loaded history; returning to a task adds another
 tick. Hover and keyboard focus reveal the actual to-do title. The same title
 stays pinned across topic changes and background reports until the discussion
-changes or a human turn is unassigned. The rail pages independently of scrolling;
-the existing transcript pager owns earlier history. Viewing or focusing a to-do
+changes or a human turn is unassigned. The rail fits as many marks as its height allows and slides through loaded sections with the reading position. The transcript pager owns earlier history. Viewing or focusing a to-do
 does not assign it.
 A genuine subject change starts a topic whether or not it has a linked to-do.
 Follow-ups stay under the same heading. Topic detection uses the normal reply;

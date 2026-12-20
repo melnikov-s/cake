@@ -155,39 +155,66 @@ test("Project Chat ticks jump to each A → B → A passage without moving on re
   });
 });
 
-test("timeline follows passages across pages but lets the reader browse", async ({}, info) => {
+test("timeline fills the rail and slides with the current occurrence", async ({}, info) => {
   await withTimeline(true, async (page) => {
-    const timeline = page.getByRole("navigation", { name: "Transcript timeline" }).last();
-    const transcript = page
-      .locator('[data-slot="chat"]')
-      .last()
-      .getByRole("region", { name: "Conversation" });
-    await findVisualCaptureScenario("chat-topic-timeline-paged")!.prepare(page, "default");
+    const chat = page.locator('[data-slot="chat"]').last();
+    const timeline = chat.getByRole("navigation", { name: "Transcript timeline" });
+    const transcript = chat.getByRole("region", { name: "Conversation" });
+    await findVisualCaptureScenario("chat-topic-timeline-long")!.prepare(page, "default");
+    const marks = timeline.locator("[data-timeline-mark]");
+    const mark = (index: number) => timeline.locator(`[data-timeline-index="${index}"]`);
     const active = timeline.locator('[aria-current="location"]');
-    await expect(timeline.getByText("2/2")).toBeVisible();
-    await expect(active).toHaveCount(1);
-    await timeline.getByRole("button", { name: "Earlier timeline marks" }).click();
-    await expect(timeline.getByText("1/2")).toBeVisible();
-    await expect(active).toHaveCount(0);
-    const first = timeline.locator("[data-timeline-mark]").first();
-    await first.click();
-    await expect(first).toHaveAttribute("aria-current", "location");
-    await expect(timeline.getByText("1/2")).toBeVisible();
+    const capacity = async () =>
+      Math.floor(
+        (await timeline.boundingBox())!.height / (await marks.first().boundingBox())!.height,
+      );
+    const checkWindow = async (index: number, size: number) => {
+      await expect(active).toHaveAttribute("data-timeline-index", String(index));
+      const start = Math.round((index * (51 - size)) / 50);
+      await expect(timeline.getByRole("button")).toHaveCount(size);
+      await expect(marks.first()).toHaveAttribute("data-timeline-index", String(start));
+      await expect(marks.last()).toHaveAttribute("data-timeline-index", String(start + size - 1));
+    };
+    const capture = (name: string) =>
+      chat.screenshot({ path: info.outputPath(name + ".png"), animations: "disabled" });
+    await expect(active).toBeVisible();
+    const tall = await capacity();
+    expect(tall).toBeGreaterThan(25);
+    expect(tall).toBeLessThan(51);
+    await checkWindow(50, tall);
+    await expect(timeline).toHaveText("");
+    await capture("bottom");
+    await mark(25).click();
+    await checkWindow(25, tall);
+    await expect(
+      transcript.getByRole("heading", { name: "Workspace review 23", exact: true }),
+    ).toBeInViewport();
+    await page.setViewportSize({ width: 1440, height: 600 });
+    await expect.poll(capacity).toBeLessThan(25);
+    const small = await capacity();
+    await checkWindow(25, small);
+    await mark(24).press("Enter");
+    await checkWindow(24, small);
+    await expect(mark(24)).toBeFocused();
+    await mark(25).press("Enter");
+    await checkWindow(25, small);
+    await mark(25).blur();
+    await mark(26).hover();
+    await expect(timeline.locator('[data-slot="timeline-label"]:visible')).toHaveCount(1);
+    await capture("middle");
+    await transcript.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await checkWindow(0, small);
+    await capture("top");
     await transcript.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
-    await expect(timeline.getByText("2/2")).toBeVisible();
-    await expect(active).toHaveCount(1);
-    await timeline.locator("[data-timeline-mark]").first().hover();
-    await expect(timeline.locator('[data-slot="timeline-label"]:visible')).toHaveCount(1);
-    await page
-      .locator('[data-slot="chat"]')
-      .last()
-      .screenshot({ path: info.outputPath("paged.png"), animations: "disabled" });
+    await checkWindow(50, small);
   });
 });
 
-async function withTimeline(paged: boolean, run: (page: Page) => Promise<void>) {
+async function withTimeline(longHistory: boolean, run: (page: Page) => Promise<void>) {
   test.setTimeout(90_000);
   const root = await mkdtemp(join(tmpdir(), "cake-topic-timeline-"));
   const paths = {
@@ -196,11 +223,11 @@ async function withTimeline(paged: boolean, run: (page: Page) => Promise<void>) 
     userData: join(root, "user-data"),
   };
   const scenario = findVisualCaptureScenario(
-    paged ? "chat-topic-timeline-paged" : "chat-topic-timeline",
+    longHistory ? "chat-topic-timeline-long" : "chat-topic-timeline",
   )!;
   let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
   try {
-    await scenario.seed(paths, paged ? "light" : "dark");
+    await scenario.seed(paths, longHistory ? "light" : "dark");
     app = await electron.launch({
       args: [repository],
       cwd: repository,

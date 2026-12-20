@@ -4178,8 +4178,8 @@ const compactTodoResponses: VisualCaptureScenario = {
   region: (page) => page.locator('[data-slot="side-chat-layout"]'),
 };
 
-const chatTopicTimeline = (paged = false): VisualCaptureScenario => ({
-  name: paged ? "chat-topic-timeline-paged" : "chat-topic-timeline",
+const chatTopicTimeline = (longHistory = false): VisualCaptureScenario => ({
+  name: longHistory ? "chat-topic-timeline-long" : "chat-topic-timeline",
   description: "Project Chat passage ticks for repeated to-do discussions",
   states: ["default", "expanded"],
   async seed(paths, theme) {
@@ -4212,8 +4212,8 @@ const chatTopicTimeline = (paged = false): VisualCaptureScenario => ({
       "Workspace tooltip",
     ];
     const tasks = [copy.id, copy.id, todo.id, null, copy.id];
-    if (paged) {
-      for (let i = 0; i < 24; i++) {
+    if (longHistory) {
+      for (let i = 0; i < 48; i++) {
         text.push(text[i % 2 ? 0 : 4]!, text[i % 2 ? 1 : 5]!);
         tasks.push(i % 2 ? copy.id : todo.id);
         titles.push(`Workspace review ${i + 1}`);
@@ -4226,7 +4226,10 @@ const chatTopicTimeline = (paged = false): VisualCaptureScenario => ({
           ? line
           : [
               line,
-              ...Array.from({ length: paged ? 4 : 14 }, (_, n) => `Review point ${n + 1}. ${line}`),
+              ...Array.from(
+                { length: longHistory ? 4 : 14 },
+                (_, n) => `Review point ${n + 1}. ${line}`,
+              ),
             ].join("\n\n"),
       ),
       tasks,
