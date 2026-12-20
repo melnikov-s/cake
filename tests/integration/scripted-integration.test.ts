@@ -5,7 +5,16 @@ import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
 const run = promisify(execFile);
-it.each(["lifecycle", "pi-parent", "scripted-parent"])(
+it.each([
+  "lifecycle",
+  "pi-parent",
+  "scripted-parent",
+  "worker-explicit",
+  "worker-default",
+  "worker-specific",
+  "worker-inherit",
+  "worker-missing",
+])(
   "production integration sessions: %s",
   async (scenario) => {
     const home = await mkdtemp(join(process.cwd(), ".headless-node-test-"));

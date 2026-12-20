@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Effect, Layer, Schedule, Stream } from "effect";
+import { privateWorkers } from "./private-integration-workers";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -36,9 +37,12 @@ const location = {
   sessionDirectory: paths.piSessions,
   resolvedSessionDirectory: paths.piResolvedSessions,
 };
-const server = await startFixtureModelServer({ assistant: piReply });
+const workers = scenario?.startsWith("worker-")
+  ? privateWorkers(scenario, home, project)
+  : undefined;
+const server = await startFixtureModelServer({ assistant: workers?.assistant ?? piReply });
 const piParent = scenario === "pi-parent";
-const preset = piParent ? pi : scripted;
+const preset = piParent || workers ? pi : scripted;
 const lifecycle = scenario === "lifecycle";
 const answer = lifecycle
   ? "Scripted answer: Second turn"
@@ -113,6 +117,15 @@ try {
         projects: [{ path: project, name: "Project", addedAt: timestamp, lastOpenedAt: timestamp }],
         modelPresets: [pi, scripted],
         defaultModelPresetId: preset.id,
+        ...(workers?.setting
+          ? {
+              cakeChatPreferences: {
+                memoryViewBytes: 128000,
+                instructions: "",
+                subagentDefaultModel: workers.setting,
+              },
+            }
+          : null),
       },
     }),
   );
@@ -120,6 +133,10 @@ try {
     Effect.gen(function* () {
       const plugins = yield* IntegrationPlugins;
       yield* plugins.install(plugin, approve);
+      if (workers) {
+        if (workers.missing) yield* plugins.remove(scripted.integration, approve);
+        return yield* workers.run;
+      }
       const handle = yield* acquire(true);
       if (lifecycle) {
         const turn = yield* handle.prompt("Hold this turn");
@@ -137,7 +154,19 @@ try {
       if (!lifecycle) yield* waitForDelivery;
     }).pipe(Effect.scoped, Effect.provide(backend())),
   );
-  if (lifecycle) await seedColdMetadata(home, project);
+  if (workers) {
+    assert.equal(
+      (await calls()).filter((call) => call.operation === "submit").length,
+      workers.inherit || workers.missing ? 0 : 2,
+    );
+  } else await checkRestart();
+  console.log("integration-acceptance-ok", scenario);
+} finally {
+  await server.close();
+}
+
+async function checkRestart() {
+  if (lifecycle) await seedColdMetadata(paths.home, project);
   else
     await restoreObligation(
       paths.sessionFamilies,
@@ -203,7 +232,4 @@ try {
             call.status === "consumed",
         ),
     );
-  console.log("integration-acceptance-ok", scenario);
-} finally {
-  await server.close();
 }
