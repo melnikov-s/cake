@@ -32,13 +32,21 @@ import {
 } from "./fixtures/workspace-navigation";
 
 import { capture, installReportTool, reportActivity, reportReply } from "./fixtures/rich-activity";
-import { modelChoice, rich, settingsEligibility } from "./fixtures/integration-eligibility";
+import {
+  modelChoice,
+  plainSettings,
+  rich,
+  settingsEligibility,
+} from "./fixtures/integration-eligibility";
 
 const repository = resolve(import.meta.dirname, "../..");
 async function integrations(page: Page) {
   await openSettings(page);
   await leaveRail(page);
-  await page.getByRole("button", { name: /^Integrations\b/ }).click();
+  const search = page.getByRole("searchbox", { name: "Search settings" });
+  await search.fill("integration");
+  await page.getByRole("button", { name: "Installed integrations", exact: true }).click();
+  await search.clear();
 }
 async function install(page: Page, path: string, id = "scripted") {
   await integrations(page);
@@ -48,6 +56,7 @@ async function install(page: Page, path: string, id = "scripted") {
   await expect(dialog).toContainText(path);
   await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(page.getByRole("button", { name: `Remove ${id}`, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Integrations\b/ })).toBeVisible();
   if (id === rich.integration) await capture(page, "rich-installed");
   await page.getByRole("button", { name: "Back to chat", exact: true }).click();
 }
@@ -243,6 +252,15 @@ test("scripted session streams, reconnects and stops; cold catalog and reinstall
       await page.getByRole("button", { name: "Back to chat" }).click();
       await expect(page.getByText("Integration unavailable", { exact: true })).toBeVisible();
       await page.screenshot({ path: test.info().outputPath("integration-unavailable.png") });
+      // A missing default is not permission to submit the next draft to Pi.
+      await createSessionInProject(page, /^Project\b/i);
+      await modelChoice(page, "missing-default");
+      const draft = page.getByRole("combobox", { name: "Message", exact: true });
+      await draft.fill("Requires an explicit model");
+      await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+      await draft.clear();
+      await openSessionById(page, id);
+      await expect(page.getByText("Integration unavailable", { exact: true })).toBeVisible();
       await install(page, plugin);
       await expect(page.getByText("Scripted answer: Second turn", { exact: true })).toBeVisible();
       expect(await currentSession(page)).toBe(id);
@@ -262,6 +280,47 @@ test("scripted session streams, reconnects and stops; cold catalog and reinstall
       expect(new Set(log.map((call) => call.nativeRef).filter(Boolean))).toEqual(new Set([ref]));
       expect(assistantRequests).toHaveLength(0);
     },
+  );
+});
+
+test("the first install and last removal change ordinary sessions but never permanent chat pickers", async () => {
+  await isolated(
+    pi.id,
+    async ({ page, plugin }) => {
+      await copyFile(join(repository, "tests/fixtures/rich-integration.ts"), plugin);
+      await plainSettings(page, "before");
+      await createSessionInProject(page, /^Project\b/i);
+      await modelChoice(page, "pi-only");
+      await install(page, plugin, rich.integration);
+      await openCakeChat(page);
+      await modelChoice(page, "permanent");
+      await openProjectChat(page, "Project");
+      await modelChoice(page, "project-chat");
+      await createSessionInProject(page, /^Project\b/i);
+      await modelChoice(page, "mixed-draft");
+      await integrations(page);
+      await page.getByRole("button", { name: "Remove rich-fixture", exact: true }).click();
+      await page
+        .getByRole("alertdialog", { name: "Remove integration?" })
+        .getByRole("button", { name: "Confirm", exact: true })
+        .click();
+      await expect(page.getByRole("button", { name: /^Integrations\b/ })).toHaveCount(0);
+      await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+      // An explicitly chosen draft must offer recovery, not silently switch owners.
+      const selection = page.getByRole("button", { name: "Model configuration", exact: true });
+      await expect(selection).toContainText("Unavailable");
+      await selection.click();
+      const draftPicker = page.getByRole("dialog", { name: "Model configuration" });
+      await expect(draftPicker.getByRole("combobox", { name: "Integration" })).toHaveValue(
+        rich.integration,
+      );
+      await page.keyboard.press("Escape");
+      await plainSettings(page, "removed");
+      await createSessionInProject(page, /^Project\b/i);
+      await modelChoice(page, "removed");
+    },
+    piReply,
+    "pi",
   );
 });
 
@@ -362,9 +421,11 @@ test("permanent chats keep separate local Pi Durable histories and can delegate 
     async ({ page, calls, cakeHome, project, restart }) => {
       const start = (await calls()).length;
       await openCakeChat(page);
+      await modelChoice(page, "permanent");
       await send(page, "Global coordinator probe", "Message Cake Chat");
       await expect(page.getByText("Global Pi response", { exact: true })).toBeVisible();
       await openProjectChat(page, "Project");
+      await modelChoice(page, "project-chat");
       await send(page, "Project coordinator probe", "Message Project Chat");
       await expect(page.getByText("Project Pi response", { exact: true })).toBeVisible();
       expect((await calls()).slice(start)).toEqual([]);

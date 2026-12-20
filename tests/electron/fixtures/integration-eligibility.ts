@@ -12,6 +12,55 @@ export const rich = {
 const piEligibility = "Pi · Sessions and permanent chats";
 const richEligibility = "Rich fixture · Sessions only";
 
+// Original Models and Providers copy and actions from 351d15cd0. The preset's
+// user-defined name ("Local Pi") is not an integration label.
+export async function plainSettings(page: Page, phase: "before" | "removed") {
+  await openSettings(page);
+  await leaveRail(page);
+  await page.getByRole("button", { name: /^Models\b/ }).click();
+  await expect(
+    page.getByText(
+      "Your default preset sets the model and reasoning for new Cake chats and sessions.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Settings pages" })).not.toContainText(
+    "Integrations",
+  );
+  const presets = page.getByRole("region", { name: "Model Presets" });
+  const row = presets.locator(`[data-preset-id="${pi.id}"]`);
+  await expect(row.getByText(pi.name, { exact: true })).toBeVisible();
+  await expect(row.getByText("fixture/fixture-model · Off", { exact: true })).toBeVisible();
+  const active = row.getByRole("button", { name: "Default", exact: true });
+  await expect(active).toHaveAttribute("title", "Use for new conversations");
+  await expect(active).toHaveAttribute("aria-pressed", "true");
+  await expect(presets).not.toContainText(/permanent chat|sessions only|Durable|integration/i);
+  await capture(page, `${phase}-models`);
+  await row.getByRole("button", { name: "Edit", exact: true }).click();
+  const form = presets.locator("form");
+  await expect(form.getByText("Model & thinking", { exact: true })).toBeVisible();
+  await expect(form.getByRole("combobox", { name: "Integration" })).toHaveCount(0);
+  await expect(form).not.toContainText(/permanent chat|sessions only|Durable|integration/i);
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: /^Providers\b/ }).click();
+  await expect(
+    page.getByText(
+      "Configure the same Pi runtime used by the CLI. Pi preferences follow you across projects.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  const providers = page.getByRole("region", { name: "Providers", exact: true });
+  const fixture = providers
+    .getByRole("article")
+    .filter({ has: page.getByText("fixture", { exact: true }) });
+  await expect(fixture.getByText("1 model", { exact: true })).toBeVisible();
+  await expect(providers).not.toContainText(
+    /permanent chat|sessions only|Rich fixture|Report provider|Pi ·/i,
+  );
+  await capture(page, `${phase}-providers`);
+  await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+}
+
 export async function settingsEligibility(page: Page) {
   await openSettings(page);
   await leaveRail(page);
@@ -20,6 +69,7 @@ export async function settingsEligibility(page: Page) {
   const row = presets.locator(`[data-preset-id="${rich.id}"]`);
   await expect(presets.locator(`[data-preset-id="${pi.id}"]`)).toContainText(piEligibility);
   await expect(row).toContainText(richEligibility);
+  await expect(presets).not.toContainText(/Durable/);
   await capture(page, "model-presets");
   const form = presets.locator("form");
   const owner = form.getByRole("combobox", { name: "Integration" });
@@ -57,10 +107,27 @@ export async function settingsEligibility(page: Page) {
 
 export async function modelChoice(
   page: Page,
-  kind: "permanent" | "pi-only" | "bound-pi" | "mixed-draft",
+  kind:
+    | "permanent"
+    | "project-chat"
+    | "pi-only"
+    | "bound-pi"
+    | "mixed-draft"
+    | "removed"
+    | "missing-default",
 ) {
   const trigger = page.getByRole("button", { name: "Model configuration", exact: true });
-  if (kind === "permanent") await expect(trigger).toContainText("Local Pi Durable");
+  const plain = kind !== "mixed-draft" && kind !== "bound-pi";
+  if (plain) {
+    await expect(trigger).toHaveText(kind === "missing-default" ? "Choose model" : pi.name);
+    await expect(trigger).not.toHaveAttribute("aria-description", /.+/);
+    await expect(
+      page.getByText(/^(Pi|Session integration|Permanent chat|Local Pi Durable)$/i),
+    ).toHaveCount(0);
+    await expect(page.locator('[data-slot="composer-dock"]:visible')).not.toContainText(
+      /Durable|integration|permanent chat/i,
+    );
+  }
   await trigger.click();
   const picker = page.getByRole("dialog", { name: "Model configuration", exact: true });
   await expect(picker).toBeVisible();
@@ -79,11 +146,22 @@ export async function modelChoice(
     await expect(trigger).toContainText("Rich fixture");
   } else {
     await expect(choice).toHaveCount(0);
-    await expect(picker).toContainText(kind === "permanent" ? "Local Pi Durable" : "Pi");
+    if (plain) {
+      await expect(picker.getByText("Pi", { exact: true })).toHaveCount(0);
+      await expect(picker).not.toContainText(/permanent chat|Durable|integration/i);
+    } else {
+      await expect(picker.getByText("Pi", { exact: true })).toBeVisible();
+    }
     const change = picker.getByRole("button", { name: /Change model/ });
     await expect(change.or(picker.getByLabel("Search presets and models"))).toBeVisible();
     if (await change.isVisible()) await change.click();
     await expect(picker.getByRole("button", { name: /Fixture model/ })).toBeVisible();
+    await expect(picker.getByText("Choose model", { exact: true })).toBeVisible();
+    await expect(picker.getByText(pi.name, { exact: true })).toBeVisible();
+    if (plain) {
+      await expect(picker.getByText("Pi", { exact: true })).toHaveCount(0);
+      await expect(picker).not.toContainText(/permanent chat|Durable|integration/i);
+    }
     await expect(
       picker.getByRole("button", { name: /Activity model|Report review|Scripted fixture/ }),
     ).toHaveCount(0);
