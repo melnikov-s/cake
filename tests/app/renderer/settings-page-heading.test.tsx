@@ -17,10 +17,19 @@ const pages: Array<{ page: SettingsPageId; title: string; introduction?: string 
   {
     page: "models",
     title: "Models",
-    introduction:
-      "Your default preset sets the model and reasoning for new Cake chats and sessions.",
+    introduction: "New sessions use your default preset. Permanent chats use Pi presets only.",
   },
-  { page: "providers", title: "Providers" },
+  {
+    page: "providers",
+    title: "Providers",
+    introduction: "Manage provider accounts and API keys for each integration.",
+  },
+  {
+    page: "integrations",
+    title: "Integrations",
+    introduction:
+      "Choose an integration when you start a session. Existing sessions keep their original integration.",
+  },
   { page: "agent", title: "Agent" },
   { page: "runtime", title: "Execution & resources" },
   {

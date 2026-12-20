@@ -26,8 +26,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
         page: "models",
         label: "Models",
         description: "Model presets and utility",
-        introduction:
-          "Your default preset sets the model and reasoning for new Cake chats and sessions.",
+        introduction: "New sessions use your default preset. Permanent chats use Pi presets only.",
         settings: [
           { label: "Current chat model configuration", targetId: "pi-settings-title" },
           { label: "Model presets", targetId: "model-presets-title", keywords: "fast mode" },
@@ -38,6 +37,8 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
         page: "integrations",
         label: "Integrations",
         description: "Install and remove integrations",
+        introduction:
+          "Choose an integration when you start a session. Existing sessions keep their original integration.",
         settings: [
           {
             label: "Installed integrations",
@@ -76,6 +77,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
         page: "providers",
         label: "Providers",
         description: "Accounts and API keys",
+        introduction: "Manage provider accounts and API keys for each integration.",
         settings: [
           {
             label: "Provider accounts and API keys",
