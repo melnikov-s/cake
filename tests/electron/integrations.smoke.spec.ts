@@ -6,16 +6,27 @@ import {
   restoreObligation,
   type Call,
 } from "../fixtures/integration-acceptance";
+import { createHash } from "node:crypto";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
-import { startFixtureModelServer, writeFixtureModels } from "./fixtures/fixture-model";
+import {
+  fixtureCakeCall,
+  fixtureTextReply,
+  startFixtureModelServer,
+  writeFixtureModels,
+} from "./fixtures/fixture-model";
 import {
   createSessionInProject,
   leaveRail,
+  openCakeChat,
+  openProjectChat,
   openSessionById,
   openSettings,
 } from "./fixtures/workspace-navigation";
@@ -36,8 +47,8 @@ async function install(page: Page, path: string) {
   await expect(page.getByRole("button", { name: "Remove scripted", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Back to chat", exact: true }).click();
 }
-async function send(page: Page, text: string) {
-  const input = page.getByRole("combobox", { name: "Message", exact: true });
+async function send(page: Page, text: string, name = "Message") {
+  const input = page.getByRole("combobox", { name, exact: true });
   await input.fill(text);
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
   await input.press("Enter");
@@ -63,6 +74,7 @@ async function isolated(
     cakeHome: string;
     project: string;
   }) => Promise<void>,
+  assistant: (body: string, project: string) => string = piReply,
 ) {
   test.setTimeout(120_000);
   const root = await mkdtemp(join(tmpdir(), "cake-integrations-"));
@@ -71,7 +83,7 @@ async function isolated(
   const native = join(root, "native");
   const plugin = join(root, "scripted.ts");
   const trace = join(native, "calls.jsonl");
-  const server = await startFixtureModelServer({ assistant: piReply });
+  const server = await startFixtureModelServer({ assistant: (body) => assistant(body, project) });
   let app: ElectronApplication | undefined;
   async function restart(whileClosed?: () => Promise<void>) {
     await app?.close();
@@ -137,7 +149,6 @@ async function isolated(
         .map((line): Call => JSON.parse(line));
     const page = await restart();
     await install(page, plugin);
-    await createSessionInProject(page, /^Project\b/i);
     await run({
       page,
       restart,
@@ -164,6 +175,7 @@ test("scripted session streams, reconnects and stops; cold catalog and reinstall
   await isolated(
     scripted.id,
     async ({ page, restart, plugin, calls, assistantRequests, cakeHome, project }) => {
+      await createSessionInProject(page, /^Project\b/i);
       await send(page, "Hold this turn");
       await expect(page.getByText("Partial scripted response", { exact: true })).toBeVisible();
       const id = await currentSession(page);
@@ -242,9 +254,85 @@ test("scripted session streams, reconnects and stops; cold catalog and reinstall
   );
 });
 
+async function durableUserMessage(directory: string) {
+  const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
+  try {
+    const entries = await storage.scanEntries(
+      { conversationId: ROOT_CONVERSATION_ID, kind: "pi.user", order: "descending" },
+      1,
+      undefined,
+      BACKGROUND_CONTEXT,
+    );
+    return JSON.stringify(entries.items[0]?.model);
+  } finally {
+    await storage.close(BACKGROUND_CONTEXT);
+  }
+}
+
+function coordinatorReply(body: string, project: string) {
+  const last = JSON.parse(body).messages.at(-1);
+  const text = JSON.stringify(last.content);
+  if (last.role === "tool") return fixtureTextReply("Coordinator processed the delegation");
+  if (text.includes("Launch a scripted worker"))
+    return fixtureCakeCall("launch-scripted", {
+      command: "sessions.create",
+      input: {
+        workspacePath: project,
+        name: "Delegated scripted worker",
+        model: scripted.name,
+        initialPrompt: "SCRIPTED_WORKER",
+        resultDelivery: "ignore",
+      },
+    });
+  if (text.includes("Global coordinator probe")) return fixtureTextReply("Global Pi response");
+  if (text.includes("Project coordinator probe")) return fixtureTextReply("Project Pi response");
+  return fixtureTextReply("Unexpected coordinator request");
+}
+
+test("permanent chats keep separate local Pi Durable histories and can delegate to the scripted default", async () => {
+  await isolated(
+    scripted.id,
+    async ({ page, calls, cakeHome, project, restart }) => {
+      const start = (await calls()).length;
+      await openCakeChat(page);
+      await send(page, "Global coordinator probe", "Message Cake Chat");
+      await expect(page.getByText("Global Pi response", { exact: true })).toBeVisible();
+      await openProjectChat(page, "Project");
+      await send(page, "Project coordinator probe", "Message Project Chat");
+      await expect(page.getByText("Project Pi response", { exact: true })).toBeVisible();
+      expect((await calls()).slice(start)).toEqual([]);
+      const hash = createHash("sha256").update(project).digest("hex");
+      page = await restart(async () => {
+        expect(await durableUserMessage(join(cakeHome, "pi/global-chat"))).toContain(
+          "Global coordinator probe",
+        );
+        expect(await durableUserMessage(join(cakeHome, "pi/project-chats", hash))).toContain(
+          "Project coordinator probe",
+        );
+      });
+      await expect(page.getByText("Global Pi response", { exact: true })).toBeVisible();
+      await openProjectChat(page, "Project");
+      await expect(page.getByText("Project Pi response", { exact: true })).toBeVisible();
+      expect((await calls()).slice(start)).toEqual([]);
+      await send(page, "Launch a scripted worker", "Message Project Chat");
+      await expect(
+        page.getByText("Coordinator processed the delegation", { exact: true }),
+      ).toBeVisible();
+      const log = (await calls()).slice(start);
+      const created = log.filter((call) => call.operation === "create");
+      expect(created).toHaveLength(1);
+      expect(log.filter((call) => call.operation === "submit")).toEqual([
+        expect.objectContaining({ nativeRef: created[0]!.nativeRef }),
+      ]);
+    },
+    coordinatorReply,
+  );
+});
+
 for (const parent of [pi, scripted]) {
   test(`${parent.name} delegates across integrations with colliding model IDs and receives one result`, async () => {
     await isolated(parent.id, async ({ page, restart, calls, assistantRequests, cakeHome }) => {
+      await createSessionInProject(page, /^Project\b/i);
       const piParent = parent === pi;
       const result = piParent ? "Pi received scripted result" : "Scripted received Pi result";
       await send(page, piParent ? "Delegate to scripted" : "Delegate to Pi");
