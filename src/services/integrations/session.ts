@@ -61,6 +61,9 @@ function sdkInput(input: Admission): IntegrationInput {
     turnId,
     delivery,
     text,
+    ...(input.internal?._tag === "UserWithReminders" && input.internal.userText !== undefined
+      ? { displayText: input.internal.userText }
+      : null),
     metadata: object(metadata),
     ...(attachments.length ? { attachments } : null),
   };

@@ -131,7 +131,8 @@ export function sessionCommands(
   const list = () =>
     queue ? run("queue", () => queue.list()) : Effect.succeed<readonly IntegrationInput[]>([]);
   const visible = (item: IntegrationInput) =>
-    Schema.is(Schema.String)(item.metadata?.queueText) ? item.metadata.queueText : item.text;
+    item.displayText ??
+    (Schema.is(Schema.String)(item.metadata?.queueText) ? item.metadata.queueText : item.text);
   const queued = () =>
     list().pipe(
       Effect.map((items) => ({

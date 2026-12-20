@@ -108,8 +108,22 @@ it.effect(
       });
       expect((yield* Effect.flip(handle.steer("not supported"))).operation).toBe("steer");
       expect((yield* Effect.flip(handle.followUp("not supported"))).operation).toBe("queue");
-      const id = yield* handle.prompt("hello");
-      expect(accepted).toHaveLength(1);
+      const id = yield* handle.submit({
+        turnId: crypto.randomUUID(),
+        delivery: "prompt",
+        text: "hello\n\napplication context",
+        attachments: [],
+        markdown: false,
+        internal: {
+          _tag: "UserWithReminders",
+          notices: [],
+          userText: "hello",
+          text: "hello\n\napplication context",
+        },
+      });
+      expect(accepted).toMatchObject([
+        { text: "hello\n\napplication context", displayText: "hello" },
+      ]);
       expect(yield* handle.currentTurnIds()).toEqual([id]);
       const first = yield* Stream.runHead(handle.updates);
       expect(first).toMatchObject({
@@ -318,7 +332,20 @@ it.effect(
         Effect.forkScoped,
       );
       yield* Deferred.await(subscribed);
-      const id = yield* handle.followUp("queued");
+      const id = yield* handle.submit({
+        turnId: crypto.randomUUID(),
+        delivery: "follow-up",
+        text: "queued\n\napplication context",
+        attachments: [],
+        markdown: false,
+        internal: {
+          _tag: "UserWithReminders",
+          notices: [],
+          text: "queued\n\napplication context",
+          userText: "queued",
+        },
+      });
+      expect(yield* handle.listQueuedMessages()).toEqual({ followUp: ["queued"], steering: [] });
       expect(yield* handle.snapshot()).toMatchObject({
         integrationCapabilities: { queueEdit: true, queueSteer: true, queueSendNow: false },
         parts: [{ id: `queue:${id}`, text: "queued", queuedInput: { turnId: id, itemId: id } }],

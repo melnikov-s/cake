@@ -147,7 +147,10 @@ export interface OpenSessionRequest extends SessionBinding {
 export interface IntegrationInput {
   /** Stable idempotency key, including across reconnects. */
   readonly turnId: string;
+  /** Model input including any attached Cake reminders. */
   readonly text: string;
+  /** Exact visible user input when Cake provided separate context. Display and store displayText ?? text for user and queue rows. */
+  readonly displayText?: string;
   readonly delivery: "prompt" | "steer" | "follow-up";
   readonly attachments?: readonly IntegrationAttachment[];
   readonly metadata?: Options;

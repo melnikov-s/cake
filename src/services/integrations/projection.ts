@@ -172,7 +172,7 @@ export function projectSnapshot(
           ...originals,
           ...queue.map((item) => {
             const cross = parseCrossSessionMessage(item.text);
-            const text = cross?.text ?? item.text;
+            const text = item.displayText ?? cross?.text ?? item.text;
             return {
               kind: "text",
               id: `queue:${item.turnId}`,
