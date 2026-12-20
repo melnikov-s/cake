@@ -304,7 +304,8 @@ def percentile_ms(times, p):
     return round(float(np.percentile(times, p)) * 1000, 2) if times else None
 
 
-def replay(helper, case, run_id, mode, extractor, unpaced=False):
+def replay(helper, case, run_id, mode, extractor, unpaced=False, *,
+           activation=None, inspect_events=None):
     pending = PendingPCM()
     canceled = threading.Event()
     front_lag, pcm_lag, step_times, block_times, native_times, events = [], [], [], [], [], []
@@ -340,6 +341,8 @@ def replay(helper, case, run_id, mode, extractor, unpaced=False):
                     step_times.append(time.perf_counter() - begin)
                     if output.shape != (HOP,):
                         raise ValueError("Invalid extractor hop size")
+                elif activation is not None:
+                    output = activation.push(hop)
                 else:
                     output = hop
                 front_lag.append(time.perf_counter() - due)
@@ -353,6 +356,10 @@ def replay(helper, case, run_id, mode, extractor, unpaced=False):
                     block_times.append(time.perf_counter() - begin)
                     publish(output)
                     begin = time.perf_counter()
+            if activation is not None:
+                output = activation.finish()
+                if output is not None:
+                    publish(output)
             if emitted != len(case.pcm):
                 raise ValueError("Front end changed the replay sample count")
         except Exception as error:
@@ -401,6 +408,7 @@ def replay(helper, case, run_id, mode, extractor, unpaced=False):
     text = events[-1][1]
     return {
         **accuracy(case, events),
+        **(inspect_events(events) if inspect_events is not None else {}),
         "first_partial_from_start_ms": next((round(t * 1000, 1) for t, value in events[:-1]
                                              if value.strip()), None),
         "first_stable_target_word_ms": (first_word_latency(events, case.target, case.tv, case.onset_s)

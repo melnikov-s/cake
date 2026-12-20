@@ -2,6 +2,8 @@
 
 This experiment replays mono PCM at microphone speed into Cake’s native Parakeet TDT v2/Core ML helper. It doesn't launch Cake, edit settings, access the microphone, upload files, or persist a voiceprint. Setup fetches public assets; replay works offline.
 
+See [speaker-verified starts](activation.md) for the separate public-fixture comparison of raw audio, continuous filtering, and verify-once activation with pause or speaker-absence reset.
+
 - `raw`: everyone, no speaker filtering.
 - `filter`: native enrolled-voice extraction (protocol 6). Each reference is separately enrolled, then all are enabled together. Each case starts a fresh round.
 - `extractor`: the prior pinned `open-voicefilter-lite` INT8 mask and d-vector ONNX models, with default CPU-provider scheduling. A clean enrollment clip conditions the mask; the output goes to the filter-off helper.
