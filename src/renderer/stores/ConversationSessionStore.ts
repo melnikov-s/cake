@@ -147,6 +147,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       (DeliveryAvailabilityContext.consume(this)?.() ?? true) &&
       !this.model.usage?.cakeChatMemoryPause &&
       !this.configurationStore.integrationStatus &&
+      !this.configurationStore.needsModelSelection &&
       (this.configurationStore.supportsQueue ||
         (this.streaming && this.configurationStore.supportsSteering) ||
         (!this.streaming &&
@@ -419,6 +420,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   }
 
   private async deliver(input: ComposerDeliveryInput) {
+    if (this.configurationStore.needsModelSelection)
+      throw new Error("Choose a model before sending.");
     if (this.configurationStore.integrationStatus)
       throw new Error(this.configurationStore.pickerError ?? "Checking the session integration.");
     if (input.delivery === "steer" && !this.configurationStore.supportsSteering)

@@ -451,7 +451,8 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
     if (!session) throw new Error("Cake could not find that draft session.");
     if (session.workspacePath === workingDirectory) return;
     this.props.relocateIdentity(sessionId, workingDirectory);
-    if (session.conversationSessionStore.configurationStore.integration === "pi")
+    const config = session.conversationSessionStore.configurationStore;
+    if (!config.needsModelSelection && config.integration === "pi")
       void session.stagedCommandStore.load(workingDirectory);
   }
 

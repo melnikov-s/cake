@@ -73,6 +73,9 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
   /** Stable visual key while an optimistic fork becomes its Pi identity. */
   transcriptContinuityKey: string | undefined;
   @snapshot workspaceChatSidebarVisible = true;
+  // Once an inherited owner is confirmed missing, changing window defaults
+  // must not authorize this draft to send on another integration.
+  @snapshot requiresExplicitModel?: boolean;
   private readSettledTurnRevision = 0;
   private pendingSideChatThreadId: string | undefined;
   private pendingSideChatTarget: SideChatTarget | undefined;
@@ -82,6 +85,13 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
 
   constructor(props: ProjectSessionStore["props"]) {
     super(props);
+    this.effect(() => {
+      if (this.requiresExplicitModel || !this.selected || !this.pending.isTemporary(this.sessionId))
+        return;
+      const config = this.conversationSessionStore.configurationStore;
+      if (config.needsModelSelection && config.catalog.integrations.loaded)
+        this.requiresExplicitModel = true;
+    });
     // Only the still-visible request may consume late catalog/sidecar delivery.
     this.reaction(
       () => {
@@ -576,6 +586,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
         integration: this.props.integration,
         allowIntegrationSelection: true,
         effectiveConfiguration: () => creation.request(this.sessionId)?.configuration,
+        needsModelSelection: () => creation.request(this.sessionId)?.needsModelSelection ?? false,
         setPendingConfiguration: (configuration) =>
           pending.setConfiguration(this.sessionId, configuration),
       },
@@ -587,7 +598,8 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
           : undefined,
         commands: () =>
           pending.isTemporary(this.sessionId)
-            ? (creation.request(this.sessionId)?.configuration?.integration ?? "pi") === "pi"
+            ? !this.conversationSessionStore.configurationStore.needsModelSelection &&
+              (creation.request(this.sessionId)?.configuration?.integration ?? "pi") === "pi"
               ? this.stagedCommandStore.commands
               : []
             : this.model.commands,

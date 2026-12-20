@@ -4,6 +4,7 @@ import type { ProjectSessionStartInput } from "../../contracts/project-sessions/
 import type { Attachment, ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import type { ComposerDeliveryInput } from "./ConversationComposerStore";
+import { ModelCatalogContext } from "./context/ModelCatalogContext";
 import { ClientContext } from "./context/ClientContext";
 import { ProjectPendingSessionsContext } from "./context/ProjectPendingSessionsContext";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
@@ -212,7 +213,9 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
   loadStagedCommands(sessionId: string) {
     const session = this.registry.findSession(sessionId);
     if (!session || !this.pending.isTemporary(sessionId)) return;
-    if ((this.request(sessionId)?.configuration?.integration ?? "pi") !== "pi") return;
+    const request = this.request(sessionId);
+    if (request?.needsModelSelection || (request?.configuration?.integration ?? "pi") !== "pi")
+      return;
     const choice = this.choice(sessionId);
     const candidate =
       choice.kind === "reuse"
@@ -255,7 +258,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     if (choice) this.configureDraftActivation(sessionId, choice);
     if (!(await this.prepare(sessionId, saved.text)) || this.signal.aborted) return false;
     const prepared = this.request(sessionId);
-    if (!prepared) return false;
+    if (!prepared || prepared.needsModelSelection) return false;
     const skill = firstSkillCommand(saved.text);
     if (skill) {
       try {
@@ -286,7 +289,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     if (this.pending.isDraft(sessionId))
       throw new Error("Activate this saved Draft before sending a new message");
     const pending = this.request(sessionId);
-    if (!pending) return false;
+    if (!pending || pending.needsModelSelection) return false;
     this.pending.projectSubmission(sessionId, input.text);
     // This submission owns one transient request. Pi remains the durable title authority.
     // Start before checkout preparation, and never await naming on the prompt's critical path.
@@ -319,7 +322,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
         return false;
       }
       const prepared = this.request(sessionId);
-      if (!prepared) {
+      if (!prepared || prepared.needsModelSelection) {
         namingController.abort();
         this.pending.cancelSubmission(sessionId);
         return false;
@@ -426,12 +429,23 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
   request(sessionId: string) {
     const session = this.registry.findSession(sessionId);
     if (!session || !this.pending.isTemporary(sessionId)) return undefined;
+    const explicit =
+      this.pending.savedRecord(sessionId)?.configuration ??
+      this.pending.conversation(sessionId)?.configuration;
+    const configuration = explicit ?? this.props.defaultConfiguration?.();
+    const integration = configuration?.integration;
+    // A missing inherited choice isn't a binding, but omission would start Pi.
+    // Leave the draft unconfigured until its owner is verified or the user chooses.
+    const needsModelSelection =
+      !explicit &&
+      (session.requiresExplicitModel === true ||
+        (!!integration &&
+          integration !== "pi" &&
+          !ModelCatalogContext.consume(this)!.integrations.available(integration)));
     return {
       path: session.workspacePath,
-      configuration:
-        this.pending.savedRecord(sessionId)?.configuration ??
-        this.pending.conversation(sessionId)?.configuration ??
-        this.props.defaultConfiguration?.(),
+      needsModelSelection,
+      configuration: needsModelSelection ? undefined : configuration,
       name:
         this.pending.savedRecord(sessionId)?.title ?? this.pending.conversation(sessionId)?.name,
     };

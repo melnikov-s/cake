@@ -29,6 +29,7 @@ export interface ChatConfigurationStoreProps {
   openPresetSettings?(): void;
   /** True while the chat is a deferred new session with no runtime yet. */
   deferredNewSession?(): boolean;
+  needsModelSelection?(): boolean;
   /** The configuration the first prompt will carry (pending override or default preset). */
   effectiveConfiguration?(): ChatConfiguration | undefined;
   setPendingConfiguration?(configuration: ChatConfiguration): void | Promise<void>;
@@ -43,6 +44,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   error: string | undefined;
   errorDetails: string | undefined;
   private fastModeOverride: boolean | undefined;
+  private browsingPi = false;
 
   get catalog() {
     return ModelCatalogContext.consume(this)!;
@@ -52,9 +54,16 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   }
 
   get ownerLabel() {
-    if (this.props.coordinator) return "Local Pi Durable";
-    if (this.integration === "pi") return "Pi";
+    // Only ordinary Project Sessions can have a choice of owner. Permanent
+    // chats and other fixed Pi surfaces never consult plugin discovery here.
+    if (this.props.coordinator || !this.props.allowIntegrationSelection || this.needsModelSelection)
+      return undefined;
+    if (this.integration === "pi") return this.catalog.integrations.hasCustom ? "Pi" : undefined;
     return this.catalog.integrations.available(this.integration)?.name ?? this.integration;
+  }
+
+  get needsModelSelection() {
+    return this.deferred && Boolean(this.props.needsModelSelection?.());
   }
 
   get integrationStatus() {
@@ -66,11 +75,16 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     return directory.unavailable(this.integration) ? "Unavailable" : undefined;
   }
 
+  get pickerIntegration() {
+    return this.needsModelSelection && !this.browsingPi ? "" : this.integration;
+  }
+
   get showIntegrationChoice() {
     return (
       this.canSelectIntegration &&
       (this.integration !== "pi" ||
-        this.catalog.integrations.entries.some((entry) => !entry.builtin && !entry.error))
+        (this.catalog.integrations.hasCustom &&
+          this.catalog.integrations.entries.some((entry) => !entry.builtin && !entry.error)))
     );
   }
 
@@ -86,6 +100,8 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
       if (!this.runtimeModelOptions?.length) void this.directory.ensureLoaded();
     } else if (reference || this.deferred || this.integration !== "pi")
       void this.directory.ensureLoaded();
+    else if (this.props.allowIntegrationSelection && !this.catalog.integrations.loaded)
+      void this.catalog.integrations.load();
   }
 
   get session() {
@@ -219,7 +235,12 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   }
 
   async selectIntegration(integration: string) {
-    if (!this.canSelectIntegration || integration === this.integration) return;
+    if (!this.canSelectIntegration || integration === this.pickerIntegration) return;
+    if (this.needsModelSelection && integration === "pi") {
+      // Browsing Pi isn't consent to use the first connected model.
+      this.browsingPi = true;
+      return;
+    }
     if (integration === "pi") {
       const model = this.catalog.models.find(
         (model) =>

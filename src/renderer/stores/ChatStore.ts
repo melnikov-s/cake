@@ -446,7 +446,11 @@ export class ChatStore extends Store<ChatStoreProps> {
   }
   get canActivateDraft() {
     return (
-      Boolean(this.props.activateDraft) && !this.submittingLocally && this.pendingImagePastes === 0
+      !this.configuration?.needsModelSelection &&
+      !this.configuration?.integrationStatus &&
+      Boolean(this.props.activateDraft) &&
+      !this.submittingLocally &&
+      this.pendingImagePastes === 0
     );
   }
   get submitsAsDraft() {

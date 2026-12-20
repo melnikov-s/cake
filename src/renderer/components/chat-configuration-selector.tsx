@@ -16,7 +16,8 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
   const integration = configuration.integration;
   const plugin = integration !== "pi";
   const selectedModel = session?.model;
-  const checkDraftOwner = plugin && configuration.canSelectIntegration;
+  const checkDraftOwner =
+    configuration.needsModelSelection || (plugin && configuration.canSelectIntegration);
   useEffect(() => {
     if (checkDraftOwner && !configuration.catalog.integrations.loaded)
       void configuration.catalog.integrations.load();
@@ -40,9 +41,11 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
         preset: session?.preset,
       }
     : undefined;
-  const effectiveConfiguration = configuration.deferred
-    ? (configuration.effectiveConfiguration ?? sessionConfiguration)
-    : sessionConfiguration;
+  const effectiveConfiguration = configuration.needsModelSelection
+    ? undefined
+    : configuration.deferred
+      ? (configuration.effectiveConfiguration ?? sessionConfiguration)
+      : sessionConfiguration;
 
   return (
     <ModelPicker
@@ -54,20 +57,18 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
         configuration.showIntegrationChoice ? (
           <IntegrationChoice
             integrations={configuration.catalog.integrations}
-            value={integration}
+            value={configuration.pickerIntegration}
             onChange={(next) => {
               showModels();
               void configuration.selectIntegration(next);
             }}
           />
-        ) : (
+        ) : owner ? (
           <div className="flex items-center justify-between gap-3 text-xs">
-            <span className="shrink-0 text-muted-foreground">
-              {configuration.props.coordinator ? "Permanent chat" : "Session integration"}
-            </span>
+            <span className="shrink-0 text-muted-foreground">Session integration</span>
             <strong className="truncate font-medium">{owner}</strong>
           </div>
-        )
+        ) : null
       }
       placeholder={status ?? (plugin ? "Default model" : undefined)}
       groups={() => configuration.connectedModelsByProvider}

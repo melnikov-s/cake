@@ -108,10 +108,17 @@ describe("Integration settings and project sessions", () => {
       );
       expect(screen.queryByLabelText("Integration")).toBeNull();
       expect(screen.queryByText(preset.name)).toBeNull();
-      expect(screen.getByRole("button", { name: "Model configuration" }).textContent).toContain(
-        "Local Pi Durable",
-      );
-      expect(within(screen.getByRole("dialog")).getByText("Permanent chat")).toBeTruthy();
+      const trigger = screen.getByRole("button", { name: "Model configuration" });
+      const dialog = screen.getByRole("dialog");
+      expect(trigger.textContent).toBe("Local Pi· Medium");
+      expect(trigger.hasAttribute("aria-description")).toBe(false);
+      expect(dialog.textContent).not.toMatch(/Permanent chat|Session integration|Pi Durable/);
+      const initial = [trigger.innerHTML, dialog.innerHTML];
+      expect(discover).not.toHaveBeenCalled();
+      await act(async () => root.modelCatalogStore.integrations.load());
+      expect(root.modelCatalogStore.integrations.hasCustom).toBe(true);
+      expect([trigger.innerHTML, dialog.innerHTML]).toEqual(initial);
+      expect(trigger.hasAttribute("aria-description")).toBe(false);
       expect(coordinatorList).toHaveBeenCalledTimes(1);
       await act(async () => {
         await config.selectPreset(preset);
@@ -121,7 +128,7 @@ describe("Integration settings and project sessions", () => {
         await config.selectThinkingLevel("high");
       });
       expect(request()).toMatchObject({ preset: { id: localPreset.id }, thinkingLevel: "high" });
-      expect(discover).not.toHaveBeenCalled();
+      expect(discover).toHaveBeenCalledTimes(1);
       expect(ordinary).not.toHaveBeenCalled();
     },
   );
@@ -227,6 +234,58 @@ describe("Integration settings and project sessions", () => {
     ]);
   });
 
+  it.each(["draft", "bound"])(
+    "shows owner UI only while custom integrations are installed for an ordinary Pi %s",
+    async (kind) => {
+      const user = userEvent.setup();
+      using f = createRendererStoreFixture({
+        projects: [project],
+        sessions: [sessionSummary({ sessionId: "ordinary", projectPath: project.path })],
+        client: {
+          integrationPlugins: { list: async () => [pi], install: list, remove: async () => [pi] },
+          models: { list: async () => [base, model] },
+        },
+      });
+      const { root } = f;
+      const session =
+        kind === "draft"
+          ? root.sessionRegistry.pendingSessions.prepareStaged(project.path, "staged")
+          : root.sessionRegistry.load("ordinary", project.path);
+      const config = session.conversationSessionStore.configurationStore;
+      if (kind === "draft") await config.selectModel("openai/gpt-5");
+      else
+        applyConversationUpdate(session.model, {
+          _tag: "Snapshot",
+          revision: 1,
+          snapshot: configurationSnapshot("ordinary", [base]),
+        });
+      using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
+      const trigger = screen.getByRole("button", { name: "Model configuration" });
+      expect(trigger.hasAttribute("aria-description")).toBe(false);
+      expect(trigger.textContent).not.toContain("Pi");
+      const directory = root.modelCatalogStore.integrations;
+      await root.modelCatalogStore.ensureLoaded();
+      await user.click(trigger);
+      const dialog = screen.getByRole("dialog");
+      expect(dialog.textContent).not.toMatch(/Integration|Session integration|Pi Durable/);
+      const plain = [trigger.innerHTML, dialog.innerHTML];
+      await act(async () => {
+        await directory.change({ path: "/trusted.ts" });
+      });
+      expect(trigger.getAttribute("aria-description")).toBe("Pi");
+      if (kind === "draft") expect(screen.getByLabelText("Integration")).toBeTruthy();
+      else {
+        expect(screen.queryByLabelText("Integration")).toBeNull();
+        expect(within(dialog).getByText("Session integration")).toBeTruthy();
+      }
+      await act(async () => {
+        await directory.change({ id: plugin.id });
+      });
+      expect(trigger.hasAttribute("aria-description")).toBe(false);
+      expect([trigger.innerHTML, dialog.innerHTML]).toEqual(plain);
+    },
+  );
+
   it("keeps an unavailable draft editable and leaves a Pi-only picker after an explicit switch", async () => {
     const user = userEvent.setup();
     using f = createRendererStoreFixture({
@@ -262,7 +321,8 @@ describe("Integration settings and project sessions", () => {
     expect(conversation.configurationStore.integration).toBe("pi");
     expect(conversation.canSubmit).toBe(true);
     expect(screen.queryByLabelText("Integration")).toBeNull();
-    expect(within(screen.getByRole("dialog")).getByText("Pi")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).queryByText("Pi")).toBeNull();
+    expect(trigger.hasAttribute("aria-description")).toBe(false);
   });
 
   it("keeps unverified drafts blocked and reports why switching to Pi failed", async () => {
@@ -295,6 +355,101 @@ describe("Integration settings and project sessions", () => {
     expect(screen.getByRole("alert").textContent).toContain("Connect a Pi provider");
     expect(conversation.configurationStore.integration).toBe(plugin.id);
     expect(conversation.canSubmit).toBe(false);
+  });
+
+  it.each(["preset", "last used"])(
+    "requires a fresh choice for a missing implicit %s without changing the stored preference",
+    async (source) => {
+      const user = userEvent.setup();
+      const local = {
+        id: "00000000-0000-4000-8000-000000000003",
+        name: "Use my model",
+        provider: base.provider,
+        modelId: base.id,
+        thinkingLevel: "medium" as const,
+        fastMode: false,
+      };
+      using f = createRendererStoreFixture({
+        projects: [project],
+        client: {
+          integrationPlugins: { list: async () => [pi] },
+          models: { list: async () => [base] },
+        },
+      });
+      const { root } = f;
+      root.settingsStore.applyApplicationState(1, {
+        ...defaultApplicationState(),
+        modelPresets: [preset, local],
+        defaultModelPresetId: source === "preset" ? preset.id : undefined,
+      });
+      if (source !== "preset") root.settingsStore.modelPresets.recordUsage(preset);
+      const session = root.sessionRegistry.pendingSessions.prepareStaged(project.path, "fresh");
+      root.navigationStore.selectProjectSession("fresh");
+      root.projectWorkbenchStore.showLoadedSession("fresh");
+      const conversation = session.conversationSessionStore;
+      conversation.chatStore.setDraft("hello");
+      using _view = unmountOnDispose(
+        render(<ChatConfigurationSelector configuration={conversation.configurationStore} />),
+      );
+      const trigger = screen.getByRole("button", { name: "Model configuration" });
+      expect(trigger.textContent).toBe("Choose model");
+      await waitFor(() => expect(root.modelCatalogStore.integrations.loaded).toBe(true));
+      expect(trigger.textContent).toBe("Choose model");
+      expect(conversation.canSubmit).toBe(false);
+      expect(root.projectSessionCreationStore.request("fresh")?.configuration).toBeUndefined();
+      await user.click(trigger);
+      expect(screen.queryByLabelText("Integration")).toBeNull();
+      expect(screen.queryByText(preset.name)).toBeNull();
+      await user.click(screen.getByText(local.name));
+      expect(conversation.canSubmit).toBe(true);
+      expect(root.projectSessionCreationStore.request("fresh")?.configuration?.preset?.id).toBe(
+        local.id,
+      );
+      expect(root.settingsStore.modelPresets.defaultConfiguration?.integration).toBe(plugin.id);
+    },
+  );
+
+  it("does not assign an owner when an unrelated plugin exists or the missing default changes", async () => {
+    const user = userEvent.setup();
+    const other = { ...plugin, id: "other", name: "Other" };
+    using f = createRendererStoreFixture({
+      projects: [project],
+      client: {
+        integrationPlugins: { list: async () => [pi, other] },
+        models: { list: async () => [base] },
+      },
+    });
+    const { root } = f;
+    root.settingsStore.applyApplicationState(1, {
+      ...defaultApplicationState(),
+      modelPresets: [preset],
+      defaultModelPresetId: preset.id,
+    });
+    const session = root.sessionRegistry.pendingSessions.prepareStaged(project.path, "empty");
+    root.navigationStore.selectProjectSession("empty");
+    root.projectWorkbenchStore.showLoadedSession("empty");
+    const conversation = session.conversationSessionStore;
+    conversation.chatStore.setDraft("hello");
+    using _view = unmountOnDispose(
+      render(<ChatConfigurationSelector configuration={conversation.configurationStore} />),
+    );
+    await waitFor(() => expect(root.modelCatalogStore.integrations.loaded).toBe(true));
+    const trigger = screen.getByRole("button", { name: "Model configuration" });
+    expect(trigger.textContent).toBe("Choose model");
+    expect(trigger.hasAttribute("aria-description")).toBe(false);
+    act(() => root.settingsStore.applyApplicationState(2, defaultApplicationState()));
+    expect(conversation.canSubmit).toBe(false);
+    await user.click(trigger);
+    const choice = screen.getByLabelText("Integration");
+    expect(choice).toHaveProperty("value", "");
+    await user.selectOptions(choice, "pi");
+    expect(choice).toHaveProperty("value", "pi");
+    expect(conversation.canSubmit).toBe(false);
+    await user.selectOptions(choice, other.id);
+    expect(conversation.canSubmit).toBe(true);
+    expect(root.projectSessionCreationStore.request("empty")?.configuration?.integration).toBe(
+      other.id,
+    );
   });
 
   it("skips Pi command discovery for a named default and when relocating its draft", async () => {

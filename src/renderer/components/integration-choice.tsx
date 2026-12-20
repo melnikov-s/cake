@@ -27,7 +27,7 @@ export const IntegrationChoice = observer(function IntegrationChoice({
         )}
         {!entries.some((entry) => entry.id === value) && (
           <option value={value} disabled>
-            {value} (unavailable)
+            {value ? `${value} (unavailable)` : "Choose integration"}
           </option>
         )}
         {entries.map((entry) => (
