@@ -258,12 +258,13 @@ async function durableUserMessage(directory: string) {
   const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
   try {
     const entries = await storage.scanEntries(
-      { conversationId: ROOT_CONVERSATION_ID, kind: "pi.user", order: "descending" },
-      1,
+      { conversationId: ROOT_CONVERSATION_ID, order: "descending" },
+      32,
       undefined,
       BACKGROUND_CONTEXT,
     );
-    return JSON.stringify(entries.items[0]?.model);
+    // scanEntries pages the whole conversation, including memory and system entries.
+    return JSON.stringify(entries.items.find((entry) => entry.kind === "pi.user")?.model);
   } finally {
     await storage.close(BACKGROUND_CONTEXT);
   }
