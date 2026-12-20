@@ -136,6 +136,23 @@ it("does not expose a redundant display header split across deltas", () => {
     "Yes.\n\nDetails.",
   );
 });
+it("preserves ambiguous raw display boundaries in visible inline code across every marker split", () => {
+  const literal = "Write `const marker = '[[cake:display]]';` in this file.";
+  const marker = "[[cake:display]]";
+  const start = literal.indexOf(marker);
+  const check = (slots: string[]) => {
+    const message = durableAnswer(
+      "",
+      slots.map((text) => ({ type: "text", text })),
+    );
+    expect(assistantDisplayText(message.content)).toEqual(literal);
+    for (const live of [true, false])
+      expect(partsFromMessage(message, "example", live)).toMatchObject([{ text: literal }]);
+  };
+  check([literal]);
+  for (let i = start; i <= start + marker.length; i++)
+    check([literal.slice(0, i), literal.slice(i)]);
+});
 it("leaves literal markup in user and ordinary assistant code examples untouched", () => {
   const text = "Example: `[[cake:answer]]`";
   const details = "Example.\n\n```\n[[cake:display]] literal\n```";

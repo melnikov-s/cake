@@ -51,22 +51,27 @@ export function speechProjection(parts: readonly UiPart[], needsSpeech: (key: st
     // Any remaining raw control is a boundary, not something to pronounce.
     const marker = controls.search(/\[\[cake:(?:display|answer|ack|result)\]\]/);
     const prefix = marker < 0 ? trailingVoicePrefix(controls) : marker;
-    const cutoff = privacyEnd >= 0 && (prefix < 0 || privacyEnd < prefix) ? privacyEnd : prefix;
+    // A raw marker hidden by Markdown is a privacy limit, not permission
+    // to flush half a sentence while a quoted example is still arriving.
+    const ambiguous = privacyEnd >= 0 && (prefix < 0 || privacyEnd < prefix);
+    const safeProse = ambiguous
+      ? prose.slice(0, privacyEnd) + " ".repeat(raw.length - privacyEnd)
+      : prose;
     // Single-slot Markdown is already handled by the cumulative speech
     // scanner. Across slots its open fence/span must follow the original.
-    const splitCode = group.length > 1 && prose !== raw;
-    if (cutoff >= 0 || splitCode) {
+    const masked = ambiguous || (group.length > 1 && prose !== raw);
+    if (prefix >= 0 || masked) {
       for (const [slot, { part, index }] of group.entries()) {
         const start = starts[slot]!;
         const end = start + part.text.length;
         result[index] = {
           ...part,
-          ...(splitCode ? { text: prose.slice(start, end) } : null),
-          ...(cutoff >= 0 && cutoff < end
+          ...(masked ? { text: safeProse.slice(start, end) } : null),
+          ...(prefix >= 0 && prefix < end
             ? {
                 speechEnd: Math.min(
                   part.speechEnd ?? part.text.length,
-                  Math.max(0, cutoff - start),
+                  Math.max(0, prefix - start),
                 ),
               }
             : null),

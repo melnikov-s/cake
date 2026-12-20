@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { speechMarkdown } from "../../../src/utils/speech-code";
 import { takeSpokenPhrases } from "../../../src/renderer/speech/spoken-text";
 import { addPresentationModeReminder } from "../../../src/contracts/conversations/presentation-mode-reminders";
 
@@ -17,6 +18,22 @@ describe("spoken assistant prose parser", () => {
     expect(takeSpokenPhrases("He said, ‘It isn't done.’ Next", 0, false).phrases).toEqual([
       "He said, ‘It isn't done.’",
     ]);
+  });
+  it("keeps the same raw speech cutoff for every two cuts through the fences, header and payload", () => {
+    const code = "Public.\n```ts\nline;";
+    for (const [prefix, breaks] of [
+      [code + "\n```", []],
+      [code + "\n  \t", [code.length]],
+    ] as const) {
+      const raw = prefix + "[[cake:display]] More:\n```\nPrivate details.\n```";
+      for (let i = 0; i <= raw.length; i++) {
+        for (let j = i; j <= raw.length; j++) {
+          const slots = [0, i, j, ...breaks].sort((a, b) => a - b);
+          const { privacyEnd } = speechMarkdown(raw, slots, breaks);
+          expect(privacyEnd, `cuts at ${i},${j}`).toBe(prefix.length);
+        }
+      }
+    }
   });
   it("skips fenced code and tables even when their delimiters arrive across streamed updates", () => {
     const chunks = [

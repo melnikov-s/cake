@@ -682,6 +682,100 @@ it.each(["streamed", "settled"])(
     expect(document.body.textContent).toContain("Private details.");
   },
 );
+it.each(
+  ["Pi", "integration"].flatMap((path) =>
+    ["streamed", "settled"].flatMap((schedule) =>
+      ["adjacent", "reasoning"].map((layout) => ({ path, schedule, layout })),
+    ),
+  ),
+)(
+  "cuts speech at ambiguous raw display boundaries across every marker split ($path, $schedule, $layout)",
+  async ({ path, schedule, layout }) => {
+    using f = cakeChatVoiceFixture();
+    await f.enter();
+    vi.useFakeTimers();
+    const marker = "[[cake:display]]";
+    const human = {
+      kind: "text",
+      role: "user",
+      id: "prompt",
+      text: "Hello",
+      status: "complete",
+    } as const;
+    const binding = { sessionId: "other", integrationId: "other", nativeRef: "other" };
+    const base = Date.now();
+    const expected: string[] = [];
+    const run = (slots: (string | null)[], spoken = "Public.") => {
+      const id = String(expected.length);
+      const timestamp = base + expected.length;
+      const publish = (count: number, live: boolean) => {
+        const blocks = slots.slice(0, count);
+        const parts =
+          path === "Pi"
+            ? partsFromMessage(
+                {
+                  role: "assistant",
+                  timestamp,
+                  content: blocks.map((value) => (value === null ? thought : textSlot(value))),
+                },
+                id,
+                live,
+                live ? undefined : id,
+              )
+            : projectSnapshot(binding, {
+                messages: [],
+                streaming: live,
+                parts: blocks.map((value, i) =>
+                  value === null
+                    ? {
+                        kind: "reasoning",
+                        id: id + "-reason",
+                        text: "Thinking.",
+                        status: "complete",
+                      }
+                    : {
+                        kind: "text",
+                        role: "assistant",
+                        id: id + "-" + i,
+                        responseToTurnIds: [id],
+                        text: value,
+                        status: live ? "streaming" : "complete",
+                      },
+                ),
+              }).parts;
+        f.publish([human, ...parts], live);
+      };
+      if (schedule === "streamed") for (let n = 1; n <= slots.length; n++) publish(n, true);
+      publish(slots.length, false);
+      expected.push(spoken);
+    };
+    const prefix = "Public.\n```ts\nline;";
+    const tail = " More:\n```\nPrivate details.\n```";
+    const before = layout === "adjacent" ? [prefix + "\n```"] : [prefix, null];
+    const whitespace = layout === "adjacent" ? "" : "\n  \t";
+    run([...before, whitespace + marker + tail]);
+    run(["Write `const marker = '[[cake:display]]';` in this file."], "Write in this file.");
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected);
+    for (let split = 0; split <= marker.length; split++) {
+      if (path === "Pi")
+        run(
+          [
+            "Write `const marker = '" + marker.slice(0, split),
+            marker.slice(split) + "';` in this file.",
+          ],
+          "Write in this file.",
+        );
+      run([...before, whitespace + marker.slice(0, split), marker.slice(split) + tail]);
+      // No closing delimiter, gap or newline: the control still starts a
+      // provider slot and must not be treated as embedded code.
+      run([prefix, "  " + marker.slice(0, split), marker.slice(split) + tail]);
+    }
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected);
+    expect(document.body.textContent).toContain("Private details.");
+  },
+);
 const markdownEdges = [
   ["Escape a backtick as \\`.", "Escape a backtick as."],
   ["Escaped \\` then `code` here.", "Escaped then here."],
