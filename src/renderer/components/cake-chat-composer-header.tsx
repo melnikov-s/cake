@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { observer } from "r-state-tree/react";
 import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
 import { ConversationActivity } from "./conversation-activity";
@@ -7,13 +8,38 @@ import { IconButton } from "./ui/icon-button";
 import { Button } from "./ui/button";
 import { textPreview } from "../lib/text-preview";
 
+// Keep the baseline above the optional strip: it unmounts when the queue empties.
+function useAttentionArrivals(session: CakeChatSessionStore) {
+  const { todos } = session;
+  const source = todos.source;
+  const owner = source?.owner.revision === -1 ? undefined : source?.owner;
+  const ids = new Set(todos.attentionItems.map((item) => item.id));
+  const [previous, setPrevious] = useState({
+    session,
+    owner,
+    ids,
+    arrivals: new Set<string>(),
+  });
+  const sameList = previous.session === session && previous.owner === owner;
+  const added = new Set([...ids].filter((id) => !previous.ids.has(id)));
+  if (!sameList || added.size || ids.size !== previous.ids.size) {
+    setPrevious({
+      session,
+      owner,
+      ids,
+      arrivals: sameList && owner ? added : new Set<string>(),
+    });
+  }
+  return { count: ids.size, arrivals: previous.arrivals };
+}
+
 /** The owning durable chat's queue, shared by normal, Browser, VS Code and overlay surfaces. */
 export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
   session,
 }: {
   session: CakeChatSessionStore;
 }) {
-  const attentionCount = session.todos.attentionItems.length;
+  const { count: attentionCount, arrivals } = useAttentionArrivals(session);
   // Only a live pick earns a row; no pick or a stale one leaves no placeholder.
   const recommendation =
     session.isProjectChat && !attentionCount ? session.composerRecommendation : undefined;
@@ -31,6 +57,7 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
           ? [
               {
                 id: "attention",
+                arrivals,
                 label: "Needs attention",
                 count: attentionCount,
                 icon: (

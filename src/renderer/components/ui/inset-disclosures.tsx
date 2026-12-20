@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { ChevronIcon } from "./icons";
@@ -17,6 +17,8 @@ export interface InsetDisclosureSection {
   accessibleDescription?: string;
   regionLabel: string;
   busy?: boolean;
+  /** A fresh set requests one reveal of the matching data-inset-item rows. */
+  arrivals?: ReadonlySet<string>;
   onOpen?(): void;
   renderContent(collapse: () => void): ReactNode;
 }
@@ -32,6 +34,47 @@ export function InsetDisclosures({
   const [openId, setOpenId] = useState<string | null>(null);
   const prefix = useId();
   const group = useRef<HTMLDivElement>(null);
+  const openPanel = useRef<HTMLDivElement>(null);
+  const incoming = sections.find((section) => section.arrivals?.size);
+  const handled = useRef<ReadonlySet<string> | undefined>(undefined);
+  const expanding = useRef(false);
+  useLayoutEffect(() => {
+    const arrivals = incoming?.arrivals;
+    if (!incoming || !arrivals || arrivals === handled.current) return;
+    if (openId !== incoming.id) {
+      expanding.current = true;
+      setOpenId(incoming.id);
+      return;
+    }
+    handled.current = arrivals;
+    const expand = expanding.current;
+    expanding.current = false;
+    const panel = openPanel.current;
+    if (!panel) return;
+    const rows = Array.from(panel.querySelectorAll<HTMLElement>("[data-inset-item]")).filter(
+      (row) => arrivals.has(row.dataset.insetItem!),
+    );
+    // Keep the reveal inside this bounded list, without moving the conversation or focus.
+    if (!panel.contains(document.activeElement)) {
+      const last = rows.at(-1);
+      if (last)
+        panel.scrollTop += Math.max(
+          0,
+          last.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom,
+        );
+    }
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const timing = { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+    if (expand) panel.animate?.([{ height: "0px" }, { height: panel.offsetHeight + "px" }], timing);
+    for (const row of rows)
+      row.animate?.(
+        [
+          { opacity: 0, transform: "translateY(8px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        timing,
+      );
+  }, [incoming, openId]);
   // Removed work must not reopen itself if it arrives again later.
   if (openId !== null && !sections.some((section) => section.id === openId)) setOpenId(null);
 
@@ -109,6 +152,7 @@ export function InsetDisclosures({
               {section.actions}
             </div>
             <div
+              ref={open ? openPanel : undefined}
               id={panelId}
               role="region"
               aria-label={section.regionLabel}

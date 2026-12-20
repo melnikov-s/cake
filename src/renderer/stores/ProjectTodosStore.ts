@@ -41,6 +41,8 @@ export interface ProjectTodoActivitySummary {
 
 /** A main-owned to-do list projection: a Project's list or global Cake Chat's own list. */
 interface TodoListOwner {
+  /** Global Cake Chat starts at -1 until its first projection. */
+  readonly revision?: number;
   readonly todos: ProjectTodos;
   readonly todoCreationRevision: number;
 }

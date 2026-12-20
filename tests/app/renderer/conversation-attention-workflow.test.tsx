@@ -37,6 +37,54 @@ const item: ProjectTodo = {
 };
 const chat = `project-chat:${"a".repeat(64)}`;
 
+it("reveals only new queue members, not hydration, edits, reorder or switching projects", () => {
+  const second = { ...item, id: "00000000-0000-4000-8000-000000000012", title: "Second" };
+  const third = { ...item, id: "00000000-0000-4000-8000-000000000013", title: "Third" };
+  const project = (items: ProjectTodo[]) => ({
+    ...projectRecord({ path: "/cake" }),
+    todos: { ...emptyProjectTodos(), items },
+  });
+  const other = { ...project([item]), path: "/other" };
+  const otherChat = `project-chat:${"b".repeat(64)}`;
+  using fixture = createRendererStoreFixture({
+    projects: [project([item, second, { ...third, needsAttention: false }]), other],
+  });
+  applySnapshot(fixture.models.cakeChatCatalog, {
+    loaded: true,
+    sessions: [
+      { sessionId: chat, title: "Project Chat", projectPath: "/cake" },
+      { sessionId: otherChat, title: "Other", projectPath: "/other" },
+    ],
+  });
+  const header = (id: string) => (
+    <StoreProvider store={fixture.root}>
+      <CakeChatComposerHeader session={fixture.root.cakeChatCollectionStore.registry.load(id)} />
+    </StoreProvider>
+  );
+  const view = render(header(chat));
+  const publish = (items: ProjectTodo[]) =>
+    act(() => applySnapshot(fixture.models.projects, { projects: [project(items), other] }));
+  const trigger = () => screen.getByRole("button", { name: /^Needs attention ·/ });
+  expandAttention();
+  fireEvent.click(trigger());
+  publish([second, { ...item, attentionReason: "Edited" }, { ...third, needsAttention: false }]);
+  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  // Same count: an existing ordinary task replaces one pending request.
+  publish([second, third]);
+  expect(screen.getByRole("button", { name: "Open attention: Third" })).toBeTruthy();
+  fireEvent.click(trigger());
+  publish([{ ...third, title: "Renamed" }, second]);
+  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  publish([third]);
+  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  publish([third, second]);
+  expect(trigger().getAttribute("aria-expanded")).toBe("true");
+  view.rerender(header(otherChat));
+  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  view.rerender(header(chat));
+  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+});
+
 it("shows the next-action slot only for a live pick, without changing the attention queue", () => {
   const recommended: ProjectTodo = {
     id: "00000000-0000-4000-8000-000000000012",
@@ -100,7 +148,9 @@ it("shows the next-action slot only for a live pick, without changing the attent
 
   publish([recommended, item], recommendation);
   expect(pick()).toBeNull();
-  expandAttention();
+  expect(
+    screen.getByRole("button", { name: /^Needs attention ·/ }).getAttribute("aria-expanded"),
+  ).toBe("true");
   expect(screen.getByRole("button", { name: "Open attention: Choose shortcut" })).toBeTruthy();
   publish([recommended, { ...item, needsAttention: false }], recommendation);
   expect(pick()).toBeTruthy();

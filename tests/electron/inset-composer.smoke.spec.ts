@@ -167,7 +167,36 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
         { activity, attention },
       );
     await composer.focus();
-    await update(4, 10);
+    await page.locator("#root").evaluate((root) => {
+      root.style.width = "820px";
+    });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    // Sample the actual Web Animations as soon as React commits the live update.
+    const reveal = (count: number) =>
+      page.evaluate(async (count) => {
+        const fixture = (window as Window & { insetFixture: InsetFixtureControls }).insetFixture;
+        const panel = document.querySelector<HTMLElement>('[aria-label="Needs attention"]')!;
+        const shown = new Promise<void>((resolve) => {
+          const observer = new MutationObserver(() => {
+            if (panel.hidden || panel.querySelectorAll('[role="listitem"]').length !== count)
+              return;
+            observer.disconnect();
+            resolve();
+          });
+          observer.observe(panel, { childList: true, subtree: true, attributes: true });
+        });
+        fixture.update(4, count);
+        await shown;
+        const rows = Array.from(panel.querySelectorAll('[role="listitem"]'));
+        const animations = panel.getAnimations({ subtree: true });
+        const result = {
+          expanded: panel.getAnimations().length > 0,
+          arrivals: rows.flatMap((row, index) => (row.getAnimations().length ? [index + 1] : [])),
+        };
+        await Promise.all(animations.map((animation) => animation.finished));
+        return result;
+      }, count);
+    expect(await reveal(10)).toEqual({ expanded: true, arrivals: [3, 4, 5, 6, 7, 8, 9, 10] });
     await expect(activity).toHaveAttribute("aria-label", "Activity · 4 running");
     await expect(activity).toHaveAttribute(
       "aria-description",
@@ -175,12 +204,20 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
     );
     await expect(attention).toHaveAttribute("aria-label", "Needs attention · 10 to-dos");
     await expect(composer).toBeFocused();
-    await expect(attention).toHaveAttribute("aria-expanded", "false");
+    await expect(attention).toHaveAttribute("aria-expanded", "true");
+    await page.locator("#root").screenshot({ path: join(output, "auto-expanded.png") });
+    expect(await reveal(11)).toEqual({ expanded: false, arrivals: [11] });
+    await page.locator("#root").screenshot({ path: join(output, "open-arrival.png") });
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await attention.click();
     await composer.focus();
-    await update(5, 11);
+    expect(await reveal(12)).toEqual({ expanded: false, arrivals: [] });
+    await update(5, 12);
     await expect(composer).toBeFocused();
     await expect(attention).toHaveAttribute("aria-expanded", "true");
+    await attentionPanel.evaluate((panel) => {
+      panel.scrollTop = 0;
+    });
     await attentionPanel.hover();
     await page.mouse.wheel(0, 600);
     await expect
@@ -202,7 +239,7 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
     await expect(composer).toHaveValue("Keep this unsent draft");
     await update(3, 2);
     await expect(activity).toHaveAttribute("aria-expanded", "false");
-    await expect(attention).toHaveAttribute("aria-expanded", "false");
+    await expect(attention).toHaveAttribute("aria-expanded", "true");
     expect(
       await page.evaluate(
         () => (window as Window & { insetFixture: InsetFixtureControls }).insetFixture.calls,
