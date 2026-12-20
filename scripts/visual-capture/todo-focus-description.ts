@@ -63,44 +63,50 @@ export function createTodoFocusDescriptionScenario(
         await resize.blur();
         await expect(workspace).toHaveCSS("width", "240px");
       }
-      const disclosure = workspace.getByRole("button", { name: title, exact: true });
-      const row = disclosure.locator("..");
+      const conversation = workspace.getByRole("button", { name: title, exact: true });
+      const row = conversation.locator("..");
       const preview = row.locator('[data-slot="todo-description"]');
-      const shortDisclosure = workspace.getByRole("button", { name: shortTitle, exact: true });
-      const shortPreview = shortDisclosure.locator("..").locator('[data-slot="todo-description"]');
+      const shortDisclosure = workspace.getByRole("button", {
+        name: `Details: ${shortTitle}`,
+        exact: true,
+      });
+      const shortPreview = shortDisclosure
+        .locator("xpath=ancestor::*[@data-todo-id]")
+        .locator('[data-slot="todo-description"]');
       const status = row.locator('[data-slot="nav-trailing"] [role="img"]');
       const marker = await status.getAttribute("aria-label");
-      const focus = row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true });
+      const disclosure = row.getByRole("button", { name: `Details: ${title}`, exact: true });
       const report = row.getByRole("link", { name: "Exact investigation report", exact: true });
       await expect(status).toBeVisible();
       await expect(row.getByText("Research", { exact: true })).toBeVisible();
       await expect(disclosure).toHaveAttribute("aria-expanded", "false");
       await expect(preview).toHaveCount(1);
-      await expect(preview).toHaveCSS(
-        "-webkit-line-clamp",
-        state.startsWith("narrow-") ? "5" : "4",
-      );
+      await expect(preview).toHaveCSS("-webkit-line-clamp", "2");
       await expect.poll(() => preview.evaluate(isClipped)).toBe(true);
       await expect(shortPreview).toHaveText(renderedShortUpdate);
       await expect(shortPreview.getByRole("link", { name: "#2486609", exact: true })).toBeVisible();
       await expect(shortPreview.locator("code")).toHaveText("ba24be3c");
-      await expect.poll(() => shortPreview.evaluate(isClipped)).toBe(false);
+      await expect.poll(() => shortPreview.evaluate(isClipped)).toBe(true);
       await expect(report).toHaveCount(0);
+      await conversation.hover();
       await disclosure.hover();
-      await expect(focus).toHaveCSS("opacity", "1");
+      await expect(disclosure).toHaveCSS("opacity", "1");
       await expect(page.getByRole("tooltip").filter({ hasText: intro })).toHaveCount(0);
       if (state === "focus-hover") {
         await page.mouse.move(1, 1);
-        await focus.hover();
-        await expect.poll(() => focus.evaluate((element) => element.matches(":hover"))).toBe(true);
-        await expect(page.getByRole("tooltip").filter({ hasText: "Focus to-do:" })).toHaveText(
-          `Focus to-do: ${title}`,
+        await conversation.hover();
+        await disclosure.hover();
+        await expect
+          .poll(() => disclosure.evaluate((element) => element.matches(":hover")))
+          .toBe(true);
+        await expect(page.getByRole("tooltip").filter({ hasText: "Details:" })).toHaveText(
+          `Details: ${title}`,
         );
       } else {
         if (state.endsWith("expanded")) {
-          await shortDisclosure.click();
+          await shortDisclosure.press("Enter");
           await expect(shortDisclosure).toHaveAttribute("aria-expanded", "true");
-          await preview.click();
+          await disclosure.press("Enter");
           await expect(disclosure).toHaveAttribute("aria-expanded", "true");
           await expect(preview).toHaveCount(1);
           await expect(preview.locator("p")).toHaveCount(3);
@@ -116,7 +122,7 @@ export function createTodoFocusDescriptionScenario(
           .focus();
         await page.mouse.move(1, 1);
       }
-      await expect(focus).toHaveAttribute("aria-pressed", "false");
+      await expect(conversation).toHaveAttribute("aria-pressed", "false");
       await page.waitForFunction(() => document.fonts.status === "loaded");
     },
     region: (page, state) =>

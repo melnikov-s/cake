@@ -334,6 +334,9 @@ export function durableQueuedParts(
     deliveryState: item.mode === "steer" ? "steering" : "queued",
     ...(subagentReport ? { subagentReport } : null),
     ...(opened ? { taskTodoId: opened.todoId } : null),
+    ...(internal?._tag === "UserWithReminders" && internal.selectedTodoId !== undefined
+      ? { taskTodoId: internal.selectedTodoId }
+      : null),
     queuedInput: {
       ...durableQueuedInput(item, id),
       ...(subagentReport ? { internal: "SubagentCompletion" as const } : null),

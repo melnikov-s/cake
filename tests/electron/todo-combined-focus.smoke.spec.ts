@@ -1,3 +1,4 @@
+import { showTodos } from "./fixtures/workspace-navigation";
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -141,11 +142,9 @@ for (const mode of ["project", "global", "history", "exhausted"] as const) {
         await expect(disclosure).toHaveAttribute("aria-expanded", "false");
         await expect(transcript.getByText(original[0]!, { exact: true })).toHaveCount(0);
       }
-      await transcript
-        .getByRole("button", { name: `Focus to-do: ${title}`, exact: true })
-        .last()
-        .click();
-      await expect(pane.getByRole("button", { name: "Clear to-do focus" })).toBeVisible();
+      const panel = await showTodos(page);
+      await panel.getByRole("button", { name: title, exact: true }).click();
+      await expect(pane.getByRole("button", { name: "All messages" })).toBeVisible();
       if (mode === "exhausted") {
         await expect(transcript.getByText("Latest task answer", { exact: true })).toBeVisible();
         const reads = () => app.evaluate(() => Reflect.get(globalThis, "focusReads")());
@@ -165,7 +164,7 @@ for (const mode of ["project", "global", "history", "exhausted"] as const) {
         );
         await pane.screenshot({ path: testInfo.outputPath("focus-exhausted.png") });
         expect(await reads()).toBe(4);
-        await pane.getByRole("button", { name: "Clear to-do focus" }).click();
+        await pane.getByRole("button", { name: "All messages" }).click();
         await transcript.evaluate((element) => {
           element.scrollTop = 0;
         });
@@ -188,9 +187,9 @@ for (const mode of ["project", "global", "history", "exhausted"] as const) {
         element.scrollTop = 0;
       });
       await expect(transcript.locator('[data-slot="task-section-label"]')).toHaveCount(0);
-      await expect(
-        transcript.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }),
-      ).toHaveCount(0);
+      await expect(transcript.getByRole("button", { name: `${title}`, exact: true })).toHaveCount(
+        0,
+      );
       await expect(transcript.getByText("The command menu.", { exact: true })).toHaveCount(0);
       await expect(
         transcript.getByText("Separately, improve project navigation.", { exact: true }),
@@ -223,7 +222,7 @@ for (const mode of ["project", "global", "history", "exhausted"] as const) {
       for (const [index, text] of expected.entries()) expect(messages[index]).toContain(text);
       await page.mouse.move(1, 1);
       await pane.screenshot({ path: testInfo.outputPath(`combined-focus-${mode}-${theme}.png`) });
-      await pane.getByRole("button", { name: "Clear to-do focus" }).click();
+      await pane.getByRole("button", { name: "All messages" }).click();
       await transcript.evaluate((element) => {
         element.scrollTop = 0;
       });

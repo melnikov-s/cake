@@ -75,9 +75,7 @@ for (const theme of ["dark", "light"] as const)
       }).toPass();
       // The first message is already virtualized out; its single real label stays.
       await expect(transcript.getByText("Startup checkpoint 1.", { exact: true })).toHaveCount(0);
-      await expect(
-        first.getByRole("button", { name: `Focus to-do: ${startup}`, exact: true }),
-      ).toBeVisible();
+      await expect(first.getByRole("button", { name: `${startup}`, exact: true })).toBeVisible();
       await page.mouse.move(10, 10);
       await page.screenshot({ path: testInfo.outputPath(`mid-section-${theme}.png`) });
 
@@ -126,13 +124,13 @@ for (const theme of ["dark", "light"] as const)
       await title.focus();
       await title.press("Enter");
       await expect(page.getByRole("complementary", { name: "Workspace" })).toBeVisible();
-      const focus = next.getByRole("button", { name: `Focus to-do: ${navigation}`, exact: true });
+      const focus = page
+        .getByRole("complementary", { name: "Workspace" })
+        .getByRole("button", { name: navigation, exact: true });
       await focus.focus();
       await focus.press("Enter");
-      await expect(
-        page.getByRole("button", { name: "Clear to-do focus", exact: true }),
-      ).toBeVisible();
-      await page.getByRole("button", { name: "Clear to-do focus", exact: true }).click();
+      await expect(page.getByRole("button", { name: "All messages", exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "All messages", exact: true }).click();
       const viewport = (await transcript.boundingBox())!;
       await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + 100);
       await page.mouse.wheel(0, -100000);

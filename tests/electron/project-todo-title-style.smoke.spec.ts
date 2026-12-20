@@ -74,7 +74,7 @@ for (const theme of ["light", "dark"] as const) {
       const panel = page.getByRole("complementary", { name: "Workspace", exact: true });
       const associated = panel.getByRole("button", { name: "Startup investigation", exact: true });
       await expect(
-        panel.getByRole("button", { name: "Focus to-do: Startup investigation", exact: true }),
+        panel.getByRole("button", { name: "Startup investigation", exact: true }),
       ).toHaveAttribute("aria-pressed", "true");
       await expect(associated.locator("..")).toHaveAttribute("data-associated", "true");
       // To-do focus is persistent view focus, not actual navigation selection.
@@ -131,15 +131,13 @@ for (const theme of ["light", "dark"] as const) {
       await page.mouse.move(1, 1);
       const selected = await titleAppearance(title);
       const selectionBar = page.locator('[data-slot="selection-bar"]');
-      await panel
-        .getByRole("button", { name: "Unfocus to-do: Startup investigation", exact: true })
-        .click();
+      await selectionBar.getByRole("button", { name: "All messages", exact: true }).click();
       await expect(
-        panel.getByRole("button", { name: "Focus to-do: Startup investigation", exact: true }),
+        panel.getByRole("button", { name: "Startup investigation", exact: true }),
       ).toHaveAttribute("aria-pressed", "false");
       await expect(associated.locator("..")).not.toHaveAttribute("data-associated");
       await page.mouse.move(1, 1);
-      // Unfocus returns the row from the Focus overlay to its underlying section.
+      // All messages returns the row from Current to its underlying section.
       // Position changes, but typography and rendered text dimensions stay identical.
       await expect(selectionBar).toHaveCount(0);
       const { rects: selectedRects, ...selectedTypography } = selected;

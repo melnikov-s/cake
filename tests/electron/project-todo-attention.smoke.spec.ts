@@ -131,14 +131,15 @@ test("action-first attention: keyboard reason editor, dismiss/restore, snooze, c
     await row.hover();
     await expect(attach).toHaveCSS("opacity", "1");
     await expect(dismiss).toHaveCSS("opacity", "1");
-    await row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }).click();
+    await row.getByRole("button", { name: `${title}`, exact: true }).click();
+    await expect(row.getByRole("button", { name: `${title}`, exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await expect(
-      row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
-    await expect(
-      row.getByRole("button", { name: /^(Unfocus to-do|Dismiss attention):/ }),
+      row.getByRole("button", { name: /^(All messages|Dismiss attention):/ }),
     ).toHaveCount(1);
-    const unfocus = row.getByRole("button", { name: `Unfocus to-do: ${title}` });
+    const unfocus = row.getByRole("button", { name: `All messages: ${title}` });
     await page.mouse.move(1, 1);
     await expect(unfocus).toHaveCSS("opacity", "0");
     await expect(attach).toHaveCSS("opacity", "0");
@@ -149,19 +150,21 @@ test("action-first attention: keyboard reason editor, dismiss/restore, snooze, c
     // The title stays the row's label; the reason shows beneath it (0876d9f5).
     await expect(action).toHaveText(title);
     await expect(row).toContainText(reason);
+    await expect(row.getByRole("button", { name: `${title}`, exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
     await expect(
-      row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }),
-    ).toHaveAttribute("aria-pressed", "false");
-    await expect(
-      row.getByRole("button", { name: /^(Unfocus to-do|Dismiss attention):/ }),
+      row.getByRole("button", { name: /^(All messages|Dismiss attention):/ }),
     ).toHaveCount(1);
     await row.hover();
     await dismiss.click();
     await expect(category("Active").locator(`[data-todo-id="${id}"]`)).toHaveCount(1);
     await expect(action).toHaveText(title);
-    await expect(
-      row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }),
-    ).toHaveAttribute("aria-pressed", "false");
+    await expect(row.getByRole("button", { name: `${title}`, exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
     await expect(panel.getByRole("region", { name: "Needs attention", exact: true })).toHaveCount(
       0,
     );
@@ -194,22 +197,22 @@ test("action-first attention: keyboard reason editor, dismiss/restore, snooze, c
     const done = row.getByRole("button", { name: `Mark done: ${title}` });
     await expect(done).toBeFocused();
     await page.keyboard.press("Shift+Tab");
-    await expect(
-      row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }),
-    ).toBeFocused();
+    await expect(row.getByRole("button", { name: `Details: ${title}`, exact: true })).toBeFocused();
     await row.hover();
     await attach.click();
     const removeAttachment = page.getByRole("button", { name: `Remove To-do · ${title}` });
     await expect(removeAttachment).toBeVisible();
-    await expect(
-      row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }),
-    ).toHaveAttribute("aria-pressed", "false");
+    await expect(row.getByRole("button", { name: `${title}`, exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
     await removeAttachment.click();
     await row.hover();
     await dismiss.click();
-    await expect(
-      row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }),
-    ).toHaveAttribute("aria-pressed", "false");
+    await expect(row.getByRole("button", { name: `${title}`, exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
     await expect(action).toHaveText(title);
     await row.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Restore needs attention", exact: true }).click();
@@ -229,6 +232,7 @@ test("action-first attention: keyboard reason editor, dismiss/restore, snooze, c
     // Editing and dismissing never send the existing Project Chat draft.
     const composer = page.getByRole("combobox", { name: "Message Project Chat" });
     await composer.fill("Discuss these findings");
+    await row.hover();
     await row.getByRole("button", { name: `Dismiss attention: ${title}` }).click();
     await expect(composer).toHaveValue("Discuss these findings");
     await expect(category("Active").locator(`[data-todo-id="${id}"]`)).toHaveCount(1);
@@ -237,12 +241,13 @@ test("action-first attention: keyboard reason editor, dismiss/restore, snooze, c
     await action.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Restore needs attention", exact: true }).click();
     await expect(row).toContainText("Review the change before merging");
-    await row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }).click();
+    await row.getByRole("button", { name: `${title}`, exact: true }).click();
     await row.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Snooze", exact: true }).click();
     await page.getByRole("menuitem", { name: "1 day", exact: true }).click();
-    await expect(category("Focus").locator(`[data-todo-id="${id}"]`)).toHaveCount(1);
-    await row.getByRole("button", { name: `Unfocus to-do: ${title}` }).click();
+    await expect(category("Current").locator(`[data-todo-id="${id}"]`)).toHaveCount(1);
+    await row.hover();
+    await row.getByRole("button", { name: `All messages: ${title}` }).click();
     await expect(category("Snoozed").locator(`[data-todo-id="${id}"]`)).toHaveCount(1);
     await expect(action).toHaveText(title);
     const snoozedDeadline = await row.locator("time").getAttribute("datetime");
@@ -255,9 +260,11 @@ test("action-first attention: keyboard reason editor, dismiss/restore, snooze, c
     await page.getByRole("menuitem", { name: "Unsnooze", exact: true }).click();
     await expect(category("Needs attention").locator(`[data-todo-id="${id}"]`)).toHaveCount(1);
     await expect(row).toContainText("Approve the revised scope");
+    await row.hover();
     await row.getByRole("button", { name: `Mark done: ${title}` }).click();
     await panel.getByRole("button", { name: "Done (1)" }).click();
     await expect(category("Done").locator(`[data-todo-id="${id}"]`)).toHaveCount(1);
+    await row.hover();
     await row.getByRole("button", { name: `Reopen: ${title}` }).click();
     await expect(category("Active").locator(`[data-todo-id="${id}"]`)).toHaveCount(1);
     // No retained reason: small native menu content input with Add/Cancel.

@@ -120,10 +120,10 @@ export function createProjectTodoOperations(
     {
       command: "todos.select",
       topic: "todos",
-      summary: "Focus/clear transcript to-do",
+      summary: "Set or clear the saved to-do selection",
       guidance: [
         "Pass an active to-do ID in this chat's list, or null to deselect without choosing a replacement. Selecting the same ID is idempotent, not a toggle. Only explicit selection chooses an item; completion and snoozing clear it without replacement.",
-        "Focus only changes the transcript view while the panel is open. It never attaches context to a message, changes transcript attribution or needs attention, or starts/resolves work. Reply to a to-do from the UI to attach it to the next message.",
+        "This operation does not change the user's open conversation, message attribution or work state. Messages sent in an open to-do conversation and direct replies are assigned by Cake.",
       ],
       inputSchema: ProjectTodoSelection,
       outputSchema: ProjectTodoSelection,

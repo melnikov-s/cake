@@ -136,13 +136,13 @@ for (const global of [false, true]) {
       expect(store.focusedItems).toEqual([]);
       await u.click(headingA()[0]!);
       expect(expanded()).toEqual(["false", "true", "true"]);
-      await u.click(panel.getByRole("button", { name: "Focus to-do: Task B" }));
+      await u.click(panel.getByRole("button", { name: "Task B" }));
       expect(transcript.getByText("b1")).toBeDefined();
       expect(transcript.queryByText("a1")).toBeNull();
       expect(transcript.queryByText("casual-answer")).toBeNull();
       expect(transcript.queryByText("b1-answer")).toBeNull();
       expect(transcript.queryByRole("img", { name: "b1-shot.png" })).toBeNull();
-      await u.click(panel.getByRole("button", { name: "Focus to-do: Task A" }));
+      await u.click(panel.getByRole("button", { name: "Task A" }));
       // The selection bar alone titles focus: no duplicate heading or status row.
       expect(transcript.queryByRole("button", { name: "Show in To-do: Task A" })).toBeNull();
       expect(transcript.queryByText("Task A")).toBeNull();
@@ -153,7 +153,7 @@ for (const global of [false, true]) {
       expect(transcript.queryByText("a1-answer")).toBeNull();
       expect(store.focusedItems.map((item) => item.id)).toEqual([a]);
       const header = view.container.querySelector('[data-slot="selection-bar"]')!;
-      expect(header.textContent).toContain("Focused to-do:Task A");
+      expect(header.textContent).toContain("To-do:Task A");
       expect(within(header as HTMLElement).getByRole("img", { name: "Open" })).toBeDefined();
       expect(header.querySelector("svg")).not.toBeNull();
       expect(
@@ -164,7 +164,7 @@ for (const global of [false, true]) {
       // Repeated sections become one expanded conversation, even if an earlier
       // occurrence was folded before focus. No minimize or collapse controls remain.
       expect(view.container.querySelector('[data-slot="task-section-disclosure"]')).toBeNull();
-      expect(transcript.queryByRole("button", { name: "Focus to-do: Task A" })).toBeNull();
+      expect(transcript.queryByRole("button", { name: "Task A" })).toBeNull();
       expect(transcript.getByText("a1")).toBeDefined();
       expect(transcript.getByText("a2")).toBeDefined();
       // Neither direct navigation nor late untagged input can bypass focus.
@@ -183,10 +183,10 @@ for (const global of [false, true]) {
       act(() => applyPartUpdate(session.model.parts, user("pending", b), sessionId));
       expect(transcript.queryByText("pending")).toBeNull();
       // The visible X is keyboard-accessible and restores the normal transcript.
-      const clear = screen.getByRole("button", { name: "Clear to-do focus" });
+      const clear = screen.getByRole("button", { name: "All messages" });
       clear.focus();
       await u.keyboard("{Enter}");
-      expect(screen.queryByText("Focused to-do:")).toBeNull();
+      expect(screen.queryByText("To-do:")).toBeNull();
       expect(transcript.getByText("pending-answer")).toBeDefined();
       expect(transcript.getByText("casual-answer")).toBeDefined();
       expect(transcript.getByText("b1-answer")).toBeDefined();
@@ -203,7 +203,7 @@ for (const global of [false, true]) {
       expect(transcript.getByRole("img", { name: "a1-shot.png" })).toBeDefined();
 
       // Focus survives lifecycle/attention changes; only removal invalidates it.
-      await u.click(panel.getByRole("button", { name: "Focus to-do: Task A" }));
+      await u.click(panel.getByRole("button", { name: "Task A" }));
       for (const changes of [
         { state: "done" as const },
         { state: "open" as const, snoozedUntil: "2099-01-01T00:00:00Z", needsAttention: true },
@@ -282,29 +282,28 @@ it("keeps descriptions collapsed and suppresses description popups when entering
     });
   try {
     const u = userEvent.setup();
-    const transcript = within(screen.getByRole("region", { name: "Transcript" }));
     const panel = within(screen.getByRole("complementary", { name: "To-do" }));
     const row = () => panel.getByRole("button", { name: "Task A" });
-    const focus = () => panel.getByRole("button", { name: "Focus to-do: Task A" });
+    const details = () => panel.getByRole("button", { name: "Details: Task A" });
     const header = () => view.container.querySelector('[data-slot="selection-bar"]');
     await settleListLayout();
     expect(panel.getByText(description)).toBeDefined();
-    for (const entry of ["pane", "transcript"]) {
-      await u.click(
-        entry === "pane"
-          ? focus()
-          : transcript.getByRole("button", { name: "Focus to-do: Task A" }),
-      );
-      expect(focus().getAttribute("aria-pressed")).toBe("true");
-      expect(document.activeElement).toBe(entry === "pane" ? focus() : row());
-      expect(header()?.textContent).toBe("Focused to-do:Task A");
+    for (const entry of ["mouse", "Enter"]) {
+      if (entry === "mouse") await u.click(row());
+      else {
+        row().focus();
+        await u.keyboard("{Enter}");
+      }
+      expect(row().getAttribute("aria-pressed")).toBe("true");
+      expect(document.activeElement).toBe(row());
+      expect(header()?.textContent).toContain("To-do:Task A");
       expect(screen.getAllByText("Task A")).toHaveLength(2);
-      expect(row().getAttribute("aria-expanded")).toBe("false");
+      expect(details().getAttribute("aria-expanded")).toBe("false");
       await u.hover(row());
       pointAt(row(), 24);
       await wait();
       expect(screen.queryByRole("tooltip", { name: description })).toBeNull();
-      await u.click(screen.getByRole("button", { name: "Clear to-do focus" }));
+      await u.click(screen.getByRole("button", { name: "All messages" }));
       expect(header()).toBeNull();
     }
   } finally {
@@ -312,8 +311,8 @@ it("keeps descriptions collapsed and suppresses description popups when entering
   }
 });
 
-for (const entry of ["pane", "message"] as const) {
-  it(`toggles ${entry} focus, reveals the latest task message once and safely ignores missing messages`, async () => {
+for (const entry of ["pointer", "Space"] as const) {
+  it(`opens via ${entry}, reveals the latest task message once and safely ignores missing messages`, async () => {
     using fixture = createRendererStoreFixture();
     applySnapshot(fixture.models.cakeChatTodos, {
       todos: { ...emptyProjectTodos(), items: [todo(a, "Task A"), todo(b, "Task B")] },
@@ -347,28 +346,26 @@ for (const entry of ["pane", "message"] as const) {
           .querySelector('[aria-current="true"]')
           ?.getAttribute("data-transcript-anchor-id");
       await settleListLayout();
-      await u.click(
-        entry === "pane"
-          ? panel.getByRole("button", { name: "Focus to-do: Task A" })
-          : transcript.getByRole("button", { name: "Focus to-do: Task A" }),
-      );
+      const open = () => panel.getByRole("button", { name: "Task A" });
+      if (entry === "pointer") await u.click(open());
+      else {
+        open().focus();
+        await u.keyboard(" ");
+      }
       expect(selected()).toBe("a-last");
-      expect(
-        panel.getByRole("button", { name: "Focus to-do: Task A" }).getAttribute("aria-pressed"),
-      ).toBe("true");
-      await u.click(panel.getByRole("button", { name: "Focus to-do: Task A" }));
+      expect(panel.getByRole("button", { name: "Task A" }).getAttribute("aria-pressed")).toBe(
+        "true",
+      );
+      await u.click(open());
+      expect(session.todos.focusedItemIds).toEqual([a]);
+      await u.click(panel.getByRole("button", { name: "All messages: Task A" }));
       expect(session.todos.focusedItems).toEqual([]);
       expect(session.todos.transcriptFocusRequest).toBeUndefined();
-      expect(
-        panel.getByRole("button", { name: "Focus to-do: Task A" }).getAttribute("aria-pressed"),
-      ).toBe("false");
-      expect(transcript.getByText("casual-tail")).toBeDefined();
-      // A click in the other surface uses the same toggle, not a separate focus state.
-      await u.click(
-        entry === "pane"
-          ? transcript.getByRole("button", { name: "Focus to-do: Task A" })
-          : panel.getByRole("button", { name: "Focus to-do: Task A" }),
+      expect(panel.getByRole("button", { name: "Task A" }).getAttribute("aria-pressed")).toBe(
+        "false",
       );
+      expect(transcript.getByText("casual-tail")).toBeDefined();
+      await u.click(open());
       expect(session.todos.focusedItemIds).toEqual([a]);
       // Attribution/streaming updates must not turn view focus into a live follower.
       act(() => {
@@ -376,13 +373,13 @@ for (const entry of ["pane", "message"] as const) {
         applyPartUpdate(session.model.parts, answer("a-new-answer"), session.sessionId);
       });
       expect(selected()).toBe("a-last");
-      await u.click(panel.getByRole("button", { name: "Focus to-do: Task B" }));
+      await u.click(panel.getByRole("button", { name: "Task B" }));
       expect(selected()).toBeUndefined();
       expect(transcript.getByRole("status").textContent).toBe("No messages tagged to this to-do.");
       expect(transcript.queryByText("casual-tail")).toBeNull();
-      expect(
-        panel.getByRole("button", { name: "Focus to-do: Task B" }).getAttribute("aria-pressed"),
-      ).toBe("true");
+      expect(panel.getByRole("button", { name: "Task B" }).getAttribute("aria-pressed")).toBe(
+        "true",
+      );
       // A no-match request is consumed, not replayed when a matching message arrives.
       act(() => applyPartUpdate(session.model.parts, user("b-later", b), session.sessionId));
       expect(selected()).toBeUndefined();
@@ -428,7 +425,7 @@ it("filters exact message associations inside grouped history without session or
     />,
   );
   try {
-    act(() => session.todos.toggleFocus(session.todos.value!.items[0]!));
+    act(() => session.todos.openConversation(session.todos.value!.items[0]!));
     expect(screen.getByText("tagged")).toBeDefined();
     expect(screen.queryByText("untagged-answer")).toBeNull();
     expect(screen.queryByText("Source")).toBeNull();

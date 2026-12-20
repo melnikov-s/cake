@@ -25,8 +25,60 @@ const task = (id: string, title: string): ProjectTodo => ({
   associations: [],
 });
 
+it("shows a first send immediately, isolates pending work across switches and restores a rejected draft", async () => {
+  const a = task("00000000-0000-4000-8000-000000000011", "Empty");
+  const b = task("00000000-0000-4000-8000-000000000012", "Other");
+  const gate = Promise.withResolvers<TurnId>();
+  const prompt = vi.fn<Client["sessionChats"]["prompt"]>(() => gate.promise);
+  using f = createRendererStoreFixture({
+    client: { sessionChats: { prompt }, cakeChats: { open: async () => undefined } },
+  });
+  const sessionId = CAKE_CHAT_SESSION_ID;
+  applySnapshot(f.models.cakeChatTodos, { todos: { ...emptyProjectTodos(), items: [a, b] } });
+  applySnapshot(f.models.cakeChatCatalog, {
+    loaded: true,
+    sessions: [{ sessionId, title: "Cake Chat" }],
+  });
+  const owner = f.root.cakeChatCollectionStore.registry.load(sessionId);
+  f.root.cakeChatCollectionStore.pendingSessions.markMaterialized(sessionId);
+  await f.root.navigationStore.openCakeChat(sessionId);
+  owner.model.observedSnapshotRevision = 1;
+  owner.todos.open();
+  const chat = owner.conversationSessionStore.chatStore;
+  const view = render(
+    <StoreProvider store={f.root}>
+      <Chat store={chat} composerFocusEnabled={false} transcriptBehavior={{ todos: owner.todos }} />
+      <ProjectTodosPanel store={owner.todos} />
+    </StoreProvider>,
+  );
+  try {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Empty" }));
+    const text = "What is the weather in Osaka?";
+    let submission: ReturnType<typeof chat.submit>;
+    await act(async () => {
+      submission = chat.submit(text);
+    });
+    expect(await screen.findByText(text, { selector: ".transcript *" })).toBeDefined();
+    expect(prompt.mock.calls[0]![0].selectedTodoId).toBe(a.id);
+    await user.click(screen.getByRole("button", { name: "Other" }));
+    expect(screen.queryByText(text, { selector: ".transcript *" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Empty" }));
+    expect(screen.getByText(text, { selector: ".transcript *" })).toBeDefined();
+    await act(async () => {
+      gate.reject(new Error("This to-do is unavailable"));
+      await submission;
+    });
+    expect(chat.draft).toBe(text);
+    expect(screen.queryByText(text, { selector: ".transcript *" })).toBeNull();
+    expect(chat.parts).toHaveLength(0);
+  } finally {
+    view.unmount();
+  }
+});
+
 it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
-  "keeps focus independent from reply attachments, cancels them, and snapshots queued context in %s",
+  "captures selection before admission and preserves explicit replies on switch, failure and removal in %s",
   async (sessionId) => {
     const a = task("00000000-0000-4000-8000-000000000011", "Task A");
     const b = task("00000000-0000-4000-8000-000000000012", "Task B");
@@ -129,19 +181,19 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
     try {
       const user = userEvent.setup();
       const panel = within(screen.getByRole("complementary", { name: "To-do" }));
-      const focusA = () => panel.getByRole("button", { name: "Focus to-do: Task A" });
+      const focusA = () => panel.getByRole("button", { name: "Task A" });
       await user.click(focusA());
       expect(focusA().getAttribute("aria-pressed")).toBe("true");
       const shellBefore = toSnapshot(f.root.appShellStore);
       await user.click(panel.getByRole("button", { name: "Attach to-do as context: Task B" }));
       expect(toSnapshot(f.root.appShellStore)).toEqual(shellBefore);
       expect(focusA().getAttribute("aria-pressed")).toBe("true");
-      expect(
-        panel.getByRole("button", { name: "Focus to-do: Task B" }).getAttribute("aria-pressed"),
-      ).toBe("false");
+      expect(panel.getByRole("button", { name: "Task B" }).getAttribute("aria-pressed")).toBe(
+        "false",
+      );
       expect(panel.getByRole("button", { name: "Mark done: Task B" })).toBeDefined();
       expect(screen.getByRole("button", { name: "Remove To-do · Task B" })).toBeDefined();
-      await user.click(screen.getByRole("button", { name: "Clear to-do focus" }));
+      await user.click(screen.getByRole("button", { name: "All messages" }));
       expect(screen.getByRole("button", { name: "Remove To-do · Task B" })).toBeDefined();
       await user.click(focusA());
       await user.click(screen.getByRole("button", { name: "Remove To-do · Task B" }));
@@ -160,6 +212,7 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
       expect(prompt).toHaveBeenCalledTimes(1);
       const submitted = prompt.mock.calls[0]![0];
       expect(submitted.text).toBe("Keep my draft");
+      expect(submitted.selectedTodoId).toBe(a.id);
       expect(submitted.attachments).toEqual([
         {
           kind: "text",
@@ -173,7 +226,7 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
 
       // A different next-message attachment and later live edits cannot rewrite the queued snapshot.
       await user.click(panel.getByRole("button", { name: "Attach to-do as context: Task A" }));
-      await user.click(panel.getByRole("button", { name: "Focus to-do: Task B" }));
+      await user.click(panel.getByRole("button", { name: "Task B" }));
       act(() => {
         todos = { ...todos, items: [a, { ...b, description: "Changed after send", revision: 1 }] };
         publishTodos();
@@ -197,9 +250,10 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
       expect(prompt).toHaveBeenCalledTimes(2);
       expect((screen.getByRole("combobox") as HTMLTextAreaElement).value).toBe("Retry this");
       expect(screen.getByRole("button", { name: "Remove To-do · Task A" })).toBeDefined();
-      expect(
-        panel.getByRole("button", { name: "Focus to-do: Task B" }).getAttribute("aria-pressed"),
-      ).toBe("true");
+      expect(prompt.mock.calls[1]![0].selectedTodoId).toBe(b.id);
+      expect(panel.getByRole("button", { name: "Task B" }).getAttribute("aria-pressed")).toBe(
+        "true",
+      );
       expect(prompt.mock.calls[1]![0].attachments).toEqual([
         {
           kind: "text",
@@ -207,6 +261,54 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
           text: expect.stringContaining("Task A original description"),
         },
       ]);
+      await user.click(screen.getByRole("button", { name: "All messages" }));
+      // The failed quote remains attached with its target, independent of the current view.
+      const send = async (text: string) => {
+        fireEvent.change(screen.getByRole("combobox"), { target: { value: text } });
+        await user.click(screen.getByRole("button", { name: "Send" }));
+        const request = prompt.mock.calls.at(-1)![0];
+        expect(request.text).toBe(text);
+        return request;
+      };
+      expect((await send("Retry from All messages")).selectedTodoId).toBe(a.id);
+      const attach = (title: string) =>
+        user.click(panel.getByRole("button", { name: `Attach to-do as context: ${title}` }));
+      await attach(b.title);
+      const direct = await send("What can we do about this?");
+      expect(direct.selectedTodoId).toBe(b.id);
+      expect(direct.attachments).toEqual([
+        {
+          kind: "text",
+          name: "To-do · Task B",
+          text: expect.stringContaining("Changed after send"),
+        },
+      ]);
+      expect(owner.todos.focusedItems).toEqual([]);
+      await attach(b.title);
+      await user.click(screen.getByRole("button", { name: "Remove To-do · Task B" }));
+      expect((await send("No attachment")).selectedTodoId).toBeUndefined();
+      await user.click(screen.getByRole("button", { name: "Reply to message" }));
+      expect((await send("Reply to the previous answer")).selectedTodoId).toBe(a.id);
+      await attach(a.title);
+      await attach(b.title);
+      const mixed = await send("Compare both");
+      expect(mixed.selectedTodoId).toBeNull();
+      expect(mixed.attachments).toHaveLength(2);
+      // Matching names and payloads alone (or metadata from another composer) are not choices.
+      act(() =>
+        owner.conversationSessionStore.composerStore.draftStore.appendAttachments(
+          direct.attachments,
+        ),
+      );
+      expect((await send("Pasted text")).selectedTodoId).toBeUndefined();
+      act(() =>
+        owner.conversationSessionStore.composerStore.draftStore.addReplyContext(
+          "Quote",
+          "Other chat",
+          { sessionId: "other", id: a.id },
+        ),
+      );
+      expect((await send("Different chat")).selectedTodoId).toBeUndefined();
     } finally {
       view.unmount();
     }

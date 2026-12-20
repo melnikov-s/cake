@@ -41,7 +41,11 @@ import type { PiQueuedMessages } from "../../contracts/conversations/pending-mes
 import { encodeCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { isCoordinatorSelection } from "../../contracts/model-presets/cake-model-selection";
-import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
+import {
+  CAKE_CHAT_SESSION_ID,
+  isCakeChatSessionId,
+  isProjectChatSessionId,
+} from "../../contracts/cake-chats/cake-chat-identity";
 import { acquireTarget } from "../project-sessions/projectSessionOperations";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
 import {
@@ -193,6 +197,17 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
   origin: "human" | "application" = "application",
 ) {
   const coordinator = isCakeChatSessionId(input.sessionId);
+  if (
+    input.selectedTodoId !== undefined &&
+    (origin !== "human" ||
+      input.applicationGenerated ||
+      input.crossSession ||
+      (input.sessionId !== CAKE_CHAT_SESSION_ID && !isProjectChatSessionId(input.sessionId)))
+  )
+    return yield* new SessionChatError({
+      operation: "deliver",
+      message: "To-do conversations require a human message in the owning chat.",
+    });
   if (delivery === "fyi") {
     if (!input.crossSession || input.attachments.length)
       return yield* new SessionChatError({
@@ -331,6 +346,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
       // reports, to-dos, artifact view) travels as hidden model context of the same input,
       // never as part of the visible, editable queue row. The sender's id becomes the turn id.
       const admissionId =
+        input.selectedTodoId !== undefined ||
         passive.length ||
         reportPage.length ||
         reviewContext ||
@@ -367,6 +383,9 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
                   reportNotices: reportPresentation.notices,
                   updates: reportPresentation.updates,
                   userText: message.text,
+                  ...(input.selectedTodoId === undefined
+                    ? null
+                    : { selectedTodoId: input.selectedTodoId }),
                   ...(reviewContext === undefined ? null : { reviewContext }),
                 },
                 ...(input.presentationMode ? { presentationMode: input.presentationMode } : null),

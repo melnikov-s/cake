@@ -281,7 +281,7 @@ it("defaults to flat and toggles without losing lifecycle sections or project as
   );
   expect(
     active.map((row) =>
-      row.querySelector('[data-slot="todo-disclosure"]')?.getAttribute("aria-label"),
+      row.querySelector('[data-slot="todo-conversation"]')?.getAttribute("aria-label"),
     ),
   ).toEqual([
     "No project from arbitrary source",
@@ -371,8 +371,14 @@ it("routes projected actions to the same original item and scope, including glob
   const alpha = f.models.projects.find("/alpha")!.todos.items[0]!;
   const beta = f.models.projects.find("/beta")!.todos.items[0]!;
   const global = f.models.cakeChatTodos.todos.items[0]!;
-  await f.user.click(screen.getByRole("button", { name: "Focus to-do: Investigate startup" }));
-  expect(f.store.focusedItems[0]).toBe(alpha);
+  await f.user.click(screen.getByRole("button", { name: "Investigate startup" }));
+  expect(f.store.focusedItems).toEqual([]);
+  const owner = f.root.cakeChatCollectionStore.registry.load(projectChat);
+  expect(owner.todos.focusedItems[0]).toBe(alpha);
+  expect(f.root.appShellStore.activeConversation?.sessionId).toBe(projectChat);
+  await act(async () => {
+    await f.root.navigationStore.openGlobalChat();
+  });
   expect(document.querySelectorAll(`[data-todo-id="${alpha.id}"]`)).toHaveLength(1);
   await f.user.click(screen.getByRole("button", { name: "Mark done: Improve navigation" }));
   expect(f.mutateUser.mock.calls.at(-1)![0]).toEqual({
@@ -412,10 +418,14 @@ it("routes projected actions to the same original item and scope, including glob
     expectedRevision: 3,
   });
   await f.user.click(
-    screen.getByRole("button", { name: "Attach to-do as context: Improve navigation" }),
+    screen.getByRole("button", { name: "Attach to-do as context: Investigate startup" }),
   );
-  expect(f.session.conversationSessionStore.chatStore.attachments).toEqual([
-    expect.objectContaining({ text: expect.stringContaining("Project Chat (/beta)") }),
+  await act(async () => {
+    await f.root.navigationStore.openGlobalChat();
+  });
+  expect(f.session.conversationSessionStore.chatStore.attachments).toEqual([]);
+  expect(owner.conversationSessionStore.chatStore.attachments).toEqual([
+    expect.objectContaining({ replyTodo: { sessionId: projectChat, id: alpha.id } }),
   ]);
   expect(f.store.attentionItems).toEqual([]);
   expect(f.store.value!.items[0]).toBe(global);

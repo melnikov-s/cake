@@ -223,8 +223,8 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
         });
       },
       pane: () => WorkspaceNavigatorContext.consume(this)!.todoPane(this.sessionId),
-      attachTodoContext: (scope, name, text) =>
-        WorkspaceNavigatorContext.consume(this)!.attachTodoContext(scope, name, text),
+      attachTodoContext: (scope, id, name, text) =>
+        WorkspaceNavigatorContext.consume(this)!.attachTodoContext(scope, id, name, text),
     });
   }
 
@@ -412,7 +412,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     if (this.todos.busy) return;
     const interaction = this.conversationSessionStore.chatStore.transcriptInteraction;
     const revision = interaction.beginResultReveal(this.isProjectChat ? "bottom" : undefined);
-    // Result navigation must not remain hidden behind an unrelated view-only filter.
+    // Result navigation must not remain hidden behind a different to-do conversation.
     this.todos.clearFocus();
     const receipt = await this.todos.activateAttention(item);
     if (this.signal.aborted) return;
@@ -538,10 +538,9 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
         contextUsage: true,
         history: this.history,
         commands: () => this.model.commands,
+        selectedTodoId: () => this.todos.focusedItems[0]?.id,
         placeholder: () => {
-          const focused = this.todos.focusedItems;
-          if (focused.length === 1) return "Reply about this to-do…";
-          if (focused.length > 1) return "Talk about focused to-dos…";
+          if (this.todos.focusedItems.length) return "Reply about this to-do…";
           return this.sessionId.startsWith("project-chat:")
             ? "Talk about this project…"
             : "Ask Cake to find or control a task…";
@@ -571,6 +570,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
         text: input.text,
         renderUserMessageAsMarkdown: input.renderUserMessageAsMarkdown,
         attachments: input.attachments,
+        ...(input.selectedTodoId === undefined ? null : { selectedTodoId: input.selectedTodoId }),
         newSession,
       },
       { signal: this.signal },

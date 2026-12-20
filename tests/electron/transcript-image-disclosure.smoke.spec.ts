@@ -136,7 +136,7 @@ for (const global of [false, true]) {
       // To-dos live in the Workspace accessory (582d0fc7); their Focus row action focuses
       // one (3977f22d).
       const panel = page.getByRole("complementary", { name: "Workspace", exact: true });
-      const selectB = panel.getByRole("button", { name: `Focus to-do: ${titleB}`, exact: true });
+      const selectB = panel.getByRole("button", { name: `${titleB}`, exact: true });
       await selectB.click();
       await expect(selectB).toHaveAttribute("aria-pressed", "true");
       // Focus shows only the focused task's tagged messages (1a6b0776): task A's turn, the
@@ -145,7 +145,7 @@ for (const global of [false, true]) {
       await expect(transcript.getByText("Screenshot turn 1", { exact: true })).toBeVisible();
       await expect(transcript.getByText("Screenshot turn 2", { exact: true })).toHaveCount(0);
       await expect(transcript.locator("figure img")).toHaveCount(0);
-      await page.getByRole("button", { name: "Clear to-do focus" }).click();
+      await page.getByRole("button", { name: "All messages", exact: true }).click();
       // Clearing focus restores every turn; task A's image keeps the fold the reader chose.
       await expect(expand).toHaveAttribute("aria-expanded", "false");
       await expand.press("Space");

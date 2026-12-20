@@ -40,7 +40,7 @@ for (const theme of ["light", "dark"] as const) {
       const panel = page.getByRole("complementary", { name: "Workspace", exact: true });
       const search = panel.getByRole("searchbox", { name: "Search to-dos" });
       const selected = panel.getByRole("button", {
-        name: "Focus to-do: Startup investigation",
+        name: "Startup investigation",
         exact: true,
       });
       const clear = panel.getByRole("button", { name: "Clear search to-dos" });
@@ -60,7 +60,7 @@ for (const theme of ["light", "dark"] as const) {
           .locator(":scope > li")
           .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-todo-id")));
       await expect
-        .poll(() => sectionIds("Focus"))
+        .poll(() => sectionIds("Current"))
         .toEqual(["00000000-0000-4000-8000-000000000011"]);
       await expect
         .poll(() => sectionIds("Active"))

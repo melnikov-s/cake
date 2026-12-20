@@ -150,7 +150,7 @@ export function createInterfaceIconsScenario(
         await expectGlyph(terminal.getByRole("button", { name: "Move terminal to top" }), 18);
       } else if (state === "actions") {
         // Focus filters out fixture responses without an attribution; actions exercise the full chat.
-        await page.getByRole("button", { name: "Clear to-do focus", exact: true }).click();
+        await page.getByRole("button", { name: "All messages", exact: true }).click();
         const copy = page.getByRole("button", { name: "Copy response", exact: true }).first();
         await copy.locator("xpath=ancestor::article").hover();
         for (const control of [
@@ -206,7 +206,7 @@ export function createInterfaceIconsScenario(
         for (const name of [
           "Mark done: Startup investigation",
           "Attach to-do as context: Startup investigation",
-          "Unfocus to-do: Startup investigation",
+          "All messages: Startup investigation",
         ]) {
           const control = row.getByRole("button", { name, exact: true });
           await expectGlyph(control, 12);
@@ -227,7 +227,7 @@ export function createInterfaceIconsScenario(
           expect(box!.height).toBe(12);
         }
         await expectGlyph(workspace.getByRole("button", { name: "Active (1)", exact: true }), 12);
-        await expectGlyph(page.getByRole("button", { name: "Clear to-do focus", exact: true }), 12);
+        await expectGlyph(page.getByRole("button", { name: "All messages", exact: true }), 12);
         // The leading status indicator replaced the separate status-text dot (fd47599d).
         const indicator = page
           .locator('[data-todo-id="00000000-0000-4000-8000-000000000012"]')
@@ -237,7 +237,7 @@ export function createInterfaceIconsScenario(
         expect(indicatorBox!.height).toBe(16);
         for (const item of await workspace.locator("[data-todo-id]").all()) {
           const geometry = await item.evaluate((element) => {
-            const disclosure = element.querySelector('[data-slot="todo-disclosure"]')!;
+            const disclosure = element.querySelector('[data-slot="todo-conversation"]')!;
             const title = disclosure.getBoundingClientRect();
             // Rows bleed 8px past their list item for the hover fill (c7c99e7f); the row's own
             // content must still fit, and the bleed must stay inside the scrolling list.

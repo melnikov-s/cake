@@ -139,6 +139,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     onSubmitted?: () => void,
     resumeQueue?: boolean,
     postProcessPrompt = false,
+    selectedTodoId?: string | null,
   ) {
     if (!this.props.canSubmit()) return;
     this.clearError();
@@ -198,6 +199,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
           PromptPostProcessingContext.consume(this)?.()
           ? (signal) => ClientContext.consume(this)!.workspaces.postProcessPrompt(text, { signal })
           : undefined,
+        selectedTodoId,
       );
       onSubmitted?.();
       return delivery;

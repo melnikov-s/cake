@@ -334,7 +334,7 @@ it.each(
     act(() => f.root.projectWorkbenchStore.projectOpenStore.activate("/finance"));
     const link = within(
       screen.getByRole("navigation", {
-        name: mode === "normal" ? "Project identity" : "Conversation breadcrumb",
+        name: "Project identity",
       }),
     ).getByRole("button", { name: "zombies" });
     await f.user.click(link);
@@ -542,7 +542,7 @@ it.each(["initial load", "snapshot hydration"] as const)(
   },
 );
 
-it("toggles Project Chat to-dos in the existing side pane, focuses/unfocuses, completes/reopens and navigates titled work links", async () => {
+it("toggles Project Chat to-dos in the existing side pane, opens a conversation, returns to all messages, completes/reopens and navigates titled work links", async () => {
   const runtime = createTodoRuntime();
   try {
     await runtime.runPromise(upsertProject("/zombies", "zombies"));
@@ -598,20 +598,18 @@ it("toggles Project Chat to-dos in the existing side pane, focuses/unfocuses, co
     // The Latest update shows inline; the transcript-only question stays out of the pane.
     expect(within(panel).getByText(item.description)).toBeTruthy();
     expect(within(panel).queryByText("Earlier question")).toBeNull();
-    const row = () => within(panel).getByRole("button", { name: item.title });
-    const focus = () => within(panel).getByRole("button", { name: `Focus to-do: ${item.title}` });
-    // Clicking the row only expands its details; Focus is a separate row action.
-    await f.user.click(row());
-    expect(row().getAttribute("aria-expanded")).toBe("true");
+    const details = () => within(panel).getByRole("button", { name: `Details: ${item.title}` });
+    const focus = () => within(panel).getByRole("button", { name: item.title });
+    await f.user.click(details());
+    expect(details().getAttribute("aria-expanded")).toBe("true");
     expect(focus().getAttribute("aria-pressed")).toBe("false");
     const focusList = () =>
-      panel.querySelector<HTMLElement>('[data-todo-id][data-todo-section="Focus"]')!;
+      panel.querySelector<HTMLElement>('[data-todo-id][data-todo-section="Current"]')!;
     await f.user.click(focus());
     expect(within(focusList()).getByRole("button", { name: item.title })).toBeTruthy();
     expect(focus().getAttribute("aria-pressed")).toBe("true");
     expect(f.models.cakeChatConversation(projectId).parts).toHaveLength(0);
-    // Toggling Focus again returns to the unfiltered transcript.
-    await f.user.click(focus());
+    await f.user.click(screen.getByRole("button", { name: "All messages" }));
     expect(focus().getAttribute("aria-pressed")).toBe("false");
     expect(f.models.cakeChatConversation(projectId).parts).toHaveLength(0);
     await f.user.click(focus());
@@ -623,10 +621,10 @@ it("toggles Project Chat to-dos in the existing side pane, focuses/unfocuses, co
     expect(focus().getAttribute("aria-pressed")).toBe("true");
     await f.user.click(within(panel).getByRole("button", { name: `Reopen: ${item.title}` }));
     await waitFor(() => expect(toggle.textContent).toBe("To-dos 1"));
-    await f.user.click(within(panel).getByRole("button", { name: `Unfocus to-do: ${item.title}` }));
+    await f.user.click(within(panel).getByRole("button", { name: `All messages: ${item.title}` }));
     expect(
       within(panel.querySelector<HTMLElement>('[data-todo-id][data-todo-section="Active"]')!)
-        .getByRole("button", { name: `Focus to-do: ${item.title}` })
+        .getByRole("button", { name: `${item.title}` })
         .getAttribute("aria-pressed"),
     ).toBe("false");
     await f.user.click(screen.getByRole("button", { name: "Close Workspace" }));
@@ -692,7 +690,7 @@ it.each(["response", "table"] as const)(
     // A background focus change must not unmount the message owning the reader.
     act(() => {
       const todos = f.root.cakeChatCollectionStore.registry.load(projectId).todos;
-      todos.toggleFocus(todos.value!.items.find((item) => item.id === second)!);
+      todos.openConversation(todos.value!.items.find((item) => item.id === second)!);
     });
     // Attribution arrives with a transcript refresh, not a user navigation or dismissal.
     f.publish(projectId, [{ ...input, taskTodoId: first }, answer], false);

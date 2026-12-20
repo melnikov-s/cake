@@ -13,6 +13,7 @@ export const InternalInput = Schema.TaggedUnion({
     reportNotices: Schema.optionalKey(Schema.Array(PassiveNotice)),
     /** Exact human input before application reminders were added. */
     userText: Schema.optionalKey(Schema.String),
+    selectedTodoId: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isUUID(4)))),
     reviewContext: Schema.optionalKey(ReviewChatContext),
   },
   /** Timer-delivered batch of deferred updates; carries no user text. */

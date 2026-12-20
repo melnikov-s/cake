@@ -114,7 +114,7 @@ it.each([false, true])(
         expect(history).not.toHaveBeenCalled();
         await userEvent.setup().click(
           within(screen.getByRole("complementary", { name: "To-do" })).getByRole("button", {
-            name: `Focus to-do: ${task.title}`,
+            name: `${task.title}`,
           }),
         );
         expect(history).toHaveBeenCalledOnce();
@@ -203,7 +203,7 @@ it.each([0, 2, 4, 8])(
       />,
     );
     try {
-      await act(async () => session.todos.toggleFocus(task));
+      await act(async () => session.todos.selectConversation(task.id));
       const top = () => scrollTranscriptEarlier(screen.getByText("Latest match"));
       expect(session.model.earlierParts).toHaveLength(0);
       expect(screen.queryByText("Search further back")).toBeNull();
@@ -229,7 +229,8 @@ it.each([0, 2, 4, 8])(
       top();
       expect(history).toHaveBeenCalledTimes(reads);
       expect(screen.queryByText(/^Other /)).toBeNull();
-      await act(async () => session.todos.toggleFocus(other));
+      await act(async () => session.todos.selectConversation(other.id));
+      expect(screen.getByRole("button", { name: "Show more" })).toBeDefined();
       expect(screen.getByText("Earlier messages")).toBeDefined();
       act(() => session.todos.clearFocus());
       await act(async () => scrollTranscriptEarlier(screen.getByText("Earlier messages")));
@@ -274,7 +275,7 @@ it.each(["probe", "prepend"])(
       />,
     );
     try {
-      await act(async () => session.todos.toggleFocus(task));
+      await act(async () => session.todos.selectConversation(task.id));
       if (phase === "prepend") {
         history.mockImplementationOnce(() => pending.promise);
         await userEvent.setup().click(screen.getByRole("button", { name: "Show more" }));
@@ -284,7 +285,7 @@ it.each(["probe", "prepend"])(
       expect(screen.getByText("First message")).toBeDefined();
       expect(screen.queryByText(/Earlier messages|Show more|Search further back/)).toBeNull();
       history.mockResolvedValue({ parts: [], cursor: undefined });
-      await act(async () => session.todos.toggleFocus(other));
+      await act(async () => session.todos.selectConversation(other.id));
       expect(history.mock.calls[reads - 1]![1]?.signal?.aborted).toBe(true);
       await act(async () => pending.resolve({ parts: [{ ...first, id: "older" }], cursor: "5" }));
       expect(screen.getByText("No messages tagged to this to-do.")).toBeDefined();
@@ -314,7 +315,7 @@ it("shows an empty Focus only after checking earlier history without advancing i
     />,
   );
   try {
-    act(() => session.todos.toggleFocus(task));
+    act(() => session.todos.selectConversation(task.id));
     expect(await screen.findByText("No messages tagged to this to-do.")).toBeDefined();
     expect(screen.queryByText("Earlier messages")).toBeNull();
     expect(session.history.nextCursor).toBe("first");
@@ -342,7 +343,7 @@ it("retries Focus paging errors without falsely declaring empty history or conti
     />,
   );
   try {
-    act(() => session.todos.toggleFocus(task));
+    act(() => session.todos.selectConversation(task.id));
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     expect(await screen.findByText("Originals temporarily unavailable")).toBeDefined();
     expect(screen.queryByText("No messages tagged to this to-do.")).toBeNull();

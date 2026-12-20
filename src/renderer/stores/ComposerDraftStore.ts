@@ -10,6 +10,14 @@ import { pastedImageAttachments } from "../lib/pasted-image-attachments";
 import { AnnotationDraftStore } from "./AnnotationDraftStore";
 import { ClientContext } from "./context/ClientContext";
 
+/** Only UI reply actions supply attribution. This travels with the draft through
+ * removal, snapshotting and failure recovery, never in the quote or attachment RPC. */
+export type DraftAttachment = Attachment & { replyTodo?: { sessionId: string; id: string } };
+
+export function outgoingAttachments(attachments: readonly DraftAttachment[]): Attachment[] {
+  return attachments.map(({ replyTodo: _target, ...attachment }) => attachment);
+}
+
 export interface ComposerDraftStoreProps {
   projectPath?(): string | undefined;
 }
@@ -17,7 +25,7 @@ export interface ComposerDraftStoreProps {
 /** Owns one coherent unsent composer draft, including text, context, and focus requests. */
 export class ComposerDraftStore extends Store<ComposerDraftStoreProps> {
   @snapshot text = "";
-  @snapshot readonly attachments: Attachment[] = observable([]);
+  @snapshot readonly attachments: DraftAttachment[] = observable([]);
   @snapshot private readonly annotations: Annotation[] = observable([]);
   @snapshot editorContextAttachment: Extract<Attachment, { kind: "source" }> | undefined;
   /** Runtime-only boundary: undo must never cross submission or draft restoration. */
@@ -116,11 +124,11 @@ export class ComposerDraftStore extends Store<ComposerDraftStoreProps> {
   }
 
   /** Message and to-do replies share the ordinary attachment lifecycle. */
-  addReplyContext(name: string, text: string) {
-    if (this.addTextAttachment(text, name)) this.requestFocus();
+  addReplyContext(name: string, text: string, replyTodo?: DraftAttachment["replyTodo"]) {
+    if (this.addTextAttachment(text, name, replyTodo)) this.requestFocus();
   }
 
-  private addTextAttachment(text: string, name: string) {
+  private addTextAttachment(text: string, name: string, replyTodo?: DraftAttachment["replyTodo"]) {
     this.clearError();
     if (
       this.attachments.length >= 20 ||
@@ -129,7 +137,12 @@ export class ComposerDraftStore extends Store<ComposerDraftStoreProps> {
       this.reportError(new Error("Pasted text exceeds the 8 MiB or 20 attachment limit"));
       return;
     }
-    this.attachments.push({ kind: "text", name: name.slice(0, 512), text });
+    this.attachments.push({
+      kind: "text",
+      name: name.slice(0, 512),
+      text,
+      ...(replyTodo ? { replyTodo } : null),
+    });
     return true;
   }
 

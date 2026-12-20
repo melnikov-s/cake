@@ -38,7 +38,7 @@ test("restores the to-do layout on relaunch and exposes project names to keyboar
     await expect(layout).toHaveValue("flat");
     const release = workspace.getByRole("button", { name: "Coordinate the release", exact: true });
     await expect(release.locator("[data-todo-project-icon]")).toHaveCount(2);
-    const focus = workspace.getByRole("button", { name: "Focus to-do: Coordinate the release" });
+    const focus = workspace.getByRole("button", { name: "Details: Coordinate the release" });
     await focus.press("Shift+Tab");
     await expect(release).toBeFocused();
     await expect(

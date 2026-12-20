@@ -81,6 +81,7 @@ import {
   assertRecommendationReadOnly,
   assertTaskCreationAllowed,
   previousDurableTaskContext,
+  submittedTaskContext,
 } from "./durable-task-context";
 import { isTopicHumanInput } from "../pi/runtime/internal-input-projection";
 import { taskAttributionOperations } from "./durable-task-attribution-operations";
@@ -820,13 +821,18 @@ export async function createDurableCakeChatRuntime(
     const previous = await previousDurableInputModes(engine.root, queued, delivery);
     const response = durableInputResponse(previous.response, responseMode);
     const todoItems = options.cakeChatTodos?.();
-    const attributable = !subagentReport && isTopicHumanInput(text, internal);
+    const selected = internal?._tag === "UserWithReminders" ? internal.selectedTodoId : undefined;
+    // Multiple reply targets have no single owner. Do not ask the model to pick one.
+    const attributable = selected !== null && !subagentReport && isTopicHumanInput(text, internal);
     const opened = projectChat ? openedTodo(internal) : undefined;
-    const taskContext = opened
-      ? { todoId: opened.todoId, first: true, ...(id ? { openedTurnId: id } : null) }
-      : attributable && todoItems
-        ? await previousDurableTaskContext(engine.root, queued, todoItems)
-        : undefined;
+    const taskContext =
+      selected !== undefined
+        ? submittedTaskContext(selected, todoItems)
+        : opened
+          ? { todoId: opened.todoId, first: true, ...(id ? { openedTurnId: id } : null) }
+          : attributable && todoItems
+            ? await previousDurableTaskContext(engine.root, queued, todoItems)
+            : undefined;
     const content = [
       {
         type: "text" as const,

@@ -96,7 +96,8 @@ test("to-do text selection and copying do not activate rows or their controls", 
     await openTodos();
     const row = panel.locator("[data-todo-id]");
     const action = row.getByRole("button", { name: title, exact: true });
-    const focus = row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true });
+    const focus = action;
+    const details = row.getByRole("button", { name: `Details: ${title}` });
     const prose = row.getByText(description, { exact: true });
     const done = row.getByRole("button", { name: `Mark done: ${title}` });
     const link = row.getByRole("link", { name: "Release details" });
@@ -121,10 +122,10 @@ test("to-do text selection and copying do not activate rows or their controls", 
         };
       }, endOffset);
     const unchanged = async () => {
-      await expect(action).toHaveAttribute("aria-expanded", "true");
+      await expect(details).toHaveAttribute("aria-expanded", "true");
       await expect(focus).toHaveAttribute("aria-pressed", "false");
       await expect(done).toBeVisible();
-      await expect(toggle).toHaveText("To-dos 1");
+      await expect(toggle).toHaveAccessibleName("To-dos 1");
     };
     // Observe native copy without modifying the user's system clipboard.
     await page.evaluate(() => {
@@ -133,7 +134,7 @@ test("to-do text selection and copying do not activate rows or their controls", 
         event.preventDefault();
       });
     });
-    await action.press("Enter");
+    await details.press("Enter");
     for (const target of [action, prose]) {
       const points = await textPoints(target);
       await page.mouse.move(points.start.x, points.start.y);
@@ -184,6 +185,8 @@ test("to-do text selection and copying do not activate rows or their controls", 
     await focus.press("Space");
     await expect(focus).toHaveAttribute("aria-pressed", "true");
     await focus.press("Enter");
+    await expect(focus).toHaveAttribute("aria-pressed", "true");
+    await row.getByRole("button", { name: `All messages: ${title}` }).press("Enter");
     await unchanged();
     await expect.poll(savedSelection).toBeNull();
 
@@ -194,7 +197,7 @@ test("to-do text selection and copying do not activate rows or their controls", 
     const links = row.getByRole("button", { name: `Hide 1 link for ${title}` });
     // Plain Tab returns to writing; Shift+Tab retains navigation between row controls.
     await link.focus();
-    for (const control of [links, label, reply, done, focus, action]) {
+    for (const control of [links, label, reply, done, details, action]) {
       await page.keyboard.press("Shift+Tab");
       await expect(control).toBeFocused();
     }
@@ -202,10 +205,10 @@ test("to-do text selection and copying do not activate rows or their controls", 
     await focus.click();
     await done.click();
     await expect.poll(savedSelection).toBeNull();
-    await expect(toggle).toHaveText("To-dos 0");
+    await expect(toggle).toHaveAccessibleName("To-dos 0");
     await expect(focus).toHaveAttribute("aria-pressed", "true");
-    await row.getByRole("button", { name: `Unfocus to-do: ${title}`, exact: true }).click();
-    await expect(action).toHaveAttribute("aria-expanded", "true");
+    await row.getByRole("button", { name: `All messages: ${title}`, exact: true }).click();
+    await expect(details).toHaveAttribute("aria-expanded", "true");
     const completedPoints = await textPoints(prose);
     await page.mouse.move(completedPoints.start.x, completedPoints.start.y);
     await page.mouse.down();
@@ -213,10 +216,10 @@ test("to-do text selection and copying do not activate rows or their controls", 
     await page.mouse.up();
     await expect.poll(selectedText).toBe(completedPoints.text);
     await row.getByRole("button", { name: `Reopen: ${title}` }).click();
-    await expect(toggle).toHaveText("To-dos 1");
+    await expect(toggle).toHaveAccessibleName("To-dos 1");
     await page.reload();
     await openTodos();
-    await expect(action).toHaveAttribute("aria-expanded", "false");
+    await expect(details).toHaveAttribute("aria-expanded", "false");
     await expect(focus).toHaveAttribute("aria-pressed", "false");
     await expect.poll(savedSelection).toBeNull();
   } finally {

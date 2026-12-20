@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import type { ReactNode } from "react";
-import { ChevronIcon, ExpandIcon } from "./icons";
+import { ChevronIcon } from "./icons";
 import { IconButton } from "./icon-button";
 
 /** An unbordered task heading above the section's message rule. */
@@ -12,7 +12,6 @@ export function MarginRail({
   completion,
   start,
   onOpen,
-  onFocus,
   expanded,
   onToggle,
   showRail = true,
@@ -23,7 +22,6 @@ export function MarginRail({
   completion?: ReactNode;
   start: boolean;
   onOpen(): void;
-  onFocus(): void;
   expanded: boolean;
   onToggle?(): void;
   showRail?: boolean;
@@ -46,9 +44,9 @@ export function MarginRail({
         <div
           data-slot="task-section-label"
           className={cn(
-            "group/task-heading col-start-1 row-start-1 mb-3 flex min-w-0 items-center gap-1.5 border-b border-hairline-subtle/75 pb-2",
+            "group/task-heading col-start-1 row-start-1 mb-3 -ml-3 flex min-w-0 items-center gap-1.5 border-b border-hairline-subtle/75 pb-2",
             topicTitle &&
-              "@max-md/transcript:grid @max-md/transcript:grid-cols-[auto_auto_auto_auto_1fr]",
+              "@max-md/transcript:grid @max-md/transcript:grid-cols-[auto_auto_auto_1fr]",
           )}
         >
           {topicTitle && (
@@ -73,15 +71,6 @@ export function MarginRail({
           >
             <span className="min-w-0 wrap-anywhere">{topicTitle ? "To-do" : title}</span>
           </Button>
-          <IconButton
-            iconSize="inline"
-            tooltip={`Focus to-do: ${title}`}
-            aria-pressed={false}
-            onClick={onFocus}
-            className="size-6 opacity-50 transition-opacity hover:opacity-100 group-hover/task-heading:opacity-100 group-has-[:focus-visible]/task-heading:opacity-100"
-          >
-            <ExpandIcon />
-          </IconButton>
           {completion}
           {onToggle && (
             <IconButton

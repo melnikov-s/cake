@@ -20,7 +20,7 @@ Use these terms in the UI, conversation, docs and new code. Keep exact labels an
 - **Status** — A to-do is open or **Done**. Open items appear under **Needs attention** (a human decision or action), **Ready to Merge** (linked work is ready), **Active** or **Snoozed**. Snoozing hides work temporarily; it does not pause it. For session-linked work, resolving all required Sessions closes the item. Human **Mark done** first attempts those resolutions. [Lifecycle and exceptions](../agent/todo-details.md)
 - **Topic** — A titled stretch of conversation about one subject. It may cover no to-do, one or several. A **pinned header** stays visible while its section scrolls. Cake pins legacy to-do headings, not Topic titles.
 - **To-do section** — One uninterrupted stretch attributed to the same to-do. **Scroll Navigator** is the name for navigating these sections in Project Chat in reading order: A → B → A gives three stops, not two. The existing **Transcript timeline** marks topics, messages and activity; its marks are not a list of to-do sections.
-- **To-do Focus** — A view of the conversation for a to-do, including returns to it. Focus does not set the next message’s attribution. A to-do attachment supplies a snapshot as reply context. [Grouping and pane behavior](../agent/todo-pane.md)
+- **To-do conversation** — A filtered view of one to-do. Messages sent here belong to it until you switch or choose All messages. From All messages, a direct reply to one to-do or its response also assigns that turn. [Grouping and pane behavior](../agent/todo-pane.md)
 
 ## Workspace and session lists
 

@@ -788,7 +788,13 @@ export const ChatTranscript = observer(function ChatTranscript({
           arriving={isArriving(key)}
           errorFollowsUser={errorNoticeFollowsUser(items, index)}
           selected={index === selectedItemIndex}
-          behavior={item.id === latestMessageId ? latestMessageBehavior : transcriptBehavior}
+          // In All messages even the newest attributed answer needs an explicit
+          // reply action: an ordinary send there has no selected task.
+          behavior={
+            item.id === latestMessageId && (focused || item.kind !== "text" || !item.taskTodoId)
+              ? latestMessageBehavior
+              : transcriptBehavior
+          }
           loadingStartedAt={loadingStartedAt}
           loadingLabel={loadingLabel}
           taskSection={rowOwnsTodo(visibleIndices[index]!) ? section : undefined}

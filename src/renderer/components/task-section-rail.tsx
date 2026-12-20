@@ -56,10 +56,6 @@ export const TaskSectionRail = observer(function TaskSectionRail({
       }
       start={start}
       onOpen={() => todos.reveal(item)}
-      onFocus={() => {
-        todos.open();
-        todos.toggleFocus(item);
-      }}
       expanded={expanded}
       onToggle={onToggle}
     />

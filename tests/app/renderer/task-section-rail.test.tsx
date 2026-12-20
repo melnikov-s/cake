@@ -56,8 +56,8 @@ it("updates a section's title and completion live and inspects it without select
   );
   try {
     const section = screen.getByRole("region", { name: "Conversation section" });
-    // Label picker, title, focus, disclosure and the owning chat's completion action (81947630).
-    expect(within(section).getAllByRole("button")).toHaveLength(5);
+    // Label picker, title, disclosure and the owning chat’s completion action.
+    expect(within(section).getAllByRole("button")).toHaveLength(4);
     const rails = section.querySelectorAll('[data-slot="margin-rail"]');
     expect(rails).toHaveLength(2);
     for (const rail of rails) {
@@ -66,11 +66,7 @@ it("updates a section's title and completion live and inspects it without select
       expect(rail.classList.contains("border-l-2")).toBe(true);
       expect(rail.classList.contains("pointer-events-none")).toBe(true);
     }
-    expect(
-      within(section)
-        .getByRole("button", { name: `Focus to-do: ${item.title}` })
-        .getAttribute("aria-pressed"),
-    ).toBe("false");
+    expect(within(section).queryByRole("button", { name: /Focus to-do/ })).toBeNull();
     expect(
       within(section).getByRole("button", {
         name: `Change label for ${item.title}. Current label: Unlabelled`,
@@ -96,7 +92,7 @@ it("updates a section's title and completion live and inspects it without select
       }),
     );
     expect(within(section).getByRole("button", { name: `Reopen: ${item.title}` })).toBeDefined();
-    expect(within(section).getAllByRole("button")).toHaveLength(5);
+    expect(within(section).getAllByRole("button")).toHaveLength(4);
     await userEvent
       .setup()
       .click(within(section).getByRole("button", { name: `Show in To-do: ${item.title}` }));
@@ -105,7 +101,7 @@ it("updates a section's title and completion live and inspects it without select
       .querySelector<HTMLElement>('[data-todo-id][data-todo-section="Done"]')!;
     expect(
       within(doneItems)
-        .getByRole("button", { name: `Focus to-do: ${item.title}` })
+        .getByRole("button", { name: `${item.title}` })
         .getAttribute("aria-pressed"),
     ).toBe("false");
   } finally {

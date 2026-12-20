@@ -19,7 +19,7 @@ const todoA = "00000000-0000-4000-8000-000000000011";
 const latest = "Latest task A update";
 
 for (const entry of ["pane", "message"] as const) {
-  test(`explicit ${entry} task focus reveals the latest virtualized message`, async () => {
+  test(`opening via ${entry} reveals the latest virtualized message`, async () => {
     const root = await mkdtemp(join(tmpdir(), "cake-todo-navigation-"));
     const paths = {
       cakeHome: join(root, "cake"),
@@ -93,31 +93,30 @@ for (const entry of ["pane", "message"] as const) {
         });
         await expect(
           await inDisplayOrder(
-            transcript.getByRole("button", { name: `Focus to-do: ${titleA}`, exact: true }),
+            transcript.getByRole("button", { name: `Show in To-do: ${titleA}`, exact: true }),
             "first",
           ),
         ).toBeVisible();
       }
       // This is a genuine virtualized reveal, not scrollIntoView on a mounted node.
       await expect(target).toHaveCount(0);
-      // The row title discloses details; Focus is its row action (3977f22d).
-      if (entry === "pane")
-        await panel.getByRole("button", { name: `Focus to-do: ${titleA}`, exact: true }).click();
-      else
+      if (entry !== "pane")
         await (
           await inDisplayOrder(
-            transcript.getByRole("button", { name: `Focus to-do: ${titleA}`, exact: true }),
+            transcript.getByRole("button", { name: `Show in To-do: ${titleA}`, exact: true }),
             "first",
           )
         ).click();
+      await panel.getByRole("button", { name: titleA, exact: true }).click();
       await expect(target).toBeVisible();
       await expect(
         target.locator('xpath=ancestor::*[@data-slot="transcript-item"]'),
       ).toHaveAttribute("aria-current", "true");
       await showTodos(page);
-      await expect(
-        panel.getByRole("button", { name: `Focus to-do: ${titleA}`, exact: true }),
-      ).toHaveAttribute("aria-pressed", "true");
+      await expect(panel.getByRole("button", { name: `${titleA}`, exact: true })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
       const focusedRow = panel.locator(`[data-todo-id="${todoA}"] [data-view-focused="true"]`);
       await expect(focusedRow).toHaveCount(1);
       const ring = await focusedRow.evaluate((element) => getComputedStyle(element).boxShadow);
@@ -127,14 +126,15 @@ for (const entry of ["pane", "message"] as const) {
       const toggle = page.getByRole("button", { name: "Close Workspace", exact: true });
       await toggle.click();
       await expect(panel).toHaveCount(0);
-      await expect(pane.getByRole("button", { name: "Clear to-do focus" })).toBeVisible();
+      await expect(pane.getByRole("button", { name: "All messages" })).toBeVisible();
       await page.getByRole("button", { name: "Open Workspace", exact: true }).click();
       await expect(focusedRow).toHaveCount(1);
+      await focusedRow.hover();
       const nestedActions = [
         `Attach to-do as context: ${titleA}`,
         `Mark done: ${titleA}`,
-        `Focus to-do: ${titleA}`,
-        `Unfocus to-do: ${titleA}`,
+        `Details: ${titleA}`,
+        `All messages: ${titleA}`,
       ];
       for (const name of nestedActions) {
         const action = panel.getByRole("button", { name, exact: true });
@@ -153,7 +153,7 @@ for (const entry of ["pane", "message"] as const) {
         await expect(page.getByRole("tooltip")).toHaveCount(1);
         await expect(page.getByRole("tooltip", { name, exact: true })).toBeVisible();
       }
-      await pane.getByRole("button", { name: "Clear to-do focus" }).click();
+      await pane.getByRole("button", { name: "All messages" }).click();
       await expect(focusedRow).toHaveCount(0);
       // Focusing and typing in the composer is not task navigation or a send.
       const composer = page.getByRole("combobox", { name: "Message Project Chat" });

@@ -66,6 +66,21 @@ export async function assertRecommendationReadOnly(
   }
 }
 
+/** Resolve a submission against this conversation's authoritative list before enqueueing.
+ * Null denotes several explicit replies and must not inherit a handoff. */
+export function submittedTaskContext(
+  selected: string | null,
+  todos: readonly ProjectTodo[] | undefined,
+): DurableTaskContext | undefined {
+  if (selected === null) return;
+  const item = todos?.find((todo) => todo.id === selected);
+  if (!item || item.state !== "open" || item.snoozedUntil)
+    throw new Error(
+      "This to-do is unavailable, done or snoozed. Choose an active to-do or return to All messages.",
+    );
+  return { todoId: item.id, first: true };
+}
+
 /** Recover explicit context from Pi's queued inputs/originals, never window focus or
  * the last model-selected task. Each send captures its own context, so late results
  * cannot overwrite a newer attention selection. Withdrawn queued inputs disappear
@@ -90,6 +105,13 @@ export async function previousDurableTaskContext(
       );
       const active = (id: string) =>
         todos.some((todo) => todo.id === id && todo.state === "open" && !todo.snoozedUntil);
+      // A conversation selection or reply applies only to the submitted input.
+      // Neither queuing nor reloading it can re-select a task after the user leaves.
+      if (
+        input.internal?._tag === "UserWithReminders" &&
+        input.internal.selectedTodoId !== undefined
+      )
+        return { context: undefined };
       const opened = openedTodo(input.internal);
       if (opened)
         return {

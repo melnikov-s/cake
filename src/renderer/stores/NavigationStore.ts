@@ -382,13 +382,15 @@ export class NavigationStore extends Store<{
     if (!messageId) return;
     const chat = conversation?.chatStore;
     if (!chat) throw new Error("The linked message is unavailable in the current conversation");
-    if (projectMessageLink && session) {
+    // A linked Project Session can be selected before its first history preview.
+    // Don't declare the to-do's source missing while that transcript is still loading.
+    const coldProjectSession =
+      !isCakeChatSessionId(sessionId) &&
+      !session?.model.sessionFile &&
+      !this.workbench.integrationUnavailable(sessionId);
+    if (session && (projectMessageLink || coldProjectSession)) {
       const signal = AbortSignal.any([this.signal, session.signal]);
-      const ready = await this.waitForProjectChatTranscript(
-        session.model,
-        signal,
-        stillOpeningLink,
-      );
+      const ready = await this.waitForLinkedTranscript(session.model, signal, stillOpeningLink);
       if (!ready || signal.aborted || !stillOpeningLink()) return;
     }
     let target = linkedMessageTarget(chat.parts, messageId);
@@ -410,7 +412,7 @@ export class NavigationStore extends Store<{
   }
 
   /** A history preview is enough to address originals; don't wait for model/runtime startup. */
-  private waitForProjectChatTranscript(
+  private waitForLinkedTranscript(
     model: Conversation,
     signal: AbortSignal,
     isCurrent: () => boolean,
@@ -543,7 +545,7 @@ export class NavigationStore extends Store<{
   }
 
   /** The list paperclip stages context in the owning chat's main draft, never a side composer. */
-  async attachTodoContext(scope: string, name: string, text: string) {
+  async attachTodoContext(scope: string, id: string, name: string, text: string) {
     try {
       const collection = this.props.cakeChat();
       const active = this.props.shell.activeConversation;
@@ -552,7 +554,10 @@ export class NavigationStore extends Store<{
           ? collection.registry.load(CAKE_CHAT_SESSION_ID)
           : undefined;
       const secondary = global?.conversationSessionStore.sideChatStore.target;
-      let home = secondary?.chatStore || secondary?.navigationTarget ? undefined : global;
+      let home =
+        isCakeChatTodoScope(scope) && !secondary?.chatStore && !secondary?.navigationTarget
+          ? global
+          : undefined;
       if (!home) {
         if (isCakeChatTodoScope(scope))
           throw new Error("Global to-dos can only be attached from Global Cake Chat.");
@@ -578,7 +583,7 @@ export class NavigationStore extends Store<{
       if (this.signal.aborted) return;
 
       // Stage in the explicit destination even if selection changed while opening it.
-      home.conversationSessionStore.chatStore.addReplyContext(name, text);
+      home.conversationSessionStore.chatStore.addReplyContext(name, text, id);
       if (
         this.props.shell.activeConversation?.sessionId === home.sessionId &&
         workspaceAccessoryOverlays()
@@ -595,7 +600,7 @@ export class NavigationStore extends Store<{
   }
 
   /** Explicit project home intent; does not reset the conversation or its runtime. */
-  async openProjectChat(projectPath: string) {
+  async openProjectChat(projectPath: string, todoId?: string) {
     try {
       this.props.discussionNavigation().cancelOpening();
       const collection = this.props.cakeChat();
@@ -610,11 +615,18 @@ export class NavigationStore extends Store<{
       if (home.conversationSessionStore.sideChatStore.target)
         home.conversationSessionStore.sideChatStore.close();
       home.showPresentation("normal");
+      if (todoId) home.todos.selectConversation(todoId);
       if ((await this.openCakeChat(chat.sessionId)) === false) return false;
+      if (
+        todoId &&
+        workspaceAccessoryOverlays() &&
+        this.props.shell.activeConversation?.sessionId === chat.sessionId
+      )
+        WorkspaceNavigatorContext.consume(this)?.close();
       return true;
     } catch (error) {
       this.reportChatOpenError(error, "Could not open Project Chat", () =>
-        this.openProjectChat(projectPath),
+        this.openProjectChat(projectPath, todoId),
       );
       return false;
     }

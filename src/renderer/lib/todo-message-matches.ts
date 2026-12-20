@@ -6,7 +6,12 @@ import type { ProjectTodo } from "../../contracts/projects/project-todos";
 export function todoMessageMatches(part: UiPart, sessionId: string, todo: ProjectTodo): boolean {
   if (part.kind === "context") return part.taskTodoId === todo.id;
   if (part.kind !== "text") return false;
-  if (!part.deliveryState && !part.taskAttributionPending && part.taskTodoId === todo.id)
+  if (
+    part.deliveryState !== "queued" &&
+    part.deliveryState !== "steering" &&
+    !part.taskAttributionPending &&
+    part.taskTodoId === todo.id
+  )
     return true;
   return Boolean(
     part.entryId &&

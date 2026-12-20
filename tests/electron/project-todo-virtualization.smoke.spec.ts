@@ -201,7 +201,7 @@ for (const theme of ["light", "dark"] as const) {
       );
       const first = pane.locator(`[data-todo-id="${firstId}"]`);
       const position = Number(await first.getAttribute("aria-posinset"));
-      const firstAction = first.locator('[data-slot="todo-disclosure"]');
+      const firstAction = first.locator('[data-slot="todo-conversation"]');
       await firstAction.focus();
       await expect(firstAction).toBeFocused();
       await firstAction.press("Shift+Tab");
@@ -221,7 +221,7 @@ for (const theme of ["light", "dark"] as const) {
       );
       const selectedRow = pane.locator(`[data-todo-id="${selectedId}"]`);
       const title = selectedRow.locator('[data-slot="todo-disclosure"]');
-      const focus = selectedRow.getByRole("button", { name: /^Focus to-do:/ });
+      const focus = selectedRow.locator('[data-slot="todo-conversation"]');
       await page.keyboard.press("Tab");
       await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toBeFocused();
       await focus.press("Space");
@@ -229,9 +229,9 @@ for (const theme of ["light", "dark"] as const) {
       await expect(focus).toBeFocused();
       await expect(title).toHaveAttribute("aria-expanded", "false");
       await expect.poll(async () => (await metrics()).scrollTop).toBe(0);
-      await selectedRow.getByRole("button", { name: /^Unfocus to-do:/ }).click();
+      await selectedRow.getByRole("button", { name: /^All messages:/ }).click();
       await expect(focus).toHaveAttribute("aria-pressed", "false");
-      await expect(title).toBeFocused();
+      await expect(focus).toBeFocused();
       await expect(selectedRow).toHaveAttribute("data-todo-section", "Done");
       if ((await title.getAttribute("aria-expanded")) !== "true") await title.press("Enter");
       await expect(title).toHaveAttribute("aria-expanded", "true");

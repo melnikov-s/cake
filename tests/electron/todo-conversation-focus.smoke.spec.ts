@@ -74,9 +74,10 @@ for (const global of [false, true])
       await expect(panel).toBeVisible();
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
       // Revealing does not focus; Focus is the row's own action (3977f22d).
-      await expect(
-        panel.getByRole("button", { name: `Focus to-do: ${titleA}`, exact: true }),
-      ).toHaveAttribute("aria-pressed", "false");
+      await expect(panel.getByRole("button", { name: `${titleA}`, exact: true })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
       const navigation = firstLabel.getByRole("button", {
         name: `Show in To-do: ${titleA}`,
         exact: true,
@@ -85,25 +86,18 @@ for (const global of [false, true])
       expect(await firstLabel.locator("button button, button a, a button").count()).toBe(0);
       const chevron = toggle.locator("svg");
       await expect(chevron).not.toHaveClass(/-rotate-90/);
-      // Compact heading controls (87d148a9, 81947630): the title keeps its own hit area, focus
-      // follows it, and the compact disclosure sits at the trailing edge just before completion.
+      // The heading has no extra conversation icon.
       const labelBounds = (await firstLabel.boundingBox())!;
       const titleBounds = (await navigation.boundingBox())!;
       const toggleBounds = (await toggle.boundingBox())!;
       const iconBounds = (await chevron.boundingBox())!;
-      const focusBounds = (await firstLabel
-        .getByRole("button", { name: `Focus to-do: ${titleA}`, exact: true })
-        .boundingBox())!;
+      await expect(firstLabel.getByRole("button", { name: /Focus to-do/ })).toHaveCount(0);
       const completionBounds = (await firstLabel
         .getByRole("button", { name: `Mark done: ${titleA}`, exact: true })
         .boundingBox())!;
-      expect(focusBounds.x).toBeGreaterThanOrEqual(titleBounds.x + titleBounds.width);
-      expect(toggleBounds.x).toBeGreaterThanOrEqual(focusBounds.x + focusBounds.width);
-      expect(toggleBounds.x + toggleBounds.width).toBeLessThanOrEqual(completionBounds.x);
-      expect(completionBounds.x + completionBounds.width).toBeCloseTo(
-        labelBounds.x + labelBounds.width,
-        0,
-      );
+      expect(completionBounds.x).toBeGreaterThanOrEqual(titleBounds.x + titleBounds.width);
+      expect(toggleBounds.x).toBeGreaterThanOrEqual(completionBounds.x + completionBounds.width);
+      expect(toggleBounds.x + toggleBounds.width).toBeCloseTo(labelBounds.x + labelBounds.width, 0);
       expect(iconBounds.x).toBeGreaterThanOrEqual(toggleBounds.x);
       expect(iconBounds.x + iconBounds.width).toBeLessThanOrEqual(
         toggleBounds.x + toggleBounds.width,
@@ -127,12 +121,12 @@ for (const global of [false, true])
       await chevron.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
       await expect(chevron).not.toHaveClass(/-rotate-90/);
-      const selectA = panel.getByRole("button", { name: `Focus to-do: ${titleA}`, exact: true });
-      const selectB = panel.getByRole("button", { name: `Focus to-do: ${titleB}`, exact: true });
+      const selectA = panel.getByRole("button", { name: `${titleA}`, exact: true });
+      const selectB = panel.getByRole("button", { name: `${titleB}`, exact: true });
       const headingsA = transcript.getByRole("button", { name: titleA, exact: true });
       const headingB = transcript.getByRole("button", { name: titleB, exact: true });
       const bar = pane.locator('[data-slot="selection-bar"]');
-      const clear = bar.getByRole("button", { name: "Clear to-do focus" });
+      const clear = bar.getByRole("button", { name: "All messages" });
       const description = page
         .getByRole("tooltip")
         .filter({ hasText: "Find the startup bottleneck and recommend a focused fix." });
@@ -141,7 +135,7 @@ for (const global of [false, true])
       await selectA.click();
       await expect(selectA).toHaveAttribute("aria-pressed", "true");
       await expect(selectA).toBeFocused();
-      await expect(bar).toContainText(`Focused to-do:${titleA}`);
+      await expect(bar).toContainText(`To-do:${titleA}`);
       await expect(bar.getByRole("img", { name: "Open", exact: true })).toBeVisible();
       await page.waitForTimeout(500);
       await expect(
@@ -154,9 +148,7 @@ for (const global of [false, true])
       await bar.hover();
       await expect(headingsA).toHaveCount(0);
       await expect(transcript.locator('[data-slot="task-section-label"]')).toHaveCount(0);
-      await expect(transcript.getByRole("button", { name: `Focus to-do: ${titleA}` })).toHaveCount(
-        0,
-      );
+      await expect(transcript.getByRole("button", { name: `${titleA}` })).toHaveCount(0);
       await expect(headingB).toHaveCount(0);
       const casual = transcript.getByText("Thanks. What does ⌘K open?", { exact: true });
       await expect(casual).toHaveCount(0);
@@ -179,7 +171,7 @@ for (const global of [false, true])
       ).toBeVisible();
 
       await selectB.click();
-      // A different row switches focus; clicking it again clears like the header.
+      // Repeating the same row action keeps that conversation open.
       await expect(selectA).toHaveAttribute("aria-pressed", "false");
       await expect(headingsA).toHaveCount(0);
       await expect(headingB).toHaveCount(0);
@@ -187,6 +179,8 @@ for (const global of [false, true])
         transcript.getByRole("button", { name: `Show in To-do: ${titleB}` }),
       ).toHaveCount(0);
       await selectB.click();
+      await expect(selectB).toHaveAttribute("aria-pressed", "true");
+      await clear.click();
       await expect(selectB).toHaveAttribute("aria-pressed", "false");
       await expect(bar).toHaveCount(0);
       await expect(headingsA.nth(0)).toHaveAttribute("aria-expanded", "true");
@@ -211,6 +205,7 @@ for (const global of [false, true])
         name: `Attach to-do as context: ${titleB}`,
         exact: true,
       });
+      await selectB.hover();
       await attachB.hover();
       await expect(
         page.getByRole("tooltip", { name: `Attach to-do as context: ${titleB}` }),
@@ -273,6 +268,7 @@ for (const global of [false, true])
       await expect(headingB).toHaveAttribute("aria-expanded", "true");
       // Lifecycle changes preserve local view focus and the attached snapshot.
       await selectA.click();
+      await selectA.hover();
       await panel.getByRole("button", { name: `Mark done: ${titleA}`, exact: true }).click();
       await expect(
         panel.getByRole("button", { name: `Reopen: ${titleA}`, exact: true }),

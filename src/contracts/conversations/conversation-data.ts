@@ -45,6 +45,8 @@ export const SessionChatPromptInput = Schema.Struct({
   text: boundedText,
   attachments: Schema.Array(attachmentSchema).check(Schema.isMaxLength(20)),
   renderUserMessageAsMarkdown: Schema.Boolean,
+  /** A human choice for this input only. Null keeps multi-task replies unassigned. */
+  selectedTodoId: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isUUID(4)))),
   presentationMode: Schema.optionalKey(ProjectSessionPresentationMode),
   /** Submission-time response style; omitted inputs use text, never inherited voice mode. */
   responseMode: Schema.optionalKey(ConversationResponseMode),

@@ -125,6 +125,7 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
     renderUserMessageAsMarkdown: boolean,
     replacingEntryId?: string,
     options?: Pick<PendingUserMessage, "preparation" | "resumeQueue">,
+    selectedTodoId?: string | null,
   ) {
     const attachmentParts = attachments.flatMap((attachment, index): UiPart[] => {
       if (attachment.kind === "text" || attachment.kind === "input" || attachment.kind === "file")
@@ -202,6 +203,7 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
               status: "complete" as const,
               renderAs: renderUserMessageAsMarkdown ? ("markdown" as const) : undefined,
               deliveryState,
+              ...(selectedTodoId === undefined ? null : { taskTodoId: selectedTodoId }),
             },
           ]
         : []),

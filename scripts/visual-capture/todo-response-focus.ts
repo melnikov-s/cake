@@ -7,7 +7,7 @@ export function createTodoResponseFocusScenario(
 ): VisualCaptureScenario {
   return {
     name: "todo-response-focus",
-    description: "Focused to-do includes its human question and answering assistant prose",
+    description: "The open to-do includes its human question and assistant answer",
     states: ["default"],
     seed,
     async prepare(page) {
@@ -24,11 +24,11 @@ export function createTodoResponseFocusScenario(
       await todos.getByRole("button", { name: /^To-dos / }).click();
       await todos
         .getByRole("button", {
-          name: "Focus to-do: Investigate slow project startup and repeated configuration reads",
+          name: "Investigate slow project startup and repeated configuration reads",
           exact: true,
         })
         .click();
-      await expect(pane.getByRole("button", { name: "Clear to-do focus" })).toBeVisible();
+      await expect(pane.getByRole("button", { name: "All messages" })).toBeVisible();
       const transcript = pane.locator(".transcript").last();
       await transcript.evaluate((element) => {
         element.scrollTop = 0;

@@ -13,7 +13,7 @@ import type { Client } from "../../../src/renderer/client/Client";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
-it("jumps to the original findings in the conversation from a to-do after another topic and a newer response", async () => {
+it.each(["loaded", "cold"])("jumps from a to-do to the findings in a %s session", async (start) => {
   const sessionId = "investigation";
   const entryId = "findings/1";
   const ref = messageReference(sessionId, entryId);
@@ -45,41 +45,44 @@ it("jumps to the original findings in the conversation from a to-do after anothe
   });
   const { root } = fixture;
   const session = root.sessionRegistry.load(sessionId, "/cake");
-  applyConversationUpdate(session.model, {
-    _tag: "Snapshot",
-    revision: 1,
-    snapshot: {
-      sessionId,
-      sessionFile: "/sessions/investigation.jsonl",
-      parts: [
-        {
-          id: "entry-findings-text-0",
-          entryId,
-          kind: "text",
-          role: "assistant",
-          text,
-          status: "complete",
-        },
-        {
-          id: "entry-newer-text-0",
-          entryId: "newer",
-          kind: "text",
-          role: "assistant",
-          text: "Later unrelated response",
-          status: "complete",
-        },
-      ],
-      models: [],
-      thinkingLevel: "off",
-      availableThinkingLevels: ["off"],
-      streaming: false,
-      diagnostics: [],
-      commands: [],
-      compatibility: { resources: [], diagnostics: [] },
-      extensionUi: { statuses: [] },
-      tree: [],
-    },
-  });
+  function publish() {
+    applyConversationUpdate(session.model, {
+      _tag: "Snapshot",
+      revision: 1,
+      snapshot: {
+        sessionId,
+        sessionFile: "/sessions/investigation.jsonl",
+        parts: [
+          {
+            id: "entry-findings-text-0",
+            entryId,
+            kind: "text",
+            role: "assistant",
+            text,
+            status: "complete",
+          },
+          {
+            id: "entry-newer-text-0",
+            entryId: "newer",
+            kind: "text",
+            role: "assistant",
+            text: "Later unrelated response",
+            status: "complete",
+          },
+        ],
+        models: [],
+        thinkingLevel: "off",
+        availableThinkingLevels: ["off"],
+        streaming: false,
+        diagnostics: [],
+        commands: [],
+        compatibility: { resources: [], diagnostics: [] },
+        extensionUi: { statuses: [] },
+        tree: [],
+      },
+    });
+  }
+  if (start === "loaded") publish();
   applySnapshot(fixture.models.cakeChatCatalog, {
     loaded: true,
     sessions: [{ sessionId: "project-chat:/cake", title: "Project Chat", projectPath: "/cake" }],
@@ -129,6 +132,7 @@ it("jumps to the original findings in the conversation from a to-do after anothe
     expect(link.getAttribute("href")).toBe(ref);
     await userEvent.setup().click(link);
     await waitFor(() => expect(root.appShellStore.activeConversation?.sessionId).toBe(sessionId));
+    if (start === "cold") act(publish);
     await waitFor(() =>
       expect(
         session.conversationSessionStore.chatStore.transcriptInteraction.selectedMessageId,

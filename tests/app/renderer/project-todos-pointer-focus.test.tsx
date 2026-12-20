@@ -52,11 +52,12 @@ it("keeps a pressed row in place until the press completes, then retains it as t
   using fixture = createRendererStoreFixture({
     projects: [{ ...projectRecord({ path: "/alpha" }), todos: { ...emptyProjectTodos(), items } }],
   });
-  const chatId = "project-chat:/alpha";
+  const chatId = `project-chat:${"a".repeat(64)}`;
   applySnapshot(fixture.models.cakeChatCatalog, {
     loaded: true,
     sessions: [{ sessionId: chatId, title: "Project Chat", projectPath: "/alpha" }],
   });
+  fixture.root.navigationStore.selectCakeChat(chatId);
   const store = fixture.root.cakeChatCollectionStore.registry.load(chatId).todos;
   render(
     <StoreProvider store={fixture.root}>
@@ -64,9 +65,9 @@ it("keeps a pressed row in place until the press completes, then retains it as t
     </StoreProvider>,
   );
   const latest = () => alwaysRendered.at(-1);
-  const focusB = screen.getByRole("button", { name: "Focus to-do: Task B" });
+  const focusB = screen.getByRole("button", { name: "Task B" });
   // Re-rendering the pressed row into the always-render slot mid-press moves it under the
-  // pointer, so the release would miss the Focus control.
+  // pointer, so the release would miss the conversation button.
   fireEvent.pointerDown(focusB);
   act(() => focusB.focus());
   expect(latest()).toBeUndefined();
@@ -78,7 +79,7 @@ it("keeps a pressed row in place until the press completes, then retains it as t
   });
   expect(latest()).toHaveLength(1);
   // Keyboard focus is retained immediately.
-  const focusA = screen.getByRole("button", { name: "Focus to-do: Task A" });
+  const focusA = screen.getByRole("button", { name: "Task A" });
   act(() => focusA.focus());
   expect(latest()).toHaveLength(1);
   expect(latest()).not.toEqual(alwaysRendered.at(-2));

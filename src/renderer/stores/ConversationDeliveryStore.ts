@@ -22,6 +22,7 @@ export interface ConversationDeliveryInput {
   presentationMode?: ProjectSessionPresentationMode;
   artifactPresentation?: ViewContext | null;
   reviewContext?: ReviewChatContext;
+  selectedTodoId?: string | null;
   /** Captured once per input; implementation carries it through existing delivery, not a new queue. */
   responseMode?: ConversationResponseMode;
   /** Aborted when the person cancels a send that is taking too long. */
@@ -96,6 +97,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     renderUserMessageAsMarkdown: boolean,
     resumeQueue?: boolean,
     postProcessPrompt?: (signal: AbortSignal) => Promise<string>,
+    selectedTodoId?: string | null,
   ): Promise<boolean | { turnId: string }> {
     const sessionId = this.props.sessionId();
     if (!sessionId || (!text && attachments.length === 0)) return false;
@@ -118,7 +120,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
           ? "queued"
           : this.deliveryState(delivery);
     // Slash input can complete without creating any Pi transcript message.
-    if (!text.startsWith("/")) {
+    if (selectedTodoId || !text.startsWith("/")) {
       this.optimisticUserMessages.add(
         operationId,
         text,
@@ -132,6 +134,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
               resumeQueue: resumeOnAdmission,
             }
           : undefined,
+        selectedTodoId,
       );
     }
     const input: ConversationDeliveryInput = {
@@ -143,6 +146,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       responseMode: this.props.responseMode?.() ?? "text",
       artifactPresentation: ArtifactPresentationContext.consume(this)?.capture(sessionId),
       reviewContext: this.props.captureReviewContext?.(),
+      selectedTodoId,
       signal: controller.signal,
       clientId: operationId,
       ...(resumeOnAdmission ? { resumeQueue: true } : null),

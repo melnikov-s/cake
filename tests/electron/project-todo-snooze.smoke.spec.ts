@@ -106,16 +106,18 @@ test("to-do context submenu, custom local deadline, renderer reload, reschedulin
       await expect(dialog.getByRole("grid")).toBeVisible();
       return dialog;
     };
-    // The row's disclosure takes keyboard focus; Shift+F10 opens its context menu.
-    await action.click();
+    // Details is independently keyboard operable and leaves the conversation closed.
+    await row.getByRole("button", { name: `Details: ${title}` }).press("Enter");
+    await action.focus();
     await expect(action).toBeFocused();
     await page.keyboard.press("Shift+F10");
     await expect(page.getByRole("menuitem", { name: "Snooze", exact: true })).toBeFocused();
     await page.keyboard.press("Escape");
-    await row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }).click();
-    await expect(
-      row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
+    await row.getByRole("button", { name: `${title}`, exact: true }).click();
+    await expect(row.getByRole("button", { name: `${title}`, exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     const dismissed = await openCustom();
     await dismissed.getByRole("button", { name: "Back to menu", exact: true }).click();
     await expect(
@@ -151,12 +153,12 @@ test("to-do context submenu, custom local deadline, renderer reload, reschedulin
     // the row to its underlying Snoozed section.
     await expect(
       panel
-        .locator('[data-todo-id][data-todo-section="Focus"]')
+        .locator('[data-todo-id][data-todo-section="Current"]')
         .locator("..")
         .locator(`[data-todo-id="${id}"]`),
     ).toHaveCount(1);
     await row.hover();
-    await row.getByRole("button", { name: `Unfocus to-do: ${title}`, exact: true }).click();
+    await row.getByRole("button", { name: `All messages: ${title}`, exact: true }).click();
     await expect(
       panel
         .locator('[data-todo-id][data-todo-section="Snoozed"]')
@@ -166,9 +168,10 @@ test("to-do context submenu, custom local deadline, renderer reload, reschedulin
     await expect(
       panel.locator('[data-todo-id][data-todo-section="Active"]').locator(".."),
     ).toHaveCount(0);
-    await expect(
-      row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }),
-    ).toHaveAttribute("aria-pressed", "false");
+    await expect(row.getByRole("button", { name: `${title}`, exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
     // Snoozed rows keep their details disclosure available (3977f22d).
     await expect(action).toHaveAttribute("aria-disabled", "false");
     await expect(row.locator("time")).toHaveAttribute("datetime", new Date(future).toISOString());
@@ -212,7 +215,7 @@ test("to-do context submenu, custom local deadline, renderer reload, reschedulin
     await expect(toggle).toHaveAccessibleName("To-dos 1");
     await expect(action).toHaveAttribute("aria-disabled", "false");
     // Keyboard context actions and submenu navigation use the same preset mutation.
-    await action.click();
+    await action.focus();
     await expect(action).toBeFocused();
     await page.keyboard.press("Shift+F10");
     const snooze = page.getByRole("menuitem", { name: "Snooze", exact: true });
@@ -230,7 +233,7 @@ test("to-do context submenu, custom local deadline, renderer reload, reschedulin
         .locator("..")
         .locator(`[data-todo-id="${id}"]`),
     ).toHaveCount(1);
-    await action.click();
+    await action.focus();
     await expect(action).toBeFocused();
     await page.keyboard.press("Shift+F10");
     await expect(page.getByRole("menuitem", { name: "Snooze", exact: true })).toHaveCount(0);

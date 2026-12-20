@@ -17,6 +17,7 @@ import {
   type ConversationComposerStoreProps,
 } from "./ConversationComposerStore";
 import { ChatConfigurationStore, type ChatConfigurationStoreProps } from "./ChatConfigurationStore";
+import { outgoingAttachments } from "./ComposerDraftStore";
 import { ChatStore, type ChatStoreProps, type QueuedPrompt } from "./ChatStore";
 import { queuedPrompts } from "../lib/queued-prompts";
 import { ConversationInterviewStore } from "./ConversationInterviewStore";
@@ -58,6 +59,7 @@ type ConfigurationCapabilities = Omit<
 >;
 
 interface ConversationChatCapabilities {
+  selectedTodoId?: ChatStoreProps["selectedTodoId"];
   sendQueuedToSideChat?(sessionId: string, partId: string): Promise<void>;
   contextUsage?: boolean;
   estimatedContextUsage?: boolean;
@@ -293,6 +295,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       configuration: () => this.configurationStore,
       commands: capabilities.commands,
       placeholder: capabilities.placeholder,
+      selectedTodoId: capabilities.selectedTodoId,
       inputLabel: capabilities.inputLabel,
       canSubmit: () => this.canSubmit,
       submit: (_draft, options) =>
@@ -302,6 +305,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           options?.onSubmitted,
           options?.resumeQueue,
           options?.postProcessPrompt,
+          options?.selectedTodoId,
         ),
       userMessagePresentation: {
         setMarkdown: (entryId, renderAsMarkdown) =>
@@ -336,7 +340,12 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       addPastedText: (text) => this.composerStore.draftStore.addPastedText(text),
       removeAttachment: (index) => this.composerStore.draftStore.removeAttachment(index),
       annotations: () => this.composerStore.draftStore.annotationDraft.annotations,
-      addReplyContext: (name, text) => this.composerStore.draftStore.addReplyContext(name, text),
+      addReplyContext: (name, text, id) =>
+        this.composerStore.draftStore.addReplyContext(
+          name,
+          text,
+          id ? { sessionId: this.sessionId, id } : undefined,
+        ),
       addAnnotation: (annotation) => this.composerStore.draftStore.annotationDraft.add(annotation),
       updateAnnotation: (id, update) =>
         this.composerStore.draftStore.annotationDraft.update(id, update),
@@ -428,8 +437,9 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       throw new Error("This integration does not support steering.");
     if (input.attachments.length && !this.configurationStore.supportsAttachments)
       throw new Error("This integration does not support attachments.");
+    const attachments = outgoingAttachments(input.attachments);
     if (this.props.configuration.deferredNewSession?.() && this.props.startSession)
-      return this.props.startSession(input);
+      return this.props.startSession({ ...input, attachments });
     const active = await this.prepareForCommand();
     if (!active) return false;
     const command =
@@ -438,9 +448,10 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       {
         sessionId: input.sessionId,
         text: input.text,
-        attachments: input.attachments,
+        attachments,
         renderUserMessageAsMarkdown: input.renderUserMessageAsMarkdown,
         responseMode: input.responseMode ?? "text",
+        ...(input.selectedTodoId === undefined ? null : { selectedTodoId: input.selectedTodoId }),
         ...(input.clientId === undefined ? null : { clientId: input.clientId }),
         ...(input.resumeQueue ? { resumeQueue: true } : null),
         ...(input.reviewContext === undefined ? null : { reviewContext: input.reviewContext }),

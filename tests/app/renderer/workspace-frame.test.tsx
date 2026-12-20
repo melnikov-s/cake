@@ -290,11 +290,10 @@ it.each<Mode>(["browser", "vscode"])(
         name: "Current conversation companion",
       }),
     );
-    // The transcript heading's Focus action; the to-do pane row has its own (data-slot todo-focus).
-    const focus = (title: string) =>
-      companion
-        .getAllByRole("button", { name: `Focus to-do: ${title}` })
-        .find((button) => button.getAttribute("data-slot") !== "todo-focus")!;
+    const openTask = async () => {
+      await f.user.click(companion.getByRole("button", { name: "Show in To-do: Task A" }));
+      await f.user.click(await screen.findByRole("button", { name: "Task A", pressed: false }));
+    };
     // Transcript section headings only; to-do pane rows have their own details disclosure.
     const expanded = () =>
       ["Task A", "Task B"].map((title) =>
@@ -308,25 +307,25 @@ it.each<Mode>(["browser", "vscode"])(
           ?.getAttribute("aria-expanded"),
       );
     await settleListLayout();
-    await f.user.click(focus("Task A"));
+    await openTask();
     // The selection bar titles focus; the transcript has no task headings of its own.
     expect(expanded()).toEqual([undefined, undefined]);
     expect(companion.queryByRole("button", { name: /^Show in To-do:/ })).toBeNull();
     expect(companion.getByText("Task A prompt")).toBeDefined();
     expect(companion.queryByText("Task A answer")).toBeNull();
     expect(companion.queryByText("Task B prompt")).toBeNull();
-    act(() => session.todos.toggleFocus(items[1]!));
+    act(() => session.todos.selectConversation(items[1]!.id));
     expect(companion.getByText("Task B prompt")).toBeDefined();
     expect(companion.queryByText("Task A prompt")).toBeNull();
     expect(session.todos.focusedItemIds).toEqual([items[1]!.id]);
-    act(() => session.todos.toggleFocus(items[1]!));
+    act(() => session.todos.clearFocus());
     expect(expanded()).toEqual(["true", "true"]);
     expect(session.todos.focusedItems).toEqual([]);
     expect(session.todos.transcriptFocusRequest).toBeUndefined();
     expect(companion.getByText("Task A answer")).toBeDefined();
     expect(companion.getByText("Task B answer")).toBeDefined();
-    await f.user.click(focus("Task A"));
-    await f.user.click(companion.getByRole("button", { name: "Clear to-do focus" }));
+    await openTask();
+    await f.user.click(companion.getByRole("button", { name: "All messages" }));
     expect(expanded()).toEqual(["true", "true"]);
     expect(session.todos.focusedItems).toEqual([]);
     expect(f.models.projects.projects[0]!.todos.items).toEqual(items);

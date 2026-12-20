@@ -14,7 +14,7 @@ type Request = { messages: Array<{ role: string; content: string | object[] | nu
 const latestUser = (request: Request) =>
   JSON.stringify(request.messages.findLast((message) => message.role === "user")?.content);
 
-test("Project Chat side pane, context, titled links and tool-resolved linked work closure", async () => {
+test("Project Chat side pane, context, titled links and tool-resolved linked work closure", async ({}, testInfo) => {
   test.setTimeout(90_000);
   const directory = await mkdtemp(join(tmpdir(), "cake-project-todos-"));
   const project = join(directory, "project");
@@ -22,6 +22,8 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
   const userData = join(directory, "user-data");
   const requests: Request[] = [];
   let releaseWork: (() => void) | undefined;
+  const stream = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
   const reviewId = "00000000-0000-4000-8000-000000000011";
   const standaloneTodoId = "038a885a-659d-46fb-8630-73b8701c1793";
   const standaloneSessionId = "00000000-0000-4000-8000-000025fa8baa";
@@ -103,6 +105,13 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
           chunk({}, "stop") +
           "data: [DONE]\n\n",
       );
+      return;
+    }
+    if (marker === "INPUT_SELECTED") {
+      await stream.promise;
+      response.write(chunk({ role: "assistant", content: "Streaming selected answer" }, null));
+      await finish.promise;
+      response.end(chunk({ content: " complete." }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
       return;
     }
     response.end(
@@ -342,10 +351,10 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
       "href",
       "cake://session/linked-a?message=report",
     );
-    // Focus is a view filter in row actions (3977f22d): it neither sends nor attaches context.
+    // Opening the conversation neither sends a message nor attaches a quote.
     const requestsBeforeSelection = requests.length;
     const reviewFocus = review.getByRole("button", {
-      name: "Focus to-do: Review conversations",
+      name: "Review conversations",
       exact: true,
     });
     await review.hover();
@@ -355,12 +364,8 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
       page.locator('[data-slot="context-pill"]').filter({ hasText: "To-do ·" }),
     ).toHaveCount(0);
     expect(requests.length).toBe(requestsBeforeSelection);
-    await reviewFocus.click();
-    await expect(reviewFocus).toHaveAttribute("aria-pressed", "false");
-    await reviewFocus.click();
+    await reviewFocus.press("Space");
     await expect(reviewFocus).toHaveAttribute("aria-pressed", "true");
-    // Sending leaves this view filter intact and does not attach it as context. The focused
-    // view filters the transcript to the focused to-do's turns, so read the request instead.
     await input.click();
     await input.pressSequentially("INPUT_SELECTED");
     await input.press("Enter");
@@ -369,17 +374,48 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
       .poll(() => requests.some((request) => latestUser(request).includes("INPUT_SELECTED")))
       .toBe(true);
     await expect(reviewFocus).toHaveAttribute("aria-pressed", "true");
+    const pane = page.locator('[data-slot="session-pane"]');
+    const transcript = pane.locator(".transcript").last();
+    const selected = transcript.getByText("INPUT_SELECTED", { exact: true });
+    await expect(selected).toBeVisible();
     expect(
       latestUser(requests.findLast((request) => latestUser(request).includes("INPUT_SELECTED"))!),
-    ).not.toContain("To-do · Review conversations");
-    await review.hover();
-    await review.getByRole("button", { name: "Unfocus to-do: Review conversations" }).click();
+    ).toContain(reviewId);
+    await page.screenshot({ path: testInfo.outputPath("todo-sent.png") });
+    stream.resolve();
+    await expect(transcript.getByText("Streaming selected answer", { exact: true })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("todo-stream.png") });
+    finish.resolve();
+    const answer = transcript.getByText("Streaming selected answer complete.", { exact: true });
+    await expect(answer).toBeVisible();
+    await pane.getByRole("button", { name: "All messages", exact: true }).click();
     await expect(reviewFocus).toHaveAttribute("aria-pressed", "false");
+    await answer.hover();
+    await answer
+      .locator('xpath=ancestor::*[@data-slot="transcript-item"]')
+      .getByRole("button", { name: "Reply to message" })
+      .click();
+    await send("INPUT_QUOTE");
+    await review.hover();
+    await review
+      .getByRole("button", { name: "Attach to-do as context: Review conversations" })
+      .click();
+    await send("INPUT_DIRECT");
+    await reviewFocus.press("Enter");
+    await expect(selected).toBeVisible();
+    await expect(answer).toBeVisible();
+    for (const marker of ["INPUT_QUOTE", "INPUT_DIRECT"]) {
+      await expect(transcript.getByText(marker, { exact: true })).toBeVisible();
+      await expect(transcript.getByText(`Finished ${marker}`, { exact: true })).toBeVisible();
+    }
+    await page.screenshot({ path: testInfo.outputPath("todo-replies.png") });
+    await pane.getByRole("button", { name: "All messages", exact: true }).click();
     // Completion and reopening move the row between sections and update the tab count.
     await review.hover();
     await review.getByRole("button", { name: "Mark done: Review conversations" }).click();
     await expect(toggle).toHaveAccessibleName("To-dos 2");
     await panel.getByRole("button", { name: "Done (1)" }).click();
+    await review.hover();
     await panel.getByRole("button", { name: "Reopen: Review conversations" }).click();
     await expect(toggle).toHaveAccessibleName("To-dos 3");
     await expect(review).toHaveAttribute("data-todo-section", "Active");
@@ -458,10 +494,20 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     if ((await restoredDone.getAttribute("aria-expanded")) !== "true") await restoredDone.click();
     await expect(panel.getByRole("button", { name: "Reopen: Compaction follow-up" })).toBeVisible();
     await expect(
-      panel.getByRole("button", { name: "Focus to-do: Implement startup improvement" }),
+      panel.getByRole("button", { name: "Implement startup improvement", exact: true }),
     ).toHaveAttribute("aria-pressed", "false");
+    await reviewFocus.click();
+    await expect(selected).toBeVisible();
+    await expect(answer).toBeVisible();
+    for (const marker of ["INPUT_QUOTE", "INPUT_DIRECT"]) {
+      await expect(transcript.getByText(marker, { exact: true })).toBeVisible();
+      await expect(transcript.getByText(`Finished ${marker}`, { exact: true })).toBeVisible();
+    }
+    await expect(transcript.getByText("Finished RESOLVE_LINKED", { exact: true })).toHaveCount(0);
     expect(requests.length).toBe(requestsBeforeReload);
   } finally {
+    stream.resolve();
+    finish.resolve();
     releaseWork?.();
     await app?.close();
     await new Promise<void>((done) => server.close(() => done()));

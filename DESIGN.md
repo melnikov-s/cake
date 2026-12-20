@@ -118,8 +118,7 @@ Only permanent Project Chat has a left-gutter timeline. Each tick jumps to one
 contiguous to-do discussion in loaded history; returning to a task adds another
 tick. Hover and keyboard focus reveal the actual to-do title. The same title
 stays pinned across topic changes and background reports until the discussion
-changes or a human turn is unassigned. The rail fits as many marks as its height allows and slides through loaded sections with the reading position. The transcript pager owns earlier history. Viewing or focusing a to-do
-does not assign it.
+changes or a human turn is unassigned. The rail fits as many marks as its height allows and slides through loaded sections with the reading position. The transcript pager owns earlier history. Opening a to-do row shows that conversation and assigns new messages to it until the user switches or chooses All messages. The row chevron controls details independently.
 A genuine subject change starts a topic whether or not it has a linked to-do.
 Follow-ups stay under the same heading. Topic detection uses the normal reply;
 it does not create or assign a to-do. Project and global Cake Chat, their native
@@ -127,7 +126,7 @@ Durable Side Chats, and the Session Assistant save topic metadata in Durable.
 Ordinary Pi Sessions (including managed Project Sessions) and their Side Chats
 save titles as presentation entries in the Pi branch. The Global Sessions
 picker opens these same Project Sessions. Unlabelled history gets one opening label when the real start is loaded and retains existing task
-sections. An explicitly focused to-do keeps its single-task view without an
+sections. An open to-do conversation keeps its single-task view without an
 overview rail; external terminals and non-Chat readers do not show this rail.
 
 Separate panes with single-pixel hairline borders (`border-border/65` to

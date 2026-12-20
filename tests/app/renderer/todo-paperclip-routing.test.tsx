@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { applySnapshot, toSnapshot } from "r-state-tree";
+import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
@@ -30,6 +30,7 @@ const editorContext: Attachment = {
   location: { path: "/owner/startup.ts", range: { start: { line: 1 }, end: { line: 2 } } },
 };
 const quotedTodo = {
+  replyTodo: { sessionId: ownerId, id: item.id },
   kind: "text",
   name: `To-do · ${item.title}`,
   text: expect.stringContaining("Project Chat (/owner)"),
@@ -161,7 +162,7 @@ it.each(["project session", "child session", "side chat", "subagent", "another p
   },
 );
 
-it("keeps Global Cake Chat selected when attaching another project's to-do", async () => {
+it("routes project replies from Global Cake Chat to the owning draft", async () => {
   using f = setup();
   const { root } = f;
   const collection = root.cakeChatCollectionStore;
@@ -174,7 +175,7 @@ it("keeps Global Cake Chat selected when attaching another project's to-do", asy
   draft.appendAttachments([note("Global note")]);
   projectDraft.setText("Project Chat draft");
   root.workspaceNavigatorStore.show("todos");
-  const shellBefore = toSnapshot(root.appShellStore);
+
   using view = unmountOnDispose(
     render(
       <StoreProvider store={root}>
@@ -183,11 +184,11 @@ it("keeps Global Cake Chat selected when attaching another project's to-do", asy
     ),
   );
   await userEvent.setup().click(attach());
+  await waitFor(() => expect(projectDraft.attachments).toEqual([quotedTodo]));
   expect(draft.text).toBe("Global draft");
-  expect(draft.attachments).toEqual([note("Global note"), quotedTodo]);
+  expect(draft.attachments).toEqual([note("Global note")]);
   expect(projectDraft.text).toBe("Project Chat draft");
-  expect(projectDraft.attachments).toEqual([]);
-  expect(toSnapshot(root.appShellStore)).toEqual(shellBefore);
+  expect(root.appShellStore.activeConversation?.sessionId).toBe(ownerId);
   expect(f.prompt).not.toHaveBeenCalled();
 });
 

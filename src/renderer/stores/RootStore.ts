@@ -1088,8 +1088,9 @@ export class RootStore extends Store<{
       },
       cakeChat: () => this.cakeChatCollectionStore,
       todoLayout: () => this.settingsStore.todoList.layout,
-      attachTodoContext: (scope, name, text) =>
-        this.navigationStore.attachTodoContext(scope, name, text),
+      openProjectTodo: (path, id) => this.navigationStore.openProjectChat(path, id),
+      attachTodoContext: (scope, id, name, text) =>
+        this.navigationStore.attachTodoContext(scope, id, name, text),
     });
   }
 

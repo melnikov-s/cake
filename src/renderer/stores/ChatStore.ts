@@ -102,6 +102,7 @@ export interface ChatStoreProps {
   draft?(): string;
   setDraft?(value: string): void;
   canSubmit(draft: string): boolean;
+  selectedTodoId?(): string | undefined;
   submit(
     draft: string,
     options?: {
@@ -111,6 +112,7 @@ export interface ChatStoreProps {
       onSubmitted?(): void;
       resumeQueue?: boolean;
       postProcessPrompt?: boolean;
+      selectedTodoId?: string | null;
     },
   ): Promise<boolean | void | { turnId: string }>;
   sendQueuedToSideChat?(id: string): Promise<void>;
@@ -125,7 +127,7 @@ export interface ChatStoreProps {
   attachments?(): Attachment[];
   addPastedImages?(files: readonly File[]): Promise<void>;
   addPastedText?(text: string): void;
-  addReplyContext?(name: string, text: string): void;
+  addReplyContext?(name: string, text: string, todoId?: string): void;
   removeAttachment?(index: number): void;
   annotations?(): readonly Annotation[];
   addAnnotation?(annotation: Omit<Annotation, "id">): void | boolean;
@@ -495,17 +497,19 @@ export class ChatStore extends Store<ChatStoreProps> {
     this.props.addPastedText?.(text);
   }
 
-  addReplyContext(name: string, text: string) {
-    this.props.addReplyContext?.(name, text);
+  addReplyContext(name: string, text: string, todoId?: string) {
+    this.props.addReplyContext?.(name, text, todoId);
   }
 
   replyToMessage(entryId: string) {
     const quoted = this.parts.flatMap((part) =>
-      part.kind === "text" && part.entryId === entryId ? [part.text] : [],
+      part.kind === "text" && part.entryId === entryId ? [part] : [],
     );
     this.addReplyContext(
       messageReplyAttachmentName,
-      messageReplyQuote(entryId, quoted.join("\n\n")),
+      messageReplyQuote(entryId, quoted.map((part) => part.text).join("\n\n")),
+      quoted.find((part) => !part.taskAttributionPending && part.taskTodoId)?.taskTodoId ??
+        undefined,
     );
   }
 
@@ -834,6 +838,20 @@ export class ChatStore extends Store<ChatStoreProps> {
     }
   }
 
+  private submissionTodoId() {
+    if (!this.props.selectedTodoId) return;
+    const selected = this.props.selectedTodoId();
+    if (selected) return selected;
+    const targets = new Set(
+      this.props
+        .composerDraft?.()
+        .attachments.flatMap(({ replyTodo }) =>
+          replyTodo?.sessionId === this.id ? [replyTodo.id] : [],
+        ),
+    );
+    return targets.size > 1 ? null : targets.values().next().value;
+  }
+
   async submit(
     value = this.draft,
     options?: {
@@ -883,6 +901,7 @@ export class ChatStore extends Store<ChatStoreProps> {
     if (pausedSubmission) this.cancelEnterContinuation();
     if (composerSubmission) this.lastComposerTurnId = undefined;
     const conversationId = this.id;
+    const selectedTodoId = this.submissionTodoId();
     this.submittingLocally = true;
     let submission: DictationSubmission | undefined;
     let accepted = false;
@@ -945,6 +964,7 @@ export class ChatStore extends Store<ChatStoreProps> {
           options?.renderUserMessageAsMarkdown ?? shouldRenderMarkdown(value),
         ...(options?.steer ? { steer: true } : null),
         onSubmitted: revealSubmission,
+        ...(selectedTodoId === undefined ? null : { selectedTodoId }),
         postProcessPrompt: Boolean(
           composerSubmission && options?.composer !== "voice" && !this.isDraftSession,
         ),

@@ -46,6 +46,7 @@ import {
 } from "../../../../src/services/pi-durable/durable-input-presentation";
 import {
   previousDurableTaskContext,
+  submittedTaskContext,
   assertTaskCreationAllowed,
 } from "../../../../src/services/pi-durable/durable-task-context";
 import { readDurableOriginalPage } from "../../../../src/services/pi-durable/durable-chat-history";
@@ -172,9 +173,13 @@ async function fixture(
     text: string,
     conversation = engine.root,
     delivery: "steer" | "followUp" = "followUp",
+    selectedTodoId?: string | null,
   ) => {
     const inbox = (await engine.harness.snapshot(InboxDoc, conversation.id, context))?.items ?? [];
-    const taskContext = await previousDurableTaskContext(conversation, inbox, items);
+    const taskContext =
+      selectedTodoId !== undefined
+        ? submittedTaskContext(selectedTodoId, items)
+        : await previousDurableTaskContext(conversation, inbox, items);
     return conversation.submit(
       {
         type: "input",
@@ -185,10 +190,12 @@ async function fixture(
           false,
           undefined,
           undefined,
-          undefined,
+          selectedTodoId === undefined
+            ? undefined
+            : { _tag: "UserWithReminders", text, userText: text, notices: [], selectedTodoId },
           undefined,
           false,
-          conversation.id,
+          selectedTodoId === null ? undefined : conversation.id,
           taskContext,
         ),
         whenBusy: delivery,
@@ -338,6 +345,63 @@ it.each(["AttentionItem", "RecommendedTodo"] as const)(
     expect(f.classify).not.toHaveBeenCalled();
   },
 );
+
+it("keeps selected turns through queueing, unrelated replies and SQLite reopen without inheriting after exit", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cake-conversation-"));
+  cleanup.push(() => rm(directory, { recursive: true, force: true }));
+  const database = join(directory, "chat.sqlite");
+  const f = await fixture(database);
+  const held = f.hold();
+  const one = await f.submit("Entirely different subject", f.engine.root, "followUp", B);
+  const request = await held.started;
+  const before = await readDurableOriginalPage(f.engine.root);
+  expect(
+    before.parts.findLast((part) => part.kind === "text" && part.role === "user"),
+  ).toMatchObject({ taskTodoId: B, text: "Entirely different subject" });
+  const two = await f.submit("Another unrelated question", f.engine.root, "followUp", B);
+  const three = await f.submit("Switch tasks", f.engine.root, "followUp", A);
+  f.setTodos([{ ...todo(A), state: "done" }, todo(B)]);
+  held.finish(request, A);
+  f.setDecision(B);
+  for (const s of [one, two, three]) expect((await s.wait(context)).status).toBe("done");
+  const roles = async (reader: typeof f) =>
+    (await reader.page()).parts.flatMap((p) => (p.kind === "text" ? [[p.role, p.taskTodoId]] : []));
+  const expected = [
+    ["user", B],
+    ["assistant", B],
+    ["user", B],
+    ["assistant", B],
+    ["user", A],
+    ["assistant", A],
+  ];
+  expect(await roles(f)).toEqual(expected);
+  await f.close();
+  const reopened = await fixture(database);
+  expect(await roles(reopened)).toEqual(expected);
+  expect(
+    await previousDurableTaskContext(reopened.engine.root, [], [todo(A), todo(B)]),
+  ).toBeUndefined();
+  reopened.setDecision(B);
+  const unselected = await reopened.send("Normal chat");
+  expect((await reopened.doc())?.inputs[String(unselected.entry)]?.todoId).toBe(B);
+  const ambiguous = await reopened.submit("Compare both", reopened.engine.root, "followUp", null);
+  await ambiguous.wait(context);
+  expect((await roles(reopened)).slice(-2)).toEqual([
+    ["user", null],
+    ["assistant", null],
+  ]);
+});
+
+it("rejects stale, foreign, completed and snoozed choices without reopening or falling back", () => {
+  for (const items of [
+    undefined,
+    [],
+    [todo(A)],
+    [{ ...todo(B), state: "done" as const }],
+    [{ ...todo(B), snoozedUntil: "2099-01-01T00:00:00Z" }],
+  ])
+    expect(() => submittedTaskContext(B, items)).toThrow(/unavailable/);
+});
 
 it("makes attention selection authoritative for the next human message and coherent follow-ups without inference or task creation", async () => {
   const f = await fixture();

@@ -42,11 +42,11 @@ for (const theme of ["light", "dark"] as const) {
       });
       const startupCue = startup.locator("..");
       const focusStartup = startupCue.getByRole("button", {
-        name: "Focus to-do: Startup investigation",
+        name: "Startup investigation",
         exact: true,
       });
       const focusNavigation = navigation.locator("..").getByRole("button", {
-        name: "Focus to-do: Improve project navigation",
+        name: "Improve project navigation",
         exact: true,
       });
       const startupSession = page.locator(
@@ -73,11 +73,9 @@ for (const theme of ["light", "dark"] as const) {
         await expect(startupSession).toHaveCSS("outline-style", "dashed");
       });
       await expect(startup).not.toHaveAttribute("aria-current");
-      // The scenario focused Startup through its row action; Unfocus releases the cue.
+      // Leaving Startup releases the linked session cue.
       await expect(focusStartup).toHaveAttribute("aria-pressed", "true");
-      await panel
-        .getByRole("button", { name: "Unfocus to-do: Startup investigation", exact: true })
-        .click();
+      await page.getByRole("button", { name: "All messages", exact: true }).click();
       await expect(focusStartup).toHaveAttribute("aria-pressed", "false");
       await inSessions(() => expect(startupSession).not.toHaveAttribute("data-associated"));
       await focusNavigation.click();
@@ -148,7 +146,7 @@ for (const theme of ["light", "dark"] as const) {
         name: "Hide 6 links for Startup investigation",
         exact: true,
       });
-      await navigation.click();
+      await navigation.focus();
       await expect(navigation).toBeFocused();
       await page.keyboard.press("Shift");
       await page.keyboard.press("Shift+Tab");
@@ -169,7 +167,7 @@ for (const theme of ["light", "dark"] as const) {
       ).toBeFocused();
       await page.keyboard.press("Shift+Tab");
       await expect(
-        panel.getByRole("button", { name: "Unfocus to-do: Startup investigation", exact: true }),
+        panel.getByRole("button", { name: "All messages: Startup investigation", exact: true }),
       ).toBeFocused();
       await page.keyboard.press("Shift+Tab");
       await expect(
@@ -183,7 +181,9 @@ for (const theme of ["light", "dark"] as const) {
         panel.getByRole("button", { name: "Mark done: Startup investigation", exact: true }),
       ).toBeFocused();
       await page.keyboard.press("Shift+Tab");
-      await expect(focusStartup).toBeFocused();
+      await expect(
+        panel.getByRole("button", { name: "Details: Startup investigation" }),
+      ).toBeFocused();
       await page.keyboard.press("Shift+Tab");
       await expect(startup).toBeFocused();
       await page.setViewportSize({ width: 780, height: 800 });

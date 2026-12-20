@@ -79,7 +79,7 @@ for (const reducedMotion of [false, true]) {
       const panel = await showTodos(page);
       const pane = panel.locator('[data-slot="todo-scroll-pane"]');
       const action = (index: number) =>
-        panel.getByRole("button", { name: `Focus to-do: Task ${index}`, exact: true });
+        panel.getByRole("button", { name: `Task ${index}`, exact: true });
       const category = (name: string) =>
         panel.locator(`[data-todo-id][data-todo-section="${name}"]`).locator("..");
       // Observe real native animation and scroll requests without replacing their implementations.
@@ -129,7 +129,7 @@ for (const reducedMotion of [false, true]) {
       expect(await pane.evaluate((element) => element.scrollTop)).toBeGreaterThan(200);
       await action(0).click();
       await expect(
-        category("Focus").getByRole("button", { name: "Focus to-do: Task 0", exact: true }),
+        category("Current").getByRole("button", { name: "Task 0", exact: true }),
       ).toBeFocused();
       await expect.poll(() => pane.evaluate((element) => element.scrollTop)).toBe(0);
       const scrolls = () =>
@@ -148,20 +148,21 @@ for (const reducedMotion of [false, true]) {
       // per-row animations in either motion preference.
       expect(motion).toEqual([]);
       await action(31).click();
-      await expect(category("Focus").locator("[data-todo-id]")).toHaveCount(1);
+      await expect(category("Current").locator("[data-todo-id]")).toHaveCount(1);
       await expect(action(0)).toHaveAttribute("aria-pressed", "false");
       expect(instantTop(await scrolls())).toBe(true);
-      // Clearing focus does not scroll the pane.
+      // Returning to all messages does not scroll the pane.
       const beforeClear = (await scrolls()).length;
-      await action(31).click();
-      await expect(category("Focus")).toHaveCount(0);
+      await page.getByRole("button", { name: "All messages", exact: true }).click();
+      await expect(category("Current")).toHaveCount(0);
       await expect(action(31)).toHaveAttribute("aria-pressed", "false");
       expect(await scrolls()).toHaveLength(beforeClear);
       // Focus is a view operation: attention and item revisions have not changed on disk.
       const saved = JSON.parse(await readFile(file, "utf8")).data.projects[0].todos;
       expect(saved.items).toEqual(items);
       await action(31).click();
-      await panel.getByRole("button", { name: "Unfocus to-do: Task 31" }).click();
+      await action(31).hover();
+      await panel.getByRole("button", { name: "All messages: Task 31" }).click();
       await expect(
         category("Needs attention").getByRole("button", { name: "Task 31", exact: true }),
       ).toBeFocused();
@@ -178,6 +179,7 @@ for (const reducedMotion of [false, true]) {
       // Dismiss with the pointer: the row moves sections without scrolling the pane or
       // touching the composer draft.
       const dismiss = panel.getByRole("button", { name: "Dismiss attention: Task 31" });
+      await action(31).hover();
       await dismiss.hover();
       await expect.poll(() => pane.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
       const top = await pane.evaluate((element) => element.scrollTop);
@@ -198,19 +200,20 @@ for (const reducedMotion of [false, true]) {
       const search = panel.getByRole("searchbox", { name: "Search to-dos" });
       await search.fill("Task 0");
       await expect(search).toBeFocused();
-      await expect(category("Focus").locator("[data-todo-id]")).toHaveCount(1);
+      await expect(category("Current").locator("[data-todo-id]")).toHaveCount(1);
       const afterFilter = await page.evaluate(() =>
         JSON.parse(document.body.dataset.todoAnimations ?? "[]"),
       );
       expect(afterFilter).toEqual([]);
       await search.clear();
       await expect(search).toBeFocused();
-      await panel.getByRole("button", { name: "Unfocus to-do: Task 0" }).click();
+      await action(0).hover();
+      await panel.getByRole("button", { name: "All messages: Task 0" }).click();
       await expect(
         category("Active").getByRole("button", { name: "Task 0", exact: true }),
       ).toBeFocused();
       await expect(
-        category("Active").getByRole("button", { name: "Focus to-do: Task 0", exact: true }),
+        category("Active").getByRole("button", { name: "Task 0", exact: true }),
       ).toHaveAttribute("aria-pressed", "false");
       expect(
         await app.evaluate(({ BrowserWindow }) =>

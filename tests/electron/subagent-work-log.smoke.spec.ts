@@ -379,7 +379,7 @@ test("opens retained historical subagent conversations at exact original respons
     const todos = page.getByRole("complementary", { name: "Workspace", exact: true });
     await todos.getByRole("button", { name: /^To-dos / }).click();
     // Focus is a row action; the row itself discloses inline details (3977f22d).
-    const todo = todos.getByRole("button", { name: "Focus to-do: Review joke", exact: true });
+    const todo = todos.getByRole("button", { name: "Review joke", exact: true });
     await todo.click();
     await expect(todo).toBeFocused();
     await expect(todo).toHaveAttribute("aria-pressed", "true");

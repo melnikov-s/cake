@@ -109,10 +109,12 @@ for (const theme of ["dark", "light"] as const)
         exact: true,
       });
       await expect(row).toBeInViewport();
-      await expect(row).toHaveAttribute("aria-expanded", "false");
+      await expect(
+        pane.getByRole("button", { name: "Details: Normalize default-branch worktree labels" }),
+      ).toHaveAttribute("aria-expanded", "false");
       await expect(
         pane.getByRole("button", {
-          name: "Focus to-do: Normalize default-branch worktree labels",
+          name: "Normalize default-branch worktree labels",
           exact: true,
         }),
       ).toHaveAttribute("aria-pressed", "false");

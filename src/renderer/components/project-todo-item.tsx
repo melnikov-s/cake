@@ -17,7 +17,7 @@ import { ProjectTodoAttentionEditor } from "./project-todo-attention-editor";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "./ai-elements/markdown";
 import { IconButton } from "@/components/ui/icon-button";
-import { PaperclipIcon, CloseIcon, ExpandIcon, LinkIcon } from "@/components/ui/icons";
+import { PaperclipIcon, CloseIcon, ChevronIcon, LinkIcon } from "@/components/ui/icons";
 import { ProjectTodoStateAction } from "./project-todo-state-action";
 import { ProjectTodoLabelPicker } from "./project-todo-label-picker";
 import { ProjectTodoStatusIndicator } from "./project-todo-status-indicator";
@@ -212,9 +212,8 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
       viewFocused={selected}
       aria-busy={store.busy}
       actionProps={{
-        "data-slot": "todo-disclosure",
-        "aria-expanded": expanded,
-        "aria-controls": detailsId,
+        "data-slot": "todo-conversation",
+        "aria-pressed": selected,
         "aria-label": item.title,
         "aria-describedby":
           [projects.length ? projectsId : undefined, latestUpdate ? updateId : undefined]
@@ -227,7 +226,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
         onBlur: projectTooltip.hide,
         "aria-disabled": false,
       }}
-      onClick={() => store.toggleItemExpanded(item.id)}
+      onClick={() => store.openConversation(item)}
       className={cn(
         "relative -mx-2 grid w-[calc(100%+1rem)] items-start gap-x-2.5 gap-y-0 rounded-lg px-2 py-2 text-sm leading-5 [&>button:first-child]:col-start-2 [&>button:first-child]:row-start-1 [&>button:first-child]:items-start [@media(pointer:coarse)]:[&>button:first-child]:pt-3 [&>[data-slot=nav-trailing]]:col-start-1 [&>[data-slot=nav-trailing]]:row-start-1 [&_a>svg]:hidden",
         "grid-cols-[auto_minmax(0,1fr)] [@media(pointer:coarse)]:grid-cols-[auto_minmax(0,1fr)_auto]",
@@ -297,15 +296,16 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
           )}
         >
           <IconButton
-            data-slot="todo-focus"
+            data-slot="todo-disclosure"
             iconSize="inline"
             className={cn("size-6 [@media(pointer:coarse)]:size-11", hoverActionClassName)}
-            tooltip={`Focus to-do: ${item.title}`}
+            tooltip={`Details: ${item.title}`}
             wrapTooltip
-            aria-pressed={selected}
-            onClick={() => store.toggleFocus(item)}
+            aria-expanded={expanded}
+            aria-controls={detailsId}
+            onClick={() => store.toggleItemExpanded(item.id)}
           >
-            <ExpandIcon />
+            <ChevronIcon className={cn(!expanded && "-rotate-90")} />
           </IconButton>
           <ProjectTodoStateAction
             item={item}
@@ -329,11 +329,11 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
             <IconButton
               iconSize="inline"
               className={cn("size-6 [@media(pointer:coarse)]:size-11", hoverActionClassName)}
-              tooltip={`${selected ? "Unfocus to-do" : "Dismiss attention"}: ${item.title}`}
+              tooltip={`${selected ? "All messages" : "Dismiss attention"}: ${item.title}`}
               disabled={!selected && store.busy}
               onClick={(event) => {
                 event.stopPropagation();
-                if (selected) store.unfocus(item);
+                if (selected) store.leaveConversation(item);
                 else void store.dismissAttention(item);
               }}
             >
@@ -355,7 +355,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
               !expanded && "line-clamp-2",
             )}
             onClick={(event) => {
-              // A description link navigates; it never also toggles the card.
+              // A description link navigates; it never also opens the conversation.
               if (event.target instanceof Element && event.target.closest("a"))
                 event.stopPropagation();
             }}

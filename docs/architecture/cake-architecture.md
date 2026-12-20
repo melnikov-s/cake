@@ -106,7 +106,7 @@ projections needed by a surface. References do not transfer ownership.
   6. The reader scrolling back to the very end, explicit bottom navigation or an
      accepted composer Enter resumes following; the list's own corrections never do.
      Earlier history pages load on the reader's approach to the top, or to retrieve
-     the complete conversation for an explicitly focused to-do. Rules
+     the complete conversation for an open to-do. Rules
      are verified in `tests/electron/transcript-follow.smoke.spec.ts`. Do not add
      another scroll writer or compensate layout outside the list.
 - Regular-Pi display history is the complete active branch from
@@ -570,8 +570,7 @@ is a refactoring signal, not precedent.
   workspace. Existing Workspace operations select Todos/Sessions there, and closing
   that content returns to Chat. Each owning
   Project's permanent `ProjectTodosStore` remains stable while workers or secondary
-  conversations are focused. Explicit reply context attaches to the actually focused
-  ChatStore through its existing composer; view focus never attaches context. Actual new Project Sessions get one linked item at
+  conversations are focused. Explicit to-do replies use the owning permanent chat's composer. Actual new Project Sessions get one linked item at
   start/child/fork boundaries, idempotent by canonical session identity. Agent guidance
   requires an item for building work, multi-step investigations or research, brainstorms the
   user wants to revisit and pending user decisions, but not for one-shot lookups or quick
@@ -600,7 +599,7 @@ is a refactoring signal, not precedent.
   flagged), Ready to Merge (structured linked-session readiness), Active, Snoozed, Done.
   Needs attention shows expanded only when its filtered list is nonempty; when empty, its
   heading, count and section spacing/divider are omitted. The other sections collapse independently. It presents the human action first, with quieter task identity and clickable
-  work/source links, no attention bell. Row selection focuses the transcript view, never outgoing context.
+  work/source links, no attention bell. Row selection opens the conversation and sets the target for new submissions.
   Explicit to-do mutations own human-request attention; background description refresh stays description-only.
   Report arrival alone never flags attention. A separate backend projection surfaces outstanding
   delegated completion on its linked to-do: validated readiness that will not land automatically,
@@ -668,26 +667,27 @@ is a refactoring signal, not precedent.
   (revision and user/agent/sessions source). Requesting `done` on a done item is a no-op
   for state; a stale `done` edit whose only intervening change was that completion
   still applies its other fields, while any other intervening edit stays a revision
-  conflict. Transcript view focus is window-local and survives closing the To-do panel;
-  explicit unfocus/clear or removal of the item ends it. A strong accent ring and tinted
-  highlight identify focused to-do rows and the To-do toolbar button (including its count),
-  even with the panel closed. Linked session/worker rows retain the quieter association
+  conflict. The open to-do conversation is window-local and survives closing the To-do panel;
+  switching, All messages or removal of the item ends it. A strong accent ring and tinted
+  highlight identify the selected row. The conversation header names the to-do and offers
+  All messages even with the panel closed. Linked session/worker rows retain the quieter association
   cue while that Project Chat is the focused conversation. These cues are distinct from
-  keyboard focus, attention and navigation selection and never wake work. Explicit task
-  focus reveals the latest attributed transcript message through shared message navigation;
+  keyboard focus, attention and navigation selection and never wake work. Opening a to-do
+  reveals the latest attributed transcript message through shared message navigation;
   background updates and composer focus never repeat the navigation.
   User context deltas coalesce in the Project record; read-only send preparation copies
   them into the existing recoverable input. A bound receipt is acknowledged only after
   Pi Durable has placed that input in originals, not on preparation or queue admission.
   Newer concurrent edits invalidate an older receipt and remain pending (at-least-once
-  context delivery, not exactly-once prose). View focus is excluded from these reminders and
-  the system baseline; submitting a message never consumes focus. Message replies and the
+  context delivery, not exactly-once prose). Conversation selection is excluded from these reminders and
+  the system baseline. Each submitted input captures its own task. Message replies and the
   to-do row's reply action both add ordinary text attachments through the shared composer.
   The existing attachment preview, removal, submission snapshot, queue and failure restoration
   own their lifecycle, including normal attachment access. To-do attachments quote their
-  identity, scope and item snapshot; no persistent selection reminder or parallel context
-  queue is involved. Changing focus or editing the live to-do cannot rewrite draft or
-  submitted context. A bounded baseline in Project Chat’s live system context also survives
+  identity, scope and item snapshot. Only the originating UI action supplies the draft's
+  chat-scoped reply target, never the attachment name or contents. Removing that attachment
+  removes its target. The open conversation wins; otherwise conflicting explicit targets
+  leave the turn unassigned. Changing selection cannot rewrite an admitted turn. A bounded baseline in Project Chat’s live system context also survives
   recreation/reset.
   Permanent Project Chat and Cake Chat group contiguous related conversation with a margin
   rail, labeling task switches rather than every message. A → B → A labels A again on return.
@@ -702,13 +702,17 @@ is a refactoring signal, not precedent.
   classifier, classification-only tool round, extra inference, duplicate history payload
   or per-turn full-list fetch. Existing baseline/reminders and normal creation-tool results
   supply identities, including to-dos created during the response.
-  Attached reply context is evidence, never an automatic assignment. Opening Needs Attention,
-  however, explicitly selects that existing task: the next human input captures its ID in the
+  Opening a row assigns every submission there to that task, regardless of subject.
+  From All messages, an explicit reply to one task or an attributed message assigns just that turn.
+  Draft attachments carry UI identity separately from text. Multiple targets outside a selection
+  remain unassigned. Durable validates the active target in its chat at admission, then projects
+  its identity from the original before streaming. It does not inherit this choice on later turns.
+  Opening Needs Attention uses a different handoff: the next human input captures its ID in the
   durable input envelope and is assigned directly before response streaming, without attribution
   inference or to-do creation/title generation. Model-requested `todos.create` is rejected for
   that selected message. Subsequent coherent follow-ups retain the context; a valid prefix with
   `newTopic: true` permits a deliberate user topic transition and ends the handoff. A newer
-  attention selection replaces it. View focus and incoming reports do neither. Admission recovers
+  attention selection replaces it. Incoming reports do neither. Admission recovers
   context from queued inputs and originals, so withdrawal, queue edits, steering and restart need
   no parallel selection store; late results can only settle their own input, not a newer selection.
   Without this handoff, genuine topic switches choose another identity or none, and returning
@@ -727,9 +731,10 @@ is a refactoring signal, not precedent.
   Original-history projection gives every answering assistant message the preceding human input's
   identity, including live previews and page edges. Pi's model-input boundaries, not visual grouping,
   determine ownership: new human, automatic and incoming session/subagent inputs stop inheritance;
-  display-only source cards do not assign identity. Focus still matches explicit per-message identity
-  or exact source links, never a source session or neighboring UI row. Explicit Focus pages earlier
-  originals even when recent matches exist, and only declares no matches after history is exhausted.
+  display-only source cards do not assign identity. The filtered conversation matches explicit per-message identity
+  or exact source links, never a source session or neighboring UI row. It checks earlier
+  originals even when recent matches exist, offers Show more only for confirmed older matches,
+  and only declares no matches after history is exhausted.
   The static instruction changes the system prefix once on deployment; per-input UUID
   markers are stable across tool rounds and later requests. Prefixes add generation tokens;
   removing metadata from subsequent context may invalidate the cached suffix beginning there.

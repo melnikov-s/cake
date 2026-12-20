@@ -93,7 +93,7 @@ export const ProjectTodosPanel = observer(function ProjectTodosPanel({
     const entryByItem = new Map(group.entries.map((entry) => [entry.item, entry]));
     const classified = store.classifyItems(group.entries.map(({ item }) => item));
     const sections: Section[] = [
-      { key: "focus", title: "Focus", items: classified.focused, open: true },
+      { key: "focus", title: "Current", items: classified.focused, open: true },
       { key: "attention", title: "Needs attention", items: classified.attention, open: true },
       {
         key: "ready",
@@ -199,13 +199,7 @@ export const ProjectTodosPanel = observer(function ProjectTodosPanel({
             request.focus &&
             (document.activeElement === focusOwner || document.activeElement === document.body)
           ) {
-            const slot =
-              focusOwner instanceof HTMLElement &&
-              focusOwner.dataset.slot === "todo-focus" &&
-              focusOwner.closest<HTMLElement>("[data-todo-id]")?.dataset.todoId === request.id
-                ? "todo-focus"
-                : "todo-disclosure";
-            element.querySelector<HTMLButtonElement>(`[data-slot="${slot}"]`)?.focus({
+            element.querySelector<HTMLButtonElement>('[data-slot="todo-conversation"]')?.focus({
               preventScroll: true,
             });
           }

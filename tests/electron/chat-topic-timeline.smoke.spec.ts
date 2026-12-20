@@ -141,11 +141,12 @@ test("Project Chat ticks jump to each A → B → A passage without moving on re
     ).toBeVisible();
 
     await page.setViewportSize({ width: 1440, height: 1050 });
-    await transcript
-      .getByRole("button", { name: "Focus to-do: Restore focus when Workspace closes" })
+    await page
+      .getByRole("complementary", { name: "Workspace" })
+      .getByRole("button", { name: "Restore focus when Workspace closes", exact: true })
       .click();
     await expect(timeline).toHaveCount(0);
-    await page.getByRole("button", { name: "Clear to-do focus", exact: true }).click();
+    await page.getByRole("button", { name: "All messages", exact: true }).click();
     await expect(marks).toHaveCount(3);
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     // Leave the dynamic project sidebar; it intentionally overlays this gutter on hover.

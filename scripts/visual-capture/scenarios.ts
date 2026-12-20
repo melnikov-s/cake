@@ -3451,9 +3451,9 @@ const projectChatTodos: VisualCaptureScenario = {
       await page.locator('[data-slot="shell-workspace-toggle"]').click();
     await workspace.getByRole("button", { name: /^To-dos / }).click();
     await expect(workspace).toBeVisible();
-    // Focus is a window-local overlay. Establish it through the user action.
+    // Open the window-local conversation through its row.
     const selected = workspace.getByRole("button", {
-      name: "Focus to-do: Startup investigation",
+      name: "Startup investigation",
       exact: true,
     });
     // The row action pill accepts pointer events only while hovered or focused.
@@ -3461,6 +3461,9 @@ const projectChatTodos: VisualCaptureScenario = {
     await selected.click();
     await expect(selected).toHaveAttribute("aria-pressed", "true");
     if (state === "reply-context") {
+      await workspace
+        .getByRole("button", { name: "Improve project navigation", exact: true })
+        .hover();
       await page
         .getByRole("button", {
           name: "Attach to-do as context: Improve project navigation",
@@ -3477,14 +3480,12 @@ const projectChatTodos: VisualCaptureScenario = {
     }
     if (state === "multi-focus") {
       await workspace
-        .getByRole("button", { name: "Focus to-do: Improve project navigation", exact: true })
+        .getByRole("button", { name: "Improve project navigation", exact: true })
         .click();
-      await expect(page.locator('[data-todo-id][data-todo-section="Focus"]')).toHaveCount(1);
+      await expect(page.locator('[data-todo-id][data-todo-section="Current"]')).toHaveCount(1);
     }
     if (state === "unselected" || state === "empty")
-      await page
-        .getByRole("button", { name: "Unfocus to-do: Startup investigation", exact: true })
-        .click();
+      await page.getByRole("button", { name: "All messages", exact: true }).click();
     if (state === "empty") {
       const panel = workspace;
       await panel.getByRole("button", { name: "Mark done: Startup investigation" }).click();
@@ -3500,9 +3501,10 @@ const projectChatTodos: VisualCaptureScenario = {
       await page.getByRole("menuitemradio", { name: "Feature", exact: true }).click();
       const label = row.getByRole("button", { name: /Current label: Feature/ });
       await expect(label).toHaveAttribute("aria-expanded", "false");
-      await expect(
-        row.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }),
-      ).toHaveAttribute("aria-pressed", "false");
+      await expect(row.getByRole("button", { name: `${title}`, exact: true })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
       await page.waitForFunction(() => document.fonts.status === "loaded");
       if (state === "label-hover") {
         await label.hover();
@@ -3536,7 +3538,7 @@ const projectChatTodos: VisualCaptureScenario = {
     if (state === "links-hover") await report.hover();
     if (state === "links-focus") {
       await page
-        .getByRole("button", { name: "Unfocus to-do: Startup investigation", exact: true })
+        .getByRole("button", { name: "All messages: Startup investigation", exact: true })
         .focus();
       await page.keyboard.press("Tab");
       await expect(report).toBeFocused();
@@ -3834,7 +3836,7 @@ const projectChatAttention: VisualCaptureScenario = {
       ).toHaveCSS("opacity", "1");
       await expect(
         row.getByRole("button", {
-          name: `${focused ? "Unfocus to-do" : "Dismiss attention"}: ${title}`,
+          name: `${focused ? "All messages" : "Dismiss attention"}: ${title}`,
         }),
       ).toHaveCSS("opacity", "1");
     }
@@ -4072,7 +4074,7 @@ const projectChatTaskRails: VisualCaptureScenario = {
       );
       if (state === "focused" || state === "focused-return") {
         await pane.getByRole("button", { name: taskTitle, exact: true }).click();
-        await expect(page.getByRole("button", { name: "Clear to-do focus" })).toBeVisible();
+        await expect(page.getByRole("button", { name: "All messages", exact: true })).toBeVisible();
         await transcript.evaluate((element) => {
           element.scrollTop = 0;
         });
@@ -4160,7 +4162,7 @@ const compactTodoResponses: VisualCaptureScenario = {
       ).toBeVisible();
       await expect(row).toHaveAttribute("aria-expanded", "true");
       await expect(
-        workspace.getByRole("button", { name: "Focus to-do: Improve project navigation" }),
+        workspace.getByRole("button", { name: "Improve project navigation", exact: true }),
       ).toHaveAttribute("aria-pressed", "false");
     } else {
       const disclosure = page.locator('[data-slot="task-section-disclosure"]').last();
@@ -7582,9 +7584,10 @@ const sessionUpdateSpacingScenario: VisualCaptureScenario = {
         );
         await expect(todo).toBeVisible();
         // Revealing a linked to-do does not focus it; Focus is its row action (3977f22d).
-        await expect(
-          todo.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }),
-        ).toHaveAttribute("aria-pressed", "false");
+        await expect(todo.getByRole("button", { name: `${title}`, exact: true })).toHaveAttribute(
+          "aria-pressed",
+          "false",
+        );
         await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
       }
       const link = batch.getByRole("link", { name: "Open session", exact: true }).nth(index);

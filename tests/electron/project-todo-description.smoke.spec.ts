@@ -102,15 +102,17 @@ test("one latest update expands inline; the existing dot and independent row act
     const marker = row.locator('[data-slot="nav-trailing"]').getByRole("img", { name: "Open" });
     const dot = marker.locator("span");
     const preview = row.locator('[data-slot="todo-description"]');
-    const legacyTitle = panel.getByRole("button", { name: "Additional task 0", exact: true });
-    const legacyPreview = legacyTitle.locator("..").locator('[data-slot="todo-description"]');
+    const legacyTitle = panel.getByRole("button", {
+      name: "Details: Additional task 0",
+      exact: true,
+    });
+    const legacyPreview = legacyTitle
+      .locator("xpath=ancestor::*[@data-todo-id]")
+      .locator('[data-slot="todo-description"]');
     const isClipped = (element: Element) => element.scrollHeight > element.clientHeight;
     const report = row.getByRole("link", { name: "Exact investigation report", exact: true });
     const actions = row.locator('[data-slot="todo-actions"]');
-    const focus = actions.getByRole("button", {
-      name: "Focus to-do: Fix report-card source names",
-      exact: true,
-    });
+    const details = actions.getByRole("button", { name: "Details: Fix report-card source names" });
     const done = actions.getByRole("button", { name: "Mark done: Fix report-card source names" });
     const attach = actions.getByRole("button", {
       name: "Attach to-do as context: Fix report-card source names",
@@ -128,13 +130,13 @@ test("one latest update expands inline; the existing dot and independent row act
     await expect(marker.locator("[data-session-label-color]")).toHaveCount(0);
     await expect(labelPicker.getByText("Research", { exact: true })).toBeVisible();
     await expect(labelPicker.locator("[data-session-label-color]")).toHaveCount(1);
-    await expect(title).toHaveAttribute("aria-expanded", "false");
+    await expect(details).toHaveAttribute("aria-expanded", "false");
     await expect(preview).toHaveCount(1);
     await expect(preview).toHaveText(renderedDescription);
     await expect(preview.getByRole("link", { name: "#2486609", exact: true })).toBeVisible();
     await expect(preview.locator("code")).toHaveText("ba24be3c");
-    await expect(preview).toHaveCSS("-webkit-line-clamp", "4");
-    await expect.poll(() => preview.evaluate(isClipped)).toBe(false);
+    await expect(preview).toHaveCSS("-webkit-line-clamp", "2");
+    await expect.poll(() => preview.evaluate(isClipped)).toBe(true);
     await expect.poll(() => legacyPreview.evaluate(isClipped)).toBe(true);
     await legacyTitle.press("Enter");
     await expect(legacyTitle).toHaveAttribute("aria-expanded", "true");
@@ -147,12 +149,12 @@ test("one latest update expands inline; the existing dot and independent row act
 
     await page.getByRole("combobox", { name: "Message Project Chat" }).focus();
     await page.mouse.move(1, 1);
-    await expect(focus).toHaveCSS("opacity", "0");
+    await expect(details).toHaveCSS("opacity", "0");
     const before = await row.boundingBox();
     await title.hover();
     await expect(done).toHaveCSS("opacity", "1");
     await expect(attach).toHaveCSS("opacity", "1");
-    await expect(focus).toHaveCSS("opacity", "1");
+    await expect(details).toHaveCSS("opacity", "1");
     // Wait past the removed description hover delay, then check the portaled tooltip.
     await page.waitForTimeout(250);
     await expect(
@@ -160,18 +162,18 @@ test("one latest update expands inline; the existing dot and independent row act
     ).toHaveCount(0);
     await expect(title).not.toHaveAttribute("title");
     expect(await row.boundingBox()).toEqual(before);
-    await focus.hover();
+    await details.hover();
     await expect(
-      page.getByRole("tooltip", { name: "Focus to-do: Fix report-card source names" }),
+      page.getByRole("tooltip", { name: "Details: Fix report-card source names" }),
     ).toBeVisible();
 
-    // Click the description's prose, not its link.
-    await preview.click({ position: { x: 2, y: 2 } });
-    await expect(title).toHaveAttribute("aria-expanded", "true");
-    await expect(title).toBeFocused();
-    await expect(focus).toHaveAttribute("aria-pressed", "false");
+    await details.click();
+    await expect(details).toHaveAttribute("aria-expanded", "true");
+    await expect(details).toBeFocused();
+    await expect(title).toHaveAttribute("aria-pressed", "false");
     await expect(preview).toHaveCSS("-webkit-line-clamp", "none");
     await expect(preview.locator("p")).toHaveText(renderedDescription);
+    await expect.poll(() => preview.evaluate(isClipped)).toBe(false);
     await expect(preview).toHaveCount(1);
     await expect(row.getByText(/Report ready for review/)).toHaveCount(0);
     await expect(report).toBeVisible();
@@ -182,39 +184,41 @@ test("one latest update expands inline; the existing dot and independent row act
     const menu = page.getByRole("menu", { name: "Choose label" });
     await expect(menu).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(title).toHaveAttribute("aria-expanded", "true");
-    await expect(focus).toHaveAttribute("aria-pressed", "false");
+    await expect(details).toHaveAttribute("aria-expanded", "true");
+    await expect(title).toHaveAttribute("aria-pressed", "false");
     await title.press("Shift+F10");
     await expect(
       page.getByRole("menu", { name: "Actions for Fix report-card source names" }),
     ).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(title).toHaveAttribute("aria-expanded", "true");
+    await expect(details).toHaveAttribute("aria-expanded", "true");
 
-    await title.press("Space");
-    await expect(title).toHaveAttribute("aria-expanded", "false");
+    await details.press("Space");
+    await expect(details).toHaveAttribute("aria-expanded", "false");
     await expect(report).toHaveCount(0);
     await row
       .getByRole("button", { name: "Show 1 link for Fix report-card source names", exact: true })
       .click();
     await expect(report).toBeVisible();
-    await expect(title).toHaveAttribute("aria-expanded", "false");
-    await expect(preview).toHaveCSS("-webkit-line-clamp", "4");
+    await expect(details).toHaveAttribute("aria-expanded", "false");
+    await expect(preview).toHaveCSS("-webkit-line-clamp", "2");
     await row
       .getByRole("button", { name: "Hide 1 link for Fix report-card source names", exact: true })
       .click();
     await expect(report).toHaveCount(0);
 
-    await focus.press("Enter");
-    await expect(focus).toHaveAttribute("aria-pressed", "true");
-    await expect(focus).toBeFocused();
-    await expect(title).toHaveAttribute("aria-expanded", "false");
     await title.press("Enter");
-    await expect(title).toHaveAttribute("aria-expanded", "true");
-    await expect(focus).toHaveAttribute("aria-pressed", "true");
-    await focus.press("Space");
-    await expect(focus).toHaveAttribute("aria-pressed", "false");
-    await expect(title).toHaveAttribute("aria-expanded", "true");
+    await expect(title).toHaveAttribute("aria-pressed", "true");
+    await expect(title).toBeFocused();
+    await expect(details).toHaveAttribute("aria-expanded", "false");
+    await details.press("Enter");
+    await expect(details).toHaveAttribute("aria-expanded", "true");
+    await expect(title).toHaveAttribute("aria-pressed", "true");
+    await row
+      .getByRole("button", { name: "All messages: Fix report-card source names" })
+      .press("Space");
+    await expect(title).toHaveAttribute("aria-pressed", "false");
+    await expect(details).toHaveAttribute("aria-expanded", "true");
     expect(errors).toEqual([]);
   } finally {
     await app?.close();

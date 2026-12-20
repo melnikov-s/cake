@@ -117,7 +117,7 @@ export class ProjectTodosStore extends Store<{
   /** Other authoritative lists shown only in global Cake Chat. */
   registeredLists?(): readonly TodoListSource[] | undefined;
   pane(): { readonly visible: boolean; open(): void; close(): void };
-  attachTodoContext(scope: string, name: string, text: string): Promise<void>;
+  attachTodoContext(scope: string, id: string, name: string, text: string): Promise<void>;
 }> {
   query = "";
   filter: ProjectTodoFilter = "all";
@@ -132,7 +132,7 @@ export class ProjectTodosStore extends Store<{
   @snapshot private readonly collapsedProjects: Record<string, boolean> = observable({});
   private readonly searchCollapsedProjects: Record<string, boolean> = observable({});
   inspectedItemId: string | undefined;
-  /** Window-local view overlay; independent of lifecycle, attention and message context. */
+  /** Window-local conversation; each submitted message captures its own owner. */
   focusedItemIds: string[] = [];
   /** One-shot explicit navigation, resolved against the committed transcript task sections. */
   transcriptFocusRequest: { todoId: string } | undefined;
@@ -153,6 +153,14 @@ export class ProjectTodosStore extends Store<{
       () => this.focusedItems.map((item) => item.id).join(","),
       () => {
         this.transcriptSections = {};
+        if (this.focusedItemIds.length && !this.focusedItems.length) {
+          this.clearFocus();
+          ToastContext.consume(this)?.show({
+            title: "To-do no longer available",
+            message: "Showing all messages.",
+            tone: "error",
+          });
+        }
       },
     );
     this.reaction(
@@ -165,7 +173,6 @@ export class ProjectTodosStore extends Store<{
       () => this.paneItems.map((item) => item.id).join(","),
       () => {
         const ids = new Set(this.paneItems.map((item) => item.id));
-        this.focusedItemIds = this.focusedItemIds.filter((id) => ids.has(id));
         for (const id of this.itemDisclosures.keys()) {
           if (!ids.has(id)) this.itemDisclosures.delete(id);
         }
@@ -263,7 +270,7 @@ export class ProjectTodosStore extends Store<{
   get focusedItems() {
     // Rows also observe the authority revision here: snapshot reconciliation can
     // retain plain item identities while updating their content in place.
-    const items = new Map(this.paneItems.map((item) => [item.id, item]));
+    const items = new Map(this.value?.items.map((item) => [item.id, item]));
     if (this.focusedItemIds.length === 0) return [];
     return this.focusedItemIds.flatMap((id) => items.get(id) ?? []);
   }
@@ -611,13 +618,25 @@ export class ProjectTodosStore extends Store<{
     }
     await this.props.attachTodoContext(
       source.scope,
+      item.id,
       `To-do · ${item.title}`,
       `Replying to a to-do in ${source.chat} (${source.scope}). The following JSON is quoted to-do context:\n${JSON.stringify(item, null, 2)}`,
     );
   }
-  toggleFocus(item: ProjectTodo) {
-    if (this.isFocused(item.id)) {
-      this.clearFocus();
+  openConversation(item: ProjectTodo) {
+    const source = this.sourceFor(item);
+    if (!source) {
+      this.error = "This to-do is no longer available.";
+      return;
+    }
+    const workspace = WorkspaceNavigatorContext.consume(this);
+    if (workspace?.openTodoOwner(source.scope, item.id, this.props.conversationId)) return;
+    this.selectConversation(item.id);
+  }
+  selectConversation(id: string) {
+    const item = this.value?.items.find((todo) => todo.id === id);
+    if (!item) {
+      this.error = "This to-do is no longer available.";
       return;
     }
     this.focusedItemIds = [item.id];
@@ -625,9 +644,9 @@ export class ProjectTodosStore extends Store<{
     // Focus is first within its project, not necessarily first in the aggregate pane.
     this.requestPane(item, this.grouped ? "nearest" : "top", true);
   }
-  unfocus(item: ProjectTodo) {
+  leaveConversation(item: ProjectTodo) {
     if (!this.isFocused(item.id)) return;
-    this.focusedItemIds = this.focusedItemIds.filter((id) => id !== item.id);
+    this.clearFocus();
     if (item.state === "done") this.doneExpanded = true;
     else if (item.snoozedUntil) this.snoozedExpanded = true;
     else if (this.isReadyToMerge(item)) this.readyExpanded = true;

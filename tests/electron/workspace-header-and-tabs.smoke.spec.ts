@@ -387,13 +387,13 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     await expect(composer).toHaveValue("Keep this Project Chat draft");
     await todos.click();
     await expect(workspace.getByRole("button", { name: item.title, exact: true })).toBeVisible();
-    await workspace.getByRole("button", { name: `Focus to-do: ${item.title}` }).press("Enter");
+    await workspace.getByRole("button", { name: item.title, exact: true }).press("Enter");
     const pane = page.locator('[data-slot="session-pane"]');
     const focusBar = pane.locator('[data-slot="selection-bar"]');
     await expect(focusBar).toContainText(item.title);
     expect((await focusBar.boundingBox())!.y).toBe((await pane.boundingBox())!.y);
     await screenshot("workspace-chat-todo-focus.png");
-    await focusBar.getByRole("button", { name: "Clear to-do focus" }).click();
+    await focusBar.getByRole("button", { name: "All messages" }).click();
     await expect(focusBar).toHaveCount(0);
     const stored = JSON.parse(await readFile(applicationFile, "utf8")).data.projects[0];
     expect(stored.todos.items[0]).toMatchObject(item);

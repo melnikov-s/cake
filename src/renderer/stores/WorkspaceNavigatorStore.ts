@@ -1,3 +1,5 @@
+import { isCakeChatTodoScope } from "../../contracts/projects/project-todos";
+import { workspaceAccessoryOverlays } from "../lib/phone-layout";
 import { Store, snapshot } from "r-state-tree";
 import { MIN_WORKSPACE_PANEL_WIDTH } from "../lib/workspace-panel-geometry";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
@@ -18,7 +20,8 @@ export class WorkspaceNavigatorStore extends Store<{
   activeSessionId(): string | undefined;
   cakeChat(): CakeChatCollectionStore;
   todoLayout?(): TodoListLayout;
-  attachTodoContext(scope: string, name: string, text: string): Promise<void>;
+  openProjectTodo(scope: string, id: string): Promise<boolean>;
+  attachTodoContext(scope: string, id: string, name: string, text: string): Promise<void>;
   companionSession():
     | {
         presentationMode: ProjectSessionPresentationMode;
@@ -184,8 +187,23 @@ export class WorkspaceNavigatorStore extends Store<{
     else this.chatWidth = preferred;
   }
 
-  attachTodoContext(scope: string, name: string, text: string) {
-    return this.props.attachTodoContext(scope, name, text);
+  attachTodoContext(scope: string, id: string, name: string, text: string) {
+    return this.props.attachTodoContext(scope, id, name, text);
+  }
+
+  /** Rows in the global list or beside a Project Session belong to their own Project Chat. */
+  openTodoOwner(scope: string, id: string, conversationId?: string) {
+    const active = this.props.activeSessionId();
+    if (
+      !isCakeChatTodoScope(scope) &&
+      (conversationId === CAKE_CHAT_SESSION_ID || (active && active !== conversationId))
+    ) {
+      void this.props.openProjectTodo(scope, id);
+      return true;
+    }
+    if (this.inCompanion) this.showChat();
+    else if (workspaceAccessoryOverlays()) this.close();
+    return false;
   }
 
   todoPane(sessionId: string) {

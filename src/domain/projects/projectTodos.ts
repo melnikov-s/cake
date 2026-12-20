@@ -801,7 +801,7 @@ export const mutateUser = Effect.fn("ProjectTodos.mutateUser")(function* (
       )
     )
       return Effect.fail(error("Select an active to-do in this list"));
-    // View focus is presentation, never context for an outgoing message.
+    // The saved list selection is separate from a composer’s per-message assignment.
     return Effect.succeed({ ...value, selectedId: input.selectedId });
   });
 });

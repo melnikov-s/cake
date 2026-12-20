@@ -7,6 +7,7 @@ export const ProjectSessionNavigationContext =
     Pick<
       ProjectWorkbenchStore,
       | "activeSessionId"
+      | "integrationUnavailable"
       | "openSession"
       | "showLoadedSession"
       | "startNewSession"

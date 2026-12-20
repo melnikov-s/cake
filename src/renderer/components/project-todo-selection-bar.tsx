@@ -10,27 +10,23 @@ export const ProjectTodoSelectionBar = observer(function ProjectTodoSelectionBar
 }: {
   todos: ProjectTodosStore;
 }) {
-  const focused = todos.focusedItems;
-  if (focused.length === 0) return null;
-  const done = focused.length === 1 && focused[0]!.state === "done";
+  const item = todos.focusedItems[0];
+  if (!item) return null;
+  const done = item.state === "done";
   return (
     <SelectionBar
-      label={focused.length === 1 ? "Focused to-do:" : "Focused to-dos:"}
+      label="To-do:"
       status={
-        focused.length === 1 && (
-          <span
-            role="img"
-            aria-label={done ? "Done" : "Open"}
-            className={cn("flex shrink-0 text-muted-foreground", done && "text-success")}
-          >
-            <IconSizeProvider size="inline">
-              {done ? <CheckIcon /> : <CircleIcon />}
-            </IconSizeProvider>
-          </span>
-        )
+        <span
+          role="img"
+          aria-label={done ? "Done" : "Open"}
+          className={cn("flex shrink-0 text-muted-foreground", done && "text-success")}
+        >
+          <IconSizeProvider size="inline">{done ? <CheckIcon /> : <CircleIcon />}</IconSizeProvider>
+        </span>
       }
-      title={focused.map((item) => item.title).join(", ")}
-      clearLabel="Clear to-do focus"
+      title={item.title}
+      clearLabel="All messages"
       onClear={() => todos.clearFocus()}
     />
   );

@@ -312,6 +312,14 @@ export async function readDurableOriginalPage(
       )
         return input.responseMode === "voice" ? { backgroundInputId: entryId } : {};
       const attribution = attributions[entryId];
+      // The original is visible before provider preparation creates the attribution doc.
+      // Settled metadata still allows explicit historical corrections.
+      if (
+        !attribution &&
+        input.internal?._tag === "UserWithReminders" &&
+        input.internal.selectedTodoId !== undefined
+      )
+        return { taskTodoId: input.internal.selectedTodoId };
       return attribution?.pending || (!attribution && input.attribution)
         ? { taskAttributionPending: true as const }
         : attribution
