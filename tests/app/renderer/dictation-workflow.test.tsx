@@ -1944,6 +1944,15 @@ describe("Dictation writing-field workflow", () => {
     expect(meter()).toBeNull();
   });
 
+  it("keeps voice enrollment in settings while composer dictation is active", async () => {
+    using fixture = renderDictation();
+    await fixture.user.click(mode());
+    await fixture.user.click(message());
+    listening();
+    const enrollment = screen.getByRole("button", { name: "Add voice sample" });
+    expect(enrollment.closest("#setting-dictation-voices")).not.toBeNull();
+  });
+
   it("shows the composer indicator while its field listens, including after a silent blur", async () => {
     using fixture = renderDictation();
     await fixture.user.click(mode());

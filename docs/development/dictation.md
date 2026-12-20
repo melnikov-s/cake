@@ -29,8 +29,8 @@ pages, widgets or OS-wide typing. It requires Apple Silicon and macOS 14+.
 
 ### Allowed voices
 
-Open **Settings → Voice & Dictation → Allowed voices** or **Add voice sample**
-from the dictation controls. Install Parakeet first. Record **one** 2–8 second example
+Install Parakeet, then open **Settings → Voice & Dictation → Allowed voices**
+and choose **Add voice sample**. Record **one** 2–8 second example
 in a quiet room with the TV off. Speak naturally; the suggested sentence is optional.
 Save to enable it. For another speaking style, microphone distance or consenting person,
 add another sample. After a miss, record a new example without the competing sound.

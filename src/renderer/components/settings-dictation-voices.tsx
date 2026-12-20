@@ -1,9 +1,7 @@
-import { useEffect, useState } from "react";
-import { observer, useOptionalStore } from "r-state-tree/react";
-import { DictationStore } from "../stores/DictationStore";
+import { useEffect } from "react";
+import { observer } from "r-state-tree/react";
 import type { DictationVoicesStore } from "../stores/DictationVoicesStore";
 import { Button } from "./ui/button";
-import { DialogBackdrop, DialogContent } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
 import { Switch } from "./ui/switch";
@@ -204,45 +202,5 @@ export const SettingsDictationVoices = observer(function SettingsDictationVoices
         </p>
       )}
     </div>
-  );
-});
-
-/** Keep the draft and chat mounted while recording a fresh example after a miss. */
-export const ComposerVoiceSample = observer(function ComposerVoiceSample() {
-  const store = useOptionalStore(DictationStore);
-  const [open, setOpen] = useState(false);
-  if (!store?.enabled) return null;
-  const close = () => {
-    if (!store.voices.busy) setOpen(false);
-  };
-  return (
-    <>
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={() => {
-          setOpen(true);
-          void store.voices.add();
-        }}
-      >
-        Add voice sample
-      </Button>
-      {open && (
-        <DialogBackdrop
-          aria-label="Allowed voices"
-          onClose={close}
-          onKeyDown={(event) => event.stopPropagation()}
-        >
-          <DialogContent className="max-h-[90vh] overflow-y-auto p-2">
-            <SettingsDictationVoices store={store.voices} />
-            <div className="flex justify-end px-3.5 pb-2">
-              <Button size="sm" disabled={store.voices.busy} onClick={close}>
-                Done
-              </Button>
-            </div>
-          </DialogContent>
-        </DialogBackdrop>
-      )}
-    </>
   );
 });
