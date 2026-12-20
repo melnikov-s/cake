@@ -65,6 +65,8 @@ type FastModeProtocol = "openai-service-tier" | "anthropic-speed";
 
 function fastModeProtocol(model: FastModeModel | undefined): FastModeProtocol | undefined {
   if (!model) return undefined;
+  if (model.provider === "openai-codex" && model.id === "gpt-6.3-astra")
+    return "openai-service-tier";
   if (OPENAI_FAST_MODE_PROVIDERS.has(model.provider) && openaiFastModeModelIds.has(model.id))
     return "openai-service-tier";
   if (ANTHROPIC_FAST_MODE_PROVIDERS.has(model.provider) && anthropicFastModeModelIds.has(model.id))

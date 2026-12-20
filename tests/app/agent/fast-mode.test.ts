@@ -105,12 +105,16 @@ describe.each(["anthropic", "anthropic-1m", "anthropic-250k-prefer-using-this-on
 it.each([
   { provider: "openrouter", id: "gpt-6.1-sol" },
   { provider: "openrouter", id: "gpt-6.2-sol" },
+  { provider: "openai", id: "gpt-6.3-astra" },
+  { provider: "openai-1m", id: "gpt-6.3-astra" },
+  { provider: "openrouter", id: "gpt-6.3-astra" },
+  { provider: "openai-flex", id: "gpt-6.3-astra" },
   { provider: "github-copilot", id: "gpt-6-luna" },
   { provider: "openai-flex", id: "gpt-5.5" },
   { provider: "anthropic-flex", id: "claude-opus-5-5" },
   { provider: "github-copilot", id: "claude-opus-5" },
   { provider: "amazon-bedrock", id: "claude-opus-5-5" },
-])("does not expose or apply Fast mode for gateway or flex provider $provider", (model) => {
+])("does not expose or apply Fast mode for unsupported $provider/$id", (model) => {
   const payload = { model: model.id, stream: true };
   expect(supportsFastMode(model)).toBe(false);
   expect(applyFastModePayload(payload, model, true)).toBe(payload);
@@ -263,12 +267,17 @@ describe("Anthropic Fast mode through Pi's Messages adapter", () => {
   });
 });
 
-it.each([false, true])("sends the Codex Sol request with Fast mode set to %s", async (fast) => {
-  const sol: Model<"openai-codex-responses"> = {
+it.each([
+  ["gpt-6.2-sol", false],
+  ["gpt-6.2-sol", true],
+  ["gpt-6.3-astra", false],
+  ["gpt-6.3-astra", true],
+] as const)("sends the Codex %s request with Fast mode set to %s", async (id, fast) => {
+  const model: Model<"openai-codex-responses"> = {
     provider: "openai-codex",
     api: "openai-codex-responses",
-    id: "gpt-6.2-sol",
-    name: "GPT-6.2 Sol",
+    id,
+    name: id,
     baseUrl: "https://codex.example.invalid",
     reasoning: true,
     input: ["text"],
@@ -276,20 +285,21 @@ it.each([false, true])("sends the Codex Sol request with Fast mode set to %s", a
     maxTokens: 8192,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
+  expect(supportsFastMode(model)).toBe(true);
   const claims = btoa(
     JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "fixture" } }),
   );
   const runtime = createModels();
   runtime.setProvider(
     createProvider({
-      id: sol.provider,
+      id: model.provider,
       auth: {
         apiKey: {
           name: "Fixture",
           resolve: async () => ({ auth: { apiKey: `fixture.${claims}.fixture` } }),
         },
       },
-      models: [sol],
+      models: [model],
       api: { stream: codexResponses.stream, streamSimple: codexResponses.streamSimple },
     }),
   );
@@ -303,7 +313,7 @@ it.each([false, true])("sends the Codex Sol request with Fast mode set to %s", a
     });
   });
   const result = await durableModels(runtime, () => fast).completeSimple(
-    sol,
+    model,
     normalizeContext({ messages: [{ role: "user", content: "Hello", timestamp: 1 }] }),
     { fetch, transport: "sse", maxRetries: 0 },
   );
@@ -315,7 +325,7 @@ it.each([false, true])("sends the Codex Sol request with Fast mode set to %s", a
       ? zstdDecompressSync(await request.bytes()).toString()
       : await request.text(),
   );
-  expect(body).toMatchObject({ model: "gpt-6.2-sol", stream: true });
+  expect(body).toMatchObject({ model: id, stream: true });
   if (fast) expect(body).toHaveProperty("service_tier", "priority");
   else expect(body).not.toHaveProperty("service_tier");
 });
