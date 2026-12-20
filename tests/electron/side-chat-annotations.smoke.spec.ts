@@ -262,16 +262,20 @@ for (const parent of ["Cake Chat", "Project Chat"] as const) {
         await page
           .getByRole("button", { name: "Open Project Chat for Project", exact: true })
           .click();
-      await page.getByRole("button", { name: "Side chats, 1 open" }).click();
       await page
-        .getByRole("dialog", { name: "Open side chats" })
+        .getByRole("button", { name: "Conversation options (1 side chat)", exact: true })
+        .click();
+      await page
+        .getByRole("dialog", { name: "Conversation options" })
+        .getByRole("region", { name: "Side chats" })
         .getByRole("button")
         .filter({ hasText: "migration" })
         .click();
       side = page.getByRole("complementary", { name: "Side chat" });
-      await side.getByRole("button", { name: "View 2 annotations" }).click();
-      await expect(page.getByText("Check the migration", { exact: true })).toBeVisible();
-      await expect(page.getByText("Check the interface", { exact: true })).toBeVisible();
+      const sent = side.getByRole("region", { name: "Annotations" });
+      await expect(sent.getByRole("listitem")).toHaveCount(2);
+      await expect(sent.getByText("Check the migration", { exact: true })).toBeVisible();
+      await expect(sent.getByText("Check the interface", { exact: true })).toBeVisible();
     } finally {
       await app?.close();
       await new Promise<void>((done, reject) =>

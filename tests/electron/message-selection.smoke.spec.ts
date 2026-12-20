@@ -247,6 +247,21 @@ async function verifyMessageSelection(highlightsOnly: boolean, pillOnly = false)
       expect(selected.clear && selected.onScreen).toBe(true);
       expect(Math.abs(selected.right - selected.expectedRight)).toBeLessThan(14);
       await page.screenshot({ path: test.info().outputPath("selection-actions.png") });
+      // Intercept at the final event boundary to avoid writing the host clipboard.
+      const copy = await page.evaluate(() => {
+        let result;
+        window.addEventListener(
+          "copy",
+          (event) => {
+            result = { text: window.getSelection()?.toString(), prevented: event.defaultPrevented };
+            event.preventDefault();
+          },
+          { once: true },
+        );
+        document.execCommand("copy");
+        return result;
+      });
+      expect(copy).toEqual({ text: selected.text, prevented: false });
       await page.keyboard.press("Escape");
       await expect(pill).toHaveCount(0);
       await expect
@@ -270,6 +285,33 @@ async function verifyMessageSelection(highlightsOnly: boolean, pillOnly = false)
         selected.text.trim(),
       );
       await expect(page.getByLabel("Message about selected text")).toBeFocused();
+      await side.getByRole("button", { name: "Close side chat" }).click();
+      await expect(side).toHaveCount(0);
+      await application.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0]!.setSize(760, 800),
+      );
+      await page.waitForFunction(() => innerWidth <= 760);
+      const line = await prose.evaluate((element) => {
+        element.scrollIntoView({ block: "start" });
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const rect = Array.from(range.getClientRects())
+          .slice(2, 10)
+          .sort((a, b) => b.right - a.right)[0]!;
+        return { x: rect.right, y: rect.top + rect.height / 2 };
+      });
+      await page.mouse.move(line.x - 150, line.y);
+      await page.mouse.down();
+      await page.mouse.move(line.x - 2, line.y, { steps: 6 });
+      await page.mouse.up();
+      await expect(pill).toBeVisible();
+      const edge = await pill.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const bounds = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+        return { margin: innerWidth - rect.right, clear: rect.top > bounds.bottom };
+      });
+      expect(edge).toEqual({ margin: 8, clear: true });
+      await page.screenshot({ path: test.info().outputPath("selection-edge.png") });
       return;
     }
     await page.getByRole("button", { name: "View response fullscreen" }).click({ force: true });
@@ -524,9 +566,14 @@ async function verifyMessageSelection(highlightsOnly: boolean, pillOnly = false)
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("combobox", { name: "Message", exact: true })).toBeVisible();
 
-    const sideChatsButton = page.getByRole("button", { name: "Side chats, 1 open" });
+    const sideChatsButton = page.getByRole("button", {
+      name: "Conversation options (1 side chat)",
+      exact: true,
+    });
     await sideChatsButton.click();
-    const sideChatsList = page.getByRole("dialog", { name: "Open side chats" });
+    const sideChatsList = page
+      .getByRole("dialog", { name: "Conversation options" })
+      .getByRole("region", { name: "Side chats" });
     // Discussion catalogs carry thread metadata; the live sidecar owns its transcript. Untitled
     // side chats are listed as "Side chat" until named asynchronously (0c5a68ab); the saved
     // reply identifies this one.
@@ -537,7 +584,9 @@ async function verifyMessageSelection(highlightsOnly: boolean, pillOnly = false)
     const existingSideChat = page.getByRole("complementary", { name: "Side chat" });
     await expect(existingSideChat).toBeVisible();
     await expect(
-      existingSideChat.getByText("Compare the two approaches", { exact: true }),
+      existingSideChat
+        .locator('[data-slot="message-content"]')
+        .filter({ hasText: /^Compare the two approaches$/ }),
     ).toBeVisible();
     await expect(existingSideChat.getByText("A saved comparison.", { exact: true })).toBeVisible();
     await existingSideChat.getByRole("button", { name: "Close side chat" }).click();
