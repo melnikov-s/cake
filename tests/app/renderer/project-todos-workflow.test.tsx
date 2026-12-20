@@ -980,6 +980,7 @@ it("renders only nonempty categories with separators between visible sections an
   ];
   await fixture.updateTodos({ ...emptyProjectTodos(), items });
   expect(visibleCategories()).toEqual(categories);
+  expect(fixture.container.querySelector("[data-todo-project-icon]")).toBeNull();
   expect(screen.queryByRole("status")).toBeNull();
   expect(screen.getByRole("heading", { name: "Needs attention 1" })).toBeDefined();
   for (const category of categories.slice(1)) {
