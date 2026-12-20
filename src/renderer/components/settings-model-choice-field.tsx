@@ -5,8 +5,13 @@ import {
   type CakeChatModelSetting,
 } from "../../contracts/cake-chats/cake-chat-preferences";
 import { isRetiredModel, retiredModelName } from "../../contracts/model-presets/retired-model";
-import type { CakeModelChoice } from "../../contracts/model-presets/cake-model-selection";
+import {
+  isCoordinatorSelection,
+  isPiSelection,
+  type CakeModelChoice,
+} from "../../contracts/model-presets/cake-model-selection";
 import type { SettingsStore } from "../stores/SettingsStore";
+import { integrationName } from "./settings-model-eligibility";
 import { ModelPicker } from "./model-picker";
 import { Select } from "./ui/select";
 
@@ -30,20 +35,38 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   const store = settings.cakeChat;
   const fallback: CakeModelChoice = cakeChatModelSettingDefaults[setting];
   const stored = store.preferences[setting] ?? fallback;
-  const presets = settings.modelPresets.piPresets;
-  const defaultId =
-    setting === "summarizationModel"
-      ? settings.modelPresets.coordinatorCatalog.defaultPresetId
-      : settings.modelPresets.defaultPresetId;
+  const summary = setting === "summarizationModel";
+  const { presets, defaultPresetId: defaultId } = summary
+    ? settings.modelPresets.coordinatorCatalog
+    : settings.modelPresets;
+  const catalog = settings.providers.catalog;
+  const presetLabel = (preset: (typeof presets)[number]) => {
+    if (isRetiredModel(preset)) return `${preset.name} — ${retiredModelName}`;
+    if (isPiSelection(preset)) return preset.name;
+    const owner = integrationName(catalog, preset.integration);
+    return `${preset.name} — ${owner}${catalog.integrations.unavailable(preset.integration, Boolean(catalog.integrations.error)) ? " (unavailable)" : ""}`;
+  };
+  const disabled = (preset?: (typeof presets)[number]) =>
+    isRetiredModel(preset) || catalog.integrations.unavailable(preset?.integration, true);
   const defaultPreset = presets.find((preset) => preset.id === defaultId);
   const utility = settings.utilityModel.model;
   // "Specific model" needs a picked model before it can be saved.
   const [choosingModel, setChoosingModel] = useState(false);
+  const pluginModel =
+    stored.source === "model" &&
+    (summary
+      ? !isCoordinatorSelection(stored.model, settings.modelPresets)
+      : !isPiSelection(stored.model))
+      ? stored.model
+      : undefined;
+  const piModel = stored.source === "model" && !pluginModel ? stored.model : undefined;
   const value = choosingModel
     ? "model"
     : stored.source === "preset"
       ? `${PRESET_PREFIX}${stored.presetId}`
-      : stored.source;
+      : pluginModel
+        ? "plugin-model"
+        : stored.source;
   const missingPresetId =
     stored.source === "preset" && !presets.some((preset) => preset.id === stored.presetId)
       ? stored.presetId
@@ -67,7 +90,7 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
       case "utility":
         return void store.setModelChoice(setting, { source: next });
       case "model":
-        if (stored.source !== "model") setChoosingModel(true);
+        if (!piModel) setChoosingModel(true);
         return;
     }
   };
@@ -107,12 +130,8 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
           onChange={(event) => choose(event.target.value)}
         >
           <option value="inherit">{optionLabel("Inherit chat model", "inherit")}</option>
-          <option value="default" disabled={isRetiredModel(defaultPreset)}>
-            {optionLabel(
-              "Default preset",
-              "default",
-              isRetiredModel(defaultPreset) ? retiredModelName : defaultPreset?.name,
-            )}
+          <option value="default" disabled={disabled(defaultPreset)}>
+            {optionLabel("Default preset", "default", defaultPreset && presetLabel(defaultPreset))}
           </option>
           <option
             value="utility"
@@ -130,17 +149,28 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
                 <option
                   key={preset.id}
                   value={`${PRESET_PREFIX}${preset.id}`}
-                  disabled={isRetiredModel(preset)}
+                  disabled={disabled(preset)}
                 >
-                  {isRetiredModel(preset) ? `${preset.name} — ${retiredModelName}` : preset.name}
+                  {presetLabel(preset)}
                 </option>
               ))}
             </optgroup>
           )}
           {missingPresetId && (
-            <option value={`${PRESET_PREFIX}${missingPresetId}`}>Deleted preset</option>
+            <option value={`${PRESET_PREFIX}${missingPresetId}`} disabled>
+              {settings.modelPresets.presets.some((preset) => preset.id === missingPresetId)
+                ? "Preset unavailable for permanent chats"
+                : "Deleted preset"}
+            </option>
           )}
-          <option value="model">Specific model…</option>
+          {pluginModel && (
+            <option value="plugin-model" disabled>
+              {summary
+                ? "Model unavailable for permanent chats"
+                : `${integrationName(catalog, pluginModel.integration)} · ${pluginModel.modelId || "Integration default"}`}
+            </option>
+          )}
+          <option value="model">Specific Pi model…</option>
         </Select>
         {value === "model" && (
           <ModelPicker
@@ -149,8 +179,8 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
             groups={() => settings.providers.catalog.coordinatorModelsByProvider}
             onOpen={() => void settings.providers.catalog.coordinator.ensureLoaded()}
             error={settings.providers.catalog.coordinator.error?.message}
-            value={stored.source === "model" ? stored.model : undefined}
-            currentModelName={stored.source === "model" ? stored.model.modelId : undefined}
+            value={piModel}
+            currentModelName={piModel?.modelId}
             onSelect={(model) => {
               setChoosingModel(false);
               void store.setModelChoice(setting, { source: "model", model });

@@ -359,7 +359,9 @@ export const SettingsPage = observer(function SettingsPage({
                           Model configuration
                         </strong>
                         <small className="text-xs text-muted-foreground">
-                          Model, reasoning effort, and priority mode for this chat.
+                          {configuration.props.coordinator
+                            ? "Permanent chats use local Pi Durable."
+                            : "This session stays with its original integration."}
                         </small>
                       </span>
                       <ChatConfigurationSelector configuration={configuration} />
@@ -384,7 +386,7 @@ export const SettingsPage = observer(function SettingsPage({
                         Model & reasoning
                       </strong>
                       <small className="text-xs text-muted-foreground">
-                        Runs lightweight background tasks such as naming sessions.
+                        Uses Pi for background tasks such as naming sessions.
                       </small>
                     </span>
                     <ModelPicker

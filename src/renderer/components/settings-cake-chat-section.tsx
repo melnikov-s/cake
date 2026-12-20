@@ -73,13 +73,13 @@ export const SettingsCakeChatSection = observer(function SettingsCakeChatSection
           settings={settings}
           setting="summarizationModel"
           label="Summarization model"
-          description="Summarizes history when cache expires, is uncertain, or the active context limit is reached."
+          description="Uses local Pi Durable to summarize history when the cache expires, is uncertain, or the context limit is reached."
         />
         <SettingsModelChoiceField
           settings={settings}
           setting="subagentDefaultModel"
           label="Subagent default model"
-          description="Used when Cake Chat starts a subagent without choosing a model."
+          description="Subagents can use Pi or an integration preset when Cake Chat doesn’t specify a model."
         />
       </div>
     </section>

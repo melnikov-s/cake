@@ -55,9 +55,16 @@ export class SettingsStore extends Store<SettingsStoreProps> {
     super(props);
     this.effect(() => {
       const page = this.props.visible() ? this.activePage : undefined;
+      const needsPluginNames =
+        page === "cake-chat" &&
+        this.modelPresets.presets.some((preset) => (preset.integration ?? "pi") !== "pi");
       // Page entry owns refresh; request state must not retrigger activation.
       untracked(() => {
-        if (page === "integrations") void this.providers.catalog.integrations.load();
+        if (
+          page === "integrations" ||
+          (needsPluginNames && !this.providers.catalog.integrations.loaded)
+        )
+          void this.providers.catalog.integrations.load();
         else if (page && ["models", "providers", "images", "classifiers"].includes(page))
           void this.providers.hydrate();
         else if (page && ["agent", "runtime", "network"].includes(page))

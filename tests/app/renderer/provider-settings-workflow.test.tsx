@@ -128,6 +128,27 @@ afterEach(() => {
 });
 
 describe("Provider settings workflow without an active chat", () => {
+  it("labels colliding accounts by integration and scopes login to the chosen provider", async () => {
+    const login = vi.fn<Client["models"]["login"]>();
+    using fixture = await renderProviderSettings({
+      integrationPlugins: {
+        list: async () => [
+          { id: "pi", name: "Pi", builtin: true },
+          { id: "remote", name: "Remote engine", builtin: false },
+        ],
+      },
+      models: { list: async () => [model(), model({ integration: "remote" })], login },
+    });
+    expect(providerCard("Anthropic").getByText("Pi · Sessions and permanent chats")).toBeDefined();
+    const remote = providerCard("remote · Anthropic");
+    expect(remote.getByText("Remote engine · Sessions only")).toBeDefined();
+    await fixture.user.click(remote.getByRole("button", { name: "Add API key" }));
+    expect(login).toHaveBeenCalledWith(
+      { integration: "remote", provider: "anthropic", authType: "api_key" },
+      expect.anything(),
+    );
+  });
+
   it.each([
     { page: "Providers", type: undefined },
     { page: "Images", type: "image" as const },

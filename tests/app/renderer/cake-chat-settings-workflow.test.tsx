@@ -164,6 +164,123 @@ it("shows a failed preference save and permits retry without discarding persiste
   }
 });
 
+it("limits summaries to permanent-chat presets while allowing named integrations for subagents", async () => {
+  const local = {
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "Local",
+    provider: "same",
+    modelId: "same",
+    thinkingLevel: "off" as const,
+    fastMode: false,
+  };
+  const remote = {
+    ...local,
+    id: "00000000-0000-4000-8000-000000000002",
+    name: "Remote",
+    integration: "other",
+  };
+  const save = vi.fn<Client["workspaces"]["setCakeChatPreferences"]>(
+    async (cakeChatPreferences) => ({ ...defaultApplicationState(), cakeChatPreferences }),
+  );
+  using fixture = createRendererStoreFixture({
+    client: {
+      integrationPlugins: {
+        list: async () => [
+          { id: "pi", name: "Pi", builtin: true },
+          { id: "other", name: "Other engine", builtin: false },
+        ],
+      },
+      workspaces: { setCakeChatPreferences: save },
+    },
+  });
+  fixture.root.settingsStore.applyApplicationState(0, {
+    ...defaultApplicationState(),
+    modelPresets: [remote, local],
+    defaultModelPresetId: remote.id,
+  });
+  fixture.root.settingsStore.selectPage("cake-chat");
+  const view = render(<SettingsPage settings={fixture.root.settingsStore} />);
+  try {
+    const summary = within(screen.getByLabelText("Summarization model"));
+    expect(summary.getByRole("option", { name: "Default preset (Local)" })).toBeDefined();
+    expect(summary.queryByRole("option", { name: /Remote/ })).toBeNull();
+    const worker = screen.getByLabelText("Subagent default model");
+    expect(
+      within(worker).getByRole("option", { name: "Default preset (Remote — other)" }),
+    ).toHaveProperty("disabled", true);
+    fixture.root.navigationStore.showSettings();
+    expect(
+      await within(worker).findByRole("option", { name: "Default preset (Remote — Other engine)" }),
+    ).toHaveProperty("disabled", false);
+    await userEvent.setup().selectOptions(worker, "Remote — Other engine");
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          subagentDefaultModel: { source: "preset", presetId: remote.id },
+        }),
+        expect.anything(),
+      ),
+    );
+  } finally {
+    view.unmount();
+  }
+});
+
+it("never shows a reassigned summary model as Pi or offers a removed owner's preset to subagents", async () => {
+  const remote = {
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "Remote",
+    integration: "other",
+    provider: "same",
+    modelId: "same",
+    thinkingLevel: "off" as const,
+    fastMode: false,
+  };
+  using fixture = createRendererStoreFixture({
+    client: { integrationPlugins: { list: async () => [{ id: "pi", name: "Pi", builtin: true }] } },
+  });
+  fixture.root.settingsStore.applyApplicationState(0, {
+    ...defaultApplicationState(),
+    modelPresets: [remote],
+    defaultModelPresetId: remote.id,
+    cakeChatPreferences: {
+      ...defaultCakeChatPreferences(),
+      summarizationModel: {
+        source: "model",
+        model: {
+          provider: "same",
+          modelId: "same",
+          thinkingLevel: "off",
+          fastMode: false,
+          preset: { id: remote.id },
+        },
+      },
+    },
+  });
+  fixture.root.settingsStore.selectPage("cake-chat");
+  const view = render(<SettingsPage settings={fixture.root.settingsStore} />);
+  try {
+    const summary = within(screen.getByLabelText("Summarization model"));
+    expect(
+      summary.getByRole("option", {
+        name: "Model unavailable for permanent chats",
+        selected: true,
+      }),
+    ).toHaveProperty("disabled", true);
+    expect(screen.queryByRole("button", { name: "Summarization model configuration" })).toBeNull();
+    const worker = within(screen.getByLabelText("Subagent default model"));
+    fixture.root.navigationStore.showSettings();
+    expect(
+      await worker.findByRole("option", { name: "Remote — other (unavailable)" }),
+    ).toHaveProperty("disabled", true);
+    expect(
+      worker.getByRole("option", { name: "Default preset (Remote — other (unavailable))" }),
+    ).toHaveProperty("disabled", true);
+  } finally {
+    view.unmount();
+  }
+});
+
 it.each([
   ["subagentDefaultModel", "Subagent default model", "inherit", "Inherit chat model (default)"],
   ["summarizationModel", "Summarization model", "utility", "Utility model (default, gpt-mini)"],

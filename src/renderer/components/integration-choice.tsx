@@ -1,5 +1,6 @@
 import { observer } from "r-state-tree/react";
 import type { IntegrationsStore } from "../stores/IntegrationsStore";
+import { integrationLabel } from "./settings-model-eligibility";
 import { Select } from "./ui/select";
 
 export const IntegrationChoice = observer(function IntegrationChoice({
@@ -31,7 +32,7 @@ export const IntegrationChoice = observer(function IntegrationChoice({
         )}
         {entries.map((entry) => (
           <option key={entry.id} value={entry.id}>
-            {entry.name}
+            {integrationLabel(integrations, entry.id, entry.name)}
           </option>
         ))}
       </Select>
