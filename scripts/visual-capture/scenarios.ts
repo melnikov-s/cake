@@ -345,15 +345,15 @@ const assistantMarkdownCode: VisualCaptureScenario = {
       await selected.locator('[data-slot="message-content"]').hover();
       return;
     }
-    const assistant = page.getByRole("button", { name: "Ask session assistant" });
     if (state === "quick-assistant") {
-      await assistant.click();
+      await page.keyboard.press("ControlOrMeta+Shift+J");
       const input = page.getByRole("dialog", { name: "Quick session assistant" });
       await input.getByLabel("Ask session assistant").fill("Open the file we discussed in VS Code");
       return;
     }
     if (state === "assistant-chat") {
-      await assistant.click({ button: "right" });
+      await page.keyboard.press("ControlOrMeta+Shift+J");
+      await page.getByRole("button", { name: "Open companion chat", exact: true }).click();
       const chat = page.getByRole("dialog", { name: "Session assistant chat" });
       await chat.getByText("I found the file and opened it in VS Code.").waitFor();
       return;
@@ -9364,9 +9364,9 @@ const compactComposerScenario: VisualCaptureScenario = {
       await message.dblclick({ position: word });
       await message.click({ button: "right", position: word });
     } else {
-      await page
-        .getByRole("button", { name: "Ask session assistant", exact: true })
-        .click({ button: state.startsWith("companion-") ? "right" : "left" });
+      await page.keyboard.press("ControlOrMeta+Shift+J");
+      if (state.startsWith("companion-"))
+        await page.getByRole("button", { name: "Open companion chat", exact: true }).click();
     }
     const dialog = page.getByRole("dialog", {
       name: annotation

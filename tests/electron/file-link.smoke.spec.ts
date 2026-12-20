@@ -310,12 +310,10 @@ test("a file-path link opens IDE mode with VS Code and the shared Cake chat draw
     await expect.poll(vscodeIsVisible).toBe(true);
 
     // The companion resizes by pointer drag and by keyboard on its separator, keeping the
-    // assistant and the draft at every width while the editor takes the remaining space.
+    // draft without an avatar slot at every width while the editor takes the remaining space.
     const resizeHandle = page.getByRole("separator", { name: "Resize current session sidebar" });
-    const composerAvatar = companion.locator(
-      '[data-slot="composer-leading-accessory"] [data-slot="avatar"]',
-    );
-    await expect(composerAvatar).toBeVisible();
+    const accessory = companion.locator('[data-slot="composer-leading-accessory"]');
+    await expect(accessory).toHaveCount(0);
     const startWidth = Number(await resizeHandle.getAttribute("aria-valuenow"));
     const editorWidth = (await vscodeView()).width!;
     const resizeBounds = (await resizeHandle.boundingBox())!;
@@ -332,7 +330,7 @@ test("a file-path link opens IDE mode with VS Code and the shared Cake chat draw
     await page.mouse.up();
     await expect(resizeHandle).toHaveAttribute("aria-valuenow", String(startWidth - 40));
     await expect.poll(async () => (await vscodeView()).width).toBe(editorWidth + 40);
-    await expect(composerAvatar).toBeVisible();
+    await expect(accessory).toHaveCount(0);
     // Keyboard users reach the separator just before the companion's first control.
     const chatTab = companionTabs.getByRole("button", { name: "Chat", exact: true });
     await chatTab.click();
@@ -341,11 +339,11 @@ test("a file-path link opens IDE mode with VS Code and the shared Cake chat draw
     await expect(resizeHandle).toBeFocused();
     await resizeHandle.press("ArrowLeft");
     await expect(resizeHandle).toHaveAttribute("aria-valuenow", String(startWidth - 40 + 16));
-    await expect(composerAvatar).toBeVisible();
+    await expect(accessory).toHaveCount(0);
     await resizeHandle.press("Home");
     const minimumWidth = Number(await resizeHandle.getAttribute("aria-valuenow"));
     expect(minimumWidth).toBeLessThan(startWidth - 40);
-    await expect(composerAvatar).toBeVisible();
+    await expect(accessory).toHaveCount(0);
     await expect(drawerInput).toHaveValue("Keep this IDE draft");
     await drawerInput.click();
     await expect(drawerInput).toBeFocused();
@@ -354,8 +352,7 @@ test("a file-path link opens IDE mode with VS Code and the shared Cake chat draw
     await expect(drawerInput).toHaveValue("Chat from the IDE drawer");
     await expect(companion.getByRole("button", { name: "Send" })).toBeEnabled();
 
-    const assistantTrigger = companion.getByRole("button", { name: "Ask session assistant" });
-    await assistantTrigger.click();
+    await page.keyboard.press("ControlOrMeta+Shift+J");
     const quickAssistant = page.getByRole("dialog", { name: "Quick session assistant" });
     await expect(quickAssistant.getByLabel("Ask session assistant")).toBeFocused();
     const [drawerBounds, assistantBounds] = await Promise.all([

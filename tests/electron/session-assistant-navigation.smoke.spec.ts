@@ -236,13 +236,15 @@ for (const scenario of ["migrated", "unavailable"] as const) {
         // Launch starts in global Cake Chat (40566199); open the seeded source explicitly.
         await openSession(page, "Find my earlier conversation.");
         await expect(
-          page.locator(".transcript").getByText("Find my earlier conversation.", { exact: true }),
+          page
+            .locator('.transcript [data-slot="message-content"]')
+            .and(page.getByText("Find my earlier conversation.", { exact: true })),
         ).toBeVisible();
         // Resolved history lives in the Workspace Sessions list (582d0fc7).
         const workspace = await showSessions(page);
         await workspace.getByRole("button", { name: "Resolved sessions", exact: true }).click();
         await expect(page.locator(`.session-item[data-session-id="${targetId}"]`)).toBeVisible();
-        await page.getByRole("button", { name: "Ask session assistant", exact: true }).click();
+        await page.keyboard.press("ControlOrMeta+Shift+J");
         const input = page.getByRole("combobox", { name: "Ask session assistant", exact: true });
         await expect(input).toBeFocused();
         await input.fill("Take me to that session and then resolve this session.");
@@ -257,7 +259,9 @@ for (const scenario of ["migrated", "unavailable"] as const) {
               .map((message) => JSON.parse(String(message.content))),
           ).toContainEqual(expect.objectContaining({ command: "sessions.open", ok: false }));
           await expect(
-            page.locator(".transcript").getByText("Find my earlier conversation.", { exact: true }),
+            page
+              .locator('.transcript [data-slot="message-content"]')
+              .and(page.getByText("Find my earlier conversation.", { exact: true })),
           ).toBeVisible();
           await expect(
             page.getByText("That session is no longer available", { exact: true }),
@@ -285,7 +289,9 @@ for (const scenario of ["migrated", "unavailable"] as const) {
             targetId,
           );
           await expect(
-            page.locator(".transcript").getByText("Archived sharing discussion.", { exact: true }),
+            page
+              .locator('.transcript [data-slot="message-content"]')
+              .and(page.getByText("Archived sharing discussion.", { exact: true })),
           ).toBeVisible();
           expect(await readFile(sourceFile, "utf8")).toContain("Find my earlier conversation.");
           return;
@@ -296,7 +302,9 @@ for (const scenario of ["migrated", "unavailable"] as const) {
           { timeout: 15_000 },
         );
         await expect(
-          page.locator(".transcript").getByText("Archived sharing discussion.", { exact: true }),
+          page
+            .locator('.transcript [data-slot="message-content"]')
+            .and(page.getByText("Archived sharing discussion.", { exact: true })),
         ).toBeVisible();
         await expect.poll(() => requests.length).toBe(3);
         const results = requests[2]!

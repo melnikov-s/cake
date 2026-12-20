@@ -60,11 +60,7 @@ test("promotes a staged chat immediately and leaves New Chat free for the next s
       const text = message.text();
       if (text.includes("synchronization failed")) synchronizationErrors.push(text);
     });
-    // Launch starts in global Cake Chat (40566199); stage a Project Session explicitly.
-    await createSessionInProject(page, /^project(?: |$)/i);
-    const composer = page.getByRole("combobox", { name: "Message", exact: true });
-    await expect(composer).toBeVisible();
-
+    // Cake Chat retains the interactive assistant avatar.
     const avatar = page.locator('[data-slot="avatar"][data-animated="true"]');
     await expect(avatar).toBeVisible();
     const look = avatar.locator(".dbga-hop .dbga-look");
@@ -166,6 +162,12 @@ test("promotes a staged chat immediately and leaves New Chat free for the next s
     await page.mouse.up();
     await expect(assistantTrigger).toHaveAttribute("aria-expanded", "false");
 
+    // Launch starts in global Cake Chat (40566199); stage a Project Session explicitly.
+    await createSessionInProject(page, /^project(?: |$)/i);
+    const composer = page.getByRole("combobox", { name: "Message", exact: true });
+    await expect(composer).toBeVisible();
+
+    await expect(page.locator('[data-slot="composer-leading-accessory"]')).toHaveCount(0);
     await composer.click();
     await expect(composer).toBeFocused();
     await page.keyboard.type("First promoted session");
@@ -178,8 +180,7 @@ test("promotes a staged chat immediately and leaves New Chat free for the next s
     const firstSession = page.locator(".session-item.active");
     await expect(firstSession).toHaveCount(1, { timeout: 20_000 });
 
-    await expect(avatar).toBeVisible();
-    await expect(avatar.locator(".dbga-hop .dbga-look")).toHaveCount(1);
+    await expect(page.locator('[data-slot="composer-leading-accessory"]')).toHaveCount(0);
     const firstSessionId = await firstSession.getAttribute("data-session-id");
     expect(firstSessionId).toBeTruthy();
     const stop = page.getByRole("button", { name: "Stop" });

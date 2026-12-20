@@ -9,7 +9,7 @@ import { BlockingInterviews } from "@/components/blocking-interviews";
 import { RootStore } from "../stores/RootStore";
 import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
 import { projectTranscriptBehaviorFor } from "../lib/project-transcript-behavior";
-import { ProjectComposerAccessory } from "./project-composer-accessory";
+import { projectComposerAccessory } from "./project-composer-accessory";
 import { ProjectComposerHeader } from "./project-composer-header";
 import { ProjectPaneHeader } from "./project-pane-header";
 import { SessionForkStatus } from "./session-fork-status";
@@ -27,7 +27,6 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
   const root = useStore(RootStore);
   const store = root.projectWorkbenchStore;
   const projectOpen = store.projectOpenStore;
-  const settings = root.settingsStore;
   const extensionUi = root.extensionUiStore;
   // Observe selection here so conversation-specific composer and status props refresh.
   const focusedSessionId = root.sessionLayoutStore.focusedSessionId;
@@ -53,6 +52,7 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
       : (paneSession.conversationSessionStore.composerStore.errorDetails ??
         paneSession.conversationSessionStore.configurationStore.errorDetails ??
         paneSession.conversationSessionStore.interviewStore.error?.errorDetails);
+    const resolved = root.sessionCatalogStore.find(paneSession.sessionId)?.resolved;
     return {
       widgets: paneSession.isForkPreview
         ? undefined
@@ -89,8 +89,7 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
         errorMessage && (paneSession.hydrated || !paneError)
           ? { message: errorMessage, details: errorDetails }
           : undefined,
-      composerContent: root.sessionCatalogStore.find(paneSession.sessionId)
-        ?.resolved ? undefined : (
+      composerContent: resolved ? undefined : (
         <BlockingInterviews
           interviews={paneSession.conversationSessionStore.interviewStore.interviews}
           parts={paneSession.canonicalParts}
@@ -98,8 +97,10 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
         />
       ),
       composerLeadingAccessory:
-        settings.appearance.sessionAvatarsEnabled && !paneSession.isForkPreview
-          ? { visible: true, content: <ProjectComposerAccessory session={paneSession} /> }
+        resolved &&
+        !paneSession.isForkPreview &&
+        root.settingsStore.appearance.sessionAvatarsEnabled
+          ? projectComposerAccessory(paneSession.sessionId)
           : undefined,
       composerHeader: paneSession.isForkPreview ? (
         <SessionForkStatus store={store.sessionContinuationStore} />

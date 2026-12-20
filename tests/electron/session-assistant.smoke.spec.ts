@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type Locator } from "@playwright/test";
 import { windowState } from "../fixtures/window-state";
-import { createSessionInProject } from "./fixtures/workspace-navigation";
+import { openProjectChat } from "./fixtures/workspace-navigation";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -187,9 +187,8 @@ test("opens the focused session assistant with the selected composer text", asyn
   try {
     const page = await application.firstWindow();
     await page.emulateMedia({ colorScheme: "light" });
-    // Launch starts in global Cake Chat; stage a new Session in the Project explicitly.
-    await createSessionInProject(page, /^project(?: |$)/i);
-    const composer = page.getByRole("combobox", { name: "Message", exact: true });
+    await openProjectChat(page, "project");
+    const composer = page.getByRole("combobox", { name: "Message Project Chat", exact: true });
     await expect(composer).toBeVisible();
     await composer.fill("Before rough ramble after");
     // Select "rough ramble" with the keyboard, as a user would.

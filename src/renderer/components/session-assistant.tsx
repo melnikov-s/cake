@@ -1,4 +1,4 @@
-import { useEffect, type MouseEvent } from "react";
+import { useEffect, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { observer } from "r-state-tree/react";
 import { cn } from "@/lib/utils";
 import type { SessionLabel } from "../../contracts/application/application-data";
@@ -8,7 +8,7 @@ import { Avatar } from "./ui/avatar";
 import { Popover, PopoverContent, PopoverIconTrigger } from "./ui/popover";
 import { ThinkingBubble } from "./ui/thinking-bubble";
 import { IconButton } from "./ui/icon-button";
-import { CloseIcon } from "./ui/icons";
+import { CloseIcon, ExpandIcon } from "./ui/icons";
 import type { SessionAssistantStore } from "../stores/SessionAssistantStore";
 
 function composerSelection(trigger: HTMLElement) {
@@ -33,28 +33,19 @@ export const SessionAssistant = observer(function SessionAssistant({
   value: readonly string[];
   animated?: boolean;
 }) {
-  const open = store.open && store.contextSessionId === seed;
-  const surface = store.surface;
-  const setOpen = (value: boolean) => store.setOpen(value);
   const labelColors = value.flatMap((labelId) => {
     const label = labels.find((candidate) => candidate.id === labelId);
     return label ? [label.color] : [];
   });
-  const processing = store.processing;
-  const quickResponse = store.quickParts.length > 0;
-
-  useEffect(() => {
-    if (open) store.requestFocus();
-  }, [open, store, surface]);
-
+  const open = store.open && store.contextSessionId === seed;
   const openFullChat = (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
-    setOpen(true);
+    store.setOpen(true);
     store.beginChat(composerSelection(event.currentTarget));
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <SessionAssistantPopover store={store} seed={seed}>
       <PopoverIconTrigger
         ariaLabel="Ask session assistant"
         hotkey="open-companion"
@@ -64,7 +55,7 @@ export const SessionAssistant = observer(function SessionAssistant({
         }}
         onClick={(event) => {
           event.preventDefault();
-          if (open) setOpen(false);
+          if (open) store.setOpen(false);
           else store.openQuickPrompt(composerSelection(event.currentTarget));
         }}
         onContextMenu={openFullChat}
@@ -78,8 +69,40 @@ export const SessionAssistant = observer(function SessionAssistant({
           className="size-7"
         />
       </PopoverIconTrigger>
+    </SessionAssistantPopover>
+  );
+});
+
+export const SessionAssistantPopover = observer(function SessionAssistantPopover({
+  store,
+  seed,
+  children,
+  anchorRef,
+  restoreFocus,
+}: {
+  store: SessionAssistantStore;
+  seed: string;
+  children?: ReactNode;
+  anchorRef?: RefObject<HTMLElement | null>;
+  restoreFocus?: () => void;
+}) {
+  const open = store.open && store.contextSessionId === seed;
+  const surface = store.surface;
+  const processing = store.processing;
+  const quickResponse = store.quickParts.length > 0;
+  const setOpen = (value: boolean) => store.setOpen(value);
+
+  useEffect(() => {
+    if (open) store.requestFocus();
+  }, [open, store, surface]);
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      {children}
       {surface === "quick" ? (
         <PopoverContent
+          anchorRef={anchorRef}
+          restoreFocus={restoreFocus}
           side={quickResponse ? "left" : "top"}
           align="center"
           boundary="nearest-ancestor"
@@ -110,6 +133,13 @@ export const SessionAssistant = observer(function SessionAssistant({
               )}
               <Chat
                 store={store.quickChatStore}
+                pluginActions={
+                  anchorRef && (
+                    <IconButton ariaLabel="Open companion chat" onClick={() => store.beginChat()}>
+                      <ExpandIcon />
+                    </IconButton>
+                  )
+                }
                 compact
                 embedded
                 composerFocusEnabled
@@ -128,6 +158,8 @@ export const SessionAssistant = observer(function SessionAssistant({
         </PopoverContent>
       ) : (
         <PopoverContent
+          anchorRef={anchorRef}
+          restoreFocus={restoreFocus}
           side="left"
           align="end"
           boundary="nearest-ancestor"

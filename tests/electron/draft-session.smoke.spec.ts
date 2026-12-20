@@ -132,7 +132,10 @@ test("restores, edits, and activates a project draft session", async () => {
       .locator(`[data-session-id="${sessionId}"]`)
       .getByText("Planned work", { exact: true })
       .click();
-    await expect(page.getByText("Original plan", { exact: true })).toBeVisible({ timeout: 20_000 });
+    const originalPlan = page
+      .getByText("Original plan", { exact: true })
+      .and(page.locator('[data-slot="message-content"]'));
+    await expect(originalPlan).toBeVisible({ timeout: 20_000 });
     const savedDraftFile = join(cakeHome, "state", "saved-drafts.json");
     await expect
       .poll(async () => {
@@ -159,15 +162,12 @@ test("restores, edits, and activates a project draft session", async () => {
     await expect(page.getByRole("button", { name: "Draft", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Activate draft" })).toBeVisible();
     const draftAssistant = page.locator('[data-slot="composer-leading-accessory"]');
-    const draftAssistantTrigger = draftAssistant.getByRole("button", {
-      name: "Ask session assistant",
-    });
-    await expect(draftAssistantTrigger).toBeVisible();
-    await draftAssistantTrigger.click();
+    await expect(draftAssistant).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+Shift+J");
     const assistantDialog = page.getByRole("dialog", { name: "Quick session assistant" });
     await expect(assistantDialog.getByLabel("Ask session assistant")).toBeFocused();
     await page.keyboard.press("Escape");
-    await expect(draftAssistantTrigger).toBeFocused();
+    await expect(assistantDialog).toHaveCount(0);
     const draftToolbar = page.locator('[data-slot="composer-toolbar"]');
     await expect(draftToolbar).toHaveCSS("border-top-width", "0px");
 
@@ -175,13 +175,13 @@ test("restores, edits, and activates a project draft session", async () => {
     await page.getByRole("button", { name: "Open Project Chat for project", exact: true }).click();
     await expect(draftSidebarItem).toBeVisible();
     await draftSidebarItem.click();
-    await expect(page.getByText("Original plan", { exact: true })).toBeVisible();
+    await expect(originalPlan).toBeVisible();
     await expect(page.getByRole("button", { name: "Activate draft" })).toBeVisible();
 
     await expect(page.getByRole("button", { name: "Delete Planned work" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Resolve Planned work" })).toHaveCount(0);
 
-    await page.getByText("Original plan", { exact: true }).hover();
+    await originalPlan.hover();
     await page.getByRole("button", { name: "Edit latest prompt" }).click();
     const composer = page.getByRole("combobox", { name: "Message", exact: true });
     await expect(composer).toBeFocused();
@@ -195,15 +195,19 @@ test("restores, edits, and activates a project draft session", async () => {
     await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Back to chat" }).click();
     await expect(page.getByRole("combobox", { name: "Message", exact: true })).toHaveCount(0);
-    await expect(page.getByText("Original plan", { exact: true })).toBeVisible();
+    await expect(originalPlan).toBeVisible();
 
-    await page.getByText("Original plan", { exact: true }).hover();
+    await originalPlan.hover();
     await page.getByRole("button", { name: "Edit latest prompt" }).click();
     await expect(composer).toBeFocused();
     await expect(composer).toHaveValue("Original plan");
     await composer.fill("Edited plan");
     await page.getByRole("button", { name: "Save draft" }).click();
-    await expect(page.getByText("Edited plan", { exact: true })).toBeVisible();
+    await expect(
+      page
+        .getByText("Edited plan", { exact: true })
+        .and(page.locator('[data-slot="message-content"]')),
+    ).toBeVisible();
     await expect
       .poll(async () => JSON.parse(await readFile(savedDraftFile, "utf8")).records[0]?.text)
       .toBe("Edited plan");
@@ -219,13 +223,9 @@ test("restores, edits, and activates a project draft session", async () => {
     await expect(
       page.locator('[data-slot="message-content"]', { hasText: "Edited plan" }),
     ).toBeVisible();
-    // The session assistant remains available beside the composer after activation.
-    await expect(draftAssistant).toHaveCSS("opacity", "1");
-    await expect(draftAssistant).not.toHaveAttribute("inert");
-    await expect(draftAssistant).toHaveAttribute("aria-hidden", "false");
-    await expect(
-      draftAssistant.getByRole("button", { name: "Ask session assistant" }),
-    ).toBeEnabled();
+    await expect(draftAssistant).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+Shift+J");
+    await expect(assistantDialog.getByLabel("Ask session assistant")).toBeFocused();
   } finally {
     await application.close();
     server.closeAllConnections();

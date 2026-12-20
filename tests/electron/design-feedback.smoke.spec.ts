@@ -144,6 +144,15 @@ for (const theme of ["light", "dark"] as const) {
     try {
       const page = await application.firstWindow();
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "no-preference" });
+      // Check the accessory transition in Cake Chat, where it is still present.
+      const accessory = page.locator('[data-slot="composer-leading-accessory"]').first();
+      await expect(accessory).toBeAttached();
+      for (const preference of ["no-preference", "reduce", "no-preference"] as const) {
+        await page.emulateMedia({ reducedMotion: preference });
+        await expect
+          .poll(() => accessory.evaluate((element) => getComputedStyle(element).transitionProperty))
+          .toBe(preference === "reduce" ? "none" : "opacity, transform");
+      }
       await scenario.prepare(page, "default", application);
 
       // Render the real primitive implementations, not copied classes, under the
@@ -190,8 +199,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.mouse.move(1, 1);
 
       const running = fixture.getByTestId("running");
-      const accessory = page.locator('[data-slot="composer-leading-accessory"]').first();
-      await expect(accessory).toBeAttached();
+
       const runningColor = await running.evaluate(
         (element) => getComputedStyle(element).backgroundColor,
       );
@@ -200,9 +208,7 @@ for (const theme of ["light", "dark"] as const) {
         await expect
           .poll(() => running.evaluate((element) => getComputedStyle(element).animationName))
           .toBe(preference === "reduce" ? "none" : "pulse");
-        await expect
-          .poll(() => accessory.evaluate((element) => getComputedStyle(element).transitionProperty))
-          .toBe(preference === "reduce" ? "none" : "opacity, transform");
+
         expect(await running.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
           runningColor,
         );

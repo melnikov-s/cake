@@ -931,7 +931,16 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
         }),
       ).toBeDefined();
       expect(await screen.findByText("Workspace answer")).toBeDefined();
-      expect(screen.getByRole("button", { name: "Ask session assistant" })).toBeDefined();
+      if (kind === "project") {
+        expect(document.querySelector('[data-slot="composer-leading-accessory"]')).toBeNull();
+        act(() => f.root.sessionAssistantStore.openQuickPrompt());
+        const quick = screen.getByRole("dialog", { name: "Quick session assistant" });
+        await f.user.click(within(quick).getByRole("button", { name: "Open companion chat" }));
+        expect(screen.getByRole("dialog", { name: "Session assistant chat" })).toBeDefined();
+        await f.user.keyboard("{Escape}");
+      } else {
+        expect(screen.getByRole("button", { name: "Ask session assistant" })).toBeDefined();
+      }
       // Uniform jsdom geometry places the message behind the composer, so its action toolbar is
       // hidden and inert; assert which actions the transcript wires, not geometry-driven placement.
       const messageActions = within(

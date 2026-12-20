@@ -98,7 +98,7 @@ test("resolves and restores the selected session through the project Sessions ac
       "data-variant",
       "square",
     );
-    await expect(page.getByRole("button", { name: "Ask session assistant" })).toBeVisible();
+    await expect(page.locator('[data-slot="composer-leading-accessory"]')).toHaveCount(0);
     await selectedSession.locator(".session-resolve-action").click();
     await expect(
       page
@@ -132,7 +132,11 @@ test("resolves and restores the selected session through the project Sessions ac
     const resolvedSession = resolvedLane.locator(`.session-item[data-session-id="${sessionId}"]`);
     await expect(resolvedSession.getByRole("img", { name: "Resolved session" })).toBeVisible();
     await resolvedSession.locator(".session-row").click();
-    await expect(page.getByRole("button", { name: "Ask session assistant" })).toHaveCount(0);
+    await expect(
+      page
+        .locator('[data-slot="composer-leading-accessory"]')
+        .getByRole("img", { name: "Resolved session" }),
+    ).toBeVisible();
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(page.getByTestId("resolved-session-notice")).toContainText(
       "Send a message to restore this session",
@@ -145,7 +149,7 @@ test("resolves and restores the selected session through the project Sessions ac
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await restoreAction.click();
     await expect(restoreAction).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Ask session assistant" })).toBeVisible();
+    await expect(page.locator('[data-slot="composer-leading-accessory"]')).toHaveCount(0);
     await expect(selectedSession.locator('[data-slot="avatar"]')).toHaveAttribute(
       "data-variant",
       "square",

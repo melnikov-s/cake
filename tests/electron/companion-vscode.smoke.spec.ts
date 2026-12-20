@@ -110,9 +110,8 @@ test("Companion discovers VS Code scripting, arranges editors and configures the
     const page = await application.firstWindow();
     // Launch starts in global Cake Chat; open the seeded Project Session explicitly.
     await openSession(page, "Let's discuss this project.");
-    const trigger = page.getByRole("button", { name: "Ask session assistant", exact: true });
-    await expect(trigger).toBeVisible();
-    await trigger.click({ button: "right" });
+    await page.keyboard.press("ControlOrMeta+Shift+J");
+    await page.getByRole("button", { name: "Open companion chat", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Session assistant chat", exact: true });
     const input = dialog.getByRole("combobox", { name: "Message session assistant", exact: true });
     await expect(input).toBeFocused();

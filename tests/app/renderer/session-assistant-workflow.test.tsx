@@ -48,7 +48,9 @@ describe("Shared companion", () => {
       keys: "[MouseRight]",
     });
     const full = within(screen.getByRole("dialog", { name: "Session assistant chat" }));
-    expect(full.getByText("Where is the plan?")).toBeDefined();
+    expect(
+      full.getByText("Where is the plan?", { selector: '[data-slot="message-content"]' }),
+    ).toBeDefined();
     expect(full.getByText("In docs/plan.md.")).toBeDefined();
     await f.user.type(full.getByRole("combobox", { name: "Message session assistant" }), "Open it");
     await f.user.click(full.getByRole("button", { name: "Send" }));

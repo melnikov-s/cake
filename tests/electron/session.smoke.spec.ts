@@ -137,7 +137,7 @@ test("opens a durable Pi session in the sandboxed desktop and survives a Pi runt
     await page.getByRole("button", { name: /Agent/ }).click();
     const autoCompact = page
       .getByRole("region", { name: "Agent behavior" })
-      .getByLabel("Auto-compact");
+      .getByLabel("Auto-compact", { exact: true });
     await expect(autoCompact).toBeVisible();
     const autoCompactWasChecked = await autoCompact.isChecked();
     await autoCompact.click();
@@ -185,21 +185,20 @@ test("opens a durable Pi session in the sandboxed desktop and survives a Pi runt
     const draftSendButton = page.getByRole("button", { name: "Create draft" });
     await expect(draftSendButton).toBeEnabled();
     await draftSendButton.click();
-    await expect(page.getByText("Immediate draft", { exact: true })).toBeVisible();
+    await expect(
+      page
+        .getByText("Immediate draft", { exact: true })
+        .and(page.locator('[data-slot="message-content"]')),
+    ).toBeVisible();
     await expect(page.getByText("Draft", { exact: true })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Message", exact: true })).toHaveCount(0);
-    // The saved draft's input-free composer puts the assistant beside the model picker.
-    // At compact widths they must retain separate hit targets.
+    // The compact draft retains the model picker without an empty avatar slot.
     await application.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0]!.setContentSize(840, 600);
     });
-    const assistant = page.locator('[data-slot="composer-leading-accessory"] button');
     const modelPicker = page.getByRole("button", { name: "Model configuration" });
-    await expect(assistant).toBeVisible();
     await expect(modelPicker).toBeVisible();
-    const assistantBounds = await assistant.boundingBox();
-    const pickerBounds = await modelPicker.boundingBox();
-    expect(assistantBounds!.x + assistantBounds!.width).toBeLessThanOrEqual(pickerBounds!.x);
+    await expect(page.locator('[data-slot="composer-leading-accessory"]')).toHaveCount(0);
     await modelPicker.click();
     await expect(page.getByRole("dialog", { name: "Model configuration" })).toBeVisible();
     await modelPicker.click();

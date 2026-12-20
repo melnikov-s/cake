@@ -3,7 +3,7 @@ import { RootStore } from "../stores/RootStore";
 import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
 import { projectTranscriptBehaviorFor } from "../lib/project-transcript-behavior";
 import { BlockingInterviews } from "./blocking-interviews";
-import { ProjectComposerAccessory } from "./project-composer-accessory";
+import { projectComposerAccessory } from "./project-composer-accessory";
 import { ProjectComposerHeader } from "./project-composer-header";
 import { ProjectWorkspaceControls } from "./project-workspace-controls";
 import { WorkspaceFrame } from "./workspace-frame";
@@ -37,8 +37,9 @@ export const ProjectWorkspaceSurface = observer(function ProjectWorkspaceSurface
           />
         }
         projectComposerLeadingAccessory={
+          root.sessionCatalogStore.find(session.sessionId)?.resolved &&
           root.settingsStore.appearance.sessionAvatarsEnabled
-            ? { visible: true, content: <ProjectComposerAccessory session={session} /> }
+            ? projectComposerAccessory(session.sessionId)
             : undefined
         }
         sessionTitle={root.projectWorkbenchStore.sessionTitle}
