@@ -144,6 +144,15 @@ async function isolated(
       writeFixtureModels(cakeHome, { baseUrl: server.baseUrl }),
     ]);
     const timestamp = new Date().toISOString();
+    const projects = [
+      { path: project, name: "Project", addedAt: timestamp, lastOpenedAt: timestamp },
+    ];
+    if (owner === "pi") {
+      // A first-install test needs a project without any restored draft selection.
+      const fresh = join(root, "fresh");
+      await mkdir(fresh);
+      projects.push({ path: fresh, name: "Fresh", addedAt: timestamp, lastOpenedAt: timestamp });
+    }
     await writeFile(trace, "");
     await writeFile(
       join(cakeHome, "state/application.json"),
@@ -151,9 +160,7 @@ async function isolated(
         version: 7,
         data: {
           ...defaultApplicationState(),
-          projects: [
-            { path: project, name: "Project", addedAt: timestamp, lastOpenedAt: timestamp },
-          ],
+          projects,
           modelPresets: owner === "pi" ? [pi] : [pi, owner === "rich" ? rich : scripted],
           defaultModelPresetId: defaultPreset,
         },
@@ -323,6 +330,11 @@ test("the first install and last removal change ordinary sessions but never perm
       await expect(selection).toContainText("Unavailable");
       page = await restart();
       await createSessionInProject(page, /^Project\b/i);
+      expect(await currentSession(page)).toBe(namedDraft);
+      await expect(page.getByRole("button", { name: "Model configuration" })).toContainText(
+        "Unavailable",
+      );
+      await createSessionInProject(page, /^Fresh\b/i);
       expect(await currentSession(page)).not.toBe(namedDraft);
       await modelChoice(page, "removed");
     },
