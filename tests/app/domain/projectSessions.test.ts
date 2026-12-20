@@ -541,6 +541,7 @@ const makeLayer = (
       withCreationLock: (_key, effect) => effect,
       recordTurn: () => Effect.void,
       registerSpawn: () => Effect.void,
+      releaseAgentReview: () => Effect.succeed(false),
       registerParent: () => Effect.void,
       registerPurpose: (record) =>
         Effect.sync(() => {

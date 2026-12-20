@@ -36,18 +36,23 @@ export const prepareUserMessage = Effect.fn("CakeChatDigest.prepareUserMessage")
     ]),
   ];
   const reminder = formatSessionDigestReminder({
-    lines: items.map((item) => ({
-      reference: sessionReference(item.sessionId, knownIds),
-      sessionId: item.sessionId,
-      title: item.title,
-      status: item.status,
-      summary: item.summary,
-      autoMergeOutcome: item.autoMergeOutcome,
-      resultMessageRef: item.resultMessageRef,
-      references: state.completionInbox?.find((entry) => entry.id === item.id)?.references,
-      kind: state.completionInbox?.find((entry) => entry.id === item.id)?.kind,
-      decisions: state.completionInbox?.find((entry) => entry.id === item.id)?.decisions,
-    })),
+    lines: items.map((item) => {
+      const completion = state.completionInbox?.find((entry) => entry.id === item.id);
+      // Release can precede a quiet batch. Keep the report, not a stale review request.
+      const released = completion?.kind === "agent-review" && completion.state === "handled";
+      return {
+        reference: sessionReference(item.sessionId, knownIds),
+        sessionId: item.sessionId,
+        title: item.title,
+        status: item.status,
+        summary: item.summary,
+        autoMergeOutcome: item.autoMergeOutcome,
+        resultMessageRef: item.resultMessageRef,
+        references: completion?.references,
+        kind: released ? undefined : completion?.kind,
+        decisions: released ? undefined : completion?.decisions,
+      };
+    }),
     receiptIds: items.map((item) => item.id),
   });
   return {

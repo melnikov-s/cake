@@ -14,7 +14,7 @@ export function projectChatAutoMergePrompt(project: ProjectRecord | undefined): 
   const status = block
     ? `Auto-merge unavailable: ${block}.`
     : "Auto-merge is on (Merge with Cake). For coding work you directly delegate with sessions.create in a managed worktree, require verified readiness. Cake—not you or the worker—merges and resolves after successful completion and idle, subject to landing checks. Do not ask for approval or acknowledge a report to trigger it.";
-  return `${status}\nIn assignments, say “Do not manually merge, resolve, or push; declare validated readiness for Cake” when Auto-merge should handle landing. If automatic landing must actually wait, say “Hold automatic landing; do not declare readiness (revoke any active declaration).” A completed report is not readiness. If landing is blocked, surface the specific reason, not a routine merge approval request.`;
+  return `${status}\nIn assignments, say “Do not manually merge, resolve, or push; declare validated readiness for Cake” when Auto-merge should handle landing. For an agent review you own, use sessions.create with landingHold: "agent-review" and resultDelivery: "reply" to resume after delivery. Keep the task open without flagging Needs attention. After review passes, call sessions.release-review {sessionId}, then sessions.send for fresh validation and readiness. For human-required review or a real blocker, omit landingHold, surface the decision and say “Hold automatic landing; do not declare readiness (revoke any active declaration).” A completed report is not readiness. If landing is blocked, surface the specific reason, not a routine merge approval request.`;
 }
 
 export const workerAutoMergePrompt =

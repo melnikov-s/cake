@@ -208,6 +208,16 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
     );
     return { eligible: false as const, reason: "Merge readiness was revoked." };
   }
+  if (
+    (yield* storage.state()).spawnedSessions.some(
+      (spawn) => spawn.sessionId === target.sessionId && spawn.landingHold === "agent-review",
+    )
+  )
+    return {
+      eligible: false as const,
+      reason:
+        "Project Chat has automatic landing on hold for agent review. After release, validate and declare fresh readiness in a new turn.",
+    };
   const record = (yield* (yield* ManagedWorktrees).records()).find(
     (item) => item.worktreePath === target.workingDirectory,
   );

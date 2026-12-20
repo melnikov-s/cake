@@ -31,12 +31,14 @@ export const queue = Effect.fn("CompletionInbox.queue")(function* (
       decisions:
         item.kind === "blocked"
           ? ["next-step"]
-          : [
-              "review",
-              ...(isolated && item.kind === "ready" ? ["merge" as const] : []),
-              "resolve",
-              "next-step",
-            ],
+          : item.kind === "agent-review"
+            ? ["review"]
+            : [
+                "review",
+                ...(isolated && item.kind === "ready" ? ["merge" as const] : []),
+                "resolve",
+                "next-step",
+              ],
     },
     notify === false ? undefined : { ...item, summary, status },
   );

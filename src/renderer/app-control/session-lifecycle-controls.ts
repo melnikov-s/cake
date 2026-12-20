@@ -13,6 +13,12 @@ export const sessionLifecycleControls = [
     run: async (input, { host }, command): Promise<AppControlResult> => {
       if (!host.state.projects().some((project) => project.path === input.workspacePath))
         return { ok: false, command, error: "Cake could not find that project." };
+      if (input.landingHold)
+        return {
+          ok: false,
+          command,
+          error: "Only the owning Project Chat can start an agent review hold.",
+        };
       const created = await host.sessions.create(input);
       const result: Extract<
         AppControlResult,

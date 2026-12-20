@@ -148,7 +148,7 @@ export function sessionNotificationEntries(text: string): readonly SessionNotifi
       ? line
           .slice(link[0].length)
           .replace(
-            /^ \([^)]*\) (?:finished|failed|is blocked|stopped without a result|was interrupted)(?: · (?:ready|blocked|investigation))?:?\s*/,
+            /^ \([^)]*\) (?:finished|failed|is blocked|stopped without a result|was interrupted)(?: · (?:ready|blocked|investigation|agent-review))?:?\s*/,
             "",
           )
       : undefined;

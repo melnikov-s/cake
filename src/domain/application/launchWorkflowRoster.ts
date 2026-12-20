@@ -187,7 +187,8 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
       const blocked =
         runtime?.recoveryIssue || currentOutcome === "blocked" || currentResult?.kind === "blocked";
       const busy = runtime?.streaming || runtime?.pending;
-      const ready = currentResult?.kind === "ready" && !failed && !stopped && !blocked;
+      const ready =
+        !spawn.landingHold && currentResult?.kind === "ready" && !failed && !stopped && !blocked;
       const group: (typeof groups)[number] = wait
         ? "waiting-for-input"
         : busy
@@ -244,9 +245,11 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
                   ? "inspect pending landing"
                   : landed
                     ? "review/resolve; already landed"
-                    : ready
-                      ? "review result; merge readiness unknown"
-                      : "inspect; readiness unknown";
+                    : spawn.landingHold
+                      ? "complete agent review before releasing hold"
+                      : ready
+                        ? "review result; merge readiness unknown"
+                        : "inspect; readiness unknown";
       return {
         sessionId: spawn.sessionId,
         purpose: sessionPurpose(state, spawn.sessionId),
@@ -260,7 +263,7 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
         outcome: outcome ? brief(outcome) : "unknown",
         decision: completion?.state ?? "unknown",
         worktree: worktreeFact,
-        merge: landed ? "already-landed" : "unknown",
+        merge: landed ? "already-landed" : spawn.landingHold ? "held-for-agent-review" : "unknown",
         next,
         date:
           [report?.reportedAt ?? "", completion?.reportedAt ?? "", spawn.launchedAt ?? ""]

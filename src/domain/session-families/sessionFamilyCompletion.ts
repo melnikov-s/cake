@@ -426,7 +426,9 @@ const queueTurnCompletion = Effect.fn("SessionFamilies.queueTurnCompletion")(fun
     kind:
       status !== "completed"
         ? "blocked"
-        : (report?.resultKind ?? (report?.outcome === "completed" ? "ready" : "investigation")),
+        : (turn.landingHold ??
+          report?.resultKind ??
+          (report?.outcome === "completed" ? "ready" : "investigation")),
     isolated: isolated || (spawn !== undefined && spawn.workingDirectory !== spawn.projectPath),
   });
 });

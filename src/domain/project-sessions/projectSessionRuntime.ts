@@ -428,6 +428,12 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
             )
           )
             return relationship;
+          if (
+            state.spawnedSessions.some(
+              (spawn) => spawn.sessionId === sessionId && spawn.landingHold === "agent-review",
+            )
+          )
+            return `${relationship}\n\nProject Chat is handling agent review. Automatic landing is on hold. Validate, commit and report the result without declaring readiness, merging, resolving or pushing. Report genuine blockers normally. Finish this turn; only declare readiness after release and fresh validation in a new turn.`;
           const block = projectAutoMergeBlock(
             application.snapshot().projects.find((item) => item.path === location.projectPath),
           );

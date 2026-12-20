@@ -63,9 +63,13 @@ export const SessionRequester = Schema.Struct({
 });
 export interface SessionRequester extends Schema.Schema.Type<typeof SessionRequester> {}
 
+export const LandingHold = Schema.Literal("agent-review");
+export type LandingHold = typeof LandingHold.Type;
+
 /** Cake Chat's resolved application control input; caller identity is never model supplied. */
 export const AgentProjectSessionCreate = Schema.Struct({
   purpose: Schema.optionalKey(SessionPurpose),
+  landingHold: Schema.optionalKey(LandingHold),
   todoId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
   workspacePath: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
   name: Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(500))),

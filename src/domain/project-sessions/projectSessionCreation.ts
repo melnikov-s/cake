@@ -13,7 +13,11 @@ import {
   attachExisting,
   detachAdmission,
 } from "../projects/projectTodos";
-import { type SessionRequester } from "../../contracts/project-sessions/session-reporting";
+import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
+import type {
+  LandingHold,
+  SessionRequester,
+} from "../../contracts/project-sessions/session-reporting";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import {
   encodeCrossSessionMessage,
@@ -44,6 +48,7 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
   readonly model: ChatConfiguration;
   readonly worktreeName?: string;
   readonly requester?: SessionRequester;
+  readonly landingHold?: LandingHold;
   /**
    * How the initial result reaches its creator; defaults to notification.
    * Ignore creates no obligation. Local user/UI creation without a source owes nothing.
@@ -78,6 +83,19 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
         );
   const sessionId = crypto.randomUUID();
   const purpose = input.purpose ?? (input.source || input.requester ? "delegated" : "user");
+  if (
+    input.landingHold &&
+    (purpose !== "delegated" ||
+      !input.worktreeName ||
+      input.resultDelivery === "ignore" ||
+      input.requester?.sessionId !== projectChatSessionId(input.projectPath) ||
+      input.source?.sessionId !== input.requester.sessionId)
+  )
+    return yield* new ProjectSessionError({
+      operation: "createPrompted",
+      message:
+        "An agent review hold requires the owning Project Chat, a delegated worktree and reply or notification delivery.",
+    });
   const todoScope = input.todoId
     ? yield* existingTaskScope(
         input.projectPath,
@@ -133,6 +151,7 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
         projectPath: input.projectPath,
         workingDirectory,
         requester,
+        ...(input.landingHold ? { landingHold: input.landingHold } : null),
         title: input.name,
         reportDelivered: false,
         resultDelivery,
@@ -208,6 +227,7 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
       title: input.name,
       status: "started" as const,
       ...(record ? { managedWorktree: record } : null),
+      ...(input.landingHold ? { landingHold: input.landingHold } : null),
       ...(input.todoId ? { todoId: input.todoId } : null),
     };
   }).pipe(

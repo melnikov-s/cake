@@ -1030,6 +1030,84 @@ it.effect("skips a manual merge prompt for a clean declaration while auto-merge 
   }).pipe(Effect.provide(test.layer));
 });
 
+it.effect(
+  "a review hold survives restart, revocation and toggles; release needs fresh validated readiness",
+  () => {
+    const test = fixture({ requester: null });
+    return Effect.gen(function* () {
+      const storage = yield* SessionFamilyStorage;
+      yield* trackOwner;
+      yield* setEnabled("/project", true);
+      yield* storage.registerSpawn({
+        sessionId: "owner",
+        projectPath: "/project",
+        workingDirectory: "/tree",
+        requester: {
+          sessionId: launchTurn.senderSessionId,
+          kind: "cake-chat",
+          title: "Project Chat",
+        },
+        landingHold: "agent-review",
+        reportDelivered: false,
+        handoffSettled: false,
+      });
+      yield* storage.recordTurn(launchTurn);
+      expect(yield* report(target, readiness)).toMatchObject({ eligible: false });
+      yield* report(target, { ...readiness, readyToMerge: false });
+      yield* (yield* ownerTurnHooks()).onTurnSettled(taskAnswer);
+      yield* retainNotification((yield* storage.state()).turns[0]!);
+      yield* storage.updateCompletion(launchTurn.senderSessionId, launchTurn.turnId, "handled");
+      yield* Effect.gen(function* () {
+        const restarted = yield* SessionFamilyStorage;
+        yield* setEnabled("/project", false);
+        yield* setEnabled("/project", true);
+        yield* admitNewInput;
+        test.setExecutingTurns(["next-input"]);
+        expect(yield* report(target, readiness)).toMatchObject({ eligible: false });
+        yield* settleOwnerTurn("next-input");
+        yield* runPass();
+        yield* reviews.makeReconciler();
+        const todo = yield* tracked;
+        const declarations = yield* requests;
+        expect(declarations).toEqual([]);
+        expect(
+          classifyProjectTodos([todo], [], "", () =>
+            declarations.some((item) => item.readyToMerge),
+          ),
+        ).toMatchObject({
+          active: [todo],
+          attention: [],
+          ready: [],
+          done: [],
+        });
+        expect(yield* restarted.releaseAgentReview("owner", launchTurn.senderSessionId)).toBe(true);
+        yield* runPass();
+        yield* reviews.makeReconciler();
+        expect((yield* tracked).needsAttention).toBe(false);
+        expect(test.events).toEqual([]);
+        test.setExecutingTurns(["after-review"]);
+        test.setChangedFiles(["uncommitted.ts"]);
+        expect((yield* Effect.result(report(target, readiness)))._tag).toBe("Failure");
+        test.setChangedFiles([]);
+        expect(yield* report(target, readiness)).toEqual({ eligible: true });
+        yield* runPass();
+        expect(test.events).toEqual([]);
+        yield* settleOwnerTurn("after-review");
+        yield* runPass();
+        yield* terminal;
+        expect(test.events).toEqual(["land", "intent:true", "resolve", "intent:false"]);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            familyStorageHarness(test.files).layer,
+            Layer.fresh(WorktreeLandingCoordinatorLive),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(test.layer));
+  },
+);
+
 it.effect.each(["missing", "revoked"] as const)(
   "completion with %s readiness explains why it won't auto-merge, even after a report is handled",
   (readinessState) => {

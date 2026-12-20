@@ -757,7 +757,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       allowedCakeOperations: project
         ? [
             ...CAKE_CHAT_OPERATIONS.filter((command) => !command.startsWith("settings.cake-chat.")),
-            ...(owningProjectChat ? ["todos.recommend"] : []),
+            ...(owningProjectChat ? ["todos.recommend", "sessions.release-review"] : []),
           ]
         : CAKE_CHAT_OPERATIONS,
       persistArtifact: (artifact, stagedState) =>
@@ -1080,6 +1080,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                   "sessions.info",
                   "sessions.open",
                   "sessions.review",
+                  "sessions.release-review",
                   "sessions.abort",
                   "sessions.compact",
                   "sessions.compact-batch",
@@ -1165,6 +1166,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                             "sessions.reply",
                             "sessions.thread",
                             "sessions.close-thread",
+                            "sessions.release-review",
                             "sessions.set-model",
                             "sessions.abort",
                           ].includes(forwarded.name)

@@ -2,7 +2,7 @@ import { AutoMergeRequest } from "../worktrees/auto-merge";
 import { MessageReference } from "./message-reference";
 import { Schema } from "effect";
 
-const CompletionKind = Schema.Literals(["ready", "blocked", "investigation"]);
+const CompletionKind = Schema.Literals(["ready", "blocked", "investigation", "agent-review"]);
 export const CompletionDecisionState = Schema.Literals([
   "pending",
   "deferred",

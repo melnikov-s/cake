@@ -11,6 +11,7 @@ import { TurnStop } from "../conversations/turn-stop";
 import {
   CakeChatLaunchReport,
   CakeChatLaunchStatus,
+  LandingHold,
   SessionCompletionReport,
   SessionRequester,
 } from "../project-sessions/session-reporting";
@@ -101,6 +102,8 @@ export const SpawnedSession = Schema.Struct({
   projectPath: BoundedPath,
   workingDirectory: BoundedPath,
   requester: SessionRequester,
+  /** Set at direct delegation; persists independently of delivery and follow-up turns. */
+  landingHold: Schema.optionalKey(LandingHold),
   reportDelivered: Schema.Boolean,
   /** A factual stop notice is a settled handoff, but not a successful result report. */
   handoffSettled: Schema.Boolean,
@@ -119,6 +122,8 @@ export interface SpawnedSession extends Schema.Schema.Type<typeof SpawnedSession
  */
 export const FamilyTurn = Schema.Struct({
   report: Schema.optionalKey(SessionCompletionReport),
+  /** Settlement snapshot for idempotent result delivery. */
+  landingHold: Schema.optionalKey(LandingHold),
   /** The session executing the request. */
   sessionId: BoundedId,
   /** The session that asked for the response. */

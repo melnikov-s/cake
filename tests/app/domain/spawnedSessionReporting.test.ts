@@ -38,6 +38,7 @@ import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { acquireOptions as projectOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import { acquireOptions as chatOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
 import { createPrompted } from "../../../src/domain/project-sessions/projectSessionCreation";
+import * as digest from "../../../src/domain/cake-chats/cakeChatDigest";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { upsertProject } from "../../../src/domain/application/application";
 import {
@@ -55,6 +56,9 @@ import {
   encodeCrossSessionMessage,
   parseCrossSessionMessage,
 } from "../../../src/contracts/conversations/cross-session-message";
+import { WorktreeLandingCoordinatorLive } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
+import { setEnabled } from "../../../src/domain/worktrees/autoMergeReadiness";
+import { makeReconciler } from "../../../src/domain/worktrees/delegatedCompletionReviews";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
@@ -996,6 +1000,222 @@ const onlyTurn = Effect.fn("SpawnedReportingTest.onlyTurn")(function* () {
   assert.ok(turn);
   return turn;
 });
+
+it.effect(
+  "rejects agent review holds outside owned, reportable worktree delegations before launch",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      const source = {
+        kind: "cake-chat" as const,
+        sessionId: projectChatSessionId("/project"),
+        title: "Project Chat",
+      };
+      yield* f.run(
+        Effect.gen(function* () {
+          for (const invalid of [
+            { source: { ...source, sessionId: "side-chat" } },
+            { requester: { ...source, sessionId: CAKE_CHAT_SESSION_ID } },
+            { purpose: "user" as const },
+            { resultDelivery: "ignore" as const },
+            { worktreeName: undefined },
+          ]) {
+            const error = yield* createPrompted({
+              ...createArgs,
+              projectPath: "/project",
+              worktreeName: "review",
+              landingHold: "agent-review",
+              source,
+              requester: source,
+              ...invalid,
+            }).pipe(Effect.flip);
+            assert.equal(error._tag, "ProjectSessionError");
+            assert.match(error.message, /agent review hold/);
+          }
+          assert.deepEqual((yield* f.storage.state()).spawnedSessions, []);
+          assert.deepEqual((yield* projectTodos.list("/project")).items, []);
+        }),
+      );
+    }),
+);
+
+it.effect.each(["notification", "reply", "blocked", "human request", "human review"] as const)(
+  "routes a managed Project Chat review through real launch, settlement and recovery: %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      const record = {
+        projectPath: "/project",
+        worktreePath: "/tree",
+        branch: "agent/review",
+        baseBranch: "main",
+        createdAt: "2026-01-01T00:00:00Z",
+      };
+      const owner = projectChatSessionId(record.projectPath);
+      const held = scenario !== "human review";
+      const attention = scenario === "human request";
+      const resultDelivery = scenario === "reply" ? "reply" : "notification";
+      yield* f.run(
+        Effect.gen(function* () {
+          yield* setEnabled(record.projectPath, true);
+          const todo = yield* projectTodos.create(record.projectPath, {
+            title: "Fix checkout",
+            description: "Implement and validate",
+            ...(attention
+              ? { needsAttention: true, attentionReason: "Choose the deployment region." }
+              : null),
+          });
+          const options = yield* assembleCoordinator(owner);
+          const control = options.runtime.globalControl;
+          assert.ok(control);
+          const launch = yield* Effect.promise(() =>
+            control.invoke(
+              {
+                name: "sessions.create",
+                arguments: {
+                  ...createArgs,
+                  workspacePath: record.projectPath,
+                  worktreeName: "review",
+                  initialPrompt:
+                    "Hold automatic landing; do not declare readiness. Independent review required first.",
+                  ...(held ? { landingHold: "agent-review" } : null),
+                  todoId: todo.id,
+                  resultDelivery,
+                },
+              },
+              new AbortController().signal,
+            ),
+          );
+          const { sessionId } = yield* Schema.decodeUnknownEffect(
+            Schema.Struct({ sessionId: Schema.String }),
+          )(launch);
+          const entered = yield* Deferred.await(f.entered);
+          assert.equal(entered.sessionId, sessionId);
+          const worker = f.runtimeOptionsById.get(sessionId);
+          assert.ok(worker?.sessionRelationshipPrompt);
+          const prompt = yield* Effect.promise(worker.sessionRelationshipPrompt);
+          assert.equal(prompt.includes("Project Chat is handling agent review"), held);
+          const release = () =>
+            Effect.promise(() =>
+              control.invoke(
+                {
+                  name: "sessions.release-review",
+                  arguments: { sessionId },
+                },
+                new AbortController().signal,
+              ),
+            );
+          if (held) assert.match(JSON.stringify(yield* release()), /"ok":false/);
+          if (scenario === "reply" || scenario === "blocked")
+            yield* coordinatorMessageRouting.routeCoordinatorMessage(
+              sessionId,
+              "sessions.reply",
+              scenario === "blocked"
+                ? { outcome: "blocked", text: "Blocked: need the deployment permission." }
+                : {
+                    outcome: "completed",
+                    resultKind: "ready",
+                    text: "Fix committed and tests passed.",
+                  },
+              { ...location, workingDirectory: record.worktreePath, managedWorktree: record },
+            );
+          yield* Deferred.succeed(f.finish, {
+            stopReason: "stop",
+            entryId: "final",
+            text: "Fix committed. Holding automatic landing for agent review.",
+          });
+          yield* Deferred.await(f.settled);
+          const reconcile = makeReconciler();
+          yield* reconcile;
+          yield* sessionFamilyCompletion.deliver(yield* onlyTurn());
+          if (scenario === "reply" || scenario === "blocked") {
+            yield* Deferred.await(f.received);
+            assert.deepEqual(f.recipients, [owner]);
+          } else assert.deepEqual(f.deliveries, []);
+          yield* reconcile;
+          // Reload persisted bytes into new storage and a new review planner, not just a cached pass.
+          yield* Effect.gen(function* () {
+            const storage = yield* SessionFamilyStorage;
+            yield* makeReconciler();
+            const state = yield* storage.state();
+            const current = yield* projectTodos.read(record.projectPath, todo.id);
+            assert.equal(current.state, "open");
+            assert.equal(current.needsAttention, attention || !held);
+            assert.deepEqual(state.autoMergeRequests ?? [], []);
+            if (!held) {
+              assert.match(current.attentionReason ?? "", /No validated merge readiness/);
+              return;
+            }
+            assert.equal(current.completionReviews, undefined);
+            assert.equal(state.spawnedSessions[0]?.landingHold, "agent-review");
+            const [item] = (yield* completionInbox.list(owner)).items;
+            assert.equal(item?.resultMessageRef, messageReference(sessionId, "final"));
+            if (scenario === "blocked") {
+              assert.equal(item?.kind, "blocked");
+              assert.deepEqual(item.decisions, ["next-step"]);
+              return;
+            }
+            assert.equal(item?.kind, "agent-review");
+            assert.deepEqual(item.decisions, ["review"]);
+            if (attention) {
+              assert.equal(current.attentionReason, "Choose the deployment region.");
+              assert.equal(state.deferredReferences?.[0]?.attentionTodoId, todo.id);
+            } else if (resultDelivery === "notification") {
+              assert.equal(state.coordinatorDigest?.[0]?.coordinatorSessionId, owner);
+            }
+            const roster = yield* agentControl.invoke(
+              "sessions.list",
+              { projection: "workflow" },
+              {
+                kind: "cake-chat",
+                sessionId: owner,
+                projectPath: record.projectPath,
+                title: "Project Chat",
+              },
+            );
+            assert.match(JSON.stringify(roster), /held-for-agent-review/);
+            assert.equal(
+              yield* storage.releaseAgentReview(sessionId, projectChatSessionId("/other")),
+              false,
+            );
+          }).pipe(Effect.provide(familyStorageHarness(f.harness.files).layer));
+          if (scenario === "reply" || scenario === "notification") {
+            assert.match(JSON.stringify(yield* release()), /"freshReadinessRequired":true/);
+            assert.equal((yield* f.storage.state()).spawnedSessions[0]?.landingHold, undefined);
+            if (scenario === "notification") {
+              const batch = yield* digest.prepareUserMessage(
+                {
+                  snapshot: () => Effect.succeed({ ...snapshot, sessionId: owner }),
+                },
+                "Next question",
+              );
+              assert.ok(batch.text.includes(messageReference(sessionId, "final")));
+              assert.doesNotMatch(batch.text, /agent-review|pending decisions/);
+            }
+            assert.match(
+              yield* Effect.promise(worker.sessionRelationshipPrompt),
+              /call worktrees.reportReadiness/,
+            );
+            yield* reconcile;
+            assert.equal(
+              (yield* projectTodos.read(record.projectPath, todo.id)).needsAttention,
+              false,
+            );
+          }
+        }).pipe(
+          Effect.provide(
+            Layer.merge(
+              WorktreeLandingCoordinatorLive,
+              fakeManagedWorktrees({
+                records: () => Effect.succeed([record]),
+                createCheckout: () => Effect.succeed(record),
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
+);
 
 describe("to-do view focus on admission", () => {
   const scopes = [

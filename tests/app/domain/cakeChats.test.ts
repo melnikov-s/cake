@@ -920,6 +920,9 @@ describe("permanent Cake Chat", () => {
           "Do not manually merge, resolve, or push; declare validated readiness for Cake",
         );
         expect(prompt()).toContain("Hold automatic landing; do not declare readiness");
+        expect(prompt()).toContain('landingHold: "agent-review"');
+        expect(prompt()).toContain("sessions.release-review {sessionId}");
+        expect(commands).toContain("sessions.release-review");
         expect(prompt()).toContain("Do not ask for approval or acknowledge a report to trigger it");
         expect(commands).toContain("html.present");
         expect(commands).toContain("widgets.present");

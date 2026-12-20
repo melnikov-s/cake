@@ -76,6 +76,8 @@ describe("core coordinator calling reference", () => {
     expect(line("sessions.create")).toBe(
       'sessions.create {workspacePath, name, initialPrompt, worktreeName?, model?, resultDelivery?:"reply"|"notification"|"ignore", todoId?}',
     );
+    expect(inputSchema("sessions.create").properties).toHaveProperty("landingHold");
+    expect(operations.operationHelp("sessions.release-review")).toContain("fresh readiness");
     expect(line("sessions.fork")).toBe(
       'sessions.fork {workspacePath, name, initialPrompt, worktreeName, resultDelivery?:"reply"|"notification"|"ignore", todoId?}',
     );

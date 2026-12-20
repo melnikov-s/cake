@@ -415,6 +415,9 @@ describe("Application controls over the real Root host", () => {
     await expect(
       fixture.invoke("sessions.create", { ...args, worktreeName: "Invalid Worktree" }),
     ).rejects.toThrow();
+    expect(
+      await fixture.invoke("sessions.create", { ...args, landingHold: "agent-review" }),
+    ).toMatchObject({ ok: false });
     expect(create).not.toHaveBeenCalled();
     const result = await fixture.invoke("sessions.create", args);
     expect(result).toMatchObject({

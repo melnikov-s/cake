@@ -1,6 +1,7 @@
 import { Effect, Option, Schema } from "effect";
 import { AppWorkspaceView } from "../../contracts/application/app-workspace-view";
 import { SessionModelSwitchOutput } from "../../contracts/conversations/session-model-switch";
+import { LandingHold } from "../../contracts/project-sessions/session-reporting";
 import { SessionCompactionOutput } from "../../contracts/project-sessions/session-compaction";
 import { messageRefsSchema } from "../../contracts/conversations/message-reference";
 import { appendMessageReferences } from "../../contracts/conversations/message-reference-forwarding";
@@ -41,6 +42,7 @@ const SafeSessionMetadata = Schema.Struct({
   ),
   workspacePath: Schema.optionalKey(Schema.String),
   resolved: Schema.optionalKey(Schema.Boolean),
+  landingHold: Schema.optionalKey(LandingHold),
   deepLink: Schema.optionalKey(Schema.String),
   lifecycle: Schema.optionalKey(Schema.Literals(["active", "resolved", "draft"])),
   outcome: Schema.optionalKey(

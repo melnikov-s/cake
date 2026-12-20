@@ -548,6 +548,25 @@ export const invoke: (
             labels: selected,
           });
         }
+        case "sessions.release-review": {
+          if (
+            caller?.kind !== "cake-chat" ||
+            !caller.projectPath ||
+            caller.sessionId !== projectChatSessionId(caller.projectPath)
+          )
+            return fail("Only the owning Project Chat can release an agent review hold.");
+          const sessionId = yield* sessionReferences.resolve(
+            invocation.arguments.sessionId,
+            caller.sessionId,
+          );
+          const released = yield* (yield* SessionFamilyStorage).releaseAgentReview(
+            sessionId,
+            caller.sessionId,
+          );
+          return released
+            ? toJsonValue({ ok: true, command, sessionId, freshReadinessRequired: true })
+            : fail("No settled agent review hold owned by this Project Chat.");
+        }
         case "sessions.set-purpose": {
           const sessionId = yield* sessionReferences.resolve(
             invocation.arguments.sessionId,

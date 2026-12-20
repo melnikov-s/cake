@@ -162,6 +162,10 @@ export class SessionFamilyStorage extends Context.Service<
     readonly registerParent: (
       parent: SessionParent,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
+    readonly releaseAgentReview: (
+      sessionId: string,
+      projectChatId: string,
+    ) => Effect.Effect<boolean, SessionFamilyStorageError>;
     readonly registerSpawn: (
       session: SpawnedSession,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
@@ -1120,7 +1124,11 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
               ),
               spawnedSessions: document.spawnedSessions.map((spawn) =>
                 spawn.sessionId === input.sessionId
-                  ? { ...spawn, reportDelivered: true, handoffSettled: true }
+                  ? {
+                      ...Struct.omit(spawn, ["landingHold"]),
+                      reportDelivered: true,
+                      handoffSettled: true,
+                    }
                   : spawn,
               ),
             };
@@ -1197,6 +1205,54 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
                 };
           }),
       );
+      const releaseAgentReview = Effect.fn("SessionFamilyStorage.releaseAgentReview")(function* (
+        sessionId: string,
+        projectChatId: string,
+      ) {
+        let released = false;
+        yield* update((document) => {
+          const spawn = document.spawnedSessions.find((item) => item.sessionId === sessionId);
+          if (
+            !spawn?.landingHold ||
+            !isDirectProjectChatDelegation(
+              document,
+              {
+                sessionId,
+                projectPath: spawn.projectPath,
+                workspacePath: spawn.workingDirectory,
+              },
+              projectChatId,
+            ) ||
+            document.turns.some((turn) => turn.sessionId === sessionId && !turn.outcome) ||
+            // A reply may already have reached Project Chat before the delivery receipt
+            // retires its obligation. The completion record precedes that delivery.
+            (!spawn.handoffSettled &&
+              !document.completionInbox?.some(
+                (item) =>
+                  item.sessionId === sessionId &&
+                  item.coordinatorSessionId === projectChatId &&
+                  item.kind === "agent-review",
+              ))
+          )
+            return document;
+          released = true;
+          return {
+            ...document,
+            spawnedSessions: document.spawnedSessions.map((item) =>
+              item === spawn ? Struct.omit(item, ["landingHold"]) : item,
+            ),
+            completionInbox: (document.completionInbox ?? []).map((item) =>
+              item.sessionId === sessionId &&
+              item.coordinatorSessionId === projectChatId &&
+              item.kind === "agent-review" &&
+              (item.state === "pending" || item.state === "deferred")
+                ? { ...item, state: "handled" as const }
+                : item,
+            ),
+          };
+        });
+        return released;
+      });
       const registerSpawn = Effect.fn("SessionFamilyStorage.registerSpawn")(
         (session: SpawnedSession) =>
           update((document) => ({
@@ -1259,7 +1315,16 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
             !turn?.report || turn.report.outcome === "result"
               ? report?.outcome === "result"
               : turn.report.outcome === "completed";
+          // A held result is delivered normally, but never creates a missing-readiness
+          // review for the human. Releasing later cannot resurrect that review on restart.
+          const landingHold =
+            spawn &&
+            turn?.senderSessionId === spawn.requester.sessionId &&
+            projectTask?.workspacePath === spawn.workingDirectory
+              ? spawn.landingHold
+              : undefined;
           const taskCompletion =
+            !landingHold &&
             (!request || !ready) &&
             projectTask &&
             settledAt &&
@@ -1316,6 +1381,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
                       {
                         ...turn,
                         outcome,
+                        ...(landingHold ? { landingHold } : null),
                         ...(report || turn.report
                           ? {
                               report: {
@@ -2006,6 +2072,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         recordTurn,
         withdrawStoppedTurns,
         registerSpawn,
+        releaseAgentReview,
         registerPurpose,
         setPurpose,
         registerParent,

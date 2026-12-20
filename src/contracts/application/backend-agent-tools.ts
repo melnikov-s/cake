@@ -300,6 +300,17 @@ const definitions = [
     },
   },
   {
+    command: "sessions.release-review",
+    scope: "global",
+    discovery: {
+      topic: "sessions",
+      summary: "Release your Project Chat's agent review hold",
+      guidance: [
+        "Only after completing the review. Does not merge, resolve, wake the worker or confer readiness. Send a new request for validation and fresh readiness.",
+      ],
+    },
+  },
+  {
     command: "sessions.completions",
     scope: "global",
     discovery: {
