@@ -418,10 +418,11 @@ export const ChatTranscript = observer(function ChatTranscript({
   );
   const timelineMarks: TimelineMark[] = [];
   if (projectChat && !focused && !presentedFullscreens) {
-    for (const { kind, key, section } of rows) {
+    for (const rowIndex of stickyIndices) {
+      const { kind, key, section } = rows[rowIndex]!;
       if (kind !== "task-heading" || !section?.todoId) continue;
       const todo = availableTodos.get(section.todoId);
-      if (todo) timelineMarks.push({ key, title: todo.title });
+      if (todo) timelineMarks.push({ key, todo, rowIndex });
     }
   }
   const resultItemIndex = resultPartId
@@ -880,8 +881,14 @@ export const ChatTranscript = observer(function ChatTranscript({
       {selectionOverlays}
       {showsList ? (
         <div className="relative h-full min-h-0 min-w-0">
-          {timelineMarks.length > 0 && (
-            <TranscriptTimeline marks={timelineMarks} onJump={jumpFromTimeline} />
+          {timelineMarks.length > 0 && behavior.todos && (
+            <TranscriptTimeline
+              marks={timelineMarks}
+              todos={behavior.todos}
+              listRef={listRef}
+              lastStickyIndex={stickyIndices.at(-1)!}
+              onJump={jumpFromTimeline}
+            />
           )}
           <LegendList<TranscriptRow>
             ref={attachList}

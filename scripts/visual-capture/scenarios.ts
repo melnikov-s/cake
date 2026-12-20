@@ -4178,8 +4178,8 @@ const compactTodoResponses: VisualCaptureScenario = {
   region: (page) => page.locator('[data-slot="side-chat-layout"]'),
 };
 
-const chatTopicTimeline: VisualCaptureScenario = {
-  name: "chat-topic-timeline",
+const chatTopicTimeline = (paged = false): VisualCaptureScenario => ({
+  name: paged ? "chat-topic-timeline-paged" : "chat-topic-timeline",
   description: "Project Chat passage ticks for repeated to-do discussions",
   states: ["default", "expanded"],
   async seed(paths, theme) {
@@ -4187,6 +4187,8 @@ const chatTopicTimeline: VisualCaptureScenario = {
     const file = join(paths.cakeHome, "state", "application.json");
     const application = JSON.parse(await readFile(file, "utf8"));
     const [todo, copy] = application.data.projects[0].todos.items;
+    copy.labelId = application.data.globalSessionLabels[0].id;
+    todo.labelId = application.data.globalSessionLabels[1].id;
     copy.title = "Name the Workspace toggle";
     todo.title = "Restore focus when Workspace closes";
     await writeFile(file, JSON.stringify(application));
@@ -4209,16 +4211,25 @@ const chatTopicTimeline: VisualCaptureScenario = {
       "Release note timing",
       "Workspace tooltip",
     ];
+    const tasks = [copy.id, copy.id, todo.id, null, copy.id];
+    if (paged) {
+      for (let i = 0; i < 24; i++) {
+        text.push(text[i % 2 ? 0 : 4]!, text[i % 2 ? 1 : 5]!);
+        tasks.push(i % 2 ? copy.id : todo.id);
+        titles.push(`Workspace review ${i + 1}`);
+      }
+    }
     await seedDurableChat(
       join(paths.cakeHome, "pi", "project-chats", sha256(paths.project)),
       text.map((line, i) =>
         i % 2 === 0
           ? line
-          : [line, ...Array.from({ length: 14 }, (_, n) => `Review point ${n + 1}. ${line}`)].join(
-              "\n\n",
-            ),
+          : [
+              line,
+              ...Array.from({ length: paged ? 4 : 14 }, (_, n) => `Review point ${n + 1}. ${line}`),
+            ].join("\n\n"),
       ),
-      [copy.id, copy.id, todo.id, null, copy.id],
+      tasks,
       { titles, toolReplyIndex: 5 },
     );
     await seedDurableChat(
@@ -4234,9 +4245,11 @@ const chatTopicTimeline: VisualCaptureScenario = {
       .first()
       .click();
     const timeline = page.getByRole("navigation", { name: "Transcript timeline" }).last();
-    const mark = timeline.getByRole("button", {
-      name: "To-do: Restore focus when Workspace closes",
-    });
+    const mark = timeline
+      .getByRole("button", {
+        name: "To-do: Restore focus when Workspace closes",
+      })
+      .first();
     await expect(
       timeline.getByRole("button", { name: "To-do: Name the Workspace toggle" }).first(),
     ).toBeVisible();
@@ -4246,7 +4259,7 @@ const chatTopicTimeline: VisualCaptureScenario = {
     await page.waitForFunction(() => document.fonts.status === "loaded");
   },
   region: (page) => page.locator('[data-slot="chat"]').last(),
-};
+});
 
 const stickyTaskHeadings: VisualCaptureScenario = {
   name: "project-chat-sticky-task-headings",
@@ -10791,7 +10804,8 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   userMessageContentOrderScenario,
   projectSetupScenario,
   chatFirstNavigation,
-  chatTopicTimeline,
+  chatTopicTimeline(),
+  chatTopicTimeline(true),
   createSidebarSurfacesScenario(chatFirstNavigation),
   ...sidebarSessionGroupsScenarios,
   createProjectThumbnailsScenario(
