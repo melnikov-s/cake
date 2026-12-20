@@ -141,6 +141,33 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/coordinator")])(
   },
 );
 
+it("inherits the live local Pi model for summaries after its preset moves to a plugin", async () => {
+  const f = await fixture();
+  const local = {
+    id: ids.first,
+    name: "Local",
+    provider: "openai",
+    modelId: "fixture",
+    thinkingLevel: "off" as const,
+    fastMode: false,
+  };
+  let presets: ReturnType<NonNullable<CakeSessionRuntimeSetup["modelPresets"]>>["presets"] = [
+    local,
+  ];
+  const { runtime } = await f.open(undefined, undefined, {
+    modelPresets: () => ({ presets, defaultPresetId: local.id }),
+  });
+  expect((await runtime.snapshot()).preset?.id).toBe(local.id);
+  presets = [{ ...local, integration: "scripted", promptFile: "/not-a-pi-prompt" }];
+  expect((await runtime.snapshot()).preset).toBeUndefined();
+  await runtime.prompt("REMEMBER_THIS ".repeat(125), "prompt", [], true, ids.first);
+  await vi.waitFor(() => expect(f.summarize).toHaveBeenCalled());
+  for (const [request] of f.summarize.mock.calls) {
+    expect(request).toMatchObject({ caller: { provider: "openai", modelId: "fixture" } });
+    expect(request).not.toHaveProperty("caller.preset.id");
+  }
+});
+
 it("prefers an explicit Cake Chat launch and restores it without a configured default", async () => {
   const h = await fixture();
   const one = await h.open(undefined, undefined, {

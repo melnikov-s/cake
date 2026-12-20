@@ -238,6 +238,12 @@ export async function createDurableCakeChatRuntime(
   let selection = initial && modelRef(initial);
   let thinkingLevel: ThinkingLevel = initial?.thinkingLevel ?? "off";
   let activePreset: ChatConfiguration["preset"];
+  // A live Pi model stays selected if the user repurposes its preset for an
+  // integration. Never pass that newly foreign preset on as inherited context.
+  const currentPreset = () =>
+    activePreset && isCoordinatorSelection({ preset: activePreset }, catalog())
+      ? activePreset
+      : undefined;
   const selectedModel = (ref: ModelRef | undefined) =>
     ref && catalogRuntime.getModel(ref.provider, ref.modelId);
   const requireSelection = () => {
@@ -266,7 +272,7 @@ export async function createDurableCakeChatRuntime(
       ...selection,
       thinkingLevel,
       fastMode,
-      ...(activePreset ? { preset: activePreset } : null),
+      preset: currentPreset(),
     };
   const resolveModel = (
     selection: CakeModelSelection | undefined,
@@ -739,7 +745,7 @@ export async function createDurableCakeChatRuntime(
       thinkingLevel = utility?.thinkingLevel ?? "off";
       activePreset = undefined;
     }
-    const next = { selection, thinkingLevel, activePreset };
+    const next = { selection, thinkingLevel, activePreset: currentPreset() };
     const change = {
       model: next.selection ?? null,
       thinkingLevel: next.thinkingLevel,
@@ -1039,7 +1045,7 @@ export async function createDurableCakeChatRuntime(
           streaming,
           queuePaused,
           fastMode,
-          preset: activePreset,
+          preset: currentPreset(),
           fastModeAvailable: supportsFastMode(selected),
           piSettings: projectPiSettings(settings),
           diagnostics: [...diagnostics, ...mcpErrors],
