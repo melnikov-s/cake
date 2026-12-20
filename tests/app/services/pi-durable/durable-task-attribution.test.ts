@@ -1219,6 +1219,78 @@ it.each(["create", "link"] as const)(
   },
 );
 
+it.each([
+  { mode: "create", last: 13 },
+  { mode: "link", last: 13 },
+  { mode: "create", last: 14 },
+  { mode: "link", last: 14 },
+])(
+  "starts promotion at the transcript's turn 13 split ($mode on turn $last)",
+  async ({ mode, last }) => {
+    const directory = await mkdtemp(join(tmpdir(), "cake-promote-topic-split-"));
+    cleanup.push(() => rm(directory, { recursive: true, force: true }));
+    const database = join(directory, "chat.sqlite");
+    const f = await fixture(database, undefined, "promotion");
+    const firstTitle = "Focus discussion";
+    const message = (n: number) => `Focus follow-up ${n}`;
+    const marks = async (fixture: typeof f) =>
+      createProjectChatTimeline(await sectionFacts(fixture), new Map()).marks;
+    f.setResponse((request, index) => {
+      const id = turnIds(request).at(-1)!;
+      return durableAnswer(
+        (index === 1 ? topicPrefix(id, firstTitle) : metadata(id, null)) + `Focus reply ${index}`,
+      );
+    });
+    for (let i = 1; i < last; i++) await f.send(message(i));
+    const held = f.hold();
+    const trigger = await f.submit(message(last));
+    const request = await held.started;
+    const before = await marks(f);
+    expect(before.map(({ title, todoId }) => [title, todoId])).toEqual([
+      [firstTitle, undefined],
+      [message(13), undefined],
+    ]);
+    const id = turnIds(request).at(-1)!;
+    const target = mode === "create" ? { title: "Track keyboard focus changes" } : { todoId: A };
+    const todoId = mode === "create" ? id : A;
+    f.setResponse(() => durableAnswer(`Focus reply ${last}`));
+    held.stream.push({
+      type: "done",
+      reason: "toolUse",
+      message: durableAnswer("", [promotionCall(id, target)]),
+    });
+    await trigger.wait(context);
+    expect(f.promotionResults).toEqual([{ todoId, turns: last - 12 }]);
+    expect(f.createPromotion).toHaveBeenCalledTimes(mode === "create" ? 1 : 0);
+    await f.close();
+
+    const reopened = await fixture(database, undefined, "promotion");
+    expect(await marks(reopened)).toEqual([before[0], { ...before[1], todoId }]);
+    const { parts } = await reopened.page();
+    const items = groupTranscriptParts(parts);
+    const sections = projectChatPassages(items, false);
+    expect(sections.filter((section) => section.start)).toEqual([
+      expect.objectContaining({ title: firstTitle, todoId: undefined }),
+      expect.objectContaining({ fallbackTitle: message(13), todoId }),
+    ]);
+    expect(
+      items.flatMap((item, index) =>
+        item.kind === "text" ? [[item.text, item.taskTodoId, sections[index]?.startIndex]] : [],
+      ),
+    ).toEqual(
+      Array.from({ length: last }, (_, i) => {
+        const n = i + 1;
+        const owner = n <= 12 ? null : todoId;
+        const start = n <= 12 ? 0 : 24;
+        return [
+          [message(n), owner, start],
+          [`Focus reply ${n}`, owner, start],
+        ];
+      }).flat(),
+    );
+  },
+);
+
 it("rejects stale turns, missing/archived targets and failed creation without claiming history", async () => {
   const f = await fixture(undefined, undefined, "promotion");
   f.setTodos([{ ...todo(B), state: "done" }]);

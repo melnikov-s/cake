@@ -3,6 +3,7 @@ import { LiveDoc, type Conversation, type EntryRecord } from "@earendil-works/pi
 import { Schema } from "effect";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
 import { ProjectTodo, ProjectTodoCreate } from "../../contracts/projects/project-todos";
+import { passageBoundaries } from "../../utils/project-chat-passages";
 import { transcriptTitle } from "../../utils/transcript-title";
 import { isTopicHumanInput } from "../pi/runtime/internal-input-projection";
 import { durableInputPresentation, openedTodo } from "./durable-input-presentation";
@@ -34,6 +35,22 @@ function explicitlySelected(input: ReturnType<typeof durableInputPresentation>) 
   return (
     input.internal?._tag === "UserWithReminders" && input.internal.selectedTodoId !== undefined
   );
+}
+
+function humanTurn(
+  id: string,
+  text: string,
+  topicTitle: string | null | undefined,
+  eligible: boolean,
+) {
+  const heading = topicTitle?.trim();
+  return {
+    kind: "human" as const,
+    anchor: id,
+    title: transcriptTitle(heading || text) || "Shared content",
+    ...(heading ? { newTopic: true as const } : null),
+    eligible,
+  };
 }
 
 const stale = () => new Error("Promotion requires the single current human Project Chat turn.");
@@ -138,11 +155,11 @@ export function projectChatTopicPromotion(options: {
           if (current.todoId && !("todoId" in target && target.todoId === current.todoId))
             throw assigned();
 
-          // Walk originals only to find prior human owners and explicit boundaries.
-          // Reports can sit between the topic's turns but cannot become its owners.
-          const ids = [key];
-          let firstTitle = current.topicTitle || transcriptTitle(source.text) || "Conversation";
-          if (!current.topicTitle) {
+          // Find the beginning of the unassigned human run, then replay its
+          // boundaries forward. Counting backward from this turn would move the
+          // transcript's 12-turn splits. Reports don't advance the human count.
+          const turns = [humanTurn(key, source.text, current.topicTitle, true)];
+          if (!turns[0]!.newTopic) {
             let cursor;
             scan: do {
               const page = await tx.scanEntries(
@@ -172,24 +189,29 @@ export function projectChatTopicPromotion(options: {
                     );
                   break scan;
                 }
-                if (
-                  !attribution ||
-                  attribution.pending ||
-                  attribution.corrected ||
-                  attribution.topicTitle === undefined ||
-                  explicitlySelected(earlier) ||
-                  (earlier.taskContext && !attribution.contextEnded)
-                )
-                  break scan;
-                ids.push(id);
-                firstTitle =
-                  attribution.topicTitle || transcriptTitle(earlier.text) || "Conversation";
-                if (attribution.topicTitle) break scan;
+                // A protected unassigned turn still counts toward the visible
+                // split, but neither it nor anything before it can be promoted.
+                const eligible =
+                  !!attribution &&
+                  !attribution.pending &&
+                  !attribution.corrected &&
+                  attribution.topicTitle !== undefined &&
+                  !explicitlySelected(earlier) &&
+                  (!earlier.taskContext || !!attribution.contextEnded);
+                const turn = humanTurn(id, earlier.text, attribution?.topicTitle, eligible);
+                turns.push(turn);
+                if (turn.newTopic) break scan;
               }
               signal.throwIfAborted();
               cursor = page.next;
             } while (cursor !== undefined);
           }
+
+          turns.reverse();
+          const topic = passageBoundaries(turns).at(-1)!;
+          const promoted = turns.slice(
+            Math.max(topic.index, turns.findLastIndex((turn) => !turn.eligible) + 1),
+          );
 
           signal.throwIfAborted();
           // The create callback is only a local to-do list write (same lock order
@@ -200,21 +222,21 @@ export function projectChatTopicPromotion(options: {
               ? target.todoId
               : (created = await options.create(target.title, turnId));
           if (!active(todoId)) throw new Error("Choose an open to-do from this project.");
-          for (const id of ids) {
-            doc.inputs[id] = {
-              ...doc.inputs[id]!,
+          for (const [index, turn] of promoted.entries()) {
+            doc.inputs[turn.anchor] = {
+              ...doc.inputs[turn.anchor]!,
               pending: false,
               todoId,
-              topicTitle: id === ids.at(-1) ? firstTitle : null,
+              topicTitle: index === 0 ? turn.title : null,
             };
           }
           doc.inputs[key]!.promotion = {
             todoId,
-            turns: ids.length,
+            turns: promoted.length,
             ...("title" in target ? { createdTitle: target.title } : null),
           };
           doc.topic = { through: submission.entry, todoId };
-          return { todoId, turns: ids.length };
+          return { todoId, turns: promoted.length };
         }, BACKGROUND_CONTEXT);
       } catch (error) {
         if (created)
