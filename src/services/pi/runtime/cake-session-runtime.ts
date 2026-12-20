@@ -324,7 +324,7 @@ export interface CakeSessionRuntime {
   recordReviewRun(run: ReviewRunEntry): void;
   snapshot(): Promise<RuntimeConversationSnapshot>;
   projectChatSections?(): Promise<ProjectChatSectionIndex>;
-  history?(cursor: string): Promise<{ parts: UiPart[]; cursor?: string }>;
+  history?(cursor: string): Promise<{ parts: UiPart[]; cursor?: string; newerCursor?: string }>;
   /** Runtimes with their own durable inbox; others admit worker reports as ordinary input. */
   notifySubagentCompletion?(result: JsonValue, completionId?: string): Promise<void>;
   prompt(

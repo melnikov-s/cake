@@ -337,9 +337,22 @@ test("cold Project Chat navigates indexed sections without loading intervening m
       const count = async () =>
         Number(await transcript.getAttribute("data-transcript-loaded-parts"));
       await expect(timeline).toHaveAttribute("data-timeline-count", "545");
-      await expect(transcript.getByRole("heading", { name: "Shortcut hints" })).toBeInViewport();
+      // The final turn alone exceeds the recent page. Its original question
+      // and every indexed boundary are off-page; the continuation isn't a stop.
+      await expect(
+        transcript.getByText("Final turn continuation 231", { exact: true }),
+      ).toBeInViewport();
+      await expect(transcript.getByText("What about touch screens?", { exact: true })).toHaveCount(
+        0,
+      );
+      await expect(mark(544)).toHaveAccessibleName("Topic: Shortcut hints");
+      await expect(mark(544)).toHaveAttribute("aria-current", "location");
       const initial = await count();
       expect(initial).toBeLessThanOrEqual(202);
+      await chat.screenshot({
+        path: info.outputPath("reply-only-page-after-restart.png"),
+        animations: "disabled",
+      });
       // Browse section metadata, leaving the recent message window intact.
       await ticks.last().press("Home");
       for (const [index, name] of [
@@ -362,8 +375,27 @@ test("cold Project Chat navigates indexed sections without loading intervening m
       await expect(
         transcript.getByText("When should we publish the release notes?", { exact: true }),
       ).toBeInViewport();
+      // This input is the last record of the first index batch. The reply
+      // and another 127 continuations start in the next batch.
+      await expect(
+        transcript.getByText("Publish them with the next release. Mention the keyboard fix.", {
+          exact: true,
+        }),
+      ).toBeInViewport();
+      await mark(2).hover();
+      await chat.screenshot({
+        path: info.outputPath("cross-boundary-jump-after-restart.png"),
+        animations: "disabled",
+      });
       const older = await count();
       expect(older).toBeLessThanOrEqual(202);
+      const newer = transcript.getByRole("button", { name: "Load newer messages" });
+      await newer.click();
+      await expect.poll(count).toBe(older + 64);
+      await newer.scrollIntoViewIfNeeded();
+      await expect(
+        transcript.getByText("Cross-boundary context 127", { exact: true }),
+      ).toBeInViewport();
       // Show both nearby A occurrences are independently addressable.
       await mark(3).click();
       await expect(transcript.getByRole("heading", { name: "Workspace tooltip" })).toBeInViewport();
@@ -384,7 +416,13 @@ test("cold Project Chat navigates indexed sections without loading intervening m
       await expect(timeline).toHaveAttribute("data-timeline-count", "545");
       await mark(2).press("End");
       await mark(544).click();
-      await expect(transcript.getByRole("heading", { name: "Shortcut hints" })).toBeInViewport();
+      await expect(
+        transcript.getByText("How should we describe the shortcut?", { exact: true }),
+      ).toBeInViewport();
+      await chat.locator("[data-chat-scroll-to-bottom]").click();
+      await expect(
+        transcript.getByText("Final turn continuation 231", { exact: true }),
+      ).toBeInViewport();
       expect(await count()).toBe(initial);
       await chat.screenshot({
         path: info.outputPath("latest-stop-after-return.png"),
@@ -415,7 +453,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
       await expect(transcript.getByRole("heading", { name: "Shortcut hints" })).toBeInViewport();
       expect(await count()).toBe(initial);
       console.log(
-        `Cold Project Chat: 545 stops / 1,094 text messages; loaded ${initial} recent and ${older} on the old jump.`,
+        `Cold Project Chat: 545 stops / 1,452 text messages; loaded ${initial} recent and ${older} on the boundary jump; one newer read added 64.`,
       );
     },
     true,

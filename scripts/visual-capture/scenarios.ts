@@ -4264,7 +4264,21 @@ const chatTopicTimeline = (longHistory = false, reviews = 48): VisualCaptureScen
             ].join("\n\n"),
       ),
       tasks,
-      { titles, toolReplyIndex: 5 },
+      {
+        titles,
+        toolReplyIndex: 5,
+        ...(reviews > 48
+          ? {
+              boundaryInput: 6,
+              extraReplies: (index: number) =>
+                index === 7
+                  ? Array.from({ length: 127 }, (_, i) => `Cross-boundary context ${i + 1}`)
+                  : index === text.length - 1
+                    ? Array.from({ length: 231 }, (_, i) => `Final turn continuation ${i + 1}`)
+                    : [],
+            }
+          : null),
+      },
     );
     await seedDurableChat(
       join(paths.cakeHome, "pi", "global-chat"),
@@ -4277,10 +4291,14 @@ const chatTopicTimeline = (longHistory = false, reviews = 48): VisualCaptureScen
     );
   },
   async prepare(page, state) {
-    await page
-      .getByRole("button", { name: /^Open Project Chat for / })
-      .first()
-      .click();
+    const project = page.getByRole("button", { name: /^Open Project Chat for / }).first();
+    if (reviews > 48) {
+      // This fixture exercises input on the navigator; open its isolated shell
+      // directly rather than depend on native activation of the project rail.
+      await project.evaluate((button: HTMLButtonElement) => button.click());
+      await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toBeVisible();
+      if (state === "default") return;
+    } else await project.click();
     const timeline = page.getByRole("navigation", { name: "Transcript timeline" }).last();
     const mark = timeline
       .getByRole("button", {
@@ -11012,7 +11030,12 @@ async function seedDurableChat(
   directory: string,
   texts: readonly string[],
   taskIds?: readonly (string | null)[],
-  topics?: { titles: readonly (string | null)[]; toolReplyIndex?: number },
+  topics?: {
+    titles: readonly (string | null)[];
+    toolReplyIndex?: number;
+    boundaryInput?: number;
+    extraReplies?(index: number): readonly string[];
+  },
 ) {
   await mkdir(directory, { recursive: true });
   const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
@@ -11026,8 +11049,25 @@ async function seedDurableChat(
     await root.commit(async (tx) => {
       // Catalog rows read advisory metadata rather than counting transcript entries.
       const metadata = await tx.doc(ChatMetadataDoc, root.id);
-      metadata.messageCount = texts.length;
+      const extras = texts.map((_, index) => topics?.extraReplies?.(index) ?? []);
+      metadata.messageCount =
+        texts.length + extras.reduce((count, replies) => count + replies.length, 0);
+      const boundary = topics?.boundaryInput;
+      let rawCount =
+        boundary === undefined
+          ? 0
+          : (await tx.scanEntries({ conversationId: root.id }, 120)).items.length;
       for (const [index, text] of texts.entries()) {
+        if (index === boundary) {
+          // The first 120-record index batch must end on this question, with
+          // all its replies in subsequent batches.
+          if (rawCount >= 120) throw new Error("Timeline fixture missed its first batch boundary");
+          while (rawCount < 119) {
+            await tx.appendEntry(root.id, { kind: "fixture.timeline-padding", data: null });
+            rawCount++;
+          }
+        }
+        rawCount++;
         if (index % 2 === 0) {
           const entry = await tx.appendEntry(UserEntry, root.id, {
             model: [{ role: "user", content: [{ type: "text", text }], timestamp: index }],
@@ -11040,40 +11080,43 @@ async function seedDurableChat(
               ...(topics ? { topicTitle: topics.titles[index / 2] } : null),
             };
         } else {
-          await tx.appendEntry(AssistantEntry, root.id, {
-            model: [
-              {
-                role: "assistant",
-                content: [
-                  ...(index === topics?.toolReplyIndex
-                    ? [
-                        {
-                          type: "toolCall" as const,
-                          id: "timeline-read",
-                          name: "read",
-                          arguments: { path: "workspace-panel.tsx" },
-                        },
-                      ]
-                    : []),
-                  { type: "text", text },
-                ],
-                timestamp: index,
-                api: "anthropic-messages",
-                provider: "anthropic",
-                model: "visual-fixture",
-                stopReason: "stop",
-                usage: {
-                  input: 0,
-                  output: 0,
-                  cacheRead: 0,
-                  cacheWrite: 0,
-                  totalTokens: 0,
-                  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          const appendReply = (text: string, tools = false) =>
+            tx.appendEntry(AssistantEntry, root.id, {
+              model: [
+                {
+                  role: "assistant",
+                  content: [
+                    ...(tools
+                      ? [
+                          {
+                            type: "toolCall" as const,
+                            id: "timeline-read",
+                            name: "read",
+                            arguments: { path: "workspace-panel.tsx" },
+                          },
+                        ]
+                      : []),
+                    { type: "text", text },
+                  ],
+                  timestamp: index,
+                  api: "anthropic-messages",
+                  provider: "anthropic",
+                  model: "visual-fixture",
+                  stopReason: "stop",
+                  usage: {
+                    input: 0,
+                    output: 0,
+                    cacheRead: 0,
+                    cacheWrite: 0,
+                    totalTokens: 0,
+                    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+                  },
                 },
-              },
-            ],
-          });
-          if (index === topics?.toolReplyIndex)
+              ],
+            });
+          await appendReply(text, index === topics?.toolReplyIndex);
+          if (index === topics?.toolReplyIndex) {
+            rawCount++;
             await tx.appendEntry(ToolResultEntry, root.id, {
               model: [
                 {
@@ -11087,6 +11130,11 @@ async function seedDurableChat(
               ],
               data: { diagnostics: [] },
             });
+          }
+          for (const extra of extras[index]!) {
+            await appendReply(extra);
+            rawCount++;
+          }
         }
       }
     }, BACKGROUND_CONTEXT);

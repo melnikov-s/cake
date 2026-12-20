@@ -106,6 +106,10 @@ export function isDurableTranscriptEntry(entry: EntryRecord): boolean {
 }
 
 const historyBatchSize = 200;
+const sectionLookAhead = 64;
+// A section can be anywhere in this index batch. Even after the lookahead,
+// the normal projection includes every record from that batch.
+export const projectChatIndexBatchSize = 120;
 const decodeHistoryCursor = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Int.check(Schema.isGreaterThan(0))),
 );
@@ -163,9 +167,35 @@ export async function readDurableOriginalPage(
   liveResponse?: DurableLiveResponse,
   projectChat = false,
   indexBatch?: { records: readonly EntryRecord[]; previousInput?: EntryRecord; earlier?: EntryId },
-): Promise<{ parts: UiPart[]; cursor?: string; live?: DurableLiveProjection }> {
-  // SAFETY: the cursor holds a validated entry ID; Pi enforces the conversation's fork bounds.
-  let next = cursor === undefined ? undefined : (decodeHistoryCursor(cursor) as EntryId);
+): Promise<{
+  parts: UiPart[];
+  cursor?: string;
+  newerCursor?: string;
+  live?: DurableLiveProjection;
+}> {
+  const window = projectChat ? cursor?.match(/^(around|newer):([1-9]\d*)$/) : undefined;
+  let newerCursor: string | undefined;
+  // SAFETY: decode validates a positive safe integer; Pi enforces conversation bounds.
+  let next =
+    cursor === undefined ? undefined : (decodeHistoryCursor(window?.[2] ?? cursor) as EntryId);
+  if (window && next !== undefined) {
+    // SAFETY: validate the inclusive successor too, before using it as an entry bound.
+    const minEntryId = decodeHistoryCursor(String(next + 1)) as EntryId;
+    const forward = await root.entries(
+      { minEntryId, order: "ascending" },
+      sectionLookAhead,
+      undefined,
+      BACKGROUND_CONTEXT,
+    );
+    const through = forward.items.at(-1)?.id;
+    if (through !== undefined) {
+      next = through;
+      if (forward.next !== undefined) newerCursor = `newer:${through}`;
+    } else if (window[1] === "newer") return { parts: [] };
+    // Project backwards from the new edge with normal grouping and attribution.
+    // Forward pages intentionally overlap: even a tool batch crossing a boundary
+    // is projected together with its originating call as its results arrive.
+  }
   let trackedFrom = Infinity;
   for (const entryId in attributions)
     if (attributions[entryId]?.topicTitle !== undefined)
@@ -521,6 +551,7 @@ export async function readDurableOriginalPage(
       return {
         parts,
         ...(next === undefined ? null : { cursor: String(next) }),
+        ...(newerCursor === undefined ? null : { newerCursor }),
         ...(live && { live }),
       };
   } while (next !== undefined);

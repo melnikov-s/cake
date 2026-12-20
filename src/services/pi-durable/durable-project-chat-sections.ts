@@ -9,10 +9,9 @@ import { groupTranscriptParts, transcriptItemParts } from "../../utils/chat-tran
 import { passageFact } from "../../utils/project-chat-passages";
 import { resultTodoOrigin, referenceTodoOrigin } from "../../utils/result-todo-origin";
 import { transcriptTitle } from "../../utils/transcript-title";
-import { readDurableOriginalPage } from "./durable-chat-history";
+import { projectChatIndexBatchSize, readDurableOriginalPage } from "./durable-chat-history";
 import { TaskAttributionDoc } from "./durable-task-attribution";
 
-const batchSize = 120;
 const pageFacts = Schema.fromJsonString(Schema.Array(PassageFact));
 const encodeFacts = Schema.encodeSync(pageFacts);
 const decodeFacts = Schema.decodeUnknownSync(pageFacts);
@@ -51,7 +50,7 @@ export function readProjectChatSections(
       const minEntryId = entryBound(index.through + 1);
       const { items, next } = await tx.scanEntries(
         { conversationId: root.id, minEntryId, order: "ascending" },
-        batchSize,
+        projectChatIndexBatchSize,
       );
       const through = items.at(-1)?.id;
       if (through === undefined) throw new Error("Project Chat section indexing did not advance");
@@ -128,12 +127,13 @@ export function readProjectChatSections(
       facts: index.pages.flatMap(({ cursor, facts }) =>
         decodeFacts(facts).map((fact) => {
           const attribution = fact.inputId ? inputs[fact.inputId] : undefined;
-          if (!attribution) return { ...fact, cursor };
+          const around = `around:${cursor}`;
+          if (!attribution) return { ...fact, cursor: around };
           const { todoId: _originalTodo, pending: _originalPending, ...original } = fact;
           const topic = fact.kind === "human" && attribution.topicTitle?.trim();
           return {
             ...original,
-            cursor,
+            cursor: around,
             ...(topic ? { title: transcriptTitle(topic), newTopic: true as const } : null),
             ...(attribution.pending
               ? { pending: true as const }

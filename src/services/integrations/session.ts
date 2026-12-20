@@ -577,6 +577,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
               return {
                 parts: [...project(page).parts],
                 ...(page.cursor ? { cursor: page.cursor } : null),
+                ...(page.newerCursor ? { newerCursor: page.newerCursor } : null),
               };
             }),
         }

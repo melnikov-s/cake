@@ -82,10 +82,41 @@ it("resumes a bounded backfill, reads only index metadata after restart, and ove
     expect(cold).toEqual(initial);
     // The SDK initializes its cached latest ID with one recent record, not a history scan.
     expect(runtime.reads.mock.calls.map(([, limit]) => limit)).toEqual([1]);
-    const page = await readDurableOriginalPage(runtime.chat, cold[9]!.cursor);
-    expect(page.parts.some((part) => part.id === cold[9]!.anchor)).toBe(true);
+    const firstBatch = cold.filter((fact) => fact.cursor === cold[0]!.cursor);
+    const boundary = firstBatch.at(-1)!;
+    const next = cold[firstBatch.length]!;
+    expect(boundary.cursor).toBe(`around:${boundary.inputId}`);
+    expect(next.cursor).not.toBe(boundary.cursor);
+    const window = (cursor: string) =>
+      readDurableOriginalPage(
+        runtime.chat,
+        cursor,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+    runtime.reads.mockClear();
+    const page = await window(boundary.cursor);
+    expect(page.parts.map((part) => part.id)).toEqual(
+      expect.arrayContaining([boundary.anchor, next.anchor]),
+    );
     expect(page.parts.length).toBeLessThanOrEqual(200);
     expect(page.parts.some((part) => part.id === cold.at(-1)!.anchor)).toBe(false);
+    expect(runtime.reads.mock.calls.map(([query, limit]) => [query.order, limit])).toEqual([
+      ["ascending", 64],
+      [undefined, 200],
+    ]);
+    const newer = await window(page.newerCursor!);
+    const last = page.parts.at(-1)!.id;
+    const overlap = newer.parts.findIndex((part) => part.id === last);
+    expect(overlap).toBeGreaterThanOrEqual(0);
+    const newerStart = cold[firstBatch.length + 64]!;
+    expect(newer.parts[overlap + 1]?.id).toBe(newerStart.anchor);
+    expect(newer.parts.length).toBeLessThanOrEqual(200);
 
     runtime.reads.mockClear();
     await runtime.chat.commit(async (tx) => {

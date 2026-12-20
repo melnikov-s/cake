@@ -8,6 +8,7 @@ import { ClientContext } from "./context/ClientContext";
 interface HistoryWindow {
   readonly parts: readonly UiPart[];
   readonly cursor?: string;
+  readonly newerCursor?: string;
 }
 
 /** Visible Project Chat owns index demand and a separate, bounded jump window.
@@ -144,14 +145,18 @@ export class ProjectChatTimelineStore extends Store<{ model: Conversation }> {
   }
 
   jump(cursor: string, anchor: string) {
-    return this.read(cursor, anchor);
+    return this.read(cursor, "jump", anchor);
   }
 
   loadEarlier() {
-    if (this.window?.cursor && !this.loading) void this.read(this.window.cursor);
+    if (this.window?.cursor && !this.loading) void this.read(this.window.cursor, "earlier");
   }
 
-  private async read(cursor: string, anchor?: string) {
+  loadNewer() {
+    if (this.window?.newerCursor && !this.loading) void this.read(this.window.newerCursor, "newer");
+  }
+
+  private async read(cursor: string, direction: "earlier" | "newer" | "jump", anchor?: string) {
     const previous = this.window;
     this.windowRequest?.abort();
     const request = new AbortController();
@@ -166,14 +171,31 @@ export class ProjectChatTimelineStore extends Store<{ model: Conversation }> {
       if (request.signal.aborted) return false;
       if (anchor && !page.parts.some((part) => part.id === anchor))
         throw new Error("This section was not found in Project Chat history.");
-      if (page.cursor === cursor) throw new Error("Earlier history did not advance.");
-      const ids = anchor ? undefined : new Set(previous?.parts.map((part) => part.id));
-      this.window = {
-        ...page,
-        parts: ids
-          ? [...page.parts.filter((part) => !ids.has(part.id)), ...(previous?.parts ?? [])]
-          : page.parts,
-      };
+      if (page.cursor === cursor || page.newerCursor === cursor)
+        throw new Error("Project Chat history did not advance.");
+      if (direction === "jump" || !previous) this.window = page;
+      else {
+        const ids = new Set(previous.parts.map((part) => part.id));
+        const incoming = page.parts.filter((part) => !ids.has(part.id));
+        if (direction === "earlier")
+          this.window = {
+            ...page,
+            newerCursor: previous.newerCursor,
+            parts: [...incoming, ...previous.parts],
+          };
+        else {
+          // Overlapping projections may finish a tool that had been clipped at the
+          // previous newer edge. Refresh it in place without duplicating messages.
+          const updated = new Map(
+            page.parts.filter((part) => part.kind === "tool").map((part) => [part.id, part]),
+          );
+          this.window = {
+            ...previous,
+            newerCursor: page.newerCursor,
+            parts: [...previous.parts.map((part) => updated.get(part.id) ?? part), ...incoming],
+          };
+        }
+      }
       return true;
     } catch (error) {
       if (!request.signal.aborted) this.error = describeError(error).message;

@@ -470,7 +470,13 @@ export const ChatTranscript = observer(function ChatTranscript({
   let indexedCount = 0;
   if (projectChat && !focused && !presentedFullscreens) {
     const first = indexedTimeline && firstIndexedRow(indexedTimeline, allItems);
-    const prefix = indexedTimeline && first ? indexedPrefix(indexedTimeline, first.position) : 0;
+    // The recent page may contain only replies or tools for a turn whose
+    // retained fact is off-page. In that case none of the older stops overlap.
+    const prefix = indexedTimeline
+      ? first
+        ? indexedPrefix(indexedTimeline, first.position)
+        : indexedTimeline.marks.length
+      : 0;
     indexedCount = historicalSections ? indexedTimeline!.marks.length : prefix;
     for (const rowIndex of stickyIndices) {
       const { kind, section, item, index } = rows[rowIndex]!;
@@ -492,7 +498,9 @@ export const ChatTranscript = observer(function ChatTranscript({
         rowIndex === stickyIndices[0] &&
         prior &&
         indexedTimeline?.stopIndex.get(anchor) === undefined &&
-        prior.todoId === section.todoId
+        (first
+          ? prior.todoId === section.todoId
+          : !isTranscriptHumanTurn(item) && (item.kind !== "context" || !item.taskTodoId))
       ) {
         activeTimelineRows.push({ rowIndex, index: prefix - 1 });
         continue;
@@ -562,7 +570,7 @@ export const ChatTranscript = observer(function ChatTranscript({
   const follow = useTranscriptFollow({
     list: listRef,
     scroller,
-    paused: selecting || covered,
+    paused: selecting || covered || Boolean(historical),
     initiallyFollowing: !restoredScrollPosition || restoredScrollPosition.kind === "bottom",
   });
   const { followEnd, stopFollowing } = follow;
@@ -1111,7 +1119,22 @@ export const ChatTranscript = observer(function ChatTranscript({
             }
             ListFooterComponent={
               <ChatTranscriptFooter
-                footer={historical ? undefined : footer}
+                footer={
+                  historical?.newerCursor ? (
+                    <div className="grid justify-items-center px-6 py-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={timeline?.loading}
+                        onClick={() => timeline?.loadNewer()}
+                      >
+                        {timeline?.loading ? "Loading messages…" : "Load newer messages"}
+                      </Button>
+                    </div>
+                  ) : historical ? undefined : (
+                    footer
+                  )
+                }
                 error={historical ? undefined : error}
               />
             }

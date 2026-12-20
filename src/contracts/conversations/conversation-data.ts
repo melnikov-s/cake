@@ -18,6 +18,7 @@ export interface SessionChatTarget extends Schema.Schema.Type<typeof SessionChat
 export const ConversationHistoryPage = Schema.Struct({
   parts: Schema.Array(uiPartSchema).check(Schema.isMaxLength(50_000)),
   cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(8_192))),
+  newerCursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(8_192))),
 });
 export interface ConversationHistoryPage extends Schema.Schema.Type<
   typeof ConversationHistoryPage

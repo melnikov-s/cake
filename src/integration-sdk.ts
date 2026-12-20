@@ -473,6 +473,8 @@ export interface IntegrationSnapshot {
   readonly title?: string;
   readonly model?: ModelSelection & { readonly name?: string };
   readonly cursor?: string;
+  /** From an anchored history read: continuation toward newer originals. */
+  readonly newerCursor?: string;
   readonly activeTurnIds?: readonly string[];
   /** Include the live pause state when queue.pause is supported. */
   readonly queuePaused?: boolean;

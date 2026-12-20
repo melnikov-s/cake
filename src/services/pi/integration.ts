@@ -166,6 +166,7 @@ function piSession(handle: CakeSessionHandle, lease: Scope.Closeable): Integrati
         parts: page.parts,
         streaming: false,
         ...(page.cursor ? { cursor: page.cursor } : null),
+        ...(page.newerCursor ? { newerCursor: page.newerCursor } : null),
       };
     },
     async fork(messageId, title) {

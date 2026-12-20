@@ -237,7 +237,10 @@ export interface CakeSessionHandle {
   readonly projectChatSections?: () => Effect.Effect<ProjectChatSectionIndex, SessionRuntimeError>;
   readonly history?: (
     cursor: string,
-  ) => Effect.Effect<{ parts: UiPart[]; cursor?: string }, SessionRuntimeError>;
+  ) => Effect.Effect<
+    { parts: UiPart[]; cursor?: string; newerCursor?: string },
+    SessionRuntimeError
+  >;
   readonly listQueuedMessages: () => Effect.Effect<PiQueuedMessages, SessionRuntimeError>;
   readonly pendingMessages: (
     includeTransport?: boolean,
