@@ -5332,6 +5332,71 @@ describe("Project Sessions domain", () => {
     );
   });
 
+  it.effect(
+    "40 open and 960 done: My Sessions start once, but only existing tasks can be linked",
+    () => {
+      const full = fullProjectTodos();
+      const initialTodos = {
+        ...full,
+        items: full.items.map((item, index) =>
+          index < 40 ? item : { ...item, state: "done" as const },
+        ),
+      };
+      const warnings: string[] = [];
+      const prompts: string[] = [];
+      return Effect.gen(function* () {
+        const failure = yield* projectTodos
+          .create("/project", { title: "New outcome", description: "New work" })
+          .pipe(Effect.flip);
+        assert.match(failure.message, /To-do list is full/);
+        const input = {
+          workingDirectory: "/project",
+          text: "Investigate startup",
+          attachments: [],
+          renderUserMessageAsMarkdown: false,
+        };
+        yield* projectSessionOperations.start({ ...input, sessionId: "new-outcome" });
+        assert.deepEqual(prompts, ["new-outcome"]);
+        assert.deepEqual((yield* projectTodos.list("/project")).items, initialTodos.items);
+        assert.deepEqual((yield* projectTodos.list(CAKE_CHAT_TODO_SCOPE)).items, []);
+        const existing = initialTodos.items[0];
+        assert.ok(existing);
+        yield* projectSessionOperations.start({
+          ...input,
+          sessionId: "known-outcome",
+          todoId: existing.id,
+          name: "Startup",
+        });
+        const { items } = yield* projectTodos.list("/project");
+        assert.deepEqual(items[0]?.associations, [
+          { kind: "session", sessionId: "known-outcome", title: "Startup" },
+        ]);
+        assert.deepEqual(items.slice(1), initialTodos.items.slice(1));
+        assert.deepEqual(prompts, ["new-outcome", "known-outcome"]);
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0] ?? "", /To-do list is full/);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            makeLayer(undefined, {
+              applicationLayer: projectTodoLayer({ initialTodos }),
+              runtime: (options) =>
+                fakeRuntime(options, async () => {
+                  prompts.push(options.sessionId ?? "unknown");
+                }),
+            }),
+            Logger.layer([
+              Logger.make(({ message }) => {
+                if (String(message).includes("Accepted session could not be recorded"))
+                  warnings.push(String(message));
+              }),
+            ]),
+          ),
+        ),
+      );
+    },
+  );
+
   for (const failure of ["full list", "storage failure"] as const) {
     const bookkeepingLayer = () =>
       projectTodoLayer({
