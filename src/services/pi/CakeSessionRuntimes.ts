@@ -1,6 +1,7 @@
 import { sessionDigestReceiptIds } from "../../contracts/cake-chats/session-digest-reminder";
 import {
   RuntimeRecoveryStorage,
+  canceledRequests,
   type RuntimeRecoveryInput,
 } from "../storage/RuntimeRecoveryStorage";
 import { stat } from "node:fs/promises";
@@ -107,6 +108,9 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
               profile,
               transcriptPersisted: previous?.transcriptPersisted || persisted,
               canceledInputIds: previous?.canceledInputIds ?? [],
+              ...(previous?.canceledRequests
+                ? { canceledRequests: previous.canceledRequests }
+                : null),
               ...(previous?.withdrawnInputs ? { withdrawnInputs: previous.withdrawnInputs } : null),
               ...(previous?.lastCompletedAt !== undefined
                 ? { lastCompletedAt: previous.lastCompletedAt }
@@ -147,6 +151,12 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
             yield* recoveryStorage.update({
               ...record,
               inputs,
+              ...(outcome === "aborted"
+                ? canceledRequests(
+                    record,
+                    record.inputs.filter((item) => item.turnId === turnId),
+                  )
+                : null),
               ...(withdrawal === "draft"
                 ? {
                     withdrawnInputs: [
@@ -477,6 +487,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
           for (const shared of activeRuntimes) {
             if (
               shared.runtime.streaming ||
+              shared.executions.size ||
               shared.runtime.writing?.() ||
               [...(yield* Ref.get(shared.activeTurns))].some(
                 ([id, delivery]) => delivery !== "follow-up" && !shared.settledInputIds.has(id),
@@ -551,6 +562,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
             queued.steering.length > 0 ||
             queued.followUp.length > 0 ||
             (recovery?.inputs.length ?? 0) > 0 ||
+            shared.executions.size > 0 ||
             (!streaming && shared.runtime.writing?.() === true),
           persisted: shared.runtime.sessionFile.length > 0,
         };

@@ -104,6 +104,33 @@ export function createSessionRuntimeHandle(input: {
   } = input;
   const call = <A>(operation: string, evaluate: (runtime: CakeSessionRuntime) => Promise<A>) =>
     runtimeOperation(operation, () => evaluate(shared.runtime));
+  const checkExecution = (options.checkExecution ?? Effect.void).pipe(
+    sessionError("admitExecution"),
+  );
+  // Reserve only the start under queueEdits. Holding it until a response ends would
+  // block Resolve from signaling Stop. Track the native promise even if IPC disconnects.
+  const execute = Effect.fn("CakeSessionRuntimes.execute")(function* <A>(
+    operation: string,
+    evaluate: (runtime: CakeSessionRuntime) => Promise<A>,
+  ) {
+    const pending = yield* shared.queueEdits.withPermit(
+      checkExecution.pipe(
+        Effect.andThen(
+          Effect.try({
+            try: () => {
+              const promise = evaluate(shared.runtime);
+              shared.executions.add(promise);
+              const settled = () => shared.executions.delete(promise);
+              void promise.then(settled, settled);
+              return { promise };
+            },
+            catch: (cause) => new SessionRuntimeError({ operation, message: messageOf(cause) }),
+          }),
+        ),
+      ),
+    );
+    return yield* runtimeOperation(operation, () => pending.promise);
+  });
   const snapshot = Effect.fn("CakeSessionRuntimes.recoverySnapshot")(function* () {
     const value = yield* call("snapshot", (runtime) => runtime.snapshot());
     const recovered = yield* recoveryStorage.get(value.sessionId).pipe(Effect.result);
@@ -138,6 +165,7 @@ export function createSessionRuntimeHandle(input: {
     operation: string,
     evaluate: (runtime: CakeSessionRuntime) => Promise<A>,
   ) {
+    yield* checkExecution;
     const before = shared.runtime.pendingRecoveryInputs?.();
     const result = yield* call(operation, evaluate);
     const after = shared.runtime.pendingRecoveryInputs?.();
@@ -387,7 +415,15 @@ export function createSessionRuntimeHandle(input: {
               ? "consumed"
               : "draft"
             : undefined,
-        ).pipe(Effect.orDie);
+        ).pipe(
+          // A transient failure must not strand settledInputIds. Resolve will
+          // re-read the original input and durably retry under the family fence.
+          Effect.catch((cause) =>
+            withdrawnByResolve
+              ? Effect.logWarning("Deferring cancellation receipt to Resolve", { turnId, cause })
+              : Effect.die(cause),
+          ),
+        );
         yield* publishTurnEvent(retained, event);
         yield* options.onTurnActivityChanged ?? Effect.void;
         // Publish the outcome only after settlement hooks.
@@ -651,6 +687,7 @@ export function createSessionRuntimeHandle(input: {
     inputs: ReadonlyArray<RuntimeRecoveryInput>,
     paused = false,
   ) {
+    yield* checkExecution;
     const canceled = yield* recoveryGate
       .withPermit(
         Effect.gen(function* () {
@@ -812,6 +849,7 @@ export function createSessionRuntimeHandle(input: {
                 yield* shared.queueEdits.withPermit(
                   shared.turnAdmissions.withPermit(
                     Effect.gen(function* () {
+                      yield* checkExecution;
                       receipt.status = "switching";
                       const running =
                         runningAtRequest ||
@@ -1005,11 +1043,17 @@ export function createSessionRuntimeHandle(input: {
       const receipt = yield* retain().pipe(
         Effect.provideService(Scope.Scope, commandScope),
         Effect.flatMap((retained) =>
-          runtimeOperation("queueCommand", () =>
-            retained.runtime.queueCommand(command, () => {
-              Deferred.doneUnsafe(completed, Effect.void);
-            }),
-          ).pipe(shared.queueEdits.withPermit),
+          shared.queueEdits.withPermit(
+            checkExecution.pipe(
+              Effect.andThen(
+                runtimeOperation("queueCommand", () =>
+                  retained.runtime.queueCommand(command, () => {
+                    Deferred.doneUnsafe(completed, Effect.void);
+                  }),
+                ).pipe(Effect.uninterruptible),
+              ),
+            ),
+          ),
         ),
         sessionError("queueCommand"),
         Effect.onExit((exit) =>
@@ -1050,8 +1094,10 @@ export function createSessionRuntimeHandle(input: {
     updateQueuedMessage: (partId, text) =>
       editQueue("updateQueuedMessage", (runtime) => runtime.updateQueuedMessage(partId, text)),
     setQueuePaused: (paused) =>
-      call("setQueuePaused", (runtime) => runtime.setQueuePaused(paused)).pipe(
-        shared.queueEdits.withPermit,
+      shared.queueEdits.withPermit(
+        checkExecution.pipe(
+          Effect.andThen(call("setQueuePaused", (runtime) => runtime.setQueuePaused(paused))),
+        ),
       ),
     removeQueuedMessage: (partId) =>
       editQueue("removeQueuedMessage", (runtime) => runtime.removeQueuedMessage(partId)),
@@ -1061,7 +1107,7 @@ export function createSessionRuntimeHandle(input: {
       Effect.gen(function* () {
         // Pi validates the selection before aborting. Leave completion ownership
         // intact on rejection (and let prompt settlement clean up post-abort failures).
-        const result = yield* call("sendQueuedMessageNow", (runtime) =>
+        const result = yield* execute("sendQueuedMessageNow", (runtime) =>
           runtime.sendQueuedMessageNow(partId),
         );
         const claimed = yield* claimAbortedTurns(result.abortedTurnIds);
@@ -1077,7 +1123,7 @@ export function createSessionRuntimeHandle(input: {
       responseMode,
     ) =>
       shared.runtime.editMessage
-        ? call(
+        ? execute(
             "editMessage",
             (runtime) =>
               runtime.editMessage?.(
@@ -1121,7 +1167,7 @@ export function createSessionRuntimeHandle(input: {
             sessionError("executeCommand"),
             Effect.map((text) => text),
           )
-        : call("executeCommand", (runtime) =>
+        : execute("executeCommand", (runtime) =>
             runtime
               .prompt(
                 `/${command}${arguments_.trim() ? ` ${arguments_.trim()}` : ""}`,
@@ -1151,8 +1197,8 @@ export function createSessionRuntimeHandle(input: {
       call("setThinkingLevel", (runtime) => runtime.setThinkingLevel(level)),
     setPiSetting: (update) => call("setPiSetting", (runtime) => runtime.setPiSetting(update)),
     navigate: (entryId, options) =>
-      call("navigate", (runtime) => runtime.navigate(entryId, options)),
-    compact: (instructions) => call("compact", (runtime) => runtime.compact(instructions)),
+      execute("navigate", (runtime) => runtime.navigate(entryId, options)),
+    compact: (instructions) => execute("compact", (runtime) => runtime.compact(instructions)),
     compactMemory: Effect.fn("CakeSessionRuntimes.compactMemory")(function* () {
       if ((yield* Ref.get(shared.activeTurns)).size > 0)
         return yield* new SessionRuntimeError({
@@ -1186,6 +1232,7 @@ export function createSessionRuntimeHandle(input: {
     compactIfIdle: Effect.fn("CakeSessionRuntimes.compactIfIdle")(function* (instructions) {
       // Accepted work can precede the runtime's asynchronous preparation.
       if ((yield* Ref.get(shared.activeTurns)).size > 0) return { status: "busy" as const };
+      // Explicit idle maintenance can operate on archived history without Restore.
       return yield* call("compactIfIdle", (runtime) => {
         if (!runtime.compactIfIdle)
           throw new Error("Idle-only compaction is unavailable for this runtime");
@@ -1203,7 +1250,7 @@ export function createSessionRuntimeHandle(input: {
     rename: (name, onlyIfUnnamed) =>
       call("rename", (runtime) => runtime.rename(name, onlyIfUnnamed)),
     fork: (entryId, title) => call("fork", (runtime) => runtime.fork(entryId, title)),
-    toolPrune: (entryId) => call("toolPrune", (runtime) => runtime.toolPrune(entryId)),
+    toolPrune: (entryId) => execute("toolPrune", (runtime) => runtime.toolPrune(entryId)),
     reviewParentContext: () =>
       Effect.try({
         try: () => shared.runtime.getReviewParentContext?.(),

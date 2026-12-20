@@ -23,7 +23,7 @@ import { resolutionNamespace } from "./projectSessionResolution";
 type TurnLifecycle = Required<
   Pick<
     CakeSessionRuntimeAcquireOptions,
-    "onTurnActivityChanged" | "onSessionCreated" | "admitTurn" | "onTurnSettled"
+    "onTurnActivityChanged" | "onSessionCreated" | "admitTurn" | "onTurnSettled" | "checkExecution"
   >
 >;
 
@@ -67,6 +67,19 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
     Effect.catch((error) => Effect.logWarning("Could not mark finished turn unread", error)),
   );
   const hooks: TurnLifecycle = {
+    checkExecution: families.withMemberLock(
+      sessionId,
+      sessionFamilyAdmission
+        .assertAdmission(sessionId, {
+          cwd: location.workingDirectory,
+          activeRoot: configuration.sessionDirectory,
+          resolvedRoot: configuration.resolvedSessionDirectory,
+        })
+        .pipe(
+          Effect.provideService(SessionFamilyStorage, families),
+          Effect.provideService(SessionArchiveStorage, archive),
+        ),
+    ),
     onTurnActivityChanged: catalogs.publish({ _tag: "ProjectSessionActivityChanged", ...identity }),
     onSessionCreated: Effect.sync(() => {
       if (Option.isSome(history))
@@ -173,7 +186,11 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
             Effect.tapError((error) => Effect.logWarning("Automation source event failed", error)),
             Effect.ignore,
           );
-        const boardDeliveries = (yield* families.state()).boardDeliveries ?? [];
+        const familyState = yield* families.state();
+        // Once fenced, Resolve has already settled coordination and board receipts.
+        // Clearing the live queue must not run a second, fallible settlement.
+        if (event.withdrawnByResolve && familyState.pendingWithdrawals?.includes(sessionId)) return;
+        const boardDeliveries = familyState.boardDeliveries ?? [];
         if (boardDeliveries.some((item) => item.turnId === event.turnId))
           yield* families.updateBoardDelivery(
             event.turnId,
@@ -227,10 +244,10 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
         const resultMessageRef = event.result?.entryId
           ? messageReference(sessionId, event.result.entryId)
           : undefined;
-        // Resolve stops executing work before taking the family lock. Don't generate a
-        // cancellation reply (and wake the parent) for a request withdrawn by that stop.
+        // Leave the obligation for the durable, all-member commit rather than
+        // sending a cancellation reply and waking the parent.
         if (event.withdrawnByResolve && familyTurn && !report && isWithdrawableRequest(familyTurn))
-          yield* families.withdrawStoppedTurns([familyTurn]);
+          return;
         yield* families
           .settleTurn(
             event.turnId,

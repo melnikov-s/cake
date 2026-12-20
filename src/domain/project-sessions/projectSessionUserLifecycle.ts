@@ -69,7 +69,7 @@ export const setResolved = Effect.fn("ProjectSessions.setResolvedFromUser")(func
   );
   const sessions = yield* CakeSessionRuntimes;
   const coordination = yield* SessionCoordination;
-  const { records, withdraw } = yield* sessions.prepareResolution(members).pipe(
+  const { records, verifiedQueues, withdraw } = yield* sessions.prepareResolution(members).pipe(
     Effect.mapError((cause) =>
       cause.reason === "resolution-blocked"
         ? new ResolutionRejected({
@@ -95,6 +95,7 @@ export const setResolved = Effect.fn("ProjectSessions.setResolvedFromUser")(func
       if (
         status?.streaming ||
         (status?.pending &&
+          !verifiedQueues.has(sessionId) &&
           !records.some((record) => record.sessionId === sessionId && record.inputs.length))
       )
         return yield* blocked(
@@ -104,20 +105,55 @@ export const setResolved = Effect.fn("ProjectSessions.setResolvedFromUser")(func
       if (status && !status.persisted)
         return yield* blocked(sessionId, "save the session before resolving it.");
     }
-    const turns = yield* outstanding;
-    for (const turn of turns) {
-      const record = records.find((item) => item.sessionId === turn.sessionId);
-      if (!isWithdrawableRequest(turn)) return yield* deliveryBlocked(turn);
-      if (
-        !record?.inputs.some((item) => item.turnId === turn.turnId) &&
-        !record?.canceledInputIds?.includes(turn.turnId)
-      )
-        return yield* blocked(
-          turn.sessionId,
-          `cannot verify withdrawal of request ${turn.requestMessageId}. Check delivery to ${turn.senderSessionId} before resolving.`,
-        );
-    }
     const state = yield* storage.state().pipe(asError("resolve"));
+    const turns = state.turns.filter((turn) => ids.includes(turn.sessionId) && !turn.reported);
+    const mismatch = (id: string, request: string) =>
+      blocked(
+        id,
+        `cannot verify request ${request}. Check its sender, recipient and thread before resolving.`,
+      );
+    yield* coordination.checkStorage().pipe(asError("resolve"));
+    for (const turn of turns) {
+      if (!isWithdrawableRequest(turn)) return yield* deliveryBlocked(turn);
+      const record = records.find((item) => item.sessionId === turn.sessionId);
+      const input = record?.inputs.find((item) => item.turnId === turn.turnId);
+      const envelope = input && parseCrossSessionMessage(input.text)?.metadata;
+      const canceled = record?.canceledInputIds?.includes(turn.turnId);
+      const saved = record?.canceledRequests?.find((item) => item.turnId === turn.turnId);
+      const receipts = yield* coordination.receipts(turn.turnId, turn.requestMessageId);
+      // The durable envelope lives in this recipient's journal. If Stop has
+      // consumed it, require the matching cancellation identity or coordination
+      // receipt. A turn ID alone is not evidence of who requested what.
+      if (
+        !record ||
+        (input
+          ? !envelope ||
+            !envelope.expectsResponse ||
+            envelope.messageId !== turn.requestMessageId ||
+            envelope.sender.sessionId !== turn.senderSessionId ||
+            envelope.threadId !== turn.threadId
+          : !canceled || (!saved && !receipts.length)) ||
+        (saved &&
+          (saved.messageId !== turn.requestMessageId ||
+            saved.senderSessionId !== turn.senderSessionId ||
+            saved.threadId !== turn.threadId))
+      )
+        return yield* mismatch(turn.sessionId, turn.requestMessageId);
+      for (const { thread, message } of receipts) {
+        if (
+          thread.threadId !== turn.threadId ||
+          message.messageId !== turn.requestMessageId ||
+          message.turnId !== turn.turnId ||
+          message.senderSessionId !== turn.senderSessionId ||
+          message.targetSessionId !== turn.sessionId ||
+          !thread.participants.includes(turn.sessionId) ||
+          !thread.participants.includes(turn.senderSessionId)
+        )
+          return yield* mismatch(turn.sessionId, turn.requestMessageId);
+        const outcome = yield* coordination.outcome(message);
+        if (outcome && outcome !== "aborted") return yield* deliveryBlocked(turn);
+      }
+    }
     for (const record of records)
       for (const input of record.inputs) {
         const message = parseCrossSessionMessage(input.text)?.metadata;
@@ -132,26 +168,76 @@ export const setResolved = Effect.fn("ProjectSessions.setResolvedFromUser")(func
             record.sessionId,
             "a queued reply still has a delivery receipt. Check delivery before resolving.",
           );
-        if (!message) continue;
-        yield* coordination.checkStorage().pipe(asError("resolve"));
-        const thread = yield* coordination.get(message.threadId);
-        const receipt = thread?.messages.find((item) => item.turnId === input.turnId);
-        const outcome = receipt && (yield* coordination.outcome(receipt));
-        if (outcome && outcome !== "aborted")
-          return yield* blocked(
-            record.sessionId,
-            "a saved result has not settled. Check its delivery before resolving.",
-          );
+        if (
+          state.turns.some(
+            (turn) => turn.turnId === input.turnId && turn.sessionId !== record.sessionId,
+          ) ||
+          state.boardDeliveries?.some(
+            (item) => item.turnId === input.turnId && item.recipientSessionId !== record.sessionId,
+          )
+        )
+          return yield* mismatch(record.sessionId, input.turnId);
+        if (turns.some((turn) => turn.turnId === input.turnId)) continue;
+        for (const { thread, message: receipt } of yield* coordination.receipts(
+          input.turnId,
+          message?.messageId ?? input.turnId,
+        )) {
+          if (
+            !message ||
+            thread.threadId !== message.threadId ||
+            receipt.messageId !== message.messageId ||
+            receipt.turnId !== input.turnId ||
+            receipt.senderSessionId !== message.sender.sessionId ||
+            receipt.targetSessionId !== record.sessionId ||
+            !thread.participants.includes(record.sessionId) ||
+            !thread.participants.includes(receipt.senderSessionId)
+          )
+            return yield* mismatch(record.sessionId, input.turnId);
+          const outcome = yield* coordination.outcome(receipt);
+          if (outcome && outcome !== "aborted")
+            return yield* blocked(
+              record.sessionId,
+              "a saved result has not settled. Check its delivery before resolving.",
+            );
+        }
       }
     // A previous Stop can already have a notice in flight between reading the
     // obligation and recording the delivery receipt. Never wait for that worker:
     // it can itself be waiting on our queue or family admission lock.
+    const needsFence =
+      turns.length ||
+      verifiedQueues.size ||
+      records.some((record) => record.inputs.length) ||
+      state.pendingWithdrawals?.some((id) => ids.includes(id));
     let authorize = Effect.gen(function* () {
-      if (turns.length && !(yield* storage.withdrawStoppedTurns(turns).pipe(asError("resolve"))))
+      if (needsFence && !(yield* storage.beginWithdrawal(ids, turns).pipe(asError("resolve"))))
         return yield* blocked(
           target.sessionId,
           "a reply changed. Check its delivery and retry Resolve.",
         );
+      // These operations are idempotent. Finish them while the original inputs
+      // are still available so retry never has to infer a receipt from draft text.
+      for (const request of state.autoMergeRequests ?? []) {
+        if (ids.includes(request.sessionId) && request.readyToMerge && request.state !== "landed")
+          yield* storage
+            .invalidateAutoMerge(request.workspacePath, request.id, "Session resolved by the user")
+            .pipe(asError("resolve"));
+      }
+      for (const record of records)
+        for (const input of record.inputs) {
+          if (parseCrossSessionMessage(input.text))
+            yield* coordination.settleTurn(input.turnId, "aborted").pipe(asError("resolve"));
+          if (state.boardDeliveries?.some((item) => item.turnId === input.turnId))
+            yield* storage.updateBoardDelivery(input.turnId, "canceled").pipe(asError("resolve"));
+        }
+      for (const id of ids)
+        if (
+          state.boardDeliveries?.some(
+            (item) =>
+              item.recipientSessionId === id && ["pending", "deferred"].includes(item.status),
+          )
+        )
+          yield* storage.setBoardDeliveryPaused(id, true).pipe(asError("resolve"));
     });
     const recipients = new Set(
       turns.filter((turn) => turn.outcome === "aborted").map((turn) => turn.senderSessionId),
@@ -175,26 +261,11 @@ export const setResolved = Effect.fn("ProjectSessions.setResolvedFromUser")(func
             : new ProjectSessionError({ operation: "resolve", message: cause.message }),
       ),
     );
-    for (const request of state.autoMergeRequests ?? []) {
-      if (ids.includes(request.sessionId) && request.readyToMerge && request.state !== "landed")
-        yield* storage
-          .invalidateAutoMerge(request.workspacePath, request.id, "Session resolved by the user")
-          .pipe(asError("resolve"));
-    }
-    for (const record of records)
-      for (const input of record.inputs) {
-        if (parseCrossSessionMessage(input.text))
-          yield* coordination.settleTurn(input.turnId, "aborted").pipe(asError("resolve"));
-        if (state.boardDeliveries?.some((item) => item.turnId === input.turnId))
-          yield* storage.updateBoardDelivery(input.turnId, "canceled").pipe(asError("resolve"));
-      }
-    for (const id of ids)
-      if (
-        state.boardDeliveries?.some(
-          (item) => item.recipientSessionId === id && ["pending", "deferred"].includes(item.status),
-        )
-      )
-        yield* storage.setBoardDeliveryPaused(id, true).pipe(asError("resolve"));
+    if (needsFence && !(yield* storage.withdrawStoppedTurns(ids, turns).pipe(asError("resolve"))))
+      return yield* blocked(
+        target.sessionId,
+        "a reply changed during withdrawal. Check delivery and retry Resolve.",
+      );
   });
   // Explicit resolution is not permission to retire unlanded work, including in
   // outside-Cake landing mode. Keep normal verified retirement for landed checkouts.

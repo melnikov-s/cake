@@ -1,4 +1,5 @@
 import { Context, Effect, Layer, Path, Schema } from "effect";
+import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { InternalInput } from "../../contracts/conversations/internal-input";
 import { attachmentSchema } from "../../contracts/conversations/session-contract";
 import { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
@@ -36,10 +37,43 @@ export const RuntimeRecoveryRecord = Schema.Struct({
   lastCompletedAt: Schema.optionalKey(Schema.Number),
   deliveredDigestIds: Schema.optionalKey(Schema.Array(Schema.String)),
   canceledInputIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Message identity retained after Stop consumes the executing input. No transcript text. */
+  canceledRequests: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        turnId: Schema.String,
+        messageId: Schema.String,
+        threadId: Schema.String,
+        senderSessionId: Schema.String,
+      }),
+    ),
+  ),
   /** Unconsumed drafts withdrawn by human Resolve. Never a source for restart or admission. */
   withdrawnInputs: Schema.optionalKey(Schema.Array(RuntimeRecoveryInput)),
 });
 export interface RuntimeRecoveryRecord extends Schema.Schema.Type<typeof RuntimeRecoveryRecord> {}
+
+export function canceledRequests(
+  record: RuntimeRecoveryRecord,
+  inputs: readonly RuntimeRecoveryInput[],
+) {
+  const receipts = inputs.flatMap(({ text, turnId }) => {
+    const message = parseCrossSessionMessage(text)?.metadata;
+    return message?.expectsResponse && !message.generatedNotice && !message.replyToMessageId
+      ? [
+          {
+            turnId,
+            messageId: message.messageId,
+            threadId: message.threadId,
+            senderSessionId: message.sender.sessionId,
+          },
+        ]
+      : [];
+  });
+  return receipts.length
+    ? { canceledRequests: [...(record.canceledRequests ?? []), ...receipts] }
+    : {};
+}
 
 export class RuntimeRecoveryStorageError extends Schema.TaggedError<RuntimeRecoveryStorageError>()(
   "RuntimeRecoveryStorageError",

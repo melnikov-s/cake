@@ -38,6 +38,7 @@ function deferred() {
 function createFixture(
   overrides: Partial<AgentSession> = {},
   beforeIdleTurn = async () => undefined,
+  executeQueuedCommand?: (command: string, signal: AbortSignal) => Promise<void>,
 ) {
   const sessionManager = SessionManager.inMemory("/project");
   const session = {
@@ -69,6 +70,7 @@ function createFixture(
     session,
     isDisposed: () => false,
     allowInputCommands: true,
+    ...(executeQueuedCommand ? { executeQueuedCommand } : null),
     beforeIdleTurn,
     withResponseRetries: (operation) => operation(),
     cancelResponseRetries: vi.fn(),
@@ -84,6 +86,58 @@ function createFixture(
 }
 
 describe("CakeSessionRuntime turn controller", () => {
+  it("joins a queued command delayed in resource preparation and fences its dispatch", async () => {
+    const entered = deferred();
+    const release = deferred();
+    let executed = false;
+    const { controller } = createFixture({}, undefined, async (_command, signal) => {
+      entered.resolve();
+      await release.promise;
+      signal.throwIfAborted();
+      executed = true;
+    });
+    await controller.queueCommand("/toolprune");
+    await entered.promise;
+    expect(controller.writing()).toBe(true);
+    await controller.abort();
+    let done = false;
+    const stopping = controller.waitForStop().then(() => {
+      done = true;
+    });
+    await Promise.resolve();
+    expect(done).toBe(false);
+    release.resolve();
+    await stopping;
+    expect(executed).toBe(false);
+    expect(controller.writing()).toBe(false);
+  });
+
+  it("fences an edit suspended inside navigateTree before it can submit", async () => {
+    const started = deferred();
+    const release = deferred();
+    const { controller, session } = createFixture({
+      navigateTree: async () => {
+        started.resolve();
+        await release.promise;
+        return { cancelled: false };
+      },
+    });
+    const id = session.sessionManager.appendMessage({
+      role: "user",
+      content: "Original",
+      timestamp: 0,
+    });
+    const editing = controller.editMessage(id, "Changed", [], false);
+    await started.promise;
+    expect(controller.writing()).toBe(true);
+    await controller.abort();
+    release.resolve();
+    await expect(editing).rejects.toBeInstanceOf(TurnCanceledError);
+    await controller.waitForStop();
+    expect(controller.writing()).toBe(false);
+    expect(session.prompt).not.toHaveBeenCalled();
+  });
+
   it("holds only undispatched inputs when the agent has already claimed a queue head", async () => {
     const displayed = ["Already claimed", "Still waiting"];
     // Pi may pull a message before it publishes message_start/end and removes
@@ -1634,6 +1688,32 @@ describe("CakeSessionRuntime turn controller", () => {
       expect(controller.queuedParts()[1]).toMatchObject({ text: "Same", deliveryState: "queued" });
       controller.dispose();
       expect(await completed).toBeInstanceOf(TurnCanceledError);
+    });
+
+    it("keeps Send Now selection and siblings visible to a second Stop during handoff", async () => {
+      const started = deferred();
+      const release = deferred();
+      const { controller, session } = createQueuedFixture({
+        steering: [],
+        followUp: ["Selected", "Other"],
+      });
+      session.abort = vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          started.resolve();
+          await release.promise;
+        })
+        .mockResolvedValue(undefined);
+      const sending = controller.sendQueuedMessageNow(
+        (await controller.pendingMessages()).items[0]!.partId,
+      );
+      await started.promise;
+      await controller.abort();
+      release.resolve();
+      await expect(sending).rejects.toBeInstanceOf(TurnCanceledError);
+      await controller.waitForStop();
+      expect((await controller.listQueuedMessages()).followUp).toEqual(["Selected", "Other"]);
+      expect(session.prompt).not.toHaveBeenCalled();
     });
 
     it("marks only send-now's interruption as an intentional handoff", async () => {

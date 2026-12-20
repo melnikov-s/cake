@@ -780,8 +780,9 @@ export async function createCakeSessionRuntime(
         true,
       );
     },
-    executeQueuedCommand: async (command) => {
+    executeQueuedCommand: async (command, signal) => {
       await resources.drainReloads();
+      signal.throwIfAborted();
       const name = command.slice(1).split(/\s/, 1)[0];
       if (name === "compact") {
         await turnController.compact(command.slice("/compact".length).trim() || undefined);
@@ -790,9 +791,10 @@ export async function createCakeSessionRuntime(
       } else {
         if (!resources.commandCatalog().some((item) => item.name === name))
           throw new Error(`Command /${name} is no longer available`);
-        await recovery.withResponseRetries(() =>
-          session.prompt(command, { source: "interactive" }),
-        );
+        await recovery.withResponseRetries(() => {
+          signal.throwIfAborted();
+          return session.prompt(command, { source: "interactive" });
+        });
       }
     },
   });

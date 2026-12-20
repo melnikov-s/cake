@@ -136,7 +136,7 @@ export function createCakeSessionRuntimeTurnController(input: {
   readonly emitPart: (part: UiPart) => void;
   readonly emitSnapshot: () => Promise<void>;
   readonly emitSnapshotInBackground: () => void;
-  readonly executeQueuedCommand?: (command: string) => Promise<void>;
+  readonly executeQueuedCommand?: (command: string, signal: AbortSignal) => Promise<void>;
   readonly reportQueuedCommandError?: (command: string, error: unknown) => void;
   readonly onTurnStarted?: () => void;
   readonly onAbortRequested?: () => void;
@@ -194,6 +194,7 @@ export function createCakeSessionRuntimeTurnController(input: {
   let restoringRun = false;
   let pausedAfterRestart = false;
   let commandRunning = false;
+  let queuedCommand: Promise<void> | undefined;
   let promptOperations = 0;
   let idleCompactionActive = false;
   let toolPruningActive = false;
@@ -270,9 +271,13 @@ export function createCakeSessionRuntimeTurnController(input: {
     content: string,
     images: ReturnType<typeof imageContent>,
     renderUserMessageAsMarkdown: boolean,
+    generation: number,
   ) =>
     input.deliverTrackedUserMessage(content, renderUserMessageAsMarkdown, () =>
-      input.withResponseRetries(() => session.prompt(content, { ...promptOptions, images })),
+      input.withResponseRetries(() => {
+        assertNotAborted(generation);
+        return session.prompt(content, { ...promptOptions, images });
+      }),
     );
 
   // Delivers messages that were submitted while compaction held the session.
@@ -282,6 +287,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     if (
       input.isDisposed() ||
       pausedAfterRestart ||
+      handingOff ||
       queuePaused ||
       (drainBetweenResponses && session.isStreaming) ||
       abortCleanup !== undefined ||
@@ -317,8 +323,10 @@ export function createCakeSessionRuntimeTurnController(input: {
             commandRunning = true;
             commandCompletions.consume(item.itemId);
             try {
-              await input.executeQueuedCommand(item.command);
+              queuedCommand = input.executeQueuedCommand(item.command, preparation.signal);
+              await queuedCommand;
             } finally {
+              queuedCommand = undefined;
               commandRunning = false;
             }
             commandCompletions.finishHandledInput(item.itemId);
@@ -587,6 +595,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       contentForPresentation(text, attachments, "prompt", presentationMode, responseMode),
       imageContent(attachments),
       renderUserMessageAsMarkdown,
+      generation,
     );
   };
 
@@ -931,6 +940,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     writing: () =>
       !!(
         abortCleanup ||
+        promptOperations ||
         session.isStreaming ||
         isCompacting() ||
         session.isBashRunning ||
@@ -943,6 +953,9 @@ export function createCakeSessionRuntimeTurnController(input: {
       ),
     waitForStop: async () => {
       await abortCleanup;
+      // Detached queue dispatch is not part of Pi's abort promise. Its own
+      // completion path records command errors; here only quiescence matters.
+      if (queuedCommand) await Promise.allSettled([queuedCommand]);
     },
     bashParts: () => (bashPart?.state === "running" ? [bashPart] : []),
     async withToolPruning(compact) {
@@ -1024,7 +1037,14 @@ export function createCakeSessionRuntimeTurnController(input: {
         admitted();
       }
     },
-    editMessage,
+    async editMessage(...args) {
+      promptOperations++;
+      try {
+        await editMessage(...args);
+      } finally {
+        promptOperations--;
+      }
+    },
     compact: (instructions) => runCompact(instructions),
     compactIfIdle: (instructions) =>
       runIdleCompaction(async () => {
@@ -1214,6 +1234,7 @@ export function createCakeSessionRuntimeTurnController(input: {
         !compactionQueue.some((item) => item.delivery === "steer")
       )
         await waitForSteering();
+      assertNotAborted(generation);
       assertActive();
       const queues = queuedForStop();
       const location = partId
@@ -1242,9 +1263,9 @@ export function createCakeSessionRuntimeTurnController(input: {
       if (!selected) throw new Error("That queued message is no longer available");
       assertImageSupport(selected.attachments);
 
-      session.clearQueue();
-      compactionQueue = [];
-      trackedQueue = { steering: [], "follow-up": [] };
+      // Keep every item owned while the previous turn winds down. A second Stop
+      // during this await must see even the selected input, not an empty queue.
+      holdQueues(queuedForStop());
       let abortedTurnIds: string[];
       let handoffGeneration: number;
       handingOff = true;
@@ -1264,7 +1285,8 @@ export function createCakeSessionRuntimeTurnController(input: {
           await replacePendingQueues(queues);
           input.syncQueuedParts();
           await input.emitSnapshot();
-          await input.executeQueuedCommand(selected.command);
+          assertNotAborted(handoffGeneration);
+          await input.executeQueuedCommand(selected.command, preparation.signal);
         } finally {
           commandRunning = false;
           commandCompletions.finishHandledInput(selected.itemId);
@@ -1272,23 +1294,34 @@ export function createCakeSessionRuntimeTurnController(input: {
         }
         return { queued: await listQueuedMessages(), abortedTurnIds };
       }
-      await replacePendingQueues(queues);
-      input.syncQueuedParts();
-      await input.emitSnapshot();
-      await input.beforeIdleTurn(preparation.signal);
-      assertNotAborted(handoffGeneration);
-      await input.deliverTrackedUserMessage(
-        selected.content,
-        selected.renderUserMessageAsMarkdown,
-        () =>
-          input.withResponseRetries(() =>
-            session.prompt(selected.content, {
-              images: imageContent(selected.attachments),
-              ...promptOptions,
+      try {
+        await replacePendingQueues(queues);
+        input.syncQueuedParts();
+        await input.emitSnapshot();
+        assertNotAborted(handoffGeneration);
+        await input.beforeIdleTurn(preparation.signal);
+        assertNotAborted(handoffGeneration);
+        await input.deliverTrackedUserMessage(
+          selected.content,
+          selected.renderUserMessageAsMarkdown,
+          () =>
+            input.withResponseRetries(() => {
+              assertNotAborted(handoffGeneration);
+              return session.prompt(selected.content, {
+                images: imageContent(selected.attachments),
+                ...promptOptions,
+              });
             }),
-          ),
-      );
-      return { queued: await listQueuedMessages(), abortedTurnIds };
+        );
+        return { queued: await listQueuedMessages(), abortedTurnIds };
+      } catch (error) {
+        if (handoffGeneration !== abortGeneration && selected.turnId)
+          turnCompletions.failHandledInput(
+            selected.turnId,
+            new TurnCanceledError("Send Now was stopped"),
+          );
+        throw error;
+      }
     },
     async clearQueue() {
       queueGeneration += 1;

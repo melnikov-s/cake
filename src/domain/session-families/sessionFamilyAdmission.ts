@@ -39,10 +39,14 @@ const failure = (message: string) =>
   new SessionFamilyStorageError({ operation: "familyLifecycle", message });
 
 /** Runs inside the same family lock as lifecycle and creation admission. */
-const assertAdmission = Effect.fn("SessionFamilies.assertAdmission")(function* (
+export const assertAdmission = Effect.fn("SessionFamilies.assertAdmission")(function* (
   sessionId: string,
   location: SessionArchiveLocation,
 ) {
+  if ((yield* (yield* SessionFamilyStorage).state()).pendingWithdrawals?.includes(sessionId))
+    return yield* failure(
+      `Session ${sessionId}: Resolve did not finish. Retry Resolve on the session or its family parent before starting work.`,
+    );
   // A send can have acquired its runtime before Resolve won the admission lock.
   // A standalone session, like a family, must be restored before accepting that send.
   if ((yield* resolutionNamespace(sessionId, location)) !== "resolved") return;

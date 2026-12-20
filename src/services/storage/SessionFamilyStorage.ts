@@ -202,8 +202,14 @@ export class SessionFamilyStorage extends Context.Service<
       turnId: string,
       deliveryTurnId: string,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
+    /** Fence startup and admission before changing any member's recovery journal. */
+    readonly beginWithdrawal: (
+      sessionIds: readonly string[],
+      expected: readonly FamilyTurn[],
+    ) => Effect.Effect<boolean, SessionFamilyStorageError>;
     /** Compare and withdraw together: settlement does not take the family admission lock. */
     readonly withdrawStoppedTurns: (
+      sessionIds: readonly string[],
       expected: readonly FamilyTurn[],
     ) => Effect.Effect<boolean, SessionFamilyStorageError>;
     readonly completeNotice: (turnId: string) => Effect.Effect<void, SessionFamilyStorageError>;
@@ -1553,24 +1559,35 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         spawnedSessions.map((spawn) =>
           spawn.sessionId === sessionId ? { ...spawn, lastReport: report } : spawn,
         );
-      const withdrawStoppedTurns = Effect.fn("SessionFamilyStorage.withdrawStoppedTurns")(
-        function* (expected: readonly FamilyTurn[]) {
+      const changeWithdrawal = (begin: boolean) =>
+        Effect.fn("SessionFamilyStorage.changeWithdrawal")(function* (
+          sessionIds: readonly string[],
+          expected: readonly FamilyTurn[],
+        ) {
           let withdrawn = false;
           yield* update((document) => {
-            const ids = new Set(expected.map((turn) => turn.turnId));
-            const current = document.turns.filter((turn) => ids.has(turn.turnId));
+            const pending = new Set(document.pendingWithdrawals);
+            if (!begin && sessionIds.some((id) => !pending.has(id))) return document;
+            const current = document.turns.filter(
+              (turn) => sessionIds.includes(turn.sessionId) && !turn.reported,
+            );
             if (!current.every(isWithdrawableRequest) || !Equal.equals(current, expected))
               return document;
             withdrawn = true;
+            for (const id of sessionIds) {
+              if (begin) pending.add(id);
+              else pending.delete(id);
+            }
+            if (begin) return { ...document, pendingWithdrawals: [...pending] };
             return {
               ...document,
-              turns: document.turns.filter((turn) => !ids.has(turn.turnId)),
+              pendingWithdrawals: [...pending],
+              turns: document.turns.filter((turn) => !current.includes(turn)),
               spawnedSessions: settleHandoffs(document.spawnedSessions, current, () => false),
             };
           });
           return withdrawn;
-        },
-      );
+        });
       const completeNotice = Effect.fn("SessionFamilyStorage.completeNotice")((turnId: string) =>
         update((document) => withoutNotice(document, turnId)),
       );
@@ -1583,7 +1600,11 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
             (item) => item.turnId === turnId && item.outcome !== undefined && !item.reported,
           );
           const turn = document.turns[index];
-          if (!turn) return document;
+          if (
+            !turn ||
+            (document.pendingWithdrawals?.includes(turn.sessionId) && isWithdrawableRequest(turn))
+          )
+            return document;
           const ref = turn.report?.resultMessageRef;
           const same = (item: { readonly sessionId: string }) => item.sessionId === turn.sessionId;
           // One Pi answer can settle several request turns consumed into the same run, and
@@ -2072,7 +2093,8 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         withMemberLock,
         withCreationLock: (key, effect) => withKeyLock(`creation:${key}`, effect),
         recordTurn,
-        withdrawStoppedTurns,
+        beginWithdrawal: changeWithdrawal(true),
+        withdrawStoppedTurns: changeWithdrawal(false),
         registerSpawn,
         releaseAgentReview,
         registerPurpose,

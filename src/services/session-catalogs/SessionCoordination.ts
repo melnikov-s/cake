@@ -24,6 +24,11 @@ export class SessionCoordination extends Context.Service<
       target: string,
       maxMessages?: number,
     ) => Effect.Effect<CoordinationThread, SessionCoordinationStorageError>;
+    /** All durable matches, including conflicting associations in another thread. */
+    readonly receipts: (
+      turnId: string,
+      messageId: string,
+    ) => Effect.Effect<readonly { thread: CoordinationThread; message: CoordinationMessage }[]>;
     readonly get: (threadId: string) => Effect.Effect<CoordinationThread | undefined>;
     readonly find: (
       sessionId: string,
@@ -120,6 +125,14 @@ export class SessionCoordination extends Context.Service<
             },
           );
         }),
+        receipts: (turnId, messageId) =>
+          Effect.sync(() =>
+            [...threads.values()].flatMap((thread) =>
+              thread.messages
+                .filter((message) => message.turnId === turnId || message.messageId === messageId)
+                .map((message) => ({ thread, message })),
+            ),
+          ),
         get: Effect.fn("SessionCoordination.get")((id) => Effect.sync(() => threads.get(id))),
         find: Effect.fn("SessionCoordination.find")((id, explicit) =>
           Effect.sync(() => {

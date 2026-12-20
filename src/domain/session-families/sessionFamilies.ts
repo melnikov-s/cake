@@ -20,7 +20,10 @@ export const initialize = Effect.fn("SessionFamilies.initialize")(function* <E, 
   // Reconcile before family delivery workers or host endpoints are admitted.
   // Index the protecting obligations once, not one freshness check per retained child.
   const initial = yield* storage.state();
-  const protectedSessions = new Set(initial.turns.map((turn) => turn.sessionId));
+  const protectedSessions = new Set([
+    ...initial.turns.map((turn) => turn.sessionId),
+    ...(initial.pendingWithdrawals ?? []),
+  ]);
   const candidates = new Map<string, Array<{ child: SessionFamilyChild; familyId: string }>>();
   for (const family of initial.families) {
     for (const child of family.children) {
@@ -63,6 +66,7 @@ export const initialize = Effect.fn("SessionFamilies.initialize")(function* <E, 
   const sessionsWithTurns = new Set(state.turns.map((turn) => turn.sessionId));
   for (const spawn of state.spawnedSessions) {
     if (
+      state.pendingWithdrawals?.includes(spawn.sessionId) ||
       spawn.resultDelivery === "ignore" ||
       spawn.handoffSettled ||
       sessionsWithTurns.has(spawn.sessionId)
@@ -85,7 +89,11 @@ export const initialize = Effect.fn("SessionFamilies.initialize")(function* <E, 
   for (const turn of (yield* storage.state()).turns) {
     // Accepted primary inputs may resume after restart. Only genuinely orphaned
     // obligations become interrupted notices; settled reports are never rewritten.
-    if (!turn.outcome && !(yield* isRecoverable(turn.sessionId, turn.turnId)))
+    if (
+      !state.pendingWithdrawals?.includes(turn.sessionId) &&
+      !turn.outcome &&
+      !(yield* isRecoverable(turn.sessionId, turn.turnId))
+    )
       yield* storage.settleTurn(turn.turnId, "aborted");
   }
 });
@@ -94,8 +102,14 @@ export const initialize = Effect.fn("SessionFamilies.initialize")(function* <E, 
  * report message IDs and durable receipts reconcile interrupted attempts on retry. */
 export const runPass = Effect.fn("SessionFamilies.deliverPendingNotices")(function* () {
   const storage = yield* SessionFamilyStorage;
-  const turns = (yield* storage.state()).turns.filter(
+  const state = yield* storage.state();
+  const turns = state.turns.filter(
     (turn) =>
+      !(
+        state.pendingWithdrawals?.includes(turn.sessionId) &&
+        turn.outcome === "aborted" &&
+        !turn.report
+      ) &&
       turn.outcome &&
       !turn.reported &&
       (turn.deliveryFailureCount ?? 0) < NOTICE_DELIVERY_MAX_FAILURES,

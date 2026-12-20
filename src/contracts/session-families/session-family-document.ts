@@ -238,6 +238,8 @@ export const SessionFamilyDocument = Schema.Struct({
   passiveNotices: Schema.optionalKey(Schema.Array(StoredPassiveNotice)),
   handledReports: Schema.optionalKey(Schema.Array(ReportHandlingReceipt)),
   boardDeliveries: Schema.optionalKey(Schema.Array(BoardDelivery)),
+  /** Write-ahead fence across independent session journals; never contains prompt text. */
+  pendingWithdrawals: Schema.optionalKey(Schema.Array(BoundedId)),
   boardDeliveryPaused: Schema.optionalKey(Schema.Array(BoundedId)),
   completionInbox: Schema.optionalKey(Schema.Array(CompletionInboxItem)),
   autoMergeRequests: Schema.optionalKey(Schema.Array(AutoMergeRequest)),

@@ -376,7 +376,31 @@ withdraws verified requests without generating cancellation replies. The same
 rule applies to standalone sessions. Unconsumed text and attachments stay in
 recovery metadata outside the replay queue. Restore never submits them. An answer,
 delivery attempt or uncertain request blocks withdrawal. Agent resolution, landing
-and To-do Done never stop turns to meet these conditions. A resolution deferred while
+and To-do Done never stop turns to meet these conditions.
+
+Before the first queue withdrawal, Cake records the affected session IDs in
+`pendingWithdrawals` in the family document. While present, this fence blocks
+restart replay, new admissions and interruption notices. The family retains its
+obligations until all journal writes and live queue clears succeed. If a write
+or clear fails, fix the reported storage/queue problem and retry **Resolve** on
+the same root, even after restarting. Retry accepts an already withdrawn live
+row only if the saved cancellation and draft match. A newly arrived result or
+conflicting receipt still blocks withdrawal.
+
+Draft recovery is currently manual, not a composer action. Use a read-only copy
+of the session's recovery metadata under the Cake state directory:
+`recovery-intents/<SHA-256 of the UTF-8 session ID>.json`. Verify
+`data.sessionId` and the workspace first. Each `data.withdrawnInputs` entry keeps
+the original `text`, `markdown` and `attachments`; for a user message with
+reminders, use `internal.userText` rather than the transport envelope. Text
+attachments admitted as files use the saved snapshot at the attachment's
+`path`; inline images retain base64 data. File paths and input references
+require the original file or referenced storage to remain accessible.
+The collection can include withdrawn cross-session requests; do not forward
+its contents or move entries back into `inputs`. Restore does not submit them.
+Recovery metadata is private and is not a backup against permanent deletion.
+
+A resolution deferred while
 the caller was standalone is guarded at settlement: promotion into a family
 rejects that intent rather than resolving the newly formed family.
 

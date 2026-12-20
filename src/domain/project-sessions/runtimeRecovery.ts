@@ -1,4 +1,5 @@
 import { Effect, Option } from "effect";
+import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { startupDiagnostics } from "../../services/diagnostics/startup-diagnostics";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
@@ -11,8 +12,12 @@ import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
 export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
   const storage = yield* RuntimeRecoveryStorage;
   const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+  const pending = new Set((yield* (yield* SessionFamilyStorage).state()).pendingWithdrawals);
   const availableLocations = yield* Effect.cached(locations());
   for (const record of yield* storage.list()) {
+    // Resolve was interrupted between member writes. Only another explicit Resolve
+    // may reconcile these journals; a blocked record would otherwise run unpaused.
+    if (pending.has(record.sessionId)) continue;
     // Private workers and automations are restored by their owning workflow.
     if (record.profile === "SubagentSession" || record.profile === "AutomationSession") continue;
     if (!["active", "blocked", "stopped"].includes(record.state) || record.inputs.length === 0)

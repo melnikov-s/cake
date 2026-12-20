@@ -141,6 +141,8 @@ export interface CakeSessionRuntimeAcquireOptions {
   readonly onInitialize?: Effect.Effect<void, unknown>;
   /** Finalizes this candidate on construction failure or after the final shared runtime lease. */
   readonly onRelease?: Effect.Effect<void, unknown>;
+  /** Recheck lifecycle authority for execution paths that don't create a new turn. */
+  readonly checkExecution?: Effect.Effect<void, unknown>;
   readonly admitTurn?: (
     input: {
       readonly turnId: string;
@@ -420,6 +422,7 @@ export class CakeSessionRuntimes extends Context.Service<
     readonly prepareResolution: (targets: readonly SessionRuntimeTarget[]) => Effect.Effect<
       {
         readonly records: readonly RuntimeRecoveryRecord[];
+        readonly verifiedQueues: ReadonlySet<string>;
         readonly withdraw: <E>(
           authorize: Effect.Effect<void, E>,
         ) => Effect.Effect<void, E | SessionRuntimeError>;

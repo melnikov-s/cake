@@ -4,10 +4,11 @@ import {
   SessionRuntimeError,
   type SessionRuntimeTarget,
 } from "../integrations/CakeSessionRuntimes";
-import type {
-  RuntimeRecoveryInput,
-  RuntimeRecoveryRecord,
-  RuntimeRecoveryStorage,
+import {
+  canceledRequests,
+  type RuntimeRecoveryInput,
+  type RuntimeRecoveryRecord,
+  type RuntimeRecoveryStorage,
 } from "../storage/RuntimeRecoveryStorage";
 import { findSessionFileById } from "../storage/session-files";
 import { restartDecision } from "./runtime/restart-recovery";
@@ -61,6 +62,8 @@ const stop = Effect.fn("CakeSessionRuntimes.stopForResolution")(function* (share
   const pending = queued();
   const running =
     runtime.streaming ||
+    runtime.writing?.() ||
+    shared.executions.size ||
     runtime.executingTurnIds?.().length ||
     [...(yield* Ref.get(shared.activeTurns)).keys()].some(
       (id) => !pending.has(id) && !shared.settledInputIds.has(id),
@@ -80,6 +83,7 @@ const stop = Effect.fn("CakeSessionRuntimes.stopForResolution")(function* (share
   // Ordinary Stop hides streaming immediately; cleanup can still own tools and files.
   const join = runtime.waitForStop?.bind(runtime);
   if (join) yield* runtimeOperation(operation, join).pipe(atSession(runtime.sessionId));
+  yield* Effect.promise(() => Promise.allSettled([...shared.executions]));
   yield* joinRuns(shared, queued());
   if (runtime.streaming || runtime.writing?.() || runtime.executingTurnIds?.().length)
     return yield* failure(
@@ -97,21 +101,54 @@ const checkQueue = Effect.fn("CakeSessionRuntimes.checkResolutionQueue")(functio
     atSession(runtime.sessionId),
   );
   const pending = runtime.pendingRecoveryInputs?.() ?? [];
+  const count = queued.steering.length + queued.followUp.length;
+  if (count !== pending.length) {
+    // Native queued commands have a process-local identity, not a recovery turn ID.
+    // Never infer that an unidentified slash-prefixed message is a command.
+    const { items } = yield* runtimeOperation(operation, () => runtime.pendingMessages(true)).pipe(
+      atSession(runtime.sessionId),
+    );
+    const unknown = items.find((item) => !item.inputId && item.state !== "command-queued");
+    const commands = items.filter(
+      (item) =>
+        item.state === "command-queued" &&
+        !item.inputId &&
+        item.lane === "follow-up" &&
+        item.queueText === queued.followUp[item.position - 1],
+    );
+    if (unknown || items.length !== count || pending.length + commands.length !== count)
+      return yield* failure(
+        runtime.sessionId,
+        `cannot identify queued input ${unknown ? `${unknown.lane} #${unknown.position}` : "without a recovery receipt"}. Review the queue, save the text and remove the unmatched item before resolving.`,
+      );
+  }
+  const unmatched = pending.find(
+    (item) =>
+      !record?.inputs.some((input) => input.turnId === item.turnId && input.text === item.text) &&
+      !(
+        record?.canceledInputIds?.includes(item.turnId) &&
+        record.withdrawnInputs?.some(
+          (input) => input.turnId === item.turnId && input.text === item.text,
+        )
+      ),
+  );
+  if (unmatched)
+    return yield* failure(
+      runtime.sessionId,
+      `queued ${unmatched.delivery} ${unmatched.turnId} differs from its recovery record. Save the text and review or remove that item before resolving.`,
+    );
   if (
+    shared.executions.size ||
     runtime.streaming ||
     runtime.writing?.() ||
     runtime.executingTurnIds?.().length ||
     shared.settledInputIds.size ||
-    queued.steering.length + queued.followUp.length !== pending.length ||
-    pending.some(
-      (item) =>
-        !record?.inputs.some((input) => input.turnId === item.turnId && input.text === item.text),
-    ) ||
     [...(yield* Ref.get(shared.activeTurns)).keys()].some(
       (id) => !pending.some((item) => item.turnId === id),
     )
   )
     return yield* changed(runtime.sessionId);
+  return count > 0;
 });
 
 /** An interrupted journal may lag Pi's final answer. Never turn such an answer into a cancellation. */
@@ -145,6 +182,7 @@ export const prepareSessionResolution = Effect.fn("CakeSessionRuntimes.prepareRe
   ) {
     const queues: { sessionId: string; shared: SharedRuntime | undefined }[] = [];
     const records: RuntimeRecoveryRecord[] = [];
+    const verifiedQueues = new Set<string>();
     const owner = (id: string) =>
       [...registry.activeRuntimes].filter((item) => item.runtime.sessionId === id);
     for (const target of targets) {
@@ -199,7 +237,7 @@ export const prepareSessionResolution = Effect.fn("CakeSessionRuntimes.prepareRe
     }
     for (const { sessionId, shared } of queues) {
       const record = yield* storage.get(sessionId).pipe(atSession(sessionId));
-      if (shared) yield* checkQueue(shared, record);
+      if (shared && (yield* checkQueue(shared, record))) verifiedQueues.add(sessionId);
       if (record) records.push(record);
     }
     const drafts = new Map<string, readonly RuntimeRecoveryInput[]>();
@@ -228,38 +266,44 @@ export const prepareSessionResolution = Effect.fn("CakeSessionRuntimes.prepareRe
               const current = yield* storage.get(sessionId).pipe(atSession(sessionId));
               if (!Equal.equals(current, record)) return yield* changed(sessionId);
             }
-            // A failed journal write must not allow an automatic replay of a withdrawn request.
-            for (const record of records)
-              if (record.inputs.length && record.state === "active")
-                yield* storage
-                  .update({ ...record, state: "stopped" })
-                  .pipe(atSession(record.sessionId));
+            // The family write-ahead fence must commit before *any* member write.
+            // Family obligations stay intact through journal writes and live queue cleanup.
             yield* authorize;
-            for (const record of records) {
-              if (!record.inputs.length) continue;
-              yield* storage
-                .update({
-                  ...Struct.omit(record, ["issue"]),
-                  state: "stopped",
-                  inputs: [],
-                  withdrawnInputs: [
-                    ...(record.withdrawnInputs ?? []),
-                    ...(drafts.get(record.sessionId) ?? []),
-                  ],
-                  canceledInputIds: [
-                    ...new Set([
-                      ...(record.canceledInputIds ?? []),
-                      ...record.inputs.map((item) => item.turnId),
-                    ]),
-                  ],
-                })
-                .pipe(atSession(record.sessionId));
-            }
           }),
         )
         .pipe(Effect.uninterruptible);
+      // Finish each durable→live pair before the next member. Never hold the
+      // recovery gate while joining settlement hooks that acquire it themselves.
       for (const { sessionId, shared } of queues) {
-        if (!shared || !shared.runtime.pendingRecoveryInputs?.().length) continue;
+        const record = records.find((item) => item.sessionId === sessionId);
+        if (record?.inputs.length)
+          yield* gate
+            .withPermit(
+              Effect.gen(function* () {
+                if (!Equal.equals(yield* storage.get(sessionId).pipe(atSession(sessionId)), record))
+                  return yield* changed(sessionId);
+                yield* storage
+                  .update({
+                    ...Struct.omit(record, ["issue"]),
+                    state: "stopped",
+                    inputs: [],
+                    ...canceledRequests(record, record.inputs),
+                    withdrawnInputs: [
+                      ...(record.withdrawnInputs ?? []),
+                      ...(drafts.get(record.sessionId) ?? []),
+                    ],
+                    canceledInputIds: [
+                      ...new Set([
+                        ...(record.canceledInputIds ?? []),
+                        ...record.inputs.map((item) => item.turnId),
+                      ]),
+                    ],
+                  })
+                  .pipe(atSession(record.sessionId));
+              }),
+            )
+            .pipe(Effect.uninterruptible);
+        if (!shared || !verifiedQueues.has(sessionId)) continue;
         yield* runtimeOperation(operation, () => shared.runtime.clearQueue()).pipe(
           atSession(sessionId),
         );
@@ -267,9 +311,9 @@ export const prepareSessionResolution = Effect.fn("CakeSessionRuntimes.prepareRe
           Effect.timeout("30 seconds"),
           Effect.catchTag("TimeoutError", () => Effect.fail(changed(sessionId))),
         );
-        yield* checkQueue(shared, undefined);
+        if (yield* checkQueue(shared, undefined)) return yield* changed(sessionId);
       }
     });
-    return { records, withdraw };
+    return { records, verifiedQueues, withdraw };
   },
 );

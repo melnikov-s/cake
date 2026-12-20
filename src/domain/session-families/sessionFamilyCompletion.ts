@@ -247,10 +247,15 @@ const deliverOutcome = Effect.fn("SessionFamilies.deliverOutcome")(function* (
     "family.outcome",
     Effect.gen(function* () {
       // Re-read the journal: a correlated explicit reply or queue withdrawal can have satisfied it since this pass began.
-      const current = (yield* storage.state()).turns.find(
-        (item) => item.turnId === turn.turnId && !item.reported,
-      );
-      if (!current) return;
+      const state = yield* storage.state();
+      const current = state.turns.find((item) => item.turnId === turn.turnId && !item.reported);
+      if (
+        !current ||
+        (state.pendingWithdrawals?.includes(current.sessionId) &&
+          current.outcome === "aborted" &&
+          !current.report)
+      )
+        return;
       turn = current;
       const messageId = reportMessageId(turn.turnId);
       // The explicit reply may have been compacted or paged out. Consult its

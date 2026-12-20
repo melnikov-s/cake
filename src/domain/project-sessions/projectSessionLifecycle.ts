@@ -117,6 +117,16 @@ const assertResolvable = Effect.fn("ProjectSessions.assertResolvable")(function*
   operation: string,
   preserveWork = false,
 ) {
+  if (
+    (yield* (yield* SessionFamilyStorage)
+      .state()
+      .pipe(asError(operation))).pendingWithdrawals?.includes(sessionId)
+  )
+    return yield* rejected(
+      operation,
+      [sessionId],
+      `Session ${sessionId}: retry the unfinished Resolve in the sidebar.`,
+    );
   if (preserveWork) yield* subagentLifetime.assertParentIdle(sessionId).pipe(asError(operation));
   const status = yield* (yield* CakeSessionRuntimes)
     .currentStatus({ sessionId, workingDirectory, sessionDirectory })

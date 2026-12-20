@@ -13,6 +13,8 @@ import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TaskInputStorage } from "../../src/services/storage/TaskInputStorage";
+import { makeTaskInputStorageLive } from "../../src/services/storage/TaskInputStorageLive";
 import { TURN_RECOVERY_NOTICE_PART_ID } from "../../src/services/pi/runtime/turn-recovery";
 import {
   type CakeSessionRuntime,
@@ -310,7 +312,14 @@ describe("response retry and recovery", () => {
             });
             const active = yield* handle.prompt("Original request");
             yield* Effect.promise(() => started.promise);
-            const queued = yield* handle.followUp("Unsent draft");
+            const attachments = yield* Effect.gen(function* () {
+              return yield* (yield* TaskInputStorage).resolve(sessionId, [
+                { kind: "text", name: "notes.txt", text: "Attached notes" },
+              ]);
+            }).pipe(Effect.provide(makeTaskInputStorageLive(cwd)));
+            const queued = yield* handle.followUp("Unsent draft", attachments);
+            yield* handle.queueCommand("/toolprune");
+            const after = yield* handle.pendingMessages(true);
             if (action !== "Resolve") yield* handle.abort({ by: "user" });
             let archived = false;
             const resolving = yield* Effect.gen(function* () {
@@ -318,6 +327,9 @@ describe("response retry and recovery", () => {
                 { sessionId, workingDirectory: cwd, sessionDirectory: sessionDir },
               ]);
               expect(finishedWriting).toBe(true);
+              expect(after.items.map((item) => item.state)).toContain("command-queued");
+              expect(after.items.map((item) => item.inputId)).toContain(queued);
+              expect(prepared.records[0]?.inputs.map((item) => item.turnId)).toEqual([queued]);
               yield* prepared.withdraw(Effect.void);
               archived = true;
             }).pipe(Effect.scoped, Effect.forkChild);
@@ -345,6 +357,10 @@ describe("response retry and recovery", () => {
       );
       expect(saved?.inputs).toEqual([]);
       expect(saved?.withdrawnInputs?.map((item) => item.text)).toEqual(["Unsent draft"]);
+      const attachment = saved?.withdrawnInputs?.[0]?.attachments[0];
+      expect(attachment).toMatchObject({ kind: "file", name: "notes.txt" });
+      if (attachment?.kind !== "file") throw new Error("Missing saved attachment");
+      expect(await readFile(attachment.path, "utf8")).toBe("Attached notes");
       const transcript = await readFile(file, "utf8");
       expect(transcript).toContain("Original request");
       expect(transcript).not.toContain("Unsent draft");
