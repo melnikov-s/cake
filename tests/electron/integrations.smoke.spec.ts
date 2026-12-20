@@ -31,20 +31,24 @@ import {
   openSettings,
 } from "./fixtures/workspace-navigation";
 
+import { capture, installReportTool, reportActivity, reportReply } from "./fixtures/rich-activity";
+import { modelChoice, rich, settingsEligibility } from "./fixtures/integration-eligibility";
+
 const repository = resolve(import.meta.dirname, "../..");
 async function integrations(page: Page) {
   await openSettings(page);
   await leaveRail(page);
   await page.getByRole("button", { name: /^Integrations\b/ }).click();
 }
-async function install(page: Page, path: string) {
+async function install(page: Page, path: string, id = "scripted") {
   await integrations(page);
   await page.getByLabel("Integration path").fill(path);
   await page.getByRole("button", { name: "Install integration", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "Install integration?" });
   await expect(dialog).toContainText(path);
   await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Remove scripted", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: `Remove ${id}`, exact: true })).toBeVisible();
+  if (id === rich.integration) await capture(page, "rich-installed");
   await page.getByRole("button", { name: "Back to chat", exact: true }).click();
 }
 async function send(page: Page, text: string, name = "Message") {
@@ -75,13 +79,14 @@ async function isolated(
     project: string;
   }) => Promise<void>,
   assistant: (body: string, project: string) => string = piReply,
+  owner: "scripted" | "pi" | "rich" = "scripted",
 ) {
   test.setTimeout(120_000);
   const root = await mkdtemp(join(tmpdir(), "cake-integrations-"));
   const cakeHome = join(root, "cake");
   const project = join(root, "project");
   const native = join(root, "native");
-  const plugin = join(root, "scripted.ts");
+  const plugin = join(root, `${owner}.ts`);
   const trace = join(native, "calls.jsonl");
   const server = await startFixtureModelServer({ assistant: (body) => assistant(body, project) });
   let app: ElectronApplication | undefined;
@@ -98,6 +103,7 @@ async function isolated(
         CAKE_ELECTRON_SMOKE: "1",
         CAKE_ELECTRON_USER_DATA: join(root, "user-data"),
         CAKE_SCRIPTED_DIRECTORY: native,
+        CAKE_RICH_GATE: join(project, "release-report"),
         PI_CODING_AGENT_DIR: join(cakeHome, "pi"),
         PI_CODING_AGENT_SESSION_DIR: "",
         PI_PROVIDER: "",
@@ -123,10 +129,12 @@ async function isolated(
       mkdir(native),
       mkdir(join(root, "user-data")),
       mkdir(join(cakeHome, "state"), { recursive: true }),
-      copyFile(join(repository, "tests/fixtures/scripted-integration.ts"), plugin),
+      owner === "pi"
+        ? installReportTool(cakeHome)
+        : copyFile(join(repository, `tests/fixtures/${owner}-integration.ts`), plugin),
       writeFixtureModels(cakeHome, { baseUrl: server.baseUrl }),
     ]);
-    const timestamp = new Date(0).toISOString();
+    const timestamp = new Date().toISOString();
     await writeFile(trace, "");
     await writeFile(
       join(cakeHome, "state/application.json"),
@@ -137,7 +145,7 @@ async function isolated(
           projects: [
             { path: project, name: "Project", addedAt: timestamp, lastOpenedAt: timestamp },
           ],
-          modelPresets: [pi, scripted],
+          modelPresets: owner === "pi" ? [pi] : [pi, owner === "rich" ? rich : scripted],
           defaultModelPresetId: defaultPreset,
         },
       }),
@@ -148,7 +156,8 @@ async function isolated(
         .filter(Boolean)
         .map((line): Call => JSON.parse(line));
     const page = await restart();
-    await install(page, plugin);
+    if (owner !== "pi")
+      await install(page, plugin, owner === "rich" ? rich.integration : scripted.integration);
     await run({
       page,
       restart,
@@ -159,6 +168,8 @@ async function isolated(
       project,
     });
   } catch (error) {
+    const current = app?.windows()[0];
+    if (current) await capture(current, "failure").catch(() => undefined);
     await test.info().attach("scripted-calls", {
       body: await readFile(trace, "utf8").catch(() => ""),
       contentType: "text/plain",
@@ -254,6 +265,61 @@ test("scripted session streams, reconnects and stops; cold catalog and reinstall
   );
 });
 
+for (const owner of ["pi", "rich"] as const) {
+  test(`${owner} activity renders live and after restart with one stable tool identity`, async () => {
+    await isolated(
+      pi.id,
+      async ({ page, restart, project, assistantRequests }) => {
+        if (owner === "rich") {
+          await settingsEligibility(page);
+          await openCakeChat(page);
+          await modelChoice(page, "permanent");
+        }
+        await createSessionInProject(page, /^Project\b/i);
+        await modelChoice(page, owner === "rich" ? "mixed-draft" : "pi-only");
+        await send(page, "Show activity");
+        await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+        const id = await currentSession(page);
+        const toolId = await reportActivity(page, owner, "live");
+        await writeFile(join(project, "release-report"), "done");
+        await expect(page.getByText("Report ready.", { exact: true })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+        expect(await reportActivity(page, owner, "complete")).toBe(toolId);
+        page = await restart();
+        await openSessionById(page, id);
+        await expect(page.getByText("Report ready.", { exact: true })).toHaveCount(1);
+        await expect(
+          page
+            .locator('[data-slot="session-pane"] .transcript [data-part-id]')
+            .getByText("Show activity", { exact: true }),
+        ).toHaveCount(1);
+        if (owner === "rich") {
+          const pane = page.locator('[data-slot="session-pane"]');
+          await expect(pane.getByText(/^rich[ -]fixture$/i)).toBeVisible();
+          await expect(pane.getByRole("button", { name: "Model configuration" })).toHaveCount(0);
+          await capture(page, "rich-bound");
+        }
+        expect(await reportActivity(page, owner, "reopened")).toBe(toolId);
+        if (owner === "rich") {
+          await rm(join(project, "release-report"));
+          await send(page, "Show error");
+          await expect(page.locator('[aria-description*="312 billed tokens"]')).toBeVisible();
+          await writeFile(join(project, "release-report"), "done");
+          await expect(page.getByText("Report failed", { exact: true })).toBeVisible();
+          const transcript = page.locator('[data-slot="session-pane"] .transcript');
+          await expect(transcript.getByText("Show error", { exact: true })).toHaveCount(1);
+          await expect(transcript).not.toContainText("<system-reminder>");
+          await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+          await capture(page, "rich-error");
+        }
+        expect(assistantRequests).toHaveLength(owner === "rich" ? 0 : 2);
+      },
+      reportReply,
+      owner,
+    );
+  });
+}
+
 async function durableUserMessage(directory: string) {
   const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
   try {
@@ -339,6 +405,7 @@ for (const parent of [pi, scripted]) {
       await send(page, piParent ? "Delegate to scripted" : "Delegate to Pi");
       await expect(page.getByText(result, { exact: true })).toBeVisible({ timeout: 30_000 });
       const id = await currentSession(page);
+      if (piParent) await modelChoice(page, "bound-pi");
       const journal = join(cakeHome, "state/session-families.json");
       const pending = async () => JSON.parse(await readFile(journal, "utf8")).data.turns;
       await expect.poll(pending, { timeout: 15_000 }).toEqual([]);
