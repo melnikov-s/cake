@@ -42,7 +42,8 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   const catalog = settings.providers.catalog;
   const presetLabel = (preset: (typeof presets)[number]) => {
     if (isRetiredModel(preset)) return `${preset.name} — ${retiredModelName}`;
-    if (isPiSelection(preset)) return preset.name;
+    if (isPiSelection(preset) || (!catalog.integrations.loaded && !catalog.integrations.error))
+      return preset.name;
     const owner = integrationName(catalog, preset.integration);
     return `${preset.name} — ${owner}${catalog.integrations.unavailable(preset.integration, Boolean(catalog.integrations.error)) ? " (unavailable)" : ""}`;
   };
@@ -131,7 +132,13 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
         >
           <option value="inherit">{optionLabel("Inherit chat model", "inherit")}</option>
           <option value="default" disabled={disabled(defaultPreset)}>
-            {optionLabel("Default preset", "default", defaultPreset && presetLabel(defaultPreset))}
+            {optionLabel(
+              "Default preset",
+              "default",
+              isRetiredModel(defaultPreset)
+                ? retiredModelName
+                : defaultPreset && presetLabel(defaultPreset),
+            )}
           </option>
           <option
             value="utility"
@@ -167,10 +174,14 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
             <option value="plugin-model" disabled>
               {summary
                 ? "Model unavailable for permanent chats"
-                : `${integrationName(catalog, pluginModel.integration)} · ${pluginModel.modelId || "Integration default"}`}
+                : !catalog.integrations.loaded && !catalog.integrations.error
+                  ? pluginModel.modelId || "Specific model…"
+                  : `${integrationName(catalog, pluginModel.integration)} · ${pluginModel.modelId || "Integration default"}`}
             </option>
           )}
-          <option value="model">Specific Pi model…</option>
+          <option value="model">
+            {!summary && catalog.integrations.hasCustom ? "Specific Pi model…" : "Specific model…"}
+          </option>
         </Select>
         {value === "model" && (
           <ModelPicker

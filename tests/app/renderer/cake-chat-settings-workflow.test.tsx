@@ -205,9 +205,11 @@ it("limits summaries to permanent-chat presets while allowing named integrations
     expect(summary.getByRole("option", { name: "Default preset (Local)" })).toBeDefined();
     expect(summary.queryByRole("option", { name: /Remote/ })).toBeNull();
     const worker = screen.getByLabelText("Subagent default model");
-    expect(
-      within(worker).getByRole("option", { name: "Default preset (Remote — other)" }),
-    ).toHaveProperty("disabled", true);
+    expect(within(worker).getByRole("option", { name: "Default preset (Remote)" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(worker.textContent).not.toContain("other");
     fixture.root.navigationStore.showSettings();
     expect(
       await within(worker).findByRole("option", { name: "Default preset (Remote — Other engine)" }),
@@ -329,6 +331,10 @@ it.each([
       expect(select).toHaveProperty("value", defaultSource);
       const options = within(select);
       expect(options.getByRole("option", { name: defaultOption })).toBeDefined();
+      expect(options.getByRole("option", { name: "Specific model…" })).toBeDefined();
+      expect(view.container.textContent).not.toMatch(
+        /Pi Durable|Specific Pi model|integration preset/,
+      );
       expect(options.getByRole("option", { name: "Default preset (Astra)" })).toBeDefined();
 
       const choices = [

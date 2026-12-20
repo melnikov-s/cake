@@ -128,6 +128,34 @@ afterEach(() => {
 });
 
 describe("Provider settings workflow without an active chat", () => {
+  it("hides stale plugin provider rows and eligibility when the last plugin is removed", async () => {
+    const pi = { id: "pi", name: "Pi", builtin: true };
+    using fixture = createRendererStoreFixture({
+      client: {
+        integrationPlugins: {
+          list: async () => [pi, { id: "remote", name: "Remote", builtin: false }],
+          remove: async () => [pi],
+        },
+        models: { list: async () => [model(), model({ integration: "remote" })] },
+      },
+    });
+    const catalog = fixture.root.modelCatalogStore;
+    await catalog.ensureLoaded();
+    fixture.root.settingsStore.selectPage("providers");
+    const view = render(<SettingsPage settings={fixture.root.settingsStore} />);
+    try {
+      expect(providerCard("remote · Anthropic").getByText("Remote · Sessions only")).toBeDefined();
+      await act(async () => {
+        await catalog.integrations.change({ id: "remote" });
+      });
+      expect(screen.getAllByRole("article")).toHaveLength(1);
+      expect(providerCard("Anthropic").getByText("1 model")).toBeDefined();
+      expect(screen.queryByText(/Sessions and permanent chats|Sessions only/)).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+
   it("labels colliding accounts by integration and scopes login to the chosen provider", async () => {
     const login = vi.fn<Client["models"]["login"]>();
     using fixture = await renderProviderSettings({

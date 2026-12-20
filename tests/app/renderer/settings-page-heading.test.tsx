@@ -17,19 +17,10 @@ const pages: Array<{ page: SettingsPageId; title: string; introduction?: string 
   {
     page: "models",
     title: "Models",
-    introduction: "New sessions use your default preset. Permanent chats use Pi presets only.",
-  },
-  {
-    page: "providers",
-    title: "Providers",
-    introduction: "Manage provider accounts and API keys for each integration.",
-  },
-  {
-    page: "integrations",
-    title: "Integrations",
     introduction:
-      "Choose an integration when you start a session. Existing sessions keep their original integration.",
+      "Your default preset sets the model and reasoning for new Cake chats and sessions.",
   },
+  { page: "providers", title: "Providers" },
   { page: "agent", title: "Agent" },
   { page: "runtime", title: "Execution & resources" },
   {
@@ -73,7 +64,11 @@ describe("Settings section navigation", () => {
       }),
     );
     const flushWindowState = vi.fn(async () => {});
-    using fixture = createRendererStoreFixture({ desktopConnection: connection, flushWindowState });
+    using fixture = createRendererStoreFixture({
+      desktopConnection: connection,
+      flushWindowState,
+      client: { dictation: { listVoices: async () => ({ voices: [] }) } },
+    });
     const settings = fixture.root.settingsStore;
     const call = (name: string, args: JsonObject = {}) =>
       act(async () => fixture.root.applicationControlStore.invoke({ name, arguments: args }));
@@ -157,9 +152,82 @@ describe("Settings section navigation", () => {
     }
   });
 
+  it("finds the first installation through search and only adds navigation while installed", async () => {
+    const pi = { id: "pi", name: "Pi", builtin: true };
+    const plugin = { id: "extra", name: "Extra", builtin: false };
+    let installed = [pi];
+    using fixture = createRendererStoreFixture({
+      client: {
+        models: { list: async () => [] },
+        nonChatModels: { list: async () => [] },
+        integrationPlugins: {
+          list: async () => installed,
+          install: async () => {
+            installed = [pi, plugin];
+            return installed;
+          },
+          remove: async () => {
+            installed = [pi];
+            return installed;
+          },
+        },
+      },
+    });
+    const user = userEvent.setup();
+    const view = render(<SettingsPage settings={fixture.root.settingsStore} />);
+    try {
+      const nav = within(screen.getByRole("navigation", { name: "Settings pages" }));
+      const sidebar = () => nav.queryByRole("button", { name: /^Integrations\b/ });
+      const sections = within(screen.getByLabelText("Settings section"));
+      expect(sidebar()).toBeNull();
+      expect(sections.queryByRole("option", { name: "Integrations" })).toBeNull();
+      act(() => fixture.root.appShellStore.showSettings());
+      await act(async () => fixture.root.modelCatalogStore.integrations.load());
+      expect(sidebar()).toBeNull();
+      expect(sections.getByRole("option", { name: "Install integration…" })).toHaveProperty(
+        "value",
+        "integrations",
+      );
+      const search = screen.getByRole("searchbox", { name: "Search settings" });
+      await user.type(search, "integration");
+      await user.click(nav.getByRole("button", { name: "Installed integrations" }));
+      expect(
+        screen.getByText(
+          "Choose an integration when you start a session. Existing sessions keep their original integration.",
+        ),
+      ).toBeDefined();
+      await user.clear(search);
+      await user.type(screen.getByLabelText("Integration path"), "/extra.ts");
+      await user.click(screen.getByRole("button", { name: "Install integration" }));
+      await waitFor(() => expect(sidebar()).not.toBeNull());
+      expect(sections.getByRole("option", { name: "Integrations" })).toBeDefined();
+      await user.click(nav.getByRole("button", { name: /^Providers\b/ }));
+      expect(
+        screen.getByText("Manage provider accounts and API keys for each integration."),
+      ).toBeDefined();
+      await user.click(nav.getByRole("button", { name: /^Integrations\b/ }));
+      await user.click(screen.getByRole("button", { name: "Remove extra" }));
+      await waitFor(() => expect(sidebar()).toBeNull());
+      expect(screen.getByLabelText("Integration path")).toBeDefined();
+      act(() => fixture.root.appShellStore.returnToConversation());
+      act(() => fixture.root.appShellStore.showSettings());
+      expect(sections.queryByRole("option", { name: "Integrations" })).toBeNull();
+      expect(
+        screen.getByText(
+          "Your default preset sets the model and reasoning for new Cake chats and sessions.",
+        ),
+      ).toBeDefined();
+    } finally {
+      view.unmount();
+    }
+  });
+
   it("opens the registered sections with their headings and introductions", async () => {
     using fixture = createRendererStoreFixture({
       client: {
+        models: { list: async () => [] },
+        nonChatModels: { list: async () => [] },
+        integrationPlugins: { list: async () => [{ id: "pi", name: "Pi", builtin: true }] },
         modelPresets: { list: async () => ({ presets: [] }) },
         mcpSettings: {
           get: async () => ({ scope: {}, revision: "initial", entries: [] }),

@@ -53,6 +53,7 @@ export interface SettingsStoreProps {
 export class SettingsStore extends Store<SettingsStoreProps> {
   constructor(props: SettingsStore["props"]) {
     super(props);
+    let managingIntegrations = false;
     this.effect(() => {
       const page = this.props.visible() ? this.activePage : undefined;
       const needsPluginNames =
@@ -60,6 +61,15 @@ export class SettingsStore extends Store<SettingsStoreProps> {
         this.modelPresets.presets.some((preset) => (preset.integration ?? "pi") !== "pi");
       // Page entry owns refresh; request state must not retrigger activation.
       untracked(() => {
+        // Keep the installer open for a reinstall, but don't reopen a hidden section next visit.
+        if (
+          managingIntegrations &&
+          !page &&
+          this.activePage === "integrations" &&
+          !this.providers.catalog.integrations.hasCustom
+        )
+          this.selectPage("models");
+        managingIntegrations = page === "integrations";
         if (
           page === "integrations" ||
           (needsPluginNames && !this.providers.catalog.integrations.loaded)

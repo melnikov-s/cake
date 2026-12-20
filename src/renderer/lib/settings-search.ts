@@ -12,6 +12,7 @@ type SettingsNavItem = {
   label: string;
   description?: string;
   introduction?: string;
+  integrationIntroduction?: string;
   settings: readonly Omit<SettingsSearchItem, "page">[];
 };
 
@@ -26,7 +27,10 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
         page: "models",
         label: "Models",
         description: "Model presets and utility",
-        introduction: "New sessions use your default preset. Permanent chats use Pi presets only.",
+        introduction:
+          "Your default preset sets the model and reasoning for new Cake chats and sessions.",
+        integrationIntroduction:
+          "New sessions use your default preset. Permanent chats use the first eligible preset if the default is for sessions only.",
         settings: [
           { label: "Current chat model configuration", targetId: "pi-settings-title" },
           { label: "Model presets", targetId: "model-presets-title", keywords: "fast mode" },
@@ -77,7 +81,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
         page: "providers",
         label: "Providers",
         description: "Accounts and API keys",
-        introduction: "Manage provider accounts and API keys for each integration.",
+        integrationIntroduction: "Manage provider accounts and API keys for each integration.",
         settings: [
           {
             label: "Provider accounts and API keys",

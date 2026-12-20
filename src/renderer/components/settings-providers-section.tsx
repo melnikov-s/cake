@@ -12,6 +12,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
   providers: ProviderSettingsStore;
   providerGroups: ProviderSettingsStore["catalog"]["providerAccounts"];
 }) {
+  const hasCustom = providers.catalog.integrations.hasCustom;
   const sortedProviderGroups = providerGroups.toSorted(
     (left, right) =>
       Number(right.account?.authenticated ?? right.models.some((model) => model.authenticated)) -
@@ -36,6 +37,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
       </header>
       {providers.catalog.catalogs.map(
         (info) =>
+          (hasCustom || info.integration === "pi") &&
           info.error && (
             <ErrorNotice
               key={info.integration}
@@ -79,16 +81,18 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                   <span className="grid size-7 shrink-0 place-items-center rounded-sm border border-border bg-card font-mono text-xs font-bold text-accent">
                     {provider.name.slice(0, 1).toUpperCase()}
                   </span>
-                  <span className="min-w-0 break-words">
+                  <span className="min-w-0">
                     <strong className="block truncate text-xs font-medium text-foreground">
                       {provider.integration && `${provider.integration} · `}
                       {provider.name}
                     </strong>
-                    <small className="block text-xs text-muted-foreground">
-                      {provider.models.length && provider.models.every((model) => "type" in model)
-                        ? "Pi · Non-chat models"
-                        : modelEligibility(providers.catalog, provider.integration)}
-                    </small>
+                    {hasCustom && (
+                      <small className="block break-words text-xs text-muted-foreground">
+                        {provider.models.length && provider.models.every((model) => "type" in model)
+                          ? "Pi · Non-chat models"
+                          : modelEligibility(providers.catalog, provider.integration)}
+                      </small>
+                    )}
                     <small className="block truncate text-xs text-muted-foreground">
                       {provider.models.length} {provider.models.length === 1 ? "model" : "models"}
                     </small>

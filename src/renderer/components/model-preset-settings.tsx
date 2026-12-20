@@ -48,6 +48,10 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
   const integration = draft.integration ?? "pi";
   const groups = settings.catalog.groupsFor(integration);
   const plugin = integration !== "pi";
+  const { integrations } = settings.catalog;
+  const hasCustom = integrations.hasCustom;
+  const missingOwner = (owner?: string) =>
+    integrations.unavailable(owner, Boolean(integrations.error));
   const permanentDefault = settings.coordinatorCatalog.defaultPresetId;
   const models = groups.flatMap((group) => group.models);
   const selected = models.find(
@@ -113,34 +117,25 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
           </Button>
         </div>
       </header>
-      <p className="px-0.5 text-xs text-muted-foreground">
-        Cake Chat and Project Chats always use local Pi Durable.
-        {settings.defaultPresetId &&
-          permanentDefault !== settings.defaultPresetId &&
-          (permanentDefault
-            ? " The first Pi preset is their default."
-            : " No Pi preset is configured.")}
-      </p>
       {settings.catalog.error && (
         <ErrorNotice title="Could not load models" {...settings.catalog.error} />
       )}
       <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
         {settings.presets.length === 0 && !editingId && (
           <p className="px-3.5 py-2.5 text-xs text-muted-foreground">
-            Your first preset becomes the default for new sessions.
+            {hasCustom
+              ? "Your first preset becomes the default for new sessions."
+              : "Your first preset becomes the default model for new chats and sessions."}
           </p>
         )}
         {settings.presets.map((preset) => {
           const status = settings.resolutionStatus(preset);
           const retired = (preset.integration ?? "pi") === "pi" && isRetiredModel(preset);
-          const missing = settings.catalog.integrations.unavailable(
-            preset.integration,
-            Boolean(settings.catalog.integrations.error),
-          );
+          const missing = missingOwner(preset.integration);
           const disabled =
             retired || settings.catalog.integrations.unavailable(preset.integration, true);
           const unavailable = missing
-            ? "Integration unavailable"
+            ? `Integration unavailable: ${preset.integration}`
             : retired
               ? retiredModelName
               : unresolvedLabel(status);
@@ -196,21 +191,25 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                   <strong className="block truncate text-xs font-medium text-foreground">
                     {preset.name}
                   </strong>
-                  <small
-                    className="block break-words text-xs text-muted-foreground"
-                    title={preset.integration}
-                  >
-                    {modelEligibility(settings.catalog, preset.integration)}
-                  </small>
-                  <small className="block truncate font-mono text-xs text-muted-foreground">
-                    {preset.modelId
-                      ? preset.integration && preset.integration !== "pi"
-                        ? `${preset.provider}/${preset.modelId}`
-                        : `${preset.provider}/${preset.modelId} · ${reasoningLabel(preset.thinkingLevel)}`
-                      : "Integration default"}
-                    {preset.fastMode ? " · Fast" : ""}
-                  </small>
-                  {!isDefault && preset.id === permanentDefault && (
+                  {hasCustom && (
+                    <small
+                      className="block break-words text-xs text-muted-foreground"
+                      title={preset.integration}
+                    >
+                      {modelEligibility(settings.catalog, preset.integration)}
+                    </small>
+                  )}
+                  {(preset.modelId || hasCustom) && (
+                    <small className="block truncate font-mono text-xs text-muted-foreground">
+                      {preset.modelId
+                        ? preset.integration && preset.integration !== "pi"
+                          ? `${preset.provider}/${preset.modelId}`
+                          : `${preset.provider}/${preset.modelId} · ${reasoningLabel(preset.thinkingLevel)}`
+                        : "Integration default"}
+                      {preset.fastMode ? " · Fast" : ""}
+                    </small>
+                  )}
+                  {hasCustom && !isDefault && preset.id === permanentDefault && (
                     <Badge size="xs" className="mt-1">
                       Permanent chat default
                     </Badge>
@@ -230,9 +229,11 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                   aria-pressed={isDefault}
                   disabled={disabled}
                   title={
-                    (preset.integration ?? "pi") === "pi"
-                      ? "Use for new sessions and permanent chats"
-                      : "Use for new sessions only"
+                    !hasCustom
+                      ? "Use for new conversations"
+                      : (preset.integration ?? "pi") === "pi"
+                        ? "Use for new sessions and permanent chats"
+                        : "Use for new sessions only"
                   }
                   onClick={() => void settings.setDefaultPreset(preset.id)}
                 >
@@ -284,30 +285,34 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
               onChange={(event) => setDraft({ ...draft, name: event.target.value })}
             />
           </label>
-          <div className="grid gap-1 px-3.5 py-2.5">
-            <IntegrationChoice
-              integrations={settings.catalog.integrations}
-              value={integration}
-              onChange={(next) => {
-                const { integration: _owner, options: _options, ...metadata } = draft;
-                setDraft({
-                  ...metadata,
-                  provider: "",
-                  modelId: "",
-                  thinkingLevel: "off",
-                  fastMode: false,
-                  ...(next === "pi" ? null : { integration: next }),
-                });
-              }}
-            />
-            <small className="break-words text-xs text-muted-foreground" title={integration}>
-              {modelEligibility(settings.catalog, integration)}
-            </small>
-            {catalog?.error && (
-              <ErrorNotice title="Could not load models" message={catalog.error} />
-            )}
-          </div>
-          {(!plugin || models.length > 0) && (
+          {(hasCustom || missingOwner(integration)) && (
+            <div className="grid gap-1 px-3.5 py-2.5">
+              <IntegrationChoice
+                integrations={settings.catalog.integrations}
+                value={integration}
+                onChange={(next) => {
+                  const { integration: _owner, options: _options, ...metadata } = draft;
+                  setDraft({
+                    ...metadata,
+                    provider: "",
+                    modelId: "",
+                    thinkingLevel: "off",
+                    fastMode: false,
+                    ...(next === "pi" ? null : { integration: next }),
+                  });
+                }}
+              />
+              {hasCustom && (
+                <small className="break-words text-xs text-muted-foreground" title={integration}>
+                  {modelEligibility(settings.catalog, integration)}
+                </small>
+              )}
+              {catalog?.error && (
+                <ErrorNotice title="Could not load models" message={catalog.error} />
+              )}
+            </div>
+          )}
+          {(!plugin || (integrations.available(integration) && models.length > 0)) && (
             <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm">
               <span className="text-xs font-medium text-foreground">
                 {plugin ? "Model" : "Model & thinking"}
@@ -361,7 +366,7 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
               />
             </div>
           )}
-          {plugin && Boolean(fields?.length) && (
+          {plugin && integrations.available(integration) && Boolean(fields?.length) && (
             <div className="grid gap-2 px-3.5 py-2.5">
               <IntegrationOptions
                 fields={fields}

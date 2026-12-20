@@ -73,9 +73,10 @@ export const SettingsPage = observer(function SettingsPage({
   const utility = settings.utilityModel;
   const appearance = settings.appearance;
   const activePage = settings.activePage;
+  const hasCustom = providers.catalog.integrations.hasCustom;
   const navigationGroups = SETTINGS_NAV_GROUPS.map((group) => ({
     ...group,
-    items: group.items,
+    items: hasCustom ? group.items : group.items.filter((item) => item.page !== "integrations"),
   }));
   const pageMetadata = SETTINGS_NAV_GROUPS.flatMap((group) => group.items).find(
     (page) => page.page === activePage,
@@ -139,6 +140,12 @@ export const SettingsPage = observer(function SettingsPage({
               ))}
             </optgroup>
           ))}
+          {/* The compact section menu replaces both sidebar and search. */}
+          {!hasCustom && (!browserMode || activePage === "integrations") && (
+            <option value="integrations">
+              {activePage === "integrations" ? "Integrations" : "Install integration…"}
+            </option>
+          )}
         </Select>
       </div>
       <aside
@@ -262,7 +269,8 @@ export const SettingsPage = observer(function SettingsPage({
             <h2 className="text-xl font-semibold text-foreground">{pageMetadata.label}</h2>
             {activePage !== "mcp" && (
               <p className="mt-1 text-xs text-muted-foreground">
-                {pageMetadata.introduction ??
+                {(hasCustom ? pageMetadata.integrationIntroduction : undefined) ??
+                  pageMetadata.introduction ??
                   "Configure the same Pi runtime used by the CLI. Pi preferences follow you across projects."}
               </p>
             )}
@@ -359,9 +367,9 @@ export const SettingsPage = observer(function SettingsPage({
                           Model configuration
                         </strong>
                         <small className="text-xs text-muted-foreground">
-                          {configuration.props.coordinator
-                            ? "Permanent chats use local Pi Durable."
-                            : "This session stays with its original integration."}
+                          {hasCustom && !configuration.props.coordinator
+                            ? "This session stays with its original integration."
+                            : "Model, reasoning effort, and priority mode for this chat."}
                         </small>
                       </span>
                       <ChatConfigurationSelector configuration={configuration} />
@@ -386,7 +394,9 @@ export const SettingsPage = observer(function SettingsPage({
                         Model & reasoning
                       </strong>
                       <small className="text-xs text-muted-foreground">
-                        Uses Pi for background tasks such as naming sessions.
+                        {hasCustom
+                          ? "Uses Pi for background tasks such as naming sessions."
+                          : "Runs lightweight background tasks such as naming sessions."}
                       </small>
                     </span>
                     <ModelPicker
@@ -945,7 +955,11 @@ export const SettingsPage = observer(function SettingsPage({
           {activePage === "providers" && (
             <SettingsProvidersSection
               providers={providers}
-              providerGroups={providers.catalog.providerAccounts}
+              providerGroups={providers.catalog.providerAccounts.filter(
+                (group) =>
+                  !group.integration ||
+                  Boolean(providers.catalog.integrations.available(group.integration)),
+              )}
             />
           )}
           {activePage === "voice" &&
