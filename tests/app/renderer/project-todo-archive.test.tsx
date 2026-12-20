@@ -135,6 +135,78 @@ it("demands exact IDs and result origins only for mounted, uncovered transcript 
   }
 });
 
+it("reconciles a pending-only list on pane access without looping on an unknown roster", async () => {
+  const pending = { ...archivedList, pendingReopens: [task(1).id] };
+  const reconcile = vi.fn<Client["projectTodos"]["reconcile"]>(async () => {});
+  using f = createRendererStoreFixture({
+    projects: [{ ...project, todos: pending }],
+    client: { projectTodos: { reconcile } },
+  });
+  applySnapshot(f.models.cakeChatTodos, { todos: archivedList });
+  const todos = f.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID).todos;
+  await todos.reconcile();
+  expect(reconcile.mock.calls.map(([input]) => input.scope)).toEqual(["/alpha"]);
+  applySnapshot(f.models.projects, { projects: [{ ...project, todos: { ...pending } }] });
+  await Promise.resolve();
+  expect(reconcile).toHaveBeenCalledTimes(1);
+  expect(todos.paneOpenCount).toBe(0);
+});
+
+it("reserves a result page per visible target and shares overlapping readers until release", async () => {
+  const crowded = Array.from({ length: 100 }, (_, n) => task(n));
+  const second = task(101);
+  const related = vi.fn<Client["projectTodos"]["related"]>(async ({ keys }) =>
+    keys.includes("session:a") ? crowded : [second],
+  );
+  using f = createRendererStoreFixture({ client: { projectTodos: { related } } });
+  applySnapshot(f.models.cakeChatTodos, { todos: archivedList });
+  const todos = f.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID).todos;
+  const first = todos.results.retain(["session:a", "session:b"]);
+  await waitFor(() => expect(todos.transcriptTodos.has(second.id)).toBe(true));
+  expect(todos.transcriptTodos.size).toBe(101);
+  const overlap = todos.results.retain(["session:b"]);
+  first();
+  await waitFor(() => expect(todos.transcriptTodos.size).toBe(1));
+  expect(related.mock.calls.map(([input]) => input.keys)).toEqual([["session:a"], ["session:b"]]);
+  applySnapshot(f.models.cakeChatTodos, {
+    todos: { ...archivedList, archiveRevision: task(70).id },
+  });
+  await waitFor(() => expect(related).toHaveBeenCalledTimes(3));
+  expect(related.mock.calls[2]?.[0].keys).toEqual(["session:b"]);
+  overlap();
+  expect(todos.transcriptTodos.size).toBe(0);
+});
+
+it("shares in-flight result reads and cancels queued demand when cards unmount", async () => {
+  const pending = Promise.withResolvers<ProjectTodo[]>();
+  const related = vi.fn<Client["projectTodos"]["related"]>(() => pending.promise);
+  using f = createRendererStoreFixture({ client: { projectTodos: { related } } });
+  applySnapshot(f.models.cakeChatTodos, { todos: archivedList });
+  const todos = f.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID).todos;
+  const release = todos.results.retain(["a", "b", "c", "d", "e", "f"]);
+  const other = todos.results.retain(["a", "e"]);
+  expect(related).toHaveBeenCalledTimes(4);
+  release();
+  expect(related.mock.calls.map(([input]) => input.keys)).toEqual([
+    ["a"],
+    ["b"],
+    ["c"],
+    ["d"],
+    ["e"],
+  ]);
+  expect(related.mock.calls.map(([, options]) => options?.signal?.aborted)).toEqual([
+    false,
+    true,
+    true,
+    true,
+    false,
+  ]);
+  other();
+  pending.resolve([task(1)]);
+  await pending.promise;
+  expect(todos.transcriptTodos.size).toBe(0);
+});
+
 it("does not replay stale searches after closing, and refreshes only a visible page on archive revisions", async () => {
   const history = todoArchive(() => [task(1)]);
   using f = createRendererStoreFixture({ client: { projectTodos: history } });

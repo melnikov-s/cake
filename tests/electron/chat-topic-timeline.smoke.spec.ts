@@ -256,6 +256,17 @@ test("timeline fills the rail and slides with the current occurrence", async ({}
     await expect(historical).toBeInViewport();
     await expect(historical.getByRole("button", { name: "Make to-do" })).toHaveCount(0);
     await expect(historical.locator('[aria-label^="Show in To-do:"]')).toHaveCount(0);
+    await expect(mark(5)).toHaveAccessibleName("To-do: Discuss the next milestone");
+    await mark(5).click();
+    await expect(
+      transcript.getByRole("heading", { name: "Workspace review 2", exact: true }),
+    ).toBeInViewport();
+    await expect(
+      transcript.getByRole("button", { name: "Show in To-do: Discuss the next milestone" }),
+    ).toBeInViewport();
+    const reopen = transcript.getByRole("button", { name: "Reopen: Discuss the next milestone" });
+    await reopen.hover();
+    await capture("archived-heading");
     await transcript.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });

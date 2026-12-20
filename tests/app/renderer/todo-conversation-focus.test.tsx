@@ -58,6 +58,67 @@ const answer = (id: string): Extract<UiPart, { kind: "text" }> => ({
 });
 
 for (const global of [false, true]) {
+  it(`resolves a mounted archived heading without a timeline tick (${global ? "Cake Chat" : "Project Chat"})`, async () => {
+    const sessionId = global ? CAKE_CHAT_SESSION_ID : "project-chat:" + "a".repeat(64);
+    const closed = { ...todo(a, "Task A"), state: "done" as const };
+    const todos = activeProjection({ ...emptyProjectTodos(), items: [closed] });
+    const history = todoArchive(() => [closed]);
+    const lookup = Promise.withResolvers<ProjectTodo[]>();
+    history.lookup.mockReturnValueOnce(lookup.promise);
+    using fixture = createRendererStoreFixture({
+      projects: [{ ...projectRecord({ path: "/cake" }), todos }],
+      client: { projectTodos: history },
+    });
+    if (global)
+      applySnapshot(fixture.models.cakeChatTodos, {
+        todos: { ...emptyProjectTodos(), items: [todo(a, "Task A")] },
+      });
+    applySnapshot(fixture.models.cakeChatCatalog, {
+      loaded: true,
+      sessions: [{ sessionId, title: "Chat", ...(global ? {} : { projectPath: "/cake" }) }],
+    });
+    const session = fixture.root.cakeChatCollectionStore.registry.load(sessionId);
+    applyPartUpdate(
+      session.model.parts,
+      { ...user("1", global ? null : a), topicTitle: "Label wording" },
+      sessionId,
+    );
+    if (global)
+      applyPartUpdate(session.model.parts, { ...user("2", a), topicTitle: null }, sessionId);
+    const view = render(
+      <StoreProvider store={fixture.root}>
+        <ChatTranscript
+          store={session.conversationSessionStore.chatStore}
+          behavior={{ todos: session.todos }}
+        />
+      </StoreProvider>,
+    );
+    try {
+      await settleListLayout();
+      if (global) {
+        // The attributed follow-up is folded away; only the topic heading can
+        // request the archived task, not an adjacent message's rail.
+        await userEvent.setup().click(screen.getByRole("button", { name: "Task A" }));
+        expect(screen.queryByText("2")).toBeNull();
+        act(() => applySnapshot(fixture.models.cakeChatTodos, { todos }));
+        await settleListLayout();
+      }
+      expect(view.container.querySelector("[data-timeline-mark]")).toBeNull();
+      expect(screen.getByRole("heading", { name: "Label wording" })).toBeDefined();
+      expect(screen.queryByRole("button", { name: "Make to-do" })).toBeNull();
+      expect(history.lookup.mock.calls.map(([input]) => input)).toEqual([
+        { scope: session.todos.source?.scope, ids: [a] },
+      ]);
+      lookup.resolve([closed]);
+      expect(await screen.findByRole("button", { name: "Show in To-do: Task A" })).toBeDefined();
+      expect(screen.getAllByRole("heading", { name: "Label wording" })).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "Reopen: Task A" })).toBeDefined();
+      expect(history.archive).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+    }
+  });
+
   it(`switches and clears task focus without changing messages or context (${global ? "Cake Chat" : "Project Chat"})`, async () => {
     const sessionId = global ? CAKE_CHAT_SESSION_ID : "project-chat:" + "a".repeat(64);
     let todos: ProjectTodos = {

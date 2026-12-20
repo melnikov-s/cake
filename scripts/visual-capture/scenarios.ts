@@ -4195,7 +4195,7 @@ const chatTopicTimeline = (longHistory = false): VisualCaptureScenario => ({
     await projectChatTodos.seed(paths, theme);
     const file = join(paths.cakeHome, "state", "application.json");
     const application = JSON.parse(await readFile(file, "utf8"));
-    const [todo, copy] = application.data.projects[0].todos.items;
+    const [todo, copy, done] = application.data.projects[0].todos.items;
     copy.labelId = application.data.globalSessionLabels[0].id;
     todo.labelId = application.data.globalSessionLabels[1].id;
     copy.title = "Name the Workspace toggle";
@@ -4224,8 +4224,16 @@ const chatTopicTimeline = (longHistory = false): VisualCaptureScenario => ({
     if (longHistory) {
       for (let i = 0; i < 48; i++) {
         text.push(text[i % 2 ? 0 : 4]!, text[i % 2 ? 1 : 5]!);
-        // First historical association is no longer in the open list.
-        tasks.push(i === 0 ? "00000000-0000-4000-8000-000000000090" : i % 2 ? copy.id : todo.id);
+        // Exercise a missing owner next to a real archived owner.
+        tasks.push(
+          i === 0
+            ? "00000000-0000-4000-8000-000000000090"
+            : i === 1
+              ? done.id
+              : i % 2
+                ? copy.id
+                : todo.id,
+        );
         titles.push(`Workspace review ${i + 1}`);
       }
       text.push(

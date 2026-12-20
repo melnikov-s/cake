@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import { ProjectTodoLabelPicker } from "./project-todo-label-picker";
 import { useTodoReferences } from "./use-todo-references";
@@ -12,6 +13,7 @@ export const TaskSectionRail = observer(function TaskSectionRail({
   expanded,
   onToggle,
   headingOnly = false,
+  fallback = null,
   topicTitle,
   editable = false,
 }: {
@@ -21,12 +23,13 @@ export const TaskSectionRail = observer(function TaskSectionRail({
   expanded: boolean;
   onToggle?(): void;
   headingOnly?: boolean;
+  fallback?: ReactNode;
   topicTitle?: string;
   editable?: boolean;
 }) {
   useTodoReferences(todos, [todoId]);
   const item = todos.transcriptTodos.get(todoId);
-  if (!item) return null;
+  if (!item) return fallback;
   return (
     <MarginRail
       showRail={!headingOnly}

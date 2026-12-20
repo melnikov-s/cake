@@ -202,7 +202,9 @@ export class ProjectTodosStore extends Store<{
     return [...(this.props.registeredLists?.() ?? []), ...(source ? [source] : [])];
   }
   get paneSources() {
-    return this.allSources.filter(({ owner }) => owner.todos.items.length > 0);
+    return this.allSources.filter(
+      ({ owner }) => owner.todos.items.length > 0 || owner.todos.pendingReopens?.length,
+    );
   }
   private get paneItems() {
     return this.paneSources.flatMap(({ owner }) => owner.todos.items);

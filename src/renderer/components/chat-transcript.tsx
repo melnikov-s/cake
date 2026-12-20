@@ -332,9 +332,7 @@ export const ChatTranscript = observer(function ChatTranscript({
   const sectionViews = sections.map((section, index) => {
     if (!section) return undefined;
     const todoId =
-      projectChat || (section.todoId && canResolve(section.todoId))
-        ? section.todoId
-        : undefined;
+      projectChat || (section.todoId && canResolve(section.todoId)) ? section.todoId : undefined;
     if (!todoId && !section.title) return undefined;
     const key = JSON.stringify([store.id, allItemKeys[section.startIndex], todoId]);
     return {
@@ -432,10 +430,15 @@ export const ChatTranscript = observer(function ChatTranscript({
     for (const rowIndex of stickyIndices) {
       const { kind, key, section } = rows[rowIndex]!;
       if (kind !== "task-heading" || !section) continue;
-      const todo = section.todoId ? availableTodos?.get(section.todoId) : undefined;
-      const title = todo?.title ?? section.title ?? section.fallbackTitle;
+      const title = section.title ?? section.fallbackTitle;
       if (title)
-        timelineMarks.push({ key, todoId: section.todoId, title, kind: section.todoId ? "todo" : "topic", rowIndex });
+        timelineMarks.push({
+          key,
+          todoId: section.todoId,
+          title,
+          kind: section.todoId ? "todo" : "topic",
+          rowIndex,
+        });
     }
   }
   const resultItemIndex = resultPartId
@@ -769,6 +772,43 @@ export const ChatTranscript = observer(function ChatTranscript({
       const todos = behavior.todos;
       const title = section.title ?? section.fallbackTitle;
       const toggle = todos && (() => todos.toggleTranscriptSection(section.key, section.todoId));
+      // A folded passage can have no mounted message rails. The heading itself
+      // retains its task, with the saved passage title while lookup is pending.
+      const fallback = title && (
+        <MarginRail
+          title={title}
+          start
+          showRail={false}
+          label={
+            <span
+              className="grid size-6 shrink-0 place-items-center text-muted-foreground"
+              title={section.todoId ? "To-do" : "Topic"}
+            >
+              {section.todoId ? <TodoIcon /> : <ChatIcon />}
+            </span>
+          }
+          completion={
+            !section.todoId &&
+            section.inputIds &&
+            todos?.ownsConversation(store.id) && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={
+                  todos.busy || (store.streaming && section.key === sectionViews.at(-1)?.key)
+                }
+                onClick={() => void todos.convertTopic(title, section.inputIds!)}
+                className="ml-auto h-6 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <PlusIcon size={12} />
+                Make to-do
+              </Button>
+            )
+          }
+          expanded={section.expanded}
+          onToggle={toggle}
+        />
+      );
       return (
         <div
           data-slot={section.todoId ? "task-section-header" : "topic-section-header"}
@@ -779,11 +819,12 @@ export const ChatTranscript = observer(function ChatTranscript({
           className="bg-background pb-3 has-[[data-slot=task-section-disclosure][aria-expanded=false]]:pb-0"
         >
           <div className="mx-auto w-full max-w-3xl min-w-0 [&_[data-slot=task-section-label]]:mb-0 [&_[data-slot=conversation-section-label]]:mb-0 [&_[data-slot=task-section-label]]:bg-background">
-            {section.todoId && availableTodos?.has(section.todoId) && todos ? (
+            {section.todoId && todos ? (
               <TaskSectionRail
                 todoId={section.todoId}
                 start
                 headingOnly
+                fallback={fallback}
                 topicTitle={section.title}
                 editable={todos.ownsConversation(store.id)}
                 todos={todos}
@@ -791,42 +832,7 @@ export const ChatTranscript = observer(function ChatTranscript({
                 onToggle={toggle}
               />
             ) : (
-              title && (
-                <MarginRail
-                  title={title}
-                  start
-                  showRail={false}
-                  label={
-                    <span
-                      className="grid size-6 shrink-0 place-items-center text-muted-foreground"
-                      title={section.todoId ? "To-do" : "Topic"}
-                    >
-                      {section.todoId ? <TodoIcon /> : <ChatIcon />}
-                    </span>
-                  }
-                  completion={
-                    !section.todoId &&
-                    section.inputIds &&
-                    todos?.ownsConversation(store.id) && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={
-                          todos.busy ||
-                          (store.streaming && section.key === sectionViews.at(-1)?.key)
-                        }
-                        onClick={() => void todos.convertTopic(title, section.inputIds!)}
-                        className="ml-auto h-6 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        <PlusIcon size={12} />
-                        Make to-do
-                      </Button>
-                    )
-                  }
-                  expanded={section.expanded}
-                  onToggle={toggle}
-                />
-              )
+              fallback
             )}
           </div>
         </div>

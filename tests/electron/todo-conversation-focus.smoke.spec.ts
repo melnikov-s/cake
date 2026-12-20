@@ -263,7 +263,8 @@ for (const global of [false, true])
       await transcript.evaluate((element) => {
         element.scrollTop = element.scrollHeight;
       });
-      await expect(casual).toBeVisible();
+      // Project Chat also uses this question as the Topic heading.
+      await expect(casual.and(transcript.locator('[data-slot="message-content"]'))).toBeVisible();
       await expect(removeContext).toBeVisible();
       await expect(headingB).toHaveAttribute("aria-expanded", "true");
       // Lifecycle changes preserve local view focus and the attached snapshot.
