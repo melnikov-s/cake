@@ -93,14 +93,12 @@ function speakableText(part: TextPart) {
   return part.text.slice(0, part.speechEnd).slice(0, newline < 0 ? undefined : newline);
 }
 
+function unfinished(part: TextPart) {
+  return part.status !== "complete" || part.incompleteResponse === true;
+}
+
 function reportSummary(part: TextPart) {
-  if (
-    part.status !== "complete" ||
-    part.incompleteResponse ||
-    part.voiceLine === "ack" ||
-    part.voiceLine === "display"
-  )
-    return;
+  if (unfinished(part) || part.voiceLine === "ack" || part.voiceLine === "display") return;
   const summary = takeSpokenPhrases(speakableText(part), 0, true).phrases[0];
   return summary && summary.length <= 320 ? summary : undefined;
 }
@@ -839,14 +837,17 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         }
         if (this.cursors.get(key)?.background === background) {
           const previous = finals.get(background);
-          // Choose the latest original, but only its first text slot. Later
-          // slots are details, not replacements. A failed slot vetoes the whole
-          // original, and a new (even silent) original supersedes the old one.
+          // A new (even silent) original always supersedes the old one.
+          // Within it, any failure vetoes speech; an explicit finding outranks
+          // commentary. Otherwise retain the first summary, not later evidence.
           if (
             !part.entryId ||
-            previous?.entryId !== part.entryId ||
-            part.incompleteResponse ||
-            part.status !== "complete"
+            !previous ||
+            previous.entryId !== part.entryId ||
+            unfinished(part) ||
+            (!unfinished(previous) &&
+              previous.voiceLine !== "result" &&
+              part.voiceLine === "result")
           )
             finals.set(background, part);
         }

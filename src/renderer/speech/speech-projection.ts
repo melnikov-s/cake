@@ -3,13 +3,37 @@ import { maskCodeSpans, trailingVoicePrefix } from "../../utils/speech-code";
 
 type TextPart = Extract<UiPart, { kind: "text" }>;
 
+// Integration text slots need not repeat optional metadata. Missing data
+// isn't an end marker. Prefer a shared original or response over timestamps;
+// a new human input or change of trusted origin always resets the scan.
+function separateResponses(
+  previous: TextPart,
+  next: TextPart,
+  turns: TextPart["responseToTurnIds"],
+) {
+  if (previous.backgroundInputId !== next.backgroundInputId) return true;
+  if (previous.entryId && previous.entryId === next.entryId) return false;
+  // Trusted background continuations are distinct Pi originals even when
+  // all of them answer the same background input.
+  if (next.backgroundInputId && previous.entryId && next.entryId) return true;
+  if (turns?.length && next.responseToTurnIds?.length)
+    return !next.responseToTurnIds.some((id) => turns.includes(id));
+  return (
+    previous.requestedAt !== undefined &&
+    next.requestedAt !== undefined &&
+    previous.requestedAt !== next.requestedAt
+  );
+}
+
 /** Last speech-only boundary. Integrations can supply raw text rather than
  * Pi's channel projection. Keep the transcript intact and never infer a
  * channel or grant background authority from that text. */
 export function speechProjection(parts: readonly UiPart[], needsSpeech: (key: string) => boolean) {
   const result = parts.slice();
   const group: { part: TextPart; index: number }[] = [];
+  let turns: TextPart["responseToTurnIds"];
   const flush = () => {
+    turns = undefined;
     // Avoid rescanning sealed transcript text on every delta.
     if (!group.some(({ part }) => needsSpeech(part.renderKey ?? part.id))) {
       group.length = 0;
@@ -58,13 +82,8 @@ export function speechProjection(parts: readonly UiPart[], needsSpeech: (key: st
     )
       continue;
     const prior = group.at(-1)?.part;
-    if (
-      prior &&
-      (prior.backgroundInputId !== part.backgroundInputId ||
-        (prior.requestedAt !== part.requestedAt &&
-          (!part.entryId || prior.entryId !== part.entryId)))
-    )
-      flush();
+    if (prior && separateResponses(prior, part, turns)) flush();
+    if (part.responseToTurnIds?.length) turns = part.responseToTurnIds;
     group.push({ part, index });
   }
   flush();

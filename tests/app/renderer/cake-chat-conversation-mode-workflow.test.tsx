@@ -437,9 +437,16 @@ it.each(["streamed", "settled"])(
     expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(["Safe."]);
   },
 );
-it.each(["streamed", "settled"])(
-  "keeps raw integration controls and split display details out of synthesis (%s)",
-  async (schedule) => {
+it.each(
+  ["streamed", "settled"].flatMap((schedule) =>
+    ["same-time", "first-only", "last-only", "different", "missing", "sparse"].map((timing) => ({
+      schedule,
+      timing,
+    })),
+  ),
+)(
+  "keeps raw integration controls and split display details out of synthesis ($schedule, $timing)",
+  async ({ schedule, timing }) => {
     using f = cakeChatVoiceFixture();
     await f.enter();
     const human = {
@@ -464,7 +471,16 @@ it.each(["streamed", "settled"])(
           kind: "text",
           role: "assistant",
           id: split + "-" + i,
-          requestedAt: time + split,
+          ...(timing === "same-time"
+            ? { requestedAt: time + split }
+            : {
+                ...(timing === "sparse" && i > 0 ? null : { responseToTurnIds: ["shared"] }),
+                ...(timing === "different" ||
+                ((timing === "first-only" || timing === "sparse") && i === 0) ||
+                (timing === "last-only" && i === 1)
+                  ? { requestedAt: time + split + i }
+                  : null),
+              }),
           status: "complete",
           text,
         }) as const;
@@ -484,9 +500,21 @@ it.each(["streamed", "settled"])(
       const settled = projectSnapshot(binding, {
         messages: [],
         streaming: false,
-        parts: [human, ...slots.map(message)],
+        parts: [
+          human,
+          ...slots.map(message),
+          ...(timing === "same-time"
+            ? []
+            : [
+                {
+                  ...message("Next response " + split + ".", 2),
+                  responseToTurnIds: ["next"],
+                },
+              ]),
+        ],
       });
       f.publish([...settled.parts]);
+      if (timing !== "same-time") expected.push("Next response " + split + ".");
     }
     await waitFor(() => expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected));
     expect(document.body.textContent).toContain("Private details.");
@@ -569,6 +597,89 @@ it.each(["streamed", "settled"])(
       "Startup takes two seconds.",
     ]);
     expect(document.body.textContent).toContain("Full diagnostic evidence.");
+  },
+);
+it.each(["streamed", "settled"])(
+  "prefers a trusted explicit finding over same-original commentary unless the original failed (%s)",
+  async (schedule) => {
+    using f = cakeChatVoiceFixture({ project: true });
+    await f.enter();
+    vi.useFakeTimers();
+    const timestamp = Date.now();
+    const marker = "[[cake:result]]";
+    const project = (live: boolean) => {
+      const parts: UiPart[] = [];
+      for (const [i, prefix] of ["[[cake:ack]] Checking.", "Checking."].entries()) {
+        for (const outcome of ["finding", "failed", "stopped", "silent"]) {
+          const origin = i + "-" + outcome;
+          const split = i === 0 ? marker.length : 5;
+          const message = partsFromMessage(
+            {
+              role: "assistant",
+              timestamp: timestamp + parts.length,
+              content: [
+                { type: "text", text: prefix },
+                { type: "thinking", thinking: "Not a finding." },
+                { type: "text", text: marker.slice(0, split) },
+                {
+                  type: "text",
+                  text:
+                    marker.slice(split) +
+                    " Startup takes " +
+                    (i ? "three" : "two") +
+                    " seconds.\nPrivate details.",
+                },
+              ],
+            },
+            origin,
+            live,
+            live ? undefined : origin,
+          );
+          for (const [slot, part] of message.entries()) {
+            if (part.kind !== "text") {
+              parts.push(part);
+              continue;
+            }
+            parts.push({
+              ...part,
+              backgroundInputId: origin,
+              ...(!live && slot === 0 && outcome === "failed"
+                ? { status: "error" as const }
+                : null),
+              ...(!live && slot > 0 && outcome === "stopped" ? { incompleteResponse: true } : null),
+            });
+          }
+          if (outcome === "silent")
+            parts.push({
+              kind: "text",
+              role: "assistant",
+              id: origin + "-silent",
+              entryId: origin + "-final",
+              requestedAt: timestamp + parts.length,
+              backgroundInputId: origin,
+              voiceLine: "display",
+              status: live ? "streaming" : "complete",
+              text: "No announcement.",
+            });
+        }
+      }
+      return parts;
+    };
+    if (schedule === "streamed") {
+      f.publish(project(true), true);
+      await act(async () => vi.advanceTimersByTimeAsync(800));
+      expect(f.synthesize).not.toHaveBeenCalled();
+    }
+    f.publish(project(false));
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    f.publish(project(false));
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual([
+      "Startup takes two seconds.",
+      "Startup takes three seconds.",
+    ]);
+    expect(document.body.textContent).toContain("Checking.");
+    expect(document.body.textContent).toContain("Private details.");
   },
 );
 it("does not announce unsolicited integration results from snapshots or live updates", async () => {

@@ -1282,6 +1282,83 @@ describe("Project Session conversation mode", () => {
       expect(document.body.textContent).toContain(marker + " literal.");
     },
   );
+  it.each(["streamed", "settled"])(
+    "keeps surrounding prose once across literal fence and inline control splits (%s)",
+    async (schedule) => {
+      using f = fixture();
+      await f.enter();
+      const base = Date.now();
+      const expected: string[] = [];
+      const marker = "[[cake:display]]";
+      let n = 0;
+      const run = (slots: string[], speech: string[]) => {
+        const timestamp = base + n++;
+        const publish = (count: number, live: boolean) =>
+          f.publish([
+            consumed(),
+            ...partsFromMessage(
+              {
+                role: "assistant",
+                timestamp,
+                content: slots.slice(0, count).map((text) => ({ type: "text", text })),
+              },
+              live ? "live" : "saved",
+              live,
+              live ? undefined : "saved-" + n,
+            ),
+          ]);
+        if (schedule === "streamed") {
+          for (let i = 1; i <= slots.length; i++) publish(i, true);
+        }
+        publish(slots.length, false);
+        expected.push(...speech);
+      };
+      for (const fence of ["```", "~~~"]) {
+        for (let split = 0; split <= fence.length; split++) {
+          const before = "Before " + n + ".";
+          const after = "After " + n + ".";
+          run(
+            [
+              before + "\n" + fence + "ts\nconst literal = '",
+              fence.slice(0, split),
+              fence.slice(split),
+              "';\nSecret code. " + marker + " literal.\n" + fence.slice(0, split),
+              fence.slice(split) + "\n" + after + " ",
+              marker + " Private details.",
+            ],
+            [before, after],
+          );
+        }
+      }
+      const example = "Use `" + marker + "` here. ";
+      run(["Hello. ", "Do not deploy. ", example], ["Hello.", "Do not deploy.", "Use here."]);
+      await waitFor(() =>
+        expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected),
+      );
+      for (let split = 0; split <= marker.length; split++) {
+        const prefix = "Update " + split + ".";
+        run(
+          [
+            prefix + " ",
+            "Do not deploy. ",
+            "Use `" + marker.slice(0, split),
+            marker.slice(split) + "` here. ",
+            "Continue. " + marker + " Private details.",
+          ],
+          [prefix, "Do not deploy.", "Use here.", "Continue."],
+        );
+        if (split === 8)
+          await waitFor(() =>
+            expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected),
+          );
+      }
+      await waitFor(() =>
+        expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual(expected),
+      );
+      expect(document.body.textContent).toContain(marker);
+      expect(document.body.textContent).toContain("Private details.");
+    },
+  );
   it("reports the partially played acknowledgement, not a later answer already synthesized ahead", async () => {
     const buffers: ((duration: number, gap: number) => void)[] = [];
     using f = fixture({

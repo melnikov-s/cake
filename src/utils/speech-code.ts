@@ -1,56 +1,54 @@
 /** Replace code with same-length spaces. The cumulative phrase scanner
  * needs the fence lines; a lexical projection across slots masks them too. */
-export function maskCodeSpans(text: string, slots?: readonly number[]) {
+export function maskCodeSpans(
+  text: string,
+  slots?: readonly number[],
+  onInline?: (start: number, end: number) => void,
+) {
   if (!text.includes("`") && !text.includes("~~~")) return text;
   let span = 0;
+  let spanStart = 0;
   let fence: string | undefined;
-  const mask = (block: string) =>
-    block.replace(/[^\n]+/g, (line) => {
-      const marker = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-      if (fence) {
-        if (marker?.startsWith(fence) && line.trim() === marker) {
-          fence = undefined;
-          return slots ? " ".repeat(line.length) : line;
-        }
-        return " ".repeat(line.length);
-      }
-      if (marker && !span) {
-        fence = marker;
+  // A provider can put an opening fence at the start of its own Markdown
+  // block, without a newline after the preceding prose. But only a complete
+  // physical line can close it: a slot can also be part of a quoted string.
+  const openers = new Set<number>();
+  for (const offset of slots ?? []) {
+    const match = /^[ \t]{0,3}(?=```|~~~)/.exec(text.slice(offset, offset + 6));
+    if (match) openers.add(offset + match[0].length);
+  }
+  return text.replace(/[^\n]+/g, (line, lineStart: number) => {
+    const marker = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (marker?.startsWith(fence) && line.trim() === marker) {
+        fence = undefined;
         return slots ? " ".repeat(line.length) : line;
       }
-      if (!span && !line.includes("`")) return line;
-      return line.replace(/`+|[^`]+/g, (run) => {
-        if (run[0] === "`") {
-          if (!span) span = run.length;
-          else if (span === run.length) span = 0;
-          return " ".repeat(run.length);
+      return " ".repeat(line.length);
+    }
+    if (marker && !span) {
+      fence = marker;
+      return slots ? " ".repeat(line.length) : line;
+    }
+    if (!span && !line.includes("`") && !line.includes("~~~")) return line;
+    return line.replace(/`+|~+|[^`~]+/g, (run, column: number) => {
+      const offset = lineStart + column;
+      if (!span && !fence && openers.has(offset)) fence = run;
+      if (fence) return " ".repeat(run.length);
+      if (run[0] === "`") {
+        if (!span) {
+          span = run.length;
+          spanStart = offset;
+        } else if (span === run.length) {
+          onInline?.(spanStart, offset + run.length);
+          span = 0;
         }
-        // Non-space padding avoids mistaking a masked leading span for an indented block.
-        return span ? "\u00a0".repeat(run.length) : run;
-      });
+        return " ".repeat(run.length);
+      }
+      // Non-space padding avoids mistaking a masked leading span for an indented block.
+      return span ? "\u00a0".repeat(run.length) : run;
     });
-  if (!slots || slots.length < 2 || (!text.includes("```") && !text.includes("~~~")))
-    return mask(text);
-  // Separate Markdown slots can start or end with a fence without a
-  // literal newline. Scan those boundaries as lines, without introducing
-  // characters into speech offsets or breaking a split delimiter run.
-  let start = 0;
-  let result = "";
-  for (const offset of slots) {
-    if (offset <= start || text[offset - 1] === "\n" || text[offset] === "\n") continue;
-    const before = text.slice(Math.max(start, offset - 3), offset);
-    if (text[offset - 1] === text[offset] && (text[offset] === "`" || text[offset] === "~"))
-      continue;
-    if (
-      before !== "```" &&
-      before !== "~~~" &&
-      !/^[ \t]{0,3}(```|~~~)/.test(text.slice(offset, offset + 6))
-    )
-      continue;
-    result += mask(text.slice(start, offset));
-    start = offset;
-  }
-  return result + mask(text.slice(start));
+  });
 }
 
 export const voiceChannels = ["answer", "ack", "display", "result"] as const;

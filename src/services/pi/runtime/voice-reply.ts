@@ -43,14 +43,16 @@ function textRuns(blocks: readonly unknown[]) {
     if ("text" in block && typeof block.text === "string") text += block.text;
     run.end = text.length;
   }
-  return {
-    runs,
-    text,
-    masked: maskCodeSpans(
-      text,
-      runs.flatMap((run) => run.offsets),
-    ),
-  };
+  const offsets = runs.flatMap((run) => run.offsets);
+  const insideInline = new Set<number>();
+  let slot = 0;
+  const masked = maskCodeSpans(text, offsets, (start, end) => {
+    while (slot < offsets.length && offsets[slot]! < end) {
+      const offset = offsets[slot++]!;
+      if (offset > start) insideInline.add(offset);
+    }
+  });
+  return { runs, text, masked, insideInline };
 }
 
 /** A marker can be interrupted by several non-text blocks. Give just the
@@ -70,7 +72,7 @@ function alignHeader(masked: string, end: number) {
 
 export function projectVoiceLines(blocks: readonly unknown[], streaming: boolean) {
   const projected = new Map<number, VoiceText>();
-  const { runs, text, masked } = textRuns(blocks);
+  const { runs, text, masked, insideInline } = textRuns(blocks);
   let marked = false;
   let from = 0;
   for (const { first, offsets, end: originalEnd } of runs) {
@@ -85,14 +87,23 @@ export function projectVoiceLines(blocks: readonly unknown[], streaming: boolean
           projected.set(first + slot, { text: text.slice(offset, to) });
       }
     }
-    if (!marked && !raw.includes("[")) continue;
+    if (!marked && !insideInline.size && !raw.includes("[")) continue;
     const boundary = prose.indexOf(display);
     const partial = trailingPrefix(prose);
     const end = boundary < 0 ? partial : boundary;
     let index = first;
     let reply: VoiceText | undefined;
-    for (const [slot, start] of starts.entries()) {
-      const next = starts[slot + 1] ?? raw.length;
+    for (let slot = 0; slot < starts.length;) {
+      // Join only slots that share an inline code span. Never change the
+      // render key of preceding prose when a literal marker arrives later.
+      const start = starts[slot]!;
+      let after = slot + 1;
+      while (after < offsets.length && insideInline.has(offsets[after]!)) {
+        projected.set(first + after, { text: "" });
+        after++;
+      }
+      const next = starts[after] ?? raw.length;
+      if (after > slot + 1) projected.set(first + slot, { text: raw.slice(start, next) });
       const offset = start + (raw.slice(start, next).match(/^\s*/)?.[0].length ?? 0);
       if (offset < next && prose[offset] === "[") {
         const channel = channels.find((name) => prose.startsWith(`[[cake:${name}]]`, offset));
@@ -127,18 +138,9 @@ export function projectVoiceLines(blocks: readonly unknown[], streaming: boolean
         break;
       }
       if (marked && offset < next) break;
+      slot = after;
     }
     if (!reply && marked) reply = { text: raw, voiceLine: "display" };
-    // Render split inline examples together. Keep fence slots separate:
-    // their edges may be the only line breaks around a code block.
-    if (
-      !reply &&
-      starts.length > 1 &&
-      raw.includes("[[cake:") &&
-      !prose.includes("[[cake:") &&
-      !/(```|~~~)/.test(raw)
-    )
-      reply = { text: raw };
     if (!reply) continue;
     if (reply.voiceLine || reply.speechEnd !== undefined) marked = true;
     projected.set(index, reply);
