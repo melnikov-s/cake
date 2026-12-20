@@ -95,8 +95,8 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
         const header = element.closest('[data-slot="workspace-native-header"]')!;
         const project = header.querySelector('[data-slot="window-project-identity"]');
         const title = document.querySelector('[data-slot="workspace-title"]');
-        const history = header
-          .querySelector('[aria-label="Conversation history"]')!
+        const safeInset = header
+          .querySelector('[data-slot="header-safe-inset"]')!
           .getBoundingClientRect();
         const controls = document.querySelector('[data-slot="window-controls-drag-region"]')!;
         const toggle = document.querySelector('[data-slot="shell-workspace-controls"]')!;
@@ -104,7 +104,7 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
           clearsToggle: mode.right <= toggle.getBoundingClientRect().left,
           clearsControls: mode.left >= controls.getBoundingClientRect().right,
           titleInPlace: project
-            ? project.getBoundingClientRect().left >= history.right &&
+            ? project.getBoundingClientRect().left >= safeInset.right &&
               project.getBoundingClientRect().right <= mode.left
             : title!.getBoundingClientRect().top >= header.getBoundingClientRect().bottom,
           fits: document.documentElement.scrollWidth === innerWidth,
@@ -123,13 +123,10 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
       await expect
         .poll(async () => {
           const mode = (await modes.boundingBox())!;
-          const history = (await page
-            .getByRole("group", { name: "Conversation history", exact: true })
-            .locator("..")
-            .boundingBox())!;
+          const safeInset = (await page.locator('[data-slot="header-safe-inset"]').boundingBox())!;
           const expected = Math.max(
             await center(primary),
-            history.x + history.width + mode.width / 2 + (canvas ? 0 : 72),
+            safeInset.x + safeInset.width + mode.width / 2 + (canvas ? 0 : 72),
           );
           return Math.abs(mode.x + mode.width / 2 - expected);
         })

@@ -98,35 +98,29 @@ test("navigates session history with back, forward, and resolve", async () => {
     const backShortcut = process.platform === "darwin" ? "Meta+BracketLeft" : "Alt+ArrowLeft";
     const forwardShortcut = process.platform === "darwin" ? "Meta+BracketRight" : "Alt+ArrowRight";
 
+    await expect(back).toHaveCount(0);
+    await expect(forward).toHaveCount(0);
     // Launch always starts in global Cake Chat (40566199), the first history entry.
-    await expect(back).toBeDisabled();
-    await expect(forward).toBeDisabled();
     await openSession(page, "Second history session");
     await expect(page.getByRole("combobox", { name: "Message", exact: true })).toBeVisible();
     await showSessions(page);
     await expect(activeForwardSession).toHaveCount(1);
     // Project Session history starts with the opened Session.
-    await expect(back).toBeDisabled();
-    await expect(forward).toBeDisabled();
 
     await page.locator(`.session-item[data-session-id='${backSessionId}'] .session-row`).click();
     await expect(activeBackSession).toHaveCount(1);
-    await expect(back).toBeEnabled();
 
     await page.locator(`.session-item[data-session-id='${forwardSessionId}'] .session-row`).click();
     await expect(activeForwardSession).toHaveCount(1);
-    await expect(back).toBeEnabled();
-    await expect(forward).toBeDisabled();
 
     await page.keyboard.press(backShortcut);
     await expect(activeBackSession).toHaveCount(1);
-    await expect(forward).toBeEnabled();
     await test.info().attach("history-after-keyboard-back", {
       body: await page.screenshot(),
       contentType: "image/png",
     });
 
-    await forward.click();
+    await page.keyboard.press(forwardShortcut);
     await expect(activeForwardSession).toHaveCount(1);
 
     await page.keyboard.press(backShortcut);
@@ -142,8 +136,6 @@ test("navigates session history with back, forward, and resolve", async () => {
       page.getByRole("combobox", { name: "Message Project Chat", exact: true }),
     ).toBeVisible();
     await expect(activeForwardSession).toHaveCount(0);
-    await expect(back).toBeEnabled();
-    await expect(forward).toBeDisabled();
     // Resolved history lives in the Workspace Sessions list (582d0fc7).
     const resolvedLane = page.getByRole("region", { name: "Resolved sessions", exact: true });
     await page.getByRole("button", { name: "Resolved sessions", exact: true }).click();
@@ -163,8 +155,7 @@ test("navigates session history with back, forward, and resolve", async () => {
       /^Restore /,
     );
     // Opening an archive is an ordinary visit; Back returns to the Project Chat.
-    await expect(forward).toBeDisabled();
-    await back.click();
+    await page.keyboard.press(backShortcut);
     await expect(
       page.getByRole("combobox", { name: "Message Project Chat", exact: true }),
     ).toBeVisible();

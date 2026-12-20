@@ -40,6 +40,14 @@ export class SessionMetadataStore extends Store<{
     return directory ? this.props.catalog.managedWorktree(directory)?.contributionStats : undefined;
   }
 
+  isUserSession(sessionId: string) {
+    return this.props.catalog.isUserSession(sessionId);
+  }
+
+  sessionTitle(sessionId: string) {
+    return this.props.catalog.find(sessionId)?.title;
+  }
+
   sessionModifiedAt(sessionId: string) {
     return this.props.catalog.find(sessionId)?.modifiedAt;
   }

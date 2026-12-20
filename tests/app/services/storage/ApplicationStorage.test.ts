@@ -434,8 +434,10 @@ describe("ApplicationStorage", () => {
             const preset = presets.presets[0];
             assert.ok(preset);
             const updates: SettingsUpdateInput[] = [
+              { key: "appearance.todoListLayout", value: "project" },
               { key: "appearance.leftToolbar.autoHide", value: true },
               { key: "appearance.leftToolbar.layout", value: "slim" },
+              { key: "appearance.leftToolbar.recentCount", value: 0 },
               { key: "cakeChat.contextLimitTokens", value: 128_000 },
               { key: "cakeChat.memoryViewBytes", value: 20_000 },
               { key: "companion.contextLimitTokens", value: 64_000 },

@@ -91,7 +91,71 @@ const CakeChatRailButton = observer(function CakeChatRailButton({
   );
 });
 
-/** Persistent project homes and global actions; never a second session list. */
+function sessionBadge(title: string) {
+  const words = title.match(/[\p{L}\p{N}]+/gu) ?? [];
+  const initials = words
+    .slice(0, 2)
+    .map((word) => Array.from(word)[0])
+    .join("")
+    .toUpperCase();
+  let hash = 0;
+  for (const character of title) hash = (Math.imul(hash, 31) + character.codePointAt(0)!) | 0;
+  return {
+    initials: Array.from(initials).slice(0, 2).join("") || "•",
+    color: `oklch(46% 0.12 ${(hash >>> 0) % 360})`,
+  };
+}
+
+const RecentSessionButton = observer(function RecentSessionButton({
+  sessionId,
+  path,
+  title,
+}: {
+  sessionId: string;
+  path: string;
+  title: string;
+}) {
+  const root = useStore(RootStore);
+  const project = root.projectCatalogStore.nameForPath(path);
+  const active = root.appShellStore.activeConversation?.sessionId === sessionId;
+  const activity = root.sessionMetadataStore.sessionActivity(sessionId);
+  const badge = sessionBadge(title);
+  return (
+    <IconButton
+      label={title}
+      tooltip={`${title} · ${project}`}
+      ariaLabel={`Open ${title} in ${project}`}
+      aria-current={active ? "page" : undefined}
+      className={cn(railRow.content, active && "bg-sidebar-active text-foreground")}
+      onClick={() => {
+        root.appShellStore.recordConversationInteraction({ kind: "project-session", sessionId });
+        void root.navigationStore.openSession(sessionId);
+      }}
+    >
+      <span className="relative grid size-8 place-items-center">
+        <span
+          aria-hidden="true"
+          className="grid size-7 place-items-center rounded-[7px] pr-0.5 pb-0.5 text-xs font-semibold text-white"
+          style={{ backgroundColor: badge.color }}
+        >
+          {badge.initials}
+        </span>
+        <Avatar
+          aria-hidden="true"
+          kind="project"
+          seed={project}
+          customIcon={root.projectCatalogStore.find(path)?.settings?.icon}
+          className="absolute -right-1 bottom-0 size-3.5 overflow-hidden rounded-[4px] bg-sidebar ring-1 ring-sidebar"
+        />
+        {activity && (
+          <span className="absolute top-0 -left-0.5 grid rounded-full bg-sidebar p-0.5">
+            <SessionActivityIndicator activity={activity} />
+          </span>
+        )}
+      </span>
+    </IconButton>
+  );
+});
 export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHide?: boolean }) {
   const root = useStore(RootStore);
   const projects = root.projectCatalogStore;
@@ -119,7 +183,16 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
       setAction({ path, kind: selected });
     }
   };
-  const activeProject = root.workspaceProjectPath;
+  const recents = root.projectRailStore.recents;
+  const recentProjects = new Set(
+    recents.flatMap((row) => (row.kind === "project" ? [row.path] : [])),
+  );
+  const activeProject = recents.some(
+    (row) =>
+      row.kind === "session" && row.sessionId === root.appShellStore.activeConversation?.sessionId,
+  )
+    ? undefined
+    : root.workspaceProjectPath;
   const addProject = () => void root.navigationStore.chooseProject();
   const runningProjects = new Set(
     projects.orderedProjectPaths.filter((path) =>
@@ -139,6 +212,88 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
     (revealed: boolean) => root.projectRailStore.setRevealed(revealed),
     [root],
   );
+  const projectRow = (path: string) => (
+    <SortableItem
+      key={path}
+      id={path}
+      className="w-full shrink-0"
+      onMove={(source, target, placement) => projects.move(source, target, placement)}
+    >
+      {(dragHandleProps) => (
+        <IconButton
+          {...dragHandleProps}
+          tooltip={projects.nameForPath(path)}
+          label={projects.nameForPath(path)}
+          ariaLabel={`Open Project Chat for ${projects.nameForPath(path)}`}
+          className={cn(
+            "group/rail-project relative",
+            railRow.content,
+            activeProject === path &&
+              "bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] text-foreground hover:bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-accent",
+          )}
+          aria-current={activeProject === path ? "page" : undefined}
+          aria-keyshortcuts="Shift+F10"
+          onClick={() => {
+            const home = root.cakeChatCollectionStore.projectChat(path);
+            if (home)
+              root.appShellStore.recordConversationInteraction({
+                kind: "cake-chat",
+                sessionId: home.sessionId,
+              });
+            void root.navigationStore.openProjectChat(path);
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            void projectMenu(path, event.clientX, event.clientY);
+          }}
+          onKeyDown={(event) => {
+            if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+              event.preventDefault();
+              const rect = event.currentTarget.getBoundingClientRect();
+              void projectMenu(path, rect.right, rect.top);
+            }
+          }}
+        >
+          <span className="relative grid size-8 place-items-center">
+            <Avatar
+              kind="project"
+              className={cn(
+                "size-7 overflow-hidden rounded-[6px] transition-[opacity,filter] duration-150",
+                activeProject === path
+                  ? "opacity-100 saturate-100"
+                  : "opacity-75 saturate-[0.75] group-hover/rail-project:opacity-100 group-hover/rail-project:saturate-100",
+              )}
+              seed={projects.nameForPath(path)}
+              customIcon={projects.find(path)?.settings?.icon}
+              title={projects.nameForPath(path)}
+              aria-hidden="true"
+            />
+            {!runningProjects.has(path) && unreadProjects.has(path) && (
+              <StatusDot
+                status="success"
+                size="sm"
+                role="img"
+                aria-hidden={false}
+                aria-label={`Unread sessions in ${projects.nameForPath(path)}`}
+                className="absolute bottom-0.5 left-0.5 ring-2 ring-sidebar"
+              />
+            )}
+            {runningProjects.has(path) && (
+              <StatusDot
+                status="running"
+                size="sm"
+                role="img"
+                aria-hidden={false}
+                aria-label={`Work running in ${projects.nameForPath(path)}`}
+                className="absolute bottom-0.5 right-0.5 ring-2 ring-sidebar"
+              />
+            )}
+          </span>
+        </IconButton>
+      )}
+    </SortableItem>
+  );
+  const globalRow = <CakeChatRailButton key="global" onMenuOpenChange={setNativeMenuOpen} />;
   return (
     <>
       <NavigationRail
@@ -151,7 +306,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
         onOverlayRightChange={setOverlayRight}
         header={
           <>
-            <CakeChatRailButton onMenuOpenChange={setNativeMenuOpen} />
+            {!recents.some((row) => row.kind === "global") && globalRow}
             <IconButton
               tooltip="New session"
               label="New session"
@@ -172,10 +327,28 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
           </>
         }
         listHeading={
-          <NavigationRailSection
-            label="Projects"
-            action={{ label: "Add project", icon: <FolderPlusIcon />, onClick: addProject }}
-          />
+          <>
+            {recents.length > 0 && (
+              <section aria-label="Recents" className="flex min-w-0 flex-col gap-0.5">
+                <NavigationRailSection label="Recents" />
+                <div className="flex min-w-0 flex-col gap-0.5 px-1">
+                  {recents.map((row) =>
+                    row.kind === "global" ? (
+                      globalRow
+                    ) : row.kind === "project" ? (
+                      projectRow(row.path)
+                    ) : (
+                      <RecentSessionButton key={row.sessionId} {...row} />
+                    ),
+                  )}
+                </div>
+              </section>
+            )}
+            <NavigationRailSection
+              label="Projects"
+              action={{ label: "Add project", icon: <FolderPlusIcon />, onClick: addProject }}
+            />
+          </>
         }
         footer={
           <>
@@ -227,87 +400,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
         }
       >
         <div className="flex w-full min-w-0 flex-col gap-0.5">
-          {projects.orderedProjectPaths.map((path) => (
-            <SortableItem
-              key={path}
-              id={path}
-              className="w-full shrink-0"
-              onMove={(source, target, placement) => projects.move(source, target, placement)}
-            >
-              {(dragHandleProps) => (
-                <IconButton
-                  {...dragHandleProps}
-                  tooltip={projects.nameForPath(path)}
-                  label={projects.nameForPath(path)}
-                  ariaLabel={`Open Project Chat for ${projects.nameForPath(path)}`}
-                  className={cn(
-                    "group/rail-project relative",
-                    railRow.content,
-                    activeProject === path &&
-                      "bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] text-foreground hover:bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-accent",
-                  )}
-                  aria-current={activeProject === path ? "page" : undefined}
-                  aria-keyshortcuts="Shift+F10"
-                  onClick={() => {
-                    const home = root.cakeChatCollectionStore.projectChat(path);
-                    if (home)
-                      root.appShellStore.recordConversationInteraction({
-                        kind: "cake-chat",
-                        sessionId: home.sessionId,
-                      });
-                    void root.navigationStore.openProjectChat(path);
-                  }}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    void projectMenu(path, event.clientX, event.clientY);
-                  }}
-                  onKeyDown={(event) => {
-                    if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
-                      event.preventDefault();
-                      const rect = event.currentTarget.getBoundingClientRect();
-                      void projectMenu(path, rect.right, rect.top);
-                    }
-                  }}
-                >
-                  <span className="relative grid size-8 place-items-center">
-                    <Avatar
-                      kind="project"
-                      className={cn(
-                        "size-7 overflow-hidden rounded-[6px] transition-[opacity,filter] duration-150",
-                        activeProject === path
-                          ? "opacity-100 saturate-100"
-                          : "opacity-75 saturate-[0.75] group-hover/rail-project:opacity-100 group-hover/rail-project:saturate-100",
-                      )}
-                      seed={projects.nameForPath(path)}
-                      customIcon={projects.find(path)?.settings?.icon}
-                      title={projects.nameForPath(path)}
-                      aria-hidden="true"
-                    />
-                    {!runningProjects.has(path) && unreadProjects.has(path) && (
-                      <StatusDot
-                        status="success"
-                        size="sm"
-                        role="img"
-                        aria-hidden={false}
-                        aria-label={`Unread sessions in ${projects.nameForPath(path)}`}
-                        className="absolute bottom-0.5 left-0.5 ring-2 ring-sidebar"
-                      />
-                    )}
-                    {runningProjects.has(path) && (
-                      <StatusDot
-                        status="running"
-                        size="sm"
-                        role="img"
-                        aria-hidden={false}
-                        aria-label={`Work running in ${projects.nameForPath(path)}`}
-                        className="absolute bottom-0.5 right-0.5 ring-2 ring-sidebar"
-                      />
-                    )}
-                  </span>
-                </IconButton>
-              )}
-            </SortableItem>
-          ))}
+          {projects.orderedProjectPaths.filter((path) => !recentProjects.has(path)).map(projectRow)}
         </div>
       </NavigationRail>
       <ProjectSettingsDialog store={root.projectSettingsStore} />

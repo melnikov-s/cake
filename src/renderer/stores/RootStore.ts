@@ -1062,7 +1062,13 @@ export class RootStore extends Store<{
 
   @child
   get projectRailStore() {
-    return createStore(ProjectRailStore, {});
+    return createStore(ProjectRailStore, {
+      shell: this.appShellStore,
+      catalog: this.sessionCatalogStore,
+      projects: this.projectCatalogStore,
+      chats: this.cakeChatCollectionStore,
+      toolbar: this.settingsStore.appearance.leftToolbar,
+    });
   }
 
   @child

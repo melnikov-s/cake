@@ -1,5 +1,9 @@
 import { Store, observable, snapshot } from "r-state-tree";
-import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
+import {
+  CAKE_CHAT_SESSION_ID,
+  isCakeChatSessionId,
+  isProjectChatSessionId,
+} from "../../contracts/cake-chats/cake-chat-identity";
 import { SessionMetadataContext } from "./context/SessionMetadataContext";
 
 export type AppSurface =
@@ -54,7 +58,39 @@ export class AppShellStore extends Store<AppShellStoreProps> {
     | Exclude<WindowConversationSelection, { kind: "automation-session" }>
     | undefined;
 
+  // Keep visits independent of history's forward branch. Cold background signals
+  // carry membership and activity but no titles until the session list is opened.
+  @snapshot readonly recentVisits: { sessionId: string; title?: string }[] = observable([]);
+
+  updateRecentTitle(sessionId: string, title: string) {
+    const index = this.recentVisits.findIndex((visit) => visit.sessionId === sessionId);
+    if (index >= 0) this.recentVisits[index] = { sessionId, title };
+  }
+
+  private rememberVisit(entry: SessionHistoryEntry) {
+    if (entry.kind === "automation-session") return;
+    const { sessionId } = entry;
+    const metadata = this.metadata;
+    if (
+      entry.kind === "cake-chat"
+        ? sessionId !== CAKE_CHAT_SESSION_ID && !isProjectChatSessionId(sessionId)
+        : !metadata.isUserSession(sessionId) || metadata.resolutionState(sessionId) === true
+    )
+      return;
+    const index = this.recentVisits.findIndex((visit) => visit.sessionId === sessionId);
+    const title =
+      entry.kind === "project-session"
+        ? (metadata.sessionTitle(sessionId) ?? this.recentVisits[index]?.title)
+        : undefined;
+    if (index === 0 && title === this.recentVisits[0]?.title) return;
+    if (index >= 0) this.recentVisits.splice(index, 1);
+    this.recentVisits.unshift(title ? { sessionId, title } : { sessionId });
+    // Allow filtering retired or unavailable visits before the visible limit.
+    this.recentVisits.splice(50);
+  }
+
   recordConversationInteraction(target: WindowConversationSelection) {
+    if (this.activeConversation?.sessionId === target.sessionId) this.rememberVisit(target);
     if (target.kind !== "automation-session") this.lastInteractedConversation = { ...target };
   }
 
@@ -191,6 +227,8 @@ export class AppShellStore extends Store<AppShellStoreProps> {
   }
 
   replaceProjectSession(from: string, to: string) {
+    const recent = this.recentVisits.findIndex((visit) => visit.sessionId === from);
+    if (recent >= 0) this.recentVisits[recent] = { ...this.recentVisits[recent]!, sessionId: to };
     if (
       this.lastInteractedConversation?.kind === "project-session" &&
       this.lastInteractedConversation.sessionId === from
@@ -284,6 +322,8 @@ export class AppShellStore extends Store<AppShellStoreProps> {
    */
   removeSessionsFromHistory(sessionIds: readonly string[]): SessionHistoryEntry | undefined {
     const removedIds = new Set(sessionIds);
+    for (let index = this.recentVisits.length - 1; index >= 0; index--)
+      if (removedIds.has(this.recentVisits[index]!.sessionId)) this.recentVisits.splice(index, 1);
     if (this.pendingTraversal && removedIds.has(this.pendingTraversal.entry.sessionId))
       this.pendingTraversal = undefined;
     const cursor = this.sessionHistoryCursor;
@@ -339,6 +379,7 @@ export class AppShellStore extends Store<AppShellStoreProps> {
       this.props.automationSessionResolved?.(entry.sessionId)
     )
       return;
+    this.rememberVisit(entry);
     this.recordSessionVisit(entry);
   }
 

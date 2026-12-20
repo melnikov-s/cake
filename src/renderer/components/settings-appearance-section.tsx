@@ -1,3 +1,4 @@
+import { defaultRecentCount } from "../../utils/left-toolbar-preferences";
 import { observer } from "r-state-tree/react";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
@@ -159,6 +160,22 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
               On touch, tap the reveal button or the editor’s left edge. Escape dismisses after any
               open menu.
             </p>
+            <label htmlFor="left-toolbar-recents" className="text-xs font-medium">
+              Recent conversations
+            </label>
+            <Select
+              id="left-toolbar-recents"
+              value={appearance.leftToolbar.preferences.recentCount ?? defaultRecentCount}
+              onChange={(event) =>
+                void appearance.leftToolbar.change({ recentCount: Number(event.target.value) })
+              }
+            >
+              {Array.from({ length: 11 }, (_, count) => (
+                <option key={count} value={count}>
+                  {count || "Off"}
+                </option>
+              ))}
+            </Select>
             {appearance.leftToolbar.error && (
               <p role="alert" className="text-xs text-destructive">
                 {appearance.leftToolbar.error}

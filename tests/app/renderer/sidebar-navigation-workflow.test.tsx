@@ -283,7 +283,11 @@ describe("Workspace Sessions navigation workflow", () => {
     const projectButton = screen.getByRole("button", { name: "Open Project Chat for cake" });
     await fixture.user.click(projectButton);
     expect(document.querySelector(`[data-session-id="${sessionId}"]`)).not.toBeNull();
-    await fixture.user.pointer({ target: projectButton, keys: "[MouseRight]" });
+    const recentProject = within(screen.getByRole("region", { name: "Recents" })).getByRole(
+      "button",
+      { name: "Open Project Chat for cake" },
+    );
+    await fixture.user.pointer({ target: recentProject, keys: "[MouseRight]" });
     const dialog = await screen.findByRole("alertdialog", { name: "Remove cake?" });
     await fixture.user.click(within(dialog).getByRole("button", { name: "Remove only" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());

@@ -289,13 +289,7 @@ describe("Workspace mode navigation", () => {
     const layout = (mode: "chat" | "tool") => {
       const tools = screen.getByRole("group", { name: "Workspace tools" });
       const header = tools.closest<HTMLElement>('[data-slot="workspace-native-header"]')!;
-      const history = within(header).getByRole("group", { name: "Conversation history" });
-      expect(screen.getAllByRole("group", { name: "Conversation history" })).toHaveLength(1);
-      expect(
-        within(history)
-          .getAllByRole("button")
-          .map((button) => button.getAttribute("aria-label")),
-      ).toEqual(["Go back in session history", "Go forward in session history"]);
+      expect(screen.queryByRole("group", { name: "Conversation history" })).toBeNull();
       expect(header.querySelector('[data-slot="workspace-title"]')).toBeNull();
       const modes = within(header).getByRole("group", { name: "Conversation workspace" });
       expect(
@@ -418,7 +412,7 @@ describe("Workspace mode navigation", () => {
     );
     expect(
       screen
-        .getByRole("button", { name: "Open Project Chat for Project" })
+        .getByRole("button", { name: "Open Worktree worker in Project" })
         .getAttribute("aria-current"),
     ).toBe("page");
     await fixture.user.click(screen.getByRole("button", { name: "Close Workspace" }));

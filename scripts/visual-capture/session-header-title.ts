@@ -11,7 +11,6 @@ import { textPreview } from "../../src/renderer/lib/text-preview";
 
 const longTitle =
   "Deep consultant review of Cake architecture and APIs, including navigation, workspace controls and session ownership";
-const shortTitle = "Review";
 const subagentTitle =
   "Read-only contextual investigation, no code changes, installs, generated files or Git mutations. Inspect the existing navigation and report evidence without changing the repository. ".repeat(
     4,
@@ -22,6 +21,7 @@ const handleId = SubagentHandleId.make(investigatorOrigin.handleId);
 /** Real header layout and hit targets with isolated synthetic transcripts and a retained worker. */
 export function createSessionHeaderTitleScenario(
   base: VisualCaptureScenario,
+  shortTitle = "Review",
 ): VisualCaptureScenario {
   return {
     name: "session-header-title",
@@ -208,18 +208,11 @@ export function createSessionHeaderTitleScenario(
             const modes = header
               .querySelector('[data-slot="workspace-mode"]')!
               .getBoundingClientRect();
-            const history = header
-              .querySelector('[aria-label="Conversation history"]')!
-              .getBoundingClientRect();
             const drag = document
               .querySelector('[data-slot="window-controls-drag-region"]')!
               .getBoundingClientRect();
             const bounds = button.getBoundingClientRect();
-            return Math.min(
-              history.left - drag.right,
-              bounds.left - history.right,
-              modes.left - bounds.right,
-            );
+            return Math.min(bounds.left - drag.right, modes.left - bounds.right);
           }),
         )
         .toBeGreaterThanOrEqual(-0.25);

@@ -63,5 +63,7 @@ describe("left toolbar preference policy", () => {
       layout: "slim",
     });
     expect(Schema.is(LeftToolbarChange)({ layout: "fullscreen" })).toBe(false);
+    for (const recentCount of [-1, 0.5, 11])
+      expect(Schema.is(LeftToolbarChange)({ recentCount })).toBe(false);
   });
 });

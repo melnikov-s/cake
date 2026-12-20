@@ -3,9 +3,11 @@ import { isRetiredModel, retiredModelMessage } from "../../contracts/model-prese
 import {
   normalizeLeftToolbarPreferences,
   defaultLeftToolbarPreferences,
+  defaultRecentCount,
 } from "../../utils/left-toolbar-preferences";
 import {
   LeftToolbarLayout,
+  RecentConversationCount,
   TodoListLayout,
   DEFAULT_TODO_LIST_LAYOUT,
   DictationCleanupMinimumCharacters,
@@ -105,6 +107,8 @@ function applicationValue(state: ApplicationStateValue, key: string) {
       return normalizeLeftToolbarPreferences(state.leftToolbar).autoHide;
     case "appearance.leftToolbar.layout":
       return normalizeLeftToolbarPreferences(state.leftToolbar).layout;
+    case "appearance.leftToolbar.recentCount":
+      return state.leftToolbar?.recentCount ?? defaultRecentCount;
     case "cakeChat.contextLimitTokens":
       return chat.contextLimitTokens ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS;
     case "cakeChat.memoryViewBytes":
@@ -149,6 +153,8 @@ function defaultValue(key: string, piDefaults: PiSettingsValue | undefined) {
       return defaultLeftToolbarPreferences().autoHide;
     case "appearance.leftToolbar.layout":
       return defaultLeftToolbarPreferences().layout;
+    case "appearance.leftToolbar.recentCount":
+      return defaultRecentCount;
     case "cakeChat.contextLimitTokens":
       return DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS;
     case "cakeChat.memoryViewBytes":
@@ -302,6 +308,11 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
     case "appearance.leftToolbar.autoHide":
       yield* application.setLeftToolbarPreferences({
         autoHide: yield* typed(Schema.Boolean, key, value),
+      });
+      return;
+    case "appearance.leftToolbar.recentCount":
+      yield* application.setLeftToolbarPreferences({
+        recentCount: yield* typed(RecentConversationCount, key, value),
       });
       return;
     case "appearance.leftToolbar.layout":

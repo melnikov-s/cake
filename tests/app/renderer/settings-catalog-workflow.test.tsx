@@ -175,6 +175,14 @@ const Rows = Schema.Struct({
 });
 
 describe("settings catalog through the cake tool", () => {
+  it("projects the app-wide Recents limit from the settings tool", async () => {
+    await using h = await fixture();
+    const key = "appearance.leftToolbar.recentCount";
+    expect(await h.call("settings.get", { key })).toMatchObject({ value: 5, default: 5 });
+    await h.call("settings.update", { key, value: 0 });
+    expect(h.saved().leftToolbar?.recentCount).toBe(0);
+    await waitFor(() => expect(h.settings.appearance.leftToolbar.preferences.recentCount).toBe(0));
+  });
   it("persists the to-do layout, defaults old state to flat, and projects tool edits live", async () => {
     await using h = await fixture();
     const key = "appearance.todoListLayout";

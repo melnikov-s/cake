@@ -9,6 +9,7 @@ import {
   UtilityModel,
   DictationCleanupMinimumCharacters,
   TodoListLayout,
+  RecentConversationCount,
 } from "./application-data";
 import {
   CAKE_CHAT_CONTEXT_LIMIT_CHOICES,
@@ -265,6 +266,14 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     description:
       "Full labels, Slim icons, or Dynamic expansion. Dynamic requires Auto-hide off; while on, Dynamic normalizes to Full. Disabling Auto-hide restores the prior layout.",
     value: Schema.Literals(["full", "slim", "dynamic"]),
+  }),
+  setting({
+    key: "appearance.leftToolbar.recentCount",
+    category: "Appearance",
+    label: "Recent conversations",
+    description:
+      "Show up to 10 recently visited conversations above Projects. Set to 0 to hide Recents.",
+    value: RecentConversationCount,
   }),
   setting({
     key: "cakeChat.contextLimitTokens",

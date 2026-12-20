@@ -21,12 +21,17 @@ export type TodoListLayout = typeof TodoListLayout.Type;
 export const DEFAULT_TODO_LIST_LAYOUT: TodoListLayout = "flat";
 
 export const LeftToolbarLayout = Schema.Literals(["full", "slim", "dynamic"]);
+export const RecentConversationCount = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: 10 }),
+);
 const LeftToolbarPreferences = Schema.Struct({
   autoHide: Schema.Boolean,
   layout: LeftToolbarLayout,
   previousLayout: Schema.optionalKey(LeftToolbarLayout),
+  recentCount: Schema.optionalKey(RecentConversationCount),
 });
 export const LeftToolbarChange = Schema.Struct({
+  recentCount: Schema.optionalKey(RecentConversationCount),
   autoHide: Schema.optionalKey(Schema.Boolean),
   layout: Schema.optionalKey(LeftToolbarLayout),
 });

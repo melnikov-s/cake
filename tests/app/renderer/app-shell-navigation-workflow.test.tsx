@@ -88,6 +88,81 @@ async function selectProjectSession(
 // The artifact browser exposes the shell's conversation history; workbench Back/Forward
 // first traverses pane-local history (covered by project-navigation/workbench workflows).
 describe("App shell navigation workflow", () => {
+  it("keeps visited sessions in MRU order across background activity, history traversal and reload", async () => {
+    let snapshot: StoreSnapshot;
+    {
+      using fixture = renderAppShellNavigation();
+      const { root, models } = fixture;
+      act(() => {
+        models.sessionCatalog.find("alpha")!.title = "V2 Architecture";
+        models.sessionCatalog.find("gamma")!.purpose = "delegated";
+        for (const id of ["alpha", "beta", "gamma"]) root.navigationStore.selectProjectSession(id);
+      });
+      const ids = () => root.projectRailStore.recents.map((row) => row.sessionId);
+      expect(ids()).toEqual(["beta", "alpha"]);
+      const recents = within(screen.getByRole("region", { name: "Recents" }));
+      const button = recents.getByRole("button", { name: "Open V2 Architecture in alpha" });
+      const badge = within(button).getByText("VA");
+      expect(button.querySelector('[data-slot="avatar"]')).not.toBeNull();
+      const color = badge.style.backgroundColor;
+      expect(color).toBeTruthy();
+      act(() => {
+        models.sessionCatalog.find("alpha")!.running = true;
+        models.sessionCatalog.find("beta")!.unread = true;
+        models.sessionCatalog.find("alpha")!.title = "V2 Architecture follow-up";
+      });
+      expect(ids()).toEqual(["beta", "alpha"]);
+      expect(within(button).getByRole("img", { name: "Running" })).toBeDefined();
+      expect(recents.getByRole("img", { name: "Ready, unread" })).toBeDefined();
+      expect(badge.style.backgroundColor).not.toBe(color);
+      await fixture.user.click(cakeChatButton());
+      await fixture.user.click(button);
+      await waitFor(() => expect(ids()).toEqual(["alpha", CAKE_CHAT_SESSION_ID, "beta"]));
+      await fixture.pressHistory("back");
+      // Pane-local traversal visits the delegated session without ranking it.
+      await waitFor(() => expect(root.appShellStore.activeConversation?.sessionId).toBe("gamma"));
+      expect(ids()).toEqual(["alpha", CAKE_CHAT_SESSION_ID, "beta"]);
+      await fixture.pressHistory("back");
+      await waitFor(() => expect(ids()).toEqual(["beta", "alpha", CAKE_CHAT_SESSION_ID]));
+      snapshot = toSnapshot(root)!;
+    }
+    using restored = renderAppShellNavigation({}, { snapshot });
+    expect(restored.root.projectRailStore.recents.map((row) => row.sessionId)).toContain("alpha");
+    await restored.publishResolved("alpha");
+    expect(restored.root.projectRailStore.recents.map((row) => row.sessionId)).not.toContain(
+      "alpha",
+    );
+  });
+
+  it("moves only a visited Project Chat, restores its ordered row on eviction and hides Recents at zero", async () => {
+    using fixture = renderAppShellNavigation({}, { history: ["beta"] });
+    registerLocalChats(fixture);
+    const rail = within(screen.getByRole("navigation", { name: "Projects and global utilities" }));
+    const regular = within(rail.getByRole("region", { name: "Projects" }));
+    const names = () =>
+      regular.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+    const initial = names();
+    const project = "Open Project Chat for beta";
+    expect(initial).toContain(project);
+    await fixture.user.click(regular.getByRole("button", { name: project }));
+    expect(names()).toEqual(initial.filter((label) => label !== project));
+    expect(rail.getAllByRole("button", { name: project })).toHaveLength(1);
+    const limit = (recentCount: number) =>
+      act(() => {
+        fixture.root.settingsStore.appearance.leftToolbar.preferences = {
+          autoHide: false,
+          layout: "dynamic",
+          recentCount,
+        };
+      });
+    limit(1);
+    await fixture.user.click(cakeChatButton());
+    expect(names()).toEqual(initial);
+    limit(0);
+    expect(rail.queryByRole("region", { name: "Recents" })).toBeNull();
+    expect(cakeChatButton()).toBeDefined();
+  });
+
   it("keeps Global Cake Chat as the sidebar library link target and honors an explicit caller", async () => {
     using fixture = renderAppShellNavigation();
     await fixture.user.click(cakeChatButton());
@@ -129,7 +204,12 @@ describe("App shell navigation workflow", () => {
         screen.getByRole("button", { name: `Open Project Chat for ${name}` });
       const expectProject = (name: string) => {
         expect(fixture.root.workspaceProjectPath).toBe(`/${name}`);
-        expect(projectButton(name).getAttribute("aria-current")).toBe("page");
+        const sessionActive = initial === "project-session" && name === "alpha";
+        const selected = sessionActive
+          ? screen.getByRole("button", { name: "Open alpha conversation in alpha" })
+          : projectButton(name);
+        expect(selected.getAttribute("aria-current")).toBe("page");
+        if (sessionActive) expect(projectButton(name).getAttribute("aria-current")).toBeNull();
         expect(
           document.querySelectorAll('[data-slot="project-rail"] [aria-current="page"]'),
         ).toHaveLength(1);
@@ -345,13 +425,9 @@ describe("App shell navigation workflow", () => {
       );
       expect(global.conversationSessionStore.composerStore.draftStore.text).toBe("Global draft");
       if (priorVisit) {
-        await fixture.user.click(
-          screen.getByRole("button", { name: "Go back in session history" }),
-        );
+        await fixture.pressHistory("back");
         await expectProjectChat("alpha");
-        await fixture.user.click(
-          screen.getByRole("button", { name: "Go forward in session history" }),
-        );
+        await fixture.pressHistory("forward");
         expect(await screen.findByRole("combobox", { name: "Message Project Chat" })).toBeDefined();
         expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe(localId);
         expect(screen.queryByRole("combobox", { name: "Message Cake Chat" })).toBeNull();

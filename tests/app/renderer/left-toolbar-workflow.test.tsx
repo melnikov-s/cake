@@ -64,6 +64,14 @@ describe("left toolbar settings", () => {
     expect(screen.getByLabelText("Layout").getAttribute("aria-describedby")).toBe(
       "left-toolbar-help",
     );
+    const recents = screen.getByLabelText("Recent conversations");
+    expect(recents).toHaveProperty("value", "5");
+    for (const value of ["0", "10"]) {
+      await act(async () => {
+        fireEvent.change(recents, { target: { value } });
+      });
+      expect(store.preferences.recentCount).toBe(Number(value));
+    }
     act(() => b.root.settingsStore.applyApplicationState(2, state));
     expect(b.root.settingsStore.appearance.leftToolbar.preferences).toEqual(store.preferences);
     act(() => b.root.settingsStore.applyApplicationState(1, defaultApplicationState()));
@@ -74,12 +82,13 @@ describe("left toolbar settings", () => {
     using reloaded = createRendererStoreFixture();
     reloaded.root.settingsStore.applyApplicationState(3, JSON.parse(JSON.stringify(state)));
     expect(reloaded.root.settingsStore.appearance.leftToolbar.preferences.layout).toBe("slim");
+    expect(reloaded.root.settingsStore.appearance.leftToolbar.preferences.recentCount).toBe(10);
     expect(toSnapshot(a.root.projectRailStore)).toBeUndefined();
     expect(toSnapshot(store)).toBeUndefined();
     await act(async () => {
       fireEvent.click(screen.getByRole("switch", { name: "Auto-hide" }));
     });
-    expect(store.preferences).toEqual({ autoHide: false, layout: "dynamic" });
+    expect(store.preferences).toEqual({ autoHide: false, layout: "dynamic", recentCount: 10 });
   });
 
   it("serializes rapid toggles without persisting hover state", async () => {

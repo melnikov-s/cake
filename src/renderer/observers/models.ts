@@ -888,8 +888,10 @@ export const observeModels = (runtime: Runtime, projection: RootProjection, root
     },
     projectSessionCatalogQueries: () =>
       root.sidebarStore.sessionListStore.projectSessionCatalogQueries,
-    onProjectSessionTitleChanged: (sessionId, title) =>
-      root.sessionRegistry.pendingSessions.applyLiveTitle(sessionId, title),
+    onProjectSessionTitleChanged: (sessionId, title) => {
+      root.sessionRegistry.pendingSessions.applyLiveTitle(sessionId, title);
+      root.appShellStore.updateRecentTitle(sessionId, title);
+    },
     loadedProjectSessions: () =>
       root.sessionRegistry.targets.map(({ sessionId, workspacePath }) => ({
         sessionId,

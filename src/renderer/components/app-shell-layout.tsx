@@ -12,7 +12,6 @@ import { WorkspaceNavigator } from "./workspace-navigator";
 import { AppSurfaceHeader } from "./app-surface-header";
 import { ConversationFocusContext } from "../lib/conversation-focus-context";
 import { FullscreenViewportContext } from "./fullscreen-viewport-context";
-import { ConversationHistoryControls } from "./conversation-history-controls";
 import { ProjectConversationLink } from "./conversation-breadcrumb";
 import { isProjectChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { SessionChatHomeButton } from "./session-chat-home-button";
@@ -59,28 +58,28 @@ export const AppShellLayout = observer(function AppShellLayout({
   const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
   const [toolPane, setToolPane] = useState<HTMLElement | null>(null);
   const mainPane = useRef<HTMLDivElement>(null);
-  const historyRef = useRef<HTMLDivElement>(null);
+  const safeInsetRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const pane = (workspaceMode && toolPane) || mainPane.current;
-    const history = historyRef.current;
+    const safeInset = safeInsetRef.current;
     const header = modeTarget?.parentElement;
-    if (!pane || !history || !header || !modeTarget) return;
+    if (!pane || !safeInset || !header || !modeTarget) return;
     const align = () => {
       const bounds = header.getBoundingClientRect();
       const primary = pane.getBoundingClientRect();
       const halfModes = modeTarget.getBoundingClientRect().width / 2;
       const center = (primary.left + primary.right) / 2;
-      const historyEnd = history.getBoundingClientRect().right;
+      const safeStart = safeInset.getBoundingClientRect().right;
       // Keep the modes centered over the primary pane when possible. At tight splits,
       // reserve room for the project icon and an abbreviated name before the modes.
       const preferredCenter = Math.max(
         center,
-        historyEnd + halfModes + (projectIdentityInTitleBar ? 72 : 0),
+        safeStart + halfModes + (projectIdentityInTitleBar ? 72 : 0),
       );
       const safeCenter =
         projectIdentityInTitleBar && actionTarget
           ? Math.max(
-              historyEnd + halfModes,
+              safeStart + halfModes,
               Math.min(
                 preferredCenter,
                 actionTarget.getBoundingClientRect().right - halfModes - 36,
@@ -93,7 +92,7 @@ export const AppShellLayout = observer(function AppShellLayout({
     };
     align();
     const observer = new ResizeObserver(align);
-    for (const element of [pane, history, header, modeTarget]) observer.observe(element);
+    for (const element of [pane, safeInset, header, modeTarget]) observer.observe(element);
     return () => observer.disconnect();
   }, [actionTarget, modeTarget, projectIdentityInTitleBar, toolPane, workspaceMode]);
   const measureRef = useRef<HTMLDivElement>(null);
@@ -130,6 +129,17 @@ export const AppShellLayout = observer(function AppShellLayout({
     >
       <main
         ref={shellRef}
+        onMouseUp={(event) => {
+          if (
+            event.defaultPrevented ||
+            root.props.browserHost ||
+            workspaceMode === "browser" ||
+            (event.button !== 3 && event.button !== 4)
+          )
+            return;
+          event.preventDefault();
+          root.commands.execute(event.button === 3 ? "history-back" : "history-forward");
+        }}
         className={cn(
           "relative grid h-full w-full max-w-[100vw] grid-rows-[auto_minmax(0,1fr)] grid-cols-[var(--project-rail-width)_minmax(0,1fr)_var(--navigator-width)_var(--command-width)] overflow-hidden text-foreground [--project-rail-width:54px] max-[700px]:grid-cols-[var(--project-rail-width)_minmax(0,1fr)_0px_0px] max-[700px]:[--project-rail-width:44px]",
           applicationView ? "bg-background" : "bg-chassis",
@@ -160,11 +170,10 @@ export const AppShellLayout = observer(function AppShellLayout({
           >
             <div className="flex min-w-0 max-w-[var(--modes-start,50%)] items-center">
               <div
-                ref={historyRef}
+                ref={safeInsetRef}
+                data-slot="header-safe-inset"
                 className="flex shrink-0 pl-[max(0.5rem,var(--window-controls-width,0px))]"
-              >
-                <ConversationHistoryControls />
-              </div>
+              />
               {titleBarProjectPath && (
                 <nav
                   aria-label="Project identity"

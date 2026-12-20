@@ -379,7 +379,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
           {
             label: "Left toolbar",
             targetId: "setting-left-toolbar",
-            keywords: "rail auto-hide full slim dynamic layout",
+            keywords: "rail auto-hide full slim dynamic layout recents recent conversations",
           },
           {
             label: "Conversation identity tab",

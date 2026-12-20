@@ -649,7 +649,7 @@ test("captures and annotates through the hidden native overlay into the existing
     await page.keyboard.type("Project Chat screenshot");
     await expect(projectComposer).toHaveValue("Project Chat screenshot");
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
-    await page.getByRole("button", { name: "Go back in session history" }).click();
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+BracketLeft" : "Alt+ArrowLeft");
     await expect(preview).toHaveCount(6);
     // Back changes navigation, not interaction. Explicitly interact with this draft before capturing again.
     await composer.click();

@@ -349,20 +349,17 @@ test("global history and shared memory open real originals; restore is visibilit
     await expect(composer).toHaveValue("Follow-up without rerunning the automation");
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await openHistoryRun(page, "Morning brief");
-    const history = page.getByRole("group", { name: "Conversation history", exact: true });
-    const back = history.getByRole("button", { name: "Go back in session history", exact: true });
-    const forward = history.getByRole("button", {
-      name: "Go forward in session history",
-      exact: true,
-    });
+    await expect(page.getByRole("group", { name: "Conversation history" })).toHaveCount(0);
     // Visit history holds conversations, not the Automations page, so one step returns
     // to the previous run.
-    await back.click();
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+BracketLeft" : "Alt+ArrowLeft");
     await expect(page.locator('[data-slot="workspace-header"]')).toContainText(
       "Review child replies",
     );
     await expect(forward).toBeEnabled();
-    await forward.click();
+    await page.keyboard.press(
+      process.platform === "darwin" ? "Meta+BracketRight" : "Alt+ArrowRight",
+    );
     await expect(forward).toBeDisabled();
     await expect(page.locator('[data-slot="workspace-header"]')).toContainText("Morning brief");
     await page.getByRole("button", { name: "Automation", exact: true }).click();

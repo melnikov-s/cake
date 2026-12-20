@@ -94,8 +94,8 @@ for (const theme of ["dark", "light"] as const) {
           .poll(() =>
             projectButton.evaluate((button) => {
               const header = button.closest('[data-slot="workspace-native-header"]')!;
-              const history = header
-                .querySelector('[aria-label="Conversation history"]')!
+              const safeInset = header
+                .querySelector('[data-slot="header-safe-inset"]')!
                 .getBoundingClientRect();
               const modes = header
                 .querySelector('[data-slot="workspace-mode"]')!
@@ -114,8 +114,8 @@ for (const theme of ["dark", "light"] as const) {
               const bounds = button.getBoundingClientRect();
               return {
                 separated:
-                  controls.right <= history.left &&
-                  history.right <= bounds.left &&
+                  controls.right <= safeInset.right &&
+                  safeInset.right <= bounds.left &&
                   bounds.right <= modes.left &&
                   modes.right <= actions.left &&
                   actions.right <= shell.left,

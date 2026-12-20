@@ -23,18 +23,18 @@ async function headerGeometry(page: Page) {
         'section[aria-label="VS Code workspace"], section[aria-label="Browser workspace"]',
       ) ?? document.querySelector('[data-slot="workspace-surface"]')!
     ).getBoundingClientRect();
-    const history = header
-      .querySelector('[aria-label="Conversation history"]')!
-      .parentElement!.getBoundingClientRect();
+    const safeInset = header
+      .querySelector('[data-slot="header-safe-inset"]')!
+      .getBoundingClientRect();
     return {
       titleLeft: titleBounds.left,
       projectOnly: !document.querySelector('[data-slot="workspace-title"]'),
       projectFits:
-        project !== null && titleBounds.left >= history.right && titleBounds.right <= mode.left,
+        project !== null && titleBounds.left >= safeInset.right && titleBounds.right <= mode.left,
       modeCenter: (mode.left + mode.right) / 2,
       paneCenter: Math.max(
         (primary.left + primary.right) / 2,
-        history.right + mode.width / 2 + (project ? 72 : 0),
+        safeInset.right + mode.width / 2 + (project ? 72 : 0),
       ),
       dragRight: drag.right,
       dragWidth: drag.width,

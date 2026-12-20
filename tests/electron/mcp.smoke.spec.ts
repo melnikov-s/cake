@@ -221,12 +221,13 @@ export default (pi) => {
           (path) => path.endsWith(".jsonl") && path.includes(commandSessionId!),
         ),
       ).toBe(false);
-      const back = page.getByRole("button", { name: "Go back in session history", exact: true });
       // Step back one visit at a time, as a reader does, until the command-only Session.
       for (let step = 0; step < 12; step += 1) {
         const current = await pane.getAttribute("data-session-id");
         if (current === commandSessionId) break;
-        await back.click();
+        await page.keyboard.press(
+          process.platform === "darwin" ? "Meta+BracketLeft" : "Alt+ArrowLeft",
+        );
         await expect(pane).not.toHaveAttribute("data-session-id", current!);
       }
       await expect(pane).toHaveAttribute("data-session-id", commandSessionId!);
