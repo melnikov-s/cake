@@ -126,7 +126,7 @@ These places cannot use an integration default. Settings and each surface say so
 - Global Chat and Project Chats use the first Pi preset. A Side Chat of an integration session does too. Without a Pi preset they ask for a model.
 - New automations start with no model selected.
 - Project icon generation disables **Default model**.
-- Cake Chat's **Summarization model**, when set to **Default preset**, uses the first Pi preset. **Subagent default model** set to **Default preset** does follow the integration.
+- Global Cake Chat's **Summarization model**, when set to **Default preset**, uses the first Pi preset. **Subagent default model** set to **Default preset** does follow the integration.
 
 Titles, labels, worktree names, prompt cleanup and to-do updates use the separate Utility model, which is always a Pi model.
 
