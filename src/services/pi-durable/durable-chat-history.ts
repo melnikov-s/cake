@@ -9,11 +9,13 @@ import {
   type ConversationId,
   type EntryId,
   type EntryRecord,
+  type SubmissionRecord,
   type Tx,
 } from "@earendil-works/pi-durable";
 import { Schema } from "effect";
 import type { AssistantMessage, UserMessage } from "@earendil-works/pi-durable-ai";
-import type { UiPart } from "../../contracts/conversations/session-contract";
+import type { TaskFocus, UiPart } from "../../contracts/conversations/session-contract";
+import { TaskAttributionDoc } from "./durable-task-attribution";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { isAutomaticInput, isTopicHumanInput } from "../pi/runtime/internal-input-projection";
 import type { InterviewEntry } from "../../contracts/interviews/interview";
@@ -85,13 +87,57 @@ type ResponseIdentity = Pick<
   "taskTodoId" | "taskAttributionPending" | "backgroundInputId" | "projectChatInput"
 >;
 
-function liveResponseProjector(identity: ResponseIdentity) {
+export async function readTaskRanges(
+  tx: Pick<Tx, "doc" | "submission" | "entry">,
+  conversationId: ConversationId,
+  includeActive = false,
+  settled: readonly SubmissionRecord[] = [],
+) {
+  const attribution = await tx.doc(TaskAttributionDoc, conversationId);
+  const run = includeActive ? (await tx.doc(LiveDoc, conversationId)).run : undefined;
+  const activeIds: string[] = [];
+  for (const id of run?.inputs ?? []) {
+    const input = await tx.submission(id);
+    if (
+      input?.conversationId === conversationId &&
+      input.type === "input" &&
+      input.status === "placed"
+    )
+      activeIds.push(String(input.entry));
+  }
+  const answers = new Map<string, string[]>();
+  for (const receipt of settled) {
+    if (
+      receipt.type !== "input" ||
+      receipt.status !== "done" ||
+      receipt.conversationId !== conversationId
+    )
+      continue;
+    const key = String(receipt.answer);
+    const ids = answers.get(key) ?? [];
+    ids.push(String(receipt.entry));
+    answers.set(key, ids);
+  }
+  return {
+    attribution,
+    ranges: {
+      generations: attribution.generations,
+      answers,
+      activeIds: activeIds.length === run?.inputs.length ? activeIds : [],
+      entry: (id: EntryId) => tx.entry(id),
+      conversationId,
+    },
+  };
+}
+
+function liveResponseProjector(identity: ResponseIdentity, focus?: TaskFocus) {
   return ({ id, message }: DurableLiveResponse): UiPart[] =>
     // Only this uncommitted response is streaming. A live session's branch
     // still consists of settled originals (including stop notices).
-    partsFromMessage(message, `entry-${id}`, true).map((part) =>
-      part.kind === "text" ? { ...part, ...identity } : part,
-    );
+    partsFromMessage(message, `entry-${id}`, true).map((part) => {
+      const visible = part.kind === "text" ? { ...part, ...identity } : part;
+      return focus ? { ...visible, taskFocus: focus } : visible;
+    });
 }
 
 export function isDurableTranscriptEntry(entry: EntryRecord): boolean {
@@ -175,6 +221,7 @@ export async function readDurableOriginalPage(
   liveResponse?: DurableLiveResponse,
   projectChat = false,
   indexBatch?: { records: readonly EntryRecord[]; previousInput?: EntryRecord; earlier?: EntryId },
+  ranges?: Awaited<ReturnType<typeof readTaskRanges>>["ranges"],
 ): Promise<{
   parts: UiPart[];
   cursor?: string;
@@ -494,6 +541,77 @@ export async function readDurableOriginalPage(
         return part ? [[String(entry.id), part] as const] : [];
       }),
     );
+    // Focus follows Pi's placed inputs and generation identity, not the previous
+    // visible row (nor the topic index, which can contain unowned activity).
+    const exact = new Map<string, { source: EntryRecord; focus: TaskFocus }>();
+    const inputs = new Map(page.items.map((entry) => [String(entry.id), entry]));
+    const ownersByInput = new Map<string, Promise<string | undefined>>();
+    const resolveOwner = async (key: string) => {
+      if (!inputs.has(key)) {
+        // SAFETY: keys originate in Pi's placed submission receipts.
+        const entry = await ranges?.entry(Number(key) as EntryId);
+        if (entry?.conversationId === ranges?.conversationId && entry) inputs.set(key, entry);
+      }
+      const source = inputs.get(key);
+      const user = source?.kind === "pi.user" && source.model?.find((m) => m.role === "user");
+      if (!user) return;
+      const input = durableInputPresentation(
+        typeof user.content === "string"
+          ? user.content
+          : user.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n"),
+      );
+      const opened = admittedTaskDiscussion(input);
+      if (opened) return opened.todoId;
+      if (!isTopicHumanInput(input.text, input.internal) || input.subagentReport) return;
+      const owner = attributions[key];
+      if (owner) return owner.pending ? undefined : (owner.todoId ?? undefined);
+      return input.internal?._tag === "UserWithReminders"
+        ? (input.internal.selectedTodoId ?? undefined)
+        : undefined;
+    };
+    const focusFor = async (inputIds: readonly string[], entryId?: string): Promise<TaskFocus> => {
+      const owners = await Promise.all(
+        inputIds.map((key) => {
+          let owner = ownersByInput.get(key);
+          if (!owner) ownersByInput.set(key, (owner = resolveOwner(key)));
+          return owner;
+        }),
+      );
+      const todoId = owners[0];
+      const active =
+        inputIds.length > 0 &&
+        inputIds.length === ranges?.activeIds.length &&
+        inputIds.every((key, i) => key === ranges.activeIds[i]);
+      return {
+        ...(entryId ? { entryId } : null),
+        inputIds: [...inputIds],
+        ...(todoId && owners.every((owner) => owner === todoId) ? { todoId } : null),
+        ...(active ? { active: true } : null),
+      };
+    };
+    if (ranges)
+      for (const source of chronological) {
+        const key = String(source.id);
+        if (source.conversationId !== ranges.conversationId) continue;
+        if (source.kind === "pi.user") {
+          const focus = await focusFor([key], key);
+          exact.set(key, { source, focus });
+          const discussion = discussions.get(key);
+          if (discussion) {
+            const { entryId: _original, ...range } = focus;
+            discussions.set(key, { ...discussion, taskFocus: range });
+          }
+        }
+        if (source.kind === "pi.assistant") {
+          const keys =
+            (source.byTaskId === undefined
+              ? undefined
+              : ranges.generations?.[String(source.byTaskId)]) ??
+            ranges.answers.get(key) ??
+            [];
+          exact.set(key, { source, focus: await focusFor(keys, key) });
+        }
+      }
     const projected = [];
     let chunk: SessionEntry[] = [];
     let inherited = false;
@@ -501,7 +619,24 @@ export async function readDurableOriginalPage(
       parts.map((part) => (inherited ? { ...part, originalHistory: true } : part));
     const flush = () => {
       projected.push(
-        ...mark(projectSessionEntries(chunk, undefined, { taskDiscussions: discussions })),
+        ...mark(
+          projectSessionEntries(chunk, undefined, {
+            taskDiscussions: discussions,
+            projectMessagePart: (id, part) => {
+              const item = exact.get(id);
+              if (!item) return part;
+              if (item.source.kind === "pi.user") {
+                if (part.kind === "text" || part.kind === "skill") {
+                  if (part.entryId !== id) return part;
+                } else if (part.kind !== "attachment" && part.kind !== "annotation") return part;
+              }
+              // An admitted discussion can be triggered by a held report. Its marker
+              // ties the ensuing generation to the task, not the triggering report.
+              if (discussions.has(id) && item.source.kind === "pi.user") return part;
+              return { ...part, taskFocus: item.focus };
+            },
+          }),
+        ),
       );
       chunk = [];
     };
@@ -560,7 +695,10 @@ export async function readDurableOriginalPage(
     });
     let live: DurableLiveProjection | undefined;
     if (liveResponse) {
-      const project = liveResponseProjector(responseIdentity);
+      const project = liveResponseProjector(
+        responseIdentity,
+        ranges && (await focusFor(ranges.activeIds)),
+      );
       const responseParts = project(liveResponse);
       parts.push(...responseParts);
       live = { project, partIds: responseParts.map((part) => part.id) };

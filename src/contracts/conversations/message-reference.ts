@@ -97,8 +97,10 @@ export const MessageListInput = Schema.Struct({
 });
 export interface MessageListInput extends Schema.Schema.Type<typeof MessageListInput> {}
 
+export const messageReadPresentation = Schema.optionalKey(Schema.Literal("transcript"));
 export const MessageReadInput = Schema.Struct({
   ref: ReadableMessageReference,
+  presentation: messageReadPresentation,
   offset: Schema.optionalKey(offset),
   maxChars: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(20_000)),

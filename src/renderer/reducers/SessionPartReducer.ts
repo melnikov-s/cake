@@ -56,7 +56,11 @@ export function messageSnapshots(
   resetPresentation = true,
 ): Snapshot<Message>[] {
   return systemPromptBaselineFirst(parts).map((part): Snapshot<Message> => {
-    const identity = { id: projectionId(ownerId, part.id), partKey: part.id };
+    const identity = {
+      id: projectionId(ownerId, part.id),
+      partKey: part.id,
+      taskFocus: part.taskFocus,
+    };
     if (part.kind === "text") {
       const { entryId, subagentReport, ...fields } = part;
       return {

@@ -384,12 +384,21 @@ export class ProjectTodosStore extends Store<{
   get focusedSourcePreviews(): MessageReferencePreviewStore[] {
     return this.focusedSources.flatMap(({ ref }) => {
       const target = parseSessionLink(ref);
-      const reference = target?.messageId
-        ? messageReference(target.sessionId, target.messageId)
-        : parseSubagentLink(ref)?.messageId
-          ? ref
-          : undefined;
-      return reference ? [createStore(MessageReferencePreviewStore, { key: ref, reference })] : [];
+      const reference =
+        target?.messageId && !target.attachmentId
+          ? messageReference(target.sessionId, target.messageId)
+          : parseSubagentLink(ref)?.messageId
+            ? ref
+            : undefined;
+      return reference
+        ? [
+            createStore(MessageReferencePreviewStore, {
+              key: ref,
+              reference,
+              presentation: "transcript",
+            }),
+          ]
+        : [];
     });
   }
   /** Narrowly derived membership for row reads, not a cache of list classification. */

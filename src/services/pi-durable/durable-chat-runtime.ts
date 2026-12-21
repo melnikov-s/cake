@@ -70,7 +70,6 @@ import { durableModels } from "./durable-models";
 import type { RequestInspection } from "./request-inspection";
 import { openDurableChatEngine } from "./durable-chat-engine";
 import {
-  TaskAttributionDoc,
   convertProjectChatTopic,
   TASK_ATTRIBUTION_INSTRUCTIONS,
   PROJECT_WORK_INSTRUCTIONS,
@@ -91,6 +90,7 @@ import { createDurableSideChats, type DurableSideChats } from "./durable-side-ch
 import {
   readDurableActiveTools,
   readDurableOriginalPage,
+  readTaskRanges,
   type DurableLiveProjection,
 } from "./durable-chat-history";
 import { projectDurableResponseOrigins } from "./durable-response-origin";
@@ -739,25 +739,39 @@ export async function createDurableCakeChatRuntime(
       return turnStop.beforeInput();
     },
   });
-  const history = (cursor?: string) =>
-    engine.root.commit(
-      async (tx) =>
-        readDurableOriginalPage(
-          {
-            entries: (query, limit, next) =>
-              tx.scanEntries({ ...query, conversationId: engine.root.id }, limit, next),
-          },
-          cursor,
-          await readDurableActiveTools(tx, engine.root.id),
-          (await tx.doc(UserMessagePresentationDoc, engine.root.id)).overrides,
-          undefined,
-          (await tx.doc(TaskAttributionDoc, engine.root.id)).inputs,
-          undefined,
-          undefined,
-          projectChat,
-        ),
+  const recentReceipts = () =>
+    storage.scanSubmissions(
+      { conversationId: engine.root.id, status: "done", order: "descending" },
+      200,
+      undefined,
       BACKGROUND_CONTEXT,
     );
+  const history = (cursor?: string) =>
+    engine.root.commit(async (tx) => {
+      const receipts = await recentReceipts();
+      const { attribution, ranges } = await readTaskRanges(
+        tx,
+        engine.root.id,
+        false,
+        receipts.next === undefined ? receipts.items : [],
+      );
+      return readDurableOriginalPage(
+        {
+          entries: (query, limit, next) =>
+            tx.scanEntries({ ...query, conversationId: engine.root.id }, limit, next),
+        },
+        cursor,
+        await readDurableActiveTools(tx, engine.root.id),
+        (await tx.doc(UserMessagePresentationDoc, engine.root.id)).overrides,
+        undefined,
+        attribution.inputs,
+        undefined,
+        undefined,
+        projectChat,
+        undefined,
+        ranges,
+      );
+    }, BACKGROUND_CONTEXT);
   const configureAgent = async () => {
     if (companion) {
       const utility = options.utilityModel?.();
@@ -1004,6 +1018,16 @@ export async function createDurableCakeChatRuntime(
       async (tx) => {
         const invalidation = snapshotInvalidation;
         const live = await tx.doc(LiveDoc, engine.root.id);
+        const receipts = await recentReceipts();
+        // Don't claim a historical answer from a truncated set of inputs: a
+        // missing steer could belong to a different task. New runs use the
+        // exact persisted generation binding, including across all pages.
+        const { attribution, ranges } = await readTaskRanges(
+          tx,
+          engine.root.id,
+          true,
+          receipts.next === undefined ? receipts.items : [],
+        );
         const page = await readDurableOriginalPage(
           {
             entries: (query, limit, cursor) =>
@@ -1013,12 +1037,14 @@ export async function createDurableCakeChatRuntime(
           await readDurableActiveTools(tx, engine.root.id),
           (await tx.doc(UserMessagePresentationDoc, engine.root.id)).overrides,
           undefined,
-          (await tx.doc(TaskAttributionDoc, engine.root.id)).inputs,
+          attribution.inputs,
           undefined,
           live?.generation?.message
             ? { id: `live-${live.run?.taskId}`, message: live.generation.message }
             : undefined,
           projectChat,
+          undefined,
+          ranges,
         );
         const agent = await tx.doc(AgentDoc, engine.root.id);
         const { paused: queuePaused, items } = await queuedState(tx);
@@ -1041,21 +1067,11 @@ export async function createDurableCakeChatRuntime(
           sessionId,
           sessionFile,
           sessionListed: true,
-          // Streaming causality is already in LiveDoc. Only idle snapshots read
-          // settled SDK receipts, so live text updates never rescan submissions.
+          // Streaming text deltas use LiveDoc without rescanning submissions.
           parts: projectDurableResponseOrigins(
             parts,
             activeTurnIds,
-            streaming
-              ? []
-              : (
-                  await storage.scanSubmissions(
-                    { conversationId: engine.root.id, status: "done", order: "descending" },
-                    200,
-                    undefined,
-                    BACKGROUND_CONTEXT,
-                  )
-                ).items,
+            streaming ? [] : receipts.items,
           ),
           ...(page.cursor === undefined ? null : { historyCursor: page.cursor }),
           model: agent.model && {

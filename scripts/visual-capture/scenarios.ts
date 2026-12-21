@@ -79,6 +79,7 @@ import {
   UserEntry,
   AssistantEntry,
   ToolResultEntry,
+  type EntryId,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createModels } from "@earendil-works/pi-durable-ai";
@@ -11088,6 +11089,8 @@ async function seedDurableChat(
       metadata.messageCount =
         texts.length + extras.reduce((count, replies) => count + replies.length, 0);
       const boundary = topics?.boundaryInput;
+      const turns: { entry: EntryId; answer: EntryId }[] = [];
+      let input: EntryId | undefined;
       let rawCount =
         boundary === undefined
           ? 0
@@ -11109,6 +11112,7 @@ async function seedDurableChat(
             model: [{ role: "user", content: [{ type: "text", text }], timestamp: index }],
           });
           const todoId = taskIds?.[index / 2];
+          input = todoId ? entry.id : undefined;
           if (todoId !== undefined)
             (await tx.doc(TaskAttributionDoc, root.id)).inputs[String(entry.id)] = {
               pending: false,
@@ -11150,7 +11154,8 @@ async function seedDurableChat(
                 },
               ],
             });
-          await appendReply(text, index === topics?.toolReplyIndex);
+          const answer = await appendReply(text, index === topics?.toolReplyIndex);
+          if (input) turns.push({ entry: input, answer: answer.id });
           if (index === topics?.toolReplyIndex) {
             rawCount++;
             await tx.appendEntry(ToolResultEntry, root.id, {
@@ -11173,6 +11178,13 @@ async function seedDurableChat(
           }
         }
       }
+      for (const turn of turns)
+        await tx.createSubmission({
+          conversationId: root.id,
+          type: "input",
+          status: "done",
+          ...turn,
+        });
     }, BACKGROUND_CONTEXT);
   } finally {
     await harness.close(BACKGROUND_CONTEXT);

@@ -56,7 +56,12 @@ import {
   submittedTaskContext,
   assertTaskCreationAllowed,
 } from "../../../../src/services/pi-durable/durable-task-context";
-import { readDurableOriginalPage } from "../../../../src/services/pi-durable/durable-chat-history";
+import {
+  readDurableActiveTools,
+  readDurableOriginalPage,
+  readTaskRanges,
+} from "../../../../src/services/pi-durable/durable-chat-history";
+import { todoMessageMatches } from "../../../../src/renderer/lib/todo-message-matches";
 import type { ProjectTodo } from "../../../../src/contracts/projects/project-todos";
 import {
   messageReference,
@@ -99,6 +104,7 @@ async function fixture(
   let response: ((request: Context, index: number) => AssistantMessage) | undefined;
   let items = [todo(A), todo(B)];
   let contextLimit = 300_000;
+  let beforeTool: (() => Promise<void>) | undefined;
   const f = durableModels(
     (request, index) =>
       response?.(request, index) ??
@@ -116,6 +122,7 @@ async function fixture(
     parameters: Type.Object({}),
     replay: "safe",
     execute: async () => {
+      await beforeTool?.();
       if (projectWork) {
         const command =
           projectWork === "create"
@@ -332,6 +339,9 @@ async function fixture(
     page,
     hold,
     close,
+    beforeTool: (hook?: () => Promise<void>) => {
+      beforeTool = hook;
+    },
     setContextLimit: (limit: number) => {
       contextLimit = limit;
     },
@@ -346,6 +356,131 @@ async function fixture(
     },
   };
 }
+
+it("reopens both A ranges around B with exact work ownership across a split history page", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cake-focus-ranges-"));
+  cleanup.push(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "coordinator.sqlite");
+  const read = (f: Awaited<ReturnType<typeof fixture>>, cursor?: string) => {
+    const { root } = f.engine;
+    return root.commit(async (tx) => {
+      const live = await tx.doc(LiveDoc, root.id);
+      const { attribution, ranges } = await readTaskRanges(tx, root.id, cursor === undefined);
+      return readDurableOriginalPage(
+        {
+          entries: (query, limit, next) =>
+            tx.scanEntries({ ...query, conversationId: root.id }, limit, next),
+        },
+        cursor,
+        await readDurableActiveTools(tx, root.id),
+        undefined,
+        undefined,
+        attribution.inputs,
+        undefined,
+        live?.generation?.message
+          ? { id: `live-${live.run?.taskId}`, message: live.generation.message }
+          : undefined,
+        true,
+        undefined,
+        ranges,
+      );
+    }, context);
+  };
+  const a = todo(A);
+  const b = todo(B);
+  const sessionId = CAKE_CHAT_SESSION_ID;
+  const focused = (page: Awaited<ReturnType<typeof read>>, task = a) =>
+    page.parts.filter((part) => todoMessageMatches(part, sessionId, task));
+  const f = await fixture(file);
+  const first = f.hold();
+  const sentA = await f.submit("Ask A1", f.engine.root, "followUp", A);
+  await first.started;
+  const sentB = await f.submit("Ask B", f.engine.root, "followUp", B);
+  expect(focused(await read(f)).some((part) => part.taskFocus?.active)).toBe(true);
+  expect(focused(await read(f), b)).toEqual([]);
+  const reasoning = { type: "thinking" as const, thinking: "Visible A1 thinking" };
+  first.stream.push({ type: "start", partial: durableAnswer("", [reasoning]) });
+  first.stream.push({
+    type: "thinking_delta",
+    contentIndex: 0,
+    delta: reasoning.thinking,
+    partial: durableAnswer("", [reasoning]),
+  });
+  await expect
+    .poll(async () => focused(await read(f)).map((part) => part.kind))
+    .toContain("reasoning");
+  const toolReady = Promise.withResolvers<void>();
+  const finishTool = Promise.withResolvers<void>();
+  f.beforeTool(async () => {
+    toolReady.resolve();
+    await finishTool.promise;
+  });
+  const tool = {
+    type: "toolCall" as const,
+    id: "focus-a1-tool",
+    name: "create_task",
+    arguments: {},
+  };
+  const toolRound = durableAnswer("", [reasoning, tool]);
+  first.stream.push({ type: "done", reason: "toolUse", message: toolRound });
+  try {
+    await toolReady.promise;
+    expect(focused(await read(f))).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "tool", id: "tool-focus-a1-tool", state: "running" }),
+      ]),
+    );
+    expect(focused(await read(f), b)).toEqual([]);
+  } finally {
+    finishTool.resolve();
+  }
+  const finalA = f.hold();
+  await finalA.started;
+  const interim = durableAnswer("A1 streamed reply");
+  finalA.stream.push({ type: "start", partial: interim });
+  finalA.stream.push({
+    type: "text_delta",
+    contentIndex: 0,
+    delta: "A1 streamed reply",
+    partial: interim,
+  });
+  await expect
+    .poll(async () =>
+      focused(await read(f)).find((part) => part.kind === "text" && part.status === "streaming"),
+    )
+    .toMatchObject({ text: "A1 streamed reply" });
+  f.setResponse(() => durableAnswer("B response"));
+  finalA.stream.push({ type: "done", reason: "stop", message: durableAnswer("A1 final reply") });
+  expect((await sentA.wait(context)).status).toBe("done");
+  expect((await sentB.wait(context)).status).toBe("done");
+  await f.engine.root.commit(async (tx) => {
+    for (let i = 0; i < 195; i++)
+      await tx.appendEntry(UserEntry, f.engine.root.id, {
+        model: [{ role: "user", timestamp: 1000 + i, content: `Unrelated ${i}` }],
+      });
+  }, context);
+  f.setResponse(() => durableAnswer("A2 final reply"));
+  expect(
+    (await (await f.submit("Ask A2", f.engine.root, "followUp", A)).wait(context)).status,
+  ).toBe("done");
+  await f.close();
+  const reopened = await fixture(file);
+  const newest = await read(reopened);
+  expect(newest.cursor).toBeDefined();
+  const earlier = await read(reopened, newest.cursor);
+  const label = (part: (typeof earlier.parts)[number]) =>
+    part.kind === "text" || part.kind === "reasoning"
+      ? part.text
+      : part.kind === "tool"
+        ? part.state
+        : part.kind;
+  expect(focused(earlier).map(label)).toEqual(["Ask A1", "Visible A1 thinking", "success"]);
+  expect(focused(newest).map(label)).toEqual(["A1 final reply", "Ask A2", "A2 final reply"]);
+  expect(focused(newest, b).map(label)).toEqual(["Ask B", "B response"]);
+  expect([...focused(earlier), ...focused(newest)].every((part) => !part.taskFocus?.active)).toBe(
+    true,
+  );
+});
 
 it.each(["AttentionItem", "RecommendedTodo"] as const)(
   "projects the %s trigger and live and settled replies by ID without backfilling old triggers",

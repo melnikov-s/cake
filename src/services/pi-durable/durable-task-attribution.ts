@@ -38,6 +38,9 @@ export const TaskAttributionDoc = defineDoc<{
     }
   >;
   topic?: { through: number; todoId: string | null };
+  /** Pi hands each request (including each tool round) to a distinct generation
+   * task. Save its exact placed originals before provider output can arrive. */
+  generations?: Record<string, string[]>;
 }>({
   kind: "cake.task-attribution",
   version: 1,
@@ -235,9 +238,11 @@ export async function prepareTaskAttribution(options: {
   const todos = () => options.todos?.() ?? [];
   const live = await harness.snapshot(LiveDoc, conversation.id, BACKGROUND_CONTEXT);
   const bound = new Map<string, { entry: EntryId; text: string; context?: DurableTaskContext }>();
+  const originals: string[] = [];
   for (const id of live?.run?.inputs ?? []) {
     const submission = await storage.submission(id, BACKGROUND_CONTEXT);
     if (submission?.type !== "input" || submission.status !== "placed") continue;
+    originals.push(String(submission.entry));
     const entry = await storage.entry(conversation.id, submission.entry, BACKGROUND_CONTEXT);
     const user = entry?.entry.model?.find((message) => message.role === "user");
     if (!user || user.role !== "user") continue;
@@ -267,9 +272,13 @@ export async function prepareTaskAttribution(options: {
         : null),
     });
   }
-  if (bound.size)
+  if (live?.run && originals.length && originals.length === live.run.inputs.length)
     await conversation.commit(async (tx) => {
+      const run = (await tx.doc(LiveDoc, conversation.id)).run;
+      if (!run || run.taskId !== live.run?.taskId || options.signal.aborted) return;
       const doc = await tx.doc(TaskAttributionDoc, conversation.id);
+      doc.generations ??= {};
+      doc.generations[String(run.taskId)] ??= originals;
       for (const [turnId, { entry, context }] of bound)
         doc.inputs[String(entry)] ??= context?.first
           ? { pending: false, todoId: context.todoId, turnId }

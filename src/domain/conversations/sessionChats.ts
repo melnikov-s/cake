@@ -709,6 +709,7 @@ export const inspect = Effect.fn("SessionChats.inspect")(function* (
         ref: input.ref ?? messageReference(input.sessionId, input.entryId ?? ""),
         offset: input.offset,
         maxChars: input.maxChars,
+        ...(input.presentation ? { presentation: input.presentation } : null),
       }),
     );
   const handle = yield* acquire(input.sessionId);

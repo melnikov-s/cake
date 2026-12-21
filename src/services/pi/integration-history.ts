@@ -1,7 +1,10 @@
 import { join } from "node:path";
 import { Effect, Schema, Stream } from "effect";
 import type { IntegrationHistory, SessionBinding } from "../../integration-sdk";
-import { MessageListInput } from "../../contracts/conversations/message-reference";
+import {
+  MessageListInput,
+  MessageReadInput,
+} from "../../contracts/conversations/message-reference";
 import type {
   CakeSessionRuntimes,
   SessionRuntimeQuery,
@@ -25,8 +28,9 @@ const listQuery = Schema.Struct({
 });
 const readQuery = Schema.Struct({
   entryId: Schema.NonEmptyString,
-  offset: Schema.optionalKey(Schema.Int),
-  maxChars: Schema.optionalKey(Schema.Int),
+  offset: MessageReadInput.fields.offset,
+  maxChars: MessageReadInput.fields.maxChars,
+  presentation: MessageReadInput.fields.presentation,
 });
 
 /** The regular and Durable adapters keep the native history, render provenance and

@@ -49,6 +49,7 @@ export function useFocusHistory(
         request,
         page: {
           kind: "match",
+          continuesFocus: page.continuesFocus,
           apply: async () => {
             if (applying || signal.aborted) return false;
             applying = true;

@@ -53,6 +53,7 @@ import {
   readDurableActiveInterviews,
   readDurableActiveTools,
   readDurableOriginalPage,
+  readTaskRanges,
 } from "./durable-chat-history";
 import { createDurableSideChatInterview } from "./durable-side-chat-interviews";
 import { durableAssistantEntryId } from "./durable-operation-context";
@@ -265,21 +266,24 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
       beforeSendNow: turnStop.beforeInput,
     });
     const history = (cursor?: string) =>
-      conversation.commit(
-        async (tx) =>
-          readDurableOriginalPage(
-            displayEntries((query, limit, next) =>
-              tx.scanEntries({ ...query, conversationId: conversation.id }, limit, next),
-            ),
-            cursor,
-            await readDurableActiveTools(tx, conversation.id),
-            (await tx.doc(UserMessagePresentationDoc, conversation.id)).overrides,
-            await readDurableActiveInterviews(tx, conversation.id),
-            (await tx.doc(TaskAttributionDoc, conversation.id)).inputs,
-            after,
+      conversation.commit(async (tx) => {
+        const { attribution, ranges } = await readTaskRanges(tx, conversation.id);
+        return readDurableOriginalPage(
+          displayEntries((query, limit, next) =>
+            tx.scanEntries({ ...query, conversationId: conversation.id }, limit, next),
           ),
-        BACKGROUND_CONTEXT,
-      );
+          cursor,
+          await readDurableActiveTools(tx, conversation.id),
+          (await tx.doc(UserMessagePresentationDoc, conversation.id)).overrides,
+          await readDurableActiveInterviews(tx, conversation.id),
+          attribution.inputs,
+          after,
+          undefined,
+          false,
+          undefined,
+          ranges,
+        );
+      }, BACKGROUND_CONTEXT);
     const configure = async (change: {
       readonly preset?: PresetContext;
       readonly model?: { readonly provider: string; readonly modelId: string };
@@ -360,6 +364,7 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
         const contextTokens = active ? estimateContextTokens(active.messages).tokens : undefined;
         const snapshot = await conversation.commit(async (tx) => {
           const live = await tx.doc(LiveDoc, conversation.id);
+          const { attribution, ranges } = await readTaskRanges(tx, conversation.id, true);
           const page = await readDurableOriginalPage(
             displayEntries((query, limit, cursor) =>
               tx.scanEntries({ ...query, conversationId: conversation.id }, limit, cursor),
@@ -368,11 +373,14 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
             await readDurableActiveTools(tx, conversation.id),
             (await tx.doc(UserMessagePresentationDoc, conversation.id)).overrides,
             await readDurableActiveInterviews(tx, conversation.id),
-            (await tx.doc(TaskAttributionDoc, conversation.id)).inputs,
+            attribution.inputs,
             after,
             live?.generation?.message
               ? { id: `live-${live.run?.taskId}`, message: live.generation.message }
               : undefined,
+            false,
+            undefined,
+            ranges,
           );
           const agent = await tx.doc(AgentDoc, conversation.id);
           const usage = await tx.doc(UsageDoc, conversation.id);

@@ -48,6 +48,7 @@ export class Message extends Model {
   scheduled: ScheduledOrigin | undefined;
   queuedInput: Extract<UiPart, { kind: "text" }>["queuedInput"];
   response: PromptCacheResponse | undefined;
+  taskFocus: UiPart["taskFocus"];
   taskTodoId: string | null | undefined;
   taskAttributionPending: boolean | undefined;
   topicTitle: string | null | undefined;
@@ -103,6 +104,7 @@ export class Message extends Model {
     if (part.id !== this.partKey || part.kind !== this.kind) return false;
     this.sideChatImport = part.sideChatImport;
     this.originalHistory = part.originalHistory;
+    this.taskFocus = part.taskFocus;
     switch (part.kind) {
       case "context":
         this.title = part.title;
@@ -224,6 +226,7 @@ export class Message extends Model {
       ...part,
       ...(this.sideChatImport ? { sideChatImport: this.sideChatImport } : null),
       ...(this.originalHistory ? { originalHistory: true } : null),
+      ...(this.taskFocus ? { taskFocus: this.taskFocus } : null),
     };
   }
 

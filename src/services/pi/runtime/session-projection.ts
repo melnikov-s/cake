@@ -62,6 +62,7 @@ export function projectSessionEntries(
   options: {
     live?: boolean;
     taskDiscussions?: ReadonlyMap<string, Extract<UiPart, { kind: "context" }>>;
+    projectMessagePart?: (entryId: string, part: UiPart) => UiPart;
   } = {},
 ) {
   const projected: UiPart[] = [];
@@ -249,13 +250,14 @@ export function projectSessionEntries(
         internal,
       )) {
         const title = topics.get(entry.id);
+        const visible = options.projectMessagePart?.(entry.id, part) ?? part;
         append(
-          part.kind === "text" &&
-            part.role === "user" &&
-            part.entryId === entry.id &&
+          visible.kind === "text" &&
+            visible.role === "user" &&
+            visible.entryId === entry.id &&
             title !== undefined
-            ? { ...part, topicTitle: title }
-            : part,
+            ? { ...visible, topicTitle: title }
+            : visible,
         );
       }
       const discussion = options.taskDiscussions?.get(entry.id);

@@ -6,6 +6,7 @@ import type { MessageReferencePreviewStore } from "../stores/MessageReferencePre
 import type { SourceLocation } from "../../contracts/editor/source-location";
 import { MarkdownLink, useMarkdownLinkActions } from "./ai-elements/markdown";
 import { MessageSourceBody, MessageSourceCopy } from "./message-source-body";
+import { LoadingState } from "./ui/loading-state";
 
 /** Read the exact linked original, not the producer's transcript or a new local turn. */
 const LinkedOriginal = observer(function LinkedOriginal({
@@ -33,19 +34,27 @@ export const TodoFocusSources = observer(function TodoFocusSources({
   onOpenSourceLocation?(location: SourceLocation): void;
 }) {
   const actions = useMarkdownLinkActions();
-  const links = todos.focusedSources.flatMap((link) => {
-    const target = parseSessionLink(link.ref);
-    const entryId = target?.sessionId === sessionId ? target.messageId : undefined;
-    if (entryId && localEntries.has(entryId)) return [];
-    return [{ link, local: Boolean(entryId) }];
-  });
-  if (!links.length) return null;
   const previews = new Map(todos.focusedSourcePreviews.map((store) => [store.key, store]));
+  const links = todos.focusedSources
+    .flatMap((link) => {
+      const target = parseSessionLink(link.ref);
+      const entryId =
+        target?.sessionId === sessionId && !target.attachmentId ? target.messageId : undefined;
+      if (entryId && localEntries.has(entryId)) return [];
+      const pending = Boolean(entryId && checkingEarlier);
+      const preview = pending ? undefined : previews.get(link.ref);
+      return [{ link, pending, preview }];
+    })
+    .sort((a, b) =>
+      (a.preview?.page?.message.timestamp ?? "\uffff").localeCompare(
+        b.preview?.page?.message.timestamp ?? "\uffff",
+      ),
+    );
+  if (!links.length) return null;
   return (
     <section aria-label="Linked sources" className="flex min-w-0 flex-col gap-2">
       <h3 className="text-xs font-medium text-muted-foreground">Linked sources</h3>
-      {links.map(({ link, local }) => {
-        const preview = local && checkingEarlier ? undefined : previews.get(link.ref);
+      {links.map(({ link, pending, preview }) => {
         const message = preview?.page?.message;
         const producer =
           message && (actions?.sessionTitle?.(message.sessionId) || `Session ${message.sessionId}`);
@@ -74,7 +83,11 @@ export const TodoFocusSources = observer(function TodoFocusSources({
               </div>
               {preview && <MessageSourceCopy store={preview} />}
             </header>
-            {preview && <LinkedOriginal store={preview} />}
+            {preview ? (
+              <LinkedOriginal store={preview} />
+            ) : pending ? (
+              <LoadingState label="Checking earlier messages" />
+            ) : null}
           </article>
         );
       })}

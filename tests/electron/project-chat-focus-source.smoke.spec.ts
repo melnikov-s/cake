@@ -11,9 +11,10 @@ const repository = resolve(import.meta.dirname, "../..");
 const taskTitle = "Review baseline revisions";
 const sourceTitle = "Baseline revisions, test locations and logs";
 const sourceSession = "6c69857e-67aa-4d03-919f-669c09e4e28a";
-const sourceEntry = "760bf863";
+const sourceEntry = "2264b6b1";
 const sourceRef = `cake://session/${sourceSession}?message=${sourceEntry}`;
 const original = "The baseline revisions matched the saved test locations and logs.";
+const anchorText = "I’ll send the baseline findings.";
 const neighbor = "Unrelated turn from the linked Project Session.";
 
 test("Project Chat Focus shows an exact original from a linked Project Session and opens its original location", async ({}, info) => {
@@ -50,7 +51,20 @@ test("Project Chat Focus shows an exact original from a linked Project Session a
       .map((line) => JSON.parse(line));
     user.message.content = [{ type: "text", text: neighbor }];
     assistant.id = sourceEntry;
-    assistant.message.content = [{ type: "text", text: original }];
+    assistant.message.content = [
+      { type: "text", text: anchorText },
+      { type: "thinking", thinking: "Never include reasoning in a linked source preview." },
+      {
+        type: "toolCall",
+        id: "send-fixture",
+        name: "cake",
+        arguments: {
+          command: "sessions.send",
+          input: { text: original, delivery: "queue", resultDelivery: "reply" },
+        },
+      },
+    ];
+    assistant.message.stopReason = "toolUse";
     await writeFile(
       join(projectSessions, `1970-01-01T00-00-00-000Z_${sourceSession}.jsonl`),
       [{ ...header, id: sourceSession }, user, assistant]
@@ -83,6 +97,10 @@ test("Project Chat Focus shows an exact original from a linked Project Session a
     const open = focused.getByRole("link", { name: `Open source: ${sourceTitle}` });
     await expect(open).toHaveAttribute("href", sourceRef);
     await expect(focused.getByText(original, { exact: true })).toBeVisible();
+    await expect(focused.getByText("Session message", { exact: true })).toBeVisible();
+    await expect(focused).not.toContainText(
+      /sessions\.send|resultDelivery|Never include reasoning/,
+    );
     await expect(focused.getByText("Original message · assistant", { exact: true })).toBeVisible();
     await expect(pane.getByText(neighbor, { exact: true })).toHaveCount(0);
     await expect(pane.getByText("No messages tagged to this to-do.")).toHaveCount(0);
@@ -106,7 +124,7 @@ test("Project Chat Focus shows an exact original from a linked Project Session a
     ).toBeVisible();
     await expect(
       producer
-        .getByText(original, { exact: true })
+        .getByText(anchorText, { exact: true })
         .locator('xpath=ancestor::*[@data-slot="transcript-item"]'),
     ).toHaveAttribute("aria-current", "true");
     expect(

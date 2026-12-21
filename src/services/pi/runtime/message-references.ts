@@ -4,10 +4,13 @@ import {
   type MessageListInput,
   type MessageListResult,
   type MessageMetadata,
+  type MessageReadInput,
   type MessageReadResult,
 } from "../../../contracts/conversations/message-reference";
 import { parseContextAttachmentBlocks } from "./user-message-transport";
 import { textFromContent } from "./tool-projection";
+import { internalInputOrigins } from "./internal-input-projection";
+import { transcriptSourceText } from "./transcript-source-text";
 
 type MessageEntry = Extract<SessionEntry, { type: "message" }>;
 
@@ -82,7 +85,7 @@ export function listMessageReferences(
 /** Exact ID lookup across Pi's entire tree, including pre-compaction and inactive branches. */
 export function readMessageReference(
   session: SessionManager,
-  query: { entryId?: string; offset?: number; maxChars?: number },
+  query: Omit<MessageReadInput, "ref"> & { entryId?: string },
 ): MessageReadResult {
   const entry = query.entryId ? session.getEntry(query.entryId) : undefined;
   if (!entry || entry.type !== "message")
@@ -105,7 +108,17 @@ export function readMessageReference(
             })
             .filter(Boolean)
             .join("\n");
-  const text = message.role === "user" ? parseContextAttachmentBlocks(rawText).text : rawText;
+  const text =
+    query.presentation === "transcript"
+      ? transcriptSourceText(
+          message,
+          message.role === "user"
+            ? internalInputOrigins(session.getEntries()).get(entry.id)
+            : undefined,
+        )
+      : message.role === "user"
+        ? parseContextAttachmentBlocks(rawText).text
+        : rawText;
   const offset = query.offset ?? 0;
   const maxChars = query.maxChars ?? 4_000;
   const page = text.slice(offset, offset + maxChars);

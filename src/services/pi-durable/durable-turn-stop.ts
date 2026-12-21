@@ -42,6 +42,7 @@ export function createDurableTurnStop(options: {
       options.onEvent({ type: "streaming", sessionId: snapshot.sessionId, streaming });
     }
     if (!stopped) return snapshot;
+    const active = frozen?.find((part) => part.taskFocus?.active)?.taskFocus;
     return {
       ...snapshot,
       streaming: false,
@@ -53,6 +54,14 @@ export function createDurableTurnStop(options: {
               {
                 id: "abort-cleanup",
                 kind: "notice" as const,
+                ...(active
+                  ? {
+                      taskFocus: {
+                        inputIds: active.inputIds,
+                        ...(active.todoId ? { todoId: active.todoId } : null),
+                      },
+                    }
+                  : null),
                 tone: failed ? ("error" as const) : ("info" as const),
                 title: failed ? "Cancellation cleanup failed" : "Cancellation requested",
                 detail: failed

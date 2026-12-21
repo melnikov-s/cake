@@ -203,8 +203,16 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       conversationId: this.sessionId,
       topicConverted: (inputIds, todoId) => {
         // Durable refreshes the live page. Earlier originals are a window-local projection.
+        const converted = new Set(inputIds);
         this.model.earlierParts.forEach((part, index) => {
-          if (
+          const focus = part.taskFocus;
+          if (focus?.inputIds.length && focus.inputIds.every((id) => converted.has(id))) {
+            this.model.earlierParts[index] = {
+              ...part,
+              ...(part.kind === "text" ? { taskTodoId: todoId } : null),
+              taskFocus: { ...focus, todoId },
+            };
+          } else if (
             part.kind === "text" &&
             part.projectChatInput &&
             inputIds.includes(part.projectChatInput.id) &&

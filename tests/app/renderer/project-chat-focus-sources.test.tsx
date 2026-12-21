@@ -121,6 +121,53 @@ it("opens Focus directly on a distant tagged turn after the initial Project Chat
   ]);
 });
 
+it("loads the beginning of a sliced range without showing neighboring work or loading a separate range", async () => {
+  const range = { inputIds: ["a-input"], todoId };
+  const tool = (id: string, taskFocus: UiPart["taskFocus"]): UiPart => ({
+    id,
+    kind: "tool",
+    name: id,
+    input: "",
+    state: "success",
+    taskFocus,
+  });
+  const own = tool("owned_lookup", range);
+  const foreign = tool("unrelated_lookup", { inputIds: ["b-input"] });
+  const input = { ...message("First prompt in the sliced range"), taskFocus: range };
+  const previous = {
+    ...message("Earlier separate range"),
+    taskFocus: { inputIds: ["previous-a"], todoId },
+  };
+  const history = vi.fn<Client["sessionChats"]["history"]>(async ({ cursor }) =>
+    cursor === "sliced"
+      ? { parts: [input, own, foreign], cursor: "previous" }
+      : { parts: [previous] },
+  );
+  using f = renderFocus(task(), { sessionChats: { history } });
+  const { model, todos } = f.session;
+  const reply: UiPart = {
+    id: "a-reply",
+    kind: "text",
+    role: "assistant",
+    text: "Latest reply",
+    status: "complete",
+    taskFocus: range,
+  };
+  act(() => {
+    model.historyCursor = "sliced";
+    applyPartUpdate(model.parts, reply, projectChatId);
+    todos.selectConversation(todoId);
+  });
+  expect(await screen.findByText("First prompt in the sliced range")).toBeDefined();
+  const log = document.querySelector('[data-slot="activity-group"]')!;
+  await userEvent.setup().click(log.querySelector("summary")!);
+  expect(log.querySelector('[data-part-id="owned_lookup"]')).not.toBeNull();
+  expect(log.querySelector('[data-part-id="unrelated_lookup"]')).toBeNull();
+  expect(screen.queryByText("Earlier separate range")).toBeNull();
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Show more" }));
+  expect(await screen.findByText("Earlier separate range")).toBeDefined();
+});
+
 it.each(["readable", "denied", "wrong original"] as const)(
   "keeps a source-only Focus exact and navigable when the original is %s",
   async (outcome) => {
@@ -139,7 +186,14 @@ it.each(["readable", "denied", "wrong original"] as const)(
     expect(open.getAttribute("href")).toBe(ref);
     expect(linked.getByText("Loading original message")).toBeDefined();
     expect(inspect.mock.calls.map(([target]) => target)).toEqual([
-      { sessionId: sourceSession, kind: "messages-read", entryId, offset: 0, maxChars: 20_000 },
+      {
+        sessionId: sourceSession,
+        kind: "messages-read",
+        entryId,
+        offset: 0,
+        maxChars: 20_000,
+        presentation: "transcript",
+      },
     ]);
     await act(async () => {
       if (outcome === "denied") request.reject(new Error("Source access denied"));

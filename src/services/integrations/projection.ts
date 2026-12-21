@@ -58,7 +58,7 @@ export function completedReply(snapshot: IntegrationSnapshot, turnId: string) {
 // A renderer projection is display data, not authority to manufacture a Cake
 // admission, task link, interview, artifact action or coordinator memory state.
 function displayPart(value: UiPart): UiPart {
-  const { pendingIncoming: _pending, sideChatImport: _import, ...part } = value;
+  const { pendingIncoming: _pending, sideChatImport: _import, taskFocus: _focus, ...part } = value;
   switch (part.kind) {
     case "tool":
       return Struct.omit(part, [

@@ -1,6 +1,9 @@
 import { openExisting } from "./runtime/session-history";
 import { Effect } from "effect";
-import type { MessageListInput } from "../../contracts/conversations/message-reference";
+import type {
+  MessageListInput,
+  MessageReadInput,
+} from "../../contracts/conversations/message-reference";
 import { SessionChatError } from "../../contracts/conversations/conversation-data";
 import { findSessionFileById } from "../storage/session-files";
 import { listMessageReferences, readMessageReference } from "./runtime/message-references";
@@ -41,7 +44,7 @@ export const list = Effect.fn("PiMessageHistory.list")(function* (
 
 export const read = Effect.fn("PiMessageHistory.read")(function* (
   target: Target,
-  input: { readonly entryId: string; readonly offset?: number; readonly maxChars?: number },
+  input: Omit<MessageReadInput, "ref"> & { readonly entryId: string },
 ) {
   const manager = yield* openOriginal(target);
   return yield* Effect.try({

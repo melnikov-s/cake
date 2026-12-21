@@ -71,7 +71,7 @@ import {
 import { TaskSectionRail } from "./task-section-rail";
 import { TodoFocusSources } from "./todo-focus-sources";
 import { useFocusHistory } from "./use-focus-history";
-import { todoMessageMatches } from "../lib/todo-message-matches";
+import { focusEntryId, todoMessageMatches } from "../lib/todo-message-matches";
 import { resultTodoOrigin, referenceTodoOrigin } from "../../utils/result-todo-origin";
 import {
   isCakeChatSessionId,
@@ -254,7 +254,7 @@ export const ChatTranscript = observer(function ChatTranscript({
     : parts;
   const showAssistantLoading =
     !historical &&
-    !focused &&
+    (!focused || matchingParts.some((part) => part.taskFocus?.active)) &&
     (Boolean(loadingLabel) ||
       chatWorkIsActive(
         parts,
@@ -278,8 +278,12 @@ export const ChatTranscript = observer(function ChatTranscript({
     ...(showAssistantLoading ? [{ kind: "loading-state" as const, id: "loading-state" }] : []),
   ];
   const allItemKeys = transcriptItemKeys(allItems);
-  const matchesFocus = (item: TranscriptItem) =>
-    !focused || transcriptItemParts(item).some((part) => matchedPartIds.has(part.id));
+  const matchesFocus = (item: TranscriptItem) => {
+    if (!focused || item.kind === "loading-state") return true;
+    if (item.kind === "activity-group" || item.kind === "side-chat-import")
+      return transcriptItemParts(item).some((part) => matchedPartIds.has(part.id));
+    return matchedPartIds.has(item.id);
+  };
   const resultReveal = store.transcriptInteraction.resultReveal;
   const resultMessage = store.transcriptInteraction.resultMessage;
   const resultPartId = resultMessage?.id;
@@ -434,7 +438,10 @@ export const ChatTranscript = observer(function ChatTranscript({
   });
   const items = visibleIndices.map((index) => {
     const item = allItems[index]!;
-    // Task focus matches exact tagged parts, not neighboring submitted content.
+    // Grouping is shared with All messages, but no group can pull in an
+    // unowned sibling from another turn (even when no prose separates them).
+    if (focused && item.kind === "activity-group")
+      return { ...item, parts: item.parts.filter((part) => matchedPartIds.has(part.id)) };
     if (focused && "userContent" in item)
       return {
         ...item,
@@ -445,9 +452,7 @@ export const ChatTranscript = observer(function ChatTranscript({
     return {
       ...item,
       parts: item.parts
-        .filter((part) =>
-          transcriptItemParts(part).some((content) => matchedPartIds.has(content.id)),
-        )
+        .filter((part) => matchedPartIds.has(part.id))
         .map((part: TranscriptContentPart) =>
           "userContent" in part
             ? {
@@ -458,12 +463,17 @@ export const ChatTranscript = observer(function ChatTranscript({
         ),
     };
   });
-  // An older-only to-do opens on its first matching page, not an inert “Show more”.
-  // Once it has content, further prepends remain a reader action.
+  // Open older-only Focus directly, and finish a range that spans a page
+  // boundary. Loading another, separate range remains a reader action.
   const firstFocusPage =
-    projectChat && !items.length && !presentedFullscreens ? focusHistory.page : undefined;
+    projectChat &&
+    !presentedFullscreens &&
+    focusHistory.page?.kind === "match" &&
+    (!items.length || focusHistory.page.continuesFocus)
+      ? focusHistory.page
+      : undefined;
   useEffect(() => {
-    if (firstFocusPage?.kind === "match") void firstFocusPage.apply();
+    if (firstFocusPage) void firstFocusPage.apply();
   }, [firstFocusPage]);
   const itemKeys = visibleIndices.map((index) => allItemKeys[index]!);
   // Focus is one conversation for a stable to-do, titled by the selection bar,
@@ -988,7 +998,7 @@ export const ChatTranscript = observer(function ChatTranscript({
               : transcriptBehavior
           }
           loadingStartedAt={loadingStartedAt}
-          loadingLabel={loadingLabel}
+          loadingLabel={focused ? undefined : loadingLabel}
           taskSection={rowOwnsTodo(visibleIndices[index]!) ? section : undefined}
         />
       </FullscreenTranscriptContext>
@@ -1047,9 +1057,10 @@ export const ChatTranscript = observer(function ChatTranscript({
       localEntries={
         new Set(
           items.flatMap((item) =>
-            transcriptItemParts(item).flatMap((part) =>
-              part.kind === "text" && part.entryId ? [part.entryId] : [],
-            ),
+            transcriptItemParts(item).flatMap((part) => {
+              const id = focusEntryId(part);
+              return id ? [id] : [];
+            }),
           ),
         )
       }
@@ -1160,6 +1171,7 @@ export const ChatTranscript = observer(function ChatTranscript({
             ListHeaderComponent={
               <>
                 {historyHeader}
+                {focusSources}
                 <div
                   aria-hidden
                   className="h-[42px] in-[.chat-layout-compact]:h-5"
@@ -1182,10 +1194,7 @@ export const ChatTranscript = observer(function ChatTranscript({
                       </Button>
                     </div>
                   ) : historical ? undefined : (
-                    <>
-                      {focusSources}
-                      {footer}
-                    </>
+                    footer
                   )
                 }
                 error={historical ? undefined : error}

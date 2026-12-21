@@ -89,6 +89,7 @@ export const read = Effect.fn("MessageReferences.read")(
       offset: decoded.offset ?? 0,
       maxChars: decoded.maxChars ?? 4_000,
       entryId: target.messageId,
+      ...(decoded.presentation ? { presentation: decoded.presentation } : null),
     };
     const value =
       cakeChatSideChatConversationId(target.sessionId) !== undefined
@@ -193,6 +194,7 @@ const readSubagentOriginal = Effect.fn("MessageReferences.readSubagentOriginal")
     entryId: worker.messageId,
     offset: input.offset,
     maxChars: input.maxChars,
+    ...(input.presentation ? { presentation: input.presentation } : null),
   });
   return { ...page, message: publicSubagentMetadata(worker, page.message) };
 });

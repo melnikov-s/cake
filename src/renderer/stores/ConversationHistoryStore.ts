@@ -107,6 +107,7 @@ export class ConversationHistoryStore extends Store<{
     const pages = new Map<string, UiPart[] | undefined>();
     let next: string | undefined = cursor;
     let matched = false;
+    let continuesFocus = false;
     const current = () =>
       !signal.aborted &&
       !this.signal.aborted &&
@@ -130,11 +131,22 @@ export class ConversationHistoryStore extends Store<{
       )
         throw new Error("Earlier history did not advance. Retry loading earlier messages.");
       const unique = uniqueParts(page.parts, (known ??= loadedIds()));
-      matched =
-        !todos ||
-        unique.some((part) =>
+      const matches =
+        todos &&
+        unique.filter((part) =>
           todos.some((todo) => todoMessageMatches(part, model.sessionId, todo)),
         );
+      matched = !matches || matches.length > 0;
+      if (todos && matches?.length) {
+        const ids = new Set(matches.flatMap((part) => part.taskFocus?.inputIds ?? []));
+        continuesFocus =
+          ids.size > 0 &&
+          model.uiParts.some(
+            (part) =>
+              part.taskFocus?.inputIds.some((id) => ids.has(id)) &&
+              todos.some((todo) => todoMessageMatches(part, model.sessionId, todo)),
+          );
+      }
       // Keep the common short gap ready. Beyond that, retain only cursors and
       // IDs, not every unrelated message body in a potentially huge chat.
       pages.set(key, matched || pages.size < 3 ? unique : undefined);
@@ -143,6 +155,7 @@ export class ConversationHistoryStore extends Store<{
     if (!matched) return { kind: "exhausted" as const };
     return {
       kind: "match" as const,
+      continuesFocus,
       apply: async () => {
         if (!current()) return false;
         // Restore skipped pages only on demand. Publish once so the list can

@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { ReadableMessageReference } from "./message-reference";
+import { messageReadPresentation, ReadableMessageReference } from "./message-reference";
 
 const entryId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 
@@ -93,6 +93,7 @@ export interface SessionHistoryEntry extends Schema.Schema.Type<typeof SessionHi
 export const SessionInspectionQuery = Schema.Struct({
   /** Exact public source for user-opened session/worker originals. */
   ref: Schema.optionalKey(ReadableMessageReference),
+  presentation: messageReadPresentation,
   kind: Schema.Literals([
     "history",
     "compactions",

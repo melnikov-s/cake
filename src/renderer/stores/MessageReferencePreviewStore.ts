@@ -18,6 +18,7 @@ export class MessageReferencePreviewStore extends Store<{
   reference?: string;
   partId?: string;
   complete?: boolean;
+  presentation?: "transcript";
 }> {
   expanded = false;
 
@@ -27,6 +28,7 @@ export class MessageReferencePreviewStore extends Store<{
     return createStore(MessageReferencePreviewStore, {
       reference: this.props.reference,
       complete: true,
+      presentation: this.props.presentation,
     });
   }
 
@@ -62,6 +64,7 @@ export class MessageReferencePreviewStore extends Store<{
         entryId,
         offset,
         maxChars: 20_000,
+        ...(this.props.presentation ? { presentation: this.props.presentation } : null),
         ...(publicRef ? { ref: publicRef } : null),
       },
       { signal: this.signal },

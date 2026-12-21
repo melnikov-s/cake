@@ -258,7 +258,17 @@ export const attachmentSchema = Schema.Union([
   WidgetItemAttachment,
 ]);
 
+const taskFocusSchema = Schema.Struct({
+  entryId: Schema.optionalKey(stringRange(1, 256)),
+  /** The original inputs this projection belongs to; empty when no range is proven. */
+  inputIds: Schema.Array(stringRange(1, 256)),
+  todoId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
+  active: Schema.optionalKey(Schema.Boolean),
+});
+export interface TaskFocus extends Schema.Schema.Type<typeof taskFocusSchema> {}
+
 const partBase = {
+  taskFocus: Schema.optionalKey(taskFocusSchema),
   /** Display-only inbox preview. Never an admission or a report-handling receipt. */
   pendingIncoming: Schema.optionalKey(Schema.Boolean),
   id: stringRange(1, 256),

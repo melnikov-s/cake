@@ -6,6 +6,7 @@ import {
   MessageListResult,
   MessageReadResult,
   type MessageListInput,
+  type MessageReadInput,
   type MessageMetadata,
 } from "../../contracts/conversations/message-reference";
 import { jsonObjectSchema } from "../../contracts/serialization/json-contract";
@@ -37,7 +38,7 @@ const withHistory = Effect.fn("IntegrationHistory.withHistory")(function* <A>(
 });
 
 type ListQuery = MessageListInput & { readonly entryId?: string };
-type ReadQuery = { entryId: string; offset?: number; maxChars?: number };
+type ReadQuery = Omit<MessageReadInput, "ref"> & { entryId: string };
 const queryOptions = (query: ListQuery | ReadQuery) =>
   Schema.decodeUnknownSync(jsonObjectSchema)(toJsonValue(query));
 const metadata = (sessionId: string, message: IntegrationMessage): MessageMetadata => {
