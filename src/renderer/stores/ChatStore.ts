@@ -150,6 +150,8 @@ export interface ChatStoreProps {
   abort?(): Promise<void>;
   attachments?(): Attachment[];
   addPastedImages?(files: readonly File[]): Promise<void>;
+  /** Explains why pasted images were refused by the active model. */
+  rejectImages?(): void;
   addPastedText?(text: string): void;
   addReplyContext?(name: string, text: string, todoId?: string): void;
   removeAttachment?(index: number): void;
@@ -544,7 +546,20 @@ export class ChatStore extends Store<ChatStoreProps> {
   }
 
   get canPasteImages() {
-    return this.configuration?.supportsAttachments !== false && Boolean(this.props.addPastedImages);
+    return (
+      this.configuration?.supportsImageAttachments !== false && Boolean(this.props.addPastedImages)
+    );
+  }
+  /** Attachments work but the active model is text-only: a pasted image gets an explanation. */
+  get rejectsPastedImages() {
+    return (
+      this.configuration?.supportsAttachments !== false &&
+      !this.canPasteImages &&
+      Boolean(this.props.addPastedImages)
+    );
+  }
+  rejectPastedImages() {
+    this.props.rejectImages?.();
   }
   get canSuggestFiles() {
     return Boolean(this.props.suggestFiles);

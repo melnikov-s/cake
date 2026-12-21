@@ -27,6 +27,7 @@ import { ContextInspectorStore } from "./ContextInspectorStore";
 import type { ExistingWorktreeCandidate, WorktreeDraftChoice } from "./WorktreeCreationStore";
 import type { ScheduledMessageCapabilities } from "./ScheduledMessageInteractionStore";
 import { ClientContext } from "./context/ClientContext";
+import { imageInputUnsupportedMessage } from "../../contracts/models/model-input";
 import { DeliveryAvailabilityContext } from "./context/DeliveryAvailabilityContext";
 
 type ComposerCapabilities = Omit<
@@ -339,6 +340,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       abort: () => this.abort(),
       attachments: () => this.composerStore.draftStore.visibleAttachments,
       addPastedImages: (files) => this.composerStore.draftStore.addPastedImages(files),
+      rejectImages: () =>
+        this.composerStore.draftStore.reportError(new Error(imageInputUnsupportedMessage)),
       addPastedText: (text) => this.composerStore.draftStore.addPastedText(text),
       removeAttachment: (index) => this.composerStore.draftStore.removeAttachment(index),
       annotations: () => this.composerStore.draftStore.annotationDraft.annotations,
@@ -444,6 +447,11 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       throw new Error("This integration does not support queued messages.");
     if (input.attachments.length && !this.configurationStore.supportsAttachments)
       throw new Error("This integration does not support attachments.");
+    if (
+      !this.configurationStore.supportsImageAttachments &&
+      input.attachments.some((attachment) => attachment.kind === "image")
+    )
+      throw new Error(imageInputUnsupportedMessage);
     const attachments = outgoingAttachments(input.attachments);
     if (this.props.configuration.deferredNewSession?.() && this.props.startSession)
       return this.props.startSession({ ...input, attachments });

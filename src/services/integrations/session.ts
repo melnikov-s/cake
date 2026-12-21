@@ -36,6 +36,10 @@ import {
   projectSnapshot,
 } from "./projection";
 import { toJsonValue } from "../../utils/to-json-value";
+import {
+  imageInputUnsupportedMessage,
+  modelAcceptsImages,
+} from "../../contracts/models/model-input";
 
 const object = <A>(value: A) => Schema.decodeUnknownSync(Schema.JsonObject)(toJsonValue(value));
 export const selection = ({
@@ -488,6 +492,17 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             }).pipe(Stream.concat(Stream.fromSubscription(subscription)));
           }),
         );
+  /** Images also need the active model to declare image input (see modelAcceptsImages). */
+  const acceptsImages = Effect.fn("Integrations.acceptsImages")(function* () {
+    const models = integration.models;
+    if (integrationId === "pi" || !models) return true;
+    const catalog = yield* run("catalog", (signal) => models.catalog({ signal }));
+    // An unnamed default may already be resolved by the integration's own report.
+    const chosen = configuration?.modelId
+      ? configuration
+      : (yield* run("snapshot", () => session.snapshot())).model;
+    return modelAcceptsImages(catalog, chosen) ?? true;
+  });
   const submit = Effect.fn("Integrations.submit")(function* (input: Admission) {
     const { delivery, turnId, text, internal } = input;
     if (closed) return yield* unsupported("sending to a closed session");
@@ -495,6 +510,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     if (delivery === "follow-up" && !capabilities?.queue) return yield* unsupported("queue");
     if (input.attachments.length && !capabilities?.attachments)
       return yield* unsupported("attachments");
+    if (
+      input.attachments.some((attachment) => attachment.kind === "image") &&
+      !(yield* acceptsImages())
+    )
+      return yield* Effect.fail(runtimeError("attachments", imageInputUnsupportedMessage));
     const accept = run("submit", (signal) => session.submit(sdkInput(input), signal));
     if (!retain) return (yield* accept) ?? turnId;
     if (turns.has(turnId) || outcomes.has(turnId)) return turnId;
@@ -649,8 +669,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           return yield* unsupported("changing an existing session integration");
         if (!configure) return yield* unsupported("configuration");
         yield* run("configure", () => configure.call(session, selection(next)));
+        configuration = next;
         if (retain) {
-          configuration = next;
           yield* storage.updateMetadata(sessionId, { configuration });
           yield* refreshIntegrationHost(host, configuration);
         }

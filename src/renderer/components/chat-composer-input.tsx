@@ -334,16 +334,19 @@ export const ChatComposerInput = observer(function ChatComposerInput({
         }}
         onPaste={(event) => {
           const text = store.canPasteText ? event.clipboardData.getData("text/plain") : "";
-          const images = store.canPasteImages
+          const readsImages = store.canPasteImages || store.rejectsPastedImages;
+          const images = readsImages
             ? [...event.clipboardData.files].filter((file) => file.type.startsWith("image/"))
             : [];
-          if (store.canPasteImages && images.length === 0)
+          if (readsImages && images.length === 0)
             for (const item of event.clipboardData.items) {
               if (!item.type.startsWith("image/")) continue;
               const file = item.getAsFile();
               if (file) images.push(file);
             }
-          if (images.length > 0) {
+          // A text-only model refuses the image, but any copied text still pastes natively.
+          if (images.length > 0 && !store.canPasteImages) store.rejectPastedImages();
+          if (images.length > 0 && store.canPasteImages) {
             event.preventDefault();
             // A screenshot copy offers both formats. Suppressing native paste for the image
             // must not throw away its numbered annotation text (or paste it twice).

@@ -9,6 +9,7 @@ import type {
 import type { Conversation } from "../models/Conversation";
 import { ModelOption as RuntimeModelOption } from "../models/ModelOption";
 import { describeError } from "../lib/error-details";
+import { modelAcceptsImages } from "../../contracts/models/model-input";
 import { ModelCatalogContext } from "./context/ModelCatalogContext";
 import { UtilityModelContext } from "./context/UtilityModelContext";
 
@@ -135,6 +136,20 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
 
   get supportsAttachments() {
     return this.integration === "pi" || Boolean(this.capabilities?.attachments);
+  }
+
+  /** Images also need the active custom-integration model to declare image input. */
+  get supportsImageAttachments() {
+    if (this.integration === "pi") return true;
+    if (!this.supportsAttachments) return false;
+    const integration = this.integration;
+    const choice = this.deferred ? this.effectiveConfiguration : this.session?.model;
+    const models = this.catalog.models.filter((model) => model.integration === integration);
+    const defaults =
+      this.catalog.catalogs.find((info) => info.integration === integration)?.defaults ??
+      models[0]?.defaults;
+    // Without a loaded catalog there is no evidence; the backend still enforces model input.
+    return modelAcceptsImages({ models, defaults }, choice) ?? true;
   }
 
   get supportsQueue() {

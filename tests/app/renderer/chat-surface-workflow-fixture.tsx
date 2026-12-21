@@ -76,6 +76,7 @@ export function renderChatSurface(
   return {
     user: userEvent.setup(),
     chat,
+    root: fixture.root,
     models: fixture.models,
     publish(parts: UiPart[], streaming = false, queuePaused = false) {
       act(() => {
