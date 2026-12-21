@@ -1,6 +1,6 @@
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { Effect, FileSystem, Layer } from "effect";
+import { Effect, Fiber, FileSystem, Layer, Queue, Stream } from "effect";
 import { expect } from "vitest";
 import type { CakeIntegration } from "../../../../src/integration-sdk";
 import { encodeCrossSessionMessage } from "../../../../src/contracts/conversations/cross-session-message";
@@ -234,6 +234,96 @@ it.effect(
         expect((yield* restored.snapshot()).parts[0]).toMatchObject({ text: "original" });
         expect(opened).toEqual(["opaque://provider:one", "opaque://provider:one"]);
         expect(created).toBe(1);
+      }).pipe(Effect.provide(sessions));
+    }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
+);
+
+it.effect(
+  "an in-place update keeps the binding available, reconnects live observers to the new instance and disposes the old one",
+  () =>
+    Effect.gen(function* () {
+      const cwd = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const sessionId = "updated-session";
+      const registry = makeIntegrationRegistry({
+        id: "pi",
+        name: "Pi",
+        async open() {
+          throw new Error("Unexpected default");
+        },
+      });
+      const calls: string[] = [];
+      const version = (name: string): CakeIntegration => ({
+        id: "test",
+        name,
+        async open({ nativeRef }) {
+          calls.push(`open ${name} ${nativeRef}`);
+          return {
+            async snapshot() {
+              return { streaming: false, messages: [{ id: "1", role: "user", text: name }] };
+            },
+            async close() {
+              calls.push(`close ${name}`);
+            },
+            async submit() {},
+            async stop() {},
+          };
+        },
+        async dispose() {
+          calls.push(`dispose ${name}`);
+        },
+      });
+      yield* registry.register(version("v1"));
+      const platform = Layer.merge(NodeFileSystem.layer, NodePath.layer);
+      const sessions = IntegrationSessionsLive.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(IntegrationRegistry, registry),
+            Layer.mock(CakeSessionRuntimes, { hasTranscript: () => Effect.succeed(false) }),
+            makeSessionBindingStorageLive(cwd).pipe(Layer.provide(platform)),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* CakeSessionRuntimes;
+        const initialConfiguration = {
+          integration: "test",
+          provider: "",
+          modelId: "",
+          thinkingLevel: "off" as const,
+          fastMode: false,
+        };
+        const handle = yield* service.acquire(
+          options({ cwd, sessionId, newSession: true, initialConfiguration }),
+        );
+        const received = yield* Queue.unbounded<string>();
+        const observer = yield* handle.updates.pipe(
+          Stream.runForEach((update) => Queue.offer(received, update._tag)),
+          Effect.forkScoped,
+        );
+        expect(yield* Queue.take(received)).toBe("Snapshot");
+        expect(yield* registry.activeSessions("test")).toBe(1);
+        const availability: boolean[] = [];
+        yield* registry.attachSessions({
+          count: () => 0,
+          close: (id) =>
+            registry.has(id).pipe(
+              Effect.map((has) => {
+                availability.push(has);
+              }),
+            ),
+        });
+
+        yield* registry.replace(version("v2"));
+        // The observer ends cleanly (no failure) so the renderer simply re-observes.
+        yield* Fiber.join(observer);
+        expect(availability).toEqual([true]);
+        expect(yield* registry.has("test")).toBe(true);
+        expect(yield* registry.activeSessions("test")).toBe(0);
+        expect(calls).toEqual([`open v1 ${sessionId}`, "close v1", "dispose v1"]);
+
+        const reconnected = yield* service.acquire(options({ cwd, sessionId }));
+        expect((yield* reconnected.snapshot()).parts[0]).toMatchObject({ text: "v2" });
+        expect(calls.at(-1)).toBe(`open v2 ${sessionId}`);
       }).pipe(Effect.provide(sessions));
     }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
 );

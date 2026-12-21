@@ -18,6 +18,8 @@ export interface CakePaths {
   artifacts: string;
   reviews: string;
   worktrees: string;
+  /** Private writable directories for installed integrations (`<id>`, mode 0700). */
+  integrationData: string;
   /** Retained host operational logs, not Pi transcripts. */
   logs: string;
   /** One appended output log per Managed Worktree's lifecycle commands. */
@@ -56,6 +58,7 @@ export function resolveCakePaths(options: ResolveCakePathsOptions): CakePaths {
     artifacts: join(state, "artifacts"),
     reviews: join(state, "reviews"),
     worktrees: join(state, "worktrees.json"),
+    integrationData: join(state, "integration-data"),
     logs: join(home, "logs"),
     worktreeLogs: join(home, "logs", "worktrees"),
     cache: join(home, "cache"),

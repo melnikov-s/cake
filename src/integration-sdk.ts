@@ -140,6 +140,8 @@ export interface IntegrationWorkspace {
 export interface OpenSessionRequest extends SessionBinding {
   readonly workingDirectory: string;
   readonly host: IntegrationHost;
+  /** Same private directory passed to `initialize`. Present for installed integrations. */
+  readonly dataDir?: string;
   readonly model?: ModelSelection;
   /** Emit in causal order, including settlement even on failure/stop. */
   readonly emit: (event: IntegrationEvent) => void;
@@ -608,7 +610,16 @@ export interface CakeIntegration extends IntegrationDescriptor {
     readonly sessionId: string;
     readonly workingDirectory: string;
     readonly model?: ModelSelection;
+    /** Same private directory passed to `initialize`. Present for installed integrations. */
+    readonly dataDir?: string;
   }): Promise<string>;
+  /**
+   * Called once per loaded instance, after import and before Cake registers it: on install,
+   * on each start, and on in-place update (before the previous instance is replaced).
+   * `dataDir` is a private (0700) writable directory, e.g. for token caches. It survives
+   * updates and removal. Throwing aborts the install or update; keep imports side-effect free.
+   */
+  initialize?(host: { readonly dataDir: string }): void | Promise<void>;
   open(request: OpenSessionRequest): Promise<IntegrationSession>;
   readonly models?: IntegrationModels;
   readonly history?: IntegrationHistory;

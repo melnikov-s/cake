@@ -1,5 +1,6 @@
 import { it } from "@effect/vitest";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
+import { createHash } from "node:crypto";
 import { Effect, FileSystem, Layer, Schema } from "effect";
 import { RpcTest } from "effect/rpc";
 import { expect } from "vitest";
@@ -29,7 +30,7 @@ const platform = Layer.merge(NodeFileSystem.layer, NodePath.layer);
 const approve = () => Effect.succeed(true);
 const decline = () => Effect.succeed(false);
 const plugins = (directory: string) =>
-  IntegrationPluginsLive(directory).pipe(
+  IntegrationPluginsLive(directory, `${directory}/integration-data`).pipe(
     Layer.provideMerge(
       Layer.sync(IntegrationRegistry, () =>
         makeIntegrationRegistry({
@@ -243,14 +244,24 @@ it.effect(
       answer = "true";
       expect(yield* client["integrationPlugins.install"]({ path })).toHaveLength(2);
       expect(yield* client["integrationPlugins.list"]({})).toHaveLength(2);
+      answer = "false";
+      yield* Effect.flip(client["integrationPlugins.update"]({ id: "demo" }));
+      answer = "true";
+      expect(yield* client["integrationPlugins.update"]({ id: "demo", path })).toHaveLength(2);
       expect(yield* client["integrationPlugins.remove"]({ id: "demo" })).toHaveLength(1);
       expect(messages).toEqual([
         "Install integration?",
         "Install integration?",
         "Install integration?",
+        "Update integration?",
+        "Update integration?",
         "Remove integration?",
       ]);
-      expect(events).toEqual(["integration-plugins-changed", "integration-plugins-changed"]);
+      expect(events).toEqual([
+        "integration-plugins-changed",
+        "integration-plugins-changed",
+        "integration-plugins-changed",
+      ]);
       yield* fs.writeFileString(
         path,
         'export default { id:"demo", name:"Fails to dispose", open(){}, async dispose(){ throw Error("cleanup"); } }',
@@ -258,7 +269,7 @@ it.effect(
       yield* client["integrationPlugins.install"]({ path });
       const failure = yield* Effect.flip(client["integrationPlugins.remove"]({ id: "demo" }));
       expect(failure.message).toContain("shutdown failed");
-      expect(events).toHaveLength(4);
+      expect(events).toHaveLength(5);
       expect(yield* client["integrationPlugins.list"]({})).toHaveLength(1);
       expect(yield* fs.readDirectory(`${directory}/integration-approvals`)).toEqual([]);
     }).pipe(Effect.provide(Layer.merge(platform, ClientConnectionsLive))),
@@ -266,7 +277,7 @@ it.effect(
 
 it("routes settings tools through the window, rejects self-approval and blocks widget mutations", () => {
   const decode = Schema.decodeUnknownSync(AgentSettingsInvocation, { onExcessProperty: "error" });
-  for (const action of ["list", "install", "remove"]) {
+  for (const action of ["list", "install", "update", "remove"]) {
     const name = `settings.integrations.${action}`;
     const args =
       action === "list" ? {} : action === "install" ? { path: "/demo.ts" } : { id: "demo" };
@@ -276,3 +287,167 @@ it("routes settings tools through the window, rejects self-approval and blocks w
     if (action !== "list") expect(() => assertWidgetCommand(name)).toThrow();
   }
 });
+
+const versioned = (log: string, version: string, options: { id?: string; fail?: boolean } = {}) => `
+  import type { CakeIntegration } from "cake/integration-sdk";
+  import { appendFileSync, writeFileSync } from "node:fs";
+  const record = (operation: string) => appendFileSync(${JSON.stringify(log)}, operation + "\\n");
+  record("import ${version}");
+  export default {
+    id: ${JSON.stringify(options.id ?? "demo")}, name: "${version}",
+    async initialize({ dataDir }) {
+      record("initialize ${version} " + dataDir);
+      ${options.fail ? 'throw new Error("no token");' : ""}
+      writeFileSync(dataDir + "/token", "${version}");
+    },
+    async create({ dataDir }) { record("create ${version} " + dataDir); return "native"; },
+    async open({ dataDir }) { record("open ${version} " + dataDir); throw Error("not requested"); },
+    async dispose() { record("dispose ${version}"); },
+  } satisfies CakeIntegration;
+`;
+const sha = (source: string) => createHash("sha256").update(source).digest("hex");
+
+it.effect(
+  "provisions a private dataDir, initializes on install, start and update, passes it to sessions and keeps it",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const path = `${directory}/demo.ts`;
+      const log = `${directory}/calls`;
+      const dataDir = `${directory}/integration-data/demo`;
+      const calls = () =>
+        fs.readFileString(log).pipe(Effect.map((text) => text.trim().split("\n")));
+      yield* fs.writeFileString(path, versioned(log, "v1"));
+      yield* Effect.gen(function* () {
+        const service = yield* IntegrationPlugins;
+        const registry = yield* IntegrationRegistry;
+        yield* service.install(path, approve);
+        expect(((yield* fs.stat(dataDir)).mode & 0o777).toString(8)).toBe("700");
+        expect(yield* calls()).toEqual(["import v1", `initialize v1 ${dataDir}`]);
+        const live = yield* registry.get("demo");
+        yield* Effect.promise(() =>
+          live.create!({ sessionId: "session", workingDirectory: directory }),
+        );
+        yield* Effect.flip(
+          Effect.tryPromise(() =>
+            live.open({
+              sessionId: "session",
+              integrationId: "demo",
+              nativeRef: "native",
+              workingDirectory: directory,
+              host: { resources: async () => ({ instructions: "" }) },
+              emit: () => {},
+            }),
+          ),
+        );
+        expect((yield* calls()).slice(2)).toEqual([`create v1 ${dataDir}`, `open v1 ${dataDir}`]);
+        const next = versioned(log, "v2");
+        yield* fs.writeFileString(path, next);
+        yield* service.update({ id: "demo" }, (title, message) => {
+          expect(title).toBe("Update integration?");
+          expect(message).toContain(JSON.stringify(path));
+          expect(message).toContain(`SHA-256: ${sha(next)}`);
+          expect(message).not.toContain("active session");
+          return approve();
+        });
+        expect((yield* registry.get("demo")).name).toBe("v2");
+        expect((yield* calls()).slice(4)).toEqual([
+          "import v2",
+          `initialize v2 ${dataDir}`,
+          "dispose v1",
+        ]);
+        expect((yield* service.list()).find((entry) => entry.id === "demo")).toEqual({
+          id: "demo",
+          name: "v2",
+          builtin: false,
+          path,
+        });
+      }).pipe(Effect.provide(plugins(directory)));
+      yield* fs.writeFileString(path, versioned(log, "v3"));
+      yield* Effect.gen(function* () {
+        const service = yield* IntegrationPlugins;
+        expect((yield* (yield* IntegrationRegistry).get("demo")).name).toBe("v2");
+        expect((yield* calls()).slice(7)).toEqual(["import v2", `initialize v2 ${dataDir}`]);
+        expect(yield* fs.readFileString(`${dataDir}/token`)).toBe("v2");
+        yield* service.remove("demo", (_, message) => {
+          expect(message).toContain("data directory");
+          return approve();
+        });
+        expect(yield* fs.readFileString(`${dataDir}/token`)).toBe("v2");
+      }).pipe(Effect.provide(plugins(directory)));
+    }).pipe(Effect.provide(platform)),
+);
+
+it.effect(
+  "update leaves the running integration untouched when declined, mismatched or failing to initialize",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const path = `${directory}/demo.ts`;
+      const log = `${directory}/calls`;
+      const snapshot = `${directory}/integrations/demo.ts`;
+      const calls = () =>
+        fs.readFileString(log).pipe(Effect.map((text) => text.trim().split("\n")));
+      yield* fs.writeFileString(path, versioned(log, "v1"));
+      yield* Effect.gen(function* () {
+        const service = yield* IntegrationPlugins;
+        const registry = yield* IntegrationRegistry;
+        yield* service.install(path, approve);
+        const original = yield* registry.get("demo");
+        const approved = yield* fs.readFileString(snapshot);
+        const unchanged = Effect.gen(function* () {
+          expect(yield* registry.get("demo")).toBe(original);
+          expect(yield* fs.readFileString(snapshot)).toBe(approved);
+          expect(yield* calls()).not.toContain("dispose v1");
+        });
+        yield* Effect.flip(service.update({ id: "pi" }, approve));
+        yield* Effect.flip(service.update({ id: "missing", path }, approve));
+
+        // Two live sessions are part of the decision; declining evaluates nothing.
+        const probes: Array<{ has: boolean; name: string }> = [];
+        yield* registry.attachSessions({
+          count: (id) => (id === "demo" ? 2 : 0),
+          close: (id) =>
+            Effect.gen(function* () {
+              probes.push({
+                has: yield* registry.has(id),
+                name: (yield* Effect.orDie(registry.get(id))).name,
+              });
+            }),
+        });
+        yield* fs.writeFileString(path, versioned(log, "declined"));
+        const declined = yield* Effect.flip(
+          service.update({ id: "demo" }, (_, message) => {
+            expect(message).toContain("2 active sessions will reconnect.");
+            return decline();
+          }),
+        );
+        expect(declined.message).toContain("not approved");
+        expect(yield* calls()).not.toContain("import declined");
+        yield* unchanged;
+
+        yield* fs.writeFileString(path, versioned(log, "other", { id: "other" }));
+        const mismatched = yield* Effect.flip(service.update({ id: "demo" }, approve));
+        expect(mismatched.message).toContain("Expected integration demo, got other");
+        expect(yield* calls()).not.toContain(
+          `initialize other ${directory}/integration-data/other`,
+        );
+        expect(yield* registry.has("other")).toBe(false);
+        yield* unchanged;
+
+        yield* fs.writeFileString(path, versioned(log, "broken", { fail: true }));
+        const broken = yield* Effect.flip(service.update({ id: "demo" }, approve));
+        expect(broken.message).toContain("failed to initialize: no token");
+        yield* unchanged;
+        expect(probes).toEqual([]);
+
+        // The successful swap keeps the ID registered while live sessions close.
+        yield* fs.writeFileString(path, versioned(log, "v2"));
+        yield* service.update({ id: "demo" }, approve);
+        expect(probes).toEqual([{ has: true, name: "v2" }]);
+        expect(yield* calls()).toContain("dispose v1");
+      }).pipe(Effect.provide(plugins(directory)), Effect.scoped);
+    }).pipe(Effect.provide(platform)),
+);

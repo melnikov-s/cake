@@ -40,12 +40,15 @@ it.effect(
       const registry = makeIntegrationRegistry(builtin);
       const owner = { ...builtin, id: "independent", name: "Example" };
       const closed: string[] = [];
-      yield* registry.onRemove((id) =>
-        Effect.sync(() => {
-          closed.push(id);
-        }),
-      );
+      yield* registry.attachSessions({
+        count: (id) => (id === owner.id ? 2 : 0),
+        close: (id) =>
+          Effect.sync(() => {
+            closed.push(id);
+          }),
+      });
       yield* registry.register(owner);
+      expect(yield* registry.activeSessions(owner.id)).toBe(2);
       expect((yield* registry.list()).map((row) => row.id)).toEqual(["pi", "independent"]);
       expect((yield* Effect.flip(registry.register(owner))).integration).toBe("independent");
       expect(yield* registry.get()).toBe(builtin);

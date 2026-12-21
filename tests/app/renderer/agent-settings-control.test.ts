@@ -169,6 +169,10 @@ async function fixture(
     ...packageSnapshot,
     packages: [],
   }));
+  const integrationUpdate = vi.fn<Client["integrationPlugins"]["update"]>(async () => [
+    { id: "pi", name: "Pi", builtin: true },
+    { id: "example", name: "Example v2", builtin: false, path: "/moved/example.ts" },
+  ]);
   const login = vi.fn<Client["models"]["login"]>(async () => {});
   const logout = vi.fn<Client["models"]["logout"]>(async () => {});
   const nativePrompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
@@ -223,6 +227,7 @@ async function fixture(
         },
       },
       models: { list: async () => [], refresh: async () => {}, login, logout },
+      integrationPlugins: { update: integrationUpdate },
       sessionChats: { prompt: nativePrompt },
       modelPresets: {
         list: (options) => execute(presets.list(), options),
@@ -349,6 +354,7 @@ async function fixture(
     nativePrompt,
     widgetInstall,
     widgetRemove,
+    integrationUpdate,
     manager,
     saved: () => saved,
     document: () => JSON.parse(document),
@@ -535,6 +541,26 @@ describe("Agent Settings through the real application-control/Client/domain boun
       });
       expect(h.widgetRemove).toHaveBeenCalledWith(
         { name: "d3" },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+    } finally {
+      await h.dispose();
+    }
+  });
+  it("updates an integration in place through the window's Client without granting approval", async () => {
+    const h = await fixture();
+    try {
+      await expect(
+        h.call("settings.integrations.update", { id: "example", userApproved: true }),
+      ).rejects.toThrow();
+      expect(h.integrationUpdate).not.toHaveBeenCalled();
+      const input = { id: "example", path: "/moved/example.ts" };
+      expect(value(await h.call("settings.integrations.update", input))).toEqual([
+        { id: "pi", name: "Pi", builtin: true },
+        { id: "example", name: "Example v2", builtin: false, path: "/moved/example.ts" },
+      ]);
+      expect(h.integrationUpdate).toHaveBeenCalledWith(
+        input,
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
     } finally {

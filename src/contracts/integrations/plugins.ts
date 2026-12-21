@@ -28,6 +28,12 @@ export interface IntegrationPluginInfo extends Schema.Schema.Type<typeof Integra
 
 export const InstallIntegration = Schema.Struct({ path: Schema.NonEmptyString });
 export const RemoveIntegration = Schema.Struct({ id: Schema.NonEmptyString });
+/** Re-approve and swap in place. `path` defaults to the source path recorded at install. */
+export const UpdateIntegration = Schema.Struct({
+  id: Schema.NonEmptyString,
+  path: Schema.optionalKey(Schema.NonEmptyString),
+});
+export interface UpdateIntegration extends Schema.Schema.Type<typeof UpdateIntegration> {}
 export const IntegrationPluginsList = Schema.Array(IntegrationPluginInfo);
 
 export class IntegrationPluginError extends Schema.TaggedError<IntegrationPluginError>()(

@@ -90,6 +90,8 @@ async function executeAgentSettings(
       return client.integrationPlugins.list({}, options);
     case "settings.integrations.install":
       return client.integrationPlugins.install(invocation.arguments, options);
+    case "settings.integrations.update":
+      return client.integrationPlugins.update(invocation.arguments, options);
     case "settings.integrations.remove":
       return client.integrationPlugins.remove(invocation.arguments, options);
     case "settings.providers.login": {

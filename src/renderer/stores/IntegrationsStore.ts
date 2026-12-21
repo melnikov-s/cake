@@ -1,5 +1,8 @@
 import { Store, observable } from "r-state-tree";
-import type { IntegrationPluginInfo } from "../../contracts/integrations/plugins";
+import type {
+  IntegrationPluginInfo,
+  UpdateIntegration,
+} from "../../contracts/integrations/plugins";
 import { describeError } from "../lib/error-details";
 import { ClientContext } from "./context/ClientContext";
 
@@ -39,17 +42,27 @@ export class IntegrationsStore extends Store {
     }
   }
 
-  async change(input: { path: string } | { id: string }) {
+  /** Install a path or remove an ID. */
+  change(input: { path: string } | { id: string }) {
+    return this.mutate((options) =>
+      "path" in input ? this.client.install(input, options) : this.client.remove(input, options),
+    );
+  }
+
+  /** Swap an installed integration in place; `path` defaults to its recorded source. */
+  update(input: UpdateIntegration) {
+    return this.mutate((options) => this.client.update(input, options));
+  }
+
+  private async mutate(
+    request: (options: { signal: AbortSignal }) => Promise<readonly IntegrationPluginInfo[]>,
+  ) {
     if (this.saving) return false;
     this.saving = true;
     this.error = undefined;
     try {
       // Approval is an initiating-window request from the backend, never a renderer flag.
-      const options = { signal: this.signal };
-      const entries =
-        "path" in input
-          ? await this.client.install(input, options)
-          : await this.client.remove(input, options);
+      const entries = await request({ signal: this.signal });
       if (this.signal.aborted) return false;
       ++this.revision;
       this.accept(entries);

@@ -40,22 +40,36 @@ export const SettingsIntegrationsSection = observer(function SettingsIntegration
               <span className="text-muted-foreground">Built in</span>
             ) : (
               !browserMode && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={integrations.saving}
-                  aria-label={`Remove ${entry.id}`}
-                  onClick={() => void integrations.change({ id: entry.id })}
-                >
-                  Remove
-                </Button>
+                <div className="flex shrink-0 gap-2">
+                  {entry.path && (
+                    // Re-reads the recorded source; the backend confirms its path and SHA-256.
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={integrations.saving}
+                      aria-label={`Update ${entry.id}`}
+                      onClick={() => void integrations.update({ id: entry.id })}
+                    >
+                      Update
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={integrations.saving}
+                    aria-label={`Remove ${entry.id}`}
+                    onClick={() => void integrations.change({ id: entry.id })}
+                  >
+                    Remove
+                  </Button>
+                </div>
               )
             )}
           </article>
         ))}
         {browserMode ? (
           <p className="px-3.5 py-2.5 text-xs text-muted-foreground">
-            Use Cake desktop to install or remove integrations.
+            Use Cake desktop to install, update or remove integrations.
           </p>
         ) : (
           <form

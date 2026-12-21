@@ -3,6 +3,7 @@ import {
   InstallIntegration,
   IntegrationPluginsList,
   RemoveIntegration,
+  UpdateIntegration,
 } from "../integrations/plugins";
 import {
   WidgetPackageInstall,
@@ -229,7 +230,18 @@ export const agentSettingsOperations = [
     IntegrationPluginsList,
     [
       "Pass an absolute path to a standalone .ts file default-exporting a CakeIntegration (type-only imports from cake/integration-sdk and node: builtins).",
-      "Requires interactive user confirmation. Code runs with full backend privileges. Cake saves the approved source; remove and reinstall to update.",
+      "Requires interactive user confirmation. Code runs with full backend privileges. Cake saves the approved source; use settings.integrations.update after editing it.",
+    ],
+  ),
+  setting(
+    "settings.integrations.update",
+    UpdateIntegration,
+    "Ask the user to trust and swap in a new version of an installed integration, in place.",
+    { id: "example" },
+    IntegrationPluginsList,
+    [
+      "Re-reads path, default: the recorded install source. The default export must keep the same id. Requires interactive user confirmation of the path and SHA-256.",
+      "Live sessions reconnect to the new instance; bound sessions stay available. The integration's data directory is kept.",
     ],
   ),
   setting(

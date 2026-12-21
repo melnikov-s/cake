@@ -3093,6 +3093,39 @@ const appearanceSettingsScenario: VisualCaptureScenario = {
   region: cakePromptsSettingsScenario.region,
 };
 
+/** An approved installed integration, restored through the real startup path. */
+const integrationsSettingsScenario: VisualCaptureScenario = {
+  name: "integrations-settings",
+  description: "Installed integration with in-place Update and Remove actions",
+  states: ["default"],
+  async seed(paths, theme) {
+    await assistantMarkdownCode.seed(paths, theme);
+    const state = join(paths.cakeHome, "state");
+    const source = `export default { id: "example", name: "Example agent", async open() { throw new Error("Not connected"); } };\n`;
+    await mkdir(join(state, "integrations"), { recursive: true });
+    await mkdir(join(state, "integration-approvals"), { recursive: true });
+    await writeFile(join(state, "integrations", "example.ts"), source);
+    await writeFile(
+      join(state, "integration-approvals", "example.json"),
+      JSON.stringify({
+        version: 1,
+        path: "/Users/you/agents/example-agent.ts",
+        fingerprint: createHash("sha256").update(source).digest("hex"),
+      }),
+    );
+  },
+  async prepare(page, _state, application) {
+    await assistantMarkdownCode.prepare(page, "default", application);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("button", { name: /^Integrations\b/ }).click();
+    await expect(page.getByRole("button", { name: "Update example" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Remove example" })).toBeVisible();
+    await page.waitForFunction(() => document.fonts.status === "loaded");
+    await page.mouse.move(1, 1);
+  },
+  region: cakePromptsSettingsScenario.region,
+};
+
 const sessionLabelTooltipScenario: VisualCaptureScenario = {
   name: "session-label-tooltip",
   description: "Assigned label name on hover in the Sessions workspace",
@@ -10990,6 +11023,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   localMcpSettingsScenario,
   mcpSettingsLayoutScenario,
   appearanceSettingsScenario,
+  integrationsSettingsScenario,
   sessionLabelTooltipScenario,
   modelsSettingsScenario,
   workLogControlsScenario,

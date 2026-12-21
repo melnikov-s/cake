@@ -15,6 +15,7 @@ const contract = Schema.Struct({
   capabilities: Schema.optionalKey(IntegrationCapabilities),
   open: method,
   create: optionalMethod,
+  initialize: optionalMethod,
   dispose: optionalMethod,
   workspace: optionalMethod,
   models: Schema.optionalKey(

@@ -203,7 +203,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
   const RegistryLive = IntegrationRegistryLive.pipe(
     Layer.provide(Layer.mergeAll(PlatformLive, ModelsLive, NativeLive)),
   );
-  const PluginsLive = IntegrationPluginsLive(paths.state).pipe(
+  const PluginsLive = IntegrationPluginsLive(paths.state, paths.integrationData).pipe(
     Layer.provide(Layer.merge(RegistryLive, BootstrapLive)),
   );
   const GitLive = makeGitLive();

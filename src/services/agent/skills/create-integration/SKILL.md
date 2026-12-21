@@ -15,6 +15,8 @@ Ask which SDK/version or endpoint to use, where sessions live, how auth works, a
 
 Copy [integration-sdk.ts](integration-sdk.ts) and [minimal.ts](minimal.ts) side by side. Rename the example to `agent.ts`. Give it a permanent unique ID matching `^[a-z][a-z0-9._-]{0,127}$` except `pi`. Default-export a typed `CakeIntegration`. Keep imports and descriptors inert: Cake loads approved modules again at startup. Connect only on demand. The agent owns the transcript; Cake binds its session ID to your opaque native reference. Send `input.text` to the provider; show `input.displayText ?? input.text` in the transcript so Cake reminders stay out of the human row. Finish each accepted turn exactly once, including stop and failure.
 
+For local state such as OIDC token caches, implement `initialize({ dataDir })`. Cake calls it after loading and before registering, on install, each start and each update. `dataDir` is a private (0700) backend directory, also passed as `dataDir` to `open` and `create`. It survives updates and removal. Throwing from `initialize` cancels the install or update.
+
 Read only the relevant guides:
 
 - [Capabilities](capabilities.md): required surface, delivery lifecycle, private SDK and cloud boundaries.
@@ -39,4 +41,4 @@ In a **new ordinary Project Session**, select the integration and its model or a
 
 ## Update or roll back
 
-Editing the source does not update Cake's approved copy. Retain the reviewed old artifact, check native data compatibility, finish active work, and warn that bound sessions become unavailable while removed. With user approval use Settings or `settings.integrations.remove` with `{"id":"your-id"}`, then install and approve the new file separately. Keep the same ID only for the same owner: it grants access to existing sessions. Confirm earlier history and a new turn. Roll back with the previous compatible artifact, never by switching the session to another integration.
+Editing the source does not update Cake's approved copy. Retain the reviewed old artifact and check native data and `dataDir` compatibility. With user approval use **Update** in Settings or `settings.integrations.update` with `{"id":"your-id"}`; pass `"path"` if the artifact moved. The new file must export the same ID. The user confirms the path, the new SHA-256 and how many active sessions will reconnect. Cake initializes the new instance before swapping it in, so a failure leaves the old one running. Bound sessions stay available; live ones close on the old instance, which is then disposed, and reopen on the new one. Confirm earlier history and a new turn. Roll back by updating to the previous compatible artifact, never by switching the session to another integration.

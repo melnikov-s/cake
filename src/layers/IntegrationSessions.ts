@@ -173,14 +173,18 @@ export const IntegrationSessionsLive = Layer.effect(
         // must be visible even while the failed caller's observation scope is alive.
         Effect.tapError(() => RcMap.invalidate(sessions, key)),
       );
+    // Counts retirements (removal or update) per integration. An open that raced one
+    // may hold the retired instance, so it fails and the next observation reopens.
+    const retired = new Map<string, number>();
     const sessions = yield* RcMap.make({
       lookup: Effect.fn("Integrations.retain")(function* (key: SessionKey) {
+        const generation = retired.get(key.integration) ?? 0;
         const scope = yield* Scope.fork(yield* Scope.Scope);
         const session = yield* open(key, () => acquireLease(key)).pipe(
           Effect.provideService(Scope.Scope, scope),
         );
-        if (!(yield* registry.has(key.integration)))
-          return yield* runtimeError("open", "Integration removed");
+        if ((retired.get(key.integration) ?? 0) !== generation)
+          return yield* runtimeError("open", "Integration removed or updated");
         const record = { key, session, scope };
         live.set(key.sessionId, record);
         yield* Scope.addFinalizer(
@@ -192,14 +196,22 @@ export const IntegrationSessionsLive = Layer.effect(
         return session;
       }),
     });
-    yield* registry.onRemove((id) =>
-      Effect.forEach(
-        [...live.values()].filter((row) => row.key.integration === id),
-        ({ scope, key }) =>
-          Scope.close(scope, Exit.void).pipe(Effect.andThen(RcMap.invalidate(sessions, key))),
-        { discard: true },
-      ),
-    );
+    const liveFor = (id: string) => [...live.values()].filter((row) => row.key.integration === id);
+    // Closing a session ends its observers' streams cleanly. On update the registry
+    // already holds the new instance, so observers reconnect to it.
+    yield* registry.attachSessions({
+      count: (id) => liveFor(id).length,
+      close: (id) =>
+        Effect.suspend(() => {
+          retired.set(id, (retired.get(id) ?? 0) + 1);
+          return Effect.forEach(
+            liveFor(id),
+            ({ scope, key }) =>
+              Scope.close(scope, Exit.void).pipe(Effect.andThen(RcMap.invalidate(sessions, key))),
+            { discard: true },
+          );
+        }),
+    });
     const acquire = Effect.fn("Integrations.acquire")(
       function* (options: CakeSessionRuntimeAcquireOptions) {
         const { runtime } = options;

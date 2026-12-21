@@ -1,16 +1,18 @@
 import { createHash } from "node:crypto";
-import { Context, Effect, FileSystem, Layer, Path, Schema, Semaphore } from "effect";
+import { Context, Effect, FileSystem, Layer, Option, Path, Schema, Semaphore } from "effect";
 import type {
   IntegrationPluginError,
   IntegrationPluginInfo,
+  UpdateIntegration,
 } from "../../../contracts/integrations/plugins";
+import type { CakeIntegration } from "../../../integration-sdk";
 import { atomicWriteFile } from "../../storage/internal/atomicFile";
 import { IntegrationRegistry } from "../IntegrationRegistry";
 import { failure, loadIntegration, pluginId } from "./loadIntegration";
 
 type Confirm = (title: string, message: string) => Effect.Effect<boolean, IntegrationPluginError>;
-type Change = (
-  value: string,
+type Change<Input> = (
+  value: Input,
   confirm: Confirm,
   onCommit?: () => void,
 ) => Effect.Effect<void, IntegrationPluginError>;
@@ -19,8 +21,10 @@ export class IntegrationPlugins extends Context.Service<
   IntegrationPlugins,
   {
     readonly list: () => Effect.Effect<readonly IntegrationPluginInfo[], IntegrationPluginError>;
-    readonly install: Change;
-    readonly remove: Change;
+    readonly install: Change<string>;
+    /** Re-approve the source and swap the running instance without unregistering it. */
+    readonly update: Change<UpdateIntegration>;
+    readonly remove: Change<string>;
   }
 >()("cake/services/integrations/plugins/IntegrationPlugins") {}
 
@@ -32,8 +36,29 @@ const approval = Schema.fromJsonString(
     fingerprint: Schema.NonEmptyString,
   }),
 );
+const trust =
+  "will run with full access to the Cake backend, including your files and credentials, now and on future starts.";
 
-export const IntegrationPluginsLive = (stateDirectory: string) =>
+/** Sessions receive the same private directory as `initialize`. */
+const withDataDir = (integration: CakeIntegration, dataDir: string): CakeIntegration => {
+  const { open, create } = integration;
+  return {
+    ...integration,
+    open: (request) => open({ ...request, dataDir }),
+    ...(create ? { create: (request) => create({ ...request, dataDir }) } : null),
+  };
+};
+const info = (integration: CakeIntegration, path: string): IntegrationPluginInfo => ({
+  id: integration.id,
+  name: integration.name,
+  ...(integration.capabilities ? { capabilities: integration.capabilities } : null),
+  builtin: false,
+  path,
+});
+
+/** `stateDirectory` holds approved snapshots; `dataDirectory` holds each integration's
+ * private writable `<id>` directory, which update and removal never delete. */
+export const IntegrationPluginsLive = (stateDirectory: string, dataDirectory: string) =>
   Layer.effect(
     IntegrationPlugins,
     Effect.gen(function* () {
@@ -49,29 +74,71 @@ export const IntegrationPluginsLive = (stateDirectory: string) =>
       const changes = yield* Semaphore.make(1);
       const installed = new Map<string, IntegrationPluginInfo>();
 
-      // A bad plugin cannot prevent Pi or other integrations from starting. Retain the
-      // failed registration so the user can remove it without losing session bindings.
-      const restore = Effect.fn("IntegrationPlugins.restore")(function* (id: string) {
-        const content = yield* fs.readFileString(file(id));
-        const saved = yield* Schema.decodeUnknownEffect(approval)(content).pipe(
-          Effect.mapError(() => failure(`Invalid integration file: ${file(id)}`)),
-        );
-        const source = yield* fs.readFileString(snapshot(id));
-        if (digest(source) !== saved.fingerprint)
-          return yield* failure(
-            `Integration ${id} differs from the approved source. Remove and reinstall it.`,
+      // Integrations may keep credentials here, so only the backend user may read it.
+      const provision = (id: string) => {
+        const dataDir = path.join(dataDirectory, id);
+        return fs
+          .makeDirectory(dataDir, { recursive: true, mode: 0o700 })
+          .pipe(
+            Effect.andThen(fs.chmod(dataDir, 0o700)),
+            Effect.as(dataDir),
+            Effect.mapError(failure),
           );
-        const integration = yield* loadIntegration(source);
-        if (integration.id !== id)
-          return yield* failure(`Expected integration ${id}, got ${integration.id}`);
-        yield* registry.register(integration);
-        installed.set(id, {
-          id,
-          name: integration.name,
-          builtin: false,
-          path: saved.path,
-          ...(integration.capabilities ? { capabilities: integration.capabilities } : null),
-        });
+      };
+      /** A loaded instance that will not be registered. */
+      const discard = (integration: CakeIntegration) =>
+        Effect.tryPromise(async () => integration.dispose?.()).pipe(Effect.ignore);
+      /** Runs between load and registration on install, start and update. */
+      const prepare = Effect.fn("IntegrationPlugins.prepare")(function* (
+        integration: CakeIntegration,
+      ) {
+        const dataDir = yield* provision(integration.id);
+        const initialize = integration.initialize;
+        if (initialize)
+          yield* Effect.tryPromise({
+            try: async () => initialize({ dataDir }),
+            catch: (error) =>
+              failure(
+                `Integration ${integration.id} failed to initialize: ${error instanceof Error ? error.message : String(error)}`,
+              ),
+          }).pipe(Effect.tapError(() => discard(integration)));
+        return withDataDir(integration, dataDir);
+      });
+
+      // A bad plugin cannot prevent Pi or other integrations from starting. Retain the
+      // failed registration so the user can remove or update it without losing session bindings.
+      const restore = Effect.fn("IntegrationPlugins.restore")(function* (id: string) {
+        let sourcePath: string | undefined;
+        yield* Effect.gen(function* () {
+          const content = yield* fs.readFileString(file(id));
+          const saved = yield* Schema.decodeUnknownEffect(approval)(content).pipe(
+            Effect.mapError(() => failure(`Invalid integration file: ${file(id)}`)),
+          );
+          sourcePath = saved.path;
+          const source = yield* fs.readFileString(snapshot(id));
+          if (digest(source) !== saved.fingerprint)
+            return yield* failure(
+              `Integration ${id} differs from the approved source. Update or reinstall it.`,
+            );
+          const integration = yield* loadIntegration(source);
+          if (integration.id !== id)
+            return yield* failure(`Expected integration ${id}, got ${integration.id}`);
+          const ready = yield* prepare(integration);
+          yield* registry.register(ready).pipe(Effect.tapError(() => discard(ready)));
+          installed.set(id, info(integration, saved.path));
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              installed.set(id, {
+                id,
+                name: id,
+                builtin: false,
+                ...(sourcePath ? { path: sourcePath } : null),
+                error: error.message,
+              });
+            }),
+          ),
+        );
       });
       const files = yield* fs.readDirectory(approvals).pipe(
         Effect.catch((error) =>
@@ -84,13 +151,7 @@ export const IntegrationPluginsLive = (stateDirectory: string) =>
           if (!name.endsWith(".json")) continue;
           const id = name.slice(0, -5);
           if (!Schema.is(pluginId)(id) || id === "pi") continue;
-          yield* restore(id).pipe(
-            Effect.catch((error) =>
-              Effect.sync(() => {
-                installed.set(id, { id, name: id, builtin: false, error: error.message });
-              }),
-            ),
-          );
+          yield* restore(id);
         }
       }
 
@@ -108,53 +169,123 @@ export const IntegrationPluginsLive = (stateDirectory: string) =>
         ];
       }, changes.withPermit);
 
+      // Approval applies to exactly these bytes, even if an editor replaces the file
+      // while the user decides. Never evaluate code to populate the prompt.
+      const read = Effect.fn("IntegrationPlugins.read")(function* (sourcePath: string) {
+        if (!path.isAbsolute(sourcePath) || path.extname(sourcePath) !== ".ts")
+          return yield* failure("Choose an absolute path to a TypeScript (.ts) integration.");
+        const stat = yield* fs.stat(sourcePath).pipe(Effect.mapError(failure));
+        if (stat.type !== "File") return yield* failure("Choose a regular TypeScript file.");
+        const source = yield* fs.readFileString(sourcePath).pipe(Effect.mapError(failure));
+        return { source, fingerprint: digest(source) };
+      });
+      const record = (sourcePath: string, fingerprint: string) =>
+        Schema.encodeEffect(approval)({ version: 1, path: sourcePath, fingerprint }).pipe(
+          Effect.mapError(failure),
+        );
+
       const install = Effect.fn("IntegrationPlugins.install")(function* (
         sourcePath: string,
         confirm: Confirm,
         onCommit?: () => void,
       ) {
         if (files._tag === "Failure") return yield* files.failure;
-        if (!path.isAbsolute(sourcePath) || path.extname(sourcePath) !== ".ts")
-          return yield* failure("Choose an absolute path to a TypeScript (.ts) integration.");
-        const stat = yield* fs.stat(sourcePath).pipe(Effect.mapError(failure));
-        if (stat.type !== "File") return yield* failure("Choose a regular TypeScript file.");
-        // Approval applies to exactly these bytes, even if an editor replaces the file
-        // while the user decides. Never evaluate code to populate the prompt.
-        const source = yield* fs.readFileString(sourcePath).pipe(Effect.mapError(failure));
-        const fingerprint = digest(source);
+        const { source, fingerprint } = yield* read(sourcePath);
         if (
           !(yield* confirm(
             "Install integration?",
-            `Only install code you trust. This file will run with full access to the Cake backend, including your files and credentials, now and on future starts.\n\n${JSON.stringify(sourcePath)}\nSHA-256: ${fingerprint}`,
+            `Only install code you trust. This file ${trust}\n\n${JSON.stringify(sourcePath)}\nSHA-256: ${fingerprint}`,
           ))
         )
           return yield* failure("Integration installation was not approved.");
         const integration = yield* loadIntegration(source);
-        const { id, name, capabilities } = integration;
-        const content = yield* Schema.encodeEffect(approval)({
-          version: 1,
-          path: sourcePath,
-          fingerprint,
-        }).pipe(Effect.mapError(failure));
+        const { id } = integration;
+        const content = yield* record(sourcePath, fingerprint);
         yield* changes.withPermit(
           Effect.gen(function* () {
             if (id === "pi" || installed.has(id) || (yield* registry.has(id)))
               return yield* failure(`Integration ${id} is already installed.`);
-            yield* atomicWriteFile(fs, path, snapshot(id), source, (_, cause) => failure(cause));
-            yield* atomicWriteFile(fs, path, file(id), content, (_, cause) => failure(cause));
-            yield* registry.register(integration).pipe(
-              Effect.mapError(failure),
-              Effect.tapError(() => fs.remove(file(id)).pipe(Effect.mapError(failure))),
+            const ready = yield* prepare(integration);
+            yield* Effect.gen(function* () {
+              yield* atomicWriteFile(fs, path, snapshot(id), source, (_, cause) => failure(cause));
+              yield* atomicWriteFile(fs, path, file(id), content, (_, cause) => failure(cause));
+              yield* registry.register(ready).pipe(
+                Effect.mapError(failure),
+                Effect.tapError(() => fs.remove(file(id)).pipe(Effect.mapError(failure))),
+              );
+              installed.set(id, info(integration, sourcePath));
+              onCommit?.();
+            }).pipe(
+              Effect.tapError(() => discard(ready)),
+              Effect.uninterruptible,
             );
-            installed.set(id, {
-              id,
-              name,
-              ...(capabilities ? { capabilities } : null),
-              builtin: false,
-              path: sourcePath,
-            });
-            onCommit?.();
-          }).pipe(Effect.uninterruptible),
+          }),
+        );
+      });
+
+      const update = Effect.fn("IntegrationPlugins.update")(function* (
+        { id, path: requested }: UpdateIntegration,
+        confirm: Confirm,
+        onCommit?: () => void,
+      ) {
+        if (files._tag === "Failure") return yield* files.failure;
+        const entry = installed.get(id);
+        if (!entry) return yield* failure(`Integration ${id} is built in or not installed.`);
+        const sourcePath = requested ?? entry.path;
+        if (!sourcePath)
+          return yield* failure(`Integration ${id} has no recorded source. Choose its .ts file.`);
+        const { source, fingerprint } = yield* read(sourcePath);
+        const active = yield* registry.activeSessions(id);
+        const reconnect = active
+          ? `\n\n${active} active session${active === 1 ? "" : "s"} will reconnect.`
+          : "";
+        if (
+          !(yield* confirm(
+            "Update integration?",
+            `Only install code you trust. This file replaces ${id} and ${trust}${reconnect}\n\n${JSON.stringify(sourcePath)}\nSHA-256: ${fingerprint}`,
+          ))
+        )
+          return yield* failure("Integration update was not approved.");
+        // Nothing below may touch the running instance until the new one is ready.
+        const next = yield* loadIntegration(source);
+        if (next.id !== id)
+          return yield* failure(
+            `Expected integration ${id}, got ${next.id}. Install a different ID separately.`,
+          );
+        const content = yield* record(sourcePath, fingerprint);
+        yield* changes.withPermit(
+          Effect.gen(function* () {
+            if (installed.get(id) !== entry)
+              return yield* failure(`Integration ${id} has changed. Check the list again.`);
+            const ready = yield* prepare(next);
+            yield* Effect.gen(function* () {
+              const previous = yield* fs.readFileString(snapshot(id)).pipe(Effect.option);
+              const write = (target: string, value: string) =>
+                atomicWriteFile(fs, path, target, value, (_, cause) => failure(cause));
+              yield* write(snapshot(id), source);
+              // Keep the old snapshot paired with its still-valid approval.
+              yield* write(file(id), content).pipe(
+                Effect.tapError(() =>
+                  Option.isSome(previous)
+                    ? write(snapshot(id), previous.value).pipe(Effect.ignore)
+                    : Effect.void,
+                ),
+              );
+            }).pipe(
+              Effect.tapError(() => discard(ready)),
+              Effect.uninterruptible,
+            );
+            installed.set(id, info(next, sourcePath));
+            // The swap commits before old sessions close and the old instance is
+            // disposed. A disposal failure is reported, never rolled back.
+            yield* registry
+              .replace(ready)
+              .pipe(
+                Effect.mapError(failure),
+                Effect.ensuring(Effect.sync(() => onCommit?.())),
+                Effect.uninterruptible,
+              );
+          }),
         );
       });
 
@@ -169,7 +300,7 @@ export const IntegrationPluginsLive = (stateDirectory: string) =>
         if (
           !(yield* confirm(
             "Remove integration?",
-            `Sessions using ${id} will be unavailable until you reinstall it. Cake keeps their metadata and does not delete native history.`,
+            `Sessions using ${id} will be unavailable until you reinstall it. Cake keeps their metadata, its data directory and native history.`,
           ))
         )
           return yield* failure("Integration removal was not approved.");
@@ -194,6 +325,6 @@ export const IntegrationPluginsLive = (stateDirectory: string) =>
           }).pipe(Effect.uninterruptible),
         );
       });
-      return IntegrationPlugins.of({ list, install, remove });
+      return IntegrationPlugins.of({ list, install, update, remove });
     }),
   );

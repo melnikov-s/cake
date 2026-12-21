@@ -680,6 +680,39 @@ describe("Integration settings and project sessions", () => {
     expect(models).not.toHaveBeenCalled();
   });
 
+  it("updates an installed integration in place from its recorded source without making sessions unavailable", async () => {
+    const user = userEvent.setup();
+    const installed = { ...plugin, path: "/trusted.ts" };
+    const update = vi
+      .fn<Client["integrationPlugins"]["update"]>()
+      .mockRejectedValueOnce(new Error("Integration update was not approved."))
+      .mockResolvedValueOnce([pi, { ...installed, name: "Scripted v2" }]);
+    using f = createRendererStoreFixture({
+      projects: [project],
+      sessions: [bound],
+      client: { integrationPlugins: { list: async () => [pi, installed], update } },
+    });
+    const { root } = f;
+    await root.initialize();
+    const directory = root.modelCatalogStore.integrations;
+    root.settingsStore.selectPage("integrations");
+    root.navigationStore.showSettings();
+    using _view = unmountOnDispose(render(<SettingsPage settings={root.settingsStore} />));
+    const button = await screen.findByRole("button", { name: "Update scripted" });
+    expect(screen.queryByRole("button", { name: "Update pi" })).toBeNull();
+    await user.click(button);
+    expect(await screen.findByText("Integration update was not approved.")).toBeTruthy();
+    expect(update).toHaveBeenCalledWith(
+      { id: plugin.id },
+      expect.objectContaining({ signal: expect.anything() }),
+    );
+    expect(directory.available(plugin.id)?.name).toBe("Scripted");
+    await user.click(button);
+    await waitFor(() => expect(directory.available(plugin.id)?.name).toBe("Scripted v2"));
+    expect(screen.queryByText("Integration update was not approved.")).toBeNull();
+    expect(root.projectWorkbenchStore.integrationUnavailable(bound.sessionId)).toBe(false);
+  });
+
   it("keeps model identities and capabilities separate, refuses in-place switches and leaves Stop available", async () => {
     const apply = vi.fn<Client["sessionChats"]["applyConfiguration"]>();
     using f = createRendererStoreFixture({
