@@ -1,5 +1,6 @@
 import { expectPiProjection } from "../helpers/expectPiProjection";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { defineDoc } from "@earendil-works/pi-durable";
 import { MEMORY_SUMMARY_ATTEMPTS } from "../../src/contracts/cake-chats/memory-blocker";
 import { durableArchiveRecallInstructions } from "../../src/services/pi-durable/durable-archive-recall";
 import { backendAgentTools } from "../../src/contracts/application/backend-agent-tools";
@@ -3318,7 +3319,7 @@ it("keeps the Project Chat topic directory append-only between resets and recall
           source.entryId,
           offset,
           maxChars,
-        ),
+        ).pipe(Effect.catch(() => Effect.succeed(undefined))),
         { signal },
       ),
   );
@@ -3564,10 +3565,21 @@ it("keeps the Project Chat topic directory append-only between resets and recall
     call("topics_list", "list", {}),
     call("topics_search", "shared", { topicId: topicB, query: "Caldera adapter timeout" }),
     call("topics_search", "noncontiguous", { topicId: topicA, query: "Recalled originals" }),
+    call("topic_history", "ordered", { topicId: topicA, sessionId: scope.sessionId }),
   ]);
   expect(JSON.parse(replayed.list ?? "").topics).toHaveLength(2);
   expect(replayed.shared).toContain(externalRef);
   expect(replayed.noncontiguous).toContain("Recalled the originals.");
+  const ordered = JSON.parse(replayed.ordered ?? "").passages;
+  expect(ordered.map(({ role }: { role: string }) => role)).toEqual([
+    "user",
+    "assistant",
+    "user",
+    "assistant",
+  ]);
+  expect(ordered[0].entryId).toBe(firstId);
+  expect(ordered[1].text).toContain("17 minutes");
+  expect(ordered[2].text).toBe("Return to Borealis");
   externalAccessible = false;
   const hidden = await tools("Check the external link after permissions changed", [
     call("topic_history", "read-denied", { topicId: topicA, ref: externalRef }),
@@ -3611,6 +3623,28 @@ it("keeps the Project Chat topic directory append-only between resets and recall
   expect(sideRequest).toContain("only available in its owning Project Chat");
   expect(sideRequest).not.toContain(externalRef);
   await side.close();
+
+  // Fault injection in the disposable Pi fixture only: a same-ID replacement
+  // can no longer be presented as evidence for a stale FTS hit.
+  externalAccessible = true;
+  const nativeFile = native.getSessionFile();
+  if (!nativeFile) throw new Error("Missing native fixture transcript");
+  const nativeOriginal = await readFile(nativeFile, "utf8");
+  expect(nativeOriginal).toContain("41 seconds");
+  await writeFile(nativeFile, nativeOriginal.replace("41 seconds", "23 seconds"));
+  const changed = await tools("Check a replaced original", [
+    call("topics_search", "changed-search", { topicId: topicB, query: "Caldera timeout 41" }),
+    call("topic_history", "changed-exact", { topicId: topicB, ref: externalRef }),
+  ]);
+  expect(changed["changed-search"]).not.toContain(externalRef);
+  expect(changed["changed-exact"]).toContain("23 seconds");
+  await rm(nativeFile);
+  const missing = await tools("Check a missing original", [
+    call("topics_search", "missing-search", { topicId: topicB, query: "Caldera timeout 41" }),
+    call("topic_history", "missing-exact", { topicId: topicB, ref: externalRef }),
+  ]);
+  expect(missing["missing-search"]).not.toContain(externalRef);
+  expect(missing["missing-exact"]).toContain("not available in this topic");
   await chat.close();
   chat = await f.open(undefined, undefined, {
     sessionId: projectChatSessionId("/another-project"),
@@ -3624,18 +3658,27 @@ it("keeps the Project Chat topic directory append-only between resets and recall
   expect(JSON.parse(another["search-other"] ?? "").passages).toEqual([]);
 });
 
-it("shows all 50 active topics without a lookup and omits titles only at the actual request limit", async () => {
+it("shows all 50 active topics without a lookup and recovers partial coverage across warm turns and restart", async () => {
   const f = await fixture();
   f.warmCache();
+  const openEngine = durableChatEngine.openDurableChatEngine;
+  const captured = Promise.withResolvers<Awaited<ReturnType<typeof openEngine>>>();
+  vi.spyOn(durableChatEngine, "openDurableChatEngine").mockImplementationOnce(async (options) => {
+    const engine = await openEngine(options);
+    captured.resolve(engine);
+    return engine;
+  });
   let limit = 80_000;
-  const { runtime } = await f.open(undefined, undefined, {
+  const scope = {
     sessionId: projectChatSessionId(f.directory),
     sessionDir: join(f.directory, "topic-directory"),
     cakeChatMemory: {
       preferences: () => ({ instructions: "", memoryViewBytes: 1_200, contextLimitTokens: limit }),
       summarize: async () => "Earlier subjects remain accessible in originals.",
     },
-  });
+  };
+  let chat = await f.open(undefined, undefined, scope);
+  let { runtime } = chat;
   const titles = Array.from(
     { length: 50 },
     (_, i) => `Topic ${i + 1}: maintenance planning for the validation subsystem`,
@@ -3703,7 +3746,8 @@ it("shows all 50 active topics without a lookup and omits titles only at the act
     limit = status.systemTokens + 440;
     await runtime.prompt("Continue within a much smaller context", "prompt", []);
     const tight = f.requests.at(-1)!.messages;
-    const trim = (await runtime.snapshot()).usage?.cakeChatContext?.lastSummary;
+    const tightStatus = (await runtime.snapshot()).usage?.cakeChatContext;
+    const trim = tightStatus?.lastSummary;
     expect(trim?.reason).toBe("limit");
     const blocks = topicDirectory(tight);
     expect(blocks).toHaveLength(1);
@@ -3736,12 +3780,97 @@ it("shows all 50 active topics without a lookup and omits titles only at the act
       trim.afterTokens + estimateTextTokens(expanded) - estimateTextTokens(reset.content),
     ).toBeGreaterThanOrEqual(limit);
 
+    // Older builds persisted the head and full revision but not missing IDs.
+    // Reproduce that stored state without changing the head or the warm clock.
+    const oldBoundary = defineDoc<{ topicMissing?: string[] }>({
+      kind: "cake.chat-run-boundary",
+      version: 1,
+      scope: "conversation",
+      history: "latest",
+      fork: "initial",
+      checkpointWhen: () => false,
+      initial: () => ({}),
+    });
+    const engine = await captured.promise;
+    await engine.root.commit(async (tx) => {
+      const boundary = await tx.doc(oldBoundary, engine.root.id);
+      expect(boundary.topicMissing).toHaveLength(overflow.omittedActive);
+      delete boundary.topicMissing;
+    }, BACKGROUND_CONTEXT);
+
+    if (!tightStatus) throw new Error("Missing context accounting after reset");
+    limit = tightStatus.totalTokens + 230;
+    await runtime.prompt("Continue with a little more room while warm", "prompt", []);
+    const partial = f.requests.at(-1)!.messages;
+    expect(partial.slice(0, tight.length)).toEqual(tight);
+    const firstReveal = topicDirectory(partial).at(-1);
+    expect(firstReveal.revealedActive.length).toBeGreaterThan(0);
+    expect(firstReveal.omittedActive).toBeGreaterThan(2);
+    expect(firstReveal.revealedActive).toEqual(
+      topics.slice(overflow.active.length, 34 - firstReveal.omittedActive),
+    );
+
+    // The restored runtime still owns the same warm head and its undisplayed IDs.
+    await chat.close();
+    chat = await f.open(undefined, undefined, scope);
+    runtime = chat.runtime;
+    const [laterResolved, laterReopened] = topics.slice(32, 34);
+    if (!laterResolved || !laterReopened) throw new Error("Expected two omitted targets");
+    const lifecycle = [
+      [laterResolved.id, "resolved"],
+      [laterReopened.id, "resolved"],
+      [laterReopened.id, "active"],
+    ] as const;
+    const lifecycleRound = f.requests.length + 1;
+    f.answer((round) =>
+      round === lifecycleRound
+        ? durableAnswer(
+            "",
+            lifecycle.map(([id, state], index) => ({
+              type: "toolCall",
+              id: `late-state-${index}`,
+              name: "topic_set_state",
+              arguments: { topicId: id, state },
+            })),
+          )
+        : durableAnswer("Updated the requested topics."),
+    );
+    await runtime.prompt("Resolve two omitted topics and reopen only the second", "prompt", []);
+    const beforeRecovery = f.requests.at(-1)!.messages;
+    expect(beforeRecovery.slice(0, partial.length)).toEqual(partial);
+    const knownBefore = topicDirectory(beforeRecovery).flatMap(
+      (block) => block.active ?? block.revealedActive ?? [],
+    );
+    expect(knownBefore).not.toContainEqual(laterResolved);
+    expect(knownBefore).not.toContainEqual(laterReopened);
+
     limit = 80_000;
+    f.answer(() => durableAnswer("Continuing."));
+    await runtime.prompt("Continue once context headroom returns while warm", "prompt", []);
+    const recovered = f.requests.at(-1)!.messages;
+    expect(recovered.slice(0, beforeRecovery.length)).toEqual(beforeRecovery);
+    const recovery = topicDirectory(recovered).at(-1);
+    expect(recovery).toMatchObject({
+      changes: [
+        { ...laterResolved, change: "resolved" },
+        { ...laterReopened, change: "reopened" },
+      ],
+      omittedActive: 0,
+    });
+    const finalActive = [...knownBefore, ...(recovery.revealedActive ?? []), laterReopened];
+    expect(finalActive).toHaveLength(33);
+    expect(new Set(finalActive.map(({ id }) => id)).size).toBe(33);
+    expect(finalActive).toEqual(
+      expect.arrayContaining(topics.slice(0, 34).filter(({ id }) => id !== laterResolved.id)),
+    );
+    await runtime.prompt("Continue again without any topic changes", "prompt", []);
+    expect(topicDirectory(f.requests.at(-1)!.messages)).toEqual(topicDirectory(recovered));
+
     clock.mockReturnValue(now + 40 * 60_000);
-    await runtime.prompt("Continue once context headroom returns", "prompt", []);
+    await runtime.prompt("Continue after the next cache expiry", "prompt", []);
     expect(topicDirectory(f.requests.at(-1)!.messages)).toEqual([
       expect.objectContaining({
-        active: topics.slice(0, 34),
+        active: [currentTopic, laterReopened, ...topics.slice(1, 32)],
         currentTopicId: currentTopic.id,
         omittedActive: 0,
       }),

@@ -689,12 +689,23 @@ registry. `topics_search` uses BM25 over bounded overlapping passages and return
 exact refs plus offsets in the visible dialogue projection. Search can filter to
 one topic across linked sessions or cover the project's topics, including ones
 that are resolved. `topics_list`, `topic_sessions`, and `topic_history` expose a
-bounded directory, linked sessions and exact originals. No matching result is
-not proof of absence: coverage is explicit, lexical, and capped at the first
-32,000 UTF-16 units per original. Page original reads beyond that cap if needed.
+bounded directory, linked sessions and exact originals. History groups by session
+ID and preserves Pi entry order inside each session, regardless of link order or
+message timestamps. No matching result is not proof of absence: coverage is
+explicit, lexical, and capped at the first 32,000 UTF-16 units per original.
+Page original reads beyond that cap if needed.
+
 This corpus excludes tool/reasoning/attachment content and automatic inputs;
 external source access is checked against current project ownership and private
 session/recipient policy before retrieval. It is not a new browsing permission.
+Search re-reads the original and omits missing or inaccessible sources. New
+postings store a passage length and fingerprint, not a second body, so a passage
+changed out of band under the same ID is also suppressed rather than returned
+for a stale match. Legacy prototype postings have no fingerprint and can rank
+live passages using old terms. Stale postings and explicit links are not pruned:
+they may affect ranking or use search candidate slots, and replacement text is
+not indexed under the same ID. Normal Pi edits create new originals; link those
+explicitly rather than silently transferring the old membership.
 
 Topic activity is independent of to-do status. `topic_set_state` explicitly resolves
 or reopens a topic. Historical search, links and originals survive either state.
@@ -702,10 +713,15 @@ A reset supplies all active topic IDs and titles that fit the request, with the
 current topic first and no fixed topic count. Up to four recent exact excerpts
 use only the room left after the complete directory. If the request cannot fit
 every topic, it reports the omitted count; page `topics_list {state:"active"}`
-for the rest. Between resets the next input appends only changed topics and
-current-topic selection, preserving the cached prefix. Changes that cannot fit
-remain pending; a new reset folds them into the active-only directory. Looking
-up or discussing a resolved topic does not reopen it.
+for the rest. Between resets the next input appends only changed topics,
+current-topic selection, and previously omitted active IDs/titles as space
+returns, preserving the cached prefix. Directory coverage and lifecycle revision
+persist separately: an omitted topic stays pending across a restart, and an
+explicit resolve or reopen is applied before any reveal. Changes that cannot fit
+remain pending; a new reset folds them into the active-only directory. Earlier
+partial heads without coverage metadata recover from their committed directory
+and lifecycle blocks, not from inferred summaries. Looking up or discussing a
+resolved topic does not reopen it.
 
 The directory uses durable metadata and originals, not inferred summary text.
 Automatic cache, limit and overflow resets keep a ready OptMem view if it does

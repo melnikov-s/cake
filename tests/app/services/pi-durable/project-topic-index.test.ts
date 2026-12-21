@@ -8,19 +8,25 @@ import {
   type TopicOriginal,
 } from "../../../../src/services/pi-durable/project-topic-index";
 
-const original = (sessionId: string, entryId: string, text: string): TopicOriginal => ({
+const original = (
+  sessionId: string,
+  entryId: string,
+  text: string,
+  position = Number(entryId) || 1,
+): TopicOriginal => ({
   sessionId,
   entryId,
   text,
   role: "assistant",
   timestamp: "2026-01-01T00:00:00Z",
+  position,
 });
 
 it("persists shared and noncontiguous original links, BM25 ranks real passages, and excludes denied sessions before selecting", async () => {
   const dir = await mkdtemp(join(tmpdir(), "cake-topic-fts-"));
   const path = join(dir, "project-topics.sqlite");
   try {
-    const first = openProjectTopicIndex(path);
+    const first = openProjectTopicIndex(path, "chat");
     try {
       first.sync(
         ["topic-3", "topic-40"],
@@ -64,17 +70,26 @@ it("persists shared and noncontiguous original links, BM25 ranks real passages, 
         "topic-40",
         original("worker", "d1", "Already indexed, don't duplicate or replace the original"),
       );
+      first.link("topic-3", original("chat", "11", "An early reply indexed after later inputs."));
+      first.link("topic-3", original("worker", "z0", "An earlier native entry, linked second.", 0));
     } finally {
       first.close();
     }
-    const reopened = openProjectTopicIndex(path);
+    const reopened = openProjectTopicIndex(path, "chat");
     const allowed = ["chat", "worker"];
     try {
       expect(reopened.through()).toBe(102);
       expect(reopened.topicSessions("topic-3", allowed, "", 10)).toEqual(["chat", "worker"]);
-      expect(reopened.history("topic-3", allowed, "chat", 0, 10).map((row) => row.entryId)).toEqual(
-        ["3", "91"],
-      );
+      const firstPage = reopened.history("topic-3", allowed, "chat", 0, 2);
+      expect(firstPage.map((row) => row.entryId)).toEqual(["3", "11"]);
+      expect(
+        reopened
+          .history("topic-3", allowed, "chat", firstPage[1]!.id, 10)
+          .map((row) => row.entryId),
+      ).toEqual(["91"]);
+      expect(
+        reopened.history("topic-3", allowed, "worker", 0, 10).map((row) => row.entryId),
+      ).toEqual(["z0", "d1"]);
       expect(
         reopened.search("What is the Borealis rollback grace window?", "topic-3", allowed, 1)[0]
           ?.entryId,

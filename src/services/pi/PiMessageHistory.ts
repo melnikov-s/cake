@@ -52,19 +52,22 @@ export const readTopicDialogue = Effect.fn("PiMessageHistory.readTopicDialogue")
 ) {
   const manager = yield* openOriginal(target);
   if (manager.getSessionId() !== target.sessionId) return;
-  const entry = manager.getEntry(entryId);
+  const originals = manager.getEntries();
+  const position = originals.findIndex((item) => item.id === entryId);
+  const entry = originals[position];
   if (entry?.type !== "message") return;
   const role = entry.message.role;
   if (role !== "assistant" && role !== "user") return;
   const text = topicDialogue(
     entry.message,
-    role === "user" ? internalInputOrigins(manager.getEntries()).get(entry.id) : undefined,
+    role === "user" ? internalInputOrigins(originals).get(entry.id) : undefined,
   );
   if (text === undefined) return;
   const page = text.slice(offset, offset + maxChars);
   return {
     role,
     timestamp: entry.timestamp,
+    position,
     text: page,
     offset,
     totalChars: text.length,

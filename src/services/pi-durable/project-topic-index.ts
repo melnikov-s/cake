@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { messageReference } from "../../contracts/conversations/message-reference";
 
@@ -9,12 +10,15 @@ export interface TopicSource {
 export interface TopicOriginal extends TopicSource {
   role: "user" | "assistant";
   timestamp: string;
+  /** Original Pi entry order, independent of timestamps and link/index order. */
+  position: number;
   text: string;
 }
 
 export interface TopicPage {
   role: TopicOriginal["role"];
   timestamp: string;
+  position: number;
   text: string;
   offset: number;
   totalChars: number;
@@ -35,6 +39,7 @@ export interface ProjectTopicSources {
 export const topicIndexChars = 32_000;
 const chunkChars = 540;
 const stride = 420;
+const passageFingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
 const stopwords = new Set(
   "a an and are as at be by did do does for from had has have how i in is it me of on or our the to use was we were what when where which who why will with would you".split(
     " ",
@@ -53,7 +58,7 @@ function matchExpression(query: string) {
 
 /** App-owned links and derived token postings, never a second readable transcript.
  * Keep the original identity separate from topic membership: one posting can belong to many topics. */
-export function openProjectTopicIndex(path: string) {
+export function openProjectTopicIndex(path: string, rootSessionId: string) {
   const db = new DatabaseSync(path);
   try {
     db.exec(`
@@ -64,6 +69,9 @@ export function openProjectTopicIndex(path: string) {
         id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, entry_id TEXT NOT NULL,
         UNIQUE (session_id, entry_id)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS source_order (
+        source_id INTEGER PRIMARY KEY REFERENCES sources(id), position INTEGER NOT NULL
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS topic_links (
         topic_id TEXT NOT NULL REFERENCES topics(id), source_id INTEGER NOT NULL REFERENCES sources(id),
         PRIMARY KEY (topic_id, source_id)
@@ -71,6 +79,9 @@ export function openProjectTopicIndex(path: string) {
       CREATE INDEX IF NOT EXISTS topics_by_source ON topic_links(source_id, topic_id);
       CREATE TABLE IF NOT EXISTS passages (
         id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id), start INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS passage_proofs (
+        id INTEGER PRIMARY KEY REFERENCES passages(id), chars INTEGER NOT NULL, fingerprint TEXT NOT NULL
       ) STRICT;
       CREATE VIRTUAL TABLE IF NOT EXISTS topic_fts USING fts5(body, content='', tokenize='unicode61');
       CREATE TABLE IF NOT EXISTS progress (
@@ -96,10 +107,17 @@ export function openProjectTopicIndex(path: string) {
     "INSERT INTO sources(session_id, entry_id) VALUES (?, ?) RETURNING id",
   );
   const getSource = db.prepare("SELECT id FROM sources WHERE session_id = ? AND entry_id = ?");
+  const putOrder = db.prepare(`
+    INSERT INTO source_order(source_id, position) VALUES (?, ?)
+    ON CONFLICT(source_id) DO UPDATE SET position = excluded.position
+  `);
   const putPassage = db.prepare(
     "INSERT INTO passages(source_id, start) VALUES (?, ?) RETURNING id",
   );
   const putText = db.prepare("INSERT INTO topic_fts(rowid, body) VALUES (?, ?)");
+  const putProof = db.prepare(
+    "INSERT INTO passage_proofs(id, chars, fingerprint) VALUES (?, ?, ?)",
+  );
   const putLink = db.prepare(
     "INSERT OR IGNORE INTO topic_links(topic_id, source_id) VALUES (?, ?)",
   );
@@ -118,11 +136,28 @@ export function openProjectTopicIndex(path: string) {
     SELECT DISTINCT s.session_id AS sessionId FROM topic_links l JOIN sources s ON s.id = l.source_id
     WHERE l.topic_id = ? AND ${scope} AND s.session_id > ? ORDER BY s.session_id LIMIT ?
   `);
-  const history = db.prepare(`
+  const unorderedExternal = db.prepare(`
     SELECT s.id, s.session_id AS sessionId, s.entry_id AS entryId
-    FROM topic_links l JOIN sources s ON s.id = l.source_id
-    WHERE l.topic_id = ? AND ${scope} AND (? IS NULL OR s.session_id = ?) AND s.id > ?
-    ORDER BY s.id LIMIT ?
+    FROM topic_links l JOIN sources s ON s.id = l.source_id LEFT JOIN source_order o ON o.source_id = s.id
+    WHERE o.source_id IS NULL AND s.session_id <> ? AND l.topic_id = ? AND ${scope}
+      AND (? IS NULL OR s.session_id = ?)
+    ORDER BY s.id
+  `);
+  const history = db.prepare(`
+    WITH eligible AS (
+      SELECT s.id, s.session_id AS sessionId, s.entry_id AS entryId,
+        coalesce(o.position, cast(s.entry_id AS INTEGER)) AS position
+      FROM topic_links l JOIN sources s ON s.id = l.source_id LEFT JOIN source_order o ON o.source_id = s.id
+      WHERE (o.source_id IS NOT NULL OR s.session_id = ?) AND l.topic_id = ? AND ${scope}
+        AND (? IS NULL OR s.session_id = ?)
+    ), anchor AS (
+      SELECT sessionId, position, entryId FROM eligible WHERE id = ?
+    )
+    SELECT id, sessionId, entryId FROM eligible e
+    WHERE ? = 0 OR EXISTS (
+      SELECT 1 FROM anchor a WHERE (e.sessionId, e.position, e.entryId) > (a.sessionId, a.position, a.entryId)
+    )
+    ORDER BY sessionId, position, entryId LIMIT ?
   `);
   const linked = db.prepare(`
     SELECT 1 FROM topic_links l JOIN sources s ON s.id = l.source_id
@@ -130,14 +165,15 @@ export function openProjectTopicIndex(path: string) {
   `);
   const search = db.prepare(`
     WITH ranked AS MATERIALIZED (
-      SELECT s.id, s.session_id AS sessionId, s.entry_id AS entryId, p.start, bm25(topic_fts) AS rank
+      SELECT s.id, s.session_id AS sessionId, s.entry_id AS entryId, p.start, proof.chars, proof.fingerprint, bm25(topic_fts) AS rank
       FROM topic_fts JOIN passages p ON p.id = topic_fts.rowid JOIN sources s ON s.id = p.source_id
+        LEFT JOIN passage_proofs proof ON proof.id = p.id
       WHERE topic_fts MATCH ? AND ${scope}
         AND (? IS NULL OR EXISTS(SELECT 1 FROM topic_links WHERE topic_id = ? AND source_id = s.id))
     ), best AS (
       SELECT *, row_number() OVER (PARTITION BY id ORDER BY rank, start) AS passage FROM ranked
     )
-    SELECT id, sessionId, entryId, start FROM best WHERE passage = 1
+    SELECT id, sessionId, entryId, start, chars, fingerprint FROM best WHERE passage = 1
     ORDER BY rank, id DESC LIMIT ?
   `);
   const sourceId = (record: Record<string, SQLOutputValue> | undefined) => {
@@ -148,11 +184,14 @@ export function openProjectTopicIndex(path: string) {
     const { sessionId, entryId, text } = original;
     const existing = getSource.get(sessionId, entryId);
     const id = sourceId(existing ?? putSource.get(sessionId, entryId));
+    putOrder.run(id, original.position);
     if (!existing) {
       const bounded = text.slice(0, topicIndexChars);
       for (let start = 0; start < bounded.length; start += stride) {
         const row = sourceId(putPassage.get(id, start));
-        putText.run(row, bounded.slice(start, start + chunkChars));
+        const passage = bounded.slice(start, start + chunkChars);
+        putText.run(row, passage);
+        putProof.run(row, passage.length, passageFingerprint(passage));
         if (start + chunkChars >= bounded.length) break;
       }
     }
@@ -203,6 +242,20 @@ export function openProjectTopicIndex(path: string) {
         .all(topicId, JSON.stringify(allowed), after, limit)
         .flatMap((row) => (typeof row.sessionId === "string" ? [row.sessionId] : []));
     },
+    unorderedExternal(topicId: string, allowed: readonly string[], sessionId: string | null) {
+      return sources(
+        unorderedExternal.all(
+          rootSessionId,
+          topicId,
+          JSON.stringify(allowed),
+          sessionId,
+          sessionId,
+        ),
+      );
+    },
+    recordOrder(sourceRow: number, position: number) {
+      putOrder.run(sourceRow, position);
+    },
     history(
       topicId: string,
       allowed: readonly string[],
@@ -211,7 +264,16 @@ export function openProjectTopicIndex(path: string) {
       limit: number,
     ) {
       return sources(
-        history.all(topicId, JSON.stringify(allowed), sessionId, sessionId, after, limit),
+        history.all(
+          rootSessionId,
+          topicId,
+          JSON.stringify(allowed),
+          sessionId,
+          sessionId,
+          after,
+          after,
+          limit,
+        ),
       );
     },
     linked(topicId: string, source: TopicSource) {
@@ -229,7 +291,10 @@ export function openProjectTopicIndex(path: string) {
                 {
                   ...source,
                   offset: row.start,
-                  maxChars: chunkChars,
+                  maxChars: typeof row.chars === "number" ? row.chars : chunkChars,
+                  agreesWithOriginal: (text: string) =>
+                    typeof row.fingerprint !== "string" ||
+                    passageFingerprint(text) === row.fingerprint,
                   topicIds: resolveTopics
                     .all(source.id)
                     .flatMap((link) => (typeof link.topic_id === "string" ? [link.topic_id] : [])),

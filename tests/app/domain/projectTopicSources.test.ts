@@ -45,6 +45,7 @@ it("checks project ownership, registration and task input protection before expo
   vi.mocked(readTopicDialogue).mockReturnValue(
     Effect.succeed({
       role: "assistant",
+      position: 1,
       text: "Exact visible evidence",
       timestamp: "",
       offset: 0,
