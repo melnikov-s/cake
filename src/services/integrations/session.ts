@@ -102,9 +102,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const admissions = yield* Semaphore.make(1);
   const queueEdits = yield* Semaphore.make(1);
   const withdrawing = new Set<string>();
-  if (retain)
-    for (const turn of (yield* storage.get(sessionId))?.pendingTurns ?? [])
-      turns.set(turn.turnId, turn);
+  const stored = retain ? yield* storage.get(sessionId) : undefined;
+  for (const turn of stored?.pendingTurns ?? []) turns.set(turn.turnId, turn);
   const savePending = () =>
     storage.updateMetadata(sessionId, {
       pendingTurns: Array.from(turns, ([turnId, { sender }]) => ({
@@ -135,6 +134,49 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     return value;
   };
   const changed = options.onSessionChanged ?? Effect.void;
+  // Sidebar metadata mirrors the native transcript, including turns Cake did not submit.
+  let savedCount = stored?.messageCount;
+  let savedModifiedAt = stored?.modifiedAt;
+  let savedNewestId: string | undefined;
+  /** Transcript state seen by this open session; reopening an idle session is not activity. */
+  let observedCount: number | undefined;
+  let liveActivity = false;
+  const observed = (value: IntegrationSnapshot) => {
+    observedCount ??= integrationMessages(value).length;
+    return value;
+  };
+  const syncMetadata = Effect.fn("Integrations.syncMetadata")(function* (
+    value: IntegrationSnapshot,
+  ) {
+    const messages = integrationMessages(value);
+    const messageCount = messages.length;
+    const newestId = messages.at(-1)?.id;
+    const live = liveActivity || (observedCount !== undefined && messageCount > observedCount);
+    observedCount = messageCount;
+    liveActivity = false;
+    const same =
+      messageCount === savedCount && (savedNewestId === undefined || savedNewestId === newestId);
+    savedNewestId = newestId;
+    if (same) return;
+    const stamped = newestTimestamp(value);
+    const modifiedAt =
+      stamped !== undefined ? stamped : live ? yield* Clock.currentTimeMillis : undefined;
+    const forward =
+      modifiedAt !== undefined && modifiedAt > (savedModifiedAt ?? 0) ? modifiedAt : undefined;
+    yield* storage.updateMetadata(sessionId, {
+      messageCount,
+      ...(forward === undefined ? null : { modifiedAt: forward }),
+    });
+    savedCount = messageCount;
+    savedModifiedAt = forward ?? savedModifiedAt;
+    yield* changed;
+  });
+  const syncMetadataSafely = (value: IntegrationSnapshot) =>
+    syncMetadata(value).pipe(
+      Effect.catch((error) =>
+        Effect.logError("Could not update integration session metadata", error),
+      ),
+    );
   const activity = options.onTurnActivityChanged ?? Effect.void;
   const session = yield* Effect.acquireRelease(
     run("open", () =>
@@ -176,7 +218,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     };
   const projectLive = async (value: IntegrationSnapshot) => project(value, await queue?.list());
   const snapshot = () =>
-    run("snapshot", async () => projectLive(hydrate(await session.snapshot())));
+    run("snapshot", async () => projectLive(hydrate(observed(await session.snapshot()))));
   const refreshQueue = queue
     ? run("queueSnapshot", () => session.snapshot()).pipe(
         Effect.flatMap((snapshot) => Queue.offer(events, { type: "snapshot" as const, snapshot })),
@@ -196,6 +238,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             streaming: snapshot.streaming,
           });
         hydrate(event.snapshot);
+        // A Cake-submitted turn records metadata once, when it settles.
+        const external = !event.snapshot.streaming && turns.size === 0;
         yield* PubSub.publish(updates, {
           _tag: "Event",
           event: {
@@ -206,6 +250,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
               : null),
           },
         });
+        if (external) yield* syncMetadataSafely(event.snapshot);
+        else if (event.snapshot.streaming) {
+          observed(event.snapshot);
+          liveActivity = true;
+        }
         return;
       }
       case "lifecycle":
@@ -221,6 +270,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           try: () => projectActivity(sessionId, event, false),
           catch: (error) => runtimeError("event", error),
         });
+        if (value.type === "streaming" && value.streaming) liveActivity = true;
         if (value.type === "streaming" && status.streaming !== value.streaming) {
           hydrate({ messages: [], streaming: value.streaming });
           yield* PubSub.publish(lifecycle, {
@@ -246,7 +296,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         const result = event.type === "settled" ? event.result : undefined;
         if (outcomes.has(turnId)) return;
         const turn = yield* admissions.withPermit(Effect.sync(() => turns.get(turnId)));
-        if (!turn) return;
+        if (!turn) {
+          // A turn submitted outside Cake still changes the sidebar, but owes Cake no callbacks.
+          const current = hydrate(yield* run("snapshot", () => session.snapshot()));
+          yield* syncMetadataSafely(current);
+          return;
+        }
         executingIds = executingIds.filter((id) => id !== turnId);
         const lastCompletedAt = yield* Clock.currentTimeMillis;
         status = {
@@ -293,10 +348,15 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
                   }),
             });
           const current = hydrate(yield* run("snapshot", () => session.snapshot()));
+          const messages = integrationMessages(current);
           yield* storage.updateMetadata(sessionId, {
             modifiedAt: lastCompletedAt,
-            messageCount: integrationMessages(current).length,
+            messageCount: messages.length,
           });
+          observedCount = messages.length;
+          savedCount = messages.length;
+          savedModifiedAt = lastCompletedAt;
+          savedNewestId = messages.at(-1)?.id;
           yield* changed;
         });
         yield* finish.pipe(
@@ -344,7 +404,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   if (retain) {
     // Reconcile only this explicitly opened owner. A receipt alone does not prove a final answer.
     if (turns.size) {
-      const state = hydrate(yield* run("reconnect", () => session.snapshot()));
+      const state = hydrate(observed(yield* run("reconnect", () => session.snapshot())));
       for (const id of turns.keys()) {
         if (executingIds.includes(id)) continue;
         const result = completedReply(state, id);
@@ -418,7 +478,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       : Stream.unwrap(
           Effect.gen(function* () {
             const subscription = yield* PubSub.subscribe(lifecycle);
-            const state = hydrate(yield* run("lifecycle", () => session.snapshot()));
+            const state = hydrate(observed(yield* run("lifecycle", () => session.snapshot())));
             return Stream.succeed<ConversationLifecycle>({
               _tag: "Runtime",
               sessionId,
@@ -477,7 +537,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         delivery,
       });
       yield* activity;
-      if (delivery !== "prompt") yield* refreshQueue;
+      // A busy owner may queue even a prompt, including programmatic sessions.send input.
+      if (delivery !== "prompt" || turns.size > 1 || status.streaming) yield* refreshQueue;
     });
     const serialized = admissions.withPermit(admit);
     const admission = options.admitTurn
@@ -713,3 +774,14 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       turns.has(id) ? ("running" as const) : (outcomes.get(id) ?? ("unknown" as const)),
   };
 });
+
+/** Newest native activity time, from message timestamps or text part request times. */
+function newestTimestamp(value: IntegrationSnapshot) {
+  let newest: number | undefined;
+  const note = (time: number | undefined) => {
+    if (time !== undefined && Number.isFinite(time) && time > (newest ?? 0)) newest = time;
+  };
+  for (const message of value.messages) note(message.timestamp);
+  for (const part of value.parts ?? []) if (part.kind === "text") note(part.requestedAt);
+  return newest;
+}

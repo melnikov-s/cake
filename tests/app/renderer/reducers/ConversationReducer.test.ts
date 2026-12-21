@@ -1,8 +1,12 @@
 import { toSnapshot } from "r-state-tree";
 import { describe, expect, it } from "vitest";
-import type { ConversationSnapshot } from "../../../../src/contracts/conversations/conversation-data";
+import {
+  TurnId,
+  type ConversationSnapshot,
+} from "../../../../src/contracts/conversations/conversation-data";
 import { Conversation } from "../../../../src/renderer/models/Conversation";
 import {
+  applyConversationLifecycle,
   applyConversationSnapshot,
   applyConversationUpdate,
   applyDiscussionSessionUpdate,
@@ -192,5 +196,41 @@ describe("Conversation authority isolation", () => {
     ).toThrow("Conversation snapshot identity collision: session");
     expect(toSnapshot(model)).toEqual(before);
     model[Symbol.dispose]();
+  });
+});
+
+describe("Conversation turn lifecycle", () => {
+  const ids = {
+    running: "10000000-0000-4000-8000-000000000001",
+    queued: "10000000-0000-4000-8000-000000000002",
+    busy: "10000000-0000-4000-8000-000000000003",
+  };
+  const accept = (model: Conversation, turn: keyof typeof ids, delivery: string) =>
+    applyConversationLifecycle(model, {
+      _tag: "TurnAccepted",
+      sessionId: "session",
+      turnId: TurnId.make(ids[turn]),
+      delivery,
+    });
+
+  it.each([
+    [
+      "a queue-owning integration holds",
+      { integration: "queued", integrationCapabilities: { queue: true } },
+      ["running"],
+    ],
+    ["Pi records", {}, ["running", "busy"]],
+    [
+      "a queue-less integration runs",
+      { integration: "direct", integrationCapabilities: {} },
+      ["running", "busy"],
+    ],
+  ] as const)("%s a prompt accepted while busy", (_name, owner, active) => {
+    using model = Conversation.create({ sessionId: "session" });
+    applyConversationSnapshot(model, { ...snapshot(), ...owner });
+    accept(model, "running", "prompt");
+    accept(model, "queued", "follow-up");
+    accept(model, "busy", "prompt");
+    expect(model.activeTurnIds).toEqual(active.map((turn) => ids[turn]));
   });
 });

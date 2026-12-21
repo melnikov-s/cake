@@ -486,6 +486,34 @@ describe("Integration settings and project sessions", () => {
     expect(screen.queryByLabelText("Integration path")).toBeNull();
   });
 
+  it("queues input sent while a queue owner is busy as a native follow-up, but resumes a paused queue with a prompt", async () => {
+    const turnId = TurnId.make("10000000-0000-4000-8000-000000000001");
+    const followUp = vi.fn<Client["sessionChats"]["followUp"]>(async () => turnId);
+    const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () => turnId);
+    const snapshot = queuedSnapshot({ queuePause: true });
+    using f = renderChatSurface({ snapshot, client: { sessionChats: { followUp, prompt } } });
+    const send = async (text: string) => {
+      await f.user.type(screen.getByRole("combobox"), text);
+      await f.user.keyboard("{Enter}");
+    };
+    await send("Later");
+    await waitFor(() => expect(followUp).toHaveBeenCalledOnce());
+    expect(followUp.mock.calls[0]?.[0]).toMatchObject({ text: "Later" });
+    expect(followUp.mock.calls[0]?.[0].resumeQueue).toBeUndefined();
+    expect(prompt).not.toHaveBeenCalled();
+
+    f.publish([...snapshot.parts], true, true);
+    await send("Ahead of held");
+    await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
+    expect(prompt.mock.calls[0]?.[0]).toMatchObject({ text: "Ahead of held", resumeQueue: true });
+
+    f.publish([], false);
+    await send("Idle");
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(2));
+    expect(prompt.mock.calls[1]?.[0]).toMatchObject({ text: "Idle" });
+    expect(followUp).toHaveBeenCalledOnce();
+  });
+
   it("uses the native steering command for a steer-only integration, never queued promotion", async () => {
     const steer = vi.fn<Client["sessionChats"]["steer"]>(async () =>
       TurnId.make("10000000-0000-4000-8000-000000000001"),

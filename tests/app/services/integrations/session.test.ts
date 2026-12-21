@@ -1,7 +1,8 @@
 import queuedIntegration from "../../../fixtures/queued-integration";
 import { it } from "@effect/vitest";
 import { expect } from "vitest";
-import { Deferred, Effect, Layer, Scope, Stream, Fiber } from "effect";
+import { Deferred, Effect, Layer, Queue, Scope, Stream, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import type {
   CakeIntegration,
   IntegrationInput,
@@ -15,6 +16,7 @@ import {
   projectSnapshot,
 } from "../../../../src/services/integrations/projection";
 import { openIntegrationSession } from "../../../../src/services/integrations/session";
+import type { SessionRuntimeUpdate as CakeSessionUpdate } from "../../../../src/services/integrations/CakeSessionRuntimes";
 import { SessionBindingStorage } from "../../../../src/services/storage/SessionBindingStorage";
 import { options } from "../../helpers/piRuntimeFixture";
 
@@ -690,4 +692,193 @@ it.effect("a disconnect requests eviction instead of leaving a dead cached lease
     });
     yield* Deferred.await(removed);
   }).pipe(Effect.provide(metadata)),
+);
+
+const queuedTurnIds = (update: CakeSessionUpdate) =>
+  update._tag === "Event" && update.event.type === "snapshot-updated"
+    ? update.event.snapshot.parts.flatMap((part) =>
+        part.kind === "text" && part.queuedInput ? [part.queuedInput.turnId] : [],
+      )
+    : undefined;
+const input = (turnId: string, delivery: IntegrationInput["delivery"], text: string) => ({
+  turnId,
+  delivery,
+  text,
+  attachments: [],
+  markdown: false,
+});
+
+it.effect(
+  "a busy queue owner projects a queued prompt, and a paused-queue resume prompt runs ahead of held input",
+  () =>
+    Effect.gen(function* () {
+      const { handle } = yield* openIntegrationSession({
+        integration: queuedIntegration,
+        binding: { ...binding, integrationId: queuedIntegration.id },
+        storage: yield* SessionBindingStorage,
+        cleanupScope: yield* Scope.Scope,
+        host,
+        retain: () => Effect.void,
+        options: options(),
+      });
+      const held = crypto.randomUUID();
+      const resume = crypto.randomUUID();
+      const subscribed = yield* Deferred.make<void>();
+      const projected = yield* handle.updates.pipe(
+        Stream.tap((update) =>
+          update._tag === "Snapshot" ? Deferred.succeed(subscribed, undefined) : Effect.void,
+        ),
+        Stream.filter((update) => queuedTurnIds(update)?.join() === held),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(subscribed);
+      // A programmatic prompt sent while busy is queued by the owner, so Cake refreshes the queue.
+      yield* handle.submit(input(held, "prompt", "held"));
+      expect((yield* Fiber.join(projected))._tag).toBe("Some");
+      yield* handle.setQueuePaused(true);
+      yield* handle.submit({ ...input(resume, "prompt", "resume"), resumeQueue: true });
+      expect(yield* handle.listQueuedMessages()).toEqual({
+        followUp: ["resume", "held"],
+        steering: [],
+      });
+      expect((yield* handle.snapshot()).queuePaused).toBe(false);
+    }).pipe(Effect.provide(metadata)),
+);
+
+const externalOwner = (
+  initial: IntegrationSnapshot,
+): {
+  integration: CakeIntegration;
+  state: { current: IntegrationSnapshot };
+  emit: (event: IntegrationEvent) => void;
+} => {
+  const state = { current: initial };
+  let send: (event: IntegrationEvent) => void = () => {};
+  return {
+    state,
+    emit: (event) => send(event),
+    integration: {
+      id: binding.integrationId,
+      name: "External",
+      async open(request) {
+        send = request.emit;
+        return {
+          async snapshot() {
+            return state.current;
+          },
+          async submit() {},
+          async stop() {},
+          async close() {},
+        };
+      },
+    },
+  };
+};
+const message = (id: string, timestamp?: number) => ({
+  id,
+  role: "assistant" as const,
+  text: id,
+  ...(timestamp === undefined ? null : { timestamp }),
+});
+const metadataSink = (stored: { messageCount?: number; modifiedAt?: number }) => {
+  const patches: { messageCount?: number; modifiedAt?: number }[] = [];
+  return {
+    patches,
+    layer: Layer.mock(SessionBindingStorage, {
+      get: () =>
+        Effect.succeed({
+          ...binding,
+          integration: binding.integrationId,
+          sessionDirectory: "/sessions",
+          workingDirectory: "/project",
+          createdAt: 1,
+          ...stored,
+        }),
+      updateMetadata: (_id, { messageCount, modifiedAt }) =>
+        Effect.sync(() => {
+          if (messageCount !== undefined || modifiedAt !== undefined)
+            patches.push({
+              ...(messageCount === undefined ? null : { messageCount }),
+              ...(modifiedAt === undefined ? null : { modifiedAt }),
+            });
+        }),
+    }),
+  };
+};
+const openExternal = (integration: CakeIntegration, changes: Queue.Queue<void>) =>
+  Effect.gen(function* () {
+    return yield* openIntegrationSession({
+      integration,
+      binding,
+      storage: yield* SessionBindingStorage,
+      cleanupScope: yield* Scope.Scope,
+      host,
+      retain: () => Effect.void,
+      options: {
+        ...options({ sessionId: binding.sessionId }),
+        onSessionChanged: Queue.offer(changes, undefined).pipe(Effect.asVoid),
+        onTurnSettled: () => Effect.die("An external turn owes Cake no settlement callback"),
+      },
+    });
+  });
+
+it.effect(
+  "an unsolicited external settlement updates sidebar metadata from native timestamps only",
+  () => {
+    const sink = metadataSink({ messageCount: 1, modifiedAt: 100 });
+    return Effect.gen(function* () {
+      const owner = externalOwner({ messages: [message("first", 100)], streaming: false });
+      const changes = yield* Queue.unbounded<void>();
+      yield* openExternal(owner.integration, changes);
+      owner.state.current = {
+        streaming: false,
+        messages: [message("first", 100), message("question", 200), message("answer", 300)],
+      };
+      owner.emit({ type: "settled", turnId: "external", outcome: "complete", result: "answer" });
+      yield* Queue.take(changes);
+      expect(sink.patches).toEqual([{ messageCount: 3, modifiedAt: 300 }]);
+    }).pipe(Effect.provide(sink.layer));
+  },
+);
+
+it.effect(
+  "external snapshots sync metadata only when settled, using the current time for live growth",
+  () => {
+    const sink = metadataSink({ messageCount: 1, modifiedAt: 100 });
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(5_000);
+      const owner = externalOwner({ messages: [message("first")], streaming: false });
+      const changes = yield* Queue.unbounded<void>();
+      yield* openExternal(owner.integration, changes);
+      const grown = [message("first"), message("second")];
+      owner.emit({ type: "snapshot", snapshot: { messages: grown, streaming: true } });
+      owner.emit({ type: "snapshot", snapshot: { messages: grown, streaming: false } });
+      yield* Queue.take(changes);
+      expect(sink.patches).toEqual([{ messageCount: 2, modifiedAt: 5_000 }]);
+    }).pipe(Effect.provide(sink.layer));
+  },
+);
+
+it.effect(
+  "cold-reopening an idle session corrects its count without dating it, and skips unchanged snapshots",
+  () => {
+    const sink = metadataSink({ messageCount: 1, modifiedAt: 100 });
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(5_000);
+      const old = { messages: [message("a"), message("b"), message("c")], streaming: false };
+      const owner = externalOwner(old);
+      const changes = yield* Queue.unbounded<void>();
+      yield* openExternal(owner.integration, changes);
+      owner.emit({ type: "snapshot", snapshot: old });
+      owner.emit({ type: "snapshot", snapshot: old });
+      owner.emit({
+        type: "snapshot",
+        snapshot: { ...old, messages: [...old.messages, message("d", 900)] },
+      });
+      yield* Queue.take(changes);
+      yield* Queue.take(changes);
+      expect(sink.patches).toEqual([{ messageCount: 3 }, { messageCount: 4, modifiedAt: 900 }]);
+    }).pipe(Effect.provide(sink.layer));
+  },
 );

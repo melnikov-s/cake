@@ -13,11 +13,14 @@ import type { ProjectSessionPresentationMode } from "../../contracts/project-ses
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 import type { ReviewChatContext } from "../../contracts/reviews/review-chat-context";
 
+/** Busy integrations queue follow-ups natively; steering interrupts the running turn. */
+export type ConversationDelivery = "prompt" | "steer" | "follow-up";
+
 export interface ConversationDeliveryInput {
   sessionId: string;
   text: string;
   attachments: Attachment[];
-  delivery: "prompt" | "steer";
+  delivery: ConversationDelivery;
   renderUserMessageAsMarkdown: boolean;
   presentationMode?: ProjectSessionPresentationMode;
   artifactPresentation?: ViewContext | null;
@@ -92,7 +95,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
   async send(
     text: string,
     attachments: Attachment[],
-    delivery: "prompt" | "steer",
+    delivery: ConversationDelivery,
     restoreOnError: boolean,
     renderUserMessageAsMarkdown: boolean,
     resumeQueue?: boolean,
@@ -397,7 +400,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     operationId: string,
     text: string,
     attachments: Attachment[],
-    delivery: "prompt" | "steer",
+    delivery: ConversationDelivery,
     renderUserMessageAsMarkdown: boolean,
     replacingEntryId?: string,
   ) {
@@ -411,8 +414,9 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     );
   }
 
-  private deliveryState(delivery: "prompt" | "steer") {
-    return delivery === "steer" ? "steering" : this.props.isStreaming() ? "queued" : "sending";
+  private deliveryState(delivery: ConversationDelivery) {
+    if (delivery === "steer") return "steering";
+    return delivery === "follow-up" || this.props.isStreaming() ? "queued" : "sending";
   }
 
   private finish(operationId: string) {

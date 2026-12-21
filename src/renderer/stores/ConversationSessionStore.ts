@@ -440,6 +440,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       throw new Error(this.configurationStore.pickerError ?? "Checking the session integration.");
     if (input.delivery === "steer" && !this.configurationStore.supportsSteering)
       throw new Error("This integration does not support steering.");
+    if (input.delivery === "follow-up" && !this.configurationStore.supportsQueue)
+      throw new Error("This integration does not support queued messages.");
     if (input.attachments.length && !this.configurationStore.supportsAttachments)
       throw new Error("This integration does not support attachments.");
     const attachments = outgoingAttachments(input.attachments);
@@ -447,8 +449,13 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       return this.props.startSession({ ...input, attachments });
     const active = await this.prepareForCommand();
     if (!active) return false;
+    const delivery = this.admissionDelivery(input);
     const command =
-      input.delivery === "steer" ? this.client.sessionChats.steer : this.client.sessionChats.prompt;
+      delivery === "steer"
+        ? this.client.sessionChats.steer
+        : delivery === "follow-up"
+          ? this.client.sessionChats.followUp
+          : this.client.sessionChats.prompt;
     const turnId = await command(
       {
         sessionId: input.sessionId,
@@ -458,7 +465,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
         responseMode: input.responseMode ?? "text",
         ...(input.selectedTodoId === undefined ? null : { selectedTodoId: input.selectedTodoId }),
         ...(input.clientId === undefined ? null : { clientId: input.clientId }),
-        ...(input.resumeQueue ? { resumeQueue: true } : null),
+        ...(input.resumeQueue && delivery === "prompt" ? { resumeQueue: true } : null),
         ...(input.reviewContext === undefined ? null : { reviewContext: input.reviewContext }),
         ...(input.artifactPresentation === undefined
           ? null
@@ -470,6 +477,19 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       { signal: input.signal ? AbortSignal.any([this.signal, input.signal]) : this.signal },
     );
     return { turnId };
+  }
+
+  /**
+   * Input sent while an integration is busy joins its native queue as a follow-up, decided at
+   * admission time. Pi queues busy prompts itself, and a send that resumes a paused queue stays a
+   * prompt so it runs ahead of the held follow-ups.
+   */
+  private admissionDelivery(input: ComposerDeliveryInput) {
+    if (input.delivery !== "prompt") return input.delivery;
+    if (input.resumeQueue && this.model.queuePaused) return "prompt";
+    const { integration, supportsQueue } = this.configurationStore;
+    const busy = this.streaming || this.model.activeTurnIds.length > 0;
+    return integration !== "pi" && supportsQueue && busy ? "follow-up" : "prompt";
   }
 
   private async configureActiveSession(command: () => Promise<void>) {

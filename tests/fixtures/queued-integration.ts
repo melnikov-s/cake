@@ -27,14 +27,26 @@ const queued: CakeIntegration = {
     function consume(input: IntegrationInput) {
       const { turnId } = input;
       const text = input.displayText ?? input.text;
-      messages.push({ role: "assistant", id: `response:${turnId}`, text, turnId });
+      messages.push({
+        role: "assistant",
+        id: `response:${turnId}`,
+        text,
+        turnId,
+        timestamp: Date.now(),
+      });
       emit({ type: "snapshot", snapshot: snapshot() });
       emit({ type: "settled", outcome: "complete", turnId, result: text });
     }
     return {
       async submit(input) {
-        if (input.delivery === "follow-up") pending.push(input);
-        else consume(input);
+        // Steering interrupts now. While busy, a prompt joins the follow-up lane in arrival
+        // order; a prompt that resumes a paused queue goes ahead of the held inputs.
+        if (input.delivery === "steer") return consume(input);
+        const row: IntegrationInput = { ...input, delivery: "follow-up" };
+        if (input.delivery === "prompt" && input.metadata?.resumeQueue === true && paused) {
+          paused = false;
+          pending.unshift(row);
+        } else pending.push(row);
       },
       async snapshot() {
         return snapshot();

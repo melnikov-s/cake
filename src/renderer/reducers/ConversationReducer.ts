@@ -210,8 +210,15 @@ function applyTurnLifecycle(
       model.streaming = event.streaming;
       break;
     case "TurnAccepted":
-      if (event.delivery !== "follow-up" && !model.activeTurnIds.includes(event.turnId))
-        model.activeTurnIds.push(event.turnId);
+      if (event.delivery === "follow-up" || model.activeTurnIds.includes(event.turnId)) break;
+      // A queue-owning integration holds a prompt accepted while busy; it is not executing yet.
+      if (
+        event.delivery === "prompt" &&
+        queuesBusyPrompts(model) &&
+        (model.streaming || model.activeTurnIds.length > 0)
+      )
+        break;
+      model.activeTurnIds.push(event.turnId);
       break;
     case "TurnSettled": {
       const index = model.activeTurnIds.indexOf(event.turnId);
@@ -228,6 +235,15 @@ function applyTurnLifecycle(
       break;
     }
   }
+}
+
+/** Pi records busy prompts as accepted turns; other integrations queue them natively. */
+function queuesBusyPrompts(model: Conversation) {
+  return (
+    model.integration !== undefined &&
+    model.integration !== "pi" &&
+    Boolean(model.integrationCapabilities?.queue)
+  );
 }
 
 function applyConversationEvent(model: Conversation, event: ConversationEvent) {
