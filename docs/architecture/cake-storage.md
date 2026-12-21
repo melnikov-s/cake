@@ -662,10 +662,12 @@ with a model failure is stamped with the current generation and is not retried u
 later generation lists its category. An unusable summary model (configuration,
 authentication, transient) stops the run without stamping anything.
 
-The Context surface's **Compact now** action explicitly prepares and commits the same
-OptMem memory handoff for an idle permanent Project Chat or global Cake Chat, without
-waiting for cache expiry or a context threshold. It does not use the SDK's ordinary
-prefix-summary compaction, change automatic policy, generate a reply, or delete originals.
+The Context surface's **Compact now** action explicitly prepares OptMem and commits
+a memory handoff for an idle permanent Project Chat or global Cake Chat, without
+waiting for cache expiry or a context threshold. In Project Chat, the active topic
+directory takes precedence if the two compete for space. This action does not use
+the SDK's ordinary prefix-summary compaction, change automatic policy, generate a
+reply, or delete originals.
 Busy chats reject the action; a changed context or failed preparation leaves the active
 head intact. Completion is reported only after the memory head is committed, then the
 Context surface refreshes. Zoom and original-history browsing remain available.
@@ -696,18 +698,20 @@ session/recipient policy before retrieval. It is not a new browsing permission.
 
 Topic activity is independent of to-do status. `topic_set_state` explicitly resolves
 or reopens a topic. Historical search, links and originals survive either state.
-A reset supplies a compact list of active topics (current topic first, at most 12,
-with an omitted count) and up to four recent exact Project Chat excerpts. Between
-resets the next input carries only changed topics and current-topic selection,
-appended after the cached prefix; a new reset folds earlier changes into an
-active-only directory. Looking up or discussing a resolved topic does not reopen it.
-The block is built from durable metadata and originals, not from inferred summary
-text. Automatic cache, limit and overflow resets keep a ready OptMem view if it
-fits alongside the directory. If it isn't ready, classified Project Chats can reset
-with the directory and exact excerpts without waiting for summary inference. Zoom,
-the archive, idle OptMem indexing and explicit OptMem compaction remain available.
-Admission drops excerpts first; if the directory also cannot fit, use `topics_list`.
-No existing transcript/index or setting is migrated.
+A reset supplies all active topic IDs and titles that fit the request, with the
+current topic first and no fixed topic count. Up to four recent exact excerpts
+use only the room left after the complete directory. If the request cannot fit
+every topic, it reports the omitted count; page `topics_list {state:"active"}`
+for the rest. Between resets the next input appends only changed topics and
+current-topic selection, preserving the cached prefix. Changes that cannot fit
+remain pending; a new reset folds them into the active-only directory. Looking
+up or discussing a resolved topic does not reopen it.
+
+The directory uses durable metadata and originals, not inferred summary text.
+Automatic cache, limit and overflow resets keep a ready OptMem view if it does
+not crowd out active topics. A classified Project Chat can reset without waiting
+for summary inference. Zoom, the archive, idle OptMem indexing and explicit
+compaction remain available. No existing transcript/index or setting is migrated.
 
 #### OptMem whole-chat memory
 

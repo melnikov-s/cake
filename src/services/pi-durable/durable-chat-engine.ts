@@ -299,15 +299,12 @@ export async function openDurableChatEngine(options: {
       },
       ...tail,
     ];
-    if (topics) {
-      for (const text of [topics.text, topics.directoryOnly]) {
-        if (text === undefined) continue;
-        const candidate = build(text);
-        if (durableContextBreakdown(candidate).totalTokens < limit)
-          return { messages: candidate, topicRevision: topics.revision };
-      }
-    }
-    return { messages: build(), topicRevision: undefined };
+    const directory = topics?.((text) => durableContextBreakdown(build(text)).totalTokens < limit);
+    return {
+      messages: build(directory?.text),
+      topicRevision: directory?.revision,
+      omittedTopics: directory?.omittedTopics ?? Infinity,
+    };
   };
   // A single SDK-boundary worker serializes indexing with request preparation. It does not
   // cache nodes/originals or own model runs; the Harness owns those persisted tasks.
@@ -722,8 +719,9 @@ export async function openDurableChatEngine(options: {
               const hybrid = view.complete
                 ? memoryMessages(view.text, system, current, limit, topics)
                 : undefined;
+              // An optional summary must not crowd out topic IDs/titles that otherwise fit.
               const useOptMem =
-                hybrid !== undefined && (!canRecall || hybrid.topicRevision !== undefined);
+                hybrid !== undefined && hybrid.omittedTopics <= deterministic.omittedTopics;
               const { messages, topicRevision } = useOptMem ? hybrid : deterministic;
               if (!view.complete && (pendingCutoff === undefined || pendingCutoff < cutoff))
                 pendingCutoff = cutoff;
@@ -776,7 +774,7 @@ export async function openDurableChatEngine(options: {
             !retained && input !== undefined
               ? await options.storage.submission(input, context)
               : undefined;
-          const update = await topicHandoff(
+          const handoff = await topicHandoff(
             retained
               ? { afterRevision }
               : {
@@ -784,25 +782,24 @@ export async function openDurableChatEngine(options: {
                 },
             signal,
           );
+          const timestamp = now();
+          const message = (content: string): Message => ({ role: "user", content, timestamp });
+          const update = handoff?.(
+            (text) =>
+              durableContextBreakdown([...current.messages, message(text)]).totalTokens < limit,
+          );
           if (update) {
-            for (const content of [update.text, update.directoryOnly]) {
-              if (content === undefined) continue;
-              const message = { role: "user" as const, content, timestamp: now() };
-              if (durableContextBreakdown([...current.messages, message]).totalTokens >= limit)
-                continue;
-              await root.commit(async (tx) => {
-                const state = await tx.doc(BoundaryDoc, root.id);
-                if (
-                  (state.topicRevision ?? 0) !== afterRevision ||
-                  (state.topicHead ?? null) !== (committed?.topicHead ?? null)
-                )
-                  return;
-                await tx.appendEntry(TopicDeltaEntry, root.id, { model: [message] });
-                state.topicRevision = update.revision;
-                state.topicHead = head;
-              }, context);
-              break;
-            }
+            await root.commit(async (tx) => {
+              const state = await tx.doc(BoundaryDoc, root.id);
+              if (
+                (state.topicRevision ?? 0) !== afterRevision ||
+                (state.topicHead ?? null) !== (committed?.topicHead ?? null)
+              )
+                return;
+              await tx.appendEntry(TopicDeltaEntry, root.id, { model: [message(update.text)] });
+              state.topicRevision = update.revision;
+              state.topicHead = head;
+            }, context);
           }
         }
         for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -1356,13 +1353,11 @@ export async function openDurableChatEngine(options: {
           );
           if (!view.complete) throw new Error("Memory preparation did not complete.");
           if (view.sourceCount === 0) throw new Error("No dialogue to compact yet.");
-          const { messages, topicRevision } = memoryMessages(
-            view.text,
-            system,
-            [],
-            limit,
-            await topicHandoff({}, signal),
-          );
+          const topics = await topicHandoff({}, signal);
+          const hybrid = memoryMessages(view.text, system, [], limit, topics);
+          const directory = memoryMessages("", system, [], limit, topics);
+          const useOptMem = hybrid.omittedTopics <= directory.omittedTopics;
+          const { messages, topicRevision } = useOptMem ? hybrid : directory;
           const after = durableContextBreakdown(messages).totalTokens;
           if (after >= limit)
             throw new Error("Summarized context cannot fit the Cake Chat context limit.");
@@ -1372,7 +1367,7 @@ export async function openDurableChatEngine(options: {
             await writeMemoryHead(
               tx,
               messages,
-              view.memoryRanges,
+              useOptMem ? view.memoryRanges : [],
               {
                 beforeTokens: before.totalTokens,
                 afterTokens: after,

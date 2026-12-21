@@ -42,6 +42,7 @@ import { prepareTaskInputs } from "../../src/domain/conversations/taskInputs";
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
 import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 import { readTopicDialogue } from "../../src/services/pi/PiMessageHistory";
+import { estimateTextTokens } from "@earendil-works/pi-durable-ai/utils/estimate";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import {
   createAssistantMessageEventStream,
@@ -3265,6 +3266,26 @@ it.each(["global", "project"] as const)(
   },
 );
 
+const topicDirectory = (messages: Context["messages"]) =>
+  messages.flatMap((message) => {
+    if (message.role !== "user") return [];
+    const text =
+      typeof message.content === "string"
+        ? message.content
+        : message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+    return [...text.matchAll(/<project-topic-recall>\n(.+)\n<\/project-topic-recall>/g)].map(
+      (match) => JSON.parse(match[1] ?? ""),
+    );
+  });
+
+const fixtureCakeTurnId = (messages: Context["messages"]) => {
+  const id = [...JSON.stringify(messages).matchAll(/<cake-turn id=\\"([0-9a-f-]+)\\"\/>/g)].at(
+    -1,
+  )?.[1];
+  if (!id) throw new Error("Provider did not receive the exact Cake turn ID");
+  return id;
+};
+
 it("keeps the Project Chat topic directory append-only between resets and recalls linked Pi originals after reopen", async () => {
   const f = await fixture();
   f.warmCache();
@@ -3327,10 +3348,9 @@ it("keeps the Project Chat topic directory append-only between resets and recall
     `<cake-todo>${JSON.stringify({ turnId: "FIXTURE_TURN", todoId: null, ...fields })}</cake-todo>${text}`;
   const providerAnswer = (answer: string) => {
     if (!answer.includes("FIXTURE_TURN")) return durableAnswer(answer);
-    const request = JSON.stringify(f.requests.at(-1)?.messages);
-    const id = [...request.matchAll(/<cake-turn id=\\"([0-9a-f-]+)\\"\/>/g)].at(-1)?.[1];
-    if (!id) throw new Error("Provider did not receive the exact Cake turn ID");
-    return durableAnswer(answer.replace("FIXTURE_TURN", id));
+    return durableAnswer(
+      answer.replace("FIXTURE_TURN", fixtureCakeTurnId(f.requests.at(-1)!.messages)),
+    );
   };
   const send = async (text: string, answer: string, id = crypto.randomUUID()) => {
     f.answer(() => providerAnswer(answer));
@@ -3369,17 +3389,7 @@ it("keeps the Project Chat topic directory append-only between resets and recall
       ),
     );
   };
-  const directory = (messages: (typeof f.requests)[number]["messages"]) =>
-    messages.flatMap((message) => {
-      if (message.role !== "user") return [];
-      const text =
-        typeof message.content === "string"
-          ? message.content
-          : message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
-      return [...text.matchAll(/<project-topic-recall>\n(.+)\n<\/project-topic-recall>/g)].map(
-        (match) => JSON.parse(match[1] ?? ""),
-      );
-    });
+  const directory = topicDirectory;
 
   const borealis = `Borealis rollback plan. ${"unrelated background and explanations ".repeat(390).trimEnd()}`;
   const a = crypto.randomUUID();
@@ -3612,4 +3622,131 @@ it("keeps the Project Chat topic directory append-only between resets and recall
   ]);
   expect(JSON.parse(another["list-other"] ?? "").topics).toEqual([]);
   expect(JSON.parse(another["search-other"] ?? "").passages).toEqual([]);
+});
+
+it("shows all 50 active topics without a lookup and omits titles only at the actual request limit", async () => {
+  const f = await fixture();
+  f.warmCache();
+  let limit = 80_000;
+  const { runtime } = await f.open(undefined, undefined, {
+    sessionId: projectChatSessionId(f.directory),
+    sessionDir: join(f.directory, "topic-directory"),
+    cakeChatMemory: {
+      preferences: () => ({ instructions: "", memoryViewBytes: 1_200, contextLimitTokens: limit }),
+      summarize: async () => "Earlier subjects remain accessible in originals.",
+    },
+  });
+  const titles = Array.from(
+    { length: 50 },
+    (_, i) => `Topic ${i + 1}: maintenance planning for the validation subsystem`,
+  );
+  for (const title of titles) {
+    f.answer(() => {
+      const turnId = fixtureCakeTurnId(f.requests.at(-1)!.messages);
+      return durableAnswer(
+        `<cake-todo>${JSON.stringify({ turnId, todoId: null, newTopic: true, topicTitle: title })}</cake-todo>Noted.`,
+      );
+    });
+    await runtime.prompt(title, "prompt", []);
+  }
+  const settled = await runtime.snapshot();
+  const topics = titles
+    .map((title) => ({ title, id: `topic-${entryOf(settled, title)}` }))
+    .reverse();
+  const currentTopic = topics[0]!;
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 20 * 60_000);
+  try {
+    f.answer(() => durableAnswer("Continuing."));
+    await runtime.prompt("Continue after the cache expires", "prompt", []);
+    const full = f.requests.at(-1)!.messages;
+    expect((await runtime.snapshot()).usage?.cakeChatContext?.lastSummary?.reason).toBe(
+      "cache-cold",
+    );
+    expect(full.some((message) => message.role === "toolResult")).toBe(false);
+    expect(topicDirectory(full)).toEqual([
+      expect.objectContaining({
+        active: topics,
+        currentTopicId: currentTopic.id,
+        omittedActive: 0,
+      }),
+    ]);
+
+    const toResolve = topics.slice(-16);
+    const toolRound = f.requests.length + 1;
+    f.answer((round) =>
+      round === toolRound
+        ? durableAnswer(
+            "",
+            toResolve.map(({ id }) => ({
+              type: "toolCall",
+              id: `resolve-${id}`,
+              name: "topic_set_state",
+              arguments: { topicId: id, state: "resolved" },
+            })),
+          )
+        : durableAnswer("Resolved the requested topics."),
+    );
+    await runtime.prompt("Resolve the sixteen oldest topics", "prompt", []);
+    const beforeDelta = f.requests.at(-1)!.messages;
+    f.answer(() => durableAnswer("Continuing."));
+    await runtime.prompt("Continue on the current topic", "prompt", []);
+    const warm = f.requests.at(-1)!.messages;
+    expect(warm.slice(0, beforeDelta.length)).toEqual(beforeDelta);
+    expect(topicDirectory(warm)).toEqual([
+      ...topicDirectory(full),
+      { changes: toResolve.map(({ id, title }) => ({ id, title, change: "resolved" })) },
+    ]);
+
+    const status = (await runtime.snapshot()).usage?.cakeChatContext;
+    if (!status) throw new Error("Missing accounting for the warm provider request");
+    limit = status.systemTokens + 440;
+    await runtime.prompt("Continue within a much smaller context", "prompt", []);
+    const tight = f.requests.at(-1)!.messages;
+    const trim = (await runtime.snapshot()).usage?.cakeChatContext?.lastSummary;
+    expect(trim?.reason).toBe("limit");
+    const blocks = topicDirectory(tight);
+    expect(blocks).toHaveLength(1);
+    const overflow = blocks[0];
+    expect(overflow.currentTopicId).toBe(currentTopic.id);
+    expect(overflow.active[0]).toEqual(currentTopic);
+    expect(overflow.active).toEqual(topics.slice(0, overflow.active.length));
+    expect(overflow.omittedActive).toBeGreaterThan(0);
+    expect(overflow.active.length + overflow.omittedActive).toBe(34);
+    expect(overflow).not.toHaveProperty("recent");
+    expect(overflow).not.toHaveProperty("changes");
+    const encoded = JSON.stringify(overflow);
+    const reset = tight.find(
+      (message) =>
+        message.role === "user" &&
+        typeof message.content === "string" &&
+        message.content.includes(encoded),
+    );
+    if (!trim || reset?.role !== "user" || typeof reset.content !== "string")
+      throw new Error("Missing tight reset handoff");
+    const expanded = reset.content.replace(
+      encoded,
+      JSON.stringify({
+        ...overflow,
+        active: topics.slice(0, overflow.active.length + 1),
+        omittedActive: overflow.omittedActive - 1,
+      }),
+    );
+    expect(
+      trim.afterTokens + estimateTextTokens(expanded) - estimateTextTokens(reset.content),
+    ).toBeGreaterThanOrEqual(limit);
+
+    limit = 80_000;
+    clock.mockReturnValue(now + 40 * 60_000);
+    await runtime.prompt("Continue once context headroom returns", "prompt", []);
+    expect(topicDirectory(f.requests.at(-1)!.messages)).toEqual([
+      expect.objectContaining({
+        active: topics.slice(0, 34),
+        currentTopicId: currentTopic.id,
+        omittedActive: 0,
+      }),
+    ]);
+  } finally {
+    clock.mockRestore();
+  }
 });
