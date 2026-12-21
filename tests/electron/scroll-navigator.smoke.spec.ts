@@ -214,7 +214,7 @@ test("Project Chat ticks jump to each A → B → A passage without moving on re
   });
 });
 
-test("the Scroll Navigator fills its gutter and slides with the current occurrence", async ({}, info) => {
+test("the Scroll Navigator moves the highlight in both directions before changing pages", async ({}, info) => {
   await withScrollNavigator("scroll-navigator-long", async (page) => {
     const chat = page.locator('[data-slot="chat"]').last();
     const navigator = chat.getByRole("navigation", { name: "Scroll Navigator" });
@@ -223,32 +223,45 @@ test("the Scroll Navigator fills its gutter and slides with the current occurren
     const marks = navigator.locator("[data-scroll-navigator-mark]");
     const mark = (index: number) => navigator.locator(`[data-scroll-navigator-index="${index}"]`);
     const active = navigator.locator('[aria-current="location"]');
-    // Resize replaces the first mark as the visible window slides. Read both
-    // dimensions in one frame so the measured button cannot detach between reads.
-    const capacity = () =>
-      navigator.locator('[data-slot="scroll-navigator-stops"]').evaluate((stops) => {
-        const button = stops.querySelector("button")!;
-        return Math.floor(
-          stops.getBoundingClientRect().height / button.getBoundingClientRect().height,
-        );
-      });
-    const checkWindow = async (index: number, size: number) => {
+    const geometry = () =>
+      navigator.locator('[data-slot="scroll-navigator-stops"]').evaluate((stops) => ({
+        height: stops.getBoundingClientRect().height,
+        slot: stops.querySelector("button")!.getBoundingClientRect().height,
+      }));
+    const capacity = async () => {
+      const { height, slot } = await geometry();
+      return Math.floor(height / slot);
+    };
+    const checkPage = async (index: number, start: number, size: number) => {
       await expect(active).toHaveAttribute("data-scroll-navigator-index", String(index));
-      const start = Math.round((index * (53 - size)) / 52);
-      await expect(navigator.getByRole("button")).toHaveCount(size);
+      await expect(marks).toHaveCount(size);
       await expect(marks.first()).toHaveAttribute("data-scroll-navigator-index", String(start));
       await expect(marks.last()).toHaveAttribute(
         "data-scroll-navigator-index",
         String(start + size - 1),
       );
     };
+    const activeY = async () => (await active.boundingBox())!.y;
+    const scrollToStop = async (index: number, direction: -1 | 1) => {
+      await expect
+        .poll(
+          async () => {
+            const current = Number(await active.getAttribute("data-scroll-navigator-index"));
+            if ((index - current) * direction > 0)
+              await transcript.evaluate((el, step) => (el.scrollTop += step), direction * 80);
+            return current;
+          },
+          { intervals: [50] },
+        )
+        .toBe(index);
+    };
     const capture = (name: string) =>
       chat.screenshot({ path: info.outputPath(name + ".png"), animations: "disabled" });
     await expect(active).toBeVisible();
     const tall = await capacity();
-    expect(tall).toBeGreaterThan(25);
+    expect(tall).toBeGreaterThan(27);
     expect(tall).toBeLessThan(53);
-    await checkWindow(52, tall);
+    await checkPage(52, 53 - tall, tall);
     await expect(navigator).toHaveText("");
     await expect(active).toHaveAccessibleName("Topic: Shortcut hints");
     await expect(transcript.getByRole("heading", { name: "Shortcut hints" })).toBeInViewport();
@@ -256,30 +269,63 @@ test("the Scroll Navigator fills its gutter and slides with the current occurren
     await expectEdges(navigator, true, false);
     await capture("scroll-navigator-bottom");
     await mark(25).click();
-    await checkWindow(25, tall);
+    await checkPage(25, 53 - tall, tall);
     await expect(
       transcript.getByRole("heading", { name: "Workspace review 22", exact: true }),
     ).toBeInViewport();
+    // Fit exactly 20 slots so the 53 stops form pages 0–19, 20–39, 33–52.
     await page.setViewportSize({ width: 1440, height: 600 });
-    await expect.poll(capacity).toBeLessThan(25);
-    const small = await capacity();
-    await checkWindow(25, small);
+    const { height, slot } = await geometry();
+    await page.setViewportSize({ width: 1440, height: 600 + Math.round(20.5 * slot - height) });
+    await expect.poll(capacity).toBe(20);
+    await checkPage(25, 20, 20);
     await expectEdges(navigator, true, true);
     await mark(24).press("Enter");
-    await checkWindow(24, small);
+    await checkPage(24, 20, 20);
     await expect(mark(24)).toBeFocused();
     await mark(25).press("Enter");
-    await checkWindow(25, small);
+    await checkPage(25, 20, 20);
     await mark(25).blur();
     await mark(26).hover();
     await expect(navigator.locator('[data-slot="scroll-navigator-label"]:visible')).toHaveCount(1);
     await page.mouse.move(400, 40);
     await expectEdges(navigator, true, true);
     await capture("scroll-navigator-middle");
+    await mark(38).click();
+    await page.mouse.move(400, 40);
+    await checkPage(38, 20, 20);
+    const middleY = await activeY();
+    await scrollToStop(39, 1);
+    await checkPage(39, 20, 20);
+    expect(await activeY()).toBeGreaterThan(middleY);
+    await scrollToStop(40, 1);
+    await checkPage(40, 33, 20);
+    const lowerY = await activeY();
+    await capture("scroll-navigator-final-page-down");
+    await scrollToStop(39, -1);
+    await checkPage(39, 33, 20);
+    expect(await activeY()).toBeLessThan(lowerY);
+    await scrollToStop(37, -1);
+    await checkPage(37, 33, 20);
+    await capture("scroll-navigator-final-page-up");
+    await mark(33).click();
+    await checkPage(33, 33, 20);
+    await scrollToStop(32, -1);
+    await checkPage(32, 20, 20);
+    await expectEdges(navigator, true, true);
+
+    // Wheel browsing changes only the gutter, not the reading position or cues.
+    await mark(32).hover();
+    const scrollTop = () => transcript.evaluate((el) => el.scrollTop);
+    const beforeBrowse = await scrollTop();
+    await page.mouse.wheel(0, -120);
+    await expect(marks.first()).toHaveAttribute("data-scroll-navigator-index", "14");
+    expect(await scrollTop()).toBe(beforeBrowse);
+    await expectEdges(navigator, true, true);
     await transcript.evaluate((element) => {
       element.scrollTop = 0;
     });
-    await checkWindow(0, small);
+    await checkPage(0, 0, 20);
     await atEdge(transcript, "top");
     await expectEdges(navigator, false, true);
     await capture("scroll-navigator-top");
@@ -307,7 +353,7 @@ test("the Scroll Navigator fills its gutter and slides with the current occurren
     await transcript.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
-    await checkWindow(52, small);
+    await checkPage(52, 33, 20);
     await page.mouse.move(400, 40);
     const topicHeader = transcript
       .locator('[data-slot="topic-section-header"]')
@@ -424,6 +470,11 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await expect(transcript.getByText("What about touch screens?", { exact: true })).toHaveCount(0);
     await expect(mark(544)).toHaveAccessibleName("Topic: Shortcut hints");
     await expect(mark(544)).toHaveAttribute("aria-current", "location");
+    const pageSize = await ticks.count();
+    await expect(ticks.first()).toHaveAttribute(
+      "data-scroll-navigator-index",
+      String(545 - pageSize),
+    );
     const initial = await count();
     expect(initial).toBeLessThanOrEqual(202);
     await atEdge(transcript, "bottom");
@@ -527,6 +578,12 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await mark(544).press("Home");
     for (let i = 0; i < 5; i++) await ticks.first().press("PageDown");
     const middle = Number(await ticks.first().getAttribute("data-scroll-navigator-index"));
+    await ticks.first().press("PageUp");
+    await expect(ticks.first()).toHaveAttribute(
+      "data-scroll-navigator-index",
+      String(middle - pageSize),
+    );
+    await ticks.first().press("PageDown");
     await mark(middle).click();
     await expect(mark(middle)).toHaveAttribute("aria-current", "location");
     const middleParts = await count();

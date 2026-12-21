@@ -3,6 +3,7 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "re
 import { observer } from "r-state-tree/react";
 import { useTodoReferences } from "./use-todo-references";
 import { mergedSessionLabelColor } from "../../utils/session-label-color";
+import { scrollNavigatorPageStart } from "../lib/scroll-navigator-page";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 import { ChevronDownIcon } from "./ui/icons";
 
@@ -120,12 +121,21 @@ export const ScrollNavigator = observer(function ScrollNavigator({
   const current = activeRows[Math.max(0, low - 1)]?.index ?? 0;
   const count = indexedCount + local.length;
   const travel = Math.max(0, count - capacity);
-  const following = count > 1 ? Math.round((current * travel) / (count - 1)) : 0;
+  const [followPage, setFollowPage] = useState<{ capacity: number; start: number }>();
   const [browse, setBrowse] = useState<{ current: number; keyboard: boolean; start: number }>();
-  const [seek, setSeek] = useState<{ index: number; start: number }>();
+  const [seek, setSeek] = useState<{ index: number; capacity: number; start: number }>();
   // Keep the activated button mounted while a different message window attaches
   // and reports its initial sticky row, before it scrolls to the requested heading.
   const seeking = seek && seek.index !== current;
+  const priorPage = seek && !seeking ? seek : followPage;
+  const following = scrollNavigatorPageStart(
+    current,
+    count,
+    capacity,
+    priorPage?.capacity === capacity ? priorPage.start : undefined,
+  );
+  if (!seeking && (followPage?.capacity !== capacity || followPage.start !== following))
+    setFollowPage({ capacity, start: following });
   // A paged jump can still be settling when the reader presses Home. Keep the
   // keyboard's visible stops until the reader leaves or scrolls the transcript.
   const keyboardBrowsing = browse?.keyboard ?? false;
@@ -237,7 +247,8 @@ export const ScrollNavigator = observer(function ScrollNavigator({
               aria-current={isCurrent ? "location" : undefined}
               className={`${button} group pointer-events-auto hover:z-10`}
               onClick={() => {
-                if (mark.cursor || keyboardBrowsing) setSeek({ index: start + index, start });
+                if (mark.cursor || keyboardBrowsing)
+                  setSeek({ index: start + index, capacity, start });
                 setBrowse(undefined);
                 onJump(mark);
               }}
