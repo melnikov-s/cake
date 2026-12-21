@@ -17,6 +17,7 @@ import {
   ResetEntry,
   SystemEntry,
   defineDoc,
+  defineEntry,
   type CommitChange,
   type CommitPublication,
   type Conversation,
@@ -88,6 +89,7 @@ import {
 } from "./durable-context-policy";
 
 import { AntigravityReplyEntry, isAntigravityOriginal } from "./durable-antigravity-entries";
+import type { ProjectTopicHandoff } from "./durable-project-topics";
 
 /** Problem runs returned to the Context dialog; the rest are counted, not listed. */
 const MEMORY_STATUS_RUNS = 200;
@@ -144,6 +146,8 @@ const Boundary = Schema.Struct({
   input: Schema.Int,
   marker: Schema.Int,
   overflowInput: Schema.optionalKey(Schema.Int),
+  topicRevision: Schema.optionalKey(Schema.Int),
+  topicHead: Schema.optionalKey(Schema.NullOr(Schema.Int)),
   resumed: Schema.optionalKey(
     Schema.Struct({
       input: Schema.Int,
@@ -162,6 +166,8 @@ const BoundaryDoc = defineDoc<Boundary>({
   fork: "initial",
   initial: () => ({ input: -1, marker: -1 }),
 });
+
+const TopicDeltaEntry = defineEntry("cake.project-topic-delta/v1");
 
 /** Reserve output room against the model window, not the user's lower input cap.
  * Clamp the actual request output to the same reserve used for admission. */
@@ -218,6 +224,11 @@ export async function openDurableChatEngine(options: {
   onInputConsumed?(text: string, signal: AbortSignal): Promise<void>;
   todos?(): readonly ProjectTodo[];
   projectChat?: boolean;
+  topicHandoff?(
+    root: Conversation,
+    input: { cutoff?: number; afterRevision?: number },
+    signal: AbortSignal,
+  ): Promise<ProjectTopicHandoff | undefined>;
   todoResponses?: { sessionId: string; attach: AttachTodoResponse };
 }) {
   const closing = new AbortController();
@@ -234,8 +245,11 @@ export async function openDurableChatEngine(options: {
     memoryRanges: MemoryHeadRange[],
     summary: NonNullable<CakeChatContextStatus["lastSummary"]>,
     input?: number,
+    topicRevision?: number,
   ) => {
     const boundary = await tx.doc(BoundaryDoc, root.id);
+    if (topicRevision !== undefined) boundary.topicRevision = topicRevision;
+    else delete boundary.topicRevision;
     const policy = await tx.doc(ContextPolicyDoc, root.id);
     delete policy.request;
     policy.lastSummary = summary;
@@ -244,6 +258,8 @@ export async function openDurableChatEngine(options: {
       model: messages,
       data: { memoryRanges },
     });
+    if (topicRevision !== undefined) boundary.topicHead = reset.id;
+    else delete boundary.topicHead;
     if (messages[0]?.role === "system") await markSystemCarried(tx, root.id);
     if (input !== undefined) {
       boundary.input = input;
@@ -252,6 +268,47 @@ export async function openDurableChatEngine(options: {
     boundary.marker = reset.id;
   };
   const now = () => options.now?.() ?? Date.now();
+  const topicHandoff = async (
+    input: { cutoff?: number; afterRevision?: number },
+    signal: AbortSignal,
+  ) => {
+    try {
+      return await options.topicHandoff?.(root, input, signal);
+    } catch {
+      signal.throwIfAborted();
+      options.onReport(
+        new Error("Project Chat topic context unavailable; retained OptMem and original archive."),
+      );
+      return undefined;
+    }
+  };
+  const memoryMessages = (
+    view: string,
+    system: Message | undefined,
+    tail: readonly Message[],
+    limit: number,
+    topics: ProjectTopicHandoff | undefined,
+  ) => {
+    const timestamp = now();
+    const build = (topicText?: string): Message[] => [
+      ...(system ? [system] : []),
+      {
+        role: "user",
+        content: `${view ? `${view}\n\n` : ""}<current-time>Backend clock (UTC): ${new Date(timestamp).toISOString()}</current-time>${topicText ? `\n\n${topicText}` : ""}`,
+        timestamp,
+      },
+      ...tail,
+    ];
+    if (topics) {
+      for (const text of [topics.text, topics.directoryOnly]) {
+        if (text === undefined) continue;
+        const candidate = build(text);
+        if (durableContextBreakdown(candidate).totalTokens < limit)
+          return { messages: candidate, topicRevision: topics.revision };
+      }
+    }
+    return { messages: build(), topicRevision: undefined };
+  };
   // A single SDK-boundary worker serializes indexing with request preparation. It does not
   // cache nodes/originals or own model runs; the Harness owns those persisted tasks.
   let worker = Promise.resolve();
@@ -641,8 +698,12 @@ export async function openDurableChatEngine(options: {
             activity = "summarizing";
             options.onChanged("context");
             try {
-              // Publish a replacement head only after its complete view is persisted.
-              // Failed preparation leaves the existing head (and cache evidence) intact.
+              const topics = await topicHandoff({ cutoff }, preparationWork.signal);
+              // Keep a complete OptMem view when available. At a boundary with
+              // committed topic metadata, the originals-based reset can proceed
+              // without waiting for a summary model. OptMem still indexes in idle work.
+              const deterministic = memoryMessages("", system, current, limit, topics);
+              const canRecall = deterministic.topicRevision !== undefined;
               const budget = Math.min(
                 options.memory.budget(),
                 Math.floor(((remaining - 64) * 3.5) / 2),
@@ -651,24 +712,21 @@ export async function openDurableChatEngine(options: {
                 !readyOnly && live?.run
                   ? { input, task: live.run.taskId, reset: reason }
                   : undefined;
-              // Limit/overflow: the turn cannot fit without these summaries, so only
-              // these failures pause the chat. Cache refreshes never call a model.
               const view = await index(signal, cutoff, budget, {
                 work: preparationWork,
-                readyOnly,
+                readyOnly: readyOnly || canRecall,
                 resume,
-                block: !readyOnly,
+                block: !readyOnly && !canRecall,
               });
-              if (!view.complete) return defer();
-              const messages: Message[] = system ? [system] : [];
-              messages.push(
-                {
-                  role: "user",
-                  content: `${view.text}\n\n<current-time>Backend clock (UTC): ${new Date().toISOString()}</current-time>`,
-                  timestamp: now(),
-                },
-                ...current,
-              );
+              if (!view.complete && !canRecall) return defer();
+              const hybrid = view.complete
+                ? memoryMessages(view.text, system, current, limit, topics)
+                : undefined;
+              const useOptMem =
+                hybrid !== undefined && (!canRecall || hybrid.topicRevision !== undefined);
+              const { messages, topicRevision } = useOptMem ? hybrid : deterministic;
+              if (!view.complete && (pendingCutoff === undefined || pendingCutoff < cutoff))
+                pendingCutoff = cutoff;
               const after = durableContextBreakdown(messages).totalTokens;
               if (after >= limit) {
                 if (readyOnly) return defer();
@@ -679,7 +737,7 @@ export async function openDurableChatEngine(options: {
                   writeMemoryHead(
                     tx,
                     messages,
-                    view.memoryRanges,
+                    useOptMem ? view.memoryRanges : [],
                     {
                       beforeTokens: before.totalTokens,
                       afterTokens: after,
@@ -687,6 +745,7 @@ export async function openDurableChatEngine(options: {
                       completedAt: now(),
                     },
                     input,
+                    topicRevision,
                   ),
                 context,
               );
@@ -705,6 +764,47 @@ export async function openDurableChatEngine(options: {
             (await tx.doc(BoundaryDoc, root.id)).input = input;
           }, context);
         }
+        if ((newInput || resumed !== undefined) && options.topicHandoff) {
+          const committed = await harness.snapshot(BoundaryDoc, root.id, context);
+          const current = await root.context(context);
+          const head = current.head?.id ?? null;
+          const afterRevision = committed?.topicRevision ?? 0;
+          // An SDK compaction or recovery trim can replace the head independently.
+          // Do not carry a delta cursor across a head that lost its directory.
+          const retained = (committed?.topicHead ?? null) === head;
+          const submission =
+            !retained && input !== undefined
+              ? await options.storage.submission(input, context)
+              : undefined;
+          const update = await topicHandoff(
+            retained
+              ? { afterRevision }
+              : {
+                  cutoff: submission?.entry === undefined ? undefined : submission.entry - 1,
+                },
+            signal,
+          );
+          if (update) {
+            for (const content of [update.text, update.directoryOnly]) {
+              if (content === undefined) continue;
+              const message = { role: "user" as const, content, timestamp: now() };
+              if (durableContextBreakdown([...current.messages, message]).totalTokens >= limit)
+                continue;
+              await root.commit(async (tx) => {
+                const state = await tx.doc(BoundaryDoc, root.id);
+                if (
+                  (state.topicRevision ?? 0) !== afterRevision ||
+                  (state.topicHead ?? null) !== (committed?.topicHead ?? null)
+                )
+                  return;
+                await tx.appendEntry(TopicDeltaEntry, root.id, { model: [message] });
+                state.topicRevision = update.revision;
+                state.topicHead = head;
+              }, context);
+              break;
+            }
+          }
+        }
         for (let attempt = 0; attempt < 2; attempt += 1) {
           signal.throwIfAborted();
           // Read the committed head even on recovery of a request whose old cutoff predates
@@ -717,6 +817,7 @@ export async function openDurableChatEngine(options: {
             signal,
             todos: options.todos,
             projectChat: options.projectChat,
+            topicMemory: options.topicHandoff !== undefined,
             linkResponses: options.todoResponses !== undefined,
           });
           const requestedAt = now();
@@ -1255,26 +1356,32 @@ export async function openDurableChatEngine(options: {
           );
           if (!view.complete) throw new Error("Memory preparation did not complete.");
           if (view.sourceCount === 0) throw new Error("No dialogue to compact yet.");
-          const messages: Message[] = [
-            ...base,
-            {
-              role: "user",
-              content: `${view.text}\n\n<current-time>Backend clock (UTC): ${new Date().toISOString()}</current-time>`,
-              timestamp: now(),
-            },
-          ];
+          const { messages, topicRevision } = memoryMessages(
+            view.text,
+            system,
+            [],
+            limit,
+            await topicHandoff({}, signal),
+          );
           const after = durableContextBreakdown(messages).totalTokens;
           if (after >= limit)
             throw new Error("Summarized context cannot fit the Cake Chat context limit.");
           await root.commit(async (tx) => {
             if (revision !== contextRevision || (await tx.doc(LiveDoc, root.id)).run)
               throw new Error("Chat changed while compacting. Try again when it is idle.");
-            await writeMemoryHead(tx, messages, view.memoryRanges, {
-              beforeTokens: before.totalTokens,
-              afterTokens: after,
-              reason: "manual",
-              completedAt: now(),
-            });
+            await writeMemoryHead(
+              tx,
+              messages,
+              view.memoryRanges,
+              {
+                beforeTokens: before.totalTokens,
+                afterTokens: after,
+                reason: "manual",
+                completedAt: now(),
+              },
+              undefined,
+              topicRevision,
+            );
           }, context);
         } catch (error) {
           if (error instanceof MemoryBlockedError) throw new Error(cakeChatMemoryBlockedMessage);

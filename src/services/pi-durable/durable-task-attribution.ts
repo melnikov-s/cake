@@ -19,6 +19,7 @@ import { PendingTodoResponses } from "./durable-todo-responses";
 import type { JsonObject } from "../../contracts/serialization/json-contract";
 import type { ProjectChatTopic } from "../../contracts/cake-chats/project-chat-topic";
 import { transcriptTitle } from "../../utils/transcript-title";
+import { topicDialogue } from "../pi/runtime/topic-dialogue";
 
 /** Identity-only presentation metadata. Originals remain the only transcript. */
 export const TaskAttributionDoc = defineDoc<{
@@ -35,9 +36,23 @@ export const TaskAttributionDoc = defineDoc<{
       promotion?: { todoId: string; turns: number; createdTitle?: string };
       /** A title starts a topic; null continues it. Missing on legacy inputs. */
       topicTitle?: string | null;
+      /** Durable memory membership, independent of the transcript heading and to-do. */
+      recallTopic?: string;
     }
   >;
   topic?: { through: number; todoId: string | null };
+  recallTopics?: Record<
+    string,
+    {
+      title: string;
+      startedAt: number;
+      state: "active" | "resolved";
+      createdRevision: number;
+      revision: number;
+    }
+  >;
+  recallRevision?: number;
+  recallCurrent?: { id: string; through: number; revision: number };
   /** Pi hands each request (including each tool round) to a distinct generation
    * task. Save its exact placed originals before provider output can arrive. */
   generations?: Record<string, string[]>;
@@ -233,11 +248,15 @@ export async function prepareTaskAttribution(options: {
   todos?(): readonly ProjectTodo[];
   linkResponses?: boolean;
   projectChat?: boolean;
+  topicMemory?: boolean;
 }) {
   const { conversation, harness, storage } = options;
   const todos = () => options.todos?.() ?? [];
   const live = await harness.snapshot(LiveDoc, conversation.id, BACKGROUND_CONTEXT);
-  const bound = new Map<string, { entry: EntryId; text: string; context?: DurableTaskContext }>();
+  const bound = new Map<
+    string,
+    { entry: EntryId; text: string; indexable: boolean; context?: DurableTaskContext }
+  >();
   const originals: string[] = [];
   for (const id of live?.run?.inputs ?? []) {
     const submission = await storage.submission(id, BACKGROUND_CONTEXT);
@@ -261,6 +280,9 @@ export async function prepareTaskAttribution(options: {
     bound.set(input.attribution.turnId, {
       entry: submission.entry,
       text: input.text,
+      indexable:
+        options.topicMemory === true &&
+        topicDialogue({ ...user, content: input.body }, input.internal) !== undefined,
       ...(input.taskContext &&
       ((input.internal?._tag === "UserWithReminders" &&
         input.internal.selectedTodoId === input.taskContext.todoId) ||
@@ -304,14 +326,52 @@ export async function prepareTaskAttribution(options: {
           const doc = await tx.doc(TaskAttributionDoc, conversation.id);
           // Publish a complete prefix immediately for task attribution, but settle topics
           // together when prose starts, in original input order (including steered turns).
-          for (const [turnId, { entry, context, text: inputText }] of [...bound].sort(
+          for (const [turnId, { entry, context, text: inputText, indexable }] of [...bound].sort(
             ([, a], [, b]) => a.entry - b.entry,
           )) {
             const candidates = decisions.get(turnId);
-            const decision =
-              candidates?.length === 1 && !context?.first ? candidates[0] : undefined;
+            const candidate = candidates?.length === 1 ? candidates[0] : undefined;
+            const decision = context?.first ? undefined : candidate;
             const current = doc.inputs[String(entry)];
             if (!current || current.turnId !== turnId) continue;
+            if (
+              indexable &&
+              candidate &&
+              !current.recallTopic &&
+              (!doc.recallCurrent || entry > doc.recallCurrent.through) &&
+              (responseStarted || (event.type === "done" && event.message.stopReason === "toolUse"))
+            ) {
+              const title = candidate.newTopic && transcriptTitle(candidate.topicTitle ?? "");
+              const known = candidate.recallTopicId;
+              const previous = doc.recallCurrent?.id;
+              const id =
+                known !== undefined
+                  ? typeof known === "string" &&
+                    /^topic-[1-9][0-9]*$/.test(known) &&
+                    doc.recallTopics?.[known]
+                    ? known
+                    : undefined
+                  : candidate.newTopic
+                    ? title
+                      ? `topic-${entry}`
+                      : undefined
+                    : previous;
+              if (id) {
+                doc.recallTopics ??= {};
+                let revision = doc.recallCurrent?.revision ?? 0;
+                if (id !== previous) revision = doc.recallRevision = (doc.recallRevision ?? 0) + 1;
+                if (!known && title)
+                  doc.recallTopics[id] ??= {
+                    title,
+                    startedAt: entry,
+                    state: "active",
+                    createdRevision: revision,
+                    revision,
+                  };
+                current.recallTopic = id;
+                doc.recallCurrent = { id, through: entry, revision };
+              }
+            }
             const validTodo =
               decision &&
               (decision.todoId === null ||
@@ -338,6 +398,7 @@ export async function prepareTaskAttribution(options: {
                     pending: false,
                     todoId: context && !decision.newTopic ? context.todoId : decision.todoId,
                     turnId,
+                    ...(current.recallTopic ? { recallTopic: current.recallTopic } : null),
                     ...(context && decision.newTopic ? { contextEnded: true } : null),
                   }
                 : responseStarted
@@ -345,6 +406,7 @@ export async function prepareTaskAttribution(options: {
                       pending: false,
                       todoId: context?.todoId ?? null,
                       turnId,
+                      ...(current.recallTopic ? { recallTopic: current.recallTopic } : null),
                       ...(!context ? { responseStarted: true } : null),
                     }
                   : current;

@@ -670,6 +670,45 @@ Busy chats reject the action; a changed context or failed preparation leaves the
 head intact. Completion is reported only after the memory head is committed, then the
 Context surface refreshes. Zoom and original-history browsing remain available.
 
+#### Project Chat topic recall
+
+Project Chat still has one Pi conversation and composer. A current human turn's
+accepted topic declaration links its exact original to a persistent topic ID.
+Returning to a topic uses that ID, while Focus keeps its existing section and
+to-do boundaries. An assistant original is linked only through its exact Pi
+generation inputs. Legacy history is not assigned by title, time, or proximity.
+`topic_link` can explicitly add the same eligible original to multiple topics,
+including dialogue from a native Project Session. It neither grants access nor
+imports the rest of that session.
+
+`project-topics.sqlite` contains derived FTS5 token postings, indexing progress
+and topic/source joins. Pi retains the originals and the Project Chat's topic
+registry. `topics_search` uses BM25 over bounded overlapping passages and returns
+exact refs plus offsets in the visible dialogue projection. Search can filter to
+one topic across linked sessions or cover the project's topics, including ones
+that are resolved. `topics_list`, `topic_sessions`, and `topic_history` expose a
+bounded directory, linked sessions and exact originals. No matching result is
+not proof of absence: coverage is explicit, lexical, and capped at the first
+32,000 UTF-16 units per original. Page original reads beyond that cap if needed.
+This corpus excludes tool/reasoning/attachment content and automatic inputs;
+external source access is checked against current project ownership and private
+session/recipient policy before retrieval. It is not a new browsing permission.
+
+Topic activity is independent of to-do status. `topic_set_state` explicitly resolves
+or reopens a topic. Historical search, links and originals survive either state.
+A reset supplies a compact list of active topics (current topic first, at most 12,
+with an omitted count) and up to four recent exact Project Chat excerpts. Between
+resets the next input carries only changed topics and current-topic selection,
+appended after the cached prefix; a new reset folds earlier changes into an
+active-only directory. Looking up or discussing a resolved topic does not reopen it.
+The block is built from durable metadata and originals, not from inferred summary
+text. Automatic cache, limit and overflow resets keep a ready OptMem view if it
+fits alongside the directory. If it isn't ready, classified Project Chats can reset
+with the directory and exact excerpts without waiting for summary inference. Zoom,
+the archive, idle OptMem indexing and explicit OptMem compaction remain available.
+Admission drops excerpts first; if the directory also cannot fit, use `topics_list`.
+No existing transcript/index or setting is migrated.
+
 #### OptMem whole-chat memory
 
 The kernel reference is [VictorTaelin/OptMem](https://github.com/VictorTaelin/OptMem/tree/1fb164cf39028047781f72ac3bb1e5a691c1dcb0)

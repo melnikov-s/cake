@@ -106,6 +106,7 @@ import {
   durableArchiveRecallInstructions,
 } from "./durable-archive-recall";
 
+import { createDurableProjectTopics, projectTopicInstructions } from "./durable-project-topics";
 import { durableChatDatabase } from "./durable-chat-location";
 import { createDurableChatCatalog } from "./durable-chat-catalog";
 import { coordinatorSystemPrompt } from "./coordinator-system-prompt";
@@ -214,7 +215,15 @@ export async function createDurableCakeChatRuntime(
       await options.personalInstructions?.(),
       options.cakeChatSystemPrompt?.(scope),
       commands.instructions(),
-      options.cakeChatTodos ? TASK_ATTRIBUTION_INSTRUCTIONS : TOPIC_ONLY_INSTRUCTIONS,
+      options.cakeChatTodos
+        ? projectChat && !scope
+          ? TASK_ATTRIBUTION_INSTRUCTIONS.replace(
+              "emit no metadata for that message",
+              "use the prefix only for topic recall with todoId:null",
+            )
+          : TASK_ATTRIBUTION_INSTRUCTIONS
+        : TOPIC_ONLY_INSTRUCTIONS,
+      projectChat && !scope ? projectTopicInstructions : "",
       projectChat && options.createTopicTodo && options.cakeChatTodos && !scope
         ? [
             PROJECT_WORK_INSTRUCTIONS,
@@ -535,6 +544,14 @@ export async function createDurableCakeChatRuntime(
   });
   await mkdir(dirname(sessionFile), { recursive: true });
   const storage = await openNodeSqliteStorage(sessionFile);
+  const projectTopics = projectChat
+    ? createDurableProjectTopics({
+        directory: options.sessionDir,
+        sessionId,
+        root: () => engine.root,
+        sources: options.projectTopicSources,
+      })
+    : undefined;
   // Only Global Chat offers direct non-project edits. Project Chat stays read-only.
   const localTools = createCakeChatLocalTools(sessionId);
   const tools: ToolRegistration[] = [
@@ -555,6 +572,7 @@ export async function createDurableCakeChatRuntime(
       },
     }),
     ...localTools.active,
+    ...(projectTopics?.tools ?? []),
     createCakeChatMcpTool(mcp),
   ];
   const registeredTools: ToolRegistration[] = [...tools, ...localTools.inactive];
@@ -677,6 +695,7 @@ export async function createDurableCakeChatRuntime(
     onInputConsumed: options.onCakeChatInputConsumed,
     todos: options.cakeChatTodos,
     projectChat,
+    topicHandoff: projectTopics?.handoff,
     todoResponses: options.onCakeChatTodoResponse
       ? { sessionId, attach: options.onCakeChatTodoResponse }
       : undefined,
@@ -1421,6 +1440,7 @@ export async function createDurableCakeChatRuntime(
       try {
         await shutdownDiagnostics.promise("durable.engine.close", resource, () => engine.close());
       } finally {
+        projectTopics?.close();
         await shutdownDiagnostics.promise("durable.mcp.closeAll", resource, () => mcp.close());
       }
     },

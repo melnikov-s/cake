@@ -12,6 +12,7 @@ const Decision = Schema.Struct({
   todoId: Schema.NullOr(Schema.String.check(Schema.isUUID(4))),
   newTopic: Schema.optionalKey(Schema.Boolean),
   topicTitle: Schema.optionalKey(Schema.String),
+  recallTopicId: Schema.optionalKey(Schema.Unknown),
 });
 const decodeDecision = Schema.decodeUnknownOption(Schema.fromJsonString(Decision));
 

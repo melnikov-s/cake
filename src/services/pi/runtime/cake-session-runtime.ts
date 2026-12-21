@@ -4,6 +4,7 @@ import {
 } from "../../../contracts/model-presets/retired-model";
 import type { ProjectChatSectionIndex } from "../../../contracts/cake-chats/project-chat-sections";
 import type { IntegrationHost } from "../../../integration-sdk";
+import type { ProjectTopicSources } from "../../pi-durable/project-topic-index";
 import { createSubagentParentTool } from "../subagent-parent-tool";
 import { retiredSessionModel } from "./retired-session-model";
 import type {
@@ -228,6 +229,8 @@ export interface CakeSessionRuntimeOptions {
   /** Durable calls this only for committed, consumed input, never send preparation or queued rows. */
   onCakeChatInputConsumed?(text: string, signal: AbortSignal): Promise<void>;
   cakeChatMemory?: CakeChatMemoryOptions;
+  /** Owning Project Chat only: permission-checked originals in its linked Project Sessions. */
+  projectTopicSources?: ProjectTopicSources;
   /** Replaces Pi's normal prompt and disables context-file loading for an isolated runtime. */
   isolatedSystemPrompt?: string;
   /** Explicit SDK tools available only to this runtime. */

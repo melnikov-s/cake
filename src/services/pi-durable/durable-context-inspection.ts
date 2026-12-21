@@ -31,7 +31,7 @@ export function durableContextInspection(
       message.role === "user" &&
       typeof message.content === "string"
         ? message.content.match(
-            /^<chat>\n([\s\S]*?)\n<\/chat>\n\n(<current-time>Backend clock \(UTC\):[^<]*<\/current-time>)$/,
+            /^<chat>\n([\s\S]*?)\n<\/chat>\n\n(<current-time>Backend clock \(UTC\):[^<]*<\/current-time>)(?:\n\n(<project-topic-recall>[\s\S]*<\/project-topic-recall>))?$/,
           )
         : null;
     if (remembered) {
@@ -49,6 +49,8 @@ export function durableContextInspection(
         });
       }
       sources.push({ id: `clock-${index}`, title: "Clock", text: remembered[2]! });
+      if (remembered[3])
+        sources.push({ id: `topics-${index}`, title: "Project topic recall", text: remembered[3] });
     } else {
       originals.push(contextMessage(`message-${index}`, message.role, message.content));
     }

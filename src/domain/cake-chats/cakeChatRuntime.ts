@@ -56,6 +56,8 @@ import type {
 import { inputRefsSchema } from "../../contracts/conversations/task-input";
 import { toJsonValue } from "../../utils/to-json-value";
 import { forwardTaskInputControl, safeCoordinatorProjection } from "./taskInputControls";
+import { accessibleTopicSessions, readProjectTopicSource } from "./projectTopicSources";
+import type { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
 import {
@@ -273,6 +275,7 @@ export type CakeChatRuntimeServices =
   | SubagentEnvironment
   | Effect.Services<ReturnType<typeof projectSessionCreation.createPrompted>>
   | TaskInputStorage
+  | ProjectAccess
   | Effect.Services<ReturnType<typeof sessionReferences.catalog>>
   | Effect.Services<ReturnType<typeof projects.addForAgent>>
   | Effect.Services<ReturnType<typeof projects.renameForAgent>>
@@ -664,6 +667,16 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           ),
           { signal: input.signal },
         ),
+      projectTopicSources: owningProjectChat
+        ? {
+            accessible: (ids, signal) =>
+              run(accessibleTopicSessions(owningProjectChat.path, ids), { signal }),
+            read: (source, offset, maxChars, signal) =>
+              run(readProjectTopicSource(owningProjectChat.path, source, offset, maxChars), {
+                signal,
+              }),
+          }
+        : undefined,
       createTopicTodo: owningProjectChat
         ? async (title, turnId) =>
             (

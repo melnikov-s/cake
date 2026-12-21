@@ -35,11 +35,14 @@ import { Schema } from "effect";
 import {
   MessageListResult,
   MessageReadResult,
+  messageReference,
 } from "../../src/contracts/conversations/message-reference";
 import { makeAttachmentReferenceControl } from "../../src/domain/conversations/attachmentReferences";
 import { prepareTaskInputs } from "../../src/domain/conversations/taskInputs";
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
+import { readTopicDialogue } from "../../src/services/pi/PiMessageHistory";
+import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import {
   createAssistantMessageEventStream,
   type Provider,
@@ -459,6 +462,7 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
         | "initialConfiguration"
         | "utilityModel"
         | "cakeChatMemory"
+        | "projectTopicSources"
       >
     >,
     onRuntimeEvent?: (event: CakeSessionRuntimeEvent) => void,
@@ -3260,3 +3264,352 @@ it.each(["global", "project"] as const)(
     expect(call).toBe(2);
   },
 );
+
+it("keeps the Project Chat topic directory append-only between resets and recalls linked Pi originals after reopen", async () => {
+  const f = await fixture();
+  f.warmCache();
+  const path = join(f.directory, "sessions");
+  await mkdir(path, { recursive: true });
+  const native = SessionManager.create(
+    f.directory,
+    cakeWorkspaceSessionDirectory(f.directory, path),
+  );
+  native.appendMessage({ role: "user", content: "Check the Caldera client adapter", timestamp: 1 });
+  const nativeEntry = native.appendMessage(
+    durableAnswer("", [
+      { type: "thinking", thinking: "HiddenThoughtCobalt" },
+      { type: "text", text: "The Caldera client adapter timeout is 41 seconds." },
+    ]),
+  );
+  const externalId = native.getSessionId();
+  const externalRef = messageReference(externalId, nativeEntry);
+  const deniedId = crypto.randomUUID();
+  const read = vi.fn(
+    (
+      source: { sessionId: string; entryId: string },
+      offset: number,
+      maxChars: number,
+      signal: AbortSignal,
+    ) =>
+      Effect.runPromise(
+        readTopicDialogue(
+          { ...source, workingDirectory: f.directory, sessionDirectory: path },
+          source.entryId,
+          offset,
+          maxChars,
+        ),
+        { signal },
+      ),
+  );
+  let externalAccessible = true;
+  let summariesReady = false;
+  let limit = 40_000;
+  const scope = {
+    sessionId: projectChatSessionId(f.directory),
+    sessionDir: join(f.directory, "project-chat"),
+    projectTopicSources: {
+      accessible: async (sessions: readonly string[]) =>
+        sessions.filter((id) => id === externalId && externalAccessible),
+      read,
+    },
+    cakeChatMemory: {
+      preferences: () => ({ instructions: "", memoryViewBytes: 1_200, contextLimitTokens: limit }),
+      summarize: async (input: { context: string }) => {
+        if (!summariesReady) throw new MemorySummaryError({ reason: "completion-skipped" });
+        return input.context.includes("17 minutes")
+          ? "Borealis rollback grace window is 17 minutes."
+          : "Project discussion; open original ranges for particulars.";
+      },
+    },
+  };
+  let chat = await f.open(undefined, undefined, scope);
+  const prefix = (fields: object, text: string) =>
+    `<cake-todo>${JSON.stringify({ turnId: "FIXTURE_TURN", todoId: null, ...fields })}</cake-todo>${text}`;
+  const providerAnswer = (answer: string) => {
+    if (!answer.includes("FIXTURE_TURN")) return durableAnswer(answer);
+    const request = JSON.stringify(f.requests.at(-1)?.messages);
+    const id = [...request.matchAll(/<cake-turn id=\\"([0-9a-f-]+)\\"\/>/g)].at(-1)?.[1];
+    if (!id) throw new Error("Provider did not receive the exact Cake turn ID");
+    return durableAnswer(answer.replace("FIXTURE_TURN", id));
+  };
+  const send = async (text: string, answer: string, id = crypto.randomUUID()) => {
+    f.answer(() => providerAnswer(answer));
+    await chat.runtime.prompt(text, "prompt", [], false, id);
+  };
+  const call = (name: string, id: string, args: Record<string, string>) => ({
+    type: "toolCall" as const,
+    name,
+    id,
+    arguments: args,
+  });
+  const tools = async (
+    text: string,
+    calls: readonly ReturnType<typeof call>[],
+    finish = "Done",
+    id = crypto.randomUUID(),
+  ) => {
+    const request = f.requests.length + 1;
+    f.answer((number) =>
+      number === request ? durableAnswer("", [...calls]) : providerAnswer(finish),
+    );
+    await chat.runtime.prompt(text, "prompt", [], false, id);
+    const messages = f.requests.at(-1)?.messages ?? [];
+    return Object.fromEntries(
+      messages.flatMap((message) =>
+        message.role === "toolResult"
+          ? [
+              [
+                message.toolCallId,
+                message.content
+                  .flatMap((part) => (part.type === "text" ? [part.text] : []))
+                  .join(""),
+              ],
+            ]
+          : [],
+      ),
+    );
+  };
+  const directory = (messages: (typeof f.requests)[number]["messages"]) =>
+    messages.flatMap((message) => {
+      if (message.role !== "user") return [];
+      const text =
+        typeof message.content === "string"
+          ? message.content
+          : message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+      return [...text.matchAll(/<project-topic-recall>\n(.+)\n<\/project-topic-recall>/g)].map(
+        (match) => JSON.parse(match[1] ?? ""),
+      );
+    });
+
+  const borealis = `Borealis rollback plan. ${"unrelated background and explanations ".repeat(390).trimEnd()}`;
+  const a = crypto.randomUUID();
+  await send(
+    borealis,
+    prefix(
+      { newTopic: true, topicTitle: "Borealis rollback" },
+      "The Borealis rollback grace window is 17 minutes.",
+    ),
+    a,
+  );
+  const discovery = f.requests[0]?.messages.flatMap((message) =>
+    message.role === "system" ? (message.toolsAdded ?? []) : [],
+  );
+  expect(discovery?.map((tool) => tool.name)).toEqual(
+    expect.arrayContaining([
+      "topics_list",
+      "topic_history",
+      "topic_sessions",
+      "topics_search",
+      "topic_link",
+      "topic_set_state",
+      "zoom",
+    ]),
+  );
+  const first = await chat.runtime.snapshot();
+  const firstId = entryOf(first, borealis);
+  const topicA = `topic-${firstId}`;
+  const b = crypto.randomUUID();
+  await send(
+    "Polaris health endpoint",
+    prefix(
+      { newTopic: true, topicTitle: "Polaris deployment" },
+      "The Polaris health endpoint port is 5511.",
+    ),
+    b,
+  );
+  expect(directory(f.requests[1]!.messages)).toEqual([
+    {
+      changes: [{ id: topicA, title: "Borealis rollback", change: "created" }],
+      currentTopicId: topicA,
+    },
+  ]);
+  const topicB = `topic-${entryOf(await chat.runtime.snapshot(), "Polaris health endpoint")}`;
+  const writes = await tools(
+    "Link the exact Caldera result to both topics and mark Borealis resolved",
+    [
+      call("topic_link", "link-a", { topicId: topicA, ref: externalRef }),
+      call("topic_link", "link-b", { topicId: topicB, ref: externalRef }),
+      call("topic_link", "deny-link", {
+        topicId: topicA,
+        ref: messageReference(deniedId, nativeEntry),
+      }),
+      call("topic_set_state", "resolve", { topicId: topicA, state: "resolved" }),
+    ],
+  );
+  expect(writes["link-a"]).toContain(externalRef);
+  expect(writes["link-b"]).toContain(externalRef);
+  expect(writes["deny-link"]).toContain("not eligible or accessible");
+  expect(writes.resolve).toContain('"state":"resolved"');
+  expect(read.mock.calls.every(([source]) => source.sessionId === externalId)).toBe(true);
+  const cached = f.requests.at(-1)!.messages;
+  await send("Continue the Polaris discussion", "Still on Polaris");
+  const warm = f.requests.at(-1)!.messages;
+  expect(warm.slice(0, cached.length)).toEqual(cached);
+  expect(directory(warm).at(-1)).toEqual({
+    changes: [{ id: topicA, title: "Borealis rollback", change: "resolved" }],
+  });
+  const before = (await chat.runtime.snapshot()).usage?.cakeChatContext;
+  if (!before) throw new Error("Missing context accounting");
+  limit = before.systemTokens + 7_000;
+  expect(limit).toBeLessThan(before.totalTokens);
+
+  const returned = crypto.randomUUID();
+  const questions = [
+    {
+      id: "borealis",
+      query: "How long is the Borealis rollback grace window?",
+      topicId: topicA,
+      answer: "17 minutes",
+    },
+    {
+      id: "polaris",
+      query: "What is the Polaris health endpoint port?",
+      topicId: topicB,
+      answer: "5511",
+    },
+    {
+      id: "cross-session",
+      query: "What is the Caldera client adapter timeout?",
+      answer: "41 seconds",
+    },
+    { id: "paraphrase", query: "What was the watchdog waiting period?", answer: "41 seconds" },
+  ];
+  const atReset = f.requests.length;
+  await send(
+    "Return to Borealis",
+    prefix(
+      { newTopic: true, recallTopicId: topicA, topicTitle: "Borealis again" },
+      "Recalled the originals.",
+    ),
+    returned,
+  );
+  expect((await chat.runtime.snapshot()).usage?.cakeChatContext?.lastSummary?.reason).toBe("limit");
+  expect(
+    f.requests[atReset]?.messages.some(
+      (message) =>
+        message.role === "user" &&
+        typeof message.content === "string" &&
+        message.content.startsWith("<chat>\n"),
+    ),
+  ).toBe(false);
+  limit = 40_000;
+  summariesReady = true;
+  // Produce the existing OptMem view from the same history, before the benchmark
+  // search calls can inject any answer or linked-session body into Project Chat.
+  await chat.runtime.compactMemory?.();
+  const benchmarkRequestIndex = f.requests.length;
+  const recalled = await tools("Check the recorded details", [
+    ...questions.map(({ id, topicId, query }) =>
+      call("topics_search", id, topicId ? { query, topicId } : { query }),
+    ),
+    call("topic_sessions", "sessions", { topicId: topicA }),
+    call("topic_history", "exact", { topicId: topicB, ref: externalRef }),
+  ]);
+  const request = f.requests[atReset]!;
+  expect(directory(request.messages)).toEqual([
+    expect.objectContaining({
+      currentTopicId: topicB,
+      active: [{ id: topicB, title: "Polaris deployment" }],
+      omittedActive: 0,
+      recent: expect.any(Array),
+    }),
+  ]);
+  expect(JSON.stringify(directory(request.messages))).toContain("cake://session/");
+  expect(JSON.stringify(directory(request.messages))).not.toContain("HiddenThoughtCobalt");
+  expect(recalled.sessions).toContain(externalId);
+  expect(recalled.exact).toContain(externalRef);
+  expect(recalled.exact).not.toContain("HiddenThoughtCobalt");
+  expect(JSON.parse(recalled["cross-session"] ?? "").passages[0]).toMatchObject({
+    ref: externalRef,
+    topicIds: [topicA, topicB],
+  });
+  // Same questions and corpus: compare the existing OptMem envelope with top-1
+  // FTS evidence, not autonomous model tool selection or Zoom traversal.
+  const optMem = f.requests[benchmarkRequestIndex]!.messages.flatMap((message) =>
+    message.role === "user" && typeof message.content === "string"
+      ? [/<chat>\n([\s\S]*?)\n<\/chat>/.exec(message.content)?.[1] ?? ""]
+      : [],
+  ).join("\n");
+  const scores = questions.map(({ id, answer }) => ({
+    id,
+    optMemInline: optMem.includes(answer),
+    bm25Top1: JSON.parse(recalled[id] ?? "").passages[0]?.text.includes(answer) ?? false,
+  }));
+  expect(scores.map(({ bm25Top1 }) => bm25Top1)).toEqual([true, true, true, false]);
+  expect(scores.map(({ optMemInline }) => optMemInline)).toEqual([true, true, false, false]);
+  console.info("Project topic fixture recall (same questions)", scores);
+
+  const state = await tools("Explicitly reopen Borealis", [
+    call("topic_set_state", "reopen", { topicId: topicA, state: "active" }),
+  ]);
+  expect(state.reopen).toContain('"state":"active"');
+  await send("Continue after reopening", "Borealis is active again.");
+  expect(directory(f.requests.at(-1)!.messages).at(-1)).toMatchObject({
+    changes: [{ id: topicA, change: "reopened" }],
+    currentTopicId: topicA,
+  });
+  await chat.close();
+  chat = await f.open(undefined, undefined, scope);
+  const replayed = await tools("List topics after a restart", [
+    call("topics_list", "list", {}),
+    call("topics_search", "shared", { topicId: topicB, query: "Caldera adapter timeout" }),
+    call("topics_search", "noncontiguous", { topicId: topicA, query: "Recalled originals" }),
+  ]);
+  expect(JSON.parse(replayed.list ?? "").topics).toHaveLength(2);
+  expect(replayed.shared).toContain(externalRef);
+  expect(replayed.noncontiguous).toContain("Recalled the originals.");
+  externalAccessible = false;
+  const hidden = await tools("Check the external link after permissions changed", [
+    call("topic_history", "read-denied", { topicId: topicA, ref: externalRef }),
+    call("topics_search", "search-denied", { query: "Caldera client adapter timeout" }),
+    call("topic_sessions", "sessions-denied", { topicId: topicB }),
+  ]);
+  expect(hidden["read-denied"]).toContain("not available in this topic");
+  expect(hidden["search-denied"]).not.toContain(externalRef);
+  expect(hidden["sessions-denied"]).not.toContain(externalId);
+
+  const future = Date.now() + 20 * 60_000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(future);
+  try {
+    await send("Continue the discussion after the cache expires", "Continuing from the directory.");
+    expect((await chat.runtime.snapshot()).usage?.cakeChatContext?.lastSummary?.reason).toBe(
+      "cache-cold",
+    );
+    expect(directory(f.requests.at(-1)!.messages)).toEqual([
+      expect.objectContaining({
+        active: [
+          { id: topicA, title: "Borealis rollback" },
+          { id: topicB, title: "Polaris deployment" },
+        ],
+        currentTopicId: topicA,
+      }),
+    ]);
+  } finally {
+    clock.mockRestore();
+  }
+
+  const fork = await chat.runtime.fork(firstId, "Side chat");
+  const side = await f.openSideChat(fork.sessionId);
+  const sideRound = f.requests.length + 1;
+  f.answer((round) =>
+    round === sideRound
+      ? durableAnswer("", [call("topics_search", "side-denied", { query: "Caldera" })])
+      : durableAnswer("Done"),
+  );
+  await side.runtime.prompt("Try the parent topic tool", "prompt", []);
+  const sideRequest = JSON.stringify(f.requests.at(-1)?.messages);
+  expect(sideRequest).toContain("only available in its owning Project Chat");
+  expect(sideRequest).not.toContain(externalRef);
+  await side.close();
+  await chat.close();
+  chat = await f.open(undefined, undefined, {
+    sessionId: projectChatSessionId("/another-project"),
+    sessionDir: join(f.directory, "other-chat"),
+  });
+  const another = await tools("Check another project's directory", [
+    call("topics_list", "list-other", {}),
+    call("topics_search", "search-other", { query: "Borealis Caldera Polaris" }),
+  ]);
+  expect(JSON.parse(another["list-other"] ?? "").topics).toEqual([]);
+  expect(JSON.parse(another["search-other"] ?? "").passages).toEqual([]);
+});
