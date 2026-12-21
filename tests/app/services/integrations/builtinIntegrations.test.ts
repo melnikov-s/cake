@@ -4,6 +4,7 @@ import { Effect, FileSystem, Layer } from "effect";
 import { RpcTest } from "effect/rpc";
 import { expect } from "vitest";
 import { listIntegrationModels } from "../../../../src/domain/model-preferences/integration-models";
+import { requireLaunchModel } from "../../../../src/domain/model-presets/launch-model";
 import type { CakeIntegration } from "../../../../src/integration-sdk";
 import { IntegrationPluginsRpc } from "../../../../src/ipc/protocol/IntegrationPluginsRpc";
 import { RendererConnection } from "../../../../src/ipc/protocol/RendererConnectionMiddleware";
@@ -328,6 +329,52 @@ it.effect(
         yield* Effect.flip(service.setEnabled({ id: "pi", enabled: false }, approve));
       }).pipe(Effect.provide(cake(directory, [fixture(calls)])));
     }).pipe(Effect.provide(platform)),
+);
+
+it.effect("a default on a built-in launches only while it is on, and otherwise says why", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const preset = {
+      id: "00000000-0000-4000-8000-000000000001",
+      name: "Everyday",
+      integration: id,
+      provider: "fixture",
+      modelId: "m",
+      thinkingLevel: "off" as const,
+      fastMode: false,
+    };
+    const launch = (modelId = "m") =>
+      requireLaunchModel(
+        { ...preset, modelId, preset: { id: preset.id } },
+        { presets: [preset], defaultPresetId: preset.id },
+      );
+    const setEnabled = (enabled: boolean) =>
+      Effect.flatMap(IntegrationPlugins, (service) => service.setEnabled({ id, enabled }, unasked));
+    yield* Effect.gen(function* () {
+      expect((yield* Effect.flip(launch())).message).toBe(
+        "Fixture is turned off. Turn it on in Settings → Integrations to use it. The default preset “Everyday” needs it. Cake did not switch to another model. To start without it, choose another model.",
+      );
+      yield* setEnabled(true);
+    }).pipe(Effect.provide(cake(directory, [fixture([])])));
+    yield* Effect.gen(function* () {
+      expect((yield* launch()).integration).toBe(id);
+      expect((yield* Effect.flip(launch("dropped"))).message).toMatch(
+        /can’t use fixture\/dropped from the default preset “Everyday”: Unknown model/,
+      );
+    }).pipe(Effect.provide(cake(directory, [fixture([])])));
+    const broken = {
+      ...fixture([]),
+      load: async () => {
+        throw new Error("Agent not found");
+      },
+    };
+    yield* Effect.gen(function* () {
+      const { message } = yield* Effect.flip(launch());
+      expect(message).toMatch(/^Fixture could not start: .*Agent not found/);
+      expect(message).toContain("Cake did not switch to another model.");
+    }).pipe(Effect.provide(cake(directory, [broken])));
+  }).pipe(Effect.provide(platform)),
 );
 
 it.effect("switches through the initiating desktop and refreshes every window", () =>

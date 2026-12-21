@@ -38,16 +38,15 @@ export const requireLaunchIntegration = Effect.fn("ModelPresets.requireLaunchInt
   function* (selection: ModelSelection, catalog?: Presets) {
     const id = selection.integration ?? "pi";
     const chosen = chosenBy(selection, catalog);
-    return yield* (yield* IntegrationRegistry)
-      .get(id)
-      .pipe(
-        Effect.mapError(() =>
-          refuse(
-            `Integration unavailable: ${id}. ${chosen ? `The ${chosen} needs it, but it` : "It"} is turned off or not installed.`,
-            "Turn it on or install it in Settings → Integrations, or choose another model.",
-          ),
+    return yield* (yield* IntegrationRegistry).get(id).pipe(
+      // The registry knows whether it is off, failed to start or was never installed.
+      Effect.mapError(({ message }) =>
+        refuse(
+          `${message.replace(/\.$/, "")}.${chosen ? ` The ${chosen} needs it.` : ""}`,
+          "To start without it, choose another model.",
         ),
-      );
+      ),
+    );
   },
 );
 

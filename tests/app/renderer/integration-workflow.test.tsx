@@ -584,7 +584,7 @@ describe("Integration settings and project sessions", () => {
     entries = [pi];
     await reload();
     const notice =
-      /default preset “Scripted preset” needs the scripted integration, which is turned off/;
+      /default preset “Scripted preset” needs the scripted integration, which is not installed/;
     expect(screen.getByText(notice)).toBeTruthy();
     expect(f.conversation.canSubmit).toBe(false);
     expect(f.configuration()).toBeUndefined();

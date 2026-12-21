@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IntegrationPluginInfo } from "../../../src/contracts/integrations/plugins";
 import type { Client } from "../../../src/renderer/client/Client";
 import { ChatConfigurationSelector } from "../../../src/renderer/components/chat-configuration-selector";
+import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { ProjectConversationSurface } from "../../../src/renderer/components/project-conversation-surface";
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
 import { configurationModel } from "./chat-configuration-workflow-fixture";
@@ -134,6 +135,70 @@ describe("Built-in integrations", () => {
     expect(root.projectSessionObservationTargets.map((entry) => entry.sessionId)).toEqual([
       bound.sessionId,
     ]);
+  });
+
+  it("says whether a default built-in is off or failed to start, and starts on it once it works", async () => {
+    let entries: IntegrationPluginInfo[] = [pi, off];
+    const preset = {
+      id: "00000000-0000-4000-8000-000000000001",
+      name: "Everyday",
+      integration: off.id,
+      provider: model.provider,
+      modelId: model.id,
+      thinkingLevel: "off" as const,
+      fastMode: false,
+    };
+    using f = createRendererStoreFixture({
+      projects: [project],
+      client: {
+        integrationPlugins: { list: async () => entries },
+        models: { list: async () => [base, model] },
+        modelPresets: { resolve: async () => preset },
+        workspaces: { loadStagedSlashCommands: async () => [] },
+      },
+    });
+    const { root } = f;
+    root.settingsStore.applyApplicationState(1, {
+      ...defaultApplicationState(),
+      modelPresets: [preset],
+      defaultModelPresetId: preset.id,
+    });
+    const session = root.sessionRegistry.pendingSessions.prepareStaged(project.path, "fresh");
+    root.navigationStore.selectProjectSession("fresh");
+    root.projectWorkbenchStore.showLoadedSession("fresh");
+    const conversation = session.conversationSessionStore;
+    conversation.chatStore.setDraft("hello");
+    using _view = unmountOnDispose(
+      render(
+        <StoreProvider store={root}>
+          <ProjectConversationSurface browserMode={false} />
+        </StoreProvider>,
+      ),
+    );
+    const show = (next: IntegrationPluginInfo[]) =>
+      act(async () => {
+        entries = next;
+        await root.modelCatalogStore.integrations.load();
+      });
+    expect(
+      await screen.findByText(
+        "The default preset “Everyday” needs Fixture, which is turned off. Turn it on in Settings → Integrations, or choose another model.",
+      ),
+    ).toBeTruthy();
+    expect(conversation.canSubmit).toBe(false);
+    await show([pi, { ...on, error: "Fixture agent was not found." }]);
+    expect(
+      screen.getByText(
+        "The default preset “Everyday” needs Fixture, which could not start: Fixture agent was not found. Check it in Settings → Integrations, or choose another model.",
+      ),
+    ).toBeTruthy();
+    expect(conversation.canSubmit).toBe(false);
+    await show([pi, on]);
+    expect(screen.queryByText(/default preset “Everyday”/)).toBeNull();
+    expect(conversation.canSubmit).toBe(true);
+    expect(root.projectSessionCreationStore.request("fresh")?.configuration?.integration).toBe(
+      off.id,
+    );
   });
 
   it("explains an ID clash on the installed integration, and is read-only in the browser", async () => {

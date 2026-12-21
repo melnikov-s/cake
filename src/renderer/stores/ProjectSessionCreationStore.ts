@@ -478,9 +478,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
         refusal ??
         (missing
           ? integrations.loaded
-            ? integrationOff(
-                `The last model you used needs the ${inherited.integration} integration`,
-              )
+            ? integrationOff(integrations, inherited.integration, "The last model you used")
             : undefined
           : changed
             ? "The default model changed after this draft was opened. Choose a model to continue."

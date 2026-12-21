@@ -12,7 +12,7 @@ export function integrationLabel(integrations: IntegrationsStore, id: string, na
 export function integrationName(catalog: ModelCatalogStore, integration = "pi") {
   if (integration === "pi") return "Pi";
   const name =
-    catalog.integrations.available(integration)?.name ??
+    catalog.integrations.entries.find((entry) => entry.id === integration)?.name ??
     catalog.catalogs.find((entry) => entry.integration === integration)?.name ??
     integration;
   return integrationLabel(catalog.integrations, integration, name);

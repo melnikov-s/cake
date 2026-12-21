@@ -59,7 +59,8 @@ export function makeIntegrationRegistry(
       return yield* new IntegrationUnavailable({
         integration: id,
         message:
-          missing.get(id) ?? `Integration unavailable: ${id}. Reinstall it to access this session.`,
+          missing.get(id) ??
+          `Integration unavailable: ${id}. Install it in Settings → Integrations to use it.`,
       });
     return integration;
   });

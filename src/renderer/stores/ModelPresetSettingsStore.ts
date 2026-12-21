@@ -141,7 +141,9 @@ export class ModelPresetSettingsStore extends Store {
     if (!preset) return undefined;
     if (this.catalog.integrations.unavailable(preset.integration))
       return integrationOff(
-        `The default preset “${preset.name}” needs the ${preset.integration} integration`,
+        this.catalog.integrations,
+        preset.integration,
+        `The default preset “${preset.name}”`,
       );
     return this.integrationDefaultCheck?.request === ownerRequest(preset)
       ? this.integrationDefaultCheck.problem

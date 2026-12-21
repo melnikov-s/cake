@@ -127,7 +127,7 @@ export async function modelChoice(
     const dock = page.locator('[data-slot="composer-dock"]:visible');
     if (kind === "missing-default") {
       await expect(dock.getByRole("status")).toContainText(
-        "needs the scripted integration, which is turned off or not installed",
+        "needs the scripted integration, which is not installed",
       );
       await capture(page, "missing-default");
     } else await expect(dock).not.toContainText(/Durable|integration|permanent chat/i);
