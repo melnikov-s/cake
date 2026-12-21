@@ -173,6 +173,12 @@ async function fixture(
     { id: "pi", name: "Pi", builtin: true },
     { id: "example", name: "Example v2", builtin: false, path: "/moved/example.ts" },
   ]);
+  const integrationEnabled = vi.fn<Client["integrationPlugins"]["setEnabled"]>(
+    async ({ id, enabled }) => [
+      { id: "pi", name: "Pi", builtin: true },
+      { id, name: "Example", builtin: true, enabled },
+    ],
+  );
   const login = vi.fn<Client["models"]["login"]>(async () => {});
   const logout = vi.fn<Client["models"]["logout"]>(async () => {});
   const nativePrompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
@@ -227,7 +233,7 @@ async function fixture(
         },
       },
       models: { list: async () => [], refresh: async () => {}, login, logout },
-      integrationPlugins: { update: integrationUpdate },
+      integrationPlugins: { update: integrationUpdate, setEnabled: integrationEnabled },
       sessionChats: { prompt: nativePrompt },
       modelPresets: {
         list: (options) => execute(presets.list(), options),
@@ -357,6 +363,7 @@ async function fixture(
     widgetInstall,
     widgetRemove,
     integrationUpdate,
+    integrationEnabled,
     manager,
     saved: () => saved,
     document: () => JSON.parse(document),
@@ -567,6 +574,26 @@ describe("Agent Settings through the real application-control/Client/domain boun
         input,
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
+    } finally {
+      await h.dispose();
+    }
+  });
+  it("turns a built-in integration on and off through the window's Client", async () => {
+    const h = await fixture();
+    try {
+      for (const enabled of [true, false]) {
+        const input = { id: "cake.example", enabled };
+        expect(value(await h.call("settings.integrations.set-enabled", input))).toContainEqual({
+          id: "cake.example",
+          name: "Example",
+          builtin: true,
+          enabled,
+        });
+        expect(h.integrationEnabled).toHaveBeenLastCalledWith(
+          input,
+          expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        );
+      }
     } finally {
       await h.dispose();
     }

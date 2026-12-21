@@ -3,6 +3,7 @@ import {
   InstallIntegration,
   IntegrationPluginsList,
   RemoveIntegration,
+  SetIntegrationEnabled,
   UpdateIntegration,
 } from "../integrations/plugins";
 import {
@@ -218,7 +219,7 @@ export const agentSettingsOperations = [
   setting(
     "settings.integrations.list",
     empty.check(Schema.isMaxProperties(0)),
-    "List built-in and installed integrations, capabilities, source paths and load errors.",
+    "List built-in and installed integrations, on/off state, capabilities, source paths and load errors.",
     {},
     IntegrationPluginsList,
   ),
@@ -250,7 +251,20 @@ export const agentSettingsOperations = [
     "Ask the user to remove an installed integration. Its sessions stay unavailable until reinstalled.",
     { id: "example" },
     IntegrationPluginsList,
-    ["Requires interactive user confirmation. Cannot remove built-in Pi."],
+    [
+      "Requires interactive user confirmation. Built-in integrations cannot be removed; use settings.integrations.set-enabled.",
+    ],
+  ),
+  setting(
+    "settings.integrations.set-enabled",
+    SetIntegrationEnabled,
+    "Turn a built-in integration on or off. The choice survives restarts and app updates.",
+    { id: "cake.example", enabled: true },
+    IntegrationPluginsList,
+    [
+      "Only when the user asks. Applies to settings.integrations.list entries that have enabled; Pi is always on.",
+      "While off, its code does not run and its models are not offered. Turning it off keeps sessions and history, but asks the user first if open sessions would close.",
+    ],
   ),
   setting(
     "settings.pi.reload",

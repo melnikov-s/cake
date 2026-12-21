@@ -94,7 +94,9 @@ signing, even if signing identities are present. Outputs are under `dist/`:
 The packaged smoke test copies the app outside the checkout, audits bundle
 symlinks/signatures/resources, launches hidden with a minimal PATH, exercises
 esbuild, PTY and helper launch, edits a real setting, quits, replaces the copied
-app and relaunches against the same isolated data. It makes no model requests,
+app and relaunches against the same isolated data. It also turns on a test built-in
+integration that uses an npm package from inside the app, checks that the choice
+survives the replacement, and rejects any file over 100 MB in `node_modules`. It makes no model requests,
 does not use the microphone, and never overwrites `/Applications/Cake.app`.
 It does not verify native speech inference, first-launch Gatekeeper approval,
 TCC permission prompts or compatibility on the oldest supported macOS.

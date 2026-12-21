@@ -3,12 +3,15 @@ import { Context, Effect, FileSystem, Layer, Option, Path, Schema, Semaphore } f
 import type {
   IntegrationPluginError,
   IntegrationPluginInfo,
+  SetIntegrationEnabled,
   UpdateIntegration,
 } from "../../../contracts/integrations/plugins";
 import type { CakeIntegration } from "../../../integration-sdk";
 import { atomicWriteFile } from "../../storage/internal/atomicFile";
+import { makeBuiltinChoices } from "../builtin/builtinChoices";
+import { builtinIntegrations, type BuiltinIntegration } from "../builtin/builtinIntegrations";
 import { IntegrationRegistry } from "../IntegrationRegistry";
-import { failure, loadIntegration, pluginId } from "./loadIntegration";
+import { failure, loadBuiltin, loadIntegration, pluginId } from "./loadIntegration";
 
 type Confirm = (title: string, message: string) => Effect.Effect<boolean, IntegrationPluginError>;
 type Change<Input> = (
@@ -25,6 +28,8 @@ export class IntegrationPlugins extends Context.Service<
     /** Re-approve the source and swap the running instance without unregistering it. */
     readonly update: Change<UpdateIntegration>;
     readonly remove: Change<string>;
+    /** Turn a built-in integration on or off. Asks first only if open sessions would close. */
+    readonly setEnabled: Change<SetIntegrationEnabled>;
   }
 >()("cake/services/integrations/plugins/IntegrationPlugins") {}
 
@@ -56,9 +61,14 @@ const info = (integration: CakeIntegration, path: string): IntegrationPluginInfo
   path,
 });
 
-/** `stateDirectory` holds approved snapshots; `dataDirectory` holds each integration's
- * private writable `<id>` directory, which update and removal never delete. */
-export const IntegrationPluginsLive = (stateDirectory: string, dataDirectory: string) =>
+/** `stateDirectory` holds approved snapshots and which built-ins are on; `dataDirectory` holds
+ * each integration's private writable `<id>` directory, which update, removal and turning a
+ * built-in off never delete. */
+export const IntegrationPluginsLive = (
+  stateDirectory: string,
+  dataDirectory: string,
+  builtins: readonly BuiltinIntegration[] = builtinIntegrations,
+) =>
   Layer.effect(
     IntegrationPlugins,
     Effect.gen(function* () {
@@ -73,6 +83,19 @@ export const IntegrationPluginsLive = (stateDirectory: string, dataDirectory: st
       const snapshot = (id: string) => path.join(directory, `${id}.ts`);
       const changes = yield* Semaphore.make(1);
       const installed = new Map<string, IntegrationPluginInfo>();
+      const choices = makeBuiltinChoices(
+        fs,
+        path,
+        path.join(stateDirectory, "builtin-integrations.json"),
+      );
+      /** Built-ins that are on. While an ID is absent, none of that built-in's code has run. */
+      const on = new Map<string, Pick<IntegrationPluginInfo, "capabilities" | "error">>();
+      const builtin = (id: string) => builtins.find((entry) => entry.id === id);
+      const explainOff = ({ id, name }: BuiltinIntegration) =>
+        registry.explainMissing(
+          id,
+          `${name} is turned off. Turn it on in Settings → Integrations to use it.`,
+        );
 
       // Integrations may keep credentials here, so only the backend user may read it.
       const provision = (id: string) => {
@@ -155,17 +178,78 @@ export const IntegrationPluginsLive = (stateDirectory: string, dataDirectory: st
         }
       }
 
+      /** The only path that evaluates a built-in's code. */
+      const start = Effect.fn("IntegrationPlugins.startBuiltin")(function* (
+        definition: BuiltinIntegration,
+        commit: Effect.Effect<void, IntegrationPluginError>,
+      ) {
+        const { id } = definition;
+        const integration = yield* loadBuiltin(definition);
+        const ready = yield* prepare(integration);
+        yield* commit.pipe(
+          Effect.andThen(registry.register(ready).pipe(Effect.mapError(failure))),
+          Effect.tapError(() => discard(ready)),
+          Effect.uninterruptible,
+        );
+        const { capabilities } = integration;
+        on.set(id, capabilities ? { capabilities } : {});
+      });
+      const saved = yield* choices.read().pipe(Effect.result);
+      const chosen = new Set(saved._tag === "Success" ? saved.success : []);
+      // Unreadable choices never turn anything on. The next choice replaces the file.
+      let unreadable = saved._tag === "Failure" ? { error: saved.failure.message } : undefined;
+      const choose = Effect.fn("IntegrationPlugins.choose")(function* (
+        id: string,
+        enabled: boolean,
+      ) {
+        const next = new Set(chosen);
+        if (enabled) next.add(id);
+        else next.delete(id);
+        yield* choices.write(next);
+        if (enabled) chosen.add(id);
+        else chosen.delete(id);
+        unreadable = undefined;
+      });
+      for (const definition of builtins) {
+        const { id, name } = definition;
+        // The user's own integration already owns this ID and its sessions.
+        if (installed.has(id)) continue;
+        yield* explainOff(definition);
+        if (!chosen.has(id)) continue;
+        yield* start(definition, Effect.void).pipe(
+          Effect.catch(({ message }) => {
+            on.set(id, { error: message });
+            return registry.explainMissing(id, `${name} could not start: ${message}`);
+          }),
+        );
+      }
+
       const list = Effect.fn("IntegrationPlugins.list")(function* () {
         if (files._tag === "Failure") return yield* files.failure;
-        const builtins = (yield* registry.list()).filter(({ id }) => !installed.has(id));
+        const permanent = (yield* registry.list()).filter(
+          ({ id }) => !installed.has(id) && !builtin(id),
+        );
         return [
-          ...builtins.map(({ id, name, capabilities }) => ({
+          ...permanent.map(({ id, name, capabilities }) => ({
             id,
             name,
             ...(capabilities ? { capabilities } : null),
             builtin: true,
           })),
-          ...installed.values(),
+          ...builtins
+            .filter(({ id }) => !installed.has(id))
+            .map(({ id, name, description }) => ({
+              id,
+              name,
+              description,
+              builtin: true,
+              enabled: on.has(id),
+              ...(on.get(id) ?? unreadable),
+            })),
+          ...Array.from(installed.values(), (entry) => {
+            const replaced = builtin(entry.id);
+            return replaced ? { ...entry, replacesBuiltin: replaced.name } : entry;
+          }),
         ];
       }, changes.withPermit);
 
@@ -203,6 +287,10 @@ export const IntegrationPluginsLive = (stateDirectory: string, dataDirectory: st
         const content = yield* record(sourcePath, fingerprint);
         yield* changes.withPermit(
           Effect.gen(function* () {
+            if (builtin(id) && !installed.has(id))
+              return yield* failure(
+                `${id} is the ID of an integration built into Cake. Choose a different ID.`,
+              );
             if (id === "pi" || installed.has(id) || (yield* registry.has(id)))
               return yield* failure(`Integration ${id} is already installed.`);
             const ready = yield* prepare(integration);
@@ -310,6 +398,8 @@ export const IntegrationPluginsLive = (stateDirectory: string, dataDirectory: st
               return yield* failure(`Integration ${id} has changed. Check the list again.`);
             yield* fs.remove(file(id), { force: true }).pipe(Effect.mapError(failure));
             installed.delete(id);
+            const replaced = builtin(id);
+            if (replaced) yield* explainOff(replaced);
             // Registry removal commits before disposal. Never resurrect code on the
             // next start if disposal reports a failure.
             const cleanup = yield* fs.remove(snapshot(id), { force: true }).pipe(Effect.result);
@@ -325,6 +415,55 @@ export const IntegrationPluginsLive = (stateDirectory: string, dataDirectory: st
           }).pipe(Effect.uninterruptible),
         );
       });
-      return IntegrationPlugins.of({ list, install, update, remove });
+
+      const setEnabled = Effect.fn("IntegrationPlugins.setEnabled")(function* (
+        { id, enabled }: SetIntegrationEnabled,
+        confirm: Confirm,
+        onCommit?: () => void,
+      ) {
+        const definition = builtin(id);
+        if (!definition)
+          return yield* failure(
+            `${id} is not a built-in integration that can be turned on or off.`,
+          );
+        const { name } = definition;
+        const active = enabled || !on.has(id) ? 0 : yield* registry.activeSessions(id);
+        if (
+          active &&
+          !(yield* confirm(
+            `Turn off ${name}?`,
+            `${active} open session${active === 1 ? "" : "s"} will close and any reply in progress will stop. Cake keeps the sessions and their history.`,
+          ))
+        )
+          return yield* failure(`${name} was left on.`);
+        yield* changes.withPermit(
+          Effect.gen(function* () {
+            if (installed.has(id))
+              return yield* failure(
+                `An installed integration already uses the ID ${id}. Remove it to use the built-in ${name}.`,
+              );
+            const current = on.get(id);
+            if (enabled) {
+              if (current && current.error === undefined) return;
+              yield* start(definition, choose(id, true));
+              onCommit?.();
+              return;
+            }
+            if (!current) return;
+            yield* Effect.gen(function* () {
+              yield* choose(id, false);
+              on.delete(id);
+              yield* explainOff(definition);
+              // The saved choice stands even if closing sessions or disposal reports a failure.
+              const stop = current.error === undefined ? registry.remove(id) : Effect.void;
+              yield* stop.pipe(
+                Effect.mapError(failure),
+                Effect.ensuring(Effect.sync(() => onCommit?.())),
+              );
+            }).pipe(Effect.uninterruptible);
+          }),
+        );
+      });
+      return IntegrationPlugins.of({ list, install, update, remove, setEnabled });
     }),
   );

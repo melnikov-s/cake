@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import {
   IntegrationPluginError,
+  type SetIntegrationEnabled,
   type UpdateIntegration,
 } from "../../contracts/integrations/plugins";
 import { ClientConnections } from "../../services/clients/ClientConnections";
@@ -12,7 +13,8 @@ import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
 
 type Action =
   | { readonly action: "install" | "remove"; readonly value: string }
-  | { readonly action: "update"; readonly value: UpdateIntegration };
+  | { readonly action: "update"; readonly value: UpdateIntegration }
+  | { readonly action: "setEnabled"; readonly value: SetIntegrationEnabled };
 
 const change = Effect.fn("IntegrationPlugins.change")(function* (request: Action) {
   const { connectionId } = yield* RendererConnection;
@@ -39,7 +41,9 @@ const change = Effect.fn("IntegrationPlugins.change")(function* (request: Action
   const changed = () => events.broadcast({ type: "integration-plugins-changed" });
   yield* request.action === "update"
     ? plugins.update(request.value, confirm, changed)
-    : plugins[request.action](request.value, confirm, changed);
+    : request.action === "setEnabled"
+      ? plugins.setEnabled(request.value, confirm, changed)
+      : plugins[request.action](request.value, confirm, changed);
   return yield* plugins.list();
 });
 
@@ -48,4 +52,5 @@ export const integrationPluginsHandlers = IntegrationPluginsRpc.of({
   "integrationPlugins.install": ({ path }) => change({ action: "install", value: path }),
   "integrationPlugins.update": (value) => change({ action: "update", value }),
   "integrationPlugins.remove": ({ id }) => change({ action: "remove", value: id }),
+  "integrationPlugins.setEnabled": (value) => change({ action: "setEnabled", value }),
 });

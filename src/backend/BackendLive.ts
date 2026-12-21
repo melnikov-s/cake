@@ -43,6 +43,7 @@ import { makePiSettingsLive } from "../services/pi/live/PiSettingsLive";
 import { makeWidgetPackagesLive } from "../services/widgets/WidgetPackagesLive";
 import { makeCakeChatDurableLive } from "../services/pi-durable/CakeChatDurable";
 import { IntegrationRegistryLive, IntegrationSessionsLive } from "../layers/IntegrationSessions";
+import type { BuiltinIntegration } from "../services/integrations/builtin/builtinIntegrations";
 import { IntegrationPluginsLive } from "../services/integrations/plugins/IntegrationPlugins";
 import {
   makeSessionBindingStorageLive,
@@ -120,6 +121,8 @@ export interface BackendLiveOptions {
   /** The user's home directory: global Cake Chat and global automations run here. */
   readonly homeDirectory: string;
   readonly remoteCapture?: boolean;
+  /** Tests replace the shipped built-in integrations. */
+  readonly builtinIntegrations?: readonly BuiltinIntegration[];
 }
 
 const makeBackendFoundationLive = (options: BackendLiveOptions) => {
@@ -204,9 +207,11 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
   const RegistryLive = IntegrationRegistryLive.pipe(
     Layer.provide(Layer.mergeAll(PlatformLive, ModelsLive, NativeLive)),
   );
-  const PluginsLive = IntegrationPluginsLive(paths.state, paths.integrationData).pipe(
-    Layer.provide(Layer.merge(RegistryLive, BootstrapLive)),
-  );
+  const PluginsLive = IntegrationPluginsLive(
+    paths.state,
+    paths.integrationData,
+    options.builtinIntegrations,
+  ).pipe(Layer.provide(Layer.merge(RegistryLive, BootstrapLive)));
   const GitLive = makeGitLive();
   const PiLive = Layer.mergeAll(
     ModelsLive,

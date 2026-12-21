@@ -75,9 +75,12 @@ export const SettingsPage = observer(function SettingsPage({
   const appearance = settings.appearance;
   const activePage = settings.activePage;
   const hasCustom = providers.catalog.integrations.hasCustom;
+  const showIntegrations = providers.catalog.integrations.manageable;
   const navigationGroups = SETTINGS_NAV_GROUPS.map((group) => ({
     ...group,
-    items: hasCustom ? group.items : group.items.filter((item) => item.page !== "integrations"),
+    items: showIntegrations
+      ? group.items
+      : group.items.filter((item) => item.page !== "integrations"),
   }));
   const pageMetadata = SETTINGS_NAV_GROUPS.flatMap((group) => group.items).find(
     (page) => page.page === activePage,
@@ -142,7 +145,7 @@ export const SettingsPage = observer(function SettingsPage({
             </optgroup>
           ))}
           {/* The compact section menu replaces both sidebar and search. */}
-          {!hasCustom && (!browserMode || activePage === "integrations") && (
+          {!showIntegrations && (!browserMode || activePage === "integrations") && (
             <option value="integrations">
               {activePage === "integrations" ? "Integrations" : "Install integration…"}
             </option>

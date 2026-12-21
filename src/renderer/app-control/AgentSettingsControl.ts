@@ -94,6 +94,8 @@ async function executeAgentSettings(
       return client.integrationPlugins.update(invocation.arguments, options);
     case "settings.integrations.remove":
       return client.integrationPlugins.remove(invocation.arguments, options);
+    case "settings.integrations.set-enabled":
+      return client.integrationPlugins.setEnabled(invocation.arguments, options);
     case "settings.providers.login": {
       await client.models.login(invocation.arguments, options);
       return { provider: invocation.arguments.provider, authorized: true };

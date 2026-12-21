@@ -5,6 +5,7 @@ import {
   IntegrationPluginError,
   IntegrationPluginsList,
   RemoveIntegration,
+  SetIntegrationEnabled,
   UpdateIntegration,
 } from "../../contracts/integrations/plugins";
 
@@ -14,4 +15,5 @@ export const IntegrationPluginsRpc = RpcGroup.make(
   Rpc.make("integrationPlugins.install", { payload: InstallIntegration, ...result }),
   Rpc.make("integrationPlugins.update", { payload: UpdateIntegration, ...result }),
   Rpc.make("integrationPlugins.remove", { payload: RemoveIntegration, ...result }),
+  Rpc.make("integrationPlugins.setEnabled", { payload: SetIntegrationEnabled, ...result }),
 );

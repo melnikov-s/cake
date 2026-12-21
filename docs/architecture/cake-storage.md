@@ -20,6 +20,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 ~/.cake/
 ├── state/
 │   ├── application.json
+│   ├── builtin-integrations.json   # IDs of built-in integrations the user turned on
 │   ├── todo-archive.sqlite         # ApplicationStorage; completed to-dos
 │   ├── scheduled-messages.json
 │   ├── worktrees.json

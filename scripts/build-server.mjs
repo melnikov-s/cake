@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL, URL } from "node:url";
 import process from "node:process";
@@ -35,10 +35,17 @@ export const serverBuildOptions = {
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const outdir = "out/server";
+  await rm(resolve(root, outdir), { recursive: true, force: true });
   await build({
     ...serverBuildOptions,
-    entryPoints: ["src/server/main.ts"],
-    outfile: "out/server/main.mjs",
+    entryPoints: { main: "src/server/main.ts" },
+    outdir,
+    outExtension: { ".js": ".mjs" },
+    // One file would hoist a built-in integration's npm imports into the entry and load them
+    // while it is off. Separate chunks load only when their dynamic import runs.
+    splitting: true,
+    chunkNames: "[name]-[hash]",
     sourcemap: true,
   });
 }

@@ -43,6 +43,7 @@ import {
   makeShutdownLogWriter,
 } from "../services/diagnostics/BackendLoggingLive";
 import { shutdownDiagnostics } from "../services/diagnostics/shutdown-diagnostics";
+import { builtinIntegrationSmokeFixture } from "./builtin-integration-smoke-fixture";
 import { installLandingSmokeFixture } from "./landing-smoke-fixture";
 import { installAutoMergeSmokeFixture } from "./auto-merge-smoke-fixture";
 import { startupDiagnostics } from "../services/diagnostics/startup-diagnostics";
@@ -84,6 +85,7 @@ function startMain() {
   bootstrapTiming.mark("profileClaimedMs");
   const paths = resolveCakePaths({ piAgentDirectory: piAgentDirectory() });
   const selectedHost = loadDesktopHost(app.getPath("userData"));
+  const builtinIntegrations = builtinIntegrationSmokeFixture(process.env);
   const mainOptions = {
     application: app,
     paths,
@@ -95,6 +97,7 @@ function startMain() {
     cakeIconPath,
     annotationMenuIconPath,
     chatMenuIconPath,
+    ...(builtinIntegrations ? { builtinIntegrations } : null),
   };
   const MainLive =
     selectedHost.kind === "remote"

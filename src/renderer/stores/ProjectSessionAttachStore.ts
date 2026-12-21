@@ -37,9 +37,9 @@ export class ProjectSessionAttachStore extends Store<{
       : "Project";
   }
 
-  /** Installed, healthy custom integrations. Pi sessions are discovered, never attached. */
+  /** Healthy integrations besides Pi. Pi sessions are discovered, never attached. */
   get integrations() {
-    return this.directory.entries.filter((entry) => !entry.builtin && !entry.error);
+    return this.directory.selectable.filter((entry) => entry.id !== "pi");
   }
 
   /** Loads the installed directory on demand; it never lists external sessions. */

@@ -85,13 +85,18 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
       this.canSelectIntegration &&
       (this.integration !== "pi" ||
         (this.catalog.integrations.hasCustom &&
-          this.catalog.integrations.entries.some((entry) => !entry.builtin && !entry.error)))
+          this.catalog.integrations.selectable.some((entry) => entry.id !== "pi")))
     );
   }
 
   get pickerError() {
     if (this.error) return this.error;
-    if (this.integrationStatus === "Unavailable") return `${this.ownerLabel} is unavailable.`;
+    if (this.integrationStatus === "Unavailable") {
+      const off = this.catalog.integrations.turnedOff(this.integration);
+      return off
+        ? `${off.name} is turned off. Turn it on in Settings → Integrations.`
+        : `${this.ownerLabel} is unavailable.`;
+    }
     if (this.integrationStatus === "Not verified") return this.catalog.integrations.error?.message;
     return this.deferred || this.props.coordinator ? this.directory.error?.message : undefined;
   }

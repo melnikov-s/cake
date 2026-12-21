@@ -5,6 +5,7 @@ import {
   IntegrationPluginError,
 } from "../../../contracts/integrations/plugins";
 import type { CakeIntegration } from "../../../integration-sdk";
+import type { BuiltinIntegration } from "../builtin/builtinIntegrations";
 import { withRemoteWorkspaceDefault } from "../remoteWorkspace";
 
 export const pluginId = Schema.NonEmptyString.check(Schema.isPattern(/^[a-z][a-z0-9._-]{0,127}$/));
@@ -51,16 +52,10 @@ const integration = Schema.declare<CakeIntegration>(
 export const failure = (cause: unknown) =>
   new IntegrationPluginError({ message: cause instanceof Error ? cause.message : String(cause) });
 
-/** Standalone ESM: type imports disappear, node: imports resolve normally. No build,
- * temporary project, dependency install, or re-read of mutable workspace code. */
-export const loadIntegration = Effect.fn("IntegrationPlugins.load")(function* (source: string) {
-  return yield* Effect.tryPromise({
+const evaluate = (load: () => Promise<{ readonly default?: unknown }>) =>
+  Effect.tryPromise({
     try: async () => {
-      const { code } = await transform(source, { loader: "ts", format: "esm", platform: "node" });
-      // A reinstall must not reuse the previous (disposed) namespace.
-      const url = `data:text/javascript;base64,${Buffer.from(code).toString("base64")}#${crypto.randomUUID()}`;
-      const namespace = await import(/* @vite-ignore */ url);
-      const exported: unknown = namespace.default;
+      const { default: exported } = await load();
       if (!Predicate.isObject(exported))
         throw new Error("Expected a CakeIntegration default export.");
       const candidate: unknown = Object.fromEntries(
@@ -79,4 +74,28 @@ export const loadIntegration = Effect.fn("IntegrationPlugins.load")(function* (s
     },
     catch: failure,
   });
+
+/** Standalone ESM: type imports disappear, node: imports resolve normally. No build,
+ * temporary project, dependency install, or re-read of mutable workspace code. */
+export const loadIntegration = Effect.fn("IntegrationPlugins.load")(function* (source: string) {
+  return yield* evaluate(async () => {
+    const { code } = await transform(source, { loader: "ts", format: "esm", platform: "node" });
+    // A reinstall must not reuse the previous (disposed) namespace.
+    const url = `data:text/javascript;base64,${Buffer.from(code).toString("base64")}#${crypto.randomUUID()}`;
+    return import(/* @vite-ignore */ url);
+  });
+});
+
+/** A built-in is an ordinary module file inside the app, not a `data:` URL, so it can import npm
+ * dependencies that locate themselves with `import.meta.url`. */
+export const loadBuiltin = Effect.fn("IntegrationPlugins.loadBuiltin")(function* ({
+  id,
+  name,
+  load,
+}: BuiltinIntegration) {
+  const integration = yield* evaluate(async () => ({ default: (await load()).default() }));
+  if (integration.id !== id)
+    return yield* failure(`Expected integration ${id}, got ${integration.id}`);
+  // One name whether it is on or off.
+  return { ...integration, name };
 });

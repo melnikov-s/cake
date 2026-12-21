@@ -142,6 +142,9 @@
     "overrides": {
       "streamdown>mermaid": "-"
     },
+    "ignoredOptionalDependencies": [
+      "@anthropic-ai/claude-agent-sdk-*"
+    ],
     "onlyBuiltDependencies": [
       "@google/genai",
       "electron",

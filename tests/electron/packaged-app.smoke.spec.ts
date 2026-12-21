@@ -1,10 +1,21 @@
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type * as Esbuild from "esbuild";
 import type * as NodePty from "node-pty";
 import { windowState } from "../fixtures/window-state";
@@ -12,6 +23,22 @@ import { openSettings } from "./fixtures/workspace-navigation";
 
 const source = process.env.CAKE_PACKAGED_APP;
 const installedPath = "/usr/bin:/bin:/usr/sbin:/sbin";
+const builtin = { id: "cake.packaged-fixture", name: "Packaged fixture", description: "Test" };
+/** Stands in for a built-in integration's chunk. Like the Claude Agent SDK, esbuild finds its own
+ * files relative to its installed module, so this fails if npm dependencies do not resolve. */
+const builtinModule = `
+  import { writeFile } from "node:fs/promises";
+  import { join } from "node:path";
+  import { transform } from "esbuild";
+  export default () => ({
+    id: "${builtin.id}", name: "${builtin.name}",
+    async initialize({ dataDir }) {
+      const { code } = await transform("const answer: number = 42", { loader: "ts" });
+      await writeFile(join(dataDir, "loaded"), code);
+    },
+    async open() { throw new Error("Not requested"); },
+  });
+`;
 
 test("standalone app launches after relocation and manual replacement preserves settings and chats", async () => {
   test.skip(!source, "Set CAKE_PACKAGED_APP to a full distribution build of Cake.app.");
@@ -73,6 +100,13 @@ test("standalone app launches after relocation and manual replacement preserves 
     await rm(installed, { recursive: true, force: true });
     await cp(resolve(source!), installed, { recursive: true, verbatimSymlinks: true });
   };
+  const builtinPath = join(installed, "Contents/Resources/app/out/main/builtin-fixture.js");
+  const loaded = join(cakeHome, "state/integration-data", builtin.id, "loaded");
+  const builtinSwitch = async (view: Page) => {
+    await openSettings(view);
+    await view.getByRole("button", { name: /^Integrations\b/ }).click();
+    return view.getByRole("switch", { name: builtin.name, exact: true });
+  };
   const launch = () =>
     electron.launch({
       executablePath: join(installed, "Contents", "MacOS", "Cake"),
@@ -85,6 +119,7 @@ test("standalone app launches after relocation and manual replacement preserves 
         ELECTRON_RENDERER_URL: "",
         ELECTRON_RUN_AS_NODE: "",
         CAKE_ELECTRON_SMOKE: "1",
+        CAKE_SMOKE_BUILTIN_INTEGRATIONS: JSON.stringify([{ ...builtin, module: builtinPath }]),
         CAKE_ELECTRON_USER_DATA: userData,
         CAKE_HOME: cakeHome,
         PI_CODING_AGENT_DIR: agent,
@@ -114,6 +149,14 @@ test("standalone app launches after relocation and manual replacement preserves 
       expect(
         (await readFile(join(modules, "@earendil-works/pi-coding-agent", resource))).length,
       ).toBeGreaterThan(0);
+    // Built-in integrations use programs the user installed. Never ship a vendor's own copy.
+    const vendored = await readdir(join(modules, "@anthropic-ai")).catch(() => []);
+    expect(vendored.filter((name) => name.startsWith("claude-agent-sdk-"))).toEqual([]);
+    for (const entry of await readdir(modules, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const file = join(entry.parentPath, entry.name);
+      expect((await stat(file)).size, file).toBeLessThan(100 * 1024 * 1024);
+    }
     // Signing must not change model/WASM/resource bytes.
     for (const relative of [
       "out/main/native/FluidAudio_FluidAudio.bundle/luxtts_en_us_lexicon.tsv.zz",
@@ -143,6 +186,7 @@ test("standalone app launches after relocation and manual replacement preserves 
     expect(speech.error).toBeUndefined();
     expect(JSON.parse(speech.stdout)).toHaveProperty("error");
 
+    await writeFile(builtinPath, builtinModule);
     application = await launch();
     const page = await application.firstWindow();
     await expect(
@@ -188,7 +232,13 @@ test("standalone app launches after relocation and manual replacement preserves 
     });
     expect(runtime.compiled).toContain("42");
     expect(runtime.terminal).toBe("packaged-pty");
-    await openSettings(page);
+    const toggle = await builtinSwitch(page);
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(access(loaded)).rejects.toThrow();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(await readFile(loaded, "utf8")).toContain("42");
+    await rm(loaded);
     await page.getByRole("button", { name: /^Appearance/ }).click();
     const darkMode = (view: typeof page) =>
       view
@@ -199,9 +249,12 @@ test("standalone app launches after relocation and manual replacement preserves 
     await application.close();
     application = undefined;
     await replaceApp();
+    await writeFile(builtinPath, builtinModule);
     application = await launch();
     const restored = await application.firstWindow();
-    await openSettings(restored);
+    // The choice outlives the replaced app, and startup loads what is still on.
+    await expect(await builtinSwitch(restored)).toHaveAttribute("aria-checked", "true");
+    expect(await readFile(loaded, "utf8")).toContain("42");
     await restored.getByRole("button", { name: /^Appearance/ }).click({ timeout: 30_000 });
     await expect(darkMode(restored)).toHaveAttribute("aria-pressed", "true");
     expect(await readFile(transcript, "utf8")).toBe(originalChat);

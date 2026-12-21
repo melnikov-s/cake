@@ -3,6 +3,7 @@ import { observer } from "r-state-tree/react";
 import type { IntegrationsStore } from "../stores/IntegrationsStore";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Switch } from "./ui/switch";
 import { ErrorNotice } from "./error-notice";
 
 export const SettingsIntegrationsSection = observer(function SettingsIntegrationsSection({
@@ -29,14 +30,37 @@ export const SettingsIntegrationsSection = observer(function SettingsIntegration
               {!entry.builtin && (
                 <span className="ml-2 font-mono text-muted-foreground">{entry.id}</span>
               )}
+              {entry.description && (
+                <p className="break-words text-muted-foreground">{entry.description}</p>
+              )}
               {entry.path && (
                 <p className="select-text break-all text-muted-foreground">{entry.path}</p>
+              )}
+              {entry.replacesBuiltin && (
+                <p className="break-words text-muted-foreground">
+                  Cake includes its own {entry.replacesBuiltin} with this ID. Remove this one to use
+                  it.
+                </p>
               )}
               {entry.error && (
                 <p className="break-words text-destructive">Unavailable: {entry.error}</p>
               )}
             </div>
-            {entry.builtin ? (
+            {entry.enabled !== undefined ? (
+              <div className="flex shrink-0 items-center gap-2 text-muted-foreground">
+                <span aria-hidden={!browserMode}>{entry.enabled ? "On" : "Off"}</span>
+                {!browserMode && (
+                  <Switch
+                    checked={entry.enabled}
+                    disabled={integrations.saving}
+                    aria-label={entry.name}
+                    onCheckedChange={(enabled) =>
+                      void integrations.setEnabled({ id: entry.id, enabled })
+                    }
+                  />
+                )}
+              </div>
+            ) : entry.builtin ? (
               <span className="text-muted-foreground">Built in</span>
             ) : (
               !browserMode && (
@@ -69,7 +93,7 @@ export const SettingsIntegrationsSection = observer(function SettingsIntegration
         ))}
         {browserMode ? (
           <p className="px-3.5 py-2.5 text-xs text-muted-foreground">
-            Use Cake desktop to install, update or remove integrations.
+            Use Cake desktop to turn on, install, update or remove integrations.
           </p>
         ) : (
           <form

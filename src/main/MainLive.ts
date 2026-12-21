@@ -22,9 +22,9 @@ import { NativeAttachmentsLive } from "../services/filesystem/NativeAttachmentsL
 import { makeWindowStateStorageLive } from "../services/storage/WindowStateStorage";
 import { VsCodeViewsLive } from "../services/vscode/VsCodeViewsLive";
 import { RenderedWidgetCaptureLive } from "../services/widgets/RenderedWidgetCaptureLive";
-import { makeBackendLive } from "../backend/BackendLive";
+import { makeBackendLive, type BackendLiveOptions } from "../backend/BackendLive";
 
-export interface MainLiveOptions {
+export interface MainLiveOptions extends Pick<BackendLiveOptions, "builtinIntegrations"> {
   readonly application: App;
   readonly paths: CakePaths;
   readonly userData: string;
@@ -47,7 +47,11 @@ export const makeMainLive = (options: MainLiveOptions) => {
     speechKeyEncryption(safeStorage),
   );
   // One home directory for backend services and window endpoints alike.
-  const backendOptions = { paths: options.paths, homeDirectory };
+  const backendOptions = {
+    paths: options.paths,
+    homeDirectory,
+    ...(options.builtinIntegrations ? { builtinIntegrations: options.builtinIntegrations } : null),
+  };
   const cakeChat = cakeChatLocations.configuration(backendOptions);
   const BackendLive = makeBackendLive(backendOptions, (foundation) => {
     const ElectronLive = makeElectronLive({

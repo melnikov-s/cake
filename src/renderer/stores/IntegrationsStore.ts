@@ -1,12 +1,13 @@
 import { Store, observable } from "r-state-tree";
 import type {
   IntegrationPluginInfo,
+  SetIntegrationEnabled,
   UpdateIntegration,
 } from "../../contracts/integrations/plugins";
 import { describeError } from "../lib/error-details";
 import { ClientContext } from "./context/ClientContext";
 
-/** Installed descriptors are available independently of auth and model discovery. */
+/** Built-in and installed descriptors are available independently of auth and model discovery. */
 export class IntegrationsStore extends Store {
   readonly entries: IntegrationPluginInfo[] = observable([]);
   loaded = false;
@@ -18,13 +19,31 @@ export class IntegrationsStore extends Store {
     return ClientContext.consume(this)!.integrationPlugins;
   }
 
-  /** Only the installed directory determines picker and Settings visibility. Stale presets and bound sessions do not. */
+  /** An integration besides Pi is in use, so pickers and Settings name owners. Only this
+   * directory decides that; stale presets, bound sessions and turned-off built-ins do not. */
   get hasCustom() {
-    return this.loaded && this.entries.some((entry) => !entry.builtin);
+    return (
+      this.loaded && this.entries.some((entry) => entry.id !== "pi" && entry.enabled !== false)
+    );
+  }
+
+  /** Settings has something to manage besides Pi, including a built-in that is off. */
+  get manageable() {
+    return this.loaded && this.entries.some((entry) => entry.id !== "pi");
+  }
+
+  /** Turned on and healthy: these can own new sessions. */
+  get selectable() {
+    return this.entries.filter((entry) => !entry.error && entry.enabled !== false);
   }
 
   available(id: string) {
-    return this.entries.find((entry) => entry.id === id && !entry.error);
+    return this.selectable.find((entry) => entry.id === id);
+  }
+
+  /** A built-in integration the user has not turned on. */
+  turnedOff(id: string | undefined) {
+    return this.entries.find((entry) => entry.id === id && entry.enabled === false);
   }
 
   unavailable(id: string | undefined, reported = false) {
@@ -52,6 +71,11 @@ export class IntegrationsStore extends Store {
   /** Swap an installed integration in place; `path` defaults to its recorded source. */
   update(input: UpdateIntegration) {
     return this.mutate((options) => this.client.update(input, options));
+  }
+
+  /** Turn a built-in integration on or off. */
+  setEnabled(input: SetIntegrationEnabled) {
+    return this.mutate((options) => this.client.setEnabled(input, options));
   }
 
   private async mutate(

@@ -64,7 +64,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
           managingIntegrations &&
           !page &&
           this.activePage === "integrations" &&
-          !this.providers.catalog.integrations.hasCustom
+          !this.providers.catalog.integrations.manageable
         )
           this.selectPage("models");
         managingIntegrations = page === "integrations";

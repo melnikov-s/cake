@@ -40,14 +40,14 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "integrations",
         label: "Integrations",
-        description: "Install and remove integrations",
+        description: "Turn on, install and remove",
         introduction:
           "Choose an integration when you start a session. Existing sessions keep their original integration.",
         settings: [
           {
             label: "Installed integrations",
             targetId: "installed-integrations",
-            keywords: "add remove install plugin TypeScript",
+            keywords: "add remove install plugin TypeScript built-in enable disable turn on off",
           },
         ],
       },

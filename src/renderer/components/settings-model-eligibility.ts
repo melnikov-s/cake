@@ -5,7 +5,7 @@ export function integrationLabel(integrations: IntegrationsStore, id: string, na
   if (id === "pi") return name;
   const ambiguous =
     name === "Pi" ||
-    integrations.entries.some((entry) => entry.id !== id && entry.name === name && !entry.error);
+    integrations.selectable.some((entry) => entry.id !== id && entry.name === name);
   return ambiguous ? `${name} (${id})` : name;
 }
 

@@ -464,7 +464,10 @@ not a JSONL mirror or a Cake-owned SQL transcript store. See
 observations and scoped actions. Its `CakeSessionHandle` is not a plugin API.
 `IntegrationSessionsLive` is the composition point: it binds the service to the
 [standalone TypeScript SDK](../../src/integration-sdk.ts) and registers the built-in
-Pi implementation alongside approved [runtime integrations](../development/integrations.md).
+Pi implementation alongside approved [runtime integrations](../development/integrations.md)
+and the [built-in integrations](../development/integrations.md#built-in-integrations) the user
+turned on. `IntegrationPlugins` owns both; a built-in that is off is listed from static metadata
+and never imported.
 
 A missing binding means the legacy Pi owner, using the entire original ID.
 Other sessions have an immutable owner and opaque native reference in

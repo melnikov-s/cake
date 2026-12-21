@@ -37,6 +37,8 @@ export class IntegrationRegistry extends Context.Service<
      * appear unavailable; their observers end cleanly and reopen on the new instance. */
     readonly replace: (integration: CakeIntegration) => Effect.Effect<void, IntegrationUnavailable>;
     readonly remove: (id: string) => Effect.Effect<void, IntegrationUnavailable>;
+    /** Say why a known ID is not registered, instead of asking the user to reinstall it. */
+    readonly explainMissing: (id: string, message: string) => Effect.Effect<void>;
     /** Live sessions of the given integration, e.g. for an update warning. */
     readonly activeSessions: (id: string) => Effect.Effect<number>;
     /** The session service reports and closes live sessions of a retired (removed or
@@ -49,13 +51,15 @@ export function makeIntegrationRegistry(
   builtin: CakeIntegration & { readonly forSession?: SessionFactory },
 ) {
   const installed = new Map<string, CakeIntegration>([[builtin.id, builtin]]);
+  const missing = new Map<string, string>();
   const sessions = new Set<LiveSessions>();
   const get = Effect.fn("IntegrationRegistry.get")(function* (id = builtin.id) {
     const integration = installed.get(id);
     if (!integration)
       return yield* new IntegrationUnavailable({
         integration: id,
-        message: `Integration unavailable: ${id}. Reinstall it to access this session.`,
+        message:
+          missing.get(id) ?? `Integration unavailable: ${id}. Reinstall it to access this session.`,
       });
     return integration;
   });
@@ -109,6 +113,10 @@ export function makeIntegrationRegistry(
         });
       installed.set(id, integration);
     }),
+    explainMissing: (id, message) =>
+      Effect.sync(() => {
+        missing.set(id, message);
+      }),
     attachSessions: (live) =>
       Effect.acquireRelease(
         Effect.sync(() => {

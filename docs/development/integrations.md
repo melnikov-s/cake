@@ -1,4 +1,47 @@
-# Install a trusted integration
+# Integrations
+
+Pi runs sessions by default. Other agents plug in as integrations. There are two kinds:
+
+- **Built-in** integrations ship inside Cake and are updated with it. Each one starts off; see [Built-in integrations](#built-in-integrations).
+- **Installed** integrations are TypeScript files you add and approve; see [Install a trusted integration](#install-a-trusted-integration).
+
+## Built-in integrations
+
+**Settings → Integrations** lists every built-in integration with a switch. An agent can use `settings.integrations.set-enabled` with `{ "id": "cake.example", "enabled": true }`. No file or SHA-256 approval is needed, because the code is part of Cake.
+
+- **While it is off**, Cake knows only its ID, name and description. Its code is not loaded, nothing is started, and its models are not in any picker.
+- **Turning it on** loads it, gives it the private directory `state/integration-data/<id>` and registers it. If any of that fails, it stays off and Settings shows the error.
+- **The choice is saved** in `state/builtin-integrations.json` under Cake home, not in the app, so restarts and app updates keep it. If one that is on fails to load at startup, it stays on with an error; Cake and other integrations still start.
+- **Turning it off** first asks if open sessions would close. Sessions, history and the private directory are kept. Those sessions say the integration is turned off, and reopen once it is on again.
+
+**If an ID clashes**, there is still only one entry per ID:
+
+- You cannot install a file that uses a built-in integration's ID.
+- If you installed that ID before Cake shipped the built-in one, yours keeps running. Its row says that Cake includes its own. Remove yours, and the built-in one appears, switched off.
+
+### Add a built-in integration
+
+1. **Write the adapter** in its own folder, for example `src/services/integrations/builtin/claude/`. Default-export a function that returns a new `CakeIntegration`. It must be a function: Node loads a module once, so turning the integration off and on again needs a fresh object.
+2. **List it** in [`builtinIntegrations.ts`](../../src/services/integrations/builtin/builtinIntegrations.ts), with a permanent ID, a name and a one-line description:
+
+   ```ts
+   {
+     id: "cake.claude",
+     name: "Claude",
+     description: "Runs your installed Claude Code",
+     load: () => import("./claude/adapter"),
+   }
+   ```
+
+   `load` must be a dynamic `import()`, and nothing else may import the adapter. A static import would load it for everyone.
+
+3. **Add npm packages to `dependencies`**, not `devDependencies`. The build leaves `dependencies` out of the bundle and ships them in `node_modules`, so a package can still find its own files. The adapter can import them normally; they load with the adapter.
+4. **Never ship a vendor's large program.** Use the copy the user installed. Exclude the package that contains it in both `pnpm.ignoredOptionalDependencies` (`package.json`, and the matching list in `pnpm-lock.yaml`) and `files` (`electron-builder.yml`). The Claude Agent SDK's `claude-agent-sdk-*` packages are already excluded, so its adapter must set `pathToClaudeCodeExecutable`.
+5. **Keep loading and `initialize` quick and offline.** They run on every start while the integration is on. Report a missing program or sign-in from `models.catalog` or `open`, not by failing `initialize`.
+
+Add an entry only once its adapter works; users see every entry. Tests supply their own list instead: pass `builtinIntegrations` to `makeBackendLive`, or start Electron with `CAKE_ELECTRON_SMOKE=1` and `CAKE_SMOKE_BUILTIN_INTEGRATIONS='[{"id","name","description","module"}]'`, where `module` is an absolute path to an ES module. `pnpm test:packaged` checks that such a module can use an npm package inside the packaged app, that the choice survives replacing the app, and that no oversized program was shipped.
+
+## Install a trusted integration
 
 In Cake, ask for `cake:create-integration` or run `/skill:cake:create-integration`. The built-in skill includes the current SDK, runnable examples, and offline build and verification instructions. It does not require a Cake checkout.
 
@@ -24,9 +67,9 @@ Project Sessions reconnect after a backend restart without `history`. If the int
 
 In Cake desktop, search Settings for `integration`, choose **Installed integrations** and enter the absolute path on the backend, or ask an agent to invoke `settings.integrations.install` with `{ "path": "/absolute/path/to/example.ts" }`. Verify the path and SHA-256 fingerprint in the confirmation. No tool parameter can grant approval. Cake saves the approved source under Cake home in `state/integrations` and registers it immediately. Changes to the original file do not change what runs. On restart, only snapshots matching the separate records in `state/integration-approvals` load. Those approval records are trusted Cake state: this check does not defend against someone who can also rewrite the approvals or Cake itself.
 
-To bring an existing external session into Cake, right-click a project and choose **Attach Session…** (shown once a custom integration is installed). Pick the integration and enter its external session ID. An agent can call `sessions.attach` with `{ "workspacePath": "/project", "integration": "example", "nativeRef": "thread_123" }`. Cake calls `history.inspect(binding, workingDirectory)` to check the ID; it never opens a live client or calls `submit` to do this. If `inspect` returns `undefined` or the integration has no `history.inspect`, the attach fails and nothing is saved. On success, Cake binds a new session ID to that `nativeRef` in the project root, takes its title, message count, timestamps and model from the snapshot, and opens it. Attaching the same ID again in the same project opens the existing Cake session (including a resolved one) and never creates a second one. Attach does not call `history.discover`, and the session list never shows an external session until it is attached.
+To bring an existing external session into Cake, right-click a project and choose **Attach Session…** (shown once an integration besides Pi is installed or turned on). Pick the integration and enter its external session ID. An agent can call `sessions.attach` with `{ "workspacePath": "/project", "integration": "example", "nativeRef": "thread_123" }`. Cake calls `history.inspect(binding, workingDirectory)` to check the ID; it never opens a live client or calls `submit` to do this. If `inspect` returns `undefined` or the integration has no `history.inspect`, the attach fails and nothing is saved. On success, Cake binds a new session ID to that `nativeRef` in the project root, takes its title, message count, timestamps and model from the snapshot, and opens it. Attaching the same ID again in the same project opens the existing Cake session (including a resolved one) and never creates a second one. Attach does not call `history.discover`, and the session list never shows an external session until it is attached.
 
-Once a custom integration is installed, **Integrations** also appears in the Settings sidebar. Removing the last one hides the sidebar entry again. Use `settings.integrations.list` to check the loaded descriptors and errors.
+**Integrations** appears in the Settings sidebar once there is anything to manage besides Pi: a built-in integration, on or off, or an installed one. Use `settings.integrations.list` to check the loaded descriptors and errors.
 
 To update in place, choose **Update** on the installed integration or invoke `settings.integrations.update` with `{ "id": "example" }`. Cake re-reads the source path recorded at install; pass `"path"` to use another file. The confirmation shows the absolute path, the new SHA-256 and, if sessions are open, how many will reconnect. The new module must export the same ID. Cake loads and initializes it before changing anything, so a declined prompt, a different ID or a failing `initialize` leaves the running integration untouched. It then saves the new snapshot and approval and swaps the registry entry. Only after the swap does it close the old instance's live sessions and call its `dispose`. Bound sessions never show as unavailable; open views reconnect to the new instance.
 

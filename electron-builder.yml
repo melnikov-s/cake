@@ -19,6 +19,9 @@ files:
   - "!**/r-state-tree/dist/devtools/**"
   - "!**/prebuilds/{darwin-x64,linux-*,win32-*}/**"
   - "!**/pi-tui/native/{linux,win32}/**"
+  # The Claude Agent SDK's optional packages each hold a ~325 MB copy of Claude Code. pnpm
+  # already skips them (package.json: pnpm.ignoredOptionalDependencies); never ship one.
+  - "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**"
 # electron-builder prunes top-level package READMEs, examples and changelogs.
 # Pi exposes these as runtime documentation and its in-app changelog.
 extraResources:

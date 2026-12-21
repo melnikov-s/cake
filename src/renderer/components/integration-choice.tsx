@@ -12,8 +12,8 @@ export const IntegrationChoice = observer(function IntegrationChoice({
   value?: string;
   onChange(value: string): void;
 }) {
-  const entries = integrations.entries.filter((entry) => !entry.error);
-  if (value === "pi" && !entries.some((entry) => !entry.builtin)) return null;
+  const entries = integrations.selectable;
+  if (value === "pi" && !entries.some((entry) => entry.id !== "pi")) return null;
   return (
     <label className="flex items-center justify-between gap-3 text-xs font-medium">
       Integration
