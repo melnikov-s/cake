@@ -153,6 +153,43 @@ it.effect(
     }).pipe(Effect.provide(platform)),
 );
 
+it.effect.each([
+  {
+    name: "workspace() implies it",
+    body: "async workspace(){ return { workingDirectory: '/cloud' }; },",
+    capabilities: "{ tools: true }",
+    remote: true,
+  },
+  {
+    name: "cloud agents declare it",
+    body: "",
+    capabilities: "{ remoteWorkspace: true }",
+    remote: true,
+  },
+  { name: "local agents omit it", body: "", capabilities: "{ tools: true }", remote: false },
+])("publishes remoteWorkspace in descriptors when $name", ({ body, capabilities, remote }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const path = `${directory}/cloud.ts`;
+    yield* fs.writeFileString(
+      path,
+      `export default { id: "cloud", name: "Cloud", capabilities: ${capabilities}, ${body} async open(){ throw Error("no"); } };`,
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* IntegrationPlugins;
+      yield* service.install(path, approve);
+      const info = (yield* service.list()).find((entry) => entry.id === "cloud");
+      const registered = (yield* (yield* IntegrationRegistry).list()).find(
+        (entry) => entry.id === "cloud",
+      );
+      for (const descriptor of [info, registered])
+        if (remote) expect(descriptor?.capabilities?.remoteWorkspace).toBe(true);
+        else expect(descriptor?.capabilities).toEqual({ tools: true });
+    }).pipe(Effect.provide(plugins(directory)));
+  }).pipe(Effect.provide(platform)),
+);
+
 it.effect(
   "never evaluates stray or changed snapshots, and isolates throwing getters on restart",
   () =>

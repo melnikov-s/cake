@@ -1,5 +1,6 @@
 import { Effect, Option } from "effect";
 import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
+import { remoteWorkspaceIntegration } from "../../services/integrations/remoteWorkspace";
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import {
   SESSION_TITLE_MAX_LENGTH,
@@ -36,6 +37,7 @@ export const summary = (
     sessionId: item.id,
     ...(item.integration ? { integration: item.integration } : null),
     ...(item.integrationUnavailable ? { integrationUnavailable: true } : null),
+    ...(item.remoteWorkspace ? { remoteWorkspace: true } : null),
     purpose,
     title: item.title,
     createdAt: item.created,
@@ -100,9 +102,11 @@ export const archivedSummary = Effect.fn("ProjectSessions.archivedSummary")(func
   const unavailable =
     entry.integration &&
     (Option.isNone(registry) || !(yield* registry.value.has(entry.integration)));
+  const remote = !unavailable && (yield* remoteWorkspaceIntegration(entry.integration));
   const projected: ProjectSessionSummary = {
     sessionId: entry.sessionId,
     ...(unavailable ? { integrationUnavailable: true } : null),
+    ...(remote ? { remoteWorkspace: true } : null),
     ...(entry.integration ? { integration: entry.integration } : null),
     purpose,
     // The archive index retains the last name even when the Pi file is missing.

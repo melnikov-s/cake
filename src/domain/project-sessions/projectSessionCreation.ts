@@ -33,6 +33,7 @@ import { ProjectSessionError } from "../../contracts/project-sessions/project-se
 import * as projectSessionOperations from "./projectSessionOperations";
 import * as projectSessionLocations from "./projectSessionLocations";
 import * as managedWorktrees from "../worktrees/managedWorktrees";
+import { remoteWorkspaceIntegration } from "../../services/integrations/remoteWorkspace";
 
 /** One backend admission for independent sessions; presentation is never part of creation. */
 export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(function* (input: {
@@ -95,6 +96,12 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
       operation: "createPrompted",
       message:
         "An agent review hold requires the owning Project Chat, a delegated worktree and reply or notification delivery.",
+    });
+  // Remote sessions stay under the Project for organization but never get a local checkout.
+  if (input.worktreeName && (yield* remoteWorkspaceIntegration(input.model.integration)))
+    return yield* new ProjectSessionError({
+      operation: "createPrompted",
+      message: `${input.model.integration} runs in a cloud workspace; omit worktreeName.`,
     });
   const todoScope = input.todoId
     ? yield* existingTaskScope(

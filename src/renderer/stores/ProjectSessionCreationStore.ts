@@ -109,6 +109,14 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
   async createPromptedSession(
     input: CreatePromptedProjectSessionInput,
   ): Promise<ProjectSessionCreationResult> {
+    const integration = input.model?.integration;
+    if (input.worktreeName && integration && integration !== "pi") {
+      // A cloud workspace never gets a local checkout, even an unused one.
+      const integrations = ModelCatalogContext.consume(this)!.integrations;
+      if (!integrations.loaded) await integrations.load();
+      if (integrations.available(integration)?.capabilities?.remoteWorkspace)
+        throw new Error(`${integration} runs in a cloud workspace; omit worktreeName.`);
+    }
     const managedWorktree = input.worktreeName
       ? await this.worktrees.create(input.workspacePath, {
           name: input.worktreeName,
@@ -233,6 +241,8 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
   private async prepare(sessionId: string, firstUserMessage: string) {
     const session = this.registry.findSession(sessionId);
     if (!session || !this.pending.isTemporary(sessionId)) return true;
+    // A cloud workspace never gets a local checkout; only the Draft choice still applies.
+    if (session.remoteWorkspace) return this.worktrees.choice(sessionId).kind !== "draft";
     const projectPath = this.props.catalog.projectPathFor(session.workspacePath);
     return this.worktrees.prepare(
       sessionId,

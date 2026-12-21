@@ -10,6 +10,7 @@ Write one standalone `.ts` module that default-exports a `CakeIntegration`. The 
 
 - Choose a permanent ID matching `[a-z][a-z0-9._-]{0,127}`. `pi` is reserved. Reusing an ID grants access to that integration's existing sessions.
 - Export a static `id`, `name`, optional `capabilities` and an `open` method. Keep module initialization free of side effects: Cake loads descriptors on startup. Connect only on demand; never authenticate, fetch a catalog, read a transcript, or start a session at import time.
+- A cloud agent declares `capabilities.remoteWorkspace: true` (implied by implementing `workspace()`). Its sessions stay under their Project but never get a local worktree, host-local paths, or local git, changes, Terminal and VS Code controls; the composer shows a read-only cloud workspace badge instead.
 - Own the native transcript and treat `nativeRef` as the reference to it. Implement only supported optional capabilities. Close session resources in `close` and integration resources in `dispose`.
 - Keep local state (for example an OIDC token cache) in the private directory Cake provides. Implement `initialize({ dataDir })`: Cake calls it once per loaded instance, after import and before registration, on install, on every start and on update. `dataDir` is `state/integration-data/<id>` under Cake home, created with mode `0700`. `OpenSessionRequest.dataDir` and the `create` request carry the same path. Cake keeps the directory across updates and removal. A throwing `initialize` cancels the install or update.
 

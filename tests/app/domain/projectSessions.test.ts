@@ -7064,6 +7064,58 @@ describe("Project Sessions domain", () => {
     },
   );
 
+  it.effect.each([
+    { integration: "cloud", capabilities: { remoteWorkspace: true } },
+    { integration: "local", capabilities: { tools: true } },
+  ])(
+    "gates local worktree creation for a $integration integration",
+    ({ integration, capabilities }) => {
+      let checkouts = 0;
+      return Effect.gen(function* () {
+        yield* (yield* IntegrationRegistry).register({
+          id: integration,
+          name: integration,
+          capabilities,
+          open: async () => {
+            throw new Error("must not open");
+          },
+        });
+        const worktrees = yield* ManagedWorktrees;
+        const failure = yield* createPrompted({
+          projectPath: "/project",
+          name: "Remote work",
+          initialPrompt: "Work in the cloud",
+          worktreeName: "remote-work",
+          model: {
+            integration,
+            provider: "p",
+            modelId: "m",
+            thinkingLevel: "off",
+            fastMode: false,
+          },
+        }).pipe(
+          Effect.provideService(ManagedWorktrees, {
+            ...worktrees,
+            createCheckout: () => {
+              checkouts++;
+              return Effect.fail(
+                new ManagedWorktreeError({ operation: "create", message: "checkout attempted" }),
+              );
+            },
+          }),
+          Effect.flip,
+        );
+        if (integration === "cloud") {
+          assert.match(failure.message, /cloud workspace; omit worktreeName/);
+          assert.equal(checkouts, 0);
+        } else {
+          assert.match(failure.message, /checkout attempted/);
+          assert.equal(checkouts, 1);
+        }
+      }).pipe(Effect.provide(makeLayer()));
+    },
+  );
+
   it.effect(
     "explicit renderer start reuses an existing outcome through the application boundary",
     () =>

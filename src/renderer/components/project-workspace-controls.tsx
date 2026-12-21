@@ -30,7 +30,7 @@ export const ProjectWorkspaceControls = observer(function ProjectWorkspaceContro
           onOpen={() => session.showWorkspaceChatSidebar()}
         />
       )}
-      <SessionChangesToggle session={session} />
+      {!session.remoteWorkspace && <SessionChangesToggle session={session} />}
       <SessionToolsGroup>
         <SessionArtifactMenu session={session} />
         <WorkspaceModeControls
@@ -38,6 +38,7 @@ export const ProjectWorkspaceControls = observer(function ProjectWorkspaceContro
           terminalAvailable={terminal.available}
           terminalOpen={terminal.open}
           browserHost={browserMode}
+          localWorkspace={!session.remoteWorkspace}
           onBackToAgent={() => void store.presentationStore.backToAgent()}
           onOpenBrowser={() => void store.presentationStore.openBrowser()}
           onOpenIde={() => void store.presentationStore.openIde()}

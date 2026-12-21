@@ -130,6 +130,14 @@ it.effect(
         expect(
           yield* sessions.firstTurnEvidence(target, { text: "the original", attachments: [] }),
         ).toBe("uncertain");
+        // Summaries carry the cloud workspace capability so chrome is right before opening.
+        expect(yield* sessions.catalogEntry(query, target.sessionId)).not.toHaveProperty(
+          "remoteWorkspace",
+        );
+        yield* registry.replace({ ...other, capabilities: { remoteWorkspace: true } });
+        expect(yield* sessions.catalogEntry(query, target.sessionId)).toMatchObject({
+          remoteWorkspace: true,
+        });
         yield* registry.remove("other");
         expect(yield* sessions.catalogEntry(query, target.sessionId)).toMatchObject({
           integrationUnavailable: true,

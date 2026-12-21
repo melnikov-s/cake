@@ -11,6 +11,7 @@ import { sideChatTabsScenario } from "./side-chat-tabs";
 import { wrappedWorkerReport } from "../../tests/fixtures/wrapped-worker-report";
 import { createChatFirstNavigationScenario } from "./chat-first-navigation.ts";
 import { createSessionHeaderTitleScenario } from "./session-header-title.ts";
+import { createRemoteWorkspaceSessionScenario } from "./remote-workspace-session.ts";
 import { createConversationIdentityScenario } from "./conversation-identity.ts";
 import { createConversationHistoryScenario } from "./conversation-history.ts";
 import { createSidebarSurfacesScenario } from "./sidebar-surfaces.ts";
@@ -11040,6 +11041,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   cakeChatScenario,
   titleBarAlignmentScenario,
   createSessionHeaderTitleScenario(assistantMarkdownCode),
+  createRemoteWorkspaceSessionScenario(assistantMarkdownCode),
   createConversationIdentityScenario(assistantMarkdownCode),
   createConversationHistoryScenario(assistantMarkdownCode),
   createWorkspacePanelGeometryScenario(titleBarAlignmentScenario),

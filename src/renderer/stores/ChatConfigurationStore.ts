@@ -134,6 +134,15 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     );
   }
 
+  /** Cloud/remote agent: no local checkout, git, changes, Terminal or VS Code. */
+  get remoteWorkspace() {
+    return this.integration !== "pi" && this.capabilities?.remoteWorkspace === true;
+  }
+
+  get integrationName() {
+    return this.catalog.integrations.available(this.integration)?.name ?? this.integration;
+  }
+
   get supportsAttachments() {
     return this.integration === "pi" || Boolean(this.capabilities?.attachments);
   }

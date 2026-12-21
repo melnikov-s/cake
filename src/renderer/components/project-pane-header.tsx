@@ -19,6 +19,7 @@ export const ProjectPaneHeader = observer(function ProjectPaneHeader({
   const presentation = root.projectWorkbenchStore.presentationStore;
   const terminal = root.terminalStore;
   const resolved = root.sessionCatalogStore.find(paneSession.sessionId)?.resolved === true;
+  const remote = paneSession.remoteWorkspace;
   if (paneSession.isForkPreview) return null;
   return (
     <>
@@ -29,7 +30,7 @@ export const ProjectPaneHeader = observer(function ProjectPaneHeader({
           sideChat={paneSession.conversationSessionStore.sideChatStore}
         />
       )}
-      {!resolved && <SessionChangesToggle session={paneSession} />}
+      {!resolved && !remote && <SessionChangesToggle session={paneSession} />}
       <SessionToolsGroup>
         <SessionArtifactMenu session={paneSession} />
         {!resolved && (
@@ -38,6 +39,7 @@ export const ProjectPaneHeader = observer(function ProjectPaneHeader({
             terminalAvailable={terminal.available}
             terminalOpen={terminal.open}
             browserHost={browserMode}
+            localWorkspace={!remote}
             onBackToAgent={() => void presentation.backToAgent()}
             onOpenBrowser={() => void presentation.openBrowser()}
             onOpenIde={() => void presentation.openIde()}

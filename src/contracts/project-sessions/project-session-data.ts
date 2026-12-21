@@ -33,6 +33,8 @@ export interface ProjectSessionLocation extends Schema.Schema.Type<typeof Projec
 export const ProjectSessionSummary = Schema.Struct({
   integration: Schema.optionalKey(boundedId),
   integrationUnavailable: Schema.optionalKey(Schema.Boolean),
+  /** Cloud/remote integration: no local worktree, git, changes, Terminal or VS Code. */
+  remoteWorkspace: Schema.optionalKey(Schema.Boolean),
   purpose: Schema.optionalKey(SessionPurpose),
   sessionId: boundedId,
   title: Schema.String.check(Schema.isMaxLength(SESSION_TITLE_MAX_LENGTH)),

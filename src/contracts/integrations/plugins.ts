@@ -14,6 +14,7 @@ export const IntegrationCapabilities = Schema.Struct({
   configure: Schema.optionalKey(Schema.Boolean),
   receipts: Schema.optionalKey(Schema.Boolean),
   recover: Schema.optionalKey(Schema.Boolean),
+  remoteWorkspace: Schema.optionalKey(Schema.Boolean),
 });
 
 export const IntegrationPluginInfo = Schema.Struct({

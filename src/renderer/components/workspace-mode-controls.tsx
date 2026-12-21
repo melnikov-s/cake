@@ -17,6 +17,7 @@ export const WorkspaceModeControls = observer(function WorkspaceModeControls({
   terminalOpen,
   browserHost = false,
   ideAvailable = true,
+  localWorkspace = true,
   onBackToAgent,
   onOpenBrowser,
   onOpenIde,
@@ -28,6 +29,8 @@ export const WorkspaceModeControls = observer(function WorkspaceModeControls({
   terminalOpen: boolean;
   browserHost?: boolean;
   ideAvailable?: boolean;
+  /** False for cloud/remote sessions: no local Terminal or VS Code. */
+  localWorkspace?: boolean;
   onBackToAgent(): void;
   onOpenBrowser(): void;
   onOpenIde(): void;
@@ -55,7 +58,7 @@ export const WorkspaceModeControls = observer(function WorkspaceModeControls({
             <ChatIcon />
             <span className={modeLabelClassName}>Chat</span>
           </Button>
-          {ideAvailable && (
+          {ideAvailable && localWorkspace && (
             <Button
               variant="ghost"
               size="sm"
@@ -102,17 +105,19 @@ export const WorkspaceModeControls = observer(function WorkspaceModeControls({
           )}
         </div>
       </WorkspaceModeSlot>
-      <IconButton
-        data-cake-hint-key="t"
-        className="phone:hidden"
-        tooltip="Terminal"
-        hotkey="toggle-terminal"
-        disabled={!terminalAvailable}
-        aria-pressed={terminalOpen}
-        onClick={onToggleTerminal}
-      >
-        <TerminalIcon />
-      </IconButton>
+      {localWorkspace && (
+        <IconButton
+          data-cake-hint-key="t"
+          className="phone:hidden"
+          tooltip="Terminal"
+          hotkey="toggle-terminal"
+          disabled={!terminalAvailable}
+          aria-pressed={terminalOpen}
+          onClick={onToggleTerminal}
+        >
+          <TerminalIcon />
+        </IconButton>
+      )}
     </div>
   );
 });

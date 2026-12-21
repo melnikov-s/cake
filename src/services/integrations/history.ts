@@ -11,6 +11,7 @@ import {
 } from "../storage/SessionBindingStorage";
 import { IntegrationRegistry } from "./IntegrationRegistry";
 import { projectSnapshot } from "./projection";
+import { isRemoteWorkspace } from "./remoteWorkspace";
 
 type ColdHistory = Pick<
   CakeSessionRuntimes["Service"],
@@ -151,6 +152,10 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
     Effect.mapError(historyError("catalog")),
   );
   const summary = Effect.fn("Integrations.history.summary")(function* (row: StoredBinding) {
+    const remote = yield* registry.get(row.integration).pipe(
+      Effect.map(isRemoteWorkspace),
+      Effect.orElseSucceed(() => false),
+    );
     return {
       id: row.sessionId,
       title: row.name ?? row.sessionId,
@@ -160,6 +165,7 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
       resolved: false,
       integration: row.integration,
       integrationUnavailable: !(yield* registry.has(row.integration)),
+      ...(remote ? { remoteWorkspace: true } : null),
     };
   });
   const catalogEntry: ColdHistory["catalogEntry"] = Effect.fn("Integrations.history.catalogEntry")(

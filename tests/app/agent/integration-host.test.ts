@@ -281,6 +281,8 @@ it.effect.each([
   { name: "tool-less local", tools: false, remote: false },
   { name: "tool-less remote", tools: false, remote: true },
   { name: "tool-capable remote", tools: true, remote: true },
+  // A cloud agent may declare a remote workspace without supplying its own workspace service.
+  { name: "declared cloud", tools: true, remote: "declared" as const },
 ])("gates Cake workflow and host-local resources for a $name agent", ({ tools, remote }) =>
   Effect.gen(function* () {
     const cwd = yield* directory();
@@ -316,9 +318,13 @@ it.effect.each([
       },
       {
         ...integration,
-        capabilities: { tools },
-        ...(remote ? { workspace: async () => ({ workingDirectory: "/remote" }) } : null),
+        capabilities: { tools, ...(remote === "declared" ? { remoteWorkspace: true } : null) },
+        ...(remote === true ? { workspace: async () => ({ workingDirectory: "/remote" }) } : null),
       },
+    );
+    // Remote agents never receive the backend's local checkout as their workspace.
+    expect(host.workspace?.workingDirectory).toBe(
+      remote === true ? "/remote" : remote ? undefined : cwd,
     );
     const resources = yield* Effect.promise(() => host.resources());
     for (const kept of ["Session policy.", "Personal preference.", "Preset instruction."])

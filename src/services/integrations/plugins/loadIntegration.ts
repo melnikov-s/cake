@@ -5,6 +5,7 @@ import {
   IntegrationPluginError,
 } from "../../../contracts/integrations/plugins";
 import type { CakeIntegration } from "../../../integration-sdk";
+import { withRemoteWorkspaceDefault } from "../remoteWorkspace";
 
 export const pluginId = Schema.NonEmptyString.check(Schema.isPattern(/^[a-z][a-z0-9._-]{0,127}$/));
 const method = Schema.declare(Predicate.isFunction);
@@ -74,7 +75,7 @@ export const loadIntegration = Effect.fn("IntegrationPlugins.load")(function* (s
         throw new Error(
           "Expected a CakeIntegration default export with a valid id, name, open and optional capabilities.",
         );
-      return candidate;
+      return withRemoteWorkspaceDefault(candidate);
     },
     catch: failure,
   });

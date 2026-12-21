@@ -29,6 +29,7 @@ import {
 } from "../services/agent/runtime/agent-resources";
 import { loadPresetContext } from "../services/storage/load-preset-context";
 import { Git } from "../services/git/Git";
+import { isRemoteWorkspace } from "../services/integrations/remoteWorkspace";
 import { coordinatorCakeOperations, projectCakeOperations } from "./AgentOperations";
 
 interface HostOptions extends CakeOperationOptions, AgentResourceOptions {
@@ -194,16 +195,18 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
   const lifetime = yield* Effect.abortSignal;
   const isolated = runtime.isolatedSystemPrompt !== undefined;
   const customWorkspace = integration.workspace?.bind(integration);
-  const remote = customWorkspace !== undefined;
+  const remote = isRemoteWorkspace(integration);
   // Tool-less agents get no Cake workflow instructions or docs path; remote agents get no
-  // host-local paths (skills, AGENTS.md, worktree). Built-in Pi is tool-capable and local.
+  // host-local paths (skills, AGENTS.md, worktree, local git). Built-in Pi is tool-capable and local.
   const cakeTools = Boolean(integration.capabilities?.tools);
   const workspace =
     runtime.reportOnly || isolated
       ? undefined
       : customWorkspace
         ? yield* Effect.tryPromise(() => customWorkspace(runtime.cwd))
-        : yield* localWorkspace(runtime.cwd, lifetime);
+        : remote
+          ? undefined
+          : yield* localWorkspace(runtime.cwd, lifetime);
   let current = runtime.initialConfiguration;
   const execute = Effect.runPromiseWith(yield* Effect.context<never>());
   const load = yield* Effect.cached(

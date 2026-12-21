@@ -58,6 +58,8 @@ export interface ProjectSessionStoreProps extends SessionTarget {
   isActive(): boolean;
   isForkPreview?(): boolean;
   integration?(): string | undefined;
+  /** Catalog summary evidence, available before the session opens. */
+  remoteWorkspace?(): boolean;
   worktreeOperation: WorktreeStoreProps["operation"];
   projectName(): string;
   familyId(): string | undefined;
@@ -175,6 +177,13 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
 
   get model() {
     return this.props.model;
+  }
+  /** The chosen or bound integration runs in a cloud workspace, never a local checkout. */
+  get remoteWorkspace() {
+    return (
+      this.props.remoteWorkspace?.() === true ||
+      this.conversationSessionStore.configurationStore.remoteWorkspace
+    );
   }
   get client() {
     return ClientContext.consume(this)!;

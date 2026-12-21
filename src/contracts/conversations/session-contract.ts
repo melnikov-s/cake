@@ -823,6 +823,8 @@ export interface PiSessionPreview {
 export interface PiSessionSummary {
   readonly integration?: string;
   readonly integrationUnavailable?: boolean;
+  /** The installed integration declares a cloud/remote workspace. */
+  readonly remoteWorkspace?: boolean;
   /** Request-local routing evidence from the catalog; not a public Session reference. */
   readonly sessionFile?: string;
   readonly id: string;

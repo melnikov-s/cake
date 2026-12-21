@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { SessionAssistant } from "./session-assistant";
 import { WorktreePill } from "@/components/worktree-pill";
@@ -19,6 +20,13 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
   const extensionUi = root.extensionUiStore;
   const sessionIsTemporary = pendingSessions.isTemporary(session.sessionId);
   const sessionIsDraft = pendingSessions.isDraft(session.sessionId);
+  const configuration = session.conversationSessionStore.configurationStore;
+  const remote = session.remoteWorkspace;
+  // The cloud badge names the integration; descriptors alone are read, never a model catalog.
+  useEffect(() => {
+    if (remote && !configuration.catalog.integrations.loaded)
+      void configuration.catalog.integrations.load();
+  }, [remote, configuration]);
   const worktreeConfigurationMode = sessionIsDraft
     ? session.conversationSessionStore.composerStore.pendingSessionDraftStore.editing
       ? "edit-draft"
@@ -84,6 +92,7 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
             session.sessionId
         }
         configurationMode={worktreeConfigurationMode}
+        cloudWorkspace={remote ? configuration.integrationName : undefined}
         onConfigured={() =>
           session.conversationSessionStore.composerStore.draftStore.requestFocus()
         }

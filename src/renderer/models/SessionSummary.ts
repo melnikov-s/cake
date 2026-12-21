@@ -4,6 +4,7 @@ export class SessionSummary extends Model {
   @id sessionId = "";
   integration: string | undefined;
   integrationUnavailable: boolean | undefined;
+  remoteWorkspace: boolean | undefined;
   title = "";
   purpose: "user" | "delegated" = "user";
   createdAt = "";

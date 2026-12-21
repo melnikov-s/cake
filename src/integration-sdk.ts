@@ -29,6 +29,12 @@ export interface IntegrationCapabilities {
   readonly configure?: boolean;
   readonly receipts?: boolean;
   readonly recover?: boolean;
+  /**
+   * The agent works in a cloud or remote workspace, not a local checkout. Cake creates no
+   * local worktree and hides local git, changes, Terminal and VS Code controls for its
+   * sessions. Defaults to true when the integration implements `workspace()`.
+   */
+  readonly remoteWorkspace?: boolean;
 }
 export interface SessionBinding {
   readonly sessionId: string;
@@ -623,6 +629,7 @@ export interface CakeIntegration extends IntegrationDescriptor {
   open(request: OpenSessionRequest): Promise<IntegrationSession>;
   readonly models?: IntegrationModels;
   readonly history?: IntegrationHistory;
+  /** An alternate (remote) workspace service. Implies `capabilities.remoteWorkspace`. */
   workspace?(workingDirectory: string): Promise<IntegrationWorkspace>;
   dispose?(): Promise<void>;
 }

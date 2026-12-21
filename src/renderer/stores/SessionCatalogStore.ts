@@ -15,6 +15,7 @@ import { applySessionCatalogGroupUpdate } from "../reducers/CatalogReducer";
 export interface PendingSessionSummary {
   integration?: string;
   integrationUnavailable?: boolean;
+  remoteWorkspace?: boolean;
   purpose?: "user" | "delegated";
   sessionId: string;
   title: string;

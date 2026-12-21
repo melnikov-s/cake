@@ -21,6 +21,7 @@ import {
   CautionIcon,
   ChevronDownIcon,
   CloseIcon,
+  CloudIcon,
   FolderIcon,
   MergeIcon,
   MergeResolveIcon,
@@ -74,6 +75,8 @@ export interface WorktreePillProps {
   configurationMode?: "new-session" | "activate-draft" | "edit-draft";
   onConfigured(): void;
   header?: ReactNode;
+  /** Integration name of a cloud/remote workspace session; replaces all local git controls. */
+  cloudWorkspace?: string;
 }
 
 /** Horizontal session-start choices and deterministic worktree actions for running sessions. */
@@ -89,6 +92,7 @@ export const WorktreePill = observer(function WorktreePill({
   configurationMode,
   onConfigured,
   header,
+  cloudWorkspace,
 }: WorktreePillProps) {
   const [existingOpen, setExistingOpen] = useState(false);
   const [discardConfirmationOpen, setDiscardConfirmationOpen] = useState(false);
@@ -123,6 +127,44 @@ export const WorktreePill = observer(function WorktreePill({
         <span className="text-muted-foreground">
           Send a message to restore this session and continue working.
         </span>
+      </ComposerCap>
+    );
+
+  const draftChoice = configurationMode && configurationMode !== "activate-draft" && (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      disabled={busy}
+      aria-label="Draft"
+      aria-pressed={choice.kind === "draft"}
+      className={cn(
+        "ml-auto flex h-7.5 shrink-0 items-center rounded-lg bg-transparent px-2 text-xs font-normal text-muted-foreground shadow-none hover:bg-muted hover:text-foreground",
+        choice.kind === "draft" && "bg-muted text-foreground",
+      )}
+      onClick={() => choose({ kind: "draft" })}
+    >
+      Draft
+    </Button>
+  );
+
+  // The agent's workspace lives in the cloud: no local branch, checkout or landing controls.
+  if (cloudWorkspace !== undefined)
+    return (
+      <ComposerCap
+        data-testid="cloud-workspace"
+        data-slot="worktree-pill"
+        className="flex-row flex-wrap items-center gap-1 text-xs"
+      >
+        {header}
+        <span
+          data-testid="cloud-workspace-badge"
+          className="flex h-7.5 min-w-0 items-center gap-1.5 px-2 text-muted-foreground"
+        >
+          <CloudIcon />
+          <span className="min-w-0 truncate">Cloud workspace · {cloudWorkspace}</span>
+        </span>
+        {draftChoice}
       </ComposerCap>
     );
 
@@ -212,23 +254,7 @@ export const WorktreePill = observer(function WorktreePill({
             />
           </PopoverContent>
         </Popover>
-        {configurationMode !== "activate-draft" && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={busy}
-            aria-label="Draft"
-            aria-pressed={choice.kind === "draft"}
-            className={cn(
-              "ml-auto flex h-7.5 shrink-0 items-center rounded-lg bg-transparent px-2 text-xs font-normal text-muted-foreground shadow-none hover:bg-muted hover:text-foreground",
-              choice.kind === "draft" && "bg-muted text-foreground",
-            )}
-            onClick={() => choose({ kind: "draft" })}
-          >
-            Draft
-          </Button>
-        )}
+        {draftChoice}
       </ComposerCap>
     );
   }

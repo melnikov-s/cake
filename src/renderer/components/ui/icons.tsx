@@ -374,6 +374,11 @@ export const BrowserIcon = () => (
     <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
   </Icon>
 );
+export const CloudIcon = () => (
+  <Icon>
+    <path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.78A6 6 0 0 0 4.5 12.5 3.25 3.25 0 0 0 6.75 19Z" />
+  </Icon>
+);
 /** Exclamation in a circle: an opened Needs attention item. */
 export const AttentionIcon = () => (
   <Icon>
