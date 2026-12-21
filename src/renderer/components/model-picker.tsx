@@ -69,6 +69,8 @@ export interface ModelPickerProps {
   utilityModel?: UtilityModel;
   integrationOptions?: boolean;
   configureOptions?: boolean;
+  /** Integration-level option fields, edited while the integration's default model is selected. */
+  catalogOptions?(): ModelOption["options"];
   onSelect(value: {
     options?: ChatConfiguration["options"];
     preset?: PresetContext;
@@ -160,6 +162,7 @@ export const ModelPicker = observer(function ModelPicker({
   integrationChoice,
   integrationOptions,
   configureOptions,
+  catalogOptions,
 }: ModelPickerProps) {
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
@@ -173,6 +176,8 @@ export const ModelPicker = observer(function ModelPicker({
   const [draftThinkingLevel, setDraftThinkingLevel] = useState<ThinkingLevel>();
   const [draftFastMode, setDraftFastMode] = useState(false);
   const [draftOptions, setDraftOptions] = useState<ChatConfiguration["options"]>();
+  // Unapplied option edits in the current view; undefined until the user changes one.
+  const [editedOptions, setEditedOptions] = useState<ChatConfiguration["options"]>();
   const searchRef = useRef<HTMLInputElement>(null);
   const configureBackRef = useRef<HTMLButtonElement>(null);
 
@@ -191,7 +196,28 @@ export const ModelPicker = observer(function ModelPicker({
   // Resolve against the live list instead of holding a model that could be removed.
   const draftModel =
     requestedView === "configure" ? findPickerModel(visibleGroups, draftIdentity) : undefined;
-  const view = requestedView === "configure" && !draftModel ? "models" : requestedView;
+  const hasValue = Boolean(configuration?.provider && configuration.modelId);
+  // An empty identity delegates the model to the integration; its options remain editable.
+  const integrationDefault = Boolean(
+    configureOptions &&
+    catalogOptions &&
+    configuration &&
+    !configuration.provider &&
+    !configuration.modelId,
+  );
+  const hasCurrent = hasValue || integrationDefault;
+  const view =
+    (requestedView === "configure" && !draftModel) || (requestedView === "current" && !hasCurrent)
+      ? "models"
+      : requestedView;
+  const currentFields =
+    open && configureOptions && view === "current"
+      ? integrationDefault
+        ? catalogOptions?.()
+        : selectedModel && "options" in selectedModel
+          ? selectedModel.options
+          : undefined
+      : undefined;
   const draftLevels = integrationOptions ? undefined : draftModel?.availableThinkingLevels;
   const draftLevel =
     draftThinkingLevel &&
@@ -278,7 +304,6 @@ export const ModelPicker = observer(function ModelPicker({
     (configuration?.modelId ? configuration.modelId : placeholder);
   const displayThinking = integrationOptions ? undefined : configuration?.thinkingLevel;
   const displayFast = !integrationOptions && Boolean(configuration?.fastMode);
-  const hasValue = Boolean(configuration?.provider && configuration.modelId);
   const thinkingText =
     hasValue && displayThinking && displayThinking !== "off"
       ? reasoningLabel(displayThinking)
@@ -306,7 +331,8 @@ export const ModelPicker = observer(function ModelPicker({
   }, [focusOnOpen, open, preview, view]);
 
   const reset = () => {
-    setView(hasValue ? "current" : "models");
+    setView(hasCurrent ? "current" : "models");
+    setEditedOptions(undefined);
     setQuery("");
     setDraftIdentity(undefined);
     setDraftThinkingLevel(undefined);
@@ -348,7 +374,7 @@ export const ModelPicker = observer(function ModelPicker({
         if (!next) reset();
         else {
           onOpen?.();
-          setView(hasValue ? "current" : "models");
+          setView(hasCurrent ? "current" : "models");
         }
       }}
     >
@@ -432,15 +458,22 @@ export const ModelPicker = observer(function ModelPicker({
       >
         <div className="p-3.5 space-y-3" key={view}>
           {view !== "configure" && integrationChoice?.(showModels)}
-          {view === "current" && hasValue && (
+          {view === "current" && hasCurrent && configuration && (
             <>
               <header className="mb-3 flex items-start justify-between gap-2">
                 <span className="min-w-0 flex-1">
                   <strong className="block truncate text-sm font-semibold text-foreground">
                     {selectedModel?.name ?? currentModelName ?? activeName}
                   </strong>
-                  <small className="block truncate font-mono text-xs text-muted-foreground">
-                    {configuration ? modelKey(configuration.provider, configuration.modelId) : ""}
+                  <small
+                    className={cn(
+                      "block truncate text-xs text-muted-foreground",
+                      hasValue && "font-mono",
+                    )}
+                  >
+                    {hasValue
+                      ? modelKey(configuration.provider, configuration.modelId)
+                      : "Integration default"}
                   </small>
                 </span>
                 <Button
@@ -523,6 +556,43 @@ export const ModelPicker = observer(function ModelPicker({
                     }}
                   />
                 </section>
+              )}
+              {Boolean(currentFields?.length) && (
+                <>
+                  <section
+                    className="mt-3 grid max-h-48 gap-2 overflow-auto"
+                    aria-label="Integration options"
+                  >
+                    <IntegrationOptions
+                      fields={currentFields}
+                      options={editedOptions ?? configuration.options}
+                      onChange={setEditedOptions}
+                    />
+                  </section>
+                  <footer className="mt-3 flex justify-end gap-2 border-t border-border pt-2.5">
+                    <Button variant="ghost" size="sm" onClick={close}>
+                      Cancel
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={!editedOptions}
+                      onClick={() => {
+                        const options = editedOptions;
+                        close();
+                        onSelect({
+                          ...(options ? { options } : null),
+                          provider: configuration.provider,
+                          modelId: configuration.modelId,
+                          ...(configuration.preset ? { preset: configuration.preset } : null),
+                          thinkingLevel: configuration.thinkingLevel ?? "off",
+                          fastMode: Boolean(configuration.fastMode),
+                        });
+                      }}
+                    >
+                      Apply
+                    </Button>
+                  </footer>
+                </>
               )}
               {allowClear && onClear && (
                 <footer className="mt-3 flex justify-end border-t border-border pt-2">
