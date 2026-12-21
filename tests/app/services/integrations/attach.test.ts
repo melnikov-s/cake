@@ -13,6 +13,7 @@ import {
   makeSessionBindingStorageLive,
   SessionBindingStorage,
 } from "../../../../src/services/storage/SessionBindingStorage";
+import { makeRuntimeRecoveryStorageTestLayer } from "../../helpers/piRuntimeFixture";
 
 const platform = Layer.merge(NodeFileSystem.layer, NodePath.layer);
 const snapshot: IntegrationSnapshot = {
@@ -43,6 +44,7 @@ const harness = (plugin: CakeIntegration) =>
           Layer.mergeAll(
             Layer.succeed(IntegrationRegistry, registry),
             Layer.mock(CakeSessionRuntimes, { hasTranscript: () => Effect.succeed(false) }),
+            makeRuntimeRecoveryStorageTestLayer(),
             storage,
           ),
         ),
