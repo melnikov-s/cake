@@ -96,7 +96,7 @@ Results from `tool.call` include images, such as that screenshot or `artifacts.p
 
 `IntegrationSnapshot.commands` lists the agent's slash commands for the composer. Choosing one submits it as ordinary input.
 
-A question waits as long as the user needs. The five-minute limit on Cake commands pauses while a person is deciding; see [headless backend](headless-backend.md). It belongs to the turns that were running when it was asked. Once they have all settled, by any outcome, Cake closes it and the call rejects. Otherwise an answer would be accepted with nobody to read it. Other calls keep running after a normal settlement; only Stop ends them.
+A question waits as long as the user needs. The five-minute limit on Cake commands pauses while a person is deciding; see [headless backend](headless-backend.md). It belongs to the turns that were running when it was asked. Once they have all settled, by any outcome, Cake closes it and the call rejects. Otherwise an answer would be accepted with nobody to read it. One narrow case remains: if the user answers in the same instant the turn ends, `call` keeps the answer on its row, but `execute` has no row, so that answer is lost. Other calls keep running after a normal settlement; only Stop ends them.
 
 Where this lives: the contract is in `src/integration-sdk.ts`, the tools in `src/layers/IntegrationTools.ts`, the row matching in `src/services/integrations/cards.ts`, which turns are running in `src/services/integrations/running-turns.ts`, the saved records in `src/services/storage/SessionCardStorage.ts`, and widget candidates in `src/domain/widgets/authoredWidgets.ts`.
 
