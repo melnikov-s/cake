@@ -11,6 +11,7 @@ type SuccessfulResult = Extract<AppControlResult, { ok: true }>;
 const crossSessionCommands = new Set<SuccessfulResult["command"]>([
   "sessions.open",
   "sessions.create",
+  "sessions.attach",
   "sessions.create-draft",
   "sessions.send",
   "sessions.reply",
@@ -126,6 +127,12 @@ export function agentActionReceipt(
       message: `Created and started “${result.title}”`,
       ...projectTarget(result.sessionId),
       coalesceKey: `create:${result.sessionId}`,
+    };
+  if (result.command === "sessions.attach")
+    return {
+      message: `${result.attached ? "Attached" : "Found already attached"} “${projectTitle(result.sessionId)}”`,
+      ...projectTarget(result.sessionId),
+      coalesceKey: `attach:${result.sessionId}`,
     };
   if (result.command === "sessions.create-draft")
     return {

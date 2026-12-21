@@ -18,6 +18,7 @@ import {
 } from "./ui/icons";
 import { AddProjectDialog } from "./add-project-dialog";
 import { ProjectSettingsDialog } from "./project-settings-dialog";
+import { AttachSessionDialog } from "./attach-session-dialog";
 import { BrowserSharingMenu } from "./browser-sharing-menu";
 import { SortableItem } from "./ui/sortable-item";
 import { NavigationRail } from "./ui/navigation-rail";
@@ -401,6 +402,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
         </div>
       </NavigationRail>
       <ProjectSettingsDialog store={root.projectSettingsStore} />
+      <AttachSessionDialog store={root.projectSessionAttachStore} />
       <AddProjectDialog store={root.projectWorkbenchStore.projectOpenStore.setupStore} />
       <SessionSearchDialog
         sidebar={root.sidebarStore}

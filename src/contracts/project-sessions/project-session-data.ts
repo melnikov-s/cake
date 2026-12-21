@@ -230,6 +230,27 @@ export interface ProjectSessionStartInput extends Schema.Schema.Type<
   typeof ProjectSessionStartInput
 > {}
 
+/** Attach an existing external session to a registered Project by its opaque native reference. */
+export const ProjectSessionAttachInput = Schema.Struct({
+  projectPath: boundedPath,
+  integration: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+  nativeRef: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)),
+});
+export interface ProjectSessionAttachInput extends Schema.Schema.Type<
+  typeof ProjectSessionAttachInput
+> {}
+
+/** `attached: false` means the reference was already attached; `sessionId` is that session. */
+export const ProjectSessionAttachResult = Schema.Struct({
+  sessionId: boundedId,
+  projectPath: boundedPath,
+  workingDirectory: boundedPath,
+  attached: Schema.Boolean,
+});
+export interface ProjectSessionAttachResult extends Schema.Schema.Type<
+  typeof ProjectSessionAttachResult
+> {}
+
 export class ProjectSessionError extends Schema.TaggedError<ProjectSessionError>()(
   "ProjectSessionError",
   { operation: Schema.String, message: Schema.String },

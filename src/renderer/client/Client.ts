@@ -226,12 +226,13 @@ interface ElectronCommands {
       y: number;
       resolvedWorktreeCount: number;
       sessionSort: "date" | "label";
+      canAttachSession?: boolean;
     },
     options?: ClientCommandOptions,
   ): Promise<
     | "new-automation"
+    | "attach-session"
     | "settings"
-    | "new-automation"
     | "sort-by-date"
     | "sort-by-label"
     | "remove-project"

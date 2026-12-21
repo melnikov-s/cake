@@ -30,6 +30,10 @@ import {
 import { type CakeChatSummary } from "../../contracts/cake-chats/cake-chat-data";
 import type { SessionSummary } from "../models/SessionSummary";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
+import type {
+  ProjectSessionAttachInput,
+  ProjectSessionAttachResult,
+} from "../../contracts/project-sessions/project-session-data";
 import { type EditorLocation } from "../../contracts/editor/editor-location";
 import type { VscodeEditorAction } from "../../contracts/vscode/vscode-editor-action";
 import type {
@@ -204,6 +208,8 @@ export interface AppControlHost {
       model?: ChatConfiguration;
       worktreeName?: string;
     }): Promise<{ workspacePath: string; sessionId: string; managedWorktree?: WorktreeRecord }>;
+    /** Attach an existing external integration session to a Project root by its native ID. */
+    attach(input: ProjectSessionAttachInput): Promise<ProjectSessionAttachResult>;
     createDraft(input: {
       workspacePath: string;
       name: string;
@@ -402,6 +408,14 @@ type AppControlSuccess =
       title: string;
       status: "started";
       managedWorktree?: WorktreeRecord;
+    }
+  | {
+      ok: true;
+      command: "sessions.attach";
+      workspacePath: string;
+      sessionId: string;
+      attached: boolean;
+      opened: boolean;
     }
   | {
       ok: true;

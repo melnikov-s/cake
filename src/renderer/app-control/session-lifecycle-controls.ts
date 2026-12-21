@@ -3,6 +3,7 @@ import { resolveSessionReference } from "../../contracts/project-sessions/sessio
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import { isActiveSessionActivity } from "../lib/session-activity";
 import type { AppControlResult } from "./app-control-data";
+import { describeError } from "../lib/error-details";
 
 import { defineControl, defineSessionControl } from "./control-definition";
 import { toStrictJson } from "./control-json";
@@ -36,6 +37,34 @@ export const sessionLifecycleControls = [
       };
       if (created.managedWorktree) result.managedWorktree = created.managedWorktree;
       return result;
+    },
+  }),
+  defineControl({
+    ...windowControlDefinitions["sessions.attach"],
+    run: async (input, { host }, command): Promise<AppControlResult> => {
+      if (!host.state.projects().some((project) => project.path === input.workspacePath))
+        return { ok: false, command, error: "Cake could not find that project." };
+      let attached;
+      try {
+        attached = await host.sessions.attach({
+          projectPath: input.workspacePath,
+          integration: input.integration,
+          nativeRef: input.nativeRef,
+        });
+      } catch (error) {
+        return { ok: false, command, error: describeError(error).message };
+      }
+      const opened =
+        host.sessions.navigationEnabled() &&
+        (await host.sessions.open(attached.sessionId).catch(() => false)) !== false;
+      return {
+        ok: true,
+        command,
+        workspacePath: attached.workingDirectory,
+        sessionId: attached.sessionId,
+        attached: attached.attached,
+        opened,
+      };
     },
   }),
   defineControl({

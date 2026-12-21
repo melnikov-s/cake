@@ -171,6 +171,7 @@ export function browserMenus(
     showProjectContextMenu: async (input) => {
       const action = await store.show("Project actions", [
         { label: "New Automation…", action: "new-automation" },
+        ...(input.canAttachSession ? [{ label: "Attach Session…", action: "attach-session" }] : []),
         { label: "Project Settings…", action: "settings" },
         {
           label: `Sort Sessions: By Date${input.sessionSort === "date" ? " ✓" : ""}`,
@@ -189,6 +190,7 @@ export function browserMenus(
         { label: "Remove Project…", action: "remove-project" },
       ]);
       return action === "new-automation" ||
+        action === "attach-session" ||
         action === "settings" ||
         action === "sort-by-date" ||
         action === "sort-by-label" ||

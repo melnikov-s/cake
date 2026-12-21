@@ -474,6 +474,47 @@ describe("Application controls over the real Root host", () => {
     );
   });
 
+  it("attaches an external session by ID for a registered Project and opens it", async () => {
+    const attach = vi.fn<Client["projectSessions"]["attach"]>(async (input) => {
+      if (input.nativeRef === "missing") throw new Error("Example has no session missing");
+      return {
+        sessionId: "attached-1",
+        projectPath: input.projectPath,
+        workingDirectory: input.projectPath,
+        attached: input.nativeRef === "thread_1",
+      };
+    });
+    using fixture = createCommandClientFinishFixture({ projectSessions: { attach } });
+    const host = fixture.root.applicationControlStore.props.host;
+    const open = vi.spyOn(host.sessions, "open").mockResolvedValue(true);
+    vi.spyOn(host.sessions, "navigationEnabled").mockReturnValue(true);
+    const input = { workspacePath: "/project", integration: "example", nativeRef: "thread_1" };
+    expect(listAppControlTools().map(({ command }) => command)).toContain("sessions.attach");
+    expect(await fixture.invoke("sessions.attach", input)).toEqual({
+      ok: true,
+      command: "sessions.attach",
+      workspacePath: "/project",
+      sessionId: "attached-1",
+      attached: true,
+      opened: true,
+    });
+    expect(attach).toHaveBeenCalledExactlyOnceWith(
+      { projectPath: "/project", integration: "example", nativeRef: "thread_1" },
+      expect.anything(),
+    );
+    expect(open).toHaveBeenCalledExactlyOnceWith("attached-1");
+    expect(await fixture.invoke("sessions.attach", { ...input, nativeRef: "again" })).toMatchObject(
+      { ok: true, sessionId: "attached-1", attached: false },
+    );
+    expect(
+      await fixture.invoke("sessions.attach", { ...input, nativeRef: "missing" }),
+    ).toMatchObject({ ok: false, error: "Example has no session missing" });
+    expect(
+      await fixture.invoke("sessions.attach", { ...input, workspacePath: "/missing" }),
+    ).toMatchObject({ ok: false, error: "Cake could not find that project." });
+    expect(attach).toHaveBeenCalledTimes(3);
+  });
+
   it("creates drafts through the external saved authority without starting Pi, and removes only exact registered Projects", async () => {
     const drafts = fakeSavedDrafts();
     const start = vi.fn<Client["projectSessions"]["start"]>();

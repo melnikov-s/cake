@@ -584,6 +584,36 @@ describe("ElectronLive client state", () => {
         ).toEqual(result);
       }),
   );
+  it.effect.each([true, false])(
+    "native Project menu offers Attach Session only when an integration can attach (%s)",
+    (canAttachSession) =>
+      Effect.gen(function* () {
+        const context = yield* Layer.build(live);
+        const electron = Context.get(context, Electron);
+        const connectionId = Context.get(context, ClientConnections).desktop(42);
+        native.fromId.mockReturnValue({ id: 42, isDestroyed: () => false });
+        native.fromWebContents.mockReturnValue({ id: 1 });
+        native.popup.mockImplementation(({ callback }) => {
+          const item = native.template.find((entry) => entry.label === "Attach Session…");
+          if (item?.click) Reflect.apply(item.click, undefined, []);
+          callback?.();
+        });
+        const result = yield* electron.showProjectContextMenu(connectionId, {
+          path: "/project",
+          x: 24,
+          y: 48,
+          sessionSort: "date",
+          resolvedWorktreeCount: 0,
+          canAttachSession,
+        });
+        expect(result.action).toBe(canAttachSession ? "attach-session" : undefined);
+        expect(
+          yield* Schema.decodeUnknownEffect(cakeRpcSuccessSchemas["show-project-context-menu"])(
+            result,
+          ),
+        ).toEqual(result);
+      }),
+  );
   it.effect.each([
     {
       resolved: false,

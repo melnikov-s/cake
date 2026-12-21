@@ -202,6 +202,7 @@ const CAKE_CHAT_OPERATIONS = [
   "sessions.open",
   "sessions.review",
   "sessions.create",
+  "sessions.attach",
   "sessions.fork",
   "sessions.send",
   "sessions.send-batch",

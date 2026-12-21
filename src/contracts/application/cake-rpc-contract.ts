@@ -552,6 +552,7 @@ export const cakeRpcPayloadSchemas = {
     y: coordinate,
     resolvedWorktreeCount: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 500 })),
     sessionSort: Schema.Literals(["date", "label"]),
+    canAttachSession: Schema.optionalKey(Schema.Boolean),
   }),
   "open-terminal": Schema.Struct({
     ...requestBase,
@@ -888,6 +889,7 @@ const cakeRpcResultSchemas = {
     action: Schema.optional(
       Schema.Literals([
         "new-automation",
+        "attach-session",
         "settings",
         "sort-by-date",
         "sort-by-label",

@@ -14,6 +14,9 @@ import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
 export interface SidebarStoreProps {
   catalog: SessionCatalogStore;
   createAutomation?(projectPath: string): void;
+  /** Resolves true when an installed custom integration can attach an existing session. */
+  canAttachSession?(): Promise<boolean>;
+  attachSession?(projectPath: string): void;
   openReview(sessionId: string): Promise<void>;
   cakeChat(): CakeChatCollectionStore;
   selectedConversation?(): { kind: "project-session" | "cake-chat"; sessionId: string } | undefined;
@@ -138,8 +141,10 @@ export class SidebarStore extends Store<SidebarStoreProps> {
       y,
       resolvedWorktreeCount: this.props.catalog.resolvedWorktrees(path).length,
       sessionSort: this.sessionListStore.projectSessionSort(path),
+      canAttachSession: (await this.props.canAttachSession?.()) ?? false,
     });
     if (action === "new-automation") this.props.createAutomation?.(path);
+    if (action === "attach-session") this.props.attachSession?.(path);
     if (action === "sort-by-date") this.sessionListStore.setProjectSessionSort(path, "date");
     if (action === "sort-by-label") this.sessionListStore.setProjectSessionSort(path, "label");
     return action;

@@ -18,6 +18,7 @@ import { createSidebarSurfacesScenario } from "./sidebar-surfaces.ts";
 import { sidebarSessionGroupsScenarios } from "./sidebar-session-groups.ts";
 import { createInterfaceIconsScenario, createProjectThumbnailsScenario } from "./interface-icons";
 import { projectSetupScenario } from "./project-setup.ts";
+import { attachSessionScenario } from "./attach-session.ts";
 import { serializeModelReference } from "../../src/contracts/model-presets/model-reference.ts";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos.ts";
 import { toolCallRowsScenario } from "./tool-call-rows";
@@ -11025,6 +11026,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   mcpSettingsLayoutScenario,
   appearanceSettingsScenario,
   integrationsSettingsScenario,
+  attachSessionScenario(assistantMarkdownCode),
   sessionLabelTooltipScenario,
   modelsSettingsScenario,
   workLogControlsScenario,

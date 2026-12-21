@@ -314,6 +314,9 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
               };
               Menu.buildFromTemplate([
                 { label: "New Automation…", click: () => finish("new-automation") },
+                ...(request.canAttachSession
+                  ? [{ label: "Attach Session…", click: () => finish("attach-session") }]
+                  : []),
                 { label: "Project Settings…", click: () => finish("settings") },
                 {
                   label: "Sort Sessions",

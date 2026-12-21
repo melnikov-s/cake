@@ -19,6 +19,7 @@ import {
   sessionNavigationHelp,
 } from "../../contracts/application/session-navigation";
 import { SessionReviewInput, sessionReviewHelp } from "../../contracts/application/session-review";
+import { windowControlDefinitions } from "../../contracts/application/window-control-definitions";
 import { CakeModelSelection } from "../../contracts/model-presets/cake-model-selection";
 import { jsonObjectSchema, type JsonObject } from "../../contracts/serialization/json-contract";
 
@@ -106,6 +107,15 @@ export function createConversationOperations(
       ...sessionNavigationHelp,
       inputSchema: SessionNavigationInput,
       execute: invokeAppControl("sessions.open"),
+    },
+    {
+      command: "sessions.attach",
+      requires: "invokeAppControl",
+      ...windowControlDefinitions["sessions.attach"].discovery,
+      inputSchema: windowControlDefinitions["sessions.attach"].args,
+      result:
+        "The attached Cake sessionId, its workspacePath, attached (false when the ID was already attached) and opened.",
+      execute: invokeAppControl("sessions.attach"),
     },
     {
       command: "sessions.review",

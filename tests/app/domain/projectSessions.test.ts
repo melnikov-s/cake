@@ -9739,3 +9739,106 @@ describe("Project Sessions domain", () => {
     }).pipe(Effect.provide(makeLayer(undefined, { sessionExists: false }))),
   );
 });
+
+describe("attach an existing integration session", () => {
+  const attachWith =
+    (attached: boolean, calls: unknown[]): NonNullable<CakeSessionRuntimes["Service"]["attach"]> =>
+    (request) =>
+      Effect.sync(() => {
+        calls.push(request);
+        return { sessionId: "attached-1", attached };
+      });
+
+  it.effect("binds under the registered Project root and publishes only a new attachment", () => {
+    const changes: SessionCatalogChange[] = [];
+    const calls: unknown[] = [];
+    return Effect.gen(function* () {
+      const runtimes = yield* CakeSessionRuntimes;
+      // Through the RPC handler, so the wiring is covered with the operation.
+      const attach = (attached: boolean) =>
+        projectSessionHandlers["projectSessions.attach"]({
+          projectPath: "/project",
+          integration: "ext",
+          nativeRef: "thread_1",
+        }).pipe(
+          Effect.provideService(CakeSessionRuntimes, {
+            ...runtimes,
+            attach: attachWith(attached, calls),
+          }),
+        );
+      assert.deepEqual(yield* attach(true), {
+        sessionId: "attached-1",
+        projectPath: "/project",
+        workingDirectory: "/project",
+        attached: true,
+      });
+      assert.deepEqual(calls, [
+        {
+          integration: "ext",
+          nativeRef: "thread_1",
+          workingDirectory: "/project",
+          sessionDirectory: "/sessions",
+        },
+      ]);
+      assert.deepEqual(changes, [
+        {
+          _tag: "ProjectSessionChanged",
+          sessionId: "attached-1",
+          projectPath: "/project",
+          workingDirectory: "/project",
+          resolved: false,
+        },
+      ]);
+      const { sessionPurposes } = yield* (yield* SessionFamilyStorage).state();
+      assert.deepEqual(
+        sessionPurposes?.filter((record) => record.sessionId === "attached-1"),
+        [
+          {
+            sessionId: "attached-1",
+            projectPath: "/project",
+            purpose: "user",
+            createdPurpose: "user",
+          },
+        ],
+      );
+      // A repeat attach reports the existing session without another catalog change.
+      assert.equal((yield* attach(false)).attached, false);
+      assert.equal(changes.length, 1);
+    }).pipe(Effect.provide(makeLayer(undefined, { onCatalogChange: (c) => changes.push(c) })));
+  });
+
+  it.effect("rejects unregistered Projects and runtime failures without publishing", () => {
+    const changes: SessionCatalogChange[] = [];
+    return Effect.gen(function* () {
+      const runtimes = yield* CakeSessionRuntimes;
+      const missing = yield* Effect.flip(
+        projectSessionOperations.attach({
+          projectPath: "/unknown",
+          integration: "ext",
+          nativeRef: "thread_1",
+        }),
+      );
+      assert.equal(missing.operation, "attach");
+      assert.match(missing.message, /registered project/);
+      const failed = yield* Effect.flip(
+        projectSessionOperations
+          .attach({ projectPath: "/project", integration: "ext", nativeRef: "nope" })
+          .pipe(
+            Effect.provideService(CakeSessionRuntimes, {
+              ...runtimes,
+              attach: () =>
+                Effect.fail(
+                  new SessionRuntimeError({
+                    operation: "attach",
+                    message: "External has no session nope in /project",
+                  }),
+                ),
+            }),
+          ),
+      );
+      assert.equal(failed.operation, "attach");
+      assert.match(failed.message, /no session nope/);
+      assert.deepEqual(changes, []);
+    }).pipe(Effect.provide(makeLayer(undefined, { onCatalogChange: (c) => changes.push(c) })));
+  });
+});

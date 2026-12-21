@@ -73,6 +73,11 @@ const createSessionArgs = Schema.Struct({
   markdown: Schema.optionalKey(Schema.Boolean),
   resultDelivery: Schema.optionalKey(ResultDelivery),
 });
+const attachSessionArgs = Schema.Struct({
+  workspacePath: bounded(1, 4096),
+  integration: trimmed(1, 128),
+  nativeRef: trimmed(1, 4096),
+});
 const createDraftSessionArgs = Schema.Struct({
   workspacePath: bounded(1, 4096),
   name: trimmed(1, 500),
@@ -343,6 +348,29 @@ export const windowControlDefinitions = {
       ...createSessionArgs.fields,
       model: Schema.optionalKey(CakeModelSelection),
     }),
+  },
+  "sessions.attach": {
+    command: "sessions.attach",
+    args: attachSessionArgs,
+    scope: "global",
+    discovery: {
+      topic: "sessions",
+      summary: "Attach and open an existing integration session by its external ID",
+      guidance: [
+        "Use when the user gives an existing session ID from an installed custom integration (not Pi). workspacePath must be a registered Project root. integration is the installed integration ID (settings.integrations.list); nativeRef is the external session ID, passed exactly.",
+        "The integration validates the ID with a read-only history.inspect; nothing is sent to the session. Fails if the integration lacks history.inspect or does not know the ID.",
+        "Attaching the same ID again returns the existing Cake session (attached: false) instead of a duplicate. Opens the session when agent navigation is enabled; otherwise offer the returned sessionId as a link.",
+      ],
+      examples: [
+        {
+          input: {
+            workspacePath: "/path/to/project",
+            integration: "example",
+            nativeRef: "thread_0123456789",
+          },
+        },
+      ],
+    },
   },
   "sessions.create-draft": {
     command: "sessions.create-draft",

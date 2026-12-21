@@ -391,6 +391,18 @@ export class CakeSessionRuntimes extends Context.Service<
   CakeSessionRuntimes,
   {
     readonly createHistoryHandoff?: () => SessionHistoryHandoff;
+    /** Bind an existing external session by its native reference after a cold
+     * `history.inspect`. Never opens a live client or submits. Reuses an existing live
+     * binding of the same reference at the same location. */
+    readonly attach?: (request: {
+      readonly integration: string;
+      readonly nativeRef: string;
+      readonly workingDirectory: string;
+      readonly sessionDirectory: string;
+    }) => Effect.Effect<
+      { readonly sessionId: string; readonly attached: boolean },
+      SessionRuntimeError
+    >;
     readonly sessionIds: (query: SessionRuntimeQuery) => Stream.Stream<string, SessionRuntimeError>;
     readonly catalog: (
       query: SessionRuntimeQuery,

@@ -9,6 +9,8 @@ import {
   WorkingDirectoryResolutionResult,
 } from "../../contracts/project-sessions/project-session-resolution";
 import {
+  ProjectSessionAttachInput,
+  ProjectSessionAttachResult,
   ProjectSessionError,
   ProjectSessionCatalogQuery,
   ProjectSessionCompanionActionInput,
@@ -45,6 +47,11 @@ export const ProjectSessionRpc = RpcGroup.make(
   Rpc.make("projectSessions.start", {
     payload: ProjectSessionStartInput,
     success: TurnId,
+    error: ProjectSessionError,
+  }),
+  Rpc.make("projectSessions.attach", {
+    payload: ProjectSessionAttachInput,
+    success: ProjectSessionAttachResult,
     error: ProjectSessionError,
   }),
   Rpc.make("projectSessions.open", {

@@ -153,6 +153,7 @@ describe("Project Session operation capabilities", () => {
       "sessions.tool-prune",
       "sessions.open",
       "sessions.review",
+      "sessions.attach",
       "sessions.history",
       "sessions.cancel-queued",
       "sessions.send-batch",
@@ -165,6 +166,28 @@ describe("Project Session operation capabilities", () => {
       );
       expect(withoutGateway).not.toContain(command);
     }
+  });
+
+  it("forwards sessions.attach to the app with its validated input and help", async () => {
+    const invokeAppControl = vi.fn(async () => ({ ok: true }));
+    const registry = new CakeOperationRegistry(
+      // SAFETY: the operation reaches only invokeAppControl on the runtime API.
+      createConversationOperations(() => ({ invokeAppControl }) as never),
+    );
+    expect(registry.topicHelp("sessions")).toContain("sessions.attach");
+    expect(registry.operationHelp("sessions.attach")).toContain("history.inspect");
+    const context = { signal: new AbortController().signal, toolCallId: "call-1", runtime: {} };
+    const input = { workspacePath: "/project", integration: "example", nativeRef: "thread_1" };
+    await registry.invoke({ command: "sessions.attach", input }, context);
+    expect(invokeAppControl).toHaveBeenCalledExactlyOnceWith(
+      "sessions.attach",
+      input,
+      expect.any(AbortSignal),
+    );
+    await expect(
+      registry.invoke({ command: "sessions.attach", input: { ...input, nativeRef: " " } }, context),
+    ).rejects.toThrow();
+    expect(invokeAppControl).toHaveBeenCalledOnce();
   });
 
   it("advertises and decodes tool prune without public tool-compact aliases", () => {

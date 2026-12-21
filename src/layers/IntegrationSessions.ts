@@ -5,6 +5,7 @@ import {
   makeIntegrationRegistry,
 } from "../services/integrations/IntegrationRegistry";
 import { makeIntegrationHistory } from "../services/integrations/history";
+import { makeAttach } from "../services/integrations/attach";
 import { run, runtimeError } from "../services/integrations/commands";
 import { openIntegrationSession, selection } from "../services/integrations/session";
 import {
@@ -285,6 +286,7 @@ export const IntegrationSessionsLive = Layer.effect(
     return CakeSessionRuntimes.of({
       ...history,
       createHistoryHandoff: native.createHistoryHandoff,
+      attach: makeAttach(registry, storage),
       // These are maintenance operations on the built-in settings and recovery journal.
       // They do not select or acquire an integration session.
       refreshModels: native.refreshModels,

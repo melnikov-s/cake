@@ -38,6 +38,8 @@ import { resolutionNamespace } from "./projectSessionResolution";
 import { acquireOptions } from "./projectSessionRuntime";
 import {
   ProjectSessionError,
+  type ProjectSessionAttachInput,
+  type ProjectSessionAttachResult,
   type ProjectSessionCompanionActionInput,
   type ProjectSessionPromptInput,
   type ProjectSessionStartInput,
@@ -785,4 +787,51 @@ export const rename = Effect.fn("ProjectSessions.rename")(function* (
   yield* publishCatalogChange(target.sessionId, location, namespace === "resolved").pipe(
     asError("rename"),
   );
+});
+
+/** Attach an existing external session by its native reference to a registered Project's
+ * root. The integration validates the reference with a cold inspect; nothing is submitted.
+ * Attaching the same reference again returns the Cake session it already has. */
+export const attach = Effect.fn("ProjectSessions.attach")(function* (
+  input: ProjectSessionAttachInput,
+) {
+  const location = (yield* projectSessionLocations.locations().pipe(asError("attach"))).find(
+    (item) => item.projectPath === input.projectPath && item.workingDirectory === input.projectPath,
+  );
+  if (!location)
+    return yield* new ProjectSessionError({
+      operation: "attach",
+      message: "Cake could not find that registered project",
+    });
+  const runtimes = yield* CakeSessionRuntimes;
+  if (!runtimes.attach)
+    return yield* new ProjectSessionError({
+      operation: "attach",
+      message: "Attaching existing sessions is unavailable",
+    });
+  const { sessionId, attached } = yield* runtimes
+    .attach({
+      integration: input.integration,
+      nativeRef: input.nativeRef,
+      workingDirectory: location.workingDirectory,
+      sessionDirectory: location.sessionDirectory,
+    })
+    .pipe(asError("attach"));
+  if (attached) {
+    yield* (yield* SessionFamilyStorage)
+      .registerPurpose({
+        sessionId,
+        projectPath: location.projectPath,
+        purpose: "user",
+        createdPurpose: "user",
+      })
+      .pipe(asError("attach"));
+    yield* publishCatalogChange(sessionId, location, false).pipe(asError("attach"));
+  }
+  return {
+    sessionId,
+    projectPath: location.projectPath,
+    workingDirectory: location.workingDirectory,
+    attached,
+  } satisfies ProjectSessionAttachResult;
 });

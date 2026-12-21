@@ -262,3 +262,40 @@ it("preserves integration defaults and options through draft and creation contra
   expect(Schema.is(ProjectSessionPreview)(preview)).toBe(false);
   expect(Schema.is(ProjectSessionPreview)({ ...preview, integration })).toBe(true);
 });
+
+it.effect(
+  "binds one live Cake session per external reference and location, even when attaches race",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      yield* Effect.gen(function* () {
+        const storage = yield* SessionBindingStorage;
+        const key = { integration, nativeRef, workingDirectory: binding.workingDirectory };
+        expect(yield* storage.findAttached(key)).toBeUndefined();
+        const raced = yield* Effect.all(
+          ["first", "second", "third"].map((id) =>
+            storage.bindUnique({ ...binding, sessionId: `attach:${id}` }),
+          ),
+          { concurrency: "unbounded" },
+        );
+        expect(new Set(raced.map((row) => row.sessionId)).size).toBe(1);
+        expect(yield* storage.list()).toHaveLength(1);
+        expect(yield* storage.findAttached(key)).toEqual(raced[0]);
+        // Another directory is another attachment of the same external session.
+        const elsewhere = yield* storage.bindUnique({
+          ...binding,
+          sessionId: "attach:elsewhere",
+          workingDirectory: "/other",
+        });
+        expect(elsewhere.sessionId).toBe("attach:elsewhere");
+        // A used Cake ID never takes a different owner.
+        const used = { ...binding, sessionId: raced[0]!.sessionId, nativeRef: "other" };
+        expect((yield* Effect.flip(storage.bindUnique(used))).operation).toBe("bind");
+        // Deletion (not resolution) frees the reference for a new attachment.
+        yield* storage.markDeleted(raced[0]!.sessionId);
+        expect(yield* storage.findAttached(key)).toBeUndefined();
+        expect(yield* storage.bindUnique(binding)).toEqual(binding);
+        expect(yield* storage.findAttached(key)).toEqual(binding);
+      }).pipe(Effect.provide(makeSessionBindingStorageLive(root)));
+    }).pipe(Effect.provide(platform)),
+);

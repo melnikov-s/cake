@@ -41,6 +41,11 @@ type SessionMetadata = Pick<
   "name" | "modifiedAt" | "messageCount" | "pendingTurns" | "withdrawnInputs" | "configuration"
 >;
 type SessionOwner = Pick<SessionBinding, "integration" | "nativeRef">;
+/** One external session at one location. Only one live Cake binding may own it. */
+export type AttachedSessionKey = Pick<
+  SessionBinding,
+  "integration" | "nativeRef" | "workingDirectory"
+>;
 export class SessionBindingError extends Schema.TaggedError<SessionBindingError>()(
   "SessionBindingError",
   { operation: Schema.String, message: Schema.String },
@@ -55,6 +60,15 @@ export class SessionBindingStorage extends Context.Service<
     readonly resolve: (sessionId: string) => Effect.Effect<SessionOwner, SessionBindingError>;
     readonly list: () => Effect.Effect<readonly SessionBinding[], SessionBindingError>;
     readonly bind: (binding: SessionBinding) => Effect.Effect<void, SessionBindingError>;
+    /** The active or restorable (not deleted) Cake session already attached to this key. */
+    readonly findAttached: (
+      key: AttachedSessionKey,
+    ) => Effect.Effect<SessionBinding | undefined, SessionBindingError>;
+    /** Bind a new Cake ID unless a live binding already owns the same key, atomically with
+     * other writes. Returns the effective binding, so a repeated attach reuses one session. */
+    readonly bindUnique: (
+      binding: SessionBinding,
+    ) => Effect.Effect<SessionBinding, SessionBindingError>;
     readonly updateMetadata: (
       sessionId: string,
       patch: SessionMetadata,
@@ -167,6 +181,32 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           return;
         yield* records.update(Object.freeze(next));
       }, writes.withPermit);
+      const findAttached = Effect.fn("SessionBindingStorage.findAttached")(function* (
+        key: AttachedSessionKey,
+      ) {
+        return (yield* records.list()).find(
+          (row) =>
+            !row.deleted &&
+            !isCakeChatSessionId(row.sessionId) &&
+            row.integration === key.integration &&
+            row.nativeRef === key.nativeRef &&
+            row.workingDirectory === key.workingDirectory,
+        );
+      });
+      const bindUnique = Effect.fn("SessionBindingStorage.bindUnique")(function* (
+        binding: SessionBinding,
+      ) {
+        const existing = yield* findAttached(binding);
+        if (existing) return existing;
+        if (isCakeChatSessionId(binding.sessionId) || (yield* records.get(binding.sessionId)))
+          return yield* new SessionBindingError({
+            operation: "bind",
+            message: `Session ${binding.sessionId} cannot take a new binding`,
+          });
+        const created = Object.freeze({ ...binding });
+        yield* records.update(created);
+        return created;
+      }, writes.withPermit);
       return SessionBindingStorage.of({
         get,
         resolve,
@@ -175,6 +215,8 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
             .list()
             .pipe(Effect.map((rows) => rows.filter((row) => !isCakeChatSessionId(row.sessionId)))),
         bind,
+        findAttached,
+        bindUnique,
         updateMetadata: (sessionId, patch) => update(sessionId, patch, false),
         // Keep the ID reserved. Deletion must never make a named session look like legacy Pi.
         markDeleted: (sessionId) => update(sessionId, {}, true),

@@ -12,6 +12,7 @@ import type { ProjectWorkbenchStore } from "../stores/ProjectWorkbenchStore";
 import type { ProjectRemovalStore } from "../stores/ProjectRemovalStore";
 import type { SessionManagementStore } from "../stores/SessionManagementStore";
 import type { ProjectSessionCreationStore } from "../stores/ProjectSessionCreationStore";
+import type { ProjectSessionAttachStore } from "../stores/ProjectSessionAttachStore";
 import type { SessionCatalogStore } from "../stores/SessionCatalogStore";
 import type { SessionLayoutStore } from "../stores/SessionLayoutStore";
 import type { WorkspaceNavigatorStore } from "../stores/WorkspaceNavigatorStore";
@@ -37,6 +38,7 @@ export interface RootApplicationControlCapabilities {
   projectRemovalStore: ProjectRemovalStore;
   sessionManagementStore: SessionManagementStore;
   projectSessionCreationStore: ProjectSessionCreationStore;
+  projectSessionAttachStore: ProjectSessionAttachStore;
   sessionCatalogStore: SessionCatalogStore;
   sessionLayoutStore: SessionLayoutStore;
   workspaceNavigatorStore: WorkspaceNavigatorStore;
@@ -286,6 +288,7 @@ export function createRootApplicationControlHost(
         capabilities.navigationStore.openSession(sessionId, messageId),
       openReview: capabilities.openReview,
       create: (input) => capabilities.projectSessionCreationStore.createPromptedSession(input),
+      attach: (input) => capabilities.projectSessionAttachStore.attach(input),
       createDraft: (input) => capabilities.projectSessionCreationStore.createDraftSession(input),
       query: (sessionId, query) =>
         capabilities.client.sessionChats.inspect(

@@ -81,6 +81,7 @@ export const projectSessionHandlers = ProjectSessionRpc.of({
         ),
       ),
     ),
+  "projectSessions.attach": (input) => projectSessionOperations.attach(input),
   "projectSessions.open": (target) =>
     withConnection((connectionId) =>
       projectSessionMetadata.open(target).pipe(

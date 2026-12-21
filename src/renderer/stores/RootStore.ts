@@ -105,6 +105,7 @@ import { ProjectSessionPlacementStore } from "./ProjectSessionPlacementStore";
 import { SessionRetirementStore } from "./SessionRetirementStore";
 import { ProjectRemovalStore } from "./ProjectRemovalStore";
 import { NewSessionStore } from "./NewSessionStore";
+import { ProjectSessionAttachStore } from "./ProjectSessionAttachStore";
 import { ModelCatalogStore } from "./ModelCatalogStore";
 import { ModelCatalogContext } from "./context/ModelCatalogContext";
 import { UtilityModelContext } from "./context/UtilityModelContext";
@@ -946,6 +947,13 @@ export class RootStore extends Store<{
   }
 
   @child
+  get projectSessionAttachStore(): ProjectSessionAttachStore {
+    return createStore(ProjectSessionAttachStore, {
+      openSession: (sessionId) => this.navigationStore.openSession(sessionId),
+    });
+  }
+
+  @child
   get subagentTranscriptDemand(): SubagentTranscriptDemandStore {
     return createStore(SubagentTranscriptDemandStore);
   }
@@ -1103,6 +1111,8 @@ export class RootStore extends Store<{
       },
       createAutomation: (projectPath) =>
         this.navigationStore.createAutomation({ _tag: "Project", projectPath }),
+      canAttachSession: () => this.projectSessionAttachStore.available(),
+      attachSession: (projectPath) => void this.projectSessionAttachStore.show(projectPath),
       cakeChat: () => this.cakeChatCollectionStore,
       selectedConversation: () => {
         const selection = this.appShellStore.selection;
@@ -1414,6 +1424,7 @@ export class RootStore extends Store<{
         projectRemovalStore: this.projectRemovalStore,
         sessionManagementStore: this.sessionManagementStore,
         projectSessionCreationStore: this.projectSessionCreationStore,
+        projectSessionAttachStore: this.projectSessionAttachStore,
         sessionCatalogStore: this.sessionCatalogStore,
         sessionLayoutStore: this.sessionLayoutStore,
         workspaceNavigatorStore: this.workspaceNavigatorStore,
