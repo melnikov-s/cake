@@ -263,10 +263,12 @@ handoffs durably before withdrawing runnable copies. Pi keeps original transcrip
 withdrawn drafts, including attachments and commands, remain in the recovery journal, and
 parked delivery records keep their original payloads. A verified withdrawal records a canceled
 cross-session receipt, not delivery. If Pi saves an answer before withdrawal wins, settlement
-attaches that evidence to the parked turn without reopening its handoff. The write-ahead fence
-keeps a partially withdrawn queue and its private workers from starting, both in the current
-process and after restart. If a write fails before the archive commits, retry Resolve. The family
-root archive commits the whole family; restore does not make parked work runnable again.
+attaches that evidence to the parked turn without reopening its handoff. If the callback did not
+survive a crash, retrying Resolve reads the saved Pi answer without opening the runtime. It writes
+the parked report and coordination outcome before removing the provisional withdrawal record,
+so another failure can safely retry from the same evidence. The write-ahead fence keeps a partially
+withdrawn queue and its private workers from starting, in this process and after restart. The
+family root archive commits the whole family; restore does not make parked work runnable again.
 
 The archive also closes pending/deferred completion decisions for the resolved sessions as
 `handled`. That closes the decision, not its message delivery. Restoring does not reopen those

@@ -22,7 +22,7 @@ import type {
   CakeSessionHandle,
   CakeSessionRuntimeAcquireOptions,
   CakeSessionRuntimeStatus,
-  ReconcileResolutionCancellations,
+  ResolutionReconciliation,
   SessionRuntimeUpdate,
 } from "../integrations/CakeSessionRuntimes";
 import { SessionRuntimeError } from "../integrations/CakeSessionRuntimes";
@@ -652,7 +652,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       });
   });
   const withdrawForResolution = Effect.fn("Integrations.withdrawForResolution")(function* <E>(
-    reconcileCanceled?: ReconcileResolutionCancellations<E>,
+    reconcileCanceled?: ResolutionReconciliation<E>["canceled"],
   ) {
     const queue = session.queue;
     yield* assertIdleForResolution();

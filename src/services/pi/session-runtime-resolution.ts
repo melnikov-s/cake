@@ -1,7 +1,7 @@
 import { Deferred, Effect, Equal, Option, Struct, type Semaphore } from "effect";
 import {
   SessionRuntimeError,
-  type ReconcileResolutionCancellations,
+  type ResolutionReconciliation,
   type SessionResolutionTarget,
 } from "../integrations/CakeSessionRuntimes";
 import {
@@ -79,12 +79,13 @@ const fallbackQueue = Effect.fn("CakeSessionRuntimes.resolutionQueue")(function*
   );
 });
 
-const retainInputs = Effect.fn("CakeSessionRuntimes.retainResolutionInputs")(function* (
+const retainInputs = Effect.fn("CakeSessionRuntimes.retainResolutionInputs")(function* <E>(
   target: SessionResolutionTarget,
   live: readonly RuntimeRecoveryInput[],
   storage: RuntimeRecoveryStorage["Service"],
   fullPayloads: boolean,
-  shared?: SharedRuntime,
+  shared: SharedRuntime | undefined,
+  reconciliation?: ResolutionReconciliation<E>,
 ) {
   const { sessionId, workingDirectory, sessionDirectory, profile = "ProjectSession" } = target;
   const record = yield* storage.get(sessionId).pipe(atSession(sessionId));
@@ -97,44 +98,49 @@ const retainInputs = Effect.fn("CakeSessionRuntimes.retainResolutionInputs")(fun
     return yield* changed(sessionId);
   const previouslyCanceled = new Set(record?.canceledInputIds);
   const parked = record?.withdrawnInputs ?? [];
-  const provisional = parked.filter((input) => previouslyCanceled.has(input.turnId));
-  if (!record?.inputs.length && !live.length && !provisional.length) return;
+  const candidates = new Map<string, RuntimeRecoveryInput>();
+  for (const item of [...live, ...parked, ...(record?.inputs ?? [])])
+    candidates.set(item.turnId, item);
+  if (!candidates.size) return;
 
-  // A failed attempt can leave a provisional cancellation in the archived queue.
-  // On retry Pi's persisted answer still wins, even if the live runtime is gone.
-  const branch =
-    record?.inputs.length || provisional.length
-      ? yield* runtimeOperation(operation, async () => {
-          const file = await findSessionFileById(sessionId, {
-            workingDirectory,
-            root: sessionDirectory,
-            direct: target.direct,
-          });
-          return file ? openExisting(file, workingDirectory, sessionId).getBranch() : [];
-        }).pipe(atSession(sessionId))
-      : [];
-  const unfinished = (record?.inputs ?? []).filter(
-    (input) => restartDecision(branch, input.turnId).kind !== "settled",
+  const branch = yield* runtimeOperation(operation, async () => {
+    const file = await findSessionFileById(sessionId, {
+      workingDirectory,
+      root: sessionDirectory,
+      direct: target.direct,
+    });
+    return file ? openExisting(file, workingDirectory, sessionId).getBranch() : [];
+  }).pipe(atSession(sessionId));
+  const decision = new Map(
+    [...candidates.keys()].map((turnId) => [turnId, restartDecision(branch, turnId)]),
   );
-  const answered = new Set(
-    provisional
-      .filter((input) => {
-        const saved = shared?.runtime.savedResult?.(input.turnId);
-        return (
-          saved?.stopReason === "stop" ||
-          saved?.stopReason === "error" ||
-          saved?.stopReason === "length" ||
-          restartDecision(branch, input.turnId).kind === "settled"
-        );
-      })
-      .map((input) => input.turnId),
-  );
+  const answered = new Set<string>();
+  for (const [turnId, input] of candidates) {
+    const recovered = decision.get(turnId);
+    const result =
+      recovered?.kind === "settled"
+        ? recovered.result
+        : previouslyCanceled.has(turnId)
+          ? shared?.runtime.savedResult?.(turnId)
+          : undefined;
+    if (
+      result?.stopReason !== "stop" &&
+      result?.stopReason !== "error" &&
+      result?.stopReason !== "length"
+    )
+      continue;
+    // Persist both parked evidence and the coordination outcome before removing
+    // this input's recovery identity. Every partial write can retry from Pi.
+    if (reconciliation) yield* reconciliation.settled(sessionId, input, result);
+    answered.add(turnId);
+  }
   if (!record?.inputs.length && !live.length && !answered.size) return;
+  const unfinished = (record?.inputs ?? []).filter((input) => !answered.has(input.turnId));
   const withdrawn = parked.filter((input) => !answered.has(input.turnId));
   const sameInput = (a: RuntimeRecoveryInput, b: RuntimeRecoveryInput) =>
     a.turnId === b.turnId && a.text === b.text;
   const snapshots = live
-    .filter((item) => restartDecision(branch, item.turnId).kind !== "settled")
+    .filter((item) => !answered.has(item.turnId))
     .map((item) => {
       const saved =
         unfinished.find((input) => sameInput(input, item)) ??
@@ -161,7 +167,7 @@ const retainInputs = Effect.fn("CakeSessionRuntimes.retainResolutionInputs")(fun
     inputs: [],
   };
   const canceled = [...unfinished, ...snapshots].filter(
-    (item) => !answered.has(item.turnId) && restartDecision(branch, item.turnId).kind === "pending",
+    (item) => decision.get(item.turnId)?.kind === "pending",
   );
   const canceledBase =
     base.canceledRequests && answered.size
@@ -235,7 +241,7 @@ export const prepareSessionResolution = Effect.fn("CakeSessionRuntimes.prepareRe
     return {
       withdraw: Effect.fn("CakeSessionRuntimes.withdrawForResolution")(function* <E>(
         authorize: Effect.Effect<void, E>,
-        reconcileCanceled?: ReconcileResolutionCancellations<E>,
+        reconciliation?: ResolutionReconciliation<E>,
       ) {
         const inputs: (readonly RuntimeRecoveryInput[])[] = [];
         for (const { target, shared, frozen } of queues) {
@@ -249,7 +255,9 @@ export const prepareSessionResolution = Effect.fn("CakeSessionRuntimes.prepareRe
         yield* authorize;
         for (const [index, { target, shared, frozen }] of queues.entries()) {
           const live = inputs[index] ?? [];
-          yield* gate.withPermit(retainInputs(target, live, storage, frozen !== undefined, shared));
+          yield* gate.withPermit(
+            retainInputs(target, live, storage, frozen !== undefined, shared, reconciliation),
+          );
           if (shared && live.length)
             yield* Effect.gen(function* () {
               const resolution: NonNullable<SharedRuntime["resolution"]> = {};
@@ -275,13 +283,13 @@ export const prepareSessionResolution = Effect.fn("CakeSessionRuntimes.prepareRe
             );
           // The Pi run can settle while its live row is being cleared. Re-read
           // the committed evidence after its settlement hook, not the provisional draft.
-          if (reconcileCanceled) {
+          if (reconciliation) {
             const record = yield* storage.get(target.sessionId).pipe(atSession(target.sessionId));
             const canceled = new Set(record?.canceledInputIds);
             const inputs = (record?.withdrawnInputs ?? []).filter((input) =>
               canceled.has(input.turnId),
             );
-            if (inputs.length) yield* reconcileCanceled(target.sessionId, inputs);
+            if (inputs.length) yield* reconciliation.canceled(target.sessionId, inputs);
           }
         }
       }, Effect.uninterruptible),

@@ -10,7 +10,7 @@ import {
 } from "../storage/SessionCoordinationStorage";
 
 type TurnOutcome = "complete" | "failed" | "aborted";
-type WithdrawalIdentity = Pick<
+type ResolutionReceiptIdentity = Pick<
   CoordinationMessage,
   "messageId" | "senderSessionId" | "targetSessionId"
 > & {
@@ -55,7 +55,7 @@ export class SessionCoordination extends Context.Service<
     readonly settleTurn: (
       turnId: string,
       outcome: TurnOutcome,
-      withdrawal?: WithdrawalIdentity,
+      identity?: ResolutionReceiptIdentity,
     ) => Effect.Effect<void, SessionCoordinationStorageError>;
     readonly outcome: (message: CoordinationMessage) => Effect.Effect<TurnOutcome | undefined>;
   }
@@ -212,7 +212,7 @@ export class SessionCoordination extends Context.Service<
             );
           },
         ),
-        settleTurn: Effect.fn("SessionCoordination.settleTurn")((turnId, outcome, withdrawal) => {
+        settleTurn: Effect.fn("SessionCoordination.settleTurn")((turnId, outcome, identity) => {
           const tracked = () => {
             let found = false;
             for (const thread of threads.values())
@@ -221,11 +221,11 @@ export class SessionCoordination extends Context.Service<
                 // Archived queue text is recovery material, not authority to
                 // mutate an unrelated thread with a conflicting receipt.
                 if (
-                  withdrawal &&
-                  (thread.threadId !== withdrawal.threadId ||
-                    message.messageId !== withdrawal.messageId ||
-                    message.senderSessionId !== withdrawal.senderSessionId ||
-                    message.targetSessionId !== withdrawal.targetSessionId)
+                  identity &&
+                  (thread.threadId !== identity.threadId ||
+                    message.messageId !== identity.messageId ||
+                    message.senderSessionId !== identity.senderSessionId ||
+                    message.targetSessionId !== identity.targetSessionId)
                 )
                   return false;
                 found = true;

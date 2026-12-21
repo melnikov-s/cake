@@ -1,9 +1,9 @@
 import { Effect, Option, Schedule } from "effect";
 import { ActivityHistory } from "../../services/storage/ActivityHistory";
-import { messageReference } from "../../contracts/conversations/message-reference";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
-import { substantiveTurnResult, implicitTurnResultFor } from "../../contracts/pi/turn-result-data";
+import { substantiveTurnResult } from "../../contracts/pi/turn-result-data";
+import { projectSessionTurnReport } from "./projectSessionTurnReport";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
 import type { CakeSessionRuntimeAcquireOptions } from "../../services/integrations/CakeSessionRuntimes";
 import { AutomationEvents } from "../../services/automations/AutomationEvents";
@@ -235,30 +235,13 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
             sessionId,
             text: todoReport,
           });
-        // Only an answer to the requester itself may become its implicit result. An owner
-        // that adopted running work asked for whatever answer that turn produces.
-        const text = familyTurn
-          ? familyTurn.adopted
-            ? substantiveTurnResult(event.result)
-            : implicitTurnResultFor(event.result, familyTurn.senderSessionId)
-          : undefined;
         const failed = event.outcome === "failed" || event.result?.stopReason === "error";
         const outcome = event.outcome === "aborted" ? "aborted" : failed ? "failed" : "complete";
-        const diagnostic = (event.message ?? event.result?.errorMessage)?.trim().slice(0, 100_000);
-        const report =
-          failed && diagnostic
-            ? { outcome: "failed" as const, text: diagnostic }
-            : text
-              ? { outcome: "result" as const, text }
-              : undefined;
-        const resultMessageRef = event.result?.entryId
-          ? messageReference(sessionId, event.result.entryId)
-          : undefined;
         yield* families
           .settleTurn(
             event.turnId,
             outcome,
-            report ? { ...report, ...(resultMessageRef ? { resultMessageRef } : null) } : undefined,
+            projectSessionTurnReport(sessionId, familyTurn, outcome, event.result, event.message),
             event.stop,
             {
               sessionId,

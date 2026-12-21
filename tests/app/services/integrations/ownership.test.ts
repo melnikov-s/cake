@@ -123,11 +123,13 @@ it.effect.each(["live", "disconnected"] as const)(
           const receipts: Array<{ sessionId: string; ids: readonly string[] }> = [];
           const withdraw = Effect.gen(function* () {
             const prepared = yield* runtimes.prepareResolution([target]);
-            yield* prepared.withdraw(Effect.void, (sessionId, inputs) =>
-              Effect.sync(() => {
-                receipts.push({ sessionId, ids: inputs.map((input) => input.turnId) });
-              }),
-            );
+            yield* prepared.withdraw(Effect.void, {
+              canceled: (sessionId, inputs) =>
+                Effect.sync(() => {
+                  receipts.push({ sessionId, ids: inputs.map((input) => input.turnId) });
+                }),
+              settled: () => Effect.die("The integration did not return a settled answer"),
+            });
           }).pipe(Effect.scoped);
           expect((yield* Effect.flip(withdraw)).reason).toBe("resolution-blocked");
           expect(items).toEqual([queued]);

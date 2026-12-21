@@ -20,9 +20,14 @@ import * as savedDrafts from "../../../src/domain/project-sessions/savedDrafts";
 import {
   RuntimeRecoveryStorage,
   RuntimeRecoveryStorageError,
+  makeRuntimeRecoveryStorageLive,
   type RuntimeRecoveryRecord,
 } from "../../../src/services/storage/RuntimeRecoveryStorage";
-import { initialize as initializeFamilies } from "../../../src/domain/session-families/sessionFamilies";
+import {
+  initialize as initializeFamilies,
+  runPass as deliverFamilyNotices,
+} from "../../../src/domain/session-families/sessionFamilies";
+import { recoveryInputEntryType } from "../../../src/services/pi/runtime/restart-recovery";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { FileSystem, Path } from "effect";
 import { makeSessionArchiveStorageLive } from "../../../src/services/storage/SessionArchiveStorageLive";
@@ -2135,6 +2140,312 @@ describe("Project Sessions domain", () => {
           ),
         );
       },
+    );
+
+    it.effect.each(["report", "coordination", "journal"] as const)(
+      "recovers a cold Pi answer without replay and survives a failed %s write on Resolve retry",
+      (failureAt) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "cake-cold-resolve-answer-" });
+          const cwd = path.join(root, "project");
+          const sessionDirectory = path.join(root, "sessions");
+          const resolvedSessionDirectory = path.join(root, "legacy-archive");
+          const directory = cakeWorkspaceSessionDirectory(cwd, sessionDirectory);
+          const location = {
+            projectPath: cwd,
+            projectName: "Project",
+            workingDirectory: cwd,
+            sessionDirectory,
+            resolvedSessionDirectory,
+          };
+          const target = { sessionId: "parent", workingDirectory: cwd };
+          const timestamp = "2026-01-01T00:00:00.000Z";
+          const entryId = "cold-answer";
+          const answer = "The requested work is finished and verified.";
+          const platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
+          const disk = makeRuntimeRecoveryStorageLive(path.join(root, "state")).pipe(
+            Layer.provide(platform),
+          );
+          const families = familyStorageHarness().layer;
+          const receipts = SessionCoordination.layer.pipe(
+            Layer.provide(coordinationStorageHarness().layer),
+          );
+          const archives = makeSessionArchiveStorageLive(path.join(root, "archive"), {
+            activeRoot: sessionDirectory,
+            resolvedRoot: resolvedSessionDirectory,
+          }).pipe(Layer.provide(platform));
+          const useStores = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                // Each phase gets new in-memory authorities over the same durable files.
+                const storage = Context.get(
+                  yield* Layer.build(Layer.fresh(families)),
+                  SessionFamilyStorage,
+                );
+                const coordination = Context.get(
+                  yield* Layer.build(Layer.fresh(receipts)),
+                  SessionCoordination,
+                );
+                const archive = Context.get(
+                  yield* Layer.build(Layer.fresh(archives)),
+                  SessionArchiveStorage,
+                );
+                return yield* program.pipe(
+                  Effect.provideService(SessionFamilyStorage, storage),
+                  Effect.provideService(SessionCoordination, coordination),
+                  Effect.provideService(SessionArchiveStorage, archive),
+                  Effect.provideService(ProjectSessionConfiguration, {
+                    agentDirectory: path.join(root, "agent"),
+                    sessionDirectory,
+                    resolvedSessionDirectory,
+                  }),
+                );
+              }),
+            );
+          let runtimeOpens = 0;
+          const backend = (recoveryLayer: Layer.Layer<RuntimeRecoveryStorage>) =>
+            makeLayer(defaultApplicationState(), {
+              locations: [location],
+              recoveryLayer,
+              onCreateRuntime: () => {
+                runtimeOpens++;
+                assert.fail("Cold Resolve must not open Pi or wake the recipient");
+              },
+              catalog: () => Stream.make(sessionSummary("parent"), sessionSummary("child")),
+            });
+          const transcriptFile = (sessionId: string) =>
+            path.join(directory, `2026-01-01T00-00-00-000Z_${sessionId}.jsonl`);
+          const writeTranscript = (sessionId: string, entries: readonly object[]) =>
+            fs.writeFileString(
+              transcriptFile(sessionId),
+              [{ type: "session", version: 3, id: sessionId, cwd, timestamp }, ...entries]
+                .map((entry) => JSON.stringify(entry))
+                .join("\n") + "\n",
+            );
+          yield* fs.makeDirectory(cwd, { recursive: true });
+          yield* fs.makeDirectory(directory, { recursive: true });
+          const { receipt, threadId, withdrawn } = yield* useStores(
+            Effect.gen(function* () {
+              const coordination = yield* SessionCoordination;
+              const thread = yield* coordination.create("parent", "child");
+              const receipt = {
+                messageId: turn.requestMessageId,
+                turnId: input.turnId,
+                senderSessionId: "parent",
+                targetSessionId: "child",
+                status: "queued",
+                delivery: "queue",
+              } as const;
+              yield* coordination.record(thread, receipt);
+              const storage = yield* SessionFamilyStorage;
+              yield* storage.addChild({
+                familyId: "family",
+                parentSessionId: "parent",
+                parentWorkingDirectory: cwd,
+                childSessionId: "child",
+                childWorkingDirectory: cwd,
+                requestId: "child-request",
+                projectPath: cwd,
+                createdAt: timestamp,
+              });
+              yield* storage.recordTurn({ ...turn, threadId: thread.threadId });
+              yield* storage.fenceResolution(["parent", "child"], true);
+              const withdrawn = {
+                ...input,
+                text: encodeCrossSessionMessage("Continue the assignment", {
+                  ...metadata,
+                  threadId: thread.threadId,
+                }),
+              };
+              yield* (yield* RuntimeRecoveryStorage).update({
+                sessionId: "child",
+                workingDirectory: cwd,
+                sessionDirectory,
+                profile: "ProjectSession",
+                transcriptPersisted: true,
+                state: "stopped",
+                inputs: [],
+                withdrawnInputs: [withdrawn],
+                canceledInputIds: [input.turnId],
+                canceledRequests: [
+                  {
+                    turnId: input.turnId,
+                    messageId: receipt.messageId,
+                    threadId: thread.threadId,
+                    senderSessionId: receipt.senderSessionId,
+                  },
+                ],
+              });
+              return { receipt, threadId: thread.threadId, withdrawn };
+            }).pipe(Effect.provide(disk)),
+          );
+          // Pi appends the answer after withdrawal was durably fenced, then the
+          // process exits before its onTurnSettled hook can repair the receipts.
+          yield* writeTranscript("parent", [
+            {
+              type: "message",
+              id: "parent-user",
+              parentId: null,
+              timestamp,
+              message: { role: "user", content: "Delegate the work", timestamp: 0 },
+            },
+          ]);
+          yield* writeTranscript("child", [
+            {
+              type: "custom",
+              id: "marker",
+              parentId: null,
+              timestamp,
+              customType: recoveryInputEntryType,
+              data: { turnId: input.turnId, timestamp: 1, consumedAt: 1 },
+            },
+            {
+              type: "message",
+              id: "child-user",
+              parentId: "marker",
+              timestamp,
+              message: { role: "user", content: withdrawn.text, timestamp: 1 },
+            },
+            {
+              type: "message",
+              id: entryId,
+              parentId: "child-user",
+              timestamp,
+              message: {
+                role: "assistant",
+                content: [{ type: "text", text: answer }],
+                stopReason: "stop",
+                timestamp: 2,
+              },
+            },
+          ]);
+          const originalAnswer = yield* fs.readFileString(transcriptFile("child"));
+          const failureJournal = Layer.effect(
+            RuntimeRecoveryStorage,
+            Effect.gen(function* () {
+              const storage = yield* RuntimeRecoveryStorage;
+              return RuntimeRecoveryStorage.of({
+                ...storage,
+                update: () =>
+                  Effect.fail(
+                    new RuntimeRecoveryStorageError({
+                      operation: "write",
+                      message: "Injected journal write failure",
+                    }),
+                  ),
+              });
+            }),
+          ).pipe(Layer.provide(disk));
+          yield* useStores(
+            Effect.gen(function* () {
+              const storage = yield* SessionFamilyStorage;
+              const coordination = yield* SessionCoordination;
+              yield* initializeFamilies(sessionDirectory, resolvedSessionDirectory, () =>
+                Effect.succeed(false),
+              );
+              yield* runtimeRecovery.initialize();
+              assert.equal(
+                (yield* storage.state()).retainedResolution?.turns[0]?.outcome,
+                undefined,
+              );
+              assert.equal(yield* coordination.outcome(receipt), undefined);
+              const failure = yield* projectSessionLifecycle.resolve(target).pipe(
+                Effect.provideService(
+                  SessionFamilyStorage,
+                  failureAt === "report"
+                    ? {
+                        ...storage,
+                        settleTurn: () =>
+                          Effect.fail(
+                            new SessionFamilyStorageError({
+                              operation: "settleTurn",
+                              message: "Injected report write failure",
+                            }),
+                          ),
+                      }
+                    : storage,
+                ),
+                Effect.provideService(
+                  SessionCoordination,
+                  failureAt === "coordination"
+                    ? {
+                        ...coordination,
+                        settleTurn: () =>
+                          Effect.fail(
+                            new SessionCoordinationStorageError({
+                              operation: "settleTurn",
+                              message: "Injected coordination write failure",
+                            }),
+                          ),
+                      }
+                    : coordination,
+                ),
+                Effect.flip,
+              );
+              assert.match(failure.message, new RegExp(`Injected ${failureAt} write failure`));
+              assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, false);
+              assert.deepEqual((yield* storage.state()).pendingWithdrawals, ["parent", "child"]);
+              assert.deepEqual(
+                (yield* (yield* RuntimeRecoveryStorage).get("child"))?.withdrawnInputs,
+                [withdrawn],
+              );
+              assert.equal(
+                (yield* storage.state()).retainedResolution?.turns[0]?.outcome,
+                failureAt === "report" ? undefined : "complete",
+              );
+              assert.equal(
+                yield* coordination.outcome(receipt),
+                failureAt === "journal" ? "complete" : undefined,
+              );
+              yield* deliverFamilyNotices();
+            }),
+          ).pipe(Effect.provide(backend(failureAt === "journal" ? failureJournal : disk)));
+          const expected = {
+            ...turn,
+            threadId,
+            outcome: "complete",
+            report: {
+              outcome: "result",
+              text: answer,
+              resultMessageRef: messageReference("child", entryId),
+            },
+          };
+          yield* useStores(
+            Effect.gen(function* () {
+              yield* runtimeRecovery.initialize();
+              yield* projectSessionLifecycle.resolve(target);
+              assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, true);
+            }),
+          ).pipe(Effect.provide(backend(disk)));
+          yield* useStores(
+            Effect.gen(function* () {
+              const storage = yield* SessionFamilyStorage;
+              const coordination = yield* SessionCoordination;
+              assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, true);
+              yield* projectSessionLifecycle.restore(target);
+              yield* initializeFamilies(sessionDirectory, resolvedSessionDirectory, () =>
+                Effect.succeed(false),
+              );
+              yield* runtimeRecovery.initialize();
+              yield* deliverFamilyNotices();
+              const state = yield* storage.state();
+              assert.deepEqual(state.retainedResolution?.turns, [expected]);
+              assert.deepEqual(state.turns, []);
+              assert.deepEqual(state.completionInbox ?? [], []);
+              assert.deepEqual(state.pendingWithdrawals, []);
+              assert.equal(yield* coordination.outcome(receipt), "complete");
+              const journal = yield* (yield* RuntimeRecoveryStorage).get("child");
+              assert.deepEqual(journal?.inputs, []);
+              assert.deepEqual(journal?.withdrawnInputs, []);
+              assert.deepEqual(journal?.canceledInputIds, []);
+              assert.deepEqual(journal?.canceledRequests, []);
+              assert.equal(yield* fs.readFileString(transcriptFile("child")), originalAnswer);
+              assert.equal(runtimeOpens, 0);
+            }),
+          ).pipe(Effect.provide(backend(disk)));
+        }).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))),
     );
 
     it.effect.each(["parent", "child", "grandchild"] as const)(

@@ -41,10 +41,12 @@ import {
 import { ArtifactGarbageCollector } from "../../services/artifacts/ArtifactGarbageCollector";
 import {
   CakeSessionRuntimes,
+  type ResolutionReconciliation,
   type SessionRuntimeError,
 } from "../../services/integrations/CakeSessionRuntimes";
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { projectSessionTurnReport } from "./projectSessionTurnReport";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
@@ -216,6 +218,57 @@ type LifecycleTransition =
   | { readonly resolved: true; readonly coordination: SessionCoordination["Service"] }
   | { readonly resolved: false };
 
+const reconcileResolution = (
+  storage: SessionFamilyStorage["Service"],
+  coordination: SessionCoordination["Service"],
+  operation: string,
+): ResolutionReconciliation<ProjectSessionError> => {
+  const settleReceipt = Effect.fn("ProjectSessions.settleResolutionReceipt")(function* (
+    targetSessionId: string,
+    input: { readonly turnId: string; readonly text: string },
+    outcome: "complete" | "failed" | "aborted",
+  ) {
+    const envelope = parseCrossSessionMessage(input.text)?.metadata;
+    if (envelope)
+      yield* coordination
+        .settleTurn(input.turnId, outcome, {
+          targetSessionId,
+          threadId: envelope.threadId,
+          messageId: envelope.messageId,
+          senderSessionId: envelope.sender.sessionId,
+        })
+        .pipe(asError(operation));
+  });
+  return {
+    canceled: Effect.fn("ProjectSessions.reconcileCanceledInputs")(
+      function* (targetSessionId, inputs) {
+        for (const input of inputs) yield* settleReceipt(targetSessionId, input, "aborted");
+      },
+    ),
+    settled: Effect.fn("ProjectSessions.reconcileParkedAnswer")(
+      function* (sessionId, input, result) {
+        const outcome = result.stopReason === "stop" ? "complete" : "failed";
+        const parked = (yield* storage
+          .state()
+          .pipe(asError(operation))).retainedResolution?.turns.find(
+          (turn) => turn.turnId === input.turnId && turn.sessionId === sessionId,
+        );
+        // This is a storage-only recovery, not a live turn callback. Only the
+        // already parked obligation can gain evidence; do not publish or wake.
+        if (parked)
+          yield* storage
+            .settleTurn(
+              input.turnId,
+              outcome,
+              projectSessionTurnReport(sessionId, parked, outcome, result),
+            )
+            .pipe(asError(operation));
+        yield* settleReceipt(sessionId, input, outcome);
+      },
+    ),
+  };
+};
+
 const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
   target: ProjectSessionTarget,
   mode: LifecycleTransition,
@@ -350,22 +403,7 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
                 });
                 const { coordination } = mode;
                 yield* prepared
-                  .withdraw(fence, (targetSessionId, inputs) =>
-                    Effect.gen(function* () {
-                      for (const input of inputs) {
-                        const envelope = parseCrossSessionMessage(input.text)?.metadata;
-                        if (envelope)
-                          yield* coordination
-                            .settleTurn(input.turnId, "aborted", {
-                              targetSessionId,
-                              threadId: envelope.threadId,
-                              messageId: envelope.messageId,
-                              senderSessionId: envelope.sender.sessionId,
-                            })
-                            .pipe(asError(operation));
-                      }
-                    }),
-                  )
+                  .withdraw(fence, reconcileResolution(storage, coordination, operation))
                   .pipe(
                     Effect.mapError((cause) =>
                       cause instanceof ProjectSessionError ? cause : runtimeError(cause),
