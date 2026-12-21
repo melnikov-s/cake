@@ -1,6 +1,7 @@
 import { copyJson } from "@earendil-works/chord/json";
 import { shutdownDiagnostics, shutdownResource } from "../diagnostics/shutdown-diagnostics";
 import { TaskAttributionDoc } from "./durable-task-attribution";
+import { observeDurableAnswerReceipts } from "./durable-answer-receipts";
 import { taskAttributionOperations } from "./durable-task-attribution-operations";
 import {
   listDurableMessageReferences,
@@ -265,9 +266,15 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
       executingTurnIds: () => activeTurnIds,
       beforeSendNow: turnStop.beforeInput,
     });
+    const answerReceipts = observeDurableAnswerReceipts(harness, conversation, storage);
     const history = (cursor?: string) =>
       conversation.commit(async (tx) => {
-        const { attribution, ranges } = await readTaskRanges(tx, conversation.id);
+        const { attribution, ranges } = await readTaskRanges(
+          tx,
+          conversation.id,
+          false,
+          answerReceipts.inputsFor,
+        );
         return readDurableOriginalPage(
           displayEntries((query, limit, next) =>
             tx.scanEntries({ ...query, conversationId: conversation.id }, limit, next),
@@ -364,7 +371,12 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
         const contextTokens = active ? estimateContextTokens(active.messages).tokens : undefined;
         const snapshot = await conversation.commit(async (tx) => {
           const live = await tx.doc(LiveDoc, conversation.id);
-          const { attribution, ranges } = await readTaskRanges(tx, conversation.id, true);
+          const { attribution, ranges } = await readTaskRanges(
+            tx,
+            conversation.id,
+            true,
+            answerReceipts.inputsFor,
+          );
           const page = await readDurableOriginalPage(
             displayEntries((query, limit, cursor) =>
               tx.scanEntries({ ...query, conversationId: conversation.id }, limit, cursor),
@@ -600,6 +612,7 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
         interviews.delete(conversation.id);
         operations.delete(conversation.id);
         commits.detach();
+        answerReceipts.detach();
         stopObservingQueue();
         await shutdownDiagnostics.promise(
           "durable.sideChat.publication",

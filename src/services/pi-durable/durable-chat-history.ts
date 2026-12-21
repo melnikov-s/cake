@@ -9,7 +9,6 @@ import {
   type ConversationId,
   type EntryId,
   type EntryRecord,
-  type SubmissionRecord,
   type Tx,
 } from "@earendil-works/pi-durable";
 import { Schema } from "effect";
@@ -91,7 +90,7 @@ export async function readTaskRanges(
   tx: Pick<Tx, "doc" | "submission" | "entry">,
   conversationId: ConversationId,
   includeActive = false,
-  settled: readonly SubmissionRecord[] = [],
+  legacyInputsFor?: (answerId: string) => Promise<readonly string[]>,
 ) {
   const attribution = await tx.doc(TaskAttributionDoc, conversationId);
   const run = includeActive ? (await tx.doc(LiveDoc, conversationId)).run : undefined;
@@ -105,24 +104,11 @@ export async function readTaskRanges(
     )
       activeIds.push(String(input.entry));
   }
-  const answers = new Map<string, string[]>();
-  for (const receipt of settled) {
-    if (
-      receipt.type !== "input" ||
-      receipt.status !== "done" ||
-      receipt.conversationId !== conversationId
-    )
-      continue;
-    const key = String(receipt.answer);
-    const ids = answers.get(key) ?? [];
-    ids.push(String(receipt.entry));
-    answers.set(key, ids);
-  }
   return {
     attribution,
     ranges: {
       generations: attribution.generations,
-      answers,
+      legacyInputsFor,
       activeIds: activeIds.length === run?.inputs.length ? activeIds : [],
       entry: (id: EntryId) => tx.entry(id),
       conversationId,
@@ -607,7 +593,7 @@ export async function readDurableOriginalPage(
             (source.byTaskId === undefined
               ? undefined
               : ranges.generations?.[String(source.byTaskId)]) ??
-            ranges.answers.get(key) ??
+            (await ranges.legacyInputsFor?.(key)) ??
             [];
           exact.set(key, { source, focus: await focusFor(keys, key) });
         }

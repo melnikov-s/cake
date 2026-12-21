@@ -94,6 +94,7 @@ import {
   type DurableLiveProjection,
 } from "./durable-chat-history";
 import { projectDurableResponseOrigins } from "./durable-response-origin";
+import { observeDurableAnswerReceipts } from "./durable-answer-receipts";
 import {
   listDurableMessageReferences,
   readDurableMessageReference,
@@ -739,6 +740,8 @@ export async function createDurableCakeChatRuntime(
       return turnStop.beforeInput();
     },
   });
+  const answerReceipts = observeDurableAnswerReceipts(engine.harness, engine.root, storage);
+  // Request IDs for recent reply navigation and speech; Focus uses complete answer receipts.
   const recentReceipts = () =>
     storage.scanSubmissions(
       { conversationId: engine.root.id, status: "done", order: "descending" },
@@ -748,12 +751,11 @@ export async function createDurableCakeChatRuntime(
     );
   const history = (cursor?: string) =>
     engine.root.commit(async (tx) => {
-      const receipts = await recentReceipts();
       const { attribution, ranges } = await readTaskRanges(
         tx,
         engine.root.id,
         false,
-        receipts.next === undefined ? receipts.items : [],
+        answerReceipts.inputsFor,
       );
       return readDurableOriginalPage(
         {
@@ -1018,15 +1020,11 @@ export async function createDurableCakeChatRuntime(
       async (tx) => {
         const invalidation = snapshotInvalidation;
         const live = await tx.doc(LiveDoc, engine.root.id);
-        const receipts = await recentReceipts();
-        // Don't claim a historical answer from a truncated set of inputs: a
-        // missing steer could belong to a different task. New runs use the
-        // exact persisted generation binding, including across all pages.
         const { attribution, ranges } = await readTaskRanges(
           tx,
           engine.root.id,
           true,
-          receipts.next === undefined ? receipts.items : [],
+          answerReceipts.inputsFor,
         );
         const page = await readDurableOriginalPage(
           {
@@ -1071,7 +1069,7 @@ export async function createDurableCakeChatRuntime(
           parts: projectDurableResponseOrigins(
             parts,
             activeTurnIds,
-            streaming ? [] : receipts.items,
+            streaming ? [] : (await recentReceipts()).items,
           ),
           ...(page.cursor === undefined ? null : { historyCursor: page.cursor }),
           model: agent.model && {
@@ -1416,6 +1414,7 @@ export async function createDurableCakeChatRuntime(
     navigate: unsupported,
     async dispose() {
       disposed = true;
+      answerReceipts.detach();
       stopObservingQueue();
       const resource = shutdownResource(sessionId);
       await shutdownDiagnostics.promise("durable.drainReloads", resource, () => reloading);
