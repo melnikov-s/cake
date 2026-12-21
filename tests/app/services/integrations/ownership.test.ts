@@ -15,7 +15,7 @@ import {
   SessionBindingError,
   SessionBindingStorage,
 } from "../../../../src/services/storage/SessionBindingStorage";
-import { options } from "../../helpers/piRuntimeFixture";
+import { makeRuntimeRecoveryStorageTestLayer, options } from "../../helpers/piRuntimeFixture";
 
 it.effect.each(["live", "disconnected"] as const)(
   "retires only the unconsumed queue of a %s integration owner",
@@ -102,6 +102,7 @@ it.effect.each(["live", "disconnected"] as const)(
               Layer.mock(CakeSessionRuntimes, {
                 prepareResolution: () => Effect.succeed({ withdraw: (authorize) => authorize }),
               }),
+              makeRuntimeRecoveryStorageTestLayer(),
               Layer.succeed(SessionBindingStorage, {
                 ...storage,
                 updateMetadata: (id, patch) =>
@@ -202,6 +203,7 @@ it.effect(
           Layer.mergeAll(
             Layer.succeed(IntegrationRegistry, registry),
             Layer.mock(CakeSessionRuntimes, { hasTranscript: () => Effect.succeed(false) }),
+            makeRuntimeRecoveryStorageTestLayer(),
             makeSessionBindingStorageLive(cwd).pipe(Layer.provide(platform)),
           ),
         ),
@@ -279,6 +281,7 @@ it.effect(
           Layer.mergeAll(
             Layer.succeed(IntegrationRegistry, registry),
             Layer.mock(CakeSessionRuntimes, { hasTranscript: () => Effect.succeed(false) }),
+            makeRuntimeRecoveryStorageTestLayer(),
             makeSessionBindingStorageLive(cwd).pipe(Layer.provide(platform)),
           ),
         ),

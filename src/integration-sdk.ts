@@ -28,6 +28,7 @@ export interface IntegrationCapabilities {
   readonly attachments?: boolean;
   readonly configure?: boolean;
   readonly receipts?: boolean;
+  /** Cake journals Project Session inputs and calls recover() with unsettled ones after a restart. */
   readonly recover?: boolean;
   /**
    * The agent works in a cloud or remote workspace, not a local checkout. Cake creates no
@@ -559,6 +560,7 @@ export interface IntegrationSession {
   close(): Promise<void>;
   readonly queue?: IntegrationQueue;
   receipt?(turnId: string): Promise<InputReceipt | undefined>;
+  /** After a restart: reconcile against native receipts, admit unknown IDs once, keep paused inputs queued. */
   recover?(inputs: readonly IntegrationInput[], paused: boolean): Promise<void>;
   configure?(model: ModelSelection): Promise<void>;
   history?(cursor: string): Promise<IntegrationSnapshot>;

@@ -14,6 +14,18 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
   const bindings = yield* Effect.serviceOption(SessionBindingStorage);
   const pending = new Set((yield* (yield* SessionFamilyStorage).state()).pendingWithdrawals);
   const availableLocations = yield* Effect.cached(locations());
+  const findLocation = (target: { workingDirectory: string; sessionDirectory: string }) =>
+    availableLocations.pipe(
+      Effect.map((items) =>
+        items.find(
+          (item) =>
+            item.workingDirectory === target.workingDirectory &&
+            item.sessionDirectory === target.sessionDirectory,
+        ),
+      ),
+    );
+  /** Custom-integration sessions already reopened from their journal. */
+  const reconnected = new Set<string>();
   for (const record of yield* storage.list()) {
     // Resolve was interrupted between member writes. Only another explicit Resolve
     // may reconcile these journals; a blocked record would otherwise run unpaused.
@@ -36,23 +48,34 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
             yield* handle.recover(record.inputs);
             return;
           }
-          // The journal represents Pi handoffs only. Never submit a historical intent
-          // to another queue owner. Named integrations reconnect on explicit open.
-          if (Option.isSome(bindings)) {
-            const binding = yield* bindings.value.get(record.sessionId);
-            if (binding && (binding.deleted || binding.integration !== "pi")) return;
-          }
-          const location = (yield* availableLocations).find(
-            (item) =>
-              item.workingDirectory === record.workingDirectory &&
-              item.sessionDirectory === record.sessionDirectory,
-          );
+          const binding = Option.isSome(bindings)
+            ? yield* bindings.value.get(record.sessionId)
+            : undefined;
+          if (binding?.deleted) return;
+          // Never submit a historical intent to another queue owner.
+          const owner = binding?.integration ?? "pi";
+          if ((record.integration ?? "pi") !== owner) return;
+          const location = yield* findLocation(record);
           if (!location)
             return yield* Effect.fail(
               new Error(
                 "The interrupted session's Working Directory is unavailable. Restore it before continuing.",
               ),
             );
+          if (owner !== "pi") {
+            // The integration owns its transcript; Cake does not need history to reconnect.
+            // Reopening also reconciles saved receipts before the owner replays its inputs.
+            reconnected.add(record.sessionId);
+            const handle = yield* startupDiagnostics.measure(
+              "runtime-recovery-acquire",
+              acquireTarget(location, record.sessionId, false),
+            );
+            yield* startupDiagnostics.measure(
+              "runtime-recovery-replay",
+              handle.recover(record.inputs, record.state === "stopped"),
+            );
+            return;
+          }
           const sessions = yield* CakeSessionRuntimes;
           const persisted = yield* startupDiagnostics.measure(
             "runtime-recovery-transcript-check",
@@ -80,8 +103,12 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
       ),
     );
     if (recovered._tag === "Failure") {
+      // An integration may settle reconnected turns before its replay fails.
+      const latest = record.integration
+        ? ((yield* storage.get(record.sessionId)) ?? record)
+        : record;
       yield* storage.update({
-        ...record,
+        ...latest,
         state: record.state === "stopped" ? "stopped" : "blocked",
         issue: String(recovered.failure),
       });
@@ -91,5 +118,31 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
         recovered.failure,
       );
     }
+  }
+  if (Option.isNone(bindings)) return;
+  // A custom integration without a replay journal still owes settlement for turns it
+  // accepted. Reopening reconciles native receipts and keeps the owner until each settles.
+  const rows = yield* Effect.result(bindings.value.list());
+  if (rows._tag === "Failure")
+    return yield* Effect.logWarning("Integration session reconnect skipped", rows.failure);
+  for (const binding of rows.success) {
+    const { sessionId } = binding;
+    if (binding.deleted || binding.integration === "pi" || !binding.pendingTurns?.length) continue;
+    if (reconnected.has(sessionId) || pending.has(sessionId)) continue;
+    const reopened = yield* Effect.result(
+      Effect.scoped(
+        Effect.gen(function* () {
+          // Private workers, automations and side chats live elsewhere; their owners restore them.
+          const location = yield* findLocation(binding);
+          if (location) yield* acquireTarget(location, sessionId, false);
+        }),
+      ),
+    );
+    if (reopened._tag === "Failure")
+      yield* Effect.logWarning(
+        "Integration session reconnect needs attention",
+        sessionId,
+        reopened.failure,
+      );
   }
 });

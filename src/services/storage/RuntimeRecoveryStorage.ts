@@ -30,6 +30,8 @@ export const RuntimeRecoveryRecord = Schema.Struct({
     "SubagentSession",
     "AutomationSession",
   ]),
+  /** Custom integration that owns these inputs; absent for local Pi handoffs. */
+  integration: Schema.optionalKey(Schema.String),
   transcriptPersisted: Schema.Boolean,
   inputs: Schema.Array(RuntimeRecoveryInput),
   state: Schema.Literals(["active", "blocked", "complete", "failed", "stopped"]),

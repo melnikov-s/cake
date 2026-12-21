@@ -26,7 +26,11 @@ import type {
   SessionRuntimeUpdate,
 } from "../integrations/CakeSessionRuntimes";
 import { SessionRuntimeError } from "../integrations/CakeSessionRuntimes";
-import type { RuntimeRecoveryInput } from "../storage/RuntimeRecoveryStorage";
+import type {
+  RuntimeRecoveryInput,
+  RuntimeRecoveryRecord,
+  RuntimeRecoveryStorage,
+} from "../storage/RuntimeRecoveryStorage";
 import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
 import { run, runtimeError, sessionCommands, unsupported } from "./commands";
 import {
@@ -61,6 +65,7 @@ export const selection = ({
 });
 
 type Admission = RuntimeRecoveryInput & { human?: boolean; resumeQueue?: boolean };
+const recoveryInput = ({ human: _human, resumeQueue: _resume, ...input }: Admission) => input;
 function sdkInput(input: Admission): IntegrationInput {
   const { turnId, delivery, text, attachments, ...metadata } = input;
   return {
@@ -84,6 +89,8 @@ interface OpenContext {
   readonly cleanupScope: Scope.Scope;
   readonly disconnect?: Effect.Effect<void>;
   readonly retain?: () => Effect.Effect<unknown, unknown, Scope.Scope>;
+  /** Restart journal. Project Sessions of owners that implement recover save full inputs here. */
+  readonly recovery?: RuntimeRecoveryStorage["Service"];
 }
 export const openIntegrationSession = Effect.fn("Integrations.open")(function* ({
   options,
@@ -94,6 +101,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   retain,
   cleanupScope,
   disconnect,
+  recovery,
 }: OpenContext) {
   const { integrationId } = binding;
   let sessionId = binding.sessionId;
@@ -106,6 +114,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const admissions = yield* Semaphore.make(1);
   const queueEdits = yield* Semaphore.make(1);
   const withdrawing = new Set<string>();
+  /** Turns the reconnect check already settled; restart recovery must not replay them. */
+  const reconciled = new Set<string>();
   const stored = retain ? yield* storage.get(sessionId) : undefined;
   for (const turn of stored?.pendingTurns ?? []) turns.set(turn.turnId, turn);
   const savePending = () =>
@@ -220,6 +230,91 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       queueSteer: !!queue.steer,
       queueSendNow: !!queue.sendNow,
     };
+  // Only this owner's own Project Session journal is ever read or rewritten here.
+  const journalStore = recovery && options.profile._tag === "ProjectSession" ? recovery : undefined;
+  // Full input text is saved only for an explicitly opened owner that can replay it.
+  const journal =
+    retain && integration.capabilities?.recover && session.recover ? journalStore : undefined;
+  const journalGate = yield* Semaphore.make(1);
+  const editJournal = (
+    store: RuntimeRecoveryStorage["Service"] | undefined,
+    edit: (
+      previous: RuntimeRecoveryRecord | undefined,
+      now: number,
+    ) => RuntimeRecoveryRecord | undefined,
+  ) =>
+    store
+      ? journalGate.withPermit(
+          Effect.gen(function* () {
+            const previous = yield* store.get(sessionId);
+            if (previous && previous.integration !== integrationId) return;
+            const next = edit(previous, yield* Clock.currentTimeMillis);
+            if (next) yield* store.update(next);
+          }),
+        )
+      : Effect.void;
+  /** Only a blocked record keeps the issue that explains it. */
+  const withState = (
+    record: Omit<RuntimeRecoveryRecord, "state">,
+    state: RuntimeRecoveryRecord["state"],
+  ): RuntimeRecoveryRecord => {
+    const { issue, ...rest } = record;
+    return state === "blocked" && issue !== undefined
+      ? { ...rest, state, issue }
+      : { ...rest, state };
+  };
+  /** Saved before native admission, so a crash before the acknowledgment can still replay it. */
+  const journalInput = (input: Admission) =>
+    editJournal(journal, (previous) =>
+      withState(
+        {
+          canceledInputIds: [],
+          ...previous,
+          sessionId,
+          workingDirectory: runtime.cwd,
+          sessionDirectory: runtime.sessionDir,
+          profile: "ProjectSession",
+          integration: integrationId,
+          transcriptPersisted: true,
+          inputs: [
+            ...(previous?.inputs ?? []).filter((item) => item.turnId !== input.turnId),
+            recoveryInput(input),
+          ],
+        },
+        // Continuing the session explicitly supersedes an earlier stop or failed recovery.
+        "active",
+      ),
+    );
+  /** Settled, withdrawn and rejected inputs leave the journal; restart never replays them.
+   * A rejected input was never admitted, so it is neither a cancellation nor a completion. */
+  const journalSettled = (
+    turnId: string,
+    outcome: "complete" | "failed" | "aborted" | "rejected",
+  ) =>
+    editJournal(journalStore, (previous, now) => {
+      if (!previous?.inputs.some((item) => item.turnId === turnId)) return undefined;
+      const inputs = previous.inputs.filter((item) => item.turnId !== turnId);
+      return withState(
+        {
+          ...previous,
+          inputs,
+          ...(outcome === "aborted"
+            ? { canceledInputIds: [...new Set([...(previous.canceledInputIds ?? []), turnId])] }
+            : outcome === "rejected"
+              ? null
+              : { lastCompletedAt: now }),
+        },
+        inputs.length || previous.state === "stopped"
+          ? previous.state
+          : outcome === "aborted" || outcome === "rejected"
+            ? "complete"
+            : outcome,
+      );
+    });
+  const journalState = (state: "active" | "stopped") =>
+    editJournal(journal, (previous) => previous && withState(previous, state));
+  const journalSafely = (effect: Effect.Effect<void, unknown>, message: string) =>
+    effect.pipe(Effect.catch((error) => Effect.logError(message, error)));
   const projectLive = async (value: IntegrationSnapshot) => project(value, await queue?.list());
   const snapshot = () =>
     run("snapshot", async () => projectLive(hydrate(observed(await session.snapshot()))));
@@ -330,6 +425,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           turnId: TurnId.make(turnId),
           ...details,
         });
+        // Settle the restart journal before callbacks can wait on report delivery.
+        yield* journalSafely(
+          journalSettled(turnId, outcome),
+          "Could not persist integration settlement for restart",
+        );
         // Settlement is one transition even if the user closed every pane after sending.
         const finish = Effect.gen(function* () {
           yield* activity;
@@ -413,15 +513,18 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         if (executingIds.includes(id)) continue;
         const result = completedReply(state, id);
         const receipt = yield* run("receipt", async () => session.receipt?.(id));
-        if (receipt === "canceled")
+        if (receipt === "canceled") {
+          reconciled.add(id);
           yield* Queue.offer(events, { type: "settled", turnId: id, outcome: "aborted" });
-        else if (receipt === "consumed" && result !== undefined && !state.streaming)
+        } else if (receipt === "consumed" && result !== undefined && !state.streaming) {
+          reconciled.add(id);
           yield* Queue.offer(events, {
             type: "settled",
             turnId: id,
             outcome: "complete",
             result,
           });
+        }
       }
     }
     yield* Stream.fromQueue(events).pipe(
@@ -530,6 +633,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         Effect.mapError((e) => runtimeError("retain", e)),
       );
       turns.set(turnId, { lease, ...(sender ? { sender } : null) });
+      yield* journalInput(input).pipe(Effect.mapError((e) => runtimeError("journal", e)));
       const response = yield* accept.pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
@@ -571,7 +675,13 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       Effect.onExit(() =>
         !accepted
           ? Effect.gen(function* () {
-              if (turns.get(turnId)?.lease === lease) turns.delete(turnId);
+              if (turns.get(turnId)?.lease === lease) {
+                turns.delete(turnId);
+                yield* journalSafely(
+                  journalSettled(turnId, "rejected"),
+                  "Could not remove a rejected input from the restart journal",
+                );
+              }
               yield* Scope.close(lease, Exit.void);
             })
           : Effect.void,
@@ -603,6 +713,89 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     });
   };
   const { configure, history, receipt, recover, fork } = session;
+  /** Restart replay for an explicitly opened owner. Recovered inputs settle like admitted ones. */
+  const recoverInputs = Effect.fn("Integrations.recover")(function* (
+    inputs: ReadonlyArray<RuntimeRecoveryInput>,
+    paused: boolean,
+  ) {
+    if (!recover || !retain) return yield* unsupported("recovery");
+    yield* (options.checkExecution ?? Effect.void).pipe(
+      Effect.mapError((cause) => runtimeError("recover", cause)),
+    );
+    const canceled = new Set(
+      journalStore
+        ? ((yield* journalStore
+            .get(sessionId)
+            .pipe(Effect.mapError((cause) => runtimeError("recover", cause))))?.canceledInputIds ??
+            [])
+        : [],
+    );
+    yield* admissions.withPermit(
+      Effect.gen(function* () {
+        const replay: RuntimeRecoveryInput[] = [];
+        for (const input of inputs) {
+          const id = input.turnId;
+          // Never replay a turn Cake already saw settle or withdraw.
+          if (outcomes.has(id) || reconciled.has(id) || canceled.has(id)) continue;
+          if ((yield* run("receipt", async () => receipt?.call(session, id))) === "canceled") {
+            if (!turns.has(id))
+              yield* journalSafely(
+                journalSettled(id, "aborted"),
+                "Could not retire a canceled input from the restart journal",
+              );
+            continue;
+          }
+          replay.push(input);
+        }
+        if (!replay.length) return;
+        const added: string[] = [];
+        const rollback = Effect.gen(function* () {
+          for (const id of added) {
+            const lease = turns.get(id)?.lease;
+            turns.delete(id);
+            if (lease) yield* Scope.close(lease, Exit.void);
+          }
+        });
+        yield* Effect.gen(function* () {
+          for (const input of replay) {
+            if (turns.has(input.turnId)) continue;
+            const lease = yield* Scope.make();
+            const sender = parseCrossSessionMessage(input.text)?.metadata.sender.sessionId;
+            turns.set(input.turnId, { lease, ...(sender ? { sender } : null) });
+            added.push(input.turnId);
+            yield* retain().pipe(
+              Effect.provideService(Scope.Scope, lease),
+              Effect.mapError((e) => runtimeError("retain", e)),
+            );
+          }
+          // The owner reconciles each input against its native receipt before running it.
+          yield* run("recover", () => recover.call(session, replay.map(sdkInput), paused));
+        }).pipe(Effect.onError(() => rollback));
+        status = { ...status, pending: true };
+        yield* savePending().pipe(
+          Effect.catch((error) => Effect.logError("Could not persist recovered turns", error)),
+        );
+        yield* journalSafely(
+          journalState(paused ? "stopped" : "active"),
+          "Could not persist recovered journal state",
+        );
+        for (const turnId of added) {
+          const delivery = replay.find((input) => input.turnId === turnId)?.delivery ?? "prompt";
+          yield* PubSub.publish(updates, {
+            _tag: "Event",
+            event: { type: "turn-accepted", sessionId, turnId, delivery },
+          });
+          yield* PubSub.publish(lifecycle, {
+            _tag: "TurnAccepted",
+            sessionId,
+            turnId: TurnId.make(turnId),
+            delivery,
+          });
+        }
+        yield* activity;
+      }),
+    );
+  });
   const commands = sessionCommands(session, binding, host, storage, active, changed, refreshQueue);
   const guarded = <A>(effect: Effect.Effect<A, SessionRuntimeError>) =>
     queueEdits.withPermit(
@@ -655,13 +848,20 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       run("stop", async () => {
         if (stop) for (const item of turns.values()) item.stop = stop;
         await session.stop(stop ? object(stop) : undefined);
-      }),
+      }).pipe(
+        // Like Pi, an explicit stop keeps the remaining journaled inputs paused on restart.
+        Effect.tap(() =>
+          journalSafely(journalState("stopped"), "Could not persist the stop for restart"),
+        ),
+      ),
     ...(receipt
       ? { inputReceipt: (id: string) => run("receipt", () => receipt.call(session, id)) }
       : null),
     recover: (inputs, paused = false) =>
       recover
-        ? run("recover", () => recover.call(session, inputs.map(sdkInput), paused))
+        ? retain
+          ? recoverInputs(inputs, paused)
+          : run("recover", () => recover.call(session, inputs.map(sdkInput), paused))
         : unsupported("recovery"),
     applyConfiguration: Effect.fn("Integrations.configure")(
       function* (next) {
@@ -760,6 +960,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       withdrawing.add(item.turnId);
       // The SDK removes only unconsumed inputs, never an executing turn.
       yield* run("prepareResolution", () => queue.remove(item.turnId));
+      // A disconnected owner sees no settlement. Restart must not replay the withdrawal.
+      yield* journalSafely(
+        journalSettled(item.turnId, "aborted"),
+        "Could not retire a withdrawn input from the restart journal",
+      );
     }
     yield* assertIdleForResolution();
     if (items.length) yield* refreshQueue;

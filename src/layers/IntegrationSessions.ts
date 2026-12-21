@@ -18,6 +18,7 @@ import {
 import { currentPiOptions, makePiIntegration } from "../services/pi/integration";
 import { isCakeChatSessionId } from "../contracts/cake-chats/cake-chat-identity";
 import { SessionBindingStorage } from "../services/storage/SessionBindingStorage";
+import { RuntimeRecoveryStorage } from "../services/storage/RuntimeRecoveryStorage";
 import { makeIntegrationHost } from "./IntegrationHost";
 
 export const IntegrationRegistryLive = Layer.effect(
@@ -56,6 +57,7 @@ export const IntegrationSessionsLive = Layer.effect(
     const native = yield* CakeSessionRuntimes;
     const registry = yield* IntegrationRegistry;
     const storage = yield* SessionBindingStorage;
+    const recovery = yield* RuntimeRecoveryStorage;
     const history = yield* makeIntegrationHistory(native);
     const context = yield* Effect.context<IntegrationRegistry>();
     const cleanupScope = yield* Scope.Scope;
@@ -158,6 +160,7 @@ export const IntegrationSessionsLive = Layer.effect(
           binding: { sessionId, integrationId, nativeRef },
           host,
           storage,
+          recovery,
           ...(retain ? { retain } : null),
         });
         if (retain && runtime.newSession && options.onSessionCreated)
@@ -345,6 +348,7 @@ export const IntegrationSessionsLive = Layer.effect(
               host,
               integration,
               storage,
+              recovery,
               cleanupScope,
               binding: {
                 sessionId: target.sessionId,

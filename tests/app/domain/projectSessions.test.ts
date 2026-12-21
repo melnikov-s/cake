@@ -13,7 +13,12 @@ import { SessionCoordinationStorageError } from "../../../src/contracts/storage/
 import { messageReference } from "../../../src/contracts/conversations/message-reference";
 import { encodeCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import * as runtimeRecovery from "../../../src/domain/project-sessions/runtimeRecovery";
-import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
+import {
+  makeSessionBindingStorageLive,
+  SessionBindingStorage,
+} from "../../../src/services/storage/SessionBindingStorage";
+import { IntegrationSessionsLive } from "../../../src/layers/IntegrationSessions";
+import type { CakeIntegration, IntegrationSession } from "../../../src/integration-sdk";
 import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
 import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";
 import * as savedDrafts from "../../../src/domain/project-sessions/savedDrafts";
@@ -8786,22 +8791,21 @@ describe("Project Sessions domain", () => {
           ],
         });
       const before = yield* storage.list();
+      // A Pi journal is not this owner's journal, and the owner accepted no turn.
+      const named = {
+        sessionId: "active",
+        integration: "other",
+        nativeRef: "ref",
+        workingDirectory: "/project",
+        sessionDirectory: "/sessions",
+        createdAt: 1,
+        pendingTurns: [],
+      };
       yield* runtimeRecovery.initialize().pipe(
         Effect.provide(
           Layer.mock(SessionBindingStorage, {
-            get: (id) =>
-              Effect.succeed(
-                id === "active"
-                  ? {
-                      sessionId: id,
-                      integration: "other",
-                      nativeRef: "ref",
-                      workingDirectory: "/project",
-                      sessionDirectory: "/sessions",
-                      createdAt: 1,
-                    }
-                  : undefined,
-              ),
+            get: (id) => Effect.succeed(id === "active" ? named : undefined),
+            list: () => Effect.succeed([named]),
           }),
         ),
       );
@@ -9906,4 +9910,345 @@ describe("attach an existing integration session", () => {
       assert.deepEqual(changes, []);
     }).pipe(Effect.provide(makeLayer(undefined, { onCatalogChange: (c) => changes.push(c) })));
   });
+});
+
+describe("custom-integration Project Session restart recovery", () => {
+  const sessionId = "integration-session";
+  const location = {
+    projectPath: "/project",
+    projectName: "Project",
+    workingDirectory: "/project",
+    sessionDirectory: "/sessions",
+    resolvedSessionDirectory: "/resolved-sessions",
+  };
+  const platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
+  /** Native state outlives each backend lifetime, like a cloud service or local database. */
+  const nativeOwner = (recoverable: boolean) => {
+    const turns = new Map<string, { text: string; reply?: string }>();
+    const calls = {
+      opens: 0,
+      submits: [] as string[],
+      recovers: [] as Array<{ ids: readonly string[]; paused: boolean }>,
+    };
+    let emit: Parameters<CakeIntegration["open"]>[0]["emit"] = () => undefined;
+    const complete = (turnId: string) => {
+      const turn = turns.get(turnId);
+      if (turn) turn.reply = `Done: ${turn.text}`;
+      return turn?.reply;
+    };
+    const integration = (): CakeIntegration => ({
+      id: "restartable",
+      name: "Restartable",
+      capabilities: recoverable ? { recover: true } : {},
+      async open(request) {
+        calls.opens++;
+        emit = request.emit;
+        const session: IntegrationSession = {
+          async snapshot() {
+            return {
+              streaming: false,
+              messages: [...turns].flatMap(([turnId, turn]) => [
+                { id: `user-${turnId}`, role: "user" as const, text: turn.text, turnId },
+                ...(turn.reply
+                  ? [
+                      {
+                        id: `reply-${turnId}`,
+                        role: "assistant" as const,
+                        text: turn.reply,
+                        turnId,
+                      },
+                    ]
+                  : []),
+              ]),
+            };
+          },
+          async submit(input) {
+            calls.submits.push(input.turnId);
+            if (input.text === "Reject") throw new Error("Rejected by the owner");
+            turns.set(input.turnId, { text: input.text });
+          },
+          async receipt(turnId) {
+            return turns.has(turnId) ? "consumed" : undefined;
+          },
+          async stop() {},
+          async close() {},
+        };
+        return recoverable
+          ? {
+              ...session,
+              async recover(inputs, paused) {
+                calls.recovers.push({ ids: inputs.map((input) => input.turnId), paused });
+                // Reconcile against native receipts: admit only unknown inputs, then resume.
+                for (const input of inputs)
+                  if (!turns.has(input.turnId)) turns.set(input.turnId, { text: input.text });
+                if (paused) return;
+                for (const input of inputs) {
+                  const result = complete(input.turnId);
+                  queueMicrotask(() =>
+                    emit({ type: "settled", turnId: input.turnId, outcome: "complete", result }),
+                  );
+                }
+              },
+            }
+          : session;
+      },
+    });
+    return { turns, calls, complete, integration };
+  };
+  /** One backend lifetime over the same state directory: new services, same files. */
+  const lifetime = <A, E>(
+    root: string,
+    owner: ReturnType<typeof nativeOwner>,
+    program: Effect.Effect<A, E, any>,
+  ) => {
+    const base = makeLayer(undefined, {
+      recoveryLayer: makeRuntimeRecoveryStorageLive(root).pipe(Layer.provide(platform)),
+    });
+    const deps = Layer.merge(
+      base,
+      makeSessionBindingStorageLive(root).pipe(Layer.provide(platform)),
+    );
+    const sessions = IntegrationSessionsLive.pipe(Layer.provide(deps));
+    return Effect.gen(function* () {
+      yield* (yield* IntegrationRegistry).register(owner.integration());
+      return yield* program;
+    }).pipe(Effect.provide(Layer.merge(deps, sessions))) as Effect.Effect<A, E>;
+  };
+  const bind = (pendingTurns?: ReadonlyArray<{ turnId: string }>) =>
+    Effect.gen(function* () {
+      const bindings = yield* SessionBindingStorage;
+      yield* bindings.bind({
+        sessionId,
+        integration: "restartable",
+        nativeRef: "native://session",
+        workingDirectory: "/project",
+        sessionDirectory: "/sessions",
+        createdAt: 1,
+      });
+      if (pendingTurns) yield* bindings.updateMetadata(sessionId, { pendingTurns });
+    });
+  const eventually = <A, E, R>(read: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
+    Effect.gen(function* () {
+      for (let attempt = 0; attempt < 200; attempt++) {
+        const value = yield* read;
+        if (done(value)) return value;
+        yield* Effect.sleep("5 millis");
+      }
+      return yield* Effect.die("Recovery did not settle");
+    });
+  const pendingTurns = Effect.gen(function* () {
+    return (yield* (yield* SessionBindingStorage).get(sessionId))?.pendingTurns ?? [];
+  });
+  const journal = Effect.gen(function* () {
+    return yield* (yield* RuntimeRecoveryStorage).get(sessionId);
+  });
+  const input = (turnId: string, text: string) => ({
+    turnId,
+    text,
+    delivery: "prompt" as const,
+    attachments: [],
+    markdown: false,
+  });
+
+  it.live(
+    "journals inputs for a recover-capable owner and replays them once after restart, without history",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        const owner = nativeOwner(true);
+        // Lifetime 1: two accepted turns are left unfinished when the backend stops.
+        const [held, answered] = yield* lifetime(
+          root,
+          owner,
+          Effect.scoped(
+            Effect.gen(function* () {
+              yield* bind();
+              // The owner has no history, so Cake cannot verify a transcript for it.
+              const sessions = yield* CakeSessionRuntimes;
+              assert.match(
+                (yield* Effect.flip(
+                  sessions.hasTranscript({
+                    sessionId,
+                    workingDirectory: "/project",
+                    sessionDirectory: "/sessions",
+                  }),
+                )).message,
+                /Cannot verify history/,
+              );
+              const handle = yield* projectSessionOperations.acquireTarget(
+                location,
+                sessionId,
+                false,
+              );
+              const held = yield* handle.prompt("Keep working");
+              const answered = yield* handle.prompt("Answer while Cake is down");
+              assert.match((yield* Effect.flip(handle.prompt("Reject"))).message, /Rejected/);
+              const saved = yield* journal;
+              assert.equal(saved?.integration, "restartable");
+              assert.equal(saved?.profile, "ProjectSession");
+              assert.equal(saved?.state, "active");
+              assert.deepEqual(
+                saved?.inputs.map((item) => item.text),
+                ["Keep working", "Answer while Cake is down"],
+              );
+              assert.deepEqual(
+                (yield* pendingTurns).map((turn) => turn.turnId),
+                [held, answered],
+              );
+              return [held, answered] as const;
+            }),
+          ),
+        );
+        // While Cake was down the owner finished one turn natively; another input was saved
+        // just before a crash, so the owner never received it.
+        owner.complete(answered);
+        const unsent = "10000000-0000-4000-8000-0000000000aa";
+        yield* lifetime(
+          root,
+          owner,
+          Effect.gen(function* () {
+            const storage = yield* RuntimeRecoveryStorage;
+            const saved = yield* journal;
+            assert.ok(saved);
+            yield* storage.update({
+              ...saved,
+              inputs: [...saved.inputs, input(unsent, "Saved before the crash")],
+            });
+          }),
+        );
+        const submitted = owner.calls.submits.length;
+        // Lifetime 2: restart recovery reopens the owner and replays only unsettled inputs.
+        yield* lifetime(
+          root,
+          owner,
+          Effect.gen(function* () {
+            yield* runtimeRecovery.initialize();
+            assert.deepEqual(owner.calls.recovers, [{ ids: [held, unsent], paused: false }]);
+            const settled = yield* eventually(
+              journal,
+              (record) => record?.inputs.length === 0 && record.state === "complete",
+            );
+            assert.deepEqual(settled?.canceledInputIds, []);
+            assert.ok(settled?.lastCompletedAt);
+            assert.deepEqual(yield* eventually(pendingTurns, (turns) => turns.length === 0), []);
+          }),
+        );
+        // Lifetime 3: settled work is never submitted or replayed again.
+        yield* lifetime(root, owner, runtimeRecovery.initialize());
+        assert.equal(owner.calls.recovers.length, 1);
+        assert.equal(owner.calls.submits.length, submitted);
+        assert.deepEqual(
+          [...owner.turns.values()].map((turn) => turn.reply),
+          ["Done: Keep working", "Done: Answer while Cake is down", "Done: Saved before the crash"],
+        );
+      }).pipe(Effect.scoped, Effect.provide(platform)),
+  );
+
+  it.live("keeps a stopped owner's journaled inputs paused across restart", () =>
+    Effect.gen(function* () {
+      const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const owner = nativeOwner(true);
+      const turnId = yield* lifetime(
+        root,
+        owner,
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* bind();
+            const handle = yield* projectSessionOperations.acquireTarget(
+              location,
+              sessionId,
+              false,
+            );
+            const turnId = yield* handle.prompt("Hold until resumed");
+            yield* handle.abort();
+            assert.equal((yield* journal)?.state, "stopped");
+            return turnId;
+          }),
+        ),
+      );
+      yield* lifetime(
+        root,
+        owner,
+        Effect.gen(function* () {
+          yield* runtimeRecovery.initialize();
+          assert.deepEqual(owner.calls.recovers, [{ ids: [turnId], paused: true }]);
+          const saved = yield* journal;
+          assert.equal(saved?.state, "stopped");
+          assert.deepEqual(
+            saved?.inputs.map((item) => item.turnId),
+            [turnId],
+          );
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(platform)),
+  );
+
+  it.live(
+    "reconnects an owner without recover or history from its accepted turns alone, never resubmitting them",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        const owner = nativeOwner(false);
+        const turnId = yield* lifetime(
+          root,
+          owner,
+          Effect.scoped(
+            Effect.gen(function* () {
+              yield* bind();
+              const handle = yield* projectSessionOperations.acquireTarget(
+                location,
+                sessionId,
+                false,
+              );
+              const turnId = yield* handle.prompt("Cloud work");
+              // Full input text is journaled only for owners that can replay it.
+              assert.equal(yield* journal, undefined);
+              return turnId;
+            }),
+          ),
+        );
+        owner.complete(turnId);
+        const opens = owner.calls.opens;
+        yield* lifetime(
+          root,
+          owner,
+          Effect.gen(function* () {
+            yield* runtimeRecovery.initialize();
+            assert.equal(owner.calls.opens, opens + 1);
+            assert.deepEqual(yield* eventually(pendingTurns, (turns) => turns.length === 0), []);
+          }),
+        );
+        assert.deepEqual(owner.calls.submits, [turnId]);
+        // Nothing remains owed, so the next restart does not open the owner.
+        yield* lifetime(root, owner, runtimeRecovery.initialize());
+        assert.equal(owner.calls.opens, opens + 1);
+      }).pipe(Effect.scoped, Effect.provide(platform)),
+  );
+
+  it.live("never replays another owner's journal or reopens a session that owes nothing", () =>
+    Effect.gen(function* () {
+      const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const owner = nativeOwner(true);
+      yield* lifetime(
+        root,
+        owner,
+        Effect.gen(function* () {
+          yield* bind([]);
+          // A Pi-shaped journal (no integration) for this ID is not the owner's intent.
+          yield* (yield* RuntimeRecoveryStorage).update({
+            sessionId,
+            workingDirectory: "/project",
+            sessionDirectory: "/sessions",
+            profile: "ProjectSession",
+            transcriptPersisted: true,
+            state: "active",
+            inputs: [input("10000000-0000-4000-8000-0000000000bb", "Not yours")],
+          });
+          yield* runtimeRecovery.initialize();
+        }),
+      );
+      assert.equal(owner.calls.opens, 0);
+      assert.deepEqual(owner.calls.recovers, []);
+    }).pipe(Effect.scoped, Effect.provide(platform)),
+  );
 });
