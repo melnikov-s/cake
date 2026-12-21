@@ -147,7 +147,11 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
           coordinator.state,
           (state): readonly [InputAdmission, SubagentCoordinatorState] => {
             const current = state.handles.get(handle.handleId);
-            if (!current || current.parentSessionId !== parentSessionId)
+            if (
+              !current ||
+              current.parentSessionId !== parentSessionId ||
+              state.resolvingParents?.has(parentSessionId)
+            )
               return [{ kind: "closed" } as const, state] as const;
             const active = current.status === "queued" || current.status === "running";
             if (active && delivery === "prompt" && !userInput)
@@ -175,6 +179,7 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
               updateHandle(state, handle.handleId, (value) => ({
                 ...value,
                 status: active ? value.status : "queued",
+                dispatching: value.status === "running" && value.runtimeHandle !== undefined,
                 error: active ? value.error : undefined,
                 result: active ? value.result : undefined,
                 completion: active ? value.completion : completion,
@@ -237,12 +242,19 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
           admission.active && admission.handle.status === "running"
             ? admission.handle.runtimeHandle
             : undefined;
-        yield* checkpoint(handle.handleId);
-        if (runtime)
-          yield* runtime.submit(admission.input).pipe(
-            asError(delivery),
-            Effect.tapError(() => rollbackInput(handle.handleId, input.turnId)),
-          );
+        yield* checkpoint(handle.handleId).pipe(
+          Effect.andThen(
+            runtime?.submit(admission.input).pipe(
+              asError(delivery),
+              Effect.tapError(() => rollbackInput(handle.handleId, input.turnId)),
+            ) ?? Effect.void,
+          ),
+          Effect.ensuring(
+            runtime
+              ? mutateHandle(handle.handleId, (current) => ({ ...current, dispatching: false }))
+              : Effect.void,
+          ),
+        );
         return { handle: admission.handle, active: admission.active };
       }
     }),
@@ -369,7 +381,11 @@ export const editQueuedUserInput = Effect.fn("Subagents.editQueuedUserInput")(fu
       });
     const coordinator = yield* SubagentCoordinator;
     const removed = yield* SubscriptionRef.modify(coordinator.state, (state) => {
-      if (state.handles.get(handle.handleId)?.status !== "queued") return [false, state] as const;
+      if (
+        state.resolvingParents?.has(handle.parentSessionId) ||
+        state.handles.get(handle.handleId)?.status !== "queued"
+      )
+        return [false, state] as const;
       return [
         true,
         updateHandle(state, handle.handleId, (current) => ({

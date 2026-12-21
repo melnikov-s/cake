@@ -9,8 +9,121 @@ import {
   IntegrationRegistry,
   makeIntegrationRegistry,
 } from "../../../../src/services/integrations/IntegrationRegistry";
-import { makeSessionBindingStorageLive } from "../../../../src/services/storage/SessionBindingStorage";
+import {
+  makeSessionBindingStorageLive,
+  SessionBindingError,
+  SessionBindingStorage,
+} from "../../../../src/services/storage/SessionBindingStorage";
 import { options } from "../../helpers/piRuntimeFixture";
+
+it.effect.each(["live", "disconnected"] as const)(
+  "retires only the unconsumed queue of a %s integration owner",
+  (owner) =>
+    Effect.gen(function* () {
+      const cwd = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const registry = makeIntegrationRegistry({
+        id: "pi",
+        name: "Pi",
+        async open() {
+          throw new Error("Do not open Pi");
+        },
+      });
+      const opts = options({ cwd, sessionId: "owned" });
+      const target = {
+        sessionId: "owned",
+        workingDirectory: cwd,
+        sessionDirectory: opts.runtime.sessionDir,
+      };
+      const queued = {
+        turnId: "queued",
+        text: "Exact queued text",
+        delivery: "follow-up" as const,
+      };
+      const pending = [{ turnId: "queued" }, { turnId: "old-unknown-receipt" }];
+      let items = [queued];
+      let executing: readonly string[] = ["executing"];
+      let failSave = false;
+      yield* registry.register({
+        id: "test",
+        name: "Test",
+        capabilities: { queue: true },
+        async open({ nativeRef }) {
+          expect(nativeRef).toBe("opaque://owned");
+          return {
+            async snapshot() {
+              return { messages: [], streaming: false, activeTurnIds: executing };
+            },
+            async submit() {
+              throw new Error("Do not admit during Resolve");
+            },
+            async stop() {
+              throw new Error("Do not Stop during Resolve");
+            },
+            async close() {},
+            queue: {
+              async list() {
+                return items;
+              },
+              async remove(turnId) {
+                items = items.filter((item) => item.turnId !== turnId);
+              },
+            },
+          };
+        },
+      });
+      const disk = makeSessionBindingStorageLive(cwd);
+      yield* Effect.gen(function* () {
+        const storage = yield* SessionBindingStorage;
+        yield* storage.bind({
+          ...target,
+          integration: "test",
+          nativeRef: "opaque://owned",
+          createdAt: 0,
+          pendingTurns: pending,
+        });
+        const service = IntegrationSessionsLive.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(IntegrationRegistry, registry),
+              Layer.mock(CakeSessionRuntimes, {
+                prepareResolution: () => Effect.succeed({ withdraw: (authorize) => authorize }),
+              }),
+              Layer.succeed(SessionBindingStorage, {
+                ...storage,
+                updateMetadata: (id, patch) =>
+                  failSave && patch.withdrawnInputs
+                    ? Effect.fail(
+                        new SessionBindingError({
+                          operation: "write",
+                          message: "Injected write failure",
+                        }),
+                      )
+                    : storage.updateMetadata(id, patch),
+              }),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const runtimes = yield* CakeSessionRuntimes;
+          if (owner === "live") yield* runtimes.acquire(opts);
+          const withdraw = Effect.gen(function* () {
+            const prepared = yield* runtimes.prepareResolution([target]);
+            yield* prepared.withdraw(Effect.void);
+          }).pipe(Effect.scoped);
+          expect((yield* Effect.flip(withdraw)).reason).toBe("resolution-blocked");
+          expect(items).toEqual([queued]);
+          executing = [];
+          failSave = true;
+          expect((yield* Effect.flip(withdraw)).message).toContain("Injected write failure");
+          expect(items).toEqual([queued]);
+          failSave = false;
+          yield* withdraw;
+          expect(items).toEqual([]);
+          expect((yield* storage.get(target.sessionId))?.withdrawnInputs).toEqual([queued]);
+        }).pipe(Effect.provide(service));
+      }).pipe(Effect.provide(disk));
+    }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
+);
 
 it.effect(
   "the production session service shares one owner, closes live leases on removal and restores the same native session on reinstall",

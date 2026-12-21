@@ -475,6 +475,7 @@ export interface IntegrationSnapshot {
   readonly cursor?: string;
   /** From an anchored history read: continuation toward newer originals. */
   readonly newerCursor?: string;
+  /** Executing work only, including startup or cleanup not reflected by streaming. Exclude queued inputs. */
   readonly activeTurnIds?: readonly string[];
   /** Include the live pause state when queue.pause is supported. */
   readonly queuePaused?: boolean;
@@ -519,6 +520,7 @@ export type IntegrationObservation =
  * Emit a snapshot when the queue changes independently, and settled/aborted for withdrawn inputs. */
 export interface IntegrationQueue {
   list(): Promise<readonly IntegrationInput[]>;
+  /** Withdraw only unconsumed input. Never stop a turn that already started. */
   remove(turnId: string): Promise<void>;
   pause?(paused: boolean): Promise<void>;
   edit?(turnId: string, text: string): Promise<void>;

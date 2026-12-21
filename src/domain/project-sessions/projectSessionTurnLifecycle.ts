@@ -1,5 +1,4 @@
 import { Effect, Option, Schedule } from "effect";
-import { isWithdrawableRequest } from "../../contracts/session-families/session-family-document";
 import { ActivityHistory } from "../../services/storage/ActivityHistory";
 import { messageReference } from "../../contracts/conversations/message-reference";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
@@ -186,10 +185,10 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
             Effect.tapError((error) => Effect.logWarning("Automation source event failed", error)),
             Effect.ignore,
           );
+        // Resolve parked the material before clearing its runnable copy. This is
+        // not a delivery receipt, even if the owner emits the event after archive.
+        if (event.withdrawnByResolve) return;
         const familyState = yield* families.state();
-        // Once fenced, Resolve has already settled coordination and board receipts.
-        // Clearing the live queue must not run a second, fallible settlement.
-        if (event.withdrawnByResolve && familyState.pendingWithdrawals?.includes(sessionId)) return;
         const boardDeliveries = familyState.boardDeliveries ?? [];
         if (boardDeliveries.some((item) => item.turnId === event.turnId))
           yield* families.updateBoardDelivery(
@@ -244,10 +243,6 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
         const resultMessageRef = event.result?.entryId
           ? messageReference(sessionId, event.result.entryId)
           : undefined;
-        // Leave the obligation for the durable, all-member commit rather than
-        // sending a cancellation reply and waking the parent.
-        if (event.withdrawnByResolve && familyTurn && !report && isWithdrawableRequest(familyTurn))
-          return;
         yield* families
           .settleTurn(
             event.turnId,

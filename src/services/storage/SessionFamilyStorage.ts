@@ -26,7 +26,6 @@ import {
   DateTime,
   Duration,
   Effect,
-  Equal,
   FileSystem,
   Layer,
   Option,
@@ -202,16 +201,11 @@ export class SessionFamilyStorage extends Context.Service<
       turnId: string,
       deliveryTurnId: string,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
-    /** Fence startup and admission before changing any member's recovery journal. */
-    readonly beginWithdrawal: (
+    /** Fence startup and admission, then park pending delivery material without acknowledging it. */
+    readonly fenceResolution: (
       sessionIds: readonly string[],
-      expected: readonly FamilyTurn[],
-    ) => Effect.Effect<boolean, SessionFamilyStorageError>;
-    /** Compare and withdraw together: settlement does not take the family admission lock. */
-    readonly withdrawStoppedTurns: (
-      sessionIds: readonly string[],
-      expected: readonly FamilyTurn[],
-    ) => Effect.Effect<boolean, SessionFamilyStorageError>;
+      pending: boolean,
+    ) => Effect.Effect<void, SessionFamilyStorageError>;
     readonly completeNotice: (turnId: string) => Effect.Effect<void, SessionFamilyStorageError>;
     /** False when a finished turn owes nothing: it is already settled, or its exact report (same
      * source message, same recipient) belongs to an earlier turn, which settles it now. */
@@ -323,6 +317,9 @@ export class SessionFamilyStorage extends Context.Service<
     ) => Effect.Effect<void, SessionFamilyStorageError>;
     readonly removeUnmaterializedChild: (
       sessionId: string,
+    ) => Effect.Effect<void, SessionFamilyStorageError>;
+    readonly forgetRetainedResolution: (
+      sessionIds: readonly string[],
     ) => Effect.Effect<void, SessionFamilyStorageError>;
     readonly removeProject: (projectPath: string) => Effect.Effect<void, SessionFamilyStorageError>;
     readonly list: () => Effect.Effect<ReadonlyArray<SessionFamily>, SessionFamilyStorageError>;
@@ -950,6 +947,10 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
       const recordCompletion = Effect.fn("SessionFamilyStorage.recordCompletion")(
         (item: CompletionInboxItem, digest?: CoordinatorDigestItem) =>
           update((document) => {
+            // A delivery pass can outlive the source or recipient's Resolve.
+            // Its retained turn is not permission to recreate a decision or wake.
+            if (document.retainedResolution?.turns.some((turn) => turn.turnId === item.id))
+              return document;
             const inbox = document.completionInbox ?? [];
             const existing = inbox.find((entry) => entry.id === item.id);
             if (existing) {
@@ -1559,35 +1560,97 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         spawnedSessions.map((spawn) =>
           spawn.sessionId === sessionId ? { ...spawn, lastReport: report } : spawn,
         );
-      const changeWithdrawal = (begin: boolean) =>
-        Effect.fn("SessionFamilyStorage.changeWithdrawal")(function* (
-          sessionIds: readonly string[],
-          expected: readonly FamilyTurn[],
-        ) {
-          let withdrawn = false;
-          yield* update((document) => {
-            const pending = new Set(document.pendingWithdrawals);
-            if (!begin && sessionIds.some((id) => !pending.has(id))) return document;
-            const current = document.turns.filter(
-              (turn) => sessionIds.includes(turn.sessionId) && !turn.reported,
-            );
-            if (!current.every(isWithdrawableRequest) || !Equal.equals(current, expected))
-              return document;
-            withdrawn = true;
-            for (const id of sessionIds) {
-              if (begin) pending.add(id);
-              else pending.delete(id);
+      const fenceResolution = Effect.fn("SessionFamilyStorage.fenceResolution")(
+        (sessionIds: readonly string[], pending: boolean) =>
+          update((document) => {
+            const ids = new Set(sessionIds);
+            const fence = new Set(document.pendingWithdrawals);
+            for (const id of ids) {
+              if (pending) fence.add(id);
+              else fence.delete(id);
             }
-            if (begin) return { ...document, pendingWithdrawals: [...pending] };
+            const turns = document.turns.filter(
+              (turn) =>
+                !turn.reported && (ids.has(turn.sessionId) || ids.has(turn.senderSessionId)),
+            );
+            const reports = (document.deferredReferences ?? []).filter((item) =>
+              ids.has(item.recipientSessionId),
+            );
+            const notices = (document.passiveNotices ?? []).filter(
+              (item) => !item.delivered && ids.has(item.recipientSessionId),
+            );
+            const closing = new Set(
+              (document.completionInbox ?? [])
+                .filter(
+                  (item) =>
+                    ids.has(item.sessionId) &&
+                    (item.state === "pending" || item.state === "deferred"),
+                )
+                .map((item) => item.id),
+            );
+            const digest = (document.coordinatorDigest ?? []).filter(
+              (item) =>
+                closing.has(item.id) ||
+                (item.coordinatorSessionId !== undefined && ids.has(item.coordinatorSessionId)),
+            );
+            const retained = document.retainedResolution;
             return {
               ...document,
-              pendingWithdrawals: [...pending],
-              turns: document.turns.filter((turn) => !current.includes(turn)),
-              spawnedSessions: settleHandoffs(document.spawnedSessions, current, () => false),
+              pendingWithdrawals: [...fence],
+              // The scanner may not have staged all existing Workboard entries.
+              // Explicit user resumption already retires that unstaged suffix.
+              ...(document.families.some((family) => ids.has(family.parentSessionId))
+                ? {
+                    boardDeliveryPaused: [
+                      ...new Set([...(document.boardDeliveryPaused ?? []), ...ids]),
+                    ],
+                  }
+                : null),
+              ...(turns.length || reports.length || notices.length || digest.length
+                ? {
+                    retainedResolution: {
+                      turns: [...(retained?.turns ?? []), ...turns],
+                      deferredReferences: [...(retained?.deferredReferences ?? []), ...reports],
+                      passiveNotices: [...(retained?.passiveNotices ?? []), ...notices],
+                      coordinatorDigest: [...(retained?.coordinatorDigest ?? []), ...digest],
+                    },
+                  }
+                : null),
+              turns: document.turns.filter((turn) => !turns.includes(turn)),
+              spawnedSessions: settleHandoffs(document.spawnedSessions, turns, () => false),
+              ...(document.deferredReferences && {
+                deferredReferences: document.deferredReferences.filter(
+                  (item) => !reports.includes(item),
+                ),
+              }),
+              ...(document.passiveNotices && {
+                passiveNotices: document.passiveNotices.filter((item) => !notices.includes(item)),
+              }),
+              ...(document.coordinatorDigest && {
+                coordinatorDigest: document.coordinatorDigest.filter(
+                  (item) => !digest.includes(item),
+                ),
+              }),
+              ...(document.updateBatches && {
+                updateBatches: document.updateBatches.filter(
+                  (item) => !ids.has(item.recipientSessionId),
+                ),
+              }),
+              ...(document.boardDeliveries && {
+                boardDeliveries: document.boardDeliveries.map((item) =>
+                  ids.has(item.recipientSessionId) &&
+                  ["pending", "admitted", "deferred"].includes(item.status)
+                    ? {
+                        ...item,
+                        status: "retired" as const,
+                        issue: "Session resolved; this batch will not replay",
+                      }
+                    : item,
+                ),
+              }),
             };
-          });
-          return withdrawn;
-        });
+          }),
+      );
       const completeNotice = Effect.fn("SessionFamilyStorage.completeNotice")((turnId: string) =>
         update((document) => withoutNotice(document, turnId)),
       );
@@ -1663,12 +1726,23 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
       );
       const deferPassiveNotice = Effect.fn("SessionFamilyStorage.deferPassiveNotice")(
         (item: StoredPassiveNotice) =>
-          update((document) => ({
-            ...document,
-            passiveNotices: document.passiveNotices?.some((notice) => notice.id === item.id)
-              ? document.passiveNotices
-              : [...(document.passiveNotices ?? []), item],
-          })),
+          update((document) => {
+            const retained = document.retainedResolution;
+            if (retained?.passiveNotices.some((notice) => notice.id === item.id)) return document;
+            if (document.pendingWithdrawals?.includes(item.recipientSessionId))
+              return {
+                ...document,
+                retainedResolution: {
+                  turns: retained?.turns ?? [],
+                  deferredReferences: retained?.deferredReferences ?? [],
+                  coordinatorDigest: retained?.coordinatorDigest ?? [],
+                  passiveNotices: [...(retained?.passiveNotices ?? []), item],
+                },
+              };
+            return document.passiveNotices?.some((notice) => notice.id === item.id)
+              ? document
+              : { ...document, passiveNotices: [...(document.passiveNotices ?? []), item] };
+          }),
       );
       const markPassiveNoticeAdmission = Effect.fn(
         "SessionFamilyStorage.markPassiveNoticeAdmission",
@@ -1690,6 +1764,19 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
       const deferReferenceNotice = Effect.fn("SessionFamilyStorage.deferReferenceNotice")(
         (item: PendingReport, turnIds: ReadonlyArray<string> = []) =>
           update((document) => {
+            const parked = document.retainedResolution;
+            if (parked?.deferredReferences.some((notice) => samePendingResponse(notice, item)))
+              return document;
+            if (document.pendingWithdrawals?.includes(item.recipientSessionId))
+              return {
+                ...document,
+                retainedResolution: {
+                  turns: parked?.turns ?? [],
+                  passiveNotices: parked?.passiveNotices ?? [],
+                  coordinatorDigest: parked?.coordinatorDigest ?? [],
+                  deferredReferences: [...(parked?.deferredReferences ?? []), item],
+                },
+              };
             if (
               turnIds.length &&
               !document.turns.some((turn) => turnIds.includes(turn.turnId) && !turn.reported) &&
@@ -2010,6 +2097,36 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
             })),
           })),
       );
+      const filterRetained = (document: SessionFamilyDocument, ids: ReadonlySet<string>) => {
+        const retained = document.retainedResolution;
+        return {
+          ...(document.pendingWithdrawals && {
+            pendingWithdrawals: document.pendingWithdrawals.filter((id) => !ids.has(id)),
+          }),
+          ...(retained && {
+            retainedResolution: {
+              turns: retained.turns.filter(
+                (turn) => !ids.has(turn.sessionId) && !ids.has(turn.senderSessionId),
+              ),
+              passiveNotices: retained.passiveNotices.filter(
+                (item) => !ids.has(item.recipientSessionId),
+              ),
+              deferredReferences: retained.deferredReferences.filter(
+                (item) => !ids.has(item.recipientSessionId),
+              ),
+              coordinatorDigest: retained.coordinatorDigest.filter(
+                (item) =>
+                  !ids.has(item.sessionId) &&
+                  (item.coordinatorSessionId === undefined || !ids.has(item.coordinatorSessionId)),
+              ),
+            },
+          }),
+        };
+      };
+      const forgetRetainedResolution = Effect.fn("SessionFamilyStorage.forgetRetainedResolution")(
+        (sessionIds: readonly string[]) =>
+          update((document) => ({ ...document, ...filterRetained(document, new Set(sessionIds)) })),
+      );
       const removeProject = Effect.fn("SessionFamilyStorage.removeProject")((projectPath: string) =>
         update((document) => {
           const removedFamilies = document.families.filter(
@@ -2019,6 +2136,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
           for (const spawn of document.spawnedSessions)
             if (spawn.projectPath === projectPath) removedMembers.add(spawn.sessionId);
           return {
+            ...filterRetained(document, removedMembers),
             ...(document.sessionPurposes
               ? {
                   sessionPurposes: document.sessionPurposes.filter(
@@ -2093,8 +2211,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         withMemberLock,
         withCreationLock: (key, effect) => withKeyLock(`creation:${key}`, effect),
         recordTurn,
-        beginWithdrawal: changeWithdrawal(true),
-        withdrawStoppedTurns: changeWithdrawal(false),
+        fenceResolution,
         registerSpawn,
         releaseAgentReview,
         registerPurpose,
@@ -2185,6 +2302,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
           ),
         withdrawNotices,
         removeUnmaterializedChild,
+        forgetRetainedResolution,
         removeProject,
       });
     }),

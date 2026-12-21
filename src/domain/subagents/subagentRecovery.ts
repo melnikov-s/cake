@@ -7,6 +7,7 @@ import {
 } from "../../services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import type { SubagentRecord } from "../../services/storage/SubagentStorage";
+import { SubagentEnvironment } from "../../services/subagents/SubagentEnvironment";
 import {
   RuntimeRecoveryStorage,
   type RuntimeRecoveryRecord,
@@ -138,11 +139,69 @@ export const initialize = Effect.fn("SubagentRecovery.initialize")(function* () 
   const availableLocations = yield* Effect.cached(locations());
   const context = yield* Effect.context<SubagentControlRequirements>();
   const run = Effect.runPromiseWith(context);
-  for (const record of yield* coordinator.storage.list()) {
+  const records = yield* coordinator.storage.list();
+  const retiredParents = new Set((yield* (yield* SessionFamilyStorage).state()).pendingWithdrawals);
+  for (const parent of retiredParents)
+    for (const record of records)
+      if (record.parentSessionId === parent) retiredParents.add(record.privateSessionId);
+  for (const record of records) {
     const result = yield* Effect.result(
       Effect.gen(function* () {
         // A committed release wins over recovery records left by an interrupted close.
         if (yield* coordinator.storage.history.get(record.handleId)) {
+          yield* (yield* CakeSessionRuntimes).forgetRecovery(record.privateSessionId);
+          yield* coordinator.storage.remove(record.handleId);
+          return;
+        }
+        if (retiredParents.has(record.parentSessionId)) {
+          // A failed parent Resolve fenced these inputs before writing the worker
+          // history. Preserve the saved checkpoint without starting a worker.
+          const intent = yield* recovery.get(record.privateSessionId);
+          const sessionDirectory =
+            record.privateSessionDirectory ??
+            (yield* (yield* SubagentEnvironment).location(record.workingDirectory))
+              .sessionDirectory;
+          const drafts = new Map(
+            [
+              ...record.pendingInputs,
+              ...(intent?.inputs ?? []),
+              ...(intent?.withdrawnInputs ?? []),
+            ].map((input) => [input.turnId, input]),
+          );
+          const {
+            handleId,
+            privateSessionId,
+            parentSessionId,
+            parentWorkingDirectory,
+            anchorPartId,
+            workingDirectory,
+            projectPath,
+            task,
+            title,
+            status,
+            resolvedModel,
+            fastMode,
+            error,
+            failurePhase,
+          } = record;
+          yield* coordinator.storage.history.update({
+            handleId,
+            privateSessionId,
+            parentSessionId,
+            parentWorkingDirectory,
+            anchorPartId,
+            workingDirectory,
+            sessionDirectory,
+            task,
+            resolvedModel,
+            fastMode,
+            status: status === "queued" || status === "running" ? "aborted" : status,
+            ...(projectPath === undefined ? null : { projectPath }),
+            ...(title === undefined ? null : { title }),
+            ...(error === undefined ? null : { error }),
+            ...(failurePhase === undefined ? null : { failurePhase }),
+            ...(drafts.size ? { withdrawnInputs: [...drafts.values()] } : null),
+          });
           yield* (yield* CakeSessionRuntimes).forgetRecovery(record.privateSessionId);
           yield* coordinator.storage.remove(record.handleId);
           return;

@@ -24,6 +24,7 @@ import type {
   CakeSessionRuntimeStatus,
   SessionRuntimeUpdate,
 } from "../integrations/CakeSessionRuntimes";
+import { SessionRuntimeError } from "../integrations/CakeSessionRuntimes";
 import type { RuntimeRecoveryInput } from "../storage/RuntimeRecoveryStorage";
 import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
 import { run, runtimeError, sessionCommands, unsupported } from "./commands";
@@ -98,6 +99,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const events = yield* Queue.unbounded<IntegrationObservation>();
   const turns = new Map<string, { lease?: Scope.Closeable; sender?: string; stop?: TurnStop }>();
   const admissions = yield* Semaphore.make(1);
+  const queueEdits = yield* Semaphore.make(1);
+  const withdrawing = new Set<string>();
   if (retain)
     for (const turn of (yield* storage.get(sessionId))?.pendingTurns ?? [])
       turns.set(turn.turnId, turn);
@@ -275,6 +278,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
               turnId,
               ...details,
               ...(turn?.stop ? { stop: turn.stop } : null),
+              ...(outcome === "aborted" && withdrawing.delete(turnId)
+                ? { withdrawnByResolve: true }
+                : null),
               ...(result === undefined
                 ? null
                 : {
@@ -515,8 +521,28 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     });
   };
   const { configure, history, receipt, recover, fork } = session;
+  const commands = sessionCommands(session, binding, host, storage, active, changed, refreshQueue);
+  const guarded = <A>(effect: Effect.Effect<A, SessionRuntimeError>) =>
+    queueEdits.withPermit(
+      (options.checkExecution ?? Effect.void).pipe(
+        Effect.mapError((cause) => runtimeError("admitExecution", cause)),
+        Effect.andThen(effect),
+      ),
+    );
   const handle: CakeSessionHandle = {
-    ...sessionCommands(session, binding, host, storage, active, changed, refreshQueue),
+    ...commands,
+    clearQueue: () => guarded(commands.clearQueue()),
+    cancelSteering: () => guarded(commands.cancelSteering()),
+    reorderPendingMessage: (input) => guarded(commands.reorderPendingMessage(input)),
+    updateQueuedMessage: (...args) => guarded(commands.updateQueuedMessage(...args)),
+    removeQueuedMessage: (id) => guarded(commands.removeQueuedMessage(id)),
+    setQueuePaused: (paused) => guarded(commands.setQueuePaused(paused)),
+    steerQueuedMessage: (id) => guarded(commands.steerQueuedMessage(id)),
+    sendQueuedMessageNow: (id) => guarded(commands.sendQueuedMessageNow(id)),
+    executeCommand: (...args) => guarded(commands.executeCommand(...args)),
+    queueCommand: (...args) => guarded(commands.queueCommand(...args)),
+    editMessage: (...args) => guarded(commands.editMessage(...args)),
+    switchModel: (...args) => guarded(commands.switchModel(...args)),
     ...(!session.extensions?.includes("notifySubagentCompletion")
       ? {
           notifySubagentCompletion: (value: Schema.Json, completionId?: string) => {
@@ -615,8 +641,52 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       yield* retain().pipe(Effect.provideService(Scope.Scope, lease));
     }
   }, admissions.withPermit);
+  const assertIdleForResolution = Effect.fn("Integrations.assertIdleForResolution")(function* () {
+    const state = yield* run("prepareResolution", () => session.snapshot());
+    if (state.streaming || state.activeTurnIds?.length)
+      return yield* new SessionRuntimeError({
+        operation: "prepareResolution",
+        reason: "resolution-blocked",
+        message: `Session ${sessionId}: work is still active. Wait for it to finish before resolving.`,
+      });
+  });
+  const withdrawForResolution = Effect.fn("Integrations.withdrawForResolution")(function* () {
+    const queue = session.queue;
+    yield* assertIdleForResolution();
+    if (!queue) return;
+    const items = yield* run("prepareResolution", () => queue.list());
+    if (!items.length) return;
+    const previous =
+      (yield* storage
+        .get(sessionId)
+        .pipe(Effect.mapError((cause) => runtimeError("prepareResolution", cause))))
+        ?.withdrawnInputs ?? [];
+    const retained = [...previous];
+    for (const item of items) {
+      const payload = toJsonValue(item);
+      if (!retained.some((saved) => JSON.stringify(saved) === JSON.stringify(payload)))
+        retained.push(payload);
+    }
+    yield* storage
+      .updateMetadata(sessionId, { withdrawnInputs: retained })
+      .pipe(Effect.mapError((cause) => runtimeError("prepareResolution", cause)));
+    for (const item of items) {
+      yield* assertIdleForResolution();
+      withdrawing.add(item.turnId);
+      // The SDK removes only unconsumed inputs, never an executing turn.
+      yield* run("prepareResolution", () => queue.remove(item.turnId));
+    }
+    yield* assertIdleForResolution();
+    yield* refreshQueue;
+  });
   return {
     handle,
+    reserveResolution: () =>
+      Effect.acquireRelease(queueEdits.take(1), () => queueEdits.release(1), {
+        interruptible: true,
+      }),
+    assertIdleForResolution,
+    withdrawForResolution,
     status: () => status,
     active,
     adopt,

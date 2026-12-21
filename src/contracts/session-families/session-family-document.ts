@@ -240,6 +240,15 @@ export const SessionFamilyDocument = Schema.Struct({
   boardDeliveries: Schema.optionalKey(Schema.Array(BoardDelivery)),
   /** Write-ahead fence across independent session journals; never contains prompt text. */
   pendingWithdrawals: Schema.optionalKey(Schema.Array(BoundedId)),
+  /** Material parked by Resolve, not eligible for restart, delivery, or automatic retry. */
+  retainedResolution: Schema.optionalKey(
+    Schema.Struct({
+      turns: Schema.Array(FamilyTurn),
+      deferredReferences: Schema.Array(PendingReport),
+      passiveNotices: Schema.Array(StoredPassiveNotice),
+      coordinatorDigest: Schema.Array(CoordinatorDigestItem),
+    }),
+  ),
   boardDeliveryPaused: Schema.optionalKey(Schema.Array(BoundedId)),
   completionInbox: Schema.optionalKey(Schema.Array(CompletionInboxItem)),
   autoMergeRequests: Schema.optionalKey(Schema.Array(AutoMergeRequest)),

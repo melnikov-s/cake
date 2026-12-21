@@ -21,11 +21,16 @@ import {
 } from "../../services/subagents/SubagentCoordinator";
 import { SubagentEnvironment } from "../../services/subagents/SubagentEnvironment";
 import type { SubagentHistory } from "../../services/storage/SubagentStorage";
+import {
+  RuntimeRecoveryStorage,
+  type RuntimeRecoveryInput,
+} from "../../services/storage/RuntimeRecoveryStorage";
+import type { SessionResolutionTarget } from "../../services/integrations/CakeSessionRuntimes";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { asSubagentError as asError } from "./subagent-error-message";
-import { checkpoint, mutateHandle, requireHandle, workerTurnSettled } from "./subagentHandleState";
-import { jsonValue, failHandle } from "./subagentCompletion";
+import { checkpoint, mutateHandle, requireHandle } from "./subagentHandleState";
+import { completionReport, jsonValue, failHandle } from "./subagentCompletion";
 
 const abortDirectChildren = Effect.fn("Subagents.abortDirectChildren")(function* (
   parentSessionId: string,
@@ -56,12 +61,13 @@ const abortDirectChildren = Effect.fn("Subagents.abortDirectChildren")(function*
 
 const releaseDirectChildren = Effect.fn("Subagents.releaseDirectChildren")(function* (
   parentSessionId: string,
+  parked?: ReadonlyMap<string, readonly RuntimeRecoveryInput[]>,
 ): Effect.fn.Return<void, SubagentError, SubagentCoordinator | CakeSessionRuntimes> {
   const coordinator = yield* SubagentCoordinator;
   const children = [...(yield* SubscriptionRef.get(coordinator.state)).handles.values()].filter(
     (handle) => handle.parentSessionId === parentSessionId,
   );
-  yield* Effect.forEach(children, (child) => releaseHandle(child), {
+  yield* Effect.forEach(children, (child) => releaseHandle(child, parked), {
     concurrency: "unbounded",
     discard: true,
   });
@@ -95,10 +101,11 @@ export const abort = Effect.fn("Subagents.abort")(function* (
 
 const releaseHandle = Effect.fn("Subagents.releaseHandle")(function* (
   handle: SubagentHandleState,
+  parked?: ReadonlyMap<string, readonly RuntimeRecoveryInput[]>,
 ): Effect.fn.Return<void, SubagentError, SubagentCoordinator | CakeSessionRuntimes> {
   const coordinator = yield* SubagentCoordinator;
-  if (handle.privateSessionId) yield* releaseDirectChildren(handle.privateSessionId);
-  if (handle.runtimeHandle) yield* handle.runtimeHandle.abort().pipe(asError("close"));
+  if (handle.privateSessionId) yield* releaseDirectChildren(handle.privateSessionId, parked);
+  if (!parked && handle.runtimeHandle) yield* handle.runtimeHandle.abort().pipe(asError("close"));
   yield* Deferred.fail(
     handle.completion,
     new SubagentError({ operation: "close", message: "The subagent was closed" }),
@@ -128,6 +135,22 @@ const releaseHandle = Effect.fn("Subagents.releaseHandle")(function* (
       if (current.error !== undefined) Object.assign(history, { error: current.error });
       if (current.failurePhase !== undefined)
         Object.assign(history, { failurePhase: current.failurePhase });
+      if (parked) {
+        const inputs = parked.get(current.recovery.privateSessionId) ?? [];
+        const old =
+          (yield* coordinator.storage.history.get(current.handleId))?.withdrawnInputs ?? [];
+        const drafts = new Map(
+          [...old, ...current.recovery.pendingInputs, ...inputs].map((input) => [
+            input.turnId,
+            input,
+          ]),
+        );
+        if (drafts.size) Object.assign(history, { withdrawnInputs: [...drafts.values()] });
+      }
+      if (parked && current.result && current.completionDisposition === "notifying")
+        Object.assign(history, {
+          retainedReport: completionReport(current.recovery, current.result),
+        });
       yield* coordinator.storage.history.update(history);
       yield* coordinator.storage.remove(handle.handleId);
       yield* SubscriptionRef.update(coordinator.state, (state) =>
@@ -158,39 +181,6 @@ const turnActive = (handle: SubagentHandleState) =>
   handle.status === "queued" ||
   handle.status === "running" ||
   handle.completionDisposition === "notifying";
-
-const assertIdleTree = Effect.fn("Subagents.assertIdleTree")(function* (
-  sessionIds: readonly string[],
-  userResolve: boolean,
-) {
-  const coordinator = yield* SubagentCoordinator;
-  const handles = [...(yield* SubscriptionRef.get(coordinator.state)).handles.values()];
-  const parents = new Set(sessionIds);
-  const owned = new Map<SubagentHandleId, SubagentHandleState>();
-  const deliveryRecipients = new Set<string>();
-  for (const parent of parents) {
-    for (const handle of handles) {
-      if (handle.parentSessionId !== parent) continue;
-      if (userResolve ? !workerTurnSettled(handle) : turnActive(handle))
-        return yield* new SubagentError({
-          operation: "resolve",
-          message: `Cannot resolve session ${parent} while subagent ${handle.handleId} has active work or an outcome being delivered`,
-        });
-      owned.set(handle.handleId, handle);
-      if (handle.completionDisposition === "notifying") deliveryRecipients.add(parent);
-      if (handle.privateSessionId) parents.add(handle.privateSessionId);
-    }
-  }
-  return { owned, deliveryRecipients };
-});
-
-/** Only sidebar Resolve may retire an undelivered handoff. To-do Done keeps the strict check. */
-export const assertParentIdle = Effect.fn("Subagents.assertParentIdle")(function* (
-  parentSessionId: string,
-  mode: "strict" | "user-resolve" = "strict",
-) {
-  yield* assertIdleTree([parentSessionId], mode === "user-resolve");
-});
 
 /**
  * Releases an expired worker only once it has no active turn. The idle check and removal are
@@ -250,53 +240,112 @@ export const releaseParent = Effect.fn("Subagents.releaseParent")(function* (
   });
 });
 
-/** Retain worker history before retiring its handoff. Don't join delivery here:
- * it may be trying to admit input through the queue/family leases held by Resolve. */
-export const releaseForUserResolution = Effect.fn("Subagents.releaseForUserResolution")(function* (
-  sessionIds: readonly string[],
-) {
-  const families = yield* SessionFamilyStorage;
-  const { owned, deliveryRecipients } = yield* assertIdleTree(sessionIds, true);
-  let release = Effect.gen(function* () {
-    const current = yield* assertIdleTree(sessionIds, true);
-    if (
-      [...current.deliveryRecipients].some((recipient) => !deliveryRecipients.has(recipient)) ||
-      [...current.owned].some(
-        ([id, handle]) => owned.get(id)?.inputAdmission !== handle.inputAdmission,
-      )
-    )
-      return yield* new SubagentError({
+/** Test and fence the entire worker tree before Resolve writes anything.
+ * Notification fibers never own the fence, and Resolve never calls Stop on a worker. */
+export const withIdleWorkersForResolution = Effect.fn("Subagents.withIdleWorkersForResolution")(
+  function* <A, E, R>(
+    sessionIds: readonly string[],
+    use: (release: Effect.Effect<void, SubagentError>) => Effect.Effect<A, E, R>,
+  ) {
+    const coordinator = yield* SubagentCoordinator;
+    const sessions = yield* CakeSessionRuntimes;
+    const families = yield* SessionFamilyStorage;
+    const recovery = yield* Effect.serviceOption(RuntimeRecoveryStorage);
+    const blocked = (handle: SubagentHandleState) =>
+      new SubagentError({
         operation: "resolve",
-        message: "The worker tree changed during Resolve. Check its work and retry.",
+        message: `Session ${handle.parentSessionId}: subagent ${handle.handleId} has active work. Wait for it to finish before resolving.`,
       });
-    // Use the owned handles directly: a retry after history was written but
-    // checkpoint removal failed must finish release, not reject it as read-only.
-    for (const sessionId of sessionIds) yield* releaseDirectChildren(sessionId);
-  });
-  for (const handle of owned.values()) {
-    // A sidebar follow-up does not take the parent's family/queue leases.
-    // Don't allow it to requeue a worker after our final idle check.
-    const guarded = handle.inputAdmission.withPermitsIfAvailable(1)(release);
-    release = Effect.gen(function* () {
-      if (Option.isNone(yield* guarded))
-        return yield* new SubagentError({
-          operation: "resolve",
-          message: `Subagent ${handle.handleId} is accepting input. Check its work and retry Resolve.`,
-        });
-    });
-  }
-  for (const recipient of deliveryRecipients) {
-    const guarded = families.withNoticeDeliveryIfAvailable(recipient, "subagent.resolve", release);
-    release = Effect.gen(function* () {
-      if (Option.isNone(yield* guarded))
-        return yield* new SubagentError({
-          operation: "resolve",
-          message: `Cannot resolve session ${recipient} while a report handoff is committing. Retry when delivery settles.`,
-        });
-    });
-  }
-  yield* release;
-});
+    return yield* Effect.acquireUseRelease(
+      SubscriptionRef.modify(coordinator.state, (state) => {
+        const parents = new Set(sessionIds);
+        const owned: SubagentHandleState[] = [];
+        for (const parent of parents) {
+          for (const handle of state.handles.values()) {
+            if (handle.parentSessionId !== parent) continue;
+            if (handle.privateSessionId) parents.add(handle.privateSessionId);
+            owned.push(handle);
+          }
+        }
+        const starting = owned.find((handle) => handle.dispatching);
+        return [
+          { parents: starting ? new Set<string>() : parents, owned, starting },
+          starting
+            ? state
+            : {
+                ...state,
+                resolvingParents: new Set([...(state.resolvingParents ?? []), ...parents]),
+              },
+        ] as const;
+      }),
+      ({ owned, starting }) =>
+        Effect.gen(function* () {
+          if (starting) return yield* blocked(starting);
+          const queues: SessionResolutionTarget[] = [];
+          for (const handle of owned) {
+            const target = {
+              sessionId: handle.recovery.privateSessionId,
+              workingDirectory: handle.runtimeOptions.runtime.cwd,
+              sessionDirectory: handle.runtimeOptions.runtime.sessionDir,
+              profile: "SubagentSession" as const,
+            };
+            const status = handle.runtimeHandle ? yield* sessions.currentStatus(target) : undefined;
+            if (
+              (!handle.runtimeHandle && handle.streaming) ||
+              status?.streaming ||
+              status?.writing ||
+              (handle.runtimeHandle && (yield* sessions.executingTurnIds(target)).length)
+            )
+              return yield* blocked(handle);
+            if (status?.pending) queues.push(target);
+          }
+          const workerResolution = queues.length
+            ? yield* sessions.prepareResolution(queues).pipe(asError("resolve"))
+            : undefined;
+          const release = Effect.gen(function* () {
+            if (workerResolution)
+              yield* workerResolution.withdraw(Effect.void).pipe(asError("resolve"));
+            const parked = new Map<string, readonly RuntimeRecoveryInput[]>();
+            for (const target of queues) {
+              if (Option.isNone(recovery))
+                return yield* new SubagentError({
+                  operation: "close",
+                  message: "Worker recovery storage is unavailable",
+                });
+              const record = yield* recovery.value.get(target.sessionId).pipe(asError("close"));
+              if (record?.withdrawnInputs) parked.set(target.sessionId, record.withdrawnInputs);
+            }
+            for (const handle of owned) {
+              const current = (yield* SubscriptionRef.get(coordinator.state)).handles.get(
+                handle.handleId,
+              );
+              if (
+                current?.result &&
+                current.completionDisposition === "notifying" &&
+                sessionIds.includes(current.parentSessionId)
+              )
+                yield* families
+                  .deferReferenceNotice(completionReport(current.recovery, current.result))
+                  .pipe(asError("resolve"));
+            }
+            for (const id of sessionIds)
+              yield* releaseDirectChildren(id, parked).pipe(
+                Effect.provideService(SubagentCoordinator, coordinator),
+                Effect.provideService(CakeSessionRuntimes, sessions),
+              );
+          });
+          return yield* use(release);
+        }).pipe(Effect.scoped),
+      ({ parents }) =>
+        SubscriptionRef.update(coordinator.state, (state) => ({
+          ...state,
+          resolvingParents: new Set(
+            [...(state.resolvingParents ?? [])].filter((id) => !parents.has(id)),
+          ),
+        })),
+    );
+  },
+);
 
 /** Explicit ownership traversal only. Resolution/release never calls this operation. */
 export const deleteOwned = Effect.fn("Subagents.deleteOwned")(function* (parentSessionId: string) {

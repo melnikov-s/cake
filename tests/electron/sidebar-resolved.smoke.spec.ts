@@ -1,16 +1,18 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { windowState } from "../fixtures/window-state";
+import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
+import { recoveryRecordFileName } from "../../src/services/storage/internal/recoveryRecordFiles";
 import { showSessions } from "./fixtures/workspace-navigation";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
-test("resolves and restores the selected session through the project Sessions accessory", async () => {
+test("resolves and restores a selected session with an idle queued reply", async ({}, testInfo) => {
   const temporaryRoot = await mkdtemp(join(tmpdir(), "cake-sidebar-resolved-smoke-"));
   const userData = join(temporaryRoot, "user-data");
   const project = join(temporaryRoot, "project");
@@ -19,6 +21,23 @@ test("resolves and restores the selected session through the project Sessions ac
   const projectChatId = `project-chat:${createHash("sha256").update(project).digest("hex")}`;
   const sessionDirectory = cakeWorkspaceSessionDirectory(project, join(cakeHome, "pi", "sessions"));
   const timestamp = new Date(0).toISOString();
+  const recoveryDirectory = join(cakeHome, "state", "recovery-intents");
+  const recoveryFile = join(recoveryDirectory, recoveryRecordFileName(sessionId));
+  const reply = {
+    turnId: "12000000-0000-4000-8000-000000000001",
+    delivery: "follow-up",
+    text: encodeCrossSessionMessage("The work is complete and checked.", {
+      version: 1,
+      messageId: "12000000-0000-4000-8000-000000000001",
+      replyToMessageId: "12000000-0000-4000-8000-000000000002",
+      threadId: "12000000-0000-4000-8000-000000000003",
+      sequence: 2,
+      expectsResponse: false,
+      sender: { sessionId: "other-session", title: "Other session", kind: "project-session" },
+    }),
+    attachments: [],
+    markdown: false,
+  };
   await Promise.all([
     mkdir(userData, { recursive: true }),
     mkdir(project, { recursive: true }),
@@ -61,6 +80,23 @@ test("resolves and restores the selected session through the project Sessions ac
     ]
       .map((entry) => JSON.stringify(entry))
       .join("\n") + "\n",
+  );
+
+  await mkdir(recoveryDirectory, { recursive: true });
+  await writeFile(
+    recoveryFile,
+    JSON.stringify({
+      version: 1,
+      data: {
+        sessionId,
+        workingDirectory: project,
+        sessionDirectory: join(cakeHome, "pi", "sessions"),
+        profile: "ProjectSession",
+        transcriptPersisted: true,
+        state: "stopped",
+        inputs: [reply],
+      },
+    }),
   );
 
   const application = await electron.launch({
@@ -131,6 +167,12 @@ test("resolves and restores the selected session through the project Sessions ac
     const resolvedLane = workspace.getByRole("region", { name: "Resolved sessions" });
     const resolvedSession = resolvedLane.locator(`.session-item[data-session-id="${sessionId}"]`);
     await expect(resolvedSession.getByRole("img", { name: "Resolved session" })).toBeVisible();
+    const screenshot = testInfo.outputPath("resolved-queued-reply.png");
+    await workspace.screenshot({ path: screenshot });
+    await testInfo.attach("Resolved after parking the queued reply", {
+      path: screenshot,
+      contentType: "image/png",
+    });
     await resolvedSession.locator(".session-row").click();
     await expect(
       page
@@ -156,6 +198,10 @@ test("resolves and restores the selected session through the project Sessions ac
     );
     await expect(workspace.locator(`.session-item[data-session-id="${sessionId}"]`)).toHaveCount(1);
     await expect(page.getByRole("combobox", { name: "Message", exact: true })).toBeVisible();
+    expect(JSON.parse(await readFile(recoveryFile, "utf8")).data).toMatchObject({
+      inputs: [],
+      withdrawnInputs: [reply],
+    });
   } finally {
     await application.close();
     await rm(temporaryRoot, { recursive: true, force: true });

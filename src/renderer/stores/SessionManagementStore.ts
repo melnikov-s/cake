@@ -158,8 +158,7 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
       if (resolvingStoppedFamily)
         ToastContext.consume(this)!.show({
           title: "Family resolved",
-          message:
-            "Any requests paused by Stop were canceled. Restoring the family won’t restart them.",
+          message: "Pending inputs were set aside. Restoring the family won’t restart them.",
           coalesceKey: `resolve:${sessionId}`,
         });
       if (resolved) await retire(resolutionSessionIds);

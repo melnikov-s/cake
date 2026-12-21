@@ -24,6 +24,8 @@ export const SessionBinding = Schema.Struct({
       Schema.Struct({ turnId: Schema.NonEmptyString, sender: Schema.optionalKey(Schema.String) }),
     ),
   ),
+  /** Owner queue payloads parked by Resolve, never used as a queue or a delivery receipt. */
+  withdrawnInputs: Schema.optionalKey(Schema.Array(Schema.Json)),
   deleted: Schema.optionalKey(Schema.Boolean),
 }).check(
   Schema.makeFilter(
@@ -36,7 +38,7 @@ export interface SessionBinding extends Schema.Schema.Type<typeof SessionBinding
 
 type SessionMetadata = Pick<
   SessionBinding,
-  "name" | "modifiedAt" | "messageCount" | "pendingTurns" | "configuration"
+  "name" | "modifiedAt" | "messageCount" | "pendingTurns" | "withdrawnInputs" | "configuration"
 >;
 type SessionOwner = Pick<SessionBinding, "integration" | "nativeRef">;
 export class SessionBindingError extends Schema.TaggedError<SessionBindingError>()(
@@ -135,7 +137,8 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
             operation: "update",
             message: `Cannot update missing session ${sessionId}`,
           });
-        const { name, modifiedAt, messageCount, pendingTurns, configuration } = patch;
+        const { name, modifiedAt, messageCount, pendingTurns, withdrawnInputs, configuration } =
+          patch;
         const next = {
           ...current,
           ...(configuration !== undefined ? { configuration } : null),
@@ -149,11 +152,13 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
                 ),
               }
             : null),
-          ...(deleted ? { deleted: true, pendingTurns: [] } : null),
+          ...(withdrawnInputs !== undefined ? { withdrawnInputs } : null),
+          ...(deleted ? { deleted: true, pendingTurns: [], withdrawnInputs: [] } : null),
         };
         if (
           !deleted &&
           pendingTurns === undefined &&
+          withdrawnInputs === undefined &&
           configuration === undefined &&
           current.name === next.name &&
           current.messageCount === next.messageCount &&

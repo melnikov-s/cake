@@ -7,7 +7,6 @@ import { makeRuntimeRecoveryStorageTestLayer } from "../helpers/piRuntimeFixture
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import { toJsonValue } from "../../../src/utils/to-json-value";
-import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
 import { coordinationStorageHarness } from "../helpers/coordinationStorageHarness";
 import { encodeCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import * as runtimeRecovery from "../../../src/domain/project-sessions/runtimeRecovery";
@@ -67,11 +66,12 @@ import {
   completeHandle,
   deliverCompletion,
 } from "../../../src/domain/subagents/subagentCompletion";
-import { assertParentIdle } from "../../../src/domain/subagents/subagentLifetime";
 import { submitUserInput } from "../../../src/domain/subagents/subagentInputs";
 import { restore as restoreSubagent } from "../../../src/domain/subagents/subagents";
 import { SubagentError } from "../../../src/contracts/subagents/subagent-data";
 import type { SubagentRecord } from "../../../src/services/storage/SubagentStorage";
+import { initialize as recoverPrivateWorkers } from "../../../src/domain/subagents/subagentRecovery";
+import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
 import { projectSessionHandlers } from "../../../src/ipc/server/ProjectSessionHandlers";
 import { projectTodoHandlers } from "../../../src/ipc/server/ProjectTodoHandlers";
 import { DiscussionSessionEnvironment } from "../../../src/services/discussion-sessions/DiscussionSessionEnvironment";
@@ -594,8 +594,7 @@ const makeLayer = (
       prepareResponse: () => Effect.succeed(false),
       confirmResponse: () => Effect.void,
       markNoticeAttempt: () => Effect.void,
-      beginWithdrawal: (_ids, turns) => Effect.succeed(!turns.length),
-      withdrawStoppedTurns: (_ids, turns) => Effect.succeed(!turns.length),
+      fenceResolution: () => Effect.void,
       completeNotice: () => Effect.void,
       claimReportDelivery: () => Effect.succeed(true),
       digestNotice: () => Effect.void,
@@ -618,6 +617,7 @@ const makeLayer = (
       withUserDelivery: (_recipientSessionId, effect) => effect,
       withdrawNotices: () => Effect.void,
       removeUnmaterializedChild: () => Effect.void,
+      forgetRetainedResolution: () => Effect.void,
       removeProject: (projectPath) =>
         hooks.familyRemovalError
           ? Effect.fail(
@@ -1379,12 +1379,16 @@ describe("Project Sessions domain", () => {
         const result = yield* projectSessionLifecycle.resolveWorkingDirectory("/project").pipe(
           Effect.provideService(CakeSessionRuntimes, {
             ...sessions,
-            currentStatus: ({ sessionId }) =>
-              Effect.succeed(
-                sessionId === "busy"
-                  ? { streaming: true, pending: false, persisted: true }
-                  : undefined,
-              ),
+            prepareResolution: (targets) =>
+              targets.some((target) => target.sessionId === "busy")
+                ? Effect.fail(
+                    new SessionRuntimeError({
+                      operation: "prepareResolution",
+                      reason: "resolution-blocked",
+                      message: "Work is still active",
+                    }),
+                  )
+                : sessions.prepareResolution(targets),
           }),
         );
         assert.deepEqual(result.resolvedSessionIds, nestedFamilyIds);
@@ -1462,7 +1466,8 @@ describe("Project Sessions domain", () => {
                   return yield* effect;
                 }),
               familyForMember: (id) => {
-                assert.equal(locked, true, "membership is checked inside admission");
+                if (promoted)
+                  assert.equal(locked, true, "membership is rechecked inside admission");
                 return promoted ? storage.familyForMember(id) : Effect.succeed(undefined);
               },
             }),
@@ -1485,27 +1490,7 @@ describe("Project Sessions domain", () => {
 
   it.effect("resolves a still-standalone deferred request after its turn settles", () =>
     Effect.gen(function* () {
-      const sessions = yield* CakeSessionRuntimes;
-      for (const status of [
-        { streaming: true, pending: false, persisted: true },
-        { streaming: false, pending: true, persisted: true },
-        { streaming: false, pending: false, persisted: false },
-      ]) {
-        const failure = yield* projectSessionLifecycle
-          .resolveDeferredStandalone({ sessionId: "session-1" })
-          .pipe(
-            Effect.provideService(CakeSessionRuntimes, {
-              ...sessions,
-              currentStatus: () => Effect.succeed(status),
-            }),
-            Effect.flip,
-          );
-        assert.ok(failure instanceof ResolutionRejected);
-      }
-      assert.equal(
-        yield* projectSessionLifecycle.resolveDeferredStandalone({ sessionId: "session-1" }),
-        undefined,
-      );
+      yield* projectSessionLifecycle.resolveDeferredStandalone({ sessionId: "session-1" });
       assert.equal(
         (yield* projectSessionMetadata.inspect({ sessionId: "session-1" })).resolved,
         true,
@@ -1749,7 +1734,7 @@ describe("Project Sessions domain", () => {
       ),
   );
 
-  describe("user Resolve on a stopped family", () => {
+  describe("shared Resolve admission and queue retention", () => {
     const turn = {
       sessionId: "child",
       senderSessionId: "parent",
@@ -1843,10 +1828,7 @@ describe("Project Sessions domain", () => {
             );
           const before = yield* unaffected;
           assert.equal(before.length, 10);
-          assert.ok((yield* resolve(false).pipe(Effect.flip)) instanceof ResolutionRejected);
-          assert.deepEqual((yield* recovery.get("child"))?.inputs, [input]);
-          assert.deepEqual((yield* storage.state()).turns, [turn]);
-          yield* resolve(true);
+          yield* resolve(false);
           assert.equal(
             (yield* projectSessionMetadata.inspect({ sessionId: "parent" })).resolved,
             true,
@@ -1875,46 +1857,135 @@ describe("Project Sessions domain", () => {
         ),
     );
 
-    it.effect(
-      "requires exact stop evidence and protects queued replies, even when both sessions are idle",
-      () =>
+    it.effect.each(["reply", "notice"] as const)(
+      "parks the reported idle queued %s and its delivery evidence, without acknowledging or replaying it",
+      (kind) =>
         Effect.gen(function* () {
           const { storage, recovery } = yield* seed;
-          const saved = yield* recovery.get("child");
+          const saved = yield* recovery.get("parent");
           assert.ok(saved);
-          yield* recovery.update({ ...saved, inputs: [] });
-          assert.ok((yield* resolve(true).pipe(Effect.flip)) instanceof ResolutionRejected);
+          const replyId = crypto.randomUUID();
           const reply = {
             ...input,
-            text: encodeCrossSessionMessage("Completed work", {
+            turnId: replyId,
+            text: encodeCrossSessionMessage("Completed work; exact report text", {
               ...metadata,
-              replyToMessageId: turn.threadId,
+              messageId: replyId,
               expectsResponse: false,
-              resultDelivery: "ignore",
+              sender: { ...metadata.sender, sessionId: "child" },
+              ...(kind === "reply"
+                ? { replyToMessageId: turn.requestMessageId }
+                : { generatedNotice: true }),
             }),
           };
           yield* recovery.update({ ...saved, inputs: [reply] });
-          assert.ok((yield* resolve(true).pipe(Effect.flip)) instanceof ResolutionRejected);
-          assert.deepEqual((yield* recovery.get("child"))?.inputs, [reply]);
-          assert.deepEqual((yield* storage.state()).turns, [turn]);
-          yield* recovery.update({ ...saved, inputs: [], canceledInputIds: [turn.turnId] });
-          assert.match((yield* resolve(true).pipe(Effect.flip)).message, /cannot verify request/);
-          yield* recovery.update({
-            ...saved,
-            inputs: [],
-            canceledInputIds: [turn.turnId],
-            canceledRequests: [
-              {
-                turnId: turn.turnId,
-                messageId: turn.requestMessageId,
-                senderSessionId: turn.senderSessionId,
-                threadId: turn.threadId,
-              },
-            ],
+          yield* storage.settleTurn(turn.turnId, "complete", {
+            outcome: "result",
+            text: "Completed work",
           });
+          yield* storage.markNoticeAttempt(turn.turnId, replyId);
+          yield* storage.markNoticeFailure(turn.turnId, "Previous delivery failed");
+          yield* storage.deferPassiveNotice({
+            id: "notice",
+            recipientSessionId: "parent",
+            text: "Unread text",
+            crossSession: metadata,
+          });
+          const before = yield* storage.state();
           yield* resolve(true);
+          assert.equal(
+            (yield* projectSessionMetadata.inspect({ sessionId: "parent" })).resolved,
+            true,
+          );
+          const state = yield* storage.state();
+          assert.deepEqual(state.turns, []);
+          assert.deepEqual(state.retainedResolution?.turns, before.turns);
+          assert.deepEqual(state.retainedResolution?.passiveNotices, before.passiveNotices);
+          assert.equal(state.retainedResolution?.turns[0]?.reported, false);
+          const retained = yield* recovery.get("parent");
+          assert.deepEqual(retained?.inputs, []);
+          assert.deepEqual(retained?.withdrawnInputs, [reply]);
+          yield* projectSessionLifecycle.restore({ sessionId: "parent" });
+          yield* runtimeRecovery.initialize();
+          assert.deepEqual(yield* recovery.get("parent"), retained);
           assert.deepEqual((yield* storage.state()).turns, []);
-        }).pipe(Effect.provide(Layer.merge(makeLayer(), familyStorageHarness().layer))),
+        }).pipe(
+          Effect.provide(
+            Layer.merge(
+              makeLayer(undefined, {
+                onCreateRuntime: () => assert.fail("Do not run a parked queue"),
+              }),
+              familyStorageHarness().layer,
+            ),
+          ),
+        ),
+    );
+
+    it.effect.each(["parent", "child", "grandchild"] as const)(
+      "rejects an executing %s without stopping it or parking any other work",
+      (sessionId) => {
+        const started = Promise.withResolvers<void>();
+        const finish = Promise.withResolvers<void>();
+        let executing = false;
+        const location = {
+          projectPath: "/project",
+          projectName: "Project",
+          workingDirectory: "/project",
+          sessionDirectory: "/sessions",
+          resolvedSessionDirectory: "/resolved-sessions",
+        };
+        return Effect.gen(function* () {
+          const { storage, recovery } = yield* seed;
+          yield* storage.addChild({
+            familyId: "family",
+            parentSessionId: "child",
+            parentWorkingDirectory: "/project",
+            childSessionId: "grandchild",
+            childWorkingDirectory: "/project",
+            requestId: "grandchild",
+            projectPath: "/project",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          });
+          const handle = yield* projectSessionOperations.acquireTarget(location, sessionId, false);
+          yield* handle.prompt("Actual work");
+          yield* Effect.promise(() => started.promise);
+          const before = yield* recovery.list();
+          for (const userInitiated of [true, false]) {
+            const failure = yield* resolve(userInitiated).pipe(Effect.flip);
+            assert.ok(failure instanceof ResolutionRejected);
+            assert.match(failure.message, new RegExp(sessionId + ".*work is still active"));
+            assert.deepEqual(yield* recovery.list(), before);
+            assert.deepEqual((yield* storage.state()).turns, [turn]);
+            assert.equal(
+              (yield* projectSessionMetadata.inspect({ sessionId: "parent" })).resolved,
+              false,
+            );
+          }
+        }).pipe(
+          Effect.ensuring(Effect.sync(() => finish.resolve())),
+          Effect.provide(
+            Layer.merge(
+              makeLayer(undefined, {
+                runtime: (options) => ({
+                  ...fakeRuntime(options),
+                  get streaming() {
+                    return executing;
+                  },
+                  prompt: () => {
+                    executing = true;
+                    started.resolve();
+                    return finish.promise.finally(() => {
+                      executing = false;
+                    });
+                  },
+                  abort: async () => assert.fail("Resolve must not abort actual work"),
+                }),
+              }),
+              familyStorageHarness().layer,
+            ),
+          ),
+        );
+      },
     );
 
     for (const state of ["active", "blocked", "stopped", "failed", "complete"] as const) {
@@ -1945,12 +2016,6 @@ describe("Project Sessions domain", () => {
             };
             yield* recovery.update(saved);
             yield* storage.recordTurn({ ...turn, sessionId });
-            const refusal = yield* projectSessionHandlers["projectSessions.resolve"]({
-              ...target,
-              userInitiated: false,
-            }).pipe(Effect.flip);
-            assert.match(refusal.message, /turn is active or input is pending/);
-            assert.deepEqual(yield* recovery.get(sessionId), saved);
             yield* projectSessionHandlers["projectSessions.resolve"]({
               ...target,
               userInitiated: true,
@@ -1980,211 +2045,6 @@ describe("Project Sessions domain", () => {
           ),
       );
     }
-
-    it.effect(
-      "withdraws blocked grandchildren and stale root prompts with their exact coordination receipts",
-      () =>
-        Effect.gen(function* () {
-          const { storage, recovery } = yield* seed;
-          const child = yield* recovery.get("child");
-          assert.ok(child);
-          yield* storage.addChild({
-            familyId: "family",
-            parentSessionId: "child",
-            parentWorkingDirectory: "/project",
-            childSessionId: "grandchild",
-            childWorkingDirectory: "/project",
-            requestId: "grandchild",
-            projectPath: "/project",
-            createdAt: "2026-01-01T00:00:00.000Z",
-          });
-          const coordination = yield* SessionCoordination;
-          const thread = yield* coordination.create("child", "grandchild");
-          const id = crypto.randomUUID();
-          const message = {
-            messageId: id,
-            turnId: id,
-            senderSessionId: "child",
-            targetSessionId: "grandchild",
-            status: "queued",
-            delivery: "queue",
-          } as const;
-          yield* coordination.record(thread, message);
-          yield* storage.recordTurn({
-            ...turn,
-            sessionId: "grandchild",
-            turnId: id,
-            requestMessageId: id,
-            threadId: thread.threadId,
-            senderSessionId: "child",
-          });
-          const interrupted = {
-            ...input,
-            turnId: id,
-            delivery: "prompt" as const,
-            text: encodeCrossSessionMessage("Interrupted", {
-              ...metadata,
-              sender: { ...metadata.sender, sessionId: "child" },
-              threadId: thread.threadId,
-              messageId: id,
-            }),
-          };
-          yield* recovery.update({
-            ...child,
-            sessionId: "grandchild",
-            state: "blocked",
-            issue: "Restart interrupted",
-            inputs: [interrupted],
-          });
-          yield* recovery.update({
-            ...child,
-            sessionId: "parent",
-            state: "active",
-            inputs: [{ ...input, turnId: "draft", text: "pending root text" }],
-          });
-          assert.ok((yield* resolve(false).pipe(Effect.flip)) instanceof ResolutionRejected);
-          yield* resolve(true);
-          assert.equal(yield* coordination.outcome(message), "aborted");
-          assert.deepEqual((yield* storage.state()).turns, []);
-          yield* projectSessionUserLifecycle.setResolved({ sessionId: "parent" }, false);
-          yield* runtimeRecovery.initialize();
-          for (const sessionId of nestedFamilyIds) {
-            assert.deepEqual((yield* recovery.get(sessionId))?.inputs, []);
-            assert.equal((yield* projectSessionMetadata.inspect({ sessionId })).resolved, false);
-          }
-        }).pipe(
-          Effect.provide(
-            Layer.merge(
-              makeLayer(undefined, {
-                onCreateRuntime: () => assert.fail("Do not wake any member"),
-              }),
-              familyStorageHarness().layer,
-            ),
-          ),
-        ),
-    );
-
-    it.effect(
-      "waits for a running child and detached Stop cleanup, blocks late admission and never wakes the parent",
-      () => {
-        const started = Promise.withResolvers<void>();
-        const stopped = Promise.withResolvers<void>();
-        const cleanup = Promise.withResolvers<void>();
-        const run = Promise.withResolvers<void>();
-        const archived: string[] = [];
-        let running = false;
-        return Effect.gen(function* () {
-          const { storage, recovery } = yield* seed;
-          yield* recovery.remove("child");
-          const handle = yield* projectSessionOperations.acquireTarget(
-            {
-              projectPath: "/project",
-              projectName: "Project",
-              workingDirectory: "/project",
-              sessionDirectory: "/sessions",
-              resolvedSessionDirectory: "/resolved-sessions",
-            },
-            "child",
-            false,
-          );
-          yield* handle.submit({ ...input, delivery: "prompt" });
-          yield* Effect.promise(() => started.promise);
-          const refusal = yield* resolve(false).pipe(Effect.flip);
-          assert.match(refusal.message, /turn is active/);
-          assert.equal(running, true);
-          const resolving = yield* resolve(true).pipe(Effect.forkChild);
-          yield* Effect.promise(() => stopped.promise);
-          const late = yield* handle.prompt("must not start").pipe(Effect.flip, Effect.forkChild);
-          assert.deepEqual(archived, []);
-          cleanup.resolve();
-          yield* Fiber.join(resolving);
-          assert.match((yield* Fiber.join(late)).message, /Restore the family/);
-          assert.deepEqual(archived, ["parent"]);
-          assert.deepEqual((yield* storage.state()).turns, []);
-          assert.deepEqual((yield* recovery.get("child"))?.inputs, []);
-          assert.ok((yield* recovery.get("child"))?.canceledInputIds?.includes(input.turnId));
-        }).pipe(
-          Effect.provide(
-            Layer.merge(
-              makeLayer(undefined, {
-                onArchive: (id) => archived.push(id),
-                runtime: (options) => ({
-                  ...fakeRuntime(options),
-                  get streaming() {
-                    return running;
-                  },
-                  executingTurnIds: () => (running ? [input.turnId] : []),
-                  prompt: () => {
-                    running = true;
-                    started.resolve();
-                    return run.promise;
-                  },
-                  abort: async () => {
-                    running = false;
-                    run.reject(new TurnCanceledError("Stopped"));
-                    stopped.resolve();
-                  },
-                  waitForStop: () => cleanup.promise,
-                }),
-              }),
-              familyStorageHarness().layer,
-            ),
-          ),
-        );
-      },
-    );
-
-    it.effect("retains a real answer persisted between the Stop signal and Pi settlement", () => {
-      const started = Promise.withResolvers<void>();
-      const run = Promise.withResolvers<void>();
-      const answer = "The implementation is complete and verified.";
-      return Effect.gen(function* () {
-        const { storage, recovery } = yield* seed;
-        yield* recovery.remove("child");
-        const handle = yield* projectSessionOperations.acquireTarget(
-          {
-            projectPath: "/project",
-            projectName: "Project",
-            workingDirectory: "/project",
-            sessionDirectory: "/sessions",
-            resolvedSessionDirectory: "/resolved-sessions",
-          },
-          "child",
-          false,
-        );
-        yield* handle.submit({ ...input, delivery: "prompt" });
-        yield* Effect.promise(() => started.promise);
-        const refusal = yield* resolve(true).pipe(Effect.flip);
-        assert.match(refusal.message, /child.*undelivered result.*parent/);
-        const saved = (yield* storage.state()).turns[0];
-        assert.equal(saved?.outcome, "complete");
-        assert.equal(saved?.report?.text, answer);
-        assert.ok(!(yield* recovery.get("child"))?.canceledInputIds?.includes(turn.turnId));
-      }).pipe(
-        Effect.provide(
-          Layer.merge(
-            makeLayer(undefined, {
-              onArchive: () => assert.fail("Do not archive an undelivered reply"),
-              runtime: (options) => ({
-                ...fakeRuntime(options),
-                prompt: () => {
-                  started.resolve();
-                  return run.promise;
-                },
-                abort: async () => run.reject(new TurnCanceledError("Stopped")),
-                waitForStop: async () => undefined,
-                savedResult: () => ({
-                  stopReason: "stop",
-                  text: answer,
-                  respondsToSessionId: "parent",
-                }),
-              }),
-            }),
-            familyStorageHarness().layer,
-          ),
-        ),
-      );
-    });
 
     it.effect(
       "keeps interrupted outside-Cake worktrees, rejects a stale handle and retains the pending draft after new input",
@@ -2272,7 +2132,7 @@ describe("Project Sessions domain", () => {
       "root clear",
       "child journal",
       "child clear",
-      "family commit",
+      "archive",
     ] as const)
       for (const restart of [false, true])
         it.effect(
@@ -2351,7 +2211,10 @@ describe("Project Sessions domain", () => {
                 }),
               );
               assert.equal(prompts, 0);
-              assert.deepEqual((yield* storage.state()).turns, [turn, rootRequest]);
+              assert.deepEqual((yield* storage.state()).retainedResolution?.turns, [
+                turn,
+                rootRequest,
+              ]);
               yield* resolve(true);
               assert.deepEqual((yield* storage.state()).turns, []);
               assert.deepEqual((yield* storage.state()).pendingWithdrawals, []);
@@ -2376,19 +2239,21 @@ describe("Project Sessions domain", () => {
                 false,
               );
               yield* projectSessionOperations.acquireTarget(location, "child", false);
+              const archive = yield* SessionArchiveStorage;
               injecting = true;
               const refusal = yield* resolve(true).pipe(
-                Effect.provideService(SessionFamilyStorage, {
-                  ...storage,
-                  withdrawStoppedTurns: (ids, expected) =>
-                    fail("family commit")
+                Effect.provideService(SessionArchiveStorage, {
+                  ...archive,
+                  resolveProject: (...args) =>
+                    fail("archive")
                       ? Effect.fail(
-                          new SessionFamilyStorageError({
-                            operation: "commit",
-                            message: "Injected commit failure",
+                          new SessionArchiveStorageError({
+                            operation: "resolve",
+                            sessionId: "parent",
+                            message: "Injected archive failure",
                           }),
                         )
-                      : storage.withdrawStoppedTurns(ids, expected),
+                      : archive.resolveProject(...args),
                 }),
                 Effect.flip,
               );
@@ -2397,7 +2262,10 @@ describe("Project Sessions domain", () => {
                 (yield* projectSessionMetadata.inspect({ sessionId: "parent" })).resolved,
                 false,
               );
-              assert.deepEqual((yield* storage.state()).turns, [turn, rootRequest]);
+              assert.deepEqual((yield* storage.state()).retainedResolution?.turns, [
+                turn,
+                rootRequest,
+              ]);
               assert.deepEqual(
                 new Set((yield* storage.state()).pendingWithdrawals),
                 new Set(["parent", "child"]),
@@ -2411,7 +2279,6 @@ describe("Project Sessions domain", () => {
                 (yield* parent.prompt("Do not resume").pipe(Effect.flip)).message,
                 /Retry Resolve/,
               );
-              assert.ok((yield* resolve(false).pipe(Effect.flip)) instanceof ResolutionRejected);
               if (restart) {
                 const restored = makeRuntimeRecoveryStorageTestLayer(
                   structuredClone(yield* recovery.list()),
@@ -2471,367 +2338,6 @@ describe("Project Sessions domain", () => {
             );
           },
         );
-
-    for (const mismatch of ["request", "sender", "thread", "recipient", "plain text"] as const)
-      it.effect(`rejects a matching turn ID with mismatched ${mismatch} evidence`, () =>
-        Effect.gen(function* () {
-          const { storage, recovery } = yield* seed;
-          const row = yield* recovery.get("child");
-          assert.ok(row);
-          let threadId: string = turn.threadId;
-          if (mismatch === "recipient") {
-            const coordination = yield* SessionCoordination;
-            const thread = yield* coordination.create("parent", "child");
-            threadId = thread.threadId;
-            yield* storage.completeNotice(turn.turnId);
-            yield* storage.recordTurn({ ...turn, threadId });
-            yield* coordination.record(thread, {
-              turnId: turn.turnId,
-              messageId: turn.requestMessageId,
-              senderSessionId: "parent",
-              targetSessionId: "other",
-              status: "queued",
-              delivery: "queue",
-            });
-          }
-          const text =
-            mismatch === "plain text"
-              ? "A human draft"
-              : encodeCrossSessionMessage("Continue the assignment", {
-                  ...metadata,
-                  ...(mismatch === "request" ? { messageId: crypto.randomUUID() } : null),
-                  threadId: mismatch === "thread" ? crypto.randomUUID() : threadId,
-                  ...(mismatch === "sender"
-                    ? { sender: { ...metadata.sender, sessionId: "other" } }
-                    : null),
-                });
-          const saved = { ...row, inputs: [{ ...input, text }] };
-          yield* recovery.update(saved);
-          assert.match(
-            (yield* resolve(true).pipe(Effect.flip)).message,
-            /child.*cannot verify request/,
-          );
-          assert.deepEqual(yield* recovery.get("child"), saved);
-          assert.deepEqual((yield* storage.state()).turns, [{ ...turn, threadId }]);
-          assert.equal((yield* storage.state()).pendingWithdrawals, undefined);
-        }).pipe(Effect.provide(Layer.merge(makeLayer(), familyStorageHarness().layer))),
-      );
-
-    for (const operation of ["edit", "Send Now", "command"] as const)
-      it.effect(`joins suspended ${operation} and refuses delayed operations after Resolve`, () => {
-        const started = Promise.withResolvers<void>();
-        const stopped = Promise.withResolvers<void>();
-        const release = Promise.withResolvers<void>();
-        let archived = false;
-        let invocations = 0;
-        const pending = async () => {
-          invocations++;
-          started.resolve();
-          await release.promise;
-          assert.equal(archived, false);
-          throw new TurnCanceledError("Stopped during preparation");
-        };
-        return Effect.gen(function* () {
-          const sessionId = "session-1";
-          const handle = yield* projectSessionOperations.acquireTarget(
-            {
-              projectPath: "/project",
-              projectName: "Project",
-              workingDirectory: "/project",
-              sessionDirectory: "/sessions",
-              resolvedSessionDirectory: "/resolved-sessions",
-            },
-            sessionId,
-            false,
-          );
-          const active =
-            operation === "edit"
-              ? handle.editMessage("last", "Edited", [], false)
-              : operation === "command"
-                ? handle.executeCommand("compact", "")
-                : handle.sendQueuedMessageNow("queued");
-          const running = yield* active.pipe(Effect.flip, Effect.forkChild);
-          yield* Effect.promise(() => started.promise);
-          const resolve = yield* projectSessionUserLifecycle
-            .setResolved({ sessionId }, true)
-            .pipe(Effect.forkChild);
-          yield* Effect.promise(() => stopped.promise);
-          const delayed = yield* handle
-            .queueCommand("/toolprune")
-            .pipe(Effect.flip, Effect.forkChild);
-          assert.equal(archived, false);
-          release.resolve();
-          assert.match((yield* Fiber.join(running)).message, /Stopped/);
-          yield* Fiber.join(resolve);
-          assert.equal(archived, true);
-          assert.match((yield* Fiber.join(delayed)).message, /Restore session/);
-          assert.match(
-            (yield* handle.editMessage("last", "Edited", [], false).pipe(Effect.flip)).message,
-            /Restore session/,
-          );
-          assert.match(
-            (yield* handle.sendQueuedMessageNow("queued").pipe(Effect.flip)).message,
-            /Restore session/,
-          );
-          assert.match(
-            (yield* handle.executeCommand("compact", "").pipe(Effect.flip)).message,
-            /Restore session/,
-          );
-          assert.equal(invocations, 1);
-        }).pipe(
-          Effect.provide(
-            makeLayer(undefined, {
-              onArchive: () => {
-                archived = true;
-              },
-              runtime: (options) => ({
-                ...fakeRuntime(options),
-                editMessage: pending,
-                sendQueuedMessageNow: pending,
-                prompt: pending,
-                queueCommand: pending,
-                abort: async () => stopped.resolve(),
-                waitForStop: async () => undefined,
-              }),
-            }),
-          ),
-        );
-      });
-
-    it.effect(
-      "identifies an unmatched queue position rather than discarding an unknown command-like row",
-      () =>
-        Effect.gen(function* () {
-          const sessionId = "session-1";
-          yield* projectSessionOperations.acquireTarget(
-            {
-              projectPath: "/project",
-              projectName: "Project",
-              workingDirectory: "/project",
-              sessionDirectory: "/sessions",
-              resolvedSessionDirectory: "/resolved-sessions",
-            },
-            sessionId,
-            false,
-          );
-          const failure = yield* projectSessionUserLifecycle
-            .setResolved({ sessionId }, true)
-            .pipe(Effect.flip);
-          assert.match(failure.message, /session-1.*follow-up #1.*remove the unmatched item/);
-        }).pipe(
-          Effect.provide(
-            makeLayer(undefined, {
-              runtime: (options) => ({
-                ...fakeRuntime(options),
-                listQueuedMessages: async () => ({ steering: [], followUp: ["/toolprune"] }),
-                pendingMessages: async () => ({
-                  items: [
-                    {
-                      itemId: "unknown",
-                      lane: "follow-up",
-                      position: 1,
-                      state: "queued",
-                      text: "/toolprune",
-                    },
-                  ],
-                }),
-                clearQueue: async () => assert.fail("not an identified command"),
-              }),
-            }),
-          ),
-        ),
-    );
-
-    it.effect(
-      "does not touch a journal or its obligation when the write-ahead fence cannot be saved",
-      () => {
-        let failWrites = false;
-        const family = familyStorageHarness(undefined, { failWrites: () => failWrites });
-        return Effect.gen(function* () {
-          const { storage, recovery } = yield* seed;
-          const before = yield* recovery.list();
-          failWrites = true;
-          yield* resolve(true).pipe(Effect.flip);
-          assert.deepEqual(yield* recovery.list(), before);
-          assert.deepEqual((yield* storage.state()).turns, [turn]);
-          assert.equal((yield* storage.state()).pendingWithdrawals, undefined);
-          failWrites = false;
-          yield* resolve(true);
-          assert.deepEqual((yield* storage.state()).turns, []);
-        }).pipe(Effect.provide(Layer.merge(makeLayer(), family.layer)));
-      },
-    );
-
-    it.effect("fails closed on a foreign recovery record and on recorded delivery attempts", () =>
-      Effect.gen(function* () {
-        const { storage, recovery } = yield* seed;
-        const row = yield* recovery.get("child");
-        assert.ok(row);
-        yield* recovery.update({ ...row, workingDirectory: "/another-project" });
-        const mismatched = yield* resolve(true).pipe(Effect.flip);
-        assert.match(mismatched.message, /child/);
-        yield* recovery.update(row);
-        yield* storage.markNoticeAttempt(turn.turnId, "delivery-attempt");
-        const refusal = yield* resolve(true).pipe(Effect.flip);
-        assert.match(refusal.message, /child.*parent/);
-        assert.equal((yield* storage.state()).turns[0]?.deliveryTurnId, "delivery-attempt");
-        assert.deepEqual(yield* recovery.get("child"), row);
-      }).pipe(Effect.provide(Layer.merge(makeLayer(), familyStorageHarness().layer))),
-    );
-
-    it.effect("does not archive through an earlier Stop's failed cleanup", () =>
-      Effect.gen(function* () {
-        const handle = yield* projectSessionOperations.acquireTarget(
-          {
-            projectPath: "/project",
-            projectName: "Project",
-            workingDirectory: "/project",
-            sessionDirectory: "/sessions",
-            resolvedSessionDirectory: "/resolved-sessions",
-          },
-          "session-1",
-          false,
-        );
-        yield* handle.abort({ by: "user" });
-        const failure = yield* projectSessionUserLifecycle
-          .setResolved({ sessionId: "session-1" }, true)
-          .pipe(Effect.flip);
-        assert.match(failure.message, /session-1.*tool cleanup failed/);
-      }).pipe(
-        Effect.provide(
-          makeLayer(undefined, {
-            onArchive: () => assert.fail("A failed cleanup is still live"),
-            runtime: (options) => ({
-              ...fakeRuntime(options),
-              waitForStop: async () => {
-                throw new Error("tool cleanup failed");
-              },
-            }),
-          }),
-        ),
-      ),
-    );
-
-    it.effect("retains a stopped request while a notice delivery holds the recipient lock", () =>
-      Effect.gen(function* () {
-        const { storage, recovery } = yield* seed;
-        yield* storage.settleTurn(turn.turnId, "aborted");
-        const failure = yield* storage.withNoticeDelivery(
-          "parent",
-          "family.outcome",
-          resolve(true).pipe(Effect.flip),
-        );
-        assert.match(failure.message, /parent.*notice is being delivered/);
-        assert.equal((yield* storage.state()).turns[0]?.outcome, "aborted");
-        assert.deepEqual((yield* recovery.get("child"))?.inputs, [input]);
-        yield* resolve(true);
-        assert.deepEqual((yield* storage.state()).turns, []);
-      }).pipe(Effect.provide(Layer.merge(makeLayer(), familyStorageHarness().layer))),
-    );
-
-    it.effect("preserves delivery evidence if an answer wins the withdrawal race", () =>
-      Effect.gen(function* () {
-        const { storage, recovery } = yield* seed;
-        const refusal = yield* resolve(true).pipe(
-          Effect.provideService(SessionFamilyStorage, {
-            ...storage,
-            beginWithdrawal: (ids, turns) =>
-              storage
-                .settleTurn(turn.turnId, "complete", { outcome: "result", text: "Real result" })
-                .pipe(Effect.andThen(storage.beginWithdrawal(ids, turns))),
-          }),
-          Effect.flip,
-        );
-        assert.match(refusal.message, /reply changed/);
-        assert.equal((yield* storage.state()).turns[0]?.report?.text, "Real result");
-        assert.deepEqual((yield* recovery.get("child"))?.inputs, [input]);
-        assert.equal(
-          (yield* projectSessionMetadata.inspect({ sessionId: "parent" })).resolved,
-          false,
-        );
-      }).pipe(Effect.provide(Layer.merge(makeLayer(), familyStorageHarness().layer))),
-    );
-
-    it.effect("clears a restored Pi queue without generating an aborted reply", () => {
-      let queued = false;
-      let cancel: (() => void) | undefined;
-      return Effect.gen(function* () {
-        const { storage, recovery } = yield* seed;
-        const sessions = yield* CakeSessionRuntimes;
-        yield* runtimeRecovery.initialize().pipe(
-          Effect.provideService(CakeSessionRuntimes, {
-            ...sessions,
-            hasTranscript: () => Effect.succeed(true),
-          }),
-        );
-        assert.equal(queued, true);
-        yield* resolve(true);
-        assert.equal(queued, false);
-        assert.deepEqual((yield* storage.state()).turns, []);
-        assert.deepEqual((yield* recovery.get("child"))?.inputs, []);
-        assert.ok((yield* recovery.get("child"))?.canceledInputIds?.includes(turn.turnId));
-      }).pipe(
-        Effect.provide(
-          Layer.merge(
-            makeLayer(undefined, {
-              createRuntime: (options) =>
-                Effect.succeed({
-                  ...fakeRuntime(options, async () => assert.fail("No prompts")),
-                  restoreInput: () =>
-                    new Promise<void>((_, reject) => {
-                      queued = true;
-                      cancel = () => reject(new TurnCanceledError("Withdrawn"));
-                    }),
-                  pendingRecoveryInputs: () => (queued ? [input] : []),
-                  listQueuedMessages: async () => ({
-                    steering: [],
-                    followUp: queued ? [input.text] : [],
-                  }),
-                  clearQueue: async () => {
-                    queued = false;
-                    cancel?.();
-                    return { steering: [], followUp: [input.text] };
-                  },
-                }),
-            }),
-            familyStorageHarness().layer,
-          ),
-        ),
-      );
-    });
-
-    it.effect("preflights running siblings and real results before withdrawing any request", () =>
-      Effect.gen(function* () {
-        const { storage, recovery } = yield* seed;
-        const runtimes = yield* CakeSessionRuntimes;
-        const running = yield* resolve(true).pipe(
-          Effect.provideService(CakeSessionRuntimes, {
-            ...runtimes,
-            currentStatus: (target) =>
-              target.sessionId === "parent"
-                ? Effect.succeed({
-                    streaming: true,
-                    pending: false,
-                    persisted: true,
-                    latestTurnOutcome: "aborted" as const,
-                  })
-                : runtimes.currentStatus(target),
-          }),
-          Effect.flip,
-        );
-        assert.ok(running instanceof ResolutionRejected);
-        assert.deepEqual((yield* recovery.get("child"))?.inputs, [input]);
-        const completed = { ...turn, turnId: "completed", outcome: "complete" as const };
-        yield* storage.recordTurn(completed);
-        assert.ok((yield* resolve(true).pipe(Effect.flip)) instanceof ResolutionRejected);
-        assert.deepEqual((yield* storage.state()).turns, [turn, completed]);
-        assert.deepEqual((yield* recovery.get("child"))?.inputs, [input]);
-        assert.equal(
-          (yield* projectSessionMetadata.inspect({ sessionId: "parent" })).resolved,
-          false,
-        );
-      }).pipe(Effect.provide(Layer.merge(makeLayer(), familyStorageHarness().layer))),
-    );
   });
 
   describe("human Resolve with an undelivered worker report", () => {
@@ -2844,6 +2350,7 @@ describe("Project Sessions domain", () => {
     const seedWorker = Effect.fn("ProjectSessionsTest.seedWorker")(function* (
       status: SubagentRecord["status"] = "complete",
       continuation: SubagentRecord["continuation"] = "none",
+      persistedOnly = false,
     ) {
       const coordinator = yield* SubagentCoordinator;
       const terminal = status !== "queued" && status !== "running";
@@ -2879,6 +2386,7 @@ describe("Project Sessions domain", () => {
       yield* coordinator.storage.update(record);
       const location = (yield* projectSessionLocations.locations())[0];
       assert.ok(location);
+      if (persistedOnly) return { coordinator, record, location };
       const options = yield* acquireOptions({
         location,
         sessionId: target.sessionId,
@@ -2922,15 +2430,64 @@ describe("Project Sessions domain", () => {
         familyStorageHarness().layer,
       );
 
-    it.effect.each(["queued", "running"] as const)("does not release a %s worker", (status) =>
+    it.effect("parks saved workers on restart after an interrupted parent Resolve", () =>
       Effect.gen(function* () {
-        const { coordinator, record } = yield* seedWorker(status);
+        const { coordinator, record } = yield* seedWorker("queued", "none", true);
+        const storage = yield* SessionFamilyStorage;
+        yield* storage.fenceResolution([record.parentSessionId], true);
+        const resumeWorkers = yield* recoverPrivateWorkers().pipe(
+          Effect.provideService(CakeChatConfiguration, {
+            location: { workingDirectory: "/global", sessionDirectory: "/global/sessions" },
+            agentDirectory: "/agent",
+          }),
+        );
+        yield* resumeWorkers;
+        assert.equal((yield* SubscriptionRef.get(coordinator.state)).handles.size, 0);
+        assert.equal(yield* coordinator.storage.get(record.handleId), undefined);
+        assert.deepEqual(
+          (yield* coordinator.storage.history.get(record.handleId))?.withdrawnInputs,
+          record.pendingInputs,
+        );
+        yield* resolve();
+        assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, true);
+      }).pipe(Effect.provide(fixtures())),
+    );
+
+    it.effect("does not release a running worker", () =>
+      Effect.gen(function* () {
+        const { coordinator, record } = yield* seedWorker("running");
         const failure = yield* resolve().pipe(Effect.flip);
         assert.match(failure.message, /active work/);
         assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, false);
         assert.deepEqual(yield* coordinator.storage.get(record.handleId), record);
         assert.deepEqual(yield* coordinator.storage.history.list(), []);
-      }).pipe(Effect.provide(fixtures())),
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            makeLayer(undefined, {
+              runtime: (options) => ({
+                ...fakeRuntime(options),
+                streaming: options.auxiliary === true,
+              }),
+            }),
+            familyStorageHarness().layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect.each(["queued", "running"] as const)(
+      "parks an idle worker with %s bookkeeping without starting it",
+      (status) =>
+        Effect.gen(function* () {
+          const { coordinator, record } = yield* seedWorker(status);
+          yield* resolve();
+          assert.equal(yield* coordinator.storage.get(record.handleId), undefined);
+          assert.deepEqual(
+            (yield* coordinator.storage.history.get(record.handleId))?.withdrawnInputs,
+            record.pendingInputs,
+          );
+        }).pipe(Effect.provide(fixtures())),
     );
 
     it.effect.each(["error", "aborted"] as const)(
@@ -2965,7 +2522,11 @@ describe("Project Sessions domain", () => {
           yield* resolve();
           assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, true);
           assert.equal((yield* coordinator.storage.history.get(record.handleId))?.error, error);
-          assert.deepEqual((yield* storage.state()).deferredReferences, reports);
+          assert.deepEqual((yield* storage.state()).deferredReferences, []);
+          assert.deepEqual(
+            (yield* storage.state()).retainedResolution?.deferredReferences,
+            reports,
+          );
         }).pipe(Effect.provide(fixtures())),
     );
 
@@ -3120,49 +2681,37 @@ describe("Project Sessions domain", () => {
       },
     );
 
-    it.effect(
-      "does not wait for a committing handoff, duplicate its report, or discard it on retry",
-      () =>
-        Effect.gen(function* () {
-          const { coordinator, record } = yield* seedWorker();
-          const storage = yield* SessionFamilyStorage;
-          const started = yield* Deferred.make<void>();
-          const finish = yield* Deferred.make<void>();
-          const delivery = yield* deliverCompletion(record.handleId).pipe(
-            Effect.provideService(SessionFamilyStorage, {
-              ...storage,
-              deferReferenceNotice: (...args) =>
-                Deferred.succeed(started, undefined).pipe(
-                  Effect.andThen(Deferred.await(finish)),
-                  Effect.andThen(storage.deferReferenceNotice(...args)),
-                ),
-            }),
-            Effect.forkChild,
-          );
-          yield* Deferred.await(started);
-          const duplicate = yield* deliverCompletion(record.handleId).pipe(Effect.forkChild);
-          assert.match(
-            (yield* resolve().pipe(Effect.flip)).message,
-            /report handoff is committing/,
-          );
-          assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, false);
-          assert.deepEqual(yield* coordinator.storage.history.list(), []);
-          yield* Deferred.succeed(finish, undefined);
-          yield* Fiber.join(delivery);
-          yield* Fiber.join(duplicate);
-          const reports = (yield* storage.state()).deferredReferences;
-          assert.deepEqual(
-            reports?.map((item) => item.id),
-            [record.completionId],
-          );
-          yield* resolve();
-          assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, true);
-          assert.deepEqual((yield* storage.state()).deferredReferences, reports);
-          assert.equal(
-            (yield* coordinator.storage.history.get(record.handleId))?.status,
-            "complete",
-          );
-        }).pipe(Effect.provide(fixtures())),
+    it.effect("parks an in-flight worker handoff without joining delivery or replaying it", () =>
+      Effect.gen(function* () {
+        const { coordinator, record } = yield* seedWorker();
+        const storage = yield* SessionFamilyStorage;
+        const started = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        const delivery = yield* deliverCompletion(record.handleId).pipe(
+          Effect.provideService(SessionFamilyStorage, {
+            ...storage,
+            deferReferenceNotice: (...args) =>
+              Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Deferred.await(finish)),
+                Effect.andThen(storage.deferReferenceNotice(...args)),
+              ),
+          }),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(started);
+        yield* resolve();
+        assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, true);
+        yield* projectSessionLifecycle.restore(target);
+        yield* Deferred.succeed(finish, undefined);
+        yield* Fiber.join(delivery);
+        const state = yield* storage.state();
+        assert.deepEqual(state.deferredReferences ?? [], []);
+        assert.deepEqual(
+          state.retainedResolution?.deferredReferences.map((item) => item.id),
+          [record.completionId],
+        );
+        assert.equal((yield* coordinator.storage.history.get(record.handleId))?.status, "complete");
+      }).pipe(Effect.provide(fixtures())),
     );
 
     it.effect.each(["history write", "checkpoint removal"] as const)(
@@ -3171,8 +2720,6 @@ describe("Project Sessions domain", () => {
         Effect.gen(function* () {
           const { coordinator, record } = yield* seedWorker();
           const storage = yield* SessionFamilyStorage;
-          const strict = yield* assertParentIdle(target.sessionId).pipe(Effect.flip);
-          assert.match(strict.message, /outcome being delivered/);
           const fail = () =>
             Effect.fail(
               new SubagentError({ operation: "close", message: `injected ${stage} failure` }),
@@ -3210,39 +2757,6 @@ describe("Project Sessions domain", () => {
         }).pipe(Effect.provide(fixtures())),
     );
   });
-
-  it.effect("refuses an undelivered family outcome before committing", () =>
-    Effect.gen(function* () {
-      const storage = yield* SessionFamilyStorage;
-      const state = yield* storage.state();
-      const failure = yield* projectSessionLifecycle.resolve({ sessionId: "parent" }).pipe(
-        Effect.provideService(SessionFamilyStorage, {
-          ...storage,
-          state: () =>
-            Effect.succeed({
-              ...state,
-              turns: [
-                {
-                  sessionId: "child",
-                  senderSessionId: "parent",
-                  turnId: "turn",
-                  threadId: "nested-family",
-                  requestMessageId: "request",
-                  reported: false,
-                },
-              ],
-            }),
-        }),
-        Effect.flip,
-      );
-      assert.ok(failure instanceof ResolutionRejected);
-      assert.deepEqual(failure.sessionIds, nestedFamilyIds);
-      assert.equal(
-        (yield* projectSessionMetadata.inspect({ sessionId: "parent" })).resolved,
-        false,
-      );
-    }).pipe(Effect.provide(makeLayer(undefined, { family: nestedFamily }))),
-  );
 
   it.effect(
     "projects metadata-only resolution into both catalog lanes while Pi files stay discoverable",
@@ -3511,27 +3025,17 @@ describe("Project Sessions domain", () => {
     }).pipe(Effect.provide(makeLayer(undefined, { family: nestedFamily }))),
   );
 
-  it.effect("checks descendant activity before changing the root authority", () =>
+  it.effect("does not use projected pending state as a descendant Resolve gate", () =>
     Effect.gen(function* () {
       const sessions = yield* CakeSessionRuntimes;
-      for (const status of [
-        { streaming: true, pending: false, persisted: true },
-        { streaming: false, pending: true, persisted: true },
-      ]) {
-        const failure = yield* projectSessionLifecycle.resolve({ sessionId: "parent" }).pipe(
-          Effect.provideService(CakeSessionRuntimes, {
-            ...sessions,
-            currentStatus: (target) =>
-              Effect.succeed(target.sessionId === "grandchild" ? status : undefined),
-          }),
-          Effect.flip,
-        );
-        assert.ok(failure instanceof ResolutionRejected);
-        assert.deepEqual(failure.sessionIds, ["grandchild"]);
-        assert.match(failure.message, /turn is active or input is pending/);
-        for (const id of nestedFamilyIds)
-          assert.equal((yield* projectSessionMetadata.inspect({ sessionId: id })).resolved, false);
-      }
+      yield* projectSessionLifecycle.resolve({ sessionId: "parent" }).pipe(
+        Effect.provideService(CakeSessionRuntimes, {
+          ...sessions,
+          currentStatus: () => Effect.succeed({ streaming: false, pending: true, persisted: true }),
+        }),
+      );
+      for (const id of nestedFamilyIds)
+        assert.equal((yield* projectSessionMetadata.inspect({ sessionId: id })).resolved, true);
     }).pipe(Effect.provide(makeLayer(undefined, { family: nestedFamily }))),
   );
 
@@ -3743,7 +3247,7 @@ describe("Project Sessions domain", () => {
   );
 
   it.effect(
-    "UI resolve completes linked to-dos and cancels passive context without agent turns; restore reopens automatic completion",
+    "UI resolve completes linked to-dos and parks passive context without waking work; restore reopens automatic completion",
     () => {
       const transitions: string[] = [];
       return Effect.gen(function* () {
@@ -3805,9 +3309,11 @@ describe("Project Sessions domain", () => {
           ),
         );
         assert.deepEqual(transitions, ["resolve:session-1", "restore:session-1"]);
-        assert.equal((yield* storage.state()).boardDeliveries?.[0]?.status, "canceled");
-        assert.equal((yield* storage.state()).passiveNotices?.[0]?.text, "");
-        assert.equal((yield* storage.state()).passiveNotices?.[0]?.delivered, true);
+        const state = yield* storage.state();
+        assert.equal(state.boardDeliveries?.[0]?.status, "retired");
+        assert.deepEqual(state.passiveNotices, []);
+        assert.equal(state.retainedResolution?.passiveNotices[0]?.text, "Optional review.");
+        assert.notEqual(state.retainedResolution?.passiveNotices[0]?.delivered, true);
       }).pipe(
         Effect.provide(
           Layer.merge(
@@ -4003,11 +3509,7 @@ describe("Project Sessions domain", () => {
     ),
   );
 
-  it.effect.each([
-    { streaming: true, pending: false, persisted: true },
-    { streaming: false, pending: true, persisted: true },
-    { streaming: false, pending: false, persisted: false },
-  ])("human Done exposes lifecycle blockers and leaves linked work open (%j)", (status) =>
+  it.effect("human Done exposes active work and leaves linked work open", () =>
     Effect.gen(function* () {
       const item = yield* projectTodos.create("/project", {
         title: "Blocked",
@@ -4021,11 +3523,18 @@ describe("Project Sessions domain", () => {
       }).pipe(
         Effect.provideService(CakeSessionRuntimes, {
           ...sessions,
-          currentStatus: () => Effect.succeed(status),
+          prepareResolution: () =>
+            Effect.fail(
+              new SessionRuntimeError({
+                operation: "prepareResolution",
+                reason: "resolution-blocked",
+                message: "Work is still active",
+              }),
+            ),
         }),
         Effect.flip,
       );
-      assert.match(failure.message, /active|pending|empty/);
+      assert.match(failure.message, /active/);
       assert.equal((yield* projectTodos.read("/project", item.id)).state, "open");
       assert.equal(
         (yield* projectSessionMetadata.lookup({ sessionId: "session-1" })).resolved,
@@ -4065,12 +3574,16 @@ describe("Project Sessions domain", () => {
         const failure = yield* projectTodoHandlers["projectTodos.mutateUser"](request).pipe(
           Effect.provideService(CakeSessionRuntimes, {
             ...sessions,
-            currentStatus: ({ sessionId }) =>
-              Effect.succeed({
-                streaming: sessionId === "session-2",
-                pending: false,
-                persisted: true,
-              }),
+            prepareResolution: (targets) =>
+              targets.some((target) => target.sessionId === "session-2")
+                ? Effect.fail(
+                    new SessionRuntimeError({
+                      operation: "prepareResolution",
+                      reason: "resolution-blocked",
+                      message: "Work is still active",
+                    }),
+                  )
+                : sessions.prepareResolution(targets),
           }),
           Effect.flip,
         );
@@ -4188,12 +3701,16 @@ describe("Project Sessions domain", () => {
         }).pipe(
           Effect.provideService(CakeSessionRuntimes, {
             ...sessions,
-            currentStatus: ({ sessionId }) =>
-              Effect.succeed({
-                streaming: sessionId === "session-1",
-                pending: false,
-                persisted: true,
-              }),
+            prepareResolution: (targets) =>
+              targets.some((target) => target.sessionId === "session-1")
+                ? Effect.fail(
+                    new SessionRuntimeError({
+                      operation: "prepareResolution",
+                      reason: "resolution-blocked",
+                      message: "Child work is active",
+                    }),
+                  )
+                : sessions.prepareResolution(targets),
           }),
           Effect.flip,
         );

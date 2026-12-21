@@ -565,6 +565,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
           latestTurnOutcome,
           ...completion,
           streaming,
+          writing: shared.executions.size > 0 || shared.runtime.writing?.() === true,
           ...(streaming && shared.activityTiming.startedAt !== undefined
             ? { workingStartedAt: shared.activityTiming.startedAt }
             : null),

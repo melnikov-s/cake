@@ -176,15 +176,14 @@ export const SessionListItem = observer(function SessionListItem({
     Boolean(session.familyParentSessionId) && session.familyParentSessionId !== session.sessionId;
   // The recursive navigator supplies its own indentation; keep its avatar column fixed.
   const indentFamilyChild = isFamilyChild && session.familyDepth !== 0;
-  const canResolve =
-    !isFamilyChild &&
-    Boolean(onResolve) &&
-    (session.draft || resolved || !isActiveSessionActivity(activity));
+  // Status badges include inherited and projected activity. Only the backend can
+  // distinguish an executing turn from queued input at the point of Resolve.
+  const canResolve = !isFamilyChild && Boolean(onResolve);
   const familyResolveHint =
     !resolved &&
     !session.draft &&
     (isFamilyParent || session.familyParentSessionId === session.sessionId)
-      ? "Resolve the family and cancel any requests paused by Stop. Resume them first to keep working."
+      ? "Resolve this family when no session is working. Pending inputs won’t run on restore."
       : undefined;
   const canSetLabels = !session.draft && !resolved && Boolean(onSetLabels);
   const branch = session.draft

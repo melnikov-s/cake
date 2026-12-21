@@ -108,8 +108,8 @@ export function createSessionRuntimeHandle(input: {
   const checkExecution = (options.checkExecution ?? Effect.void).pipe(
     sessionError("admitExecution"),
   );
-  // Reserve only the start under queueEdits. Holding it until a response ends would
-  // block Resolve from signaling Stop. Track the native promise even if IPC disconnects.
+  // Reserve only the start under queueEdits. Track the native promise so activity
+  // stays visible to Resolve even after IPC disconnects.
   const execute = Effect.fn("CakeSessionRuntimes.execute")(function* <A>(
     operation: string,
     evaluate: (runtime: CakeSessionRuntime) => Promise<A>,
@@ -472,6 +472,7 @@ export function createSessionRuntimeHandle(input: {
     // cancellation of accepted work, not a failure of the session.
     const run = Effect.tryPromise({
       try: () => {
+        retained.startingInputs.delete(turnId);
         return paused && retained.runtime.restoreInput
           ? retained.runtime.restoreInput(
               recovered ?? {
@@ -577,9 +578,15 @@ export function createSessionRuntimeHandle(input: {
           delivery,
         });
         retained.runs.set(turnId, finished);
+        retained.startingInputs.add(turnId);
         yield* run.pipe(
           Effect.ensuring(Deferred.succeed(finished, undefined)),
-          Effect.ensuring(Effect.sync(() => retained.runs.delete(turnId))),
+          Effect.ensuring(
+            Effect.sync(() => {
+              retained.startingInputs.delete(turnId);
+              retained.runs.delete(turnId);
+            }),
+          ),
           Effect.forkIn(layerScope),
         );
         yield* announceActivity;

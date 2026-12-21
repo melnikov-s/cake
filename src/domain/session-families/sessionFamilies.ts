@@ -22,6 +22,7 @@ export const initialize = Effect.fn("SessionFamilies.initialize")(function* <E, 
   const initial = yield* storage.state();
   const protectedSessions = new Set([
     ...initial.turns.map((turn) => turn.sessionId),
+    ...(initial.retainedResolution?.turns ?? []).map((turn) => turn.sessionId),
     ...(initial.pendingWithdrawals ?? []),
   ]);
   const candidates = new Map<string, Array<{ child: SessionFamilyChild; familyId: string }>>();

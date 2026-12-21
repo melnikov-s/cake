@@ -251,12 +251,24 @@ ready work, with merge suggestions only for ready isolated sessions. `sessions.c
 pages pending/deferred records; update changes only decision metadata, never executes actions
 or rearms notices.
 
-Resolution closes decisions in the same transition: every resolution entry point (auto-merge,
-`worktrees.merge-and-resolve`, `sessions.resolve`, to-do Done) commits through one archive step
-that marks every pending/deferred completion of the resolved sessions (a family resolves all its
-members) `handled` and drops its digest line. The auto-merge outcome line remains. Restoring
-(`resolved: false`) deliberately does not reopen them: they asked about work that already landed
-or was settled; new work after the restore reports again with fresh decisions.
+Sidebar Resolve, `sessions.resolve`, fork-and-resolve, to-do Done, working-directory Resolve,
+merge-and-resolve and auto-merge all use the same Project Session resolution authority. Only
+executing work in the target, a Session Family descendant, or a private worker blocks Resolve.
+Resolve never issues Stop. Queue contents, incomplete handoffs and open review decisions do not
+veto the archive. Only the family root may move the family; Git landing and checkout retirement
+still have their separate admission and safety checks.
+
+Resolve fences turn admission and automatic delivery, then parks queue inputs and pending
+handoffs durably before withdrawing runnable copies. Pi keeps original transcript evidence;
+withdrawn drafts, including attachments and commands, remain in the recovery journal, and
+parked delivery records keep their original payloads without a delivered receipt. The write-ahead
+fence prevents restart from replaying a partially withdrawn queue. If a write fails before the
+archive commits, retry Resolve. The family root archive commits the whole family; restore does
+not make parked work runnable again.
+
+The archive also closes pending/deferred completion decisions for the resolved sessions as
+`handled`. That closes the decision, not its message delivery. Restoring does not reopen those
+decisions; new work reports with fresh identities. The auto-merge outcome line remains.
 
 A report reaches its recipient once per exact source message, not once per request turn. One Pi
 answer can settle several request turns consumed into the same run (for example an assignment

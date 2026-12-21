@@ -59,6 +59,8 @@ export interface SubagentHandleState {
   readonly status: SubagentStatus;
   readonly activityRevision: number;
   readonly streaming: boolean;
+  /** The worker is admitting an actual turn, before the runtime can report it. */
+  readonly dispatching?: boolean;
   readonly parts: ReadonlyArray<Schema.Schema.Type<typeof Schema.Json>>;
   readonly usage?: Schema.Schema.Type<typeof Schema.Json>;
   readonly error?: string;
@@ -71,6 +73,8 @@ export interface SubagentHandleState {
 export interface SubagentCoordinatorState {
   readonly revision: number;
   readonly handles: ReadonlyMap<SubagentHandleId, SubagentHandleState>;
+  /** Prevents worker admission while the owning session's Resolve commits. */
+  readonly resolvingParents?: ReadonlySet<string>;
   /** Identity changes only when a parent's live or saved metadata may have changed. */
   readonly metadataChange?: { readonly parentSessionId: string };
 }

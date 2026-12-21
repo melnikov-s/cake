@@ -42,6 +42,7 @@ import {
 } from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
+import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { AutomationConfiguration } from "../../services/automations/AutomationConfiguration";
 import { OptMemory } from "../../services/opt-memory/OptMemory";
@@ -105,29 +106,66 @@ export const runForSession = Effect.fn("Automations.runForSession")(function* (s
   return run;
 });
 
+const transitionArchive = Effect.fn("Automations.transitionArchive")(function* (
+  run: AutomationRun,
+  resolved: boolean,
+) {
+  const { sessionId } = run;
+  const sessions = yield* CakeSessionRuntimes;
+  const archive = yield* SessionArchiveStorage;
+  const families = yield* SessionFamilyStorage;
+  const location = archiveLocation(run);
+  const alreadyResolved = (yield* archive
+    .recordedResolvedIds(location)
+    .pipe(asError("resolve"))).has(sessionId);
+  const prepared =
+    resolved && !alreadyResolved
+      ? yield* sessions
+          .prepareResolution([{ ...run, direct: true, profile: "AutomationSession" }])
+          .pipe(
+            Effect.mapError((cause) =>
+              automationError(
+                "resolve",
+                cause.message,
+                cause.reason === "resolution-blocked" ? "invalid-state" : "unavailable",
+              ),
+            ),
+          )
+      : undefined;
+  yield* families
+    .withMemberLock(
+      sessionId,
+      Effect.gen(function* () {
+        const current = (yield* archive.recordedResolvedIds(location)).has(sessionId);
+        if (resolved && !current) {
+          if (!prepared)
+            return yield* automationError(
+              "resolve",
+              "The session was restored during Resolve. Retry Resolve.",
+              "invalid-state",
+            );
+          yield* prepared.withdraw(families.fenceResolution([sessionId], true));
+          yield* archive.resolve(sessionId, location);
+        }
+        if (
+          (resolved || current) &&
+          (yield* families.state()).pendingWithdrawals?.includes(sessionId)
+        )
+          yield* families.fenceResolution([sessionId], false);
+        if (!resolved) yield* archive.restore(sessionId, location);
+      }).pipe(Effect.uninterruptible),
+    )
+    .pipe(asError("resolve"));
+}, Effect.scoped);
+
 export const setResolved = Effect.fn("Automations.setResolved")(function* (
   sessionId: string,
   resolved: boolean,
 ) {
   const run = yield* runForSession(sessionId);
-  const sessions = yield* CakeSessionRuntimes;
-  const status = yield* sessions.currentStatus(run);
-  if (
-    status?.streaming ||
-    (yield* sessions.currentTurnIds(run)).length > 0 ||
-    (resolved && run.status._tag === "running")
-  )
-    return yield* automationError(
-      "resolve",
-      "Stop the running session before resolving it.",
-      "invalid-state",
-    );
-  const archive = yield* SessionArchiveStorage;
-  yield* (
-    resolved
-      ? archive.resolve(sessionId, archiveLocation(run))
-      : archive.restore(sessionId, archiveLocation(run))
-  ).pipe(asError("resolve"));
+  yield* transitionArchive(run, resolved);
+  if (resolved && run.status._tag === "running")
+    yield* settle(run.id, "aborted", "Pending work was set aside by Resolve.");
   yield* (yield* AutomationRecords).refresh();
 });
 
@@ -187,18 +225,17 @@ export const settle = Effect.fn("Automations.settle")(function* (
   const occurrence =
     settled?.occurrence ??
     records.snapshot().occurrences.find((item) => item.id === completedRun.occurrenceId);
-  const sessions = yield* CakeSessionRuntimes;
   if (
     completedRun.status._tag === "completed" &&
     outcome === "complete" &&
-    occurrence?.definition.completion === "auto-resolve" &&
-    !(yield* sessions.currentStatus(completedRun))?.streaming &&
-    (yield* sessions.currentTurnIds(completedRun)).length === 0
-  ) {
-    yield* (yield* SessionArchiveStorage)
-      .resolve(completedRun.sessionId, archiveLocation(completedRun))
-      .pipe(asError("autoResolve"));
-  }
+    occurrence?.definition.completion === "auto-resolve"
+  )
+    yield* transitionArchive(completedRun, true).pipe(
+      Effect.catchIf(
+        (error) => error.code === "invalid-state",
+        () => Effect.void,
+      ),
+    );
   yield* records.refresh();
   yield* drain(completedRun.automationId);
 });
@@ -215,25 +252,32 @@ const acquireOptions = Effect.fn("Automations.acquireOptions")(function* (
   yield* resolveContext(run.context);
   const configuration = yield* ProjectSessionConfiguration;
   const archive = yield* SessionArchiveStorage;
+  const families = yield* SessionFamilyStorage;
   const services = yield* Effect.context<AutomationRunServices>();
   const refresh = records.refresh();
+  const assertAdmission = Effect.gen(function* () {
+    const ids = yield* archive.recordedResolvedIds(archiveLocation(run)).pipe(asError("admit"));
+    if (
+      ids.has(run.sessionId) ||
+      (yield* families.state().pipe(asError("admit"))).pendingWithdrawals?.includes(run.sessionId)
+    )
+      return yield* automationError(
+        "admit",
+        "Restore the session or retry its unfinished Resolve before continuing.",
+        "invalid-state",
+      );
+  });
   const lifecycle = {
     profile: { _tag: "AutomationSession" },
+    checkExecution: families.withMemberLock(run.sessionId, assertAdmission),
     admitTurn: (_input, accept) =>
-      Effect.gen(function* () {
-        const ids = yield* archive.recordedResolvedIds(archiveLocation(run)).pipe(asError("admit"));
-        if (ids.has(run.sessionId))
-          return yield* automationError(
-            "admit",
-            "Restore this resolved automation session before continuing it.",
-            "invalid-state",
-          );
-        yield* accept;
-      }),
+      families.withMemberLock(run.sessionId, assertAdmission.pipe(Effect.andThen(accept))),
     onSessionChanged: refresh,
     onTurnActivityChanged: refresh,
     onTurnSettled: (event) =>
-      settle(run.id, event.outcome, event.message).pipe(Effect.provide(services)),
+      event.withdrawnByResolve
+        ? Effect.void
+        : settle(run.id, event.outcome, event.message).pipe(Effect.provide(services)),
   } satisfies Omit<CakeSessionRuntimeAcquireOptions, "runtime">;
   const identity = {
     initialConfiguration: newSession ? occurrence.definition.task.configuration : undefined,

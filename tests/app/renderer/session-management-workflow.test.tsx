@@ -373,7 +373,7 @@ describe("Session management workflow", () => {
     const refusal = new ResolutionRejected({
       operation: "resolve",
       sessionIds: ["parent", "child"],
-      message: "Session child has an undelivered result. Check delivery to parent.",
+      message: "Session child: work is still active. Wait for it to finish before resolving.",
     });
     const resolve = vi.fn<Client["projectSessions"]["resolve"]>(async () => {
       throw new ClientError(
@@ -681,9 +681,11 @@ describe("Session management workflow", () => {
     expect(region().getByText("Family child")).toBeDefined();
     expect(region().queryByRole("button", { name: "Resolve Family child" })).toBeNull();
     const button = region().getByRole("button", { name: "Resolve Family parent" });
-    expect(button.getAttribute("aria-description")).toContain("cancel any requests paused by Stop");
+    expect(button.getAttribute("aria-description")).toContain(
+      "Pending inputs won’t run on restore",
+    );
     await fixture.user.hover(button);
-    expect(await screen.findByText(/Resume them first to keep working/)).toBeDefined();
+    expect(await screen.findByText(/Pending inputs won’t run on restore/)).toBeDefined();
     await fixture.user.click(button);
     expect(region().queryByText("Family parent")).toBeNull();
     expect(region().queryByText("Family child")).toBeNull();

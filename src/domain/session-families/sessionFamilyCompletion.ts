@@ -330,6 +330,14 @@ const deliverOutcome = Effect.fn("SessionFamilies.deliverOutcome")(function* (
       // keeps its existing report obligation until idle, not a second input queue.
       const busy = snapshot.streaming || active.length > 0 || queuedMessages.length > 0;
       if (snapshot.queuePaused || (busy && !supportsDelivery(snapshot, "queue"))) return;
+      // Resolve can park a handoff while a slow recipient is being inspected.
+      // Do not retry or submit work from that stale delivery pass.
+      if (
+        !(yield* storage.state()).turns.some(
+          (item) => item.turnId === turn.turnId && !item.reported,
+        )
+      )
+        return;
       const deliveryTurnId = yield* sender.submit({
         turnId: messageId,
         delivery: busy ? "follow-up" : "prompt",

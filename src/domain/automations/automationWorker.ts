@@ -6,6 +6,8 @@ import type {
 import { AutomationRecords } from "../../services/automations/AutomationRecords";
 import { AutomationEvents } from "../../services/automations/AutomationEvents";
 import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoveryStorage";
+import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
+import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { matchesEvent } from "./automationPolicy";
 import { acquireSession, drain, settle, startRun, trigger } from "./automationRuns";
@@ -79,8 +81,21 @@ export const recover = Effect.fn("Automations.recover")(function* () {
   const records = yield* AutomationRecords;
   const recovery = yield* RuntimeRecoveryStorage;
   const sessions = yield* CakeSessionRuntimes;
+  const archive = yield* SessionArchiveStorage;
+  const fenced = new Set((yield* (yield* SessionFamilyStorage).state()).pendingWithdrawals);
   for (const run of records.snapshot().runs) {
     const result = yield* Effect.gen(function* () {
+      const resolved = yield* archive.recordedResolvedIds({
+        cwd: run.workingDirectory,
+        activeRoot: run.sessionDirectory,
+        resolvedRoot: run.sessionDirectory,
+        direct: true,
+      });
+      if (resolved.has(run.sessionId)) {
+        if (run.status._tag === "running") yield* settle(run.id, "aborted", "Session resolved.");
+        return;
+      }
+      if (fenced.has(run.sessionId)) return;
       const receipt = yield* recovery.get(run.sessionId);
       const webhook = records
         .snapshot()

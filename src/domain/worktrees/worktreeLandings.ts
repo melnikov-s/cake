@@ -265,10 +265,7 @@ const completeLanding = Effect.fn("WorktreeLandings.completeLanding")(function* 
         const result = yield* measureLanding(
           operation.operationId,
           "resolution-cleanup",
-          completion.resolveWorkingDirectory(
-            operation.workspacePath,
-            automatic ? operation.sessionId : undefined,
-          ),
+          completion.resolveWorkingDirectory(operation.workspacePath),
         ).pipe(Effect.result);
         if (result._tag === "Failure") {
           completed = {
@@ -1157,10 +1154,8 @@ export const inspect = Effect.fn("WorktreeLandings.inspect")(function* (input: {
     (!existing || isTerminal(existing)) &&
     (!status || (!gitBlocked(status) && status.aheadCount === 0))
   ) {
-    const receipt = durableRecord.automaticLandingReceipt;
     const result = yield* (yield* WorktreeLandingCompletion).resolveWorkingDirectory(
       input.workspacePath,
-      receipt?.resolutionAuthorized ? receipt.sessionId : undefined,
     );
     if (result.failures.length > 0)
       return yield* new WorktreeLandingError({

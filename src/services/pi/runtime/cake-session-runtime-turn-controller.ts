@@ -27,6 +27,7 @@ import {
 } from "./turn-input-presentation";
 
 import type { IdleCompactionResult } from "../../../contracts/project-sessions/session-compaction";
+import type { RuntimeRecoveryInput } from "../../storage/RuntimeRecoveryStorage";
 
 interface TurnRecoveryHooks {
   readonly onUserInput: () => void;
@@ -39,6 +40,10 @@ export interface CakeSessionRuntimeTurnController {
   readonly queuePaused: () => boolean;
   readonly setQueuePaused: (paused: boolean) => Promise<void>;
   readonly queueChanged: () => void;
+  readonly reserveResolutionQueue: () => {
+    readonly inputs: readonly RuntimeRecoveryInput[];
+    readonly release: () => void;
+  };
   readonly handoffActive: () => boolean;
   readonly idleCompactionActive: () => boolean;
   readonly toolPruningActive: () => boolean;
@@ -283,7 +288,13 @@ export function createCakeSessionRuntimeTurnController(input: {
   // Delivers messages that were submitted while compaction held the session.
   // Pi's prompt operation atomically starts an idle session or applies the
   // requested queue policy if a run is active.
+  let resolutionReserved = false;
+  let flushAfterResolutionReservation = false;
   const flushCompactionQueue = async () => {
+    if (resolutionReserved) {
+      flushAfterResolutionReservation = true;
+      return;
+    }
     if (
       input.isDisposed() ||
       pausedAfterRestart ||
@@ -1369,6 +1380,32 @@ export function createCakeSessionRuntimeTurnController(input: {
           ...queued.followUp,
           ...compactionQueue.map((message) => message.text),
         ],
+      };
+    },
+    reserveResolutionQueue() {
+      const queues = queuedForStop();
+      const inputs = (["steering", "follow-up"] as const).flatMap((lane) =>
+        queues[lane].map((item): RuntimeRecoveryInput => {
+          const internal = item.turnId ? turnCompletions.internalInputById(item.turnId) : undefined;
+          return {
+            turnId: item.turnId ?? item.itemId,
+            text: item.text,
+            attachments: item.attachments,
+            markdown: item.renderUserMessageAsMarkdown ?? false,
+            delivery: lane === "steering" ? "steer" : "follow-up",
+            ...(internal ? { internal } : null),
+          };
+        }),
+      );
+      resolutionReserved = true;
+      return {
+        inputs,
+        release: () => {
+          resolutionReserved = false;
+          if (!flushAfterResolutionReservation) return;
+          flushAfterResolutionReservation = false;
+          void flushCompactionQueue();
+        },
       };
     },
     pendingRecoveryInputs() {

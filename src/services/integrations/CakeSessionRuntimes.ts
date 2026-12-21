@@ -7,10 +7,7 @@ import type { ProjectChatTopic } from "../../contracts/cake-chats/project-chat-t
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import type { InternalInput } from "../../contracts/conversations/internal-input";
 import type { IdleCompactionResult } from "../../contracts/project-sessions/session-compaction";
-import type {
-  RuntimeRecoveryInput,
-  RuntimeRecoveryRecord,
-} from "../storage/RuntimeRecoveryStorage";
+import type { RuntimeRecoveryInput } from "../storage/RuntimeRecoveryStorage";
 import type { SessionFileSnapshot } from "../storage/session-files";
 import type { CakeOperationOptions } from "../../contracts/agent/cake-operation-options";
 import type { CakeOperationInvocation } from "../../contracts/agent/cake-operation";
@@ -358,6 +355,10 @@ export interface CakeSessionHandle {
   ) => Effect.Effect<void, SessionRuntimeError>;
 }
 
+export type SessionResolutionTarget = SessionRuntimeTarget & {
+  readonly profile?: "ProjectSession" | "AutomationSession" | "SubagentSession";
+};
+
 export interface CakeSessionRuntimeStatus {
   /** Start of the current accepted/executing stretch, not transcript modification time. */
   readonly workingStartedAt?: number;
@@ -365,6 +366,8 @@ export interface CakeSessionRuntimeStatus {
   readonly latestTurnOutcome?: "complete" | "failed" | "aborted";
   readonly lastCompletedAt?: number;
   readonly streaming: boolean;
+  /** Native command, cleanup, or other work can still own the session after streaming stops. */
+  readonly writing?: boolean;
   readonly pending: boolean;
   readonly persisted: boolean;
 }
@@ -426,12 +429,10 @@ export class CakeSessionRuntimes extends Context.Service<
     readonly currentStatus: (
       target: Pick<SessionRuntimeTarget, "workingDirectory" | "sessionId" | "sessionDirectory">,
     ) => Effect.Effect<CakeSessionRuntimeStatus | undefined>;
-    /** Lease existing runtimes and fence their queues through the caller's archive commit.
-     * Join Stop outside the family lock; withdraw only after rechecking authority under it. */
-    readonly prepareResolution: (targets: readonly SessionRuntimeTarget[]) => Effect.Effect<
+    /** Check actual runtime work and freeze idle native queues through the archive commit.
+     * Withdraw under the caller's family admission lock; never signal Stop. */
+    readonly prepareResolution: (targets: readonly SessionResolutionTarget[]) => Effect.Effect<
       {
-        readonly records: readonly RuntimeRecoveryRecord[];
-        readonly verifiedQueues: ReadonlySet<string>;
         readonly withdraw: <E>(
           authorize: Effect.Effect<void, E>,
         ) => Effect.Effect<void, E | SessionRuntimeError>;

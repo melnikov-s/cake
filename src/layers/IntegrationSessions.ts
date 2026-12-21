@@ -281,27 +281,82 @@ export const IntegrationSessionsLive = Layer.effect(
       forgetRecovery: native.forgetRecovery,
       prepareResolution: Effect.fn("Integrations.prepareResolution")(function* (targets) {
         const pi: Target[] = [];
+        const owners: { target: Target; session: OpenSession; live: boolean }[] = [];
         for (const target of targets) {
           const row = yield* storage
             .get(target.sessionId)
             .pipe(Effect.mapError((error) => runtimeError("prepareResolution", error)));
-          if (!row || row.integration === "pi") pi.push(target);
-          else {
-            // An integration's private queue is not a Pi journal. Never cancel a different owner.
-            const owner = active(target);
-            if (
-              row.pendingTurns?.length ||
-              owner?.active().length ||
-              owner?.status().pending ||
-              owner?.status().streaming
-            )
-              return yield* runtimeError(
-                "prepareResolution",
-                `Session ${target.sessionId}: stop ${row.integration} and finish its pending inputs before resolving.`,
-              );
+          if (!row || row.integration === "pi") {
+            pi.push(target);
+            continue;
+          }
+          if (
+            row.deleted ||
+            row.workingDirectory !== target.workingDirectory ||
+            row.sessionDirectory !== target.sessionDirectory
+          )
+            return yield* runtimeError(
+              "prepareResolution",
+              "Session binding or workspace mismatch",
+            );
+          const current = active(target);
+          if (current) {
+            yield* current.assertIdleForResolution();
+            yield* current.reserveResolution();
+            owners.push({ target, session: current, live: true });
+          } else {
+            const integration = yield* registry
+              .get(row.integration)
+              .pipe(Effect.mapError((cause) => runtimeError("prepareResolution", cause)));
+            // Observe/drain a disconnected owner's native queue, without recovering
+            // host work, granting tools, or installing a replacement live owner.
+            const options: CakeSessionRuntimeAcquireOptions = {
+              profile: { _tag: target.profile ?? "ProjectSession" },
+              runtime: {
+                sessionId: target.sessionId,
+                cwd: row.workingDirectory,
+                sessionDir: row.sessionDirectory,
+                agentDir: row.sessionDirectory,
+                reportOnly: true,
+                requestUi: async () => undefined,
+                ...(row.configuration ? { initialConfiguration: row.configuration } : null),
+              },
+            };
+            const host = yield* makeIntegrationHost(options, integration).pipe(
+              Effect.mapError((cause) => runtimeError("prepareResolution", cause)),
+            );
+            const session = yield* openIntegrationSession({
+              options,
+              host,
+              integration,
+              storage,
+              cleanupScope,
+              binding: {
+                sessionId: target.sessionId,
+                integrationId: row.integration,
+                nativeRef: row.nativeRef,
+              },
+            }).pipe(Effect.mapError((cause) => runtimeError("prepareResolution", cause)));
+            owners.push({ target, session, live: false });
           }
         }
-        return yield* native.prepareResolution(pi);
+        const nativeResolution = yield* native.prepareResolution(pi);
+        return {
+          withdraw: Effect.fn("Integrations.withdrawForResolution")(function* <E>(
+            authorize: Effect.Effect<void, E>,
+          ) {
+            for (const { target, session, live } of owners) {
+              if (active(target) !== (live ? session : undefined))
+                return yield* runtimeError(
+                  "prepareResolution",
+                  "The integration owner changed during Resolve. Retry Resolve.",
+                );
+              yield* session.assertIdleForResolution();
+            }
+            yield* nativeResolution.withdraw(authorize);
+            for (const { session } of owners) yield* session.withdrawForResolution();
+          }),
+        };
       }),
       currentModifiedAt: (target) =>
         storage.get(target.sessionId).pipe(

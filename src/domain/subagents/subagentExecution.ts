@@ -206,17 +206,28 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
   const coordinator = yield* SubagentCoordinator;
   yield* handle.inputAdmission.withPermit(
     Effect.gen(function* () {
-      const inputs = yield* SubscriptionRef.modify(
-        coordinator.state,
-        (state) =>
-          [
-            state.handles.get(handleId)?.recovery.pendingInputs ?? [],
-            updateHandle(state, handleId, (current) => ({
-              ...current,
-              status: "running",
-              activityRevision: current.activityRevision + 1,
-            })),
-          ] as const,
+      // Claim the runnable worker in the same state transition as the parent's
+      // Resolve fence. A queued worker may be retired without ever starting.
+      const inputs = yield* SubscriptionRef.changes(coordinator.state).pipe(
+        Stream.filter((state) => !state.resolvingParents?.has(handle.parentSessionId)),
+        Stream.mapEffect(() =>
+          SubscriptionRef.modify(coordinator.state, (state) =>
+            state.resolvingParents?.has(handle.parentSessionId)
+              ? ([undefined, state] as const)
+              : ([
+                  state.handles.get(handleId)?.recovery.pendingInputs ?? [],
+                  updateHandle(state, handleId, (current) => ({
+                    ...current,
+                    status: "running",
+                    dispatching: true,
+                    activityRevision: current.activityRevision + 1,
+                  })),
+                ] as const),
+          ),
+        ),
+        Stream.filter((inputs): inputs is readonly RuntimeRecoveryInput[] => inputs !== undefined),
+        Stream.runHead,
+        Effect.map(Option.getOrElse(() => [])),
       );
       const firstInput = inputs[0];
       const turnId = inputs.at(-1)?.turnId;
@@ -228,7 +239,9 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
       if (recovering) yield* runtimeHandle.recover(inputs).pipe(asError(delivery));
       else for (const input of inputs) yield* runtimeHandle.submit(input).pipe(asError(delivery));
       yield* Ref.set(target, Option.some(turnId));
-    }),
+    }).pipe(
+      Effect.ensuring(mutateHandle(handleId, (current) => ({ ...current, dispatching: false }))),
+    ),
   );
   // Queue removal also changes the accepted set: do not wait forever for a
   // canceled follow-up after the preceding turn has already settled.
@@ -401,6 +414,17 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         : undefined;
     const runtimeOptions: CakeSessionRuntimeAcquireOptions = {
       profile: { _tag: "SubagentSession" },
+      checkExecution: Effect.gen(function* () {
+        const state = yield* SubscriptionRef.get(coordinator.state);
+        if (
+          state.resolvingParents?.has(prepared.parent.parentSessionId) ||
+          !state.handles.has(handleId)
+        )
+          return yield* new SubagentError({
+            operation: "admit",
+            message: "The worker is not available for execution",
+          });
+      }),
       runtime: {
         initialConfiguration: {
           ...(prepared.resolvedModel.integration
@@ -583,13 +607,17 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
       const owned = [...state.handles.values()].filter(
         (item) => item.parentSessionId === prepared.parent.parentSessionId,
       ).length;
-      if (owned >= MAX_HANDLES_PER_PARENT) return [false, state] as const;
-      return [true, insertHandle(state, handle)] as const;
+      if (state.resolvingParents?.has(handle.parentSessionId)) return ["resolving", state] as const;
+      if (owned >= MAX_HANDLES_PER_PARENT) return ["capacity", state] as const;
+      return ["inserted", insertHandle(state, handle)] as const;
     });
-    if (!inserted)
+    if (inserted !== "inserted")
       return yield* new SubagentError({
         operation: "start",
-        message: `An agent may own at most ${MAX_HANDLES_PER_PARENT} subagent handles.`,
+        message:
+          inserted === "resolving"
+            ? "Cannot start a worker while its parent is resolving."
+            : `An agent may own at most ${MAX_HANDLES_PER_PARENT} subagent handles.`,
       });
     if (!lazy) yield* checkpoint(handleId);
     // Named once at admission; restored handles keep their saved title (or preview fallback).

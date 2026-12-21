@@ -8,7 +8,6 @@ export class WorktreeLandingCompletion extends Context.Service<
   {
     readonly resolveWorkingDirectory: (
       workingDirectory: string,
-      automaticSessionId?: string,
     ) => Effect.Effect<WorkingDirectoryResolutionResult, WorktreeLandingError>;
   }
 >()("cake/services/worktrees/WorktreeLandingCompletion") {}

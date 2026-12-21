@@ -224,149 +224,154 @@ describe("response retry and recovery", () => {
     expect(provider.requestCount()).toBe(priority ? 4 : 3);
   });
 
-  it.each(["Resolve", "Stop then Resolve"])(
-    "joins the real Pi tool before %s permits archival",
-    async (action) => {
-      const cwd = await createTemporaryDirectory();
-      vi.stubEnv("PI_CODING_AGENT_DIR", join(cwd, "agent"));
-      const started = Promise.withResolvers<void>();
-      const signaled = Promise.withResolvers<void>();
-      const cleanup = Promise.withResolvers<void>();
-      cleanupReleases.push(cleanup.resolve);
-      const provider = await registerFixtureProvider(cwd, (_, response) => {
-        response.writeHead(200, { "content-type": "text/event-stream" });
-        response.write(
-          sseChunk({
-            role: "assistant",
-            tool_calls: [
-              {
-                index: 0,
-                id: "hold",
-                type: "function",
-                function: { name: "held_tool", arguments: "{}" },
-              },
-            ],
-          }),
-        );
-        response.write(sseChunk({}, "tool_calls"));
-        response.end("data: [DONE]\n\n");
-      });
-      const sessionId = crypto.randomUUID();
-      const sessionDir = join(cwd, "sessions");
-      let file = "";
-      let finishedWriting = false;
-      const journal = () =>
-        makeRuntimeRecoveryStorageLive(join(cwd, "recovery")).pipe(
-          Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
-        );
-      const layer = makeCakeSessionRuntimesLayer({
-        sessionIds: () => Stream.empty,
-        catalog: () => Stream.empty,
-        catalogEntry: () => Effect.succeed(undefined),
-        inspect: () => Effect.succeed(undefined),
-        changelog: () => Effect.succeed(""),
-        createRuntime: (options) =>
-          Effect.promise(async () => {
-            const runtime = await createCakeSessionRuntime(options);
-            await runtime.setModel("fixture-provider", "fixture-model");
-            file = runtime.sessionFile;
-            return runtime;
-          }),
-      }).pipe(Layer.provideMerge(journal()));
-      await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const sessions = yield* CakeSessionRuntimes;
-            const handle = yield* sessions.acquire({
-              profile: { _tag: "ProjectSession" },
-              runtime: {
-                cwd,
-                sessionId,
-                sessionDir,
-                agentDir: join(cwd, "agent"),
-                newSession: true,
-                initialConfiguration: {
-                  provider: "fixture-provider",
-                  modelId: "fixture-model",
-                  thinkingLevel: "off",
-                  fastMode: false,
-                },
-                requestUi: async () => undefined,
-                customTools: [
-                  {
-                    name: "held_tool",
-                    label: "Held tool",
-                    description: "Hold cancellation until the test allows cleanup",
-                    parameters: Type.Object({}),
-                    async execute(_id, _args, signal) {
-                      signal?.addEventListener("abort", () => signaled.resolve(), { once: true });
-                      started.resolve();
-                      await cleanup.promise;
-                      await writeFile(join(cwd, "unmerged.txt"), "Last tool write");
-                      finishedWriting = true;
-                      return { content: [{ type: "text", text: "Finished cleanup" }], details: {} };
-                    },
-                  },
-                ],
-              },
-            });
-            const active = yield* handle.prompt("Original request");
-            yield* Effect.promise(() => started.promise);
-            const attachments = yield* Effect.gen(function* () {
-              return yield* (yield* TaskInputStorage).resolve(sessionId, [
-                { kind: "text", name: "notes.txt", text: "Attached notes" },
-              ]);
-            }).pipe(Effect.provide(makeTaskInputStorageLive(cwd)));
-            const queued = yield* handle.followUp("Unsent draft", attachments);
-            yield* handle.queueCommand("/toolprune");
-            const after = yield* handle.pendingMessages(true);
-            if (action !== "Resolve") yield* handle.abort({ by: "user" });
-            let archived = false;
-            const resolving = yield* Effect.gen(function* () {
-              const prepared = yield* sessions.prepareResolution([
-                { sessionId, workingDirectory: cwd, sessionDirectory: sessionDir },
-              ]);
-              expect(finishedWriting).toBe(true);
-              expect(after.items.map((item) => item.state)).toContain("command-queued");
-              expect(after.items.map((item) => item.inputId)).toContain(queued);
-              expect(prepared.records[0]?.inputs.map((item) => item.turnId)).toEqual([queued]);
-              yield* prepared.withdraw(Effect.void);
-              archived = true;
-            }).pipe(Effect.scoped, Effect.forkChild);
-            yield* Effect.promise(() => signaled.promise);
-            expect(archived).toBe(false);
-            cleanup.resolve();
-            yield* Fiber.join(resolving);
-            expect(archived).toBe(true);
-            expect(yield* Effect.promise(() => readFile(join(cwd, "unmerged.txt"), "utf8"))).toBe(
-              "Last tool write",
-            );
-            const record = yield* (yield* RuntimeRecoveryStorage).get(sessionId);
-            expect(record?.inputs).toEqual([]);
-            expect(record?.canceledInputIds).toEqual(expect.arrayContaining([active, queued]));
-            expect(record?.withdrawnInputs?.map((item) => item.text)).toEqual(["Unsent draft"]);
-            expect(yield* handle.listQueuedMessages()).toEqual({ steering: [], followUp: [] });
-            expect(provider.requestCount()).toBe(1);
-          }),
-        ).pipe(Effect.provide(layer)),
+  it("rejects Resolve while real Pi tools run or clean up, then retains the idle queue", async () => {
+    const cwd = await createTemporaryDirectory();
+    vi.stubEnv("PI_CODING_AGENT_DIR", join(cwd, "agent"));
+    const started = Promise.withResolvers<void>();
+    const signaled = Promise.withResolvers<void>();
+    const cleanup = Promise.withResolvers<void>();
+    cleanupReleases.push(cleanup.resolve);
+    const provider = await registerFixtureProvider(cwd, (_, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(
+        sseChunk({
+          role: "assistant",
+          tool_calls: [
+            {
+              index: 0,
+              id: "hold",
+              type: "function",
+              function: { name: "held_tool", arguments: "{}" },
+            },
+          ],
+        }),
       );
-      const saved = await Effect.runPromise(
+      response.write(sseChunk({}, "tool_calls"));
+      response.end("data: [DONE]\n\n");
+    });
+    const sessionId = crypto.randomUUID();
+    const sessionDir = join(cwd, "sessions");
+    let file = "";
+    let finishedWriting = false;
+    let joinStop: (() => Promise<void>) | undefined;
+    const journal = () =>
+      makeRuntimeRecoveryStorageLive(join(cwd, "recovery")).pipe(
+        Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+      );
+    const layer = makeCakeSessionRuntimesLayer({
+      sessionIds: () => Stream.empty,
+      catalog: () => Stream.empty,
+      catalogEntry: () => Effect.succeed(undefined),
+      inspect: () => Effect.succeed(undefined),
+      changelog: () => Effect.succeed(""),
+      createRuntime: (options) =>
+        Effect.promise(async () => {
+          const runtime = await createCakeSessionRuntime(options);
+          await runtime.setModel("fixture-provider", "fixture-model");
+          file = runtime.sessionFile;
+          joinStop = runtime.waitForStop?.bind(runtime);
+          return runtime;
+        }),
+    }).pipe(Layer.provideMerge(journal()));
+    await Effect.runPromise(
+      Effect.scoped(
         Effect.gen(function* () {
-          return yield* (yield* RuntimeRecoveryStorage).get(sessionId);
-        }).pipe(Effect.provide(journal())),
-      );
-      expect(saved?.inputs).toEqual([]);
-      expect(saved?.withdrawnInputs?.map((item) => item.text)).toEqual(["Unsent draft"]);
-      const attachment = saved?.withdrawnInputs?.[0]?.attachments[0];
-      expect(attachment).toMatchObject({ kind: "file", name: "notes.txt" });
-      if (attachment?.kind !== "file") throw new Error("Missing saved attachment");
-      expect(await readFile(attachment.path, "utf8")).toBe("Attached notes");
-      const transcript = await readFile(file, "utf8");
-      expect(transcript).toContain("Original request");
-      expect(transcript).not.toContain("Unsent draft");
-    },
-    15_000,
-  );
+          const sessions = yield* CakeSessionRuntimes;
+          const handle = yield* sessions.acquire({
+            profile: { _tag: "ProjectSession" },
+            runtime: {
+              cwd,
+              sessionId,
+              sessionDir,
+              agentDir: join(cwd, "agent"),
+              newSession: true,
+              initialConfiguration: {
+                provider: "fixture-provider",
+                modelId: "fixture-model",
+                thinkingLevel: "off",
+                fastMode: false,
+              },
+              requestUi: async () => undefined,
+              customTools: [
+                {
+                  name: "held_tool",
+                  label: "Held tool",
+                  description: "Hold cancellation until the test allows cleanup",
+                  parameters: Type.Object({}),
+                  async execute(_id, _args, signal) {
+                    signal?.addEventListener("abort", () => signaled.resolve(), { once: true });
+                    started.resolve();
+                    await cleanup.promise;
+                    await writeFile(join(cwd, "unmerged.txt"), "Last tool write");
+                    finishedWriting = true;
+                    return { content: [{ type: "text", text: "Finished cleanup" }], details: {} };
+                  },
+                },
+              ],
+            },
+          });
+          const active = yield* handle.prompt("Original request");
+          yield* Effect.promise(() => started.promise);
+          const attachments = yield* Effect.gen(function* () {
+            return yield* (yield* TaskInputStorage).resolve(sessionId, [
+              { kind: "text", name: "notes.txt", text: "Attached notes" },
+            ]);
+          }).pipe(Effect.provide(makeTaskInputStorageLive(cwd)));
+          const queued = yield* handle.followUp("Unsent draft", attachments);
+          yield* handle.queueCommand("/toolprune");
+          const after = yield* handle.pendingMessages(true);
+          const resolve = Effect.gen(function* () {
+            const prepared = yield* sessions.prepareResolution([
+              { sessionId, workingDirectory: cwd, sessionDirectory: sessionDir },
+            ]);
+            yield* prepared.withdraw(Effect.void);
+          }).pipe(Effect.scoped);
+          const whileRunning = yield* resolve.pipe(Effect.flip);
+          expect(whileRunning.reason).toBe("resolution-blocked");
+          expect(finishedWriting).toBe(false);
+          expect(after.items.map((item) => item.state)).toContain("command-queued");
+          expect(after.items.map((item) => item.inputId)).toContain(queued);
+          yield* handle.abort({ by: "user" });
+          yield* Effect.promise(() => signaled.promise);
+          expect((yield* resolve.pipe(Effect.flip)).reason).toBe("resolution-blocked");
+          cleanup.resolve();
+          if (!joinStop) throw new Error("Missing runtime Stop join");
+          yield* Effect.promise(joinStop);
+          expect(finishedWriting).toBe(true);
+          yield* resolve;
+          expect(yield* Effect.promise(() => readFile(join(cwd, "unmerged.txt"), "utf8"))).toBe(
+            "Last tool write",
+          );
+          const record = yield* (yield* RuntimeRecoveryStorage).get(sessionId);
+          expect(record?.inputs).toEqual([]);
+          expect(record?.canceledInputIds).toEqual(expect.arrayContaining([active, queued]));
+          expect(record?.withdrawnInputs?.map((item) => item.text)).toEqual([
+            "Unsent draft",
+            "/toolprune",
+          ]);
+          expect(yield* handle.listQueuedMessages()).toEqual({ steering: [], followUp: [] });
+          expect(provider.requestCount()).toBe(1);
+        }),
+      ).pipe(Effect.provide(layer)),
+    );
+    const saved = await Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* (yield* RuntimeRecoveryStorage).get(sessionId);
+      }).pipe(Effect.provide(journal())),
+    );
+    expect(saved?.inputs).toEqual([]);
+    expect(saved?.withdrawnInputs?.map((item) => item.text)).toEqual([
+      "Unsent draft",
+      "/toolprune",
+    ]);
+    const attachment = saved?.withdrawnInputs?.[0]?.attachments[0];
+    expect(attachment).toMatchObject({ kind: "file", name: "notes.txt" });
+    if (attachment?.kind !== "file") throw new Error("Missing saved attachment");
+    expect(await readFile(attachment.path, "utf8")).toBe("Attached notes");
+    const transcript = await readFile(file, "utf8");
+    expect(transcript).toContain("Original request");
+    expect(transcript).not.toContain("Unsent draft");
+  }, 15_000);
 
   it("acknowledges Stop before a real Pi tool exits, preserves output, and holds the next input", async () => {
     const directory = await createTemporaryDirectory();

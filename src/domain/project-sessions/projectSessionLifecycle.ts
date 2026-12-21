@@ -1,6 +1,5 @@
 import { Effect, Stream } from "effect";
 import { recordActivity } from "../../services/storage/ActivityHistory";
-import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { CAKE_CHAT_TODO_SCOPE } from "../../contracts/projects/project-todos";
 import { prepareRestore } from "../projects/projectTodos";
@@ -9,7 +8,6 @@ import {
   ResolutionRejected,
   ResolutionCleanupFailed,
   type ResolutionCleanupFailure,
-  type ProjectSessionResolutionDomainFailure,
   type WorkingDirectoryResolutionFailure,
 } from "../../contracts/project-sessions/project-session-resolution";
 import * as artifacts from "../artifacts/artifacts";
@@ -41,7 +39,10 @@ import {
   publishCatalogStatus,
 } from "./projectSessionMetadata";
 import { ArtifactGarbageCollector } from "../../services/artifacts/ArtifactGarbageCollector";
-import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  type SessionRuntimeError,
+} from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
@@ -113,37 +114,6 @@ const familyMemberLocation = Effect.fn("ProjectSessions.familyMemberLocation")(f
   );
 });
 
-const assertResolvable = Effect.fn("ProjectSessions.assertResolvable")(function* (
-  sessionId: string,
-  workingDirectory: string,
-  sessionDirectory: string,
-  operation: string,
-  preserveWork = false,
-) {
-  if (
-    (yield* (yield* SessionFamilyStorage)
-      .state()
-      .pipe(asError(operation))).pendingWithdrawals?.includes(sessionId)
-  )
-    return yield* rejected(
-      operation,
-      [sessionId],
-      `Session ${sessionId}: retry the unfinished Resolve in the sidebar.`,
-    );
-  if (preserveWork) yield* subagentLifetime.assertParentIdle(sessionId).pipe(asError(operation));
-  const status = yield* (yield* CakeSessionRuntimes)
-    .currentStatus({ sessionId, workingDirectory, sessionDirectory })
-    .pipe(asError(operation));
-  if (status?.streaming || status?.pending)
-    return yield* rejected(
-      operation,
-      [sessionId],
-      `Session ${sessionId}: the turn is active or input is pending. Wait for it to finish or use Resolve in the sidebar.`,
-    );
-  if (status && !status.persisted)
-    return yield* rejected(operation, [sessionId], "Cake cannot resolve an empty Project Session");
-});
-
 const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function* (
   sessionId: string,
   location: ProjectSessionLocation,
@@ -152,12 +122,10 @@ const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function*
     publish = true,
     afterCommit,
     resolvedSessionIds = [sessionId],
-    userResolve = false,
   }: {
     readonly publish?: boolean;
     readonly afterCommit?: Effect.Effect<void, ProjectSessionError>;
     readonly resolvedSessionIds?: readonly string[];
-    readonly userResolve?: boolean;
   } = {},
 ) {
   const archive = yield* SessionArchiveStorage;
@@ -166,11 +134,6 @@ const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function*
     .pipe(asError(operation));
   if (!namespace)
     return yield* rejected(operation, [sessionId], "Activate a Draft before resolving it");
-  if (userResolve) {
-    yield* subagentLifetime.releaseForUserResolution(resolvedSessionIds).pipe(asError(operation));
-    for (const member of resolvedSessionIds)
-      if (member !== sessionId) yield* setSessionUnread(member, false).pipe(asError(operation));
-  } else yield* subagentLifetime.releaseParent(sessionId).pipe(asError(operation));
   // Finish the short authority/publication sequence even if the caller leaves.
   // Checkout cleanup remains interruptible and is not part of this commit.
   yield* Effect.gen(function* () {
@@ -187,17 +150,13 @@ const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function*
       });
     }
     const families = yield* SessionFamilyStorage;
-    if (
-      (yield* families.state()).boardDeliveries?.some(
-        (item) =>
-          item.recipientSessionId === sessionId && ["pending", "deferred"].includes(item.status),
-      )
-    )
-      yield* families.setBoardDeliveryPaused(sessionId, true).pipe(asError(operation));
+    if ((yield* families.state()).pendingWithdrawals?.some((id) => resolvedSessionIds.includes(id)))
+      yield* families.fenceResolution(resolvedSessionIds, false).pipe(asError(operation));
     // Every entry point (merge-and-resolve, auto-merge, sessions.resolve, Done) commits here, so
     // no review/merge/resolve/next-step decision outlives the work it asked about.
     yield* families.closeResolvedCompletions(resolvedSessionIds).pipe(asError(operation));
-    yield* setSessionUnread(sessionId, false).pipe(asError(operation));
+    for (const id of resolvedSessionIds)
+      yield* setSessionUnread(id, false).pipe(asError(operation));
     if (publish) yield* publishCatalogStatus(sessionId, location, true).pipe(asError(operation));
     if (afterCommit) yield* afterCommit;
     if (namespace === "active")
@@ -244,188 +203,11 @@ const restoreAuthority = Effect.fn("ProjectSessions.restoreAuthority")(function*
 });
 
 interface ResolutionOptions {
+  /** To-do Done must not retire Managed Worktrees. */
   readonly preserveWork?: boolean;
-  /** Only explicit user intent can provide an already-fenced withdrawal. */
-  readonly withdraw?: (
-    members: readonly string[],
-  ) => Effect.Effect<
-    void,
-    ResolutionRejected | ProjectSessionError,
-    Effect.Services<ReturnType<typeof subagentLifetime.assertParentIdle>>
-  >;
+  /** Explicit sidebar Resolve does not authorize retiring unlanded work. */
+  readonly preserveUnlandedWork?: boolean;
 }
-
-const transitionFamily = Effect.fn("ProjectSessions.transitionFamily")(function* (
-  family: SessionFamily,
-  resolved: boolean,
-  operation: string,
-  { preserveWork = false, withdraw }: ResolutionOptions,
-  automaticSessionId?: string,
-) {
-  const storage = yield* SessionFamilyStorage;
-  yield* storage
-    .withMemberLock(
-      family.parentSessionId,
-      Effect.gen(function* () {
-        const current = yield* storage.familyForMember(family.parentSessionId);
-        if (!current) return yield* error(operation, "The Session Family no longer exists");
-        const members = yield* Effect.forEach(familyMembers(current), (sessionId) =>
-          familyMemberLocation(current, sessionId, operation).pipe(
-            Effect.map((location) => ({ sessionId, location })),
-          ),
-        );
-        if (resolved) {
-          const memberIds = new Set(members.map(({ sessionId }) => sessionId));
-          if (withdraw) yield* withdraw([...memberIds]);
-          for (const { sessionId, location } of members)
-            yield* assertResolvable(
-              sessionId,
-              location.workingDirectory,
-              location.sessionDirectory,
-              operation,
-              preserveWork && !withdraw,
-            );
-          const state = yield* storage.state();
-          // This authorized automatic resolution does not depend on Project Chat
-          // receiving the root's own settled result. Child outcomes still block.
-          const projectChat = projectChatSessionId(current.projectPath);
-          const outstanding = state.turns.filter(
-            (turn) =>
-              memberIds.has(turn.sessionId) &&
-              !turn.reported &&
-              !(
-                turn.sessionId === automaticSessionId &&
-                turn.sessionId === current.parentSessionId &&
-                turn.senderSessionId === projectChat &&
-                turn.outcome !== undefined
-              ),
-          );
-          const blocked = outstanding[0];
-          if (blocked)
-            return yield* rejected(
-              operation,
-              [...memberIds],
-              `Session ${blocked.sessionId} has an undelivered child outcome. Check delivery to ${blocked.senderSessionId} before resolving.`,
-            );
-        }
-        const rootLocation = yield* familyMemberLocation(
-          current,
-          current.parentSessionId,
-          operation,
-        );
-        const publishResolution = (yield* SessionCatalogChanges)
-          .publish({
-            _tag: "ProjectSessionsTransitioned",
-            sessions: [
-              { sessionId: current.parentSessionId, workingDirectory: current.workingDirectory },
-            ],
-            projectPath: current.projectPath,
-            resolved,
-          })
-          .pipe(asError(operation));
-        if (resolved) {
-          const ids = members.map(({ sessionId }) => sessionId);
-          if (!withdraw)
-            for (const { sessionId } of members) {
-              if (sessionId === current.parentSessionId) continue;
-              yield* subagentLifetime.releaseParent(sessionId).pipe(asError(operation));
-              yield* setSessionUnread(sessionId, false).pipe(asError(operation));
-            }
-          // One durable authority change resolves the whole tree. Children stay
-          // in place; no member-by-member lifecycle synchronization is needed.
-          yield* archiveAuthority(current.parentSessionId, rootLocation, operation, {
-            publish: false,
-            afterCommit: publishResolution,
-            resolvedSessionIds: ids,
-            userResolve: Boolean(withdraw),
-          });
-          if (!preserveWork)
-            yield* cleanupResolved(
-              members.map(({ location }) => location),
-              ids,
-              operation,
-            );
-        } else {
-          const restoredDirectories = new Set<string>();
-          for (const { sessionId, location } of members) {
-            if (!restoredDirectories.has(location.workingDirectory)) {
-              yield* managedWorktrees
-                .restoreResolved(location.workingDirectory)
-                .pipe(asError(operation));
-              restoredDirectories.add(location.workingDirectory);
-            }
-            // Older installations may have archived child transcripts. Normalize
-            // their storage without assigning them any lifecycle state.
-            if (sessionId !== current.parentSessionId)
-              yield* projectSessionLocations.restore(sessionId, location).pipe(asError(operation));
-          }
-          // Keep the family resolved until every required checkout is ready.
-          yield* restoreAuthority(current.parentSessionId, rootLocation, operation, false);
-          yield* publishResolution;
-        }
-      }),
-    )
-    .pipe(asLifecycleError(operation));
-});
-
-const transitionStandalone = Effect.fn("ProjectSessions.transitionStandalone")(function* (
-  target: ProjectSessionTarget,
-  resolved: boolean,
-  operation: string,
-  publish = true,
-  { preserveWork = false, withdraw }: ResolutionOptions = {},
-) {
-  const storage = yield* SessionFamilyStorage;
-  yield* storage
-    .withMemberLock(
-      target.sessionId,
-      Effect.gen(function* () {
-        if (yield* storage.familyForMember(target.sessionId)) {
-          const message =
-            "The session became a family member; standalone resolution is no longer allowed";
-          return yield* resolved
-            ? rejected(operation, [target.sessionId], message)
-            : error(operation, "The session became a family parent; retry the family operation");
-        }
-        const location = yield* findLocation(target).pipe(asError(operation));
-        const archive = yield* SessionArchiveStorage;
-        const namespace = yield* archive
-          .locate(target.sessionId, archiveLocation(location))
-          .pipe(asError(operation));
-        if (resolved) {
-          if (!namespace)
-            return yield* rejected(
-              operation,
-              [target.sessionId],
-              "Activate a Draft before resolving it",
-            );
-          if (namespace === "active") {
-            if (withdraw) yield* withdraw([target.sessionId]);
-            yield* assertResolvable(
-              target.sessionId,
-              location.workingDirectory,
-              location.sessionDirectory,
-              operation,
-              preserveWork && !withdraw,
-            );
-          }
-          yield* archiveAuthority(target.sessionId, location, operation, {
-            publish,
-            userResolve: Boolean(withdraw),
-          });
-          if (!preserveWork) yield* cleanupResolved([location], [target.sessionId], operation);
-        } else {
-          if (!namespace)
-            return yield* error(operation, "Only a resolved Project Session can be restored");
-          yield* managedWorktrees
-            .restoreResolved(location.workingDirectory)
-            .pipe(asError(operation));
-          yield* restoreAuthority(target.sessionId, location, operation, publish);
-        }
-      }),
-    )
-    .pipe(asLifecycleError(operation));
-});
 
 const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
   target: ProjectSessionTarget,
@@ -433,31 +215,166 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
   operation: string,
   options: ResolutionOptions = {},
   publish = true,
-  automaticSessionId?: string,
+  standaloneOnly = false,
 ) {
   const storage = yield* SessionFamilyStorage;
+  const archive = yield* SessionArchiveStorage;
+  const sessions = yield* CakeSessionRuntimes;
   const family = yield* storage.familyForMember(target.sessionId).pipe(asError(operation));
-  if (!family) return yield* transitionStandalone(target, resolved, operation, publish, options);
-  if (target.sessionId !== family.parentSessionId) {
-    const message = `Only Session Family parent ${family.parentSessionId} can be ${resolved ? "resolved" : "restored"}`;
+  if (family && (standaloneOnly || target.sessionId !== family.parentSessionId)) {
+    const message = standaloneOnly
+      ? "The session is a family member; standalone resolution is not allowed"
+      : `Only Session Family parent ${family.parentSessionId} can be ${resolved ? "resolved" : "restored"}`;
     return yield* resolved
       ? rejected(operation, [target.sessionId], message)
       : error(operation, message);
   }
-  const location = yield* familyMemberLocation(family, family.parentSessionId, operation);
-  const archive = yield* SessionArchiveStorage;
+  const location = family
+    ? yield* familyMemberLocation(family, target.sessionId, operation)
+    : yield* findLocation(target).pipe(asError(operation));
+  const ids = family ? familyMembers(family) : [target.sessionId];
+  const members = yield* Effect.forEach(ids, (sessionId) =>
+    Effect.gen(function* () {
+      const member =
+        family && sessionId !== target.sessionId
+          ? yield* familyMemberLocation(family, sessionId, operation)
+          : location;
+      return { sessionId, ...member };
+    }),
+  );
   const namespace = yield* archive
-    .locate(family.parentSessionId, archiveLocation(location))
+    .locate(target.sessionId, archiveLocation(location))
     .pipe(asError(operation));
   if (!namespace)
     return yield* resolved
-      ? rejected(operation, familyMembers(family), "Activate a Draft before resolving it")
+      ? rejected(operation, ids, "Activate a Draft before resolving it")
       : error(operation, "Only a resolved Project Session can be restored");
-  yield* transitionFamily(family, resolved, operation, options, automaticSessionId);
-});
+  const runtimeError = (cause: SessionRuntimeError) =>
+    cause.reason === "resolution-blocked"
+      ? rejected(operation, ids, cause.message)
+      : error(operation, cause.message);
+  // Pi queue leases precede the family admission lock; cold Pi sessions aren't opened.
+  const prepared =
+    resolved && namespace === "active"
+      ? yield* sessions.prepareResolution(members).pipe(Effect.mapError(runtimeError))
+      : undefined;
+  yield* storage
+    .withMemberLock(
+      target.sessionId,
+      Effect.gen(function* () {
+        const current = yield* storage.familyForMember(target.sessionId);
+        const currentIds = current ? familyMembers(current) : [target.sessionId];
+        if (
+          current?.familyId !== family?.familyId ||
+          currentIds.length !== ids.length ||
+          !ids.every((id) => currentIds.includes(id))
+        ) {
+          const message = "Session Family membership changed. Retry the lifecycle operation.";
+          return yield* resolved ? rejected(operation, ids, message) : error(operation, message);
+        }
+        const currentNamespace = yield* archive.locate(target.sessionId, archiveLocation(location));
+        const publishFamily = family
+          ? (yield* SessionCatalogChanges)
+              .publish({
+                _tag: "ProjectSessionsTransitioned",
+                sessions: [
+                  { sessionId: target.sessionId, workingDirectory: location.workingDirectory },
+                ],
+                projectPath: location.projectPath,
+                resolved,
+              })
+              .pipe(asError(operation))
+          : undefined;
+        if (!resolved) {
+          if (!currentNamespace)
+            return yield* error(operation, "Only a resolved Project Session can be restored");
+          // The archive can have committed before a later bookkeeping write failed.
+          if (
+            currentNamespace === "resolved" &&
+            (yield* storage.state()).pendingWithdrawals?.some((id) => ids.includes(id))
+          )
+            yield* storage.fenceResolution(ids, false);
+          const restoredDirectories = new Set<string>();
+          for (const member of members) {
+            if (!restoredDirectories.has(member.workingDirectory)) {
+              yield* managedWorktrees
+                .restoreResolved(member.workingDirectory)
+                .pipe(asError(operation));
+              restoredDirectories.add(member.workingDirectory);
+            }
+            // Normalize older per-child archives without assigning children lifecycle state.
+            if (member.sessionId !== target.sessionId)
+              yield* projectSessionLocations
+                .restore(member.sessionId, member)
+                .pipe(asError(operation));
+          }
+          yield* restoreAuthority(target.sessionId, location, operation, !family && publish);
+          if (publishFamily) yield* publishFamily;
+          return;
+        }
+        const commit = archiveAuthority(target.sessionId, location, operation, {
+          publish: !family && publish,
+          ...(publishFamily ? { afterCommit: publishFamily } : null),
+          resolvedSessionIds: ids,
+        });
+        if (currentNamespace === "active") {
+          if (!prepared)
+            return yield* error(
+              operation,
+              "The session was restored during Resolve. Retry Resolve.",
+            );
+          yield* subagentLifetime
+            .withIdleWorkersForResolution(ids, (release) =>
+              Effect.gen(function* () {
+                const fence = Effect.gen(function* () {
+                  yield* storage.fenceResolution(ids, true).pipe(asError(operation));
+                  for (const request of (yield* storage.state().pipe(asError(operation)))
+                    .autoMergeRequests ?? []) {
+                    if (
+                      ids.includes(request.sessionId) &&
+                      request.readyToMerge &&
+                      request.state !== "landed"
+                    )
+                      yield* storage
+                        .invalidateAutoMerge(request.workspacePath, request.id, "Session resolved")
+                        .pipe(asError(operation));
+                  }
+                });
+                yield* prepared
+                  .withdraw(fence)
+                  .pipe(
+                    Effect.mapError((cause) =>
+                      cause instanceof ProjectSessionError ? cause : runtimeError(cause),
+                    ),
+                  );
+                yield* release.pipe(asError(operation));
+                // The family root archive commits the whole tree. Children remain in place.
+                yield* commit;
+              }).pipe(Effect.uninterruptible),
+            )
+            .pipe(
+              Effect.mapError((cause) =>
+                cause._tag === "SubagentError" ? rejected(operation, ids, cause.message) : cause,
+              ),
+            );
+        } else {
+          yield* commit;
+        }
+        if (
+          !options.preserveWork &&
+          !(
+            options.preserveUnlandedWork &&
+            members.some(
+              (member) => member.managedWorktree && member.managedWorktree.state !== "landed",
+            )
+          )
+        )
+          yield* cleanupResolved(members, ids, operation);
+      }),
+    )
+    .pipe(asLifecycleError(operation));
+}, Effect.scoped);
 
-/** To-do Done preserves work: reject active workers and retain checkouts, using the same
- * session resolution authority and safety checks. Other resolution entry points are unchanged. */
 export const resolve = Effect.fn("ProjectSessions.resolve")(
   (target: ProjectSessionTarget, options?: ResolutionOptions) =>
     transition(target, true, "resolve", options),
@@ -467,20 +384,15 @@ export const restore = Effect.fn("ProjectSessions.restore")((target: ProjectSess
   transition(target, false, "restore").pipe(asError("restore")),
 );
 
-/** Recheck standalone admission under the same lock as the shared transition. */
-export const resolveDeferredStandalone: (
-  target: ProjectSessionTarget,
-) => Effect.Effect<
-  void,
-  ProjectSessionError | ProjectSessionResolutionDomainFailure,
-  Effect.Services<ReturnType<typeof resolve>>
-> = Effect.fn("ProjectSessions.resolveDeferredStandalone")((target: ProjectSessionTarget) =>
-  transitionStandalone(target, true, "resolveDeferredStandalone"),
+/** Deferred fork-and-resolve may not acquire authority over a new Session Family. */
+export const resolveDeferredStandalone = Effect.fn("ProjectSessions.resolveDeferredStandalone")(
+  (target: ProjectSessionTarget) =>
+    transition(target, true, "resolveDeferredStandalone", {}, true, true),
 );
 
 /** Discovers and resolves every active Project Session in one Working Directory sequentially. */
 export const resolveWorkingDirectory = Effect.fn("ProjectSessions.resolveWorkingDirectory")(
-  function* (workingDirectory: string, automaticSessionId?: string) {
+  function* (workingDirectory: string) {
     const locations = (yield* projectSessionLocations
       .locations({ includeInactive: true })
       .pipe(asError("resolveWorkingDirectory"))).filter(
@@ -555,7 +467,6 @@ export const resolveWorkingDirectory = Effect.fn("ProjectSessions.resolveWorking
         "resolveWorkingDirectory",
         {},
         false,
-        automaticSessionId,
       ).pipe(Effect.result);
       if (outcome._tag === "Failure" && outcome.failure._tag !== "ResolutionCleanupFailed") {
         failures.push({ sessionIds: target.sessionIds, message: outcome.failure.message });
@@ -602,6 +513,7 @@ export const deleteResolved = Effect.fn("ProjectSessions.deleteResolved")(functi
   yield* Effect.gen(function* () {
     yield* subagentLifetime.deleteOwned(sessionId).pipe(asError(operation));
     yield* (yield* CakeSessionRuntimes).forgetRecovery(sessionId).pipe(asError(operation));
+    yield* families.forgetRetainedResolution([sessionId]).pipe(asError(operation));
     yield* artifacts.deleteSession(entry.workingDirectory, sessionId).pipe(asError(operation));
     yield* reviews.deleteSession(entry.workingDirectory, sessionId).pipe(asError(operation));
     yield* (yield* ProjectAccess).forgetSessionLocation(sessionId).pipe(asError(operation));
@@ -684,6 +596,7 @@ export const deleteProjectSessions = Effect.fn("ProjectSessions.deleteProjectSes
   );
   if (forgotten.size > 0) {
     const sessionIds = [...forgotten];
+    yield* families.forgetRetainedResolution(sessionIds).pipe(asError(operation));
     yield* forgetProjectSessions(sessionIds).pipe(asError(operation));
     yield* Effect.forEach(sessionIds, (id) =>
       access.forgetSessionLocation(id).pipe(asError(operation)),

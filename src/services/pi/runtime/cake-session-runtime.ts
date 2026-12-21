@@ -305,6 +305,10 @@ export interface CakeSessionRuntime {
   /** Unlike the presentation flag, includes cleanup and maintenance after Stop. */
   writing?(): boolean;
   executingTurnIds?(): ReadonlyArray<string>;
+  reserveResolutionQueue?(): {
+    readonly inputs: readonly RuntimeRecoveryInput[];
+    readonly release: () => void;
+  };
   recoverInput?(input: RuntimeRecoveryInput): Promise<void>;
   restoreInput?(input: RuntimeRecoveryInput): Promise<void>;
   hasConsumedInput?(turnId: string): boolean;
@@ -933,6 +937,7 @@ export async function createCakeSessionRuntime(
     restoreInput: (input) =>
       turnController.restorePending({ ...input, attachments: [...input.attachments] }),
     pendingRecoveryInputs: turnController.pendingRecoveryInputs,
+    reserveResolutionQueue: turnController.reserveResolutionQueue,
     cancelScheduledInput: (turnId) => turnController.cancelScheduledInput(turnId),
     async scheduledInputReceipt(turnId) {
       const consumedAt = consumedInputAt(session.sessionManager.getEntries(), turnId);

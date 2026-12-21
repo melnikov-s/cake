@@ -4226,7 +4226,9 @@ describe("Subagents", () => {
           ),
           Stream.runHead,
         );
-        const failure = yield* subagentLifetime.assertParentIdle("parent").pipe(Effect.flip);
+        const failure = yield* subagentLifetime
+          .withIdleWorkersForResolution(["parent"], () => Effect.void)
+          .pipe(Effect.flip);
         assert.match(failure.message, /active work/);
         assert.match(failure.message, new RegExp(descendant.handleId));
         assert.equal(
@@ -4243,7 +4245,7 @@ describe("Subagents", () => {
           ),
           Stream.runHead,
         );
-        yield* subagentLifetime.assertParentIdle("parent");
+        yield* subagentLifetime.withIdleWorkersForResolution(["parent"], () => Effect.void);
         assert.equal((yield* SubscriptionRef.get(coordinator.state)).handles.size, 2);
       }).pipe(Effect.provide(fixture.layer));
     }),
