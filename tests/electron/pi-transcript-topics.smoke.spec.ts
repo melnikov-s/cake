@@ -93,7 +93,7 @@ test("an ordinary managed Project Session saves subject changes without creating
     };
   };
   const checkTopics = async (surface: Locator, labels = titles) => {
-    const rail = surface.getByRole("navigation", { name: "Transcript timeline" });
+    const rail = surface.getByRole("navigation", { name: "Scroll Navigator" });
     await expect(rail).toHaveCount(0);
     for (const title of labels)
       await expect(surface.getByRole("heading", { name: title, exact: true })).toBeVisible();

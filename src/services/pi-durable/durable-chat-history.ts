@@ -114,15 +114,23 @@ const decodeHistoryCursor = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Int.check(Schema.isGreaterThan(0))),
 );
 
-async function* scanHistory(root: Pick<Conversation, "entries">, maxEntryId?: EntryId) {
+async function* scanHistory(
+  root: Pick<Conversation, "entries">,
+  query: Parameters<Conversation["entries"]>[0],
+  batchSize = historyBatchSize,
+) {
   const visited = new Set<string>();
   let cursor;
   do {
-    const page = await root.entries({ maxEntryId }, historyBatchSize, cursor, BACKGROUND_CONTEXT);
+    const page = await root.entries(query, batchSize, cursor, BACKGROUND_CONTEXT);
     if (page.next !== undefined) {
       const key = JSON.stringify(page.next);
-      if (visited.has(key))
-        throw new Error("Earlier history did not advance. Retry loading earlier messages.");
+      if (visited.has(key)) {
+        const direction = query.order === "ascending" ? "Newer" : "Earlier";
+        throw new Error(
+          `${direction} history did not advance. Retry loading ${direction.toLowerCase()} messages.`,
+        );
+      }
       visited.add(key);
     }
     yield page.items;
@@ -132,7 +140,7 @@ async function* scanHistory(root: Pick<Conversation, "entries">, maxEntryId?: En
 
 async function readOriginalRecords(root: Pick<Conversation, "entries">, maxEntryId?: EntryId) {
   const items: EntryRecord[] = [];
-  for await (const batch of scanHistory(root, maxEntryId)) {
+  for await (const batch of scanHistory(root, { maxEntryId })) {
     for (const entry of batch) {
       if (!isDurableTranscriptEntry(entry)) continue;
       // A batch's results belong on the page with their originating assistant. If
@@ -181,17 +189,28 @@ export async function readDurableOriginalPage(
   if (window && next !== undefined) {
     // SAFETY: validate the inclusive successor too, before using it as an entry bound.
     const minEntryId = decodeHistoryCursor(String(next + 1)) as EntryId;
-    const forward = await root.entries(
+    // Storage can have pages of indexing and other metadata after (or between)
+    // messages. Only another original gives the transcript a newer edge.
+    let through: EntryId | undefined;
+    let originals = 0;
+    for await (const batch of scanHistory(
+      root,
       { minEntryId, order: "ascending" },
-      sectionLookAhead,
-      undefined,
-      BACKGROUND_CONTEXT,
-    );
-    const through = forward.items.at(-1)?.id;
-    if (through !== undefined) {
-      next = through;
-      if (forward.next !== undefined) newerCursor = `newer:${through}`;
-    } else if (window[1] === "newer") return { parts: [] };
+      sectionLookAhead + 1,
+    )) {
+      for (const entry of batch) {
+        if (!isDurableTranscriptEntry(entry)) continue;
+        if (originals === sectionLookAhead) {
+          newerCursor = `newer:${through}`;
+          break;
+        }
+        through = entry.id;
+        originals++;
+      }
+      if (newerCursor) break;
+    }
+    if (through !== undefined) next = through;
+    else if (window[1] === "newer") return { parts: [] };
     // Project backwards from the new edge with normal grouping and attribution.
     // Forward pages intentionally overlap: even a tool batch crossing a boundary
     // is projected together with its originating call as its results arrive.
@@ -403,7 +422,7 @@ export async function readDurableOriginalPage(
     ) {
       const earlierBatches = indexBatch
         ? [indexBatch.previousInput ? [indexBatch.previousInput] : []]
-        : scanHistory(root, page.earlier);
+        : scanHistory(root, { maxEntryId: page.earlier });
       for await (const earlier of earlierBatches) {
         const input = earlier.find(
           (entry) =>

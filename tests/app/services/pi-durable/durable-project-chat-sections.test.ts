@@ -9,7 +9,7 @@ import { expect, it, vi } from "vitest";
 import { readProjectChatSections } from "../../../../src/services/pi-durable/durable-project-chat-sections";
 import { readDurableOriginalPage } from "../../../../src/services/pi-durable/durable-chat-history";
 import { TaskAttributionDoc } from "../../../../src/services/pi-durable/durable-task-attribution";
-import { createProjectChatTimeline } from "../../../../src/renderer/lib/project-chat-timeline";
+import { createProjectChatScrollNavigator } from "../../../../src/renderer/lib/project-chat-scroll-navigator";
 
 const ctx = BACKGROUND_CONTEXT;
 const A = "todo-a";
@@ -107,7 +107,7 @@ it("resumes a bounded backfill, reads only index metadata after restart, and ove
     expect(page.parts.length).toBeLessThanOrEqual(200);
     expect(page.parts.some((part) => part.id === cold.at(-1)!.anchor)).toBe(false);
     expect(runtime.reads.mock.calls.map(([query, limit]) => [query.order, limit])).toEqual([
-      ["ascending", 64],
+      ["ascending", 65],
       [undefined, 200],
     ]);
     const newer = await window(page.newerCursor!);
@@ -125,7 +125,7 @@ it("resumes a bounded backfill, reads only index metadata after restart, and ove
     }, ctx);
     const corrected = (await index()).facts!;
     expect(
-      createProjectChatTimeline(corrected, new Map())
+      createProjectChatScrollNavigator(corrected, new Map())
         .marks.slice(0, 2)
         .map((mark) => mark.anchor),
     ).toEqual([initial[0]!.anchor, initial[3]!.anchor]);
@@ -140,6 +140,20 @@ it("resumes a bounded backfill, reads only index metadata after restart, and ove
     expect(runtime.reads.mock.calls).toHaveLength(1);
     expect(runtime.reads.mock.calls[0]?.[0].minEntryId).toBeGreaterThan(ids.at(-1)!);
     expect(runtime.reads.mock.calls[0]?.[0].minEntryId).toBeLessThanOrEqual(newInput!);
+
+    // An indexed jump at the real end must not offer a newer page of metadata.
+    await runtime.chat.commit(async (tx) => {
+      for (let i = 0; i < 130; i++)
+        await tx.appendEntry(runtime.chat.id, { kind: "fixture.non-transcript", data: null });
+    }, ctx);
+    const end = await window(`around:${ids.at(-1)}`);
+    expect(end.parts.at(-1)?.id).toBe(`entry-${newInput}-text`);
+    expect(end.newerCursor).toBeUndefined();
+
+    const [afterMetadata] = await append(["After metadata"], () => null);
+    const continuation = await window(`newer:${newInput}`);
+    expect(continuation.parts.at(-1)?.id).toBe(`entry-${afterMetadata}-text`);
+    expect(continuation.newerCursor).toBeUndefined();
   } finally {
     if (!closed) await runtime.harness.close(ctx);
     await rm(path, { recursive: true, force: true });

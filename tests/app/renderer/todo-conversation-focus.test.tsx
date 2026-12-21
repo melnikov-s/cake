@@ -58,7 +58,7 @@ const answer = (id: string): Extract<UiPart, { kind: "text" }> => ({
 });
 
 for (const global of [false, true]) {
-  it(`resolves a mounted archived heading without a timeline tick (${global ? "Cake Chat" : "Project Chat"})`, async () => {
+  it(`resolves a mounted archived heading without a Scroll Navigator stop (${global ? "Cake Chat" : "Project Chat"})`, async () => {
     const sessionId = global ? CAKE_CHAT_SESSION_ID : "project-chat:" + "a".repeat(64);
     const closed = { ...todo(a, "Task A"), state: "done" as const };
     const todos = activeProjection({ ...emptyProjectTodos(), items: [closed] });
@@ -103,7 +103,7 @@ for (const global of [false, true]) {
         act(() => applySnapshot(fixture.models.cakeChatTodos, { todos }));
         await settleListLayout();
       }
-      expect(view.container.querySelector("[data-timeline-mark]")).toBeNull();
+      expect(view.container.querySelector("[data-scroll-navigator-mark]")).toBeNull();
       expect(screen.getByRole("heading", { name: "Label wording" })).toBeDefined();
       expect(screen.queryByRole("button", { name: "Make to-do" })).toBeNull();
       expect(history.lookup.mock.calls.map(([input]) => input)).toEqual([

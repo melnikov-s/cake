@@ -114,12 +114,12 @@ the same focused conversation beside its tool surface; it is not an arbitrary
 multi-conversation split. Reuse these layouts rather than imposing a second shell.
 The global drop-down Cake Chat and Quake terminal retain their separate behavior.
 
-Only permanent Project Chat has a left-gutter timeline. Each tick jumps to one
-contiguous Topic or To-do in loaded history; returning to a task adds another
-tick. Hover and keyboard focus reveal its title. The reading position keeps the
+Only permanent Project Chat has a left-gutter Scroll Navigator. Each stop jumps to one
+contiguous Topic or To-do; returning to a task adds another stop. Hover and keyboard
+focus reveal its title. The reading position keeps the
 current heading pinned across replies and background reports. A Topic has no
 task state; Make to-do explicitly links its original turns and replies to new
-work. A known task outside the loaded list keeps a read-only heading. The rail fits as many marks as its height allows and slides through loaded sections with the reading position. The transcript pager owns earlier history. Opening a to-do row shows that conversation and assigns new messages to it until the user switches or chooses All messages. The row chevron controls details independently.
+work. A known task outside the loaded list keeps a read-only heading. The Scroll Navigator fits as many stops as its height allows and slides through sections with the reading position. The two end cues show chevrons where conversation continues and dots at the true start and end, independent of the visible stops. The transcript pagers own loading messages. Opening a to-do row shows that conversation and assigns new messages to it until the user switches or chooses All messages. The row chevron controls details independently.
 A genuine subject change starts a topic whether or not it has a linked to-do.
 Follow-ups stay under the same heading. Topic detection uses the normal reply;
 it does not create or assign a to-do. Project and global Cake Chat, their native
@@ -128,8 +128,8 @@ Ordinary Pi Sessions (including managed Project Sessions) and their Side Chats
 save titles as presentation entries in the Pi branch. The Global Sessions
 picker opens these same Project Sessions. Project Chat also titles sliced-in
 history and bounds untitled stretches at twelve human turns. Other chats retain
-one opening label when the real start is loaded and existing task sections. An open to-do conversation keeps its single-task view without an
-overview rail; external terminals and non-Chat readers do not show this rail.
+one opening label when the real start is loaded and existing task sections. An open to-do conversation keeps its single-task view without the
+Scroll Navigator; external terminals and non-Chat readers do not show it.
 
 Separate panes with single-pixel hairline borders (`border-border/65` to
 `border-border/75`) and interactive [ResizeHandle](src/renderer/components/ui/resize-handle.tsx)

@@ -4187,13 +4187,13 @@ const compactTodoResponses: VisualCaptureScenario = {
   region: (page) => page.locator('[data-slot="side-chat-layout"]'),
 };
 
-const chatTopicTimeline = (longHistory = false, reviews = 48): VisualCaptureScenario => ({
+const scrollNavigator = (longHistory = false, reviews = 48): VisualCaptureScenario => ({
   name:
     reviews > 48
-      ? "chat-topic-timeline-paged"
+      ? "scroll-navigator-paged"
       : longHistory
-        ? "chat-topic-timeline-long"
-        : "chat-topic-timeline",
+        ? "scroll-navigator-long"
+        : "scroll-navigator",
   description: "Project Chat passage ticks for repeated to-do discussions",
   states: ["default", "expanded"],
   async seed(paths, theme) {
@@ -4295,18 +4295,20 @@ const chatTopicTimeline = (longHistory = false, reviews = 48): VisualCaptureScen
     if (reviews > 48) {
       // This fixture exercises input on the navigator; open its isolated shell
       // directly rather than depend on native activation of the project rail.
-      await project.evaluate((button: HTMLButtonElement) => button.click());
-      await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toBeVisible();
+      const composer = page.getByRole("combobox", { name: "Message Project Chat" });
+      if (!(await composer.isVisible()))
+        await project.evaluate((button: HTMLButtonElement) => button.click());
+      await expect(composer).toBeVisible({ timeout: 15_000 });
       if (state === "default") return;
     } else await project.click();
-    const timeline = page.getByRole("navigation", { name: "Transcript timeline" }).last();
-    const mark = timeline
+    const navigator = page.getByRole("navigation", { name: "Scroll Navigator" }).last();
+    const mark = navigator
       .getByRole("button", {
         name: "To-do: Restore focus when Workspace closes",
       })
       .first();
     await expect(
-      timeline.getByRole("button", { name: "To-do: Name the Workspace toggle" }).first(),
+      navigator.getByRole("button", { name: "To-do: Name the Workspace toggle" }).first(),
     ).toBeVisible({ timeout: reviews > 48 ? 15_000 : 5_000 });
     await expect(mark).toBeVisible();
     if (state === "expanded") await mark.hover();
@@ -4315,6 +4317,39 @@ const chatTopicTimeline = (longHistory = false, reviews = 48): VisualCaptureScen
   },
   region: (page) => page.locator('[data-slot="chat"]').last(),
 });
+
+const scrollNavigatorShort: VisualCaptureScenario = {
+  name: "scroll-navigator-short",
+  description: "Scroll Navigator boundaries around a short, single-section Project Chat",
+  states: ["default"],
+  async seed(paths, theme) {
+    await projectChatTodos.seed(paths, theme);
+    await seedDurableChat(
+      join(paths.cakeHome, "pi", "project-chats", sha256(paths.project)),
+      [
+        "What should we check before publishing?",
+        [
+          "Check the keyboard shortcut, the toolbar label, and the restored reading position.",
+          ...Array.from(
+            { length: 7 },
+            (_, index) =>
+              `Review point ${index + 1}. Check the same behavior with the Workspace pane closed.`,
+          ),
+        ].join("\n\n"),
+      ],
+      [null],
+      { titles: ["Release checklist"] },
+    );
+  },
+  async prepare(page) {
+    const project = page.getByRole("button", { name: /^Open Project Chat for / }).first();
+    await project.evaluate((button: HTMLButtonElement) => button.click());
+    await expect(
+      page.getByRole("navigation", { name: "Scroll Navigator" }).last(),
+    ).toHaveAccessibleDescription("Start of conversation. End of conversation.");
+  },
+  region: (page) => page.locator('[data-slot="chat"]').last(),
+};
 
 const stickyTaskHeadings: VisualCaptureScenario = {
   name: "project-chat-sticky-task-headings",
@@ -10859,9 +10894,10 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   userMessageContentOrderScenario,
   projectSetupScenario,
   chatFirstNavigation,
-  chatTopicTimeline(),
-  chatTopicTimeline(true),
-  chatTopicTimeline(true, 540),
+  scrollNavigator(),
+  scrollNavigator(true),
+  scrollNavigator(true, 540),
+  scrollNavigatorShort,
   createSidebarSurfacesScenario(chatFirstNavigation),
   ...sidebarSessionGroupsScenarios,
   createProjectThumbnailsScenario(
@@ -11061,9 +11097,10 @@ async function seedDurableChat(
         if (index === boundary) {
           // The first 120-record index batch must end on this question, with
           // all its replies in subsequent batches.
-          if (rawCount >= 120) throw new Error("Timeline fixture missed its first batch boundary");
+          if (rawCount >= 120)
+            throw new Error("Scroll Navigator fixture missed its first batch boundary");
           while (rawCount < 119) {
-            await tx.appendEntry(root.id, { kind: "fixture.timeline-padding", data: null });
+            await tx.appendEntry(root.id, { kind: "fixture.scroll-navigator-padding", data: null });
             rawCount++;
           }
         }
@@ -11090,7 +11127,7 @@ async function seedDurableChat(
                       ? [
                           {
                             type: "toolCall" as const,
-                            id: "timeline-read",
+                            id: "scroll-navigator-read",
                             name: "read",
                             arguments: { path: "workspace-panel.tsx" },
                           },
@@ -11121,7 +11158,7 @@ async function seedDurableChat(
               model: [
                 {
                   role: "toolResult",
-                  toolCallId: "timeline-read",
+                  toolCallId: "scroll-navigator-read",
                   toolName: "read",
                   content: [{ type: "text", text: "Workspace button" }],
                   isError: false,

@@ -1,4 +1,4 @@
-import { batch, Store } from "r-state-tree";
+import { batch, computed, Store } from "r-state-tree";
 import type { IndexedPassageFact } from "../../contracts/cake-chats/project-chat-sections";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { Conversation } from "../models/Conversation";
@@ -13,7 +13,7 @@ interface HistoryWindow {
 
 /** Visible Project Chat owns index demand and a separate, bounded jump window.
  * A jump never advances or fills gaps in the ordinary contiguous pager. */
-export class ProjectChatTimelineStore extends Store<{ model: Conversation }> {
+export class ProjectChatScrollNavigatorStore extends Store<{ model: Conversation }> {
   facts: readonly IndexedPassageFact[] | undefined;
   window: HistoryWindow | undefined;
   loading = false;
@@ -24,7 +24,7 @@ export class ProjectChatTimelineStore extends Store<{ model: Conversation }> {
   private windowRequest: AbortController | undefined;
   private indexDirty = true;
 
-  constructor(props: ProjectChatTimelineStore["props"]) {
+  constructor(props: ProjectChatScrollNavigatorStore["props"]) {
     super(props);
     this.reaction(
       () =>
@@ -39,6 +39,32 @@ export class ProjectChatTimelineStore extends Store<{ model: Conversation }> {
       this.indexRequest?.abort();
       this.windowRequest?.abort();
     });
+  }
+
+  @computed
+  get hasNewer() {
+    const window = this.window;
+    if (!window) return false;
+    if (window.newerCursor) return true;
+    // The cursor only says we reached the end when the detached page was read.
+    // Compare settled Durable message positions so later arrivals still point
+    // readers to the live transcript, without refreshing or moving this window.
+    const lastLoaded = window.parts.findLast(
+      (part) => part.kind === "text" && part.entryId && /^[1-9]\d*$/.test(part.entryId),
+    );
+    const lastLive = this.props.model.parts.findLast(
+      (part) =>
+        part.kind === "text" &&
+        part.deliveryState !== "queued" &&
+        part.deliveryState !== "steering" &&
+        part.piId &&
+        /^[1-9]\d*$/.test(part.piId),
+    );
+    return (
+      lastLoaded?.kind === "text" &&
+      lastLive !== undefined &&
+      Number(lastLive.piId) > Number(lastLoaded.entryId)
+    );
   }
 
   retain() {

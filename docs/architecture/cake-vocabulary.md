@@ -19,7 +19,8 @@ Use these terms in the UI, conversation, docs and new code. Keep exact labels an
 - **Association** — A link from a to-do to work or evidence. A required Project Session can belong to only one to-do, even after completion. Subagents and **sources** (such as an exact report or file) support the work without controlling completion.
 - **Status** — A to-do is open or **Done**. Open items appear under **Needs attention** (a human decision or action), **Ready to Merge** (linked work is ready), **Active** or **Snoozed**. Snoozing hides work temporarily; it does not pause it. For session-linked work, resolving all required Sessions closes the item. Human **Mark done** first attempts those resolutions. [Lifecycle and exceptions](../agent/todo-details.md)
 - **Topic** — A titled stretch of conversation about one subject. In Project Chat a Topic has no task state. **Make to-do** turns the discussion into tracked work without copying messages.
-- **To-do section** — One uninterrupted stretch attributed to the same to-do. Project Chat pins the current Topic or To-do heading as you scroll. The **Scroll Navigator** (Transcript timeline) visits both kinds of section in reading order: A → B → A gives three stops, not two.
+- **To-do section** — One uninterrupted stretch attributed to the same to-do. Project Chat pins the current Topic or To-do heading as you scroll.
+- **Scroll Navigator** — The Project Chat gutter that visits Topic and To-do sections in reading order: A → B → A gives three stops, not two. Edge cues show whether conversation continues in either direction, even beyond loaded messages.
 - **To-do conversation** — A filtered view of one to-do. Messages sent here belong to it until you switch or choose All messages. From All messages, a direct reply to one to-do or its response also assigns that turn. [Grouping and pane behavior](../agent/todo-pane.md)
 
 ## Workspace and session lists

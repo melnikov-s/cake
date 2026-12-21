@@ -145,7 +145,8 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
         send,
         transcript: chat.getByRole("region", { name: "Conversation" }),
         navigator: chat.getByRole("navigation", {
-          name: /^(?:Transcript timeline|Scroll Navigator)$/i,
+          name: "Scroll Navigator",
+          exact: true,
         }),
       };
     };

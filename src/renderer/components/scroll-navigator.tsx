@@ -1,0 +1,263 @@
+import type { LegendListRef } from "@legendapp/list/react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { observer } from "r-state-tree/react";
+import { useTodoReferences } from "./use-todo-references";
+import { mergedSessionLabelColor } from "../../utils/session-label-color";
+import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
+import { ChevronDownIcon } from "./ui/icons";
+
+export interface ScrollNavigatorMark {
+  anchor: string;
+  cursor?: string;
+  todoId: string | undefined;
+  title: string;
+}
+
+// Subscribe after the sibling list attaches. These signals only change when a
+// sticky heading or a scrollport edge is crossed, not on every scroll frame.
+function useNavigatorViewport(listRef: RefObject<LegendListRef | null>, lastStickyIndex: number) {
+  const [viewport, setViewport] = useState({ row: -1, atStart: true, atEnd: true });
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const update = () => {
+      const { activeStickyIndex, isAtStart, isAtEnd } = list.getState();
+      // A short final passage may never reach the sticky origin.
+      const row = isAtEnd ? lastStickyIndex : activeStickyIndex;
+      setViewport((previous) =>
+        previous.row === row && previous.atStart === isAtStart && previous.atEnd === isAtEnd
+          ? previous
+          : { row, atStart: isAtStart, atEnd: isAtEnd },
+      );
+    };
+    const { listen } = list.getState();
+    const unsubscribe = [
+      listen("activeStickyIndex", update),
+      listen("isAtStart", update),
+      listen("isAtEnd", update),
+    ];
+    update();
+    return () => unsubscribe.forEach((stop) => stop());
+  }, [listRef, lastStickyIndex]);
+  return viewport;
+}
+
+function ScrollNavigatorEdge({ side, more }: { side: "top" | "bottom"; more: boolean }) {
+  return (
+    <span
+      aria-hidden
+      data-scroll-navigator-edge={side}
+      data-state={more ? "more" : "boundary"}
+      className="grid h-4 shrink-0 place-items-center text-muted-foreground"
+    >
+      {more ? (
+        <span className={side === "top" ? "rotate-180" : undefined}>
+          <ChevronDownIcon size={16} />
+        </span>
+      ) : (
+        <span className="size-1 rounded-full bg-current" />
+      )}
+    </span>
+  );
+}
+export const ScrollNavigator = observer(function ScrollNavigator({
+  indexed,
+  indexedCount,
+  local,
+  activeRows,
+  todos,
+  listRef,
+  lastStickyIndex,
+  hasEarlier,
+  hasNewer,
+  onReaderScroll,
+  onJump,
+}: {
+  indexed: readonly ScrollNavigatorMark[];
+  indexedCount: number;
+  local: readonly ScrollNavigatorMark[];
+  activeRows: readonly { rowIndex: number; index: number }[];
+  todos: ProjectTodosStore;
+  listRef: RefObject<LegendListRef | null>;
+  lastStickyIndex: number;
+  hasEarlier: boolean;
+  hasNewer: boolean;
+  onReaderScroll: RefObject<(() => void) | undefined>;
+  onJump(mark: ScrollNavigatorMark): void;
+}) {
+  const stops = useRef<HTMLDivElement>(null);
+  const measure = useRef<HTMLSpanElement>(null);
+  const [capacity, setCapacity] = useState(0);
+  const { row, atStart, atEnd } = useNavigatorViewport(listRef, lastStickyIndex);
+  // Reaching a loaded edge is not reaching the conversation boundary when there
+  // are messages beyond it. Browsing stops does not move the transcript at all.
+  const moreAbove = hasEarlier || !atStart;
+  const moreBelow = hasNewer || !atEnd;
+  useLayoutEffect(() => {
+    if (!stops.current || !measure.current) return;
+    const space = stops.current;
+    const slot = measure.current;
+    const update = () => {
+      const height = slot.getBoundingClientRect().height;
+      setCapacity(height ? Math.floor(space.getBoundingClientRect().height / height) : 0);
+    };
+    update();
+    if (!("ResizeObserver" in globalThis)) return;
+    const observer = new ResizeObserver(update);
+    observer.observe(space);
+    observer.observe(slot);
+    return () => observer.disconnect();
+  }, []);
+  // Locate the sticky occurrence using only mapped rows for this message window.
+  const heading = row < 0 ? 1 : row;
+  let low = 0;
+  let high = activeRows.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (activeRows[mid]!.rowIndex <= heading) low = mid + 1;
+    else high = mid;
+  }
+  const current = activeRows[Math.max(0, low - 1)]?.index ?? 0;
+  const count = indexedCount + local.length;
+  const travel = Math.max(0, count - capacity);
+  const following = count > 1 ? Math.round((current * travel) / (count - 1)) : 0;
+  const [browse, setBrowse] = useState<{ current: number; keyboard: boolean; start: number }>();
+  const [seek, setSeek] = useState<{ index: number; start: number }>();
+  // Keep the activated button mounted while a different message window attaches
+  // and reports its initial sticky row, before it scrolls to the requested heading.
+  const seeking = seek && seek.index !== current;
+  // A paged jump can still be settling when the reader presses Home. Keep the
+  // keyboard's visible stops until the reader leaves or scrolls the transcript.
+  const keyboardBrowsing = browse?.keyboard ?? false;
+  const browsing = browse && (keyboardBrowsing || browse.current === current);
+  const start = Math.min(travel, seeking ? seek.start : browsing ? browse.start : following);
+  useEffect(() => {
+    if (!keyboardBrowsing) return;
+    onReaderScroll.current = () => setBrowse(undefined);
+    return () => {
+      onReaderScroll.current = undefined;
+    };
+  }, [keyboardBrowsing, onReaderScroll]);
+  useEffect(() => {
+    if (seek && !seeking) setSeek(undefined);
+  }, [seek, seeking]);
+  const focusBrowse = useRef(false);
+  const moveWindow = (next: number, focus: boolean) => {
+    const position = Math.max(0, Math.min(travel, next));
+    if (position === start && !focus) return;
+    focusBrowse.current = focus && position !== start;
+    setSeek(undefined);
+    setBrowse({ current, keyboard: focus, start: position });
+  };
+  useLayoutEffect(() => {
+    if (!focusBrowse.current) return;
+    focusBrowse.current = false;
+    stops.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [start]);
+  const visible = Array.from({ length: Math.max(0, Math.min(capacity, count - start)) }, (_, i) => {
+    const index = start + i;
+    return (index < indexedCount ? indexed[index] : local[index - indexedCount])!;
+  });
+  useTodoReferences(
+    todos,
+    visible.flatMap((mark) => mark.todoId ?? []),
+  );
+  const button =
+    "relative grid h-5 w-6 shrink-0 place-items-center rounded-sm focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring";
+  return (
+    <nav
+      aria-label="Scroll Navigator"
+      aria-description={[
+        moreAbove ? "More conversation above." : "Start of conversation.",
+        moreBelow ? "More conversation below." : "End of conversation.",
+        travel ? "Scroll or use Page Up, Page Down, Home and End to browse sections." : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      data-slot="scroll-navigator"
+      data-scroll-navigator-count={count}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setSeek(undefined);
+          if (keyboardBrowsing) setBrowse(undefined);
+        }
+      }}
+      onWheel={(event) => {
+        if (event.deltaY && travel)
+          moveWindow(
+            start + Math.sign(event.deltaY) * Math.max(1, Math.floor(capacity / 3)),
+            false,
+          );
+      }}
+      onKeyDown={(event) => {
+        if (!travel) return;
+        const next =
+          event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? travel
+              : event.key === "PageUp"
+                ? start - capacity
+                : event.key === "PageDown"
+                  ? start + capacity
+                  : undefined;
+        if (next === undefined) return;
+        event.preventDefault();
+        moveWindow(next, true);
+      }}
+      className="pointer-events-none absolute inset-s-1 top-14 bottom-[calc(var(--composer-dock-height,0px)+0.5rem)] z-10 flex w-6 flex-col in-[.chat-layout-compact]:top-7"
+    >
+      <ScrollNavigatorEdge side="top" more={moreAbove} />
+      <div
+        ref={stops}
+        data-slot="scroll-navigator-stops"
+        className="relative flex min-h-0 flex-1 flex-col"
+      >
+        <span ref={measure} aria-hidden className="invisible absolute h-5" />
+        {visible.map((mark, index) => {
+          const todo = mark.todoId ? todos.transcriptTodos.get(mark.todoId) : undefined;
+          const label = todo?.title ?? mark.title;
+          const picker = todo && todos.labelPickerState(todo, false);
+          const color =
+            picker &&
+            mergedSessionLabelColor(
+              (picker.labelId
+                ? picker.labels.filter((entry) => entry.id === picker.labelId)
+                : picker.inheritedLabels
+              ).map((entry) => entry.color),
+            );
+          const isCurrent = start + index === current;
+          return (
+            <button
+              key={mark.anchor}
+              type="button"
+              aria-label={`${mark.todoId ? "To-do" : "Topic"}: ${label}`}
+              data-scroll-navigator-mark={mark.todoId ? "todo" : "topic"}
+              data-scroll-navigator-index={start + index}
+              aria-current={isCurrent ? "location" : undefined}
+              className={`${button} group pointer-events-auto hover:z-10`}
+              onClick={() => {
+                if (mark.cursor || keyboardBrowsing) setSeek({ index: start + index, start });
+                setBrowse(undefined);
+                onJump(mark);
+              }}
+            >
+              <span
+                aria-hidden
+                style={{ backgroundColor: color }}
+                className={`h-0.5 w-3 rounded-full bg-muted-foreground transition-transform duration-150 ease-out motion-reduce:transition-none ${isCurrent ? "scale-x-200 scale-y-300" : "group-hover:scale-x-[1.67] group-hover:scale-y-200 group-focus-visible:scale-x-[1.67] group-focus-visible:scale-y-200"}`}
+              />
+              <span
+                aria-hidden
+                data-slot="scroll-navigator-label"
+                data-label={label}
+                className="pointer-events-none invisible absolute start-full top-1/2 ms-1 w-max max-w-44 origin-left -translate-y-1/2 scale-95 rounded-md border border-border bg-popover px-2 py-1 text-left text-xs leading-snug font-medium wrap-anywhere text-popover-foreground opacity-0 shadow-sm transition-[opacity,scale,visibility] duration-150 group-hover:visible group-hover:scale-100 group-hover:opacity-100 group-focus-visible:visible group-focus-visible:scale-100 group-focus-visible:opacity-100 before:content-[attr(data-label)] motion-reduce:transition-none"
+              />
+            </button>
+          );
+        })}
+      </div>
+      <ScrollNavigatorEdge side="bottom" more={moreBelow} />
+    </nav>
+  );
+});

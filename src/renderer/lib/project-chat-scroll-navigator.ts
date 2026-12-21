@@ -3,7 +3,7 @@ import { transcriptAnchorId, type TranscriptItem } from "../../utils/chat-transc
 import type { TopicSection } from "./transcript-task-sections";
 import { passageBoundaries } from "../../utils/project-chat-passages";
 
-export function createProjectChatTimeline(
+export function createProjectChatScrollNavigator(
   facts: readonly IndexedPassageFact[],
   sourceTodos: ReadonlyMap<string, string>,
 ) {
@@ -21,23 +21,23 @@ export function createProjectChatTimeline(
   return { stops, stopIndex, positions, marks };
 }
 
-type Timeline = ReturnType<typeof createProjectChatTimeline>;
+type ScrollNavigatorIndex = ReturnType<typeof createProjectChatScrollNavigator>;
 
-export function firstIndexedRow(timeline: Timeline, items: readonly TranscriptItem[]) {
-  for (const [index, item] of items.entries()) {
+export function firstIndexedRow(index: ScrollNavigatorIndex, items: readonly TranscriptItem[]) {
+  for (const [row, item] of items.entries()) {
     const anchor = transcriptAnchorId(item);
-    const position = anchor === undefined ? undefined : timeline.positions.get(anchor);
-    if (position !== undefined) return { index, position };
+    const position = anchor === undefined ? undefined : index.positions.get(anchor);
+    if (position !== undefined) return { index: row, position };
   }
 }
 
 /** Number of stops strictly before this indexed row. */
-export function indexedPrefix(timeline: Timeline, position: number) {
+export function indexedPrefix(index: ScrollNavigatorIndex, position: number) {
   let low = 0;
-  let high = timeline.stops.length;
+  let high = index.stops.length;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    if (timeline.stops[mid]!.index < position) low = mid + 1;
+    if (index.stops[mid]!.index < position) low = mid + 1;
     else high = mid;
   }
   return low;
@@ -45,22 +45,22 @@ export function indexedPrefix(timeline: Timeline, position: number) {
 
 /** Historical pages use canonical heading boundaries. A leading continuation
  * keeps its owner, but its local heading does not become a second navigator stop. */
-export function historicalPassages(timeline: Timeline, items: readonly TranscriptItem[]) {
-  const first = firstIndexedRow(timeline, items);
+export function historicalPassages(index: ScrollNavigatorIndex, items: readonly TranscriptItem[]) {
+  const first = firstIndexedRow(index, items);
   if (!first) return;
-  let current = Math.max(0, indexedPrefix(timeline, first.position) - 1);
+  let current = Math.max(0, indexedPrefix(index, first.position) - 1);
   let startIndex = 0;
   const owners = new Map<number, number>();
-  const sections = items.map((item, index): TopicSection => {
+  const sections = items.map((item, row): TopicSection => {
     const anchor = transcriptAnchorId(item);
-    const exact = anchor === undefined ? undefined : timeline.stopIndex.get(anchor);
+    const exact = anchor === undefined ? undefined : index.stopIndex.get(anchor);
     if (exact !== undefined) {
       current = exact;
-      startIndex = index;
+      startIndex = row;
     }
-    const stop = timeline.stops[current]!;
-    const start = index === startIndex;
-    if (start) owners.set(index, current);
+    const stop = index.stops[current]!;
+    const start = row === startIndex;
+    if (start) owners.set(row, current);
     return {
       start,
       startIndex,

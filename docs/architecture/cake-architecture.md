@@ -751,11 +751,13 @@ is a refactoring signal, not precedent.
   In Project Chat, the Scroll Navigator keeps each chronological Topic or To-do
   occurrence, including sections outside the loaded transcript. A derived Durable
   index keeps only bounded labels, source identities and original-history addresses.
-  Older chats backfill in bounded steps while the navigator is visible; completed
+  Older chats backfill in bounded steps while the Scroll Navigator is visible; completed
   steps survive restart. Attribution remains in its original metadata document.
   Choosing an older stop opens an addressable message window with some later
   context, without filling the gap to the live transcript. The window can page
-  toward either end. Scroll the navigator or use Page Up, Page Down,
+  toward either end. Its edge cues follow the transcript viewport and paging state,
+  not the ends of the visible stops: a chevron means more conversation, while a dot
+  marks a true boundary. Scroll the Scroll Navigator or use Page Up, Page Down,
   Home and End to browse its stops independently of the transcript. Confirmed tasks
   retain their identity outside the loaded task list. Other discussions split at
   subject changes or twelve human turns.

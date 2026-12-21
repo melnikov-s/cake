@@ -50,18 +50,18 @@ import {
 } from "../../utils/chat-transcript-items";
 import { ChatTranscriptItem } from "./chat-transcript-item";
 import {
-  createProjectChatTimeline,
+  createProjectChatScrollNavigator,
   firstIndexedRow,
   historicalPassages,
   indexedPrefix,
-} from "../lib/project-chat-timeline";
+} from "../lib/project-chat-scroll-navigator";
 import {
   isTranscriptHumanTurn,
   projectChatPassages,
   transcriptTaskSections,
   transcriptTopicSections,
 } from "../lib/transcript-task-sections";
-import { TranscriptTimeline, type TimelineMark } from "./transcript-timeline";
+import { ScrollNavigator, type ScrollNavigatorMark } from "./scroll-navigator";
 import { revealTranscriptSelection } from "../lib/transcript-selection-reveal";
 import {
   transcriptPresentationRows,
@@ -234,12 +234,12 @@ export const ChatTranscript = observer(function ChatTranscript({
   useLayoutEffect(() => {
     if (!presentedFullscreens) uncoveredParts.current = matchingParts;
   });
-  const timeline = store.projectChatTimeline;
+  const navigatorStore = store.projectChatScrollNavigator;
   useEffect(
-    () => (transcriptVisible && !focused ? timeline?.retain() : undefined),
-    [timeline, transcriptVisible, focused],
+    () => (transcriptVisible && !focused ? navigatorStore?.retain() : undefined),
+    [navigatorStore, transcriptVisible, focused],
   );
-  const historical = !focused ? timeline?.window : undefined;
+  const historical = !focused ? navigatorStore?.window : undefined;
   const parts = focused ? store.parts : store.transcriptParts;
   const loadingStartedAt = store.transcriptInteraction.loadingStartedAt;
   const loadingLabel = store.contextInspector?.activityLabel;
@@ -333,14 +333,14 @@ export const ChatTranscript = observer(function ChatTranscript({
   // Filtering the view avoids zero-height rows in the virtualizer.
   const availableTodos = supportsTodoFocus ? behavior.todos?.transcriptTodos : undefined;
   // Leave historical identities in the virtual rows. Only mounted rails and the
-  // visible window of timeline ticks demand the referenced records.
+  // visible Scroll Navigator stops demand the referenced records.
   const hasArchive = supportsTodoFocus && Boolean(behavior.todos?.value?.archiveRevision);
   const canResolve = (id: string) => hasArchive || availableTodos?.has(id);
   const projectChat = isProjectChatSessionId(store.id);
   const hasEarlier = historical
     ? Boolean(historical.cursor)
     : Boolean(history?.hasMore || history?.loading);
-  const facts = timeline?.facts;
+  const facts = navigatorStore?.facts;
   const sourceFacts = useMemo(() => facts?.filter((fact) => fact.source), [facts]);
   // Read source ownership outside memo so only source-link changes rebuild the index.
   const sourceOwners = JSON.stringify(
@@ -349,15 +349,15 @@ export const ChatTranscript = observer(function ChatTranscript({
       return owners?.length === 1 ? [[anchor, owners[0]!.id]] : [];
     }) ?? [],
   );
-  const indexedTimeline = useMemo(
+  const navigatorIndex = useMemo(
     () =>
       facts?.length
-        ? createProjectChatTimeline(facts, new Map<string, string>(JSON.parse(sourceOwners)))
+        ? createProjectChatScrollNavigator(facts, new Map<string, string>(JSON.parse(sourceOwners)))
         : undefined,
     [facts, sourceOwners],
   );
   const historicalSections =
-    historical && indexedTimeline ? historicalPassages(indexedTimeline, allItems) : undefined;
+    historical && navigatorIndex ? historicalPassages(navigatorIndex, allItems) : undefined;
   const sections = projectChat
     ? (historicalSections?.sections ??
       projectChatPassages(allItems, hasEarlier, taskSections?.sections))
@@ -464,20 +464,20 @@ export const ChatTranscript = observer(function ChatTranscript({
     itemKeys,
     visibleSectionViews,
   );
-  const localMarks: TimelineMark[] = [];
-  const activeTimelineRows: { rowIndex: number; index: number }[] = [];
+  const localMarks: ScrollNavigatorMark[] = [];
+  const activeNavigatorRows: { rowIndex: number; index: number }[] = [];
   const headingByAnchor = new Map<string, number>();
   let indexedCount = 0;
   if (projectChat && !focused && !presentedFullscreens) {
-    const first = indexedTimeline && firstIndexedRow(indexedTimeline, allItems);
+    const first = navigatorIndex && firstIndexedRow(navigatorIndex, allItems);
     // The recent page may contain only replies or tools for a turn whose
     // retained fact is off-page. In that case none of the older stops overlap.
-    const prefix = indexedTimeline
+    const prefix = navigatorIndex
       ? first
-        ? indexedPrefix(indexedTimeline, first.position)
-        : indexedTimeline.marks.length
+        ? indexedPrefix(navigatorIndex, first.position)
+        : navigatorIndex.marks.length
       : 0;
-    indexedCount = historicalSections ? indexedTimeline!.marks.length : prefix;
+    indexedCount = historicalSections ? navigatorIndex!.marks.length : prefix;
     for (const rowIndex of stickyIndices) {
       const { kind, section, item, index } = rows[rowIndex]!;
       if (kind !== "task-heading" || !section) continue;
@@ -486,34 +486,34 @@ export const ChatTranscript = observer(function ChatTranscript({
       if (!anchor || !title) continue;
       const historicalOwner = historicalSections?.owners.get(visibleIndices[index]!);
       if (historicalOwner !== undefined) {
-        if (indexedTimeline?.marks[historicalOwner]?.anchor === anchor)
+        if (navigatorIndex?.marks[historicalOwner]?.anchor === anchor)
           headingByAnchor.set(anchor, rowIndex);
-        activeTimelineRows.push({ rowIndex, index: historicalOwner });
+        activeNavigatorRows.push({ rowIndex, index: historicalOwner });
         continue;
       }
       // The first loaded heading can be a continuation, not another occurrence.
-      const prior = indexedTimeline?.marks[prefix - 1];
+      const prior = navigatorIndex?.marks[prefix - 1];
       // A real boundary at the first visible original remains a separate stop.
       if (
         rowIndex === stickyIndices[0] &&
         prior &&
-        indexedTimeline?.stopIndex.get(anchor) === undefined &&
+        navigatorIndex?.stopIndex.get(anchor) === undefined &&
         (first
           ? prior.todoId === section.todoId
           : !isTranscriptHumanTurn(item) && (item.kind !== "context" || !item.taskTodoId))
       ) {
-        activeTimelineRows.push({ rowIndex, index: prefix - 1 });
+        activeNavigatorRows.push({ rowIndex, index: prefix - 1 });
         continue;
       }
       headingByAnchor.set(anchor, rowIndex);
-      activeTimelineRows.push({ rowIndex, index: indexedCount + localMarks.length });
+      activeNavigatorRows.push({ rowIndex, index: indexedCount + localMarks.length });
       localMarks.push({ anchor, title, todoId: section.todoId });
     }
   }
   useLayoutEffect(() => {
     // Follow an explicit result request in the live/paged transcript, not a detached window.
-    if (resultReveal && historical && !presentedFullscreens) timeline?.returnToRecent();
-  }, [resultReveal, historical, presentedFullscreens, timeline]);
+    if (resultReveal && historical && !presentedFullscreens) navigatorStore?.returnToRecent();
+  }, [resultReveal, historical, presentedFullscreens, navigatorStore]);
   const resultItemIndex = resultPartId
     ? items.findIndex((item) => transcriptItemParts(item).some((part) => part.id === resultPartId))
     : -1;
@@ -574,23 +574,24 @@ export const ChatTranscript = observer(function ChatTranscript({
     initiallyFollowing: !restoredScrollPosition || restoredScrollPosition.kind === "bottom",
   });
   const { followEnd, stopFollowing } = follow;
-  const timelineTarget = useRef<string | undefined>(undefined);
+  const navigatorTarget = useRef<string | undefined>(undefined);
+  const resetNavigatorBrowsing = useRef<(() => void) | undefined>(undefined);
   const [requestedStop, setRequestedStop] = useState<{ anchor: string }>();
-  const jumpFromTimeline = (mark: TimelineMark) => {
+  const jumpFromNavigator = (mark: ScrollNavigatorMark) => {
     store.transcriptInteraction.clearMessageSelection();
     store.transcriptInteraction.cancelResultReveal();
     stopFollowing();
-    timelineTarget.current = undefined;
+    navigatorTarget.current = undefined;
     const stop = { anchor: mark.anchor };
     setRequestedStop(stop);
     if (headingByAnchor.has(mark.anchor)) {
-      timeline?.cancelRead();
+      navigatorStore?.cancelRead();
       return;
     }
     if (historical && store.parts.some((part) => part.id === mark.anchor))
-      timeline?.returnToRecent();
+      navigatorStore?.returnToRecent();
     else if (mark.cursor) {
-      void timeline?.jump(mark.cursor, mark.anchor).then((loaded) => {
+      void navigatorStore?.jump(mark.cursor, mark.anchor).then((loaded) => {
         if (!loaded) setRequestedStop((request) => (request === stop ? undefined : request));
       });
     }
@@ -602,11 +603,11 @@ export const ChatTranscript = observer(function ChatTranscript({
     if (!targetHeading?.section || !list) return;
     setRequestedStop(undefined);
     const { key, section } = targetHeading;
-    timelineTarget.current = key;
+    navigatorTarget.current = key;
     if (!section.expanded) behavior.todos?.expandTranscriptSection(section.key);
     void list.scrollToKey({ key, animated: false, viewPosition: 0 }).then(() => {
       // Preserve the destination while the newly mounted rows finish measuring.
-      if (timelineTarget.current === key && list === listRef.current)
+      if (navigatorTarget.current === key && list === listRef.current)
         list.anchorVisibleContent({ key });
     });
   }, [behavior.todos, targetHeading]);
@@ -654,10 +655,10 @@ export const ChatTranscript = observer(function ChatTranscript({
     // A covered transcript must keep the row that owns the fullscreen reader mounted.
     if (!covered) {
       setRequestedStop(undefined);
-      timeline?.returnToRecent();
+      navigatorStore?.returnToRecent();
       followEnd();
     }
-  }, [bottomRequest, enterRequest, covered, followEnd, timeline]);
+  }, [bottomRequest, enterRequest, covered, followEnd, navigatorStore]);
   const jumpVisible = (follow.jumpVisible || historical) && !covered;
   useEffect(() => {
     if (!jumpVisible || !scroller) return;
@@ -709,10 +710,10 @@ export const ChatTranscript = observer(function ChatTranscript({
     readerApproached.current = false;
     if (focused) {
       if (focusHistory.page?.kind === "match") focusHistory.page.apply();
-    } else if (timeline?.window) {
-      if (!timeline.error) timeline.loadEarlier();
+    } else if (navigatorStore?.window) {
+      if (!navigatorStore.error) navigatorStore.loadEarlier();
     } else if (history?.hasMore && !history.loading && !history.error) void history.load();
-  }, [store, focused, focusHistory.page, timeline]);
+  }, [store, focused, focusHistory.page, navigatorStore]);
   useEffect(() => {
     if (!scroller) return;
     // Scrolling up at the very top moves nothing, so the list reports no reader scroll.
@@ -972,7 +973,11 @@ export const ChatTranscript = observer(function ChatTranscript({
       </FullscreenTranscriptContext>
     );
   };
-  const pagingError = focused ? focusHistory.error : historical ? timeline?.error : history?.error;
+  const pagingError = focused
+    ? focusHistory.error
+    : historical
+      ? navigatorStore?.error
+      : history?.error;
   const earlier = focused
     ? focusHistory.page?.kind === "match"
     : historical
@@ -982,7 +987,7 @@ export const ChatTranscript = observer(function ChatTranscript({
     <div className="grid min-h-10 justify-items-center gap-2 px-6 py-2">
       {earlier && (
         <span role="status" className="text-xs text-muted-foreground" aria-live="polite">
-          {(historical ? timeline?.loading : history?.loading)
+          {(historical ? navigatorStore?.loading : history?.loading)
             ? "Loading earlier messages…"
             : "Earlier messages"}
         </span>
@@ -1003,7 +1008,7 @@ export const ChatTranscript = observer(function ChatTranscript({
               focused
                 ? focusHistory.retry()
                 : historical
-                  ? timeline?.loadEarlier()
+                  ? navigatorStore?.loadEarlier()
                   : void history?.load()
             }
           >
@@ -1034,12 +1039,12 @@ export const ChatTranscript = observer(function ChatTranscript({
       {selectionOverlays}
       {showsList ? (
         <div className="relative h-full min-h-0 min-w-0">
-          {!focused && (timeline?.indexError || timeline?.error) && (
+          {!focused && (navigatorStore?.indexError || navigatorStore?.error) && (
             <div className="absolute start-10 top-2 z-20 max-w-sm">
               <Callout variant="error" role="alert">
-                {timeline.error ?? timeline.indexError}
-                {timeline.indexError && (
-                  <Button size="sm" variant="ghost" onClick={() => timeline.refreshIndex()}>
+                {navigatorStore.error ?? navigatorStore.indexError}
+                {navigatorStore.indexError && (
+                  <Button size="sm" variant="ghost" onClick={() => navigatorStore.refreshIndex()}>
                     Retry section index
                   </Button>
                 )}
@@ -1047,15 +1052,18 @@ export const ChatTranscript = observer(function ChatTranscript({
             </div>
           )}
           {indexedCount + localMarks.length > 0 && behavior.todos && (
-            <TranscriptTimeline
-              indexed={indexedTimeline?.marks ?? []}
+            <ScrollNavigator
+              indexed={navigatorIndex?.marks ?? []}
               indexedCount={indexedCount}
               local={localMarks}
-              activeRows={activeTimelineRows}
+              activeRows={activeNavigatorRows}
               todos={behavior.todos}
               listRef={listRef}
               lastStickyIndex={stickyIndices.at(-1)!}
-              onJump={jumpFromTimeline}
+              hasEarlier={hasEarlier}
+              hasNewer={navigatorStore?.hasNewer ?? false}
+              onReaderScroll={resetNavigatorBrowsing}
+              onJump={jumpFromNavigator}
             />
           )}
           <LegendList<TranscriptRow>
@@ -1100,7 +1108,8 @@ export const ChatTranscript = observer(function ChatTranscript({
             maintainScrollAtEndThreshold={0}
             maintainVisibleContentPosition={{ data: true, size: true }}
             onUserScroll={() => {
-              timelineTarget.current = undefined;
+              navigatorTarget.current = undefined;
+              resetNavigatorBrowsing.current?.();
               readerApproached.current = true;
               store.transcriptInteraction.cancelResultReveal();
             }}
@@ -1125,10 +1134,10 @@ export const ChatTranscript = observer(function ChatTranscript({
                       <Button
                         variant="ghost"
                         size="sm"
-                        disabled={timeline?.loading}
-                        onClick={() => timeline?.loadNewer()}
+                        disabled={navigatorStore?.loading}
+                        onClick={() => navigatorStore?.loadNewer()}
                       >
-                        {timeline?.loading ? "Loading messages…" : "Load newer messages"}
+                        {navigatorStore?.loading ? "Loading messages…" : "Load newer messages"}
                       </Button>
                     </div>
                   ) : historical ? undefined : (

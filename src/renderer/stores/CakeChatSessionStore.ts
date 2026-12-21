@@ -25,7 +25,7 @@ import { SessionPresentationContext } from "./context/SessionPresentationContext
 import type { Conversation } from "../models/Conversation";
 import type { ModelPreset } from "../../contracts/conversations/session-contract";
 import { ClientContext } from "./context/ClientContext";
-import { ProjectChatTimelineStore } from "./ProjectChatTimelineStore";
+import { ProjectChatScrollNavigatorStore } from "./ProjectChatScrollNavigatorStore";
 import { ConversationHistoryStore } from "./ConversationHistoryStore";
 import { ConversationSessionStore } from "./ConversationSessionStore";
 import type { ComposerDeliveryInput } from "./ConversationComposerStore";
@@ -440,8 +440,8 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
   }
 
   @child
-  get projectChatTimeline(): ProjectChatTimelineStore {
-    return createStore(ProjectChatTimelineStore, { model: this.model });
+  get projectChatScrollNavigator(): ProjectChatScrollNavigatorStore {
+    return createStore(ProjectChatScrollNavigatorStore, { model: this.model });
   }
 
   @child
@@ -555,7 +555,9 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
         sendQueuedToSideChat: (sessionId, partId) => this.sendQueuedToSideChat(sessionId, partId),
         contextUsage: true,
         history: this.history,
-        ...(this.isProjectChat ? { projectChatTimeline: this.projectChatTimeline } : null),
+        ...(this.isProjectChat
+          ? { projectChatScrollNavigator: this.projectChatScrollNavigator }
+          : null),
         commands: () => this.model.commands,
         selectedTodoId: () => this.todos.focusedItems[0]?.id,
         canReplyToTodo: this.isProjectChat

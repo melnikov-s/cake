@@ -43,7 +43,7 @@ import { durableAssistantEntryId } from "../../../../src/services/pi-durable/dur
 import { readProjectChatSections } from "../../../../src/services/pi-durable/durable-project-chat-sections";
 import { groupTranscriptParts } from "../../../../src/utils/chat-transcript-items";
 import { projectChatPassages } from "../../../../src/renderer/lib/transcript-task-sections";
-import { createProjectChatTimeline } from "../../../../src/renderer/lib/project-chat-timeline";
+import { createProjectChatScrollNavigator } from "../../../../src/renderer/lib/project-chat-scroll-navigator";
 import { CakeOperationRegistry } from "../../../../src/services/agent/runtime/cake-operation-registry";
 import {
   durableInputText,
@@ -1119,7 +1119,8 @@ it.each(["create", "link"] as const)(
     }, context);
     const original = await f.engine.root.entries({}, 250, undefined, context);
     const before = await sectionFacts(f);
-    const marks = (facts: typeof before) => createProjectChatTimeline(facts, new Map()).marks;
+    const marks = (facts: typeof before) =>
+      createProjectChatScrollNavigator(facts, new Map()).marks;
     expect(marks(before).map(({ title, todoId }) => [title, todoId])).toEqual([
       ["Release news", undefined],
       ["Focus handling", undefined],
@@ -1234,7 +1235,7 @@ it.each([
     const firstTitle = "Focus discussion";
     const message = (n: number) => `Focus follow-up ${n}`;
     const marks = async (fixture: typeof f) =>
-      createProjectChatTimeline(await sectionFacts(fixture), new Map()).marks;
+      createProjectChatScrollNavigator(await sectionFacts(fixture), new Map()).marks;
     f.setResponse((request, index) => {
       const id = turnIds(request).at(-1)!;
       return durableAnswer(

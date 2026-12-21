@@ -1,4 +1,4 @@
-import type { ProjectChatTimelineStore } from "./ProjectChatTimelineStore";
+import type { ProjectChatScrollNavigatorStore } from "./ProjectChatScrollNavigatorStore";
 import type { ConversationHistoryStore } from "./ConversationHistoryStore";
 import { DraftMoveContext } from "./context/DraftMoveContext";
 import type { ComposerDraftStore } from "./ComposerDraftStore";
@@ -93,7 +93,7 @@ function visibleTranscriptParts(input: readonly UiPart[]) {
 }
 
 export interface ChatStoreProps {
-  projectChatTimeline?: ProjectChatTimelineStore;
+  projectChatScrollNavigator?: ProjectChatScrollNavigatorStore;
   /** Live projection demand owned by the actual transcript consumer. */
   retainTranscript?(): () => void;
   /** Optional disk-history workflow, shared by every chat surface. */
@@ -301,8 +301,8 @@ export class ChatStore extends Store<ChatStoreProps> {
       this.cancelEnterContinuation();
   }
 
-  get projectChatTimeline() {
-    return this.props.projectChatTimeline;
+  get projectChatScrollNavigator() {
+    return this.props.projectChatScrollNavigator;
   }
   get history() {
     return this.props.history;
@@ -421,7 +421,7 @@ export class ChatStore extends Store<ChatStoreProps> {
   }
   @computed
   get transcriptParts() {
-    const historical = this.projectChatTimeline?.window;
+    const historical = this.projectChatScrollNavigator?.window;
     return historical ? visibleTranscriptParts(historical.parts) : this.parts;
   }
   get streaming() {
