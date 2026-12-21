@@ -50,6 +50,7 @@ import { bootstrapTiming } from "../services/diagnostics/bootstrap-timing";
 import { reportMainFailure } from "./report-main-failure";
 import { installProcessErrorHandlers } from "./process-errors";
 import { installParentProcessWatchdog } from "./parent-watchdog";
+import { hydrateShellPath } from "../services/electron/hydrateShellPath";
 import cakeIconPath from "../assets/cake.png?asset";
 import annotationMenuIconPath from "../assets/menu-annotation.png?asset";
 import chatMenuIconPath from "../assets/menu-chat.png?asset";
@@ -555,4 +556,5 @@ function startMain() {
   }
 }
 
-startMain();
+// Child processes inherit process.env.PATH, so hydrate it before any backend layer spawns.
+void hydrateShellPath().then(startMain);
