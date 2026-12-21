@@ -23,6 +23,7 @@ import { settleListLayout } from "./settle-list-layout";
 
 const a = "00000000-0000-4000-8000-000000000011";
 const b = "00000000-0000-4000-8000-000000000012";
+const headingAction = (global: boolean) => `${global ? "Show in To-do" : "Focus to-do"}: Task A`;
 const todo = (id: string, title: string): ProjectTodo => ({
   id,
   title,
@@ -110,7 +111,7 @@ for (const global of [false, true]) {
         { scope: session.todos.source?.scope, ids: [a] },
       ]);
       lookup.resolve([closed]);
-      expect(await screen.findByRole("button", { name: "Show in To-do: Task A" })).toBeDefined();
+      expect(await screen.findByRole("button", { name: headingAction(global) })).toBeDefined();
       expect(screen.getAllByRole("heading", { name: "Label wording" })).toHaveLength(1);
       expect(screen.getByRole("button", { name: "Reopen: Task A" })).toBeDefined();
       expect(history.archive).not.toHaveBeenCalled();
@@ -193,11 +194,19 @@ for (const global of [false, true]) {
       expect(transcript.getByRole("img", { name: "a1-shot.png" })).toBeDefined();
       await u.click(transcript.getByRole("button", { name: "Collapse image: a1-shot.png" }));
       expect(transcript.queryByRole("img", { name: "a1-shot.png" })).toBeNull();
-      const navigation = transcript.getAllByRole("button", { name: "Show in To-do: Task A" })[0]!;
-      act(() => store.setQuery("not a matching task"));
-      await u.click(navigation);
-      expect(store.query).toBe("");
-      expect(store.focusedItems).toEqual([]);
+      const navigation = transcript.getAllByRole("button", { name: headingAction(global) })[0]!;
+      if (global) {
+        act(() => store.setQuery("not a matching task"));
+        await u.click(navigation);
+        expect(store.query).toBe("");
+        expect(store.focusedItems).toEqual([]);
+      } else {
+        await u.click(navigation);
+        expect(store.focusedItems.map((item) => item.id)).toEqual([a]);
+        await u.click(panel.getByRole("button", { name: "Task A", pressed: true }));
+        expect(store.focusedItems).toEqual([]);
+        expect(transcript.getByText("casual-answer")).toBeDefined();
+      }
       await u.click(headingA()[0]!);
       expect(expanded()).toEqual(["false", "true", "true"]);
       await u.click(panel.getByRole("button", { name: "Task B" }));
@@ -208,7 +217,7 @@ for (const global of [false, true]) {
       expect(transcript.queryByRole("img", { name: "b1-shot.png" })).toBeNull();
       await u.click(panel.getByRole("button", { name: "Task A" }));
       // The selection bar alone titles focus: no duplicate heading or status row.
-      expect(transcript.queryByRole("button", { name: "Show in To-do: Task A" })).toBeNull();
+      expect(transcript.queryByRole("button", { name: headingAction(global) })).toBeNull();
       expect(transcript.queryByText("Task A")).toBeNull();
       expect(view.container.querySelector('[data-slot="task-section-label"]')).toBeNull();
       expect(transcript.queryByRole("button", { name: "Task A" })).toBeNull();
@@ -294,7 +303,7 @@ for (const global of [false, true]) {
         expect(
           within(bar).getByRole("img", { name: changes.state === "done" ? "Done" : "Open" }),
         ).toBeDefined();
-        expect(transcript.queryByRole("button", { name: "Show in To-do: Task A" })).toBeNull();
+        expect(transcript.queryByRole("button", { name: headingAction(global) })).toBeNull();
         expect(transcript.queryByRole("button", { name: "Task A" })).toBeNull();
         expect(transcript.queryByRole("button", { name: "Task B" })).toBeNull();
       }
@@ -429,6 +438,9 @@ for (const entry of ["pointer", "Space"] as const) {
       expect(panel.getByRole("button", { name: "Task A" }).getAttribute("aria-pressed")).toBe(
         "true",
       );
+      await u.click(open());
+      expect(session.todos.focusedItemIds).toEqual([]);
+      expect(transcript.getByText("casual-tail")).toBeDefined();
       await u.click(open());
       expect(session.todos.focusedItemIds).toEqual([a]);
       await u.click(panel.getByRole("button", { name: "All messages: Task A" }));

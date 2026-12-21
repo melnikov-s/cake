@@ -166,7 +166,7 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
     expect(requests[3]).toContain('\\"turns\\": 2');
     await expect(chat.navigator.getByRole("button", { name: `To-do: ${newTitle}` })).toHaveCount(1);
     await expect(
-      chat.transcript.getByRole("button", { name: `Show in To-do: ${newTitle}` }),
+      chat.transcript.getByRole("button", { name: `Focus to-do: ${newTitle}` }),
     ).toBeVisible();
     await expect(chat.navigator.getByRole("button", { name: "Topic: Release notes" })).toHaveCount(
       1,
@@ -193,7 +193,7 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
       chat.navigator.getByRole("button", { name: `To-do: ${existingTitle}` }),
     ).toHaveCount(1);
     await expect(
-      chat.transcript.getByRole("button", { name: `Show in To-do: ${existingTitle}` }),
+      chat.transcript.getByRole("button", { name: `Focus to-do: ${existingTitle}` }),
     ).toBeVisible();
     server.write("Tooltip work linked.");
     server.release();
@@ -208,7 +208,7 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
     ]) {
       await reopened.navigator.getByRole("button", { name: `To-do: ${title}` }).click();
       await expect(
-        reopened.transcript.getByRole("button", { name: `Show in To-do: ${title}` }),
+        reopened.transcript.getByRole("button", { name: `Focus to-do: ${title}` }),
       ).toBeVisible();
       await expect(reopened.transcript.getByText(original!, { exact: true })).toBeVisible();
       await expect(reopened.transcript.getByText(reply!, { exact: true })).toBeVisible();

@@ -80,7 +80,7 @@ for (const theme of ["dark", "light"] as const)
       await page.screenshot({ path: testInfo.outputPath(`mid-section-${theme}.png`) });
 
       const next = labels.filter({
-        has: page.getByRole("button", { name: `Show in To-do: ${navigation}`, exact: true }),
+        has: page.getByRole("button", { name: `Focus to-do: ${navigation}`, exact: true }),
       });
       await scrollUntilMounted(transcript, next);
       await pin(transcript, next);
@@ -120,16 +120,14 @@ for (const theme of ["dark", "light"] as const)
       await disclosure.press("Enter");
       await expect(disclosure).toHaveAttribute("aria-expanded", "true");
       await expect(disclosure).toBeFocused();
-      const title = next.getByRole("button", { name: `Show in To-do: ${navigation}`, exact: true });
+      const title = next.getByRole("button", { name: `Focus to-do: ${navigation}`, exact: true });
       await title.focus();
+      await expect(title).toBeFocused();
       await title.press("Enter");
-      await expect(page.getByRole("complementary", { name: "Workspace" })).toBeVisible();
-      const focus = page
-        .getByRole("complementary", { name: "Workspace" })
-        .getByRole("button", { name: navigation, exact: true });
-      await focus.focus();
-      await focus.press("Enter");
       await expect(page.getByRole("button", { name: "All messages", exact: true })).toBeVisible();
+      await expect(transcript.getByText("Navigation checkpoint 8.", { exact: true })).toBeVisible();
+      await expect(transcript.getByText("Startup checkpoint 1.", { exact: true })).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath(`heading-focus-${theme}.png`) });
       await page.getByRole("button", { name: "All messages", exact: true }).click();
       const viewport = (await transcript.boundingBox())!;
       await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + 100);

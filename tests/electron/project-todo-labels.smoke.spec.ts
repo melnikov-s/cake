@@ -12,6 +12,7 @@ import {
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { mergedSessionLabelColor } from "../../src/utils/session-label-color";
 import { sessionLabelPalette } from "../../src/utils/session-label-palette";
+import { showTodos } from "./fixtures/workspace-navigation";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -223,11 +224,7 @@ test("linked session labels render in the workspace and transcript and clearing 
       .click();
     await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toBeVisible();
     const transcript = page.locator(".transcript").last();
-    await transcript
-      .getByRole("button", { name: `Show in To-do: ${title}`, exact: true })
-      .first()
-      .click();
-    const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
+    const workspace = await showTodos(page);
     const name = `Change label for ${title}. Current labels: Bug, Maintenance, Feature (from linked sessions)`;
     const color = mergedSessionLabelColor(["rose", "amber", "blue"])!;
     const swatch = (parent: ReturnType<typeof page.locator>, label: string) =>

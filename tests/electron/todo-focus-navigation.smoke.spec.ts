@@ -93,7 +93,7 @@ for (const entry of ["pane", "message"] as const) {
         });
         await expect(
           await inDisplayOrder(
-            transcript.getByRole("button", { name: `Show in To-do: ${titleA}`, exact: true }),
+            transcript.getByRole("button", { name: `Focus to-do: ${titleA}`, exact: true }),
             "first",
           ),
         ).toBeVisible();
@@ -103,11 +103,11 @@ for (const entry of ["pane", "message"] as const) {
       if (entry !== "pane")
         await (
           await inDisplayOrder(
-            transcript.getByRole("button", { name: `Show in To-do: ${titleA}`, exact: true }),
+            transcript.getByRole("button", { name: `Focus to-do: ${titleA}`, exact: true }),
             "first",
           )
         ).click();
-      await panel.getByRole("button", { name: titleA, exact: true }).click();
+      else await panel.getByRole("button", { name: titleA, exact: true }).click();
       await expect(target).toBeVisible();
       await expect(
         target.locator('xpath=ancestor::*[@data-slot="transcript-item"]'),

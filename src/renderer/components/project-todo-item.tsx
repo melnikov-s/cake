@@ -226,7 +226,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
         onBlur: projectTooltip.hide,
         "aria-disabled": false,
       }}
-      onClick={() => store.openConversation(item)}
+      onClick={() => (selected ? store.leaveConversation(item) : store.openConversation(item))}
       className={cn(
         "relative -mx-2 grid w-[calc(100%+1rem)] items-start gap-x-2.5 gap-y-0 rounded-lg px-2 py-2 text-sm leading-5 [&>button:first-child]:col-start-2 [&>button:first-child]:row-start-1 [&>button:first-child]:items-start [@media(pointer:coarse)]:[&>button:first-child]:pt-3 [&>[data-slot=nav-trailing]]:col-start-1 [&>[data-slot=nav-trailing]]:row-start-1 [&_a>svg]:hidden",
         "grid-cols-[auto_minmax(0,1fr)] [@media(pointer:coarse)]:grid-cols-[auto_minmax(0,1fr)_auto]",

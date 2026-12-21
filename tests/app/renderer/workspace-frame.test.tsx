@@ -290,10 +290,8 @@ it.each<Mode>(["browser", "vscode"])(
         name: "Current conversation companion",
       }),
     );
-    const openTask = async () => {
-      await f.user.click(companion.getByRole("button", { name: "Show in To-do: Task A" }));
-      await f.user.click(await screen.findByRole("button", { name: "Task A", pressed: false }));
-    };
+    const openTask = () =>
+      f.user.click(companion.getByRole("button", { name: "Focus to-do: Task A" }));
     // Transcript section headings only; to-do pane rows have their own details disclosure.
     const expanded = () =>
       ["Task A", "Task B"].map((title) =>
@@ -310,7 +308,7 @@ it.each<Mode>(["browser", "vscode"])(
     await openTask();
     // The selection bar titles focus; the transcript has no task headings of its own.
     expect(expanded()).toEqual([undefined, undefined]);
-    expect(companion.queryByRole("button", { name: /^Show in To-do:/ })).toBeNull();
+    expect(companion.queryByRole("button", { name: /^Focus to-do:/ })).toBeNull();
     expect(companion.getByText("Task A prompt")).toBeDefined();
     expect(companion.queryByText("Task A answer")).toBeNull();
     expect(companion.queryByText("Task B prompt")).toBeNull();

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
-import { openCakeChat } from "./fixtures/workspace-navigation";
+import { openCakeChat, showTodos } from "./fixtures/workspace-navigation";
 import { inDisplayOrder } from "./fixtures/transcript-order";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 
@@ -69,17 +69,16 @@ for (const global of [false, true])
       );
       const title = firstLabel.getByText(titleA, { exact: true });
       const toggle = firstLabel.getByRole("button", { name: titleA, exact: true });
-      // The actual title, not a trailing icon, reveals the existing pane without folding.
-      await title.click();
-      await expect(panel).toBeVisible();
+      if (global) {
+        await title.click();
+        await expect(panel.getByRole("button", { name: titleA, exact: true })).toHaveAttribute(
+          "aria-pressed",
+          "false",
+        );
+      }
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      // Revealing does not focus; Focus is the row's own action (3977f22d).
-      await expect(panel.getByRole("button", { name: `${titleA}`, exact: true })).toHaveAttribute(
-        "aria-pressed",
-        "false",
-      );
       const navigation = firstLabel.getByRole("button", {
-        name: `Show in To-do: ${titleA}`,
+        name: `${global ? "Show in To-do" : "Focus to-do"}: ${titleA}`,
         exact: true,
       });
       await expect(navigation).toHaveText(titleA);
@@ -91,7 +90,6 @@ for (const global of [false, true])
       const titleBounds = (await navigation.boundingBox())!;
       const toggleBounds = (await toggle.boundingBox())!;
       const iconBounds = (await chevron.boundingBox())!;
-      await expect(firstLabel.getByRole("button", { name: /Focus to-do/ })).toHaveCount(0);
       const completionBounds = (await firstLabel
         .getByRole("button", { name: `Mark done: ${titleA}`, exact: true })
         .boundingBox())!;
@@ -108,19 +106,24 @@ for (const global of [false, true])
       await expect(
         transcript.getByText("Investigate slow project startup.", { exact: true }),
       ).toHaveCount(0);
-      // Navigation is independent even while folded and with the Workspace closed.
-      await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
-      await expect(panel).toHaveCount(0);
-      await navigation.press("Enter");
-      await expect(panel).toBeVisible();
-      // The old pane-close restoration must not steal focus from keyboard navigation.
-      await expect(navigation).toBeFocused();
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      await navigation.press("Space");
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      await chevron.click();
-      await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      await expect(chevron).not.toHaveClass(/-rotate-90/);
+      // The title action is independent of the fold in both chats.
+      if (global) {
+        await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
+        await navigation.press("Enter");
+        await expect(panel).toBeVisible();
+        await expect(navigation).toBeFocused();
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await navigation.press("Space");
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await chevron.click();
+        await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      } else {
+        await navigation.press("Space");
+        const all = pane.getByRole("button", { name: "All messages", exact: true });
+        await expect(all).toBeVisible();
+        await all.click();
+        await showTodos(page);
+      }
       const selectA = panel.getByRole("button", { name: `${titleA}`, exact: true });
       const selectB = panel.getByRole("button", { name: `${titleB}`, exact: true });
       const headingsA = transcript.getByRole("button", { name: titleA, exact: true });
@@ -171,16 +174,17 @@ for (const global of [false, true])
       ).toBeVisible();
 
       await selectB.click();
-      // Repeating the same row action keeps that conversation open.
+      // A different row switches; clicking that selected row returns to All messages.
       await expect(selectA).toHaveAttribute("aria-pressed", "false");
       await expect(headingsA).toHaveCount(0);
       await expect(headingB).toHaveCount(0);
       await expect(
-        transcript.getByRole("button", { name: `Show in To-do: ${titleB}` }),
+        transcript.getByRole("button", {
+          name: `${global ? "Show in To-do" : "Focus to-do"}: ${titleB}`,
+        }),
       ).toHaveCount(0);
-      await selectB.click();
       await expect(selectB).toHaveAttribute("aria-pressed", "true");
-      await clear.click();
+      await selectB.click();
       await expect(selectB).toHaveAttribute("aria-pressed", "false");
       await expect(bar).toHaveCount(0);
       await expect(headingsA.nth(0)).toHaveAttribute("aria-expanded", "true");
@@ -290,13 +294,16 @@ for (const global of [false, true])
       await expect(bar).toHaveCount(0);
       await expect(selectB).toHaveAttribute("aria-pressed", "false");
       // Leaving focus releases the exception in the live pane, not the archived
-      // heading. The exact title link can still reveal and reopen its task.
+      // heading. The exact title action still works with a completed to-do.
       await expect(selectA).toHaveCount(0);
       await transcript
-        .getByRole("button", { name: `Show in To-do: ${titleA}`, exact: true })
+        .getByRole("button", {
+          name: `${global ? "Show in To-do" : "Focus to-do"}: ${titleA}`,
+          exact: true,
+        })
         .first()
         .click();
-      await expect(selectA).toHaveAttribute("aria-pressed", "false");
+      await expect(selectA).toHaveAttribute("aria-pressed", String(!global));
       await expect(panel.getByRole("button", { name: "Show completed" })).toHaveAttribute(
         "aria-expanded",
         "false",

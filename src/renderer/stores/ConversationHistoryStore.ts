@@ -38,6 +38,16 @@ export class ConversationHistoryStore extends Store<{
     });
   }
 
+  get awaitingInitialPage() {
+    const model = this.props.model;
+    return model.lifecycleObserved && !model.transcriptCurrent && !model.observationError;
+  }
+
+  get initialPageError() {
+    const model = this.props.model;
+    return model.transcriptCurrent ? undefined : model.observationError;
+  }
+
   get hasMore() {
     return this.nextCursor !== undefined;
   }

@@ -69,6 +69,8 @@ export class MessageReferencePreviewStore extends Store<{
     const page = decodeMessageReadResult(value);
     if (
       page.message.ref !== (publicRef ?? messageReference(sessionId, entryId)) ||
+      page.message.sessionId !== sessionId ||
+      page.message.entryId !== entryId ||
       page.offset !== offset
     )
       throw new Error("The source reader returned a different message or page");

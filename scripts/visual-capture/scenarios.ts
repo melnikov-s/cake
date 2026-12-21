@@ -33,6 +33,7 @@ import { openAutomations, seedAutomationVisualFixture } from "../../tests/fixtur
 import { chooseNextNativeMenuItem } from "../../tests/electron/fixtures/native-menu";
 import { provokeRendererCrash } from "../../tests/electron/renderer-crash-fixture.ts";
 import { inDisplayOrder } from "../../tests/electron/fixtures/transcript-order.ts";
+import { showTodos } from "../../tests/electron/fixtures/workspace-navigation";
 import { pointAtWidgetControl } from "../../tests/electron/fixtures/inline-widget.ts";
 import {
   seedMessageBoardFixture,
@@ -3919,7 +3920,7 @@ const projectChatAttentionResults: VisualCaptureScenario = {
 const projectChatTaskRails: VisualCaptureScenario = {
   name: "project-chat-task-rails",
   description:
-    "Unbordered task headings, separated message rules, pane inspection and wide widget rule breaks",
+    "Unbordered task headings, separated message rules, to-do focus and wide widget rule breaks",
   states: ["wide", "narrow", "collapsed", "widget", "return", "pane", "focused", "focused-return"],
   async seed(paths, theme) {
     await projectChatTodos.seed(paths, theme);
@@ -4005,7 +4006,7 @@ const projectChatTaskRails: VisualCaptureScenario = {
       );
     const header = await sectionHeader(row);
     const first = header.getByRole("button", {
-      name: `Show in To-do: ${taskTitle}`,
+      name: `Focus to-do: ${taskTitle}`,
       exact: true,
     });
     await expect(first).toBeVisible();
@@ -4058,7 +4059,7 @@ const projectChatTaskRails: VisualCaptureScenario = {
         .getByText("Back to startup—compare a cold launch too.", { exact: true })
         .locator('xpath=ancestor::*[@data-slot="transcript-item"]');
       const returned = (await sectionHeader(returnedRow)).getByRole("button", {
-        name: `Show in To-do: ${taskTitle}`,
+        name: `Focus to-do: ${taskTitle}`,
         exact: true,
       });
       await expect(returned).toBeVisible();
@@ -4072,15 +4073,13 @@ const projectChatTaskRails: VisualCaptureScenario = {
       expect(nextBounds.y - previousBounds.y - previousBounds.height).toBeGreaterThanOrEqual(32);
     }
     if (state === "pane" || state === "focused" || state === "focused-return") {
-      await first.click();
-      const pane = page.getByRole("complementary", { name: "To-do" });
-      await expect(pane).toBeVisible();
+      const pane = await showTodos(page);
       await expect(pane.getByRole("button", { name: taskTitle, exact: true })).toHaveAttribute(
         "aria-pressed",
         "false",
       );
       if (state === "focused" || state === "focused-return") {
-        await pane.getByRole("button", { name: taskTitle, exact: true }).click();
+        await first.click();
         await expect(page.getByRole("button", { name: "All messages", exact: true })).toBeVisible();
         await transcript.evaluate((element) => {
           element.scrollTop = 0;
@@ -4496,7 +4495,7 @@ const pdfTaskSwitch: VisualCaptureScenario = {
     const transcript = page.locator(".transcript").last();
     await expect(
       transcript.getByRole("button", {
-        name: "Show in To-do: Fix PDF auto-fit behavior",
+        name: "Focus to-do: Fix PDF auto-fit behavior",
         exact: true,
       }),
     ).toHaveCount(1);

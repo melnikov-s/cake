@@ -99,6 +99,8 @@ export interface ChatStoreProps {
   /** Optional disk-history workflow, shared by every chat surface. */
   history?: {
     readonly hasMore: boolean;
+    readonly awaitingInitialPage?: boolean;
+    readonly initialPageError?: string;
     readonly nextCursor?: string;
     readAhead?: ConversationHistoryStore["readAhead"];
     readonly loading: boolean;

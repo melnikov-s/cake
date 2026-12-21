@@ -16,6 +16,7 @@ export const TaskSectionRail = observer(function TaskSectionRail({
   fallback = null,
   topicTitle,
   editable = false,
+  onFocusTodo,
 }: {
   todoId: string;
   start: boolean;
@@ -26,6 +27,7 @@ export const TaskSectionRail = observer(function TaskSectionRail({
   fallback?: ReactNode;
   topicTitle?: string;
   editable?: boolean;
+  onFocusTodo?(id: string): void;
 }) {
   useTodoReferences(todos, [todoId]);
   const item = todos.transcriptTodos.get(todoId);
@@ -60,7 +62,8 @@ export const TaskSectionRail = observer(function TaskSectionRail({
         )
       }
       start={start}
-      onOpen={() => todos.reveal(item)}
+      onOpen={onFocusTodo ? () => onFocusTodo(item.id) : () => todos.reveal(item)}
+      openLabel={onFocusTodo ? `Focus to-do: ${item.title}` : undefined}
       expanded={expanded}
       onToggle={onToggle}
     />

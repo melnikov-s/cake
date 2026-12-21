@@ -3,6 +3,7 @@ import { observer } from "r-state-tree/react";
 import type { MessageReferencePreviewStore } from "../stores/MessageReferencePreviewStore";
 import { attachmentLink } from "../../contracts/conversations/message-reference";
 import { ReportMessageBody } from "./report-message-body";
+import { Markdown } from "./ai-elements/markdown";
 import { ConversationMarkdownProvider } from "./conversation-markdown-provider";
 import { MarkdownImage } from "./markdown-image";
 import { isAttachmentImageMimeType } from "../../contracts/conversations/attachment-reference-control";
@@ -34,8 +35,10 @@ export const MessageSourceCopy = observer(function MessageSourceCopy({
  */
 export const MessageSourceBody = observer(function MessageSourceBody({
   store,
+  exact = false,
 }: {
   store: MessageReferencePreviewStore;
+  exact?: boolean;
 }) {
   const reference = store.props.reference!;
   const page = store.page;
@@ -45,7 +48,9 @@ export const MessageSourceBody = observer(function MessageSourceBody({
       data-slot="message-source"
       data-message-reference={reference}
     >
-      {store.loading && <LoadingState label="Loading original response" />}
+      {store.loading && (
+        <LoadingState label={exact ? "Loading original message" : "Loading original response"} />
+      )}
       {store.copyError && (
         <Callout variant="error" role="alert">
           {store.copyError}
@@ -53,7 +58,9 @@ export const MessageSourceBody = observer(function MessageSourceBody({
       )}
       {store.error ? (
         <Callout variant="error" role="alert">
-          <strong>Original response unavailable</strong>
+          <strong>
+            {exact ? "Original message unavailable" : "Original response unavailable"}
+          </strong>
           {store.error}
           <Button size="sm" variant="ghost" onClick={() => void store.load()}>
             Retry source
@@ -66,7 +73,11 @@ export const MessageSourceBody = observer(function MessageSourceBody({
             loadWorkspaceImage={store.loadWorkspaceImage}
             loadAttachmentImage={store.loadAttachmentImage}
           >
-            <ReportMessageBody>{page.text || "No textual content."}</ReportMessageBody>
+            {exact ? (
+              <Markdown>{page.text || "No textual content."}</Markdown>
+            ) : (
+              <ReportMessageBody>{page.text || "No textual content."}</ReportMessageBody>
+            )}
           </ConversationMarkdownProvider>
           {page.message.inputRefs.map((input) =>
             isAttachmentImageMimeType(input.mimeType) ? (

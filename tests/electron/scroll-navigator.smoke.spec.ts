@@ -173,7 +173,7 @@ test("Project Chat ticks jump to each A → B → A passage without moving on re
     await expect(linkedHeading).toBeInViewport();
     await expect(linked).toBeFocused();
     const todo = transcript.getByRole("button", {
-      name: "Show in To-do: Restore focus when Workspace closes",
+      name: "Focus to-do: Restore focus when Workspace closes",
     });
     await expect(todo).toBeVisible();
     await expect(todo).toHaveText("Restore focus when Workspace closes");
@@ -195,14 +195,10 @@ test("Project Chat ticks jump to each A → B → A passage without moving on re
       page
         .getByRole("complementary", { name: "Workspace", exact: true })
         .getByRole("button", { name: "Restore focus when Workspace closes", exact: true }),
-    ).toBeVisible();
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(navigator).toHaveCount(0);
 
     await page.setViewportSize({ width: 1440, height: 1050 });
-    await page
-      .getByRole("complementary", { name: "Workspace" })
-      .getByRole("button", { name: "Restore focus when Workspace closes", exact: true })
-      .click();
-    await expect(navigator).toHaveCount(0);
     await page.getByRole("button", { name: "All messages", exact: true }).click();
     await expect(marks).toHaveCount(4);
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
@@ -337,14 +333,14 @@ test("the Scroll Navigator moves the highlight in both directions before changin
       .filter({ hasText: "Workspace review 1" });
     await expect(historical).toBeInViewport();
     await expect(historical.getByRole("button", { name: "Make to-do" })).toHaveCount(0);
-    await expect(historical.locator('[aria-label^="Show in To-do:"]')).toHaveCount(0);
+    await expect(historical.locator('[aria-label^="Focus to-do:"]')).toHaveCount(0);
     await expect(mark(5)).toHaveAccessibleName("To-do: Discuss the next milestone");
     await mark(5).click();
     await expect(
       transcript.getByRole("heading", { name: "Workspace review 2", exact: true }),
     ).toBeInViewport();
     await expect(
-      transcript.getByRole("button", { name: "Show in To-do: Discuss the next milestone" }),
+      transcript.getByRole("button", { name: "Focus to-do: Discuss the next milestone" }),
     ).toBeInViewport();
     const reopen = transcript.getByRole("button", { name: "Reopen: Discuss the next milestone" });
     await reopen.hover();
@@ -361,7 +357,7 @@ test("the Scroll Navigator moves the highlight in both directions before changin
     await expect(topicHeader.getByRole("checkbox")).toHaveCount(0);
     await topicHeader.getByRole("button", { name: "Make to-do" }).click();
     await expect(active).toHaveAccessibleName("To-do: Shortcut hints");
-    const task = transcript.getByRole("button", { name: "Show in To-do: Shortcut hints" });
+    const task = transcript.getByRole("button", { name: "Focus to-do: Shortcut hints" });
     await expect(task).toBeInViewport();
     await expect(topicHeader).toHaveCount(0);
     await page.setViewportSize({ width: 1440, height: 1050 });
@@ -372,10 +368,7 @@ test("the Scroll Navigator moves the highlight in both directions before changin
     await atEdge(transcript, "bottom");
     await capture("todo-bottom");
     await task.click();
-    await page
-      .getByRole("complementary", { name: "Workspace" })
-      .getByRole("button", { name: "Shortcut hints", exact: true })
-      .click();
+    await expect(page.getByRole("button", { name: "All messages", exact: true })).toBeVisible();
     await expect(navigator).toHaveCount(0);
     await transcript.evaluate((element) => {
       element.scrollTop = 0;

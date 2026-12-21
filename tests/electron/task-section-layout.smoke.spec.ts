@@ -45,7 +45,7 @@ for (const theme of ["dark", "light"] as const)
       await scenario.prepare(page, "return");
       const transcript = page.locator(".transcript").last();
       const title = transcript.getByRole("button", {
-        name: `Show in To-do: ${longTitle}`,
+        name: `Focus to-do: ${longTitle}`,
         exact: true,
       });
       const label = title.locator('xpath=ancestor::*[@data-slot="task-section-label"]');

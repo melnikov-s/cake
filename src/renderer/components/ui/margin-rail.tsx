@@ -12,6 +12,7 @@ export function MarginRail({
   completion,
   start,
   onOpen,
+  openLabel = `Show in To-do: ${title}`,
   expanded,
   onToggle,
   showRail = true,
@@ -22,6 +23,7 @@ export function MarginRail({
   completion?: ReactNode;
   start: boolean;
   onOpen?(): void;
+  openLabel?: string;
   expanded: boolean;
   onToggle?(): void;
   showRail?: boolean;
@@ -63,8 +65,8 @@ export function MarginRail({
                 event.stopPropagation();
                 onOpen();
               }}
-              title={`Show in To-do: ${title}`}
-              aria-label={`Show in To-do: ${title}`}
+              title={openLabel}
+              aria-label={openLabel}
               className={cn(
                 "h-auto min-w-0 justify-start whitespace-normal px-0 py-0.5 text-left text-xs font-medium leading-snug text-muted-foreground hover:bg-transparent hover:text-foreground hover:underline",
                 topicTitle && "shrink-0 rounded-sm border border-hairline-subtle px-1.5",

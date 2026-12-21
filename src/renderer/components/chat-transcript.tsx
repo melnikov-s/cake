@@ -69,6 +69,7 @@ import {
   type TranscriptPresentationRow,
 } from "../lib/transcript-presentation-rows";
 import { TaskSectionRail } from "./task-section-rail";
+import { TodoFocusSources } from "./todo-focus-sources";
 import { useFocusHistory } from "./use-focus-history";
 import { todoMessageMatches } from "../lib/todo-message-matches";
 import { resultTodoOrigin, referenceTodoOrigin } from "../../utils/result-todo-origin";
@@ -215,12 +216,17 @@ export const ChatTranscript = observer(function ChatTranscript({
   );
   const focusedTodos = supportsTodoFocus ? (behavior.todos?.focusedItems ?? []) : [];
   const focused = focusedTodos.length > 0;
+  const projectChat = isProjectChatSessionId(store.id);
   const history = store.history;
   const focusHistory = useFocusHistory(
     history,
     focused && transcriptVisible ? focusedTodos : undefined,
   );
-  const focusPending = history?.hasMore && focusHistory.page?.kind !== "exhausted";
+  const initialFocusPending = projectChat && history?.awaitingInitialPage && !history.hasMore;
+  const initialFocusError =
+    projectChat && !history?.hasMore ? history?.initialPageError : undefined;
+  const focusPending =
+    initialFocusPending || (history?.hasMore && focusHistory.page?.kind !== "exhausted");
   const matchingParts = focused
     ? store.parts.filter((part) =>
         focusedTodos.some((todo) => todoMessageMatches(part, store.id, todo)),
@@ -336,7 +342,6 @@ export const ChatTranscript = observer(function ChatTranscript({
   // visible Scroll Navigator stops demand the referenced records.
   const hasArchive = supportsTodoFocus && Boolean(behavior.todos?.value?.archiveRevision);
   const canResolve = (id: string) => hasArchive || availableTodos?.has(id);
-  const projectChat = isProjectChatSessionId(store.id);
   const hasEarlier = historical
     ? Boolean(historical.cursor)
     : Boolean(history?.hasMore || history?.loading);
@@ -453,6 +458,13 @@ export const ChatTranscript = observer(function ChatTranscript({
         ),
     };
   });
+  // An older-only to-do opens on its first matching page, not an inert “Show more”.
+  // Once it has content, further prepends remain a reader action.
+  const firstFocusPage =
+    projectChat && !items.length && !presentedFullscreens ? focusHistory.page : undefined;
+  useEffect(() => {
+    if (firstFocusPage?.kind === "match") void firstFocusPage.apply();
+  }, [firstFocusPage]);
   const itemKeys = visibleIndices.map((index) => allItemKeys[index]!);
   // Focus is one conversation for a stable to-do, titled by the selection bar,
   // so it has no task headings or rails of its own.
@@ -519,7 +531,7 @@ export const ChatTranscript = observer(function ChatTranscript({
     : -1;
   const resultItemKey = resultItemIndex < 0 ? undefined : itemKeys[resultItemIndex];
   // Explicit message navigation may need an older original. Focus uses the same
-  // owned pager through Show more, without eagerly reading the entire transcript.
+  // owned pager but probes for exact matches before publishing pages.
   const historyLoading = history?.loading;
   const historyHasMore = history?.hasMore;
   const historyError = history?.error;
@@ -925,6 +937,15 @@ export const ChatTranscript = observer(function ChatTranscript({
                 fallback={fallback}
                 topicTitle={section.title}
                 editable={todos.ownsConversation(store.id)}
+                onFocusTodo={
+                  projectChat && todos.ownsConversation(store.id)
+                    ? (id) => {
+                        // The sticky button unmounts when Focus removes the headings.
+                        scroller?.focus({ preventScroll: true });
+                        todos.selectConversation(id);
+                      }
+                    : undefined
+                }
                 todos={todos}
                 expanded={section.expanded}
                 onToggle={toggle}
@@ -979,7 +1000,7 @@ export const ChatTranscript = observer(function ChatTranscript({
       ? navigatorStore?.error
       : history?.error;
   const earlier = focused
-    ? focusHistory.page?.kind === "match"
+    ? focusHistory.page?.kind === "match" && !firstFocusPage
     : historical
       ? historical.cursor
       : history?.hasMore;
@@ -992,7 +1013,7 @@ export const ChatTranscript = observer(function ChatTranscript({
             : "Earlier messages"}
         </span>
       )}
-      {focused && !pagingError && (
+      {focused && earlier && !pagingError && (
         <Button variant="ghost" size="sm" onClick={focusHistory.page?.apply}>
           Show more
         </Button>
@@ -1017,6 +1038,24 @@ export const ChatTranscript = observer(function ChatTranscript({
         </>
       )}
     </div>
+  );
+  const hasLinkedSources = projectChat && focused && Boolean(behavior.todos?.focusedSources.length);
+  const focusSources = hasLinkedSources && transcriptVisible && (
+    <TodoFocusSources
+      todos={behavior.todos!}
+      sessionId={store.id}
+      localEntries={
+        new Set(
+          items.flatMap((item) =>
+            transcriptItemParts(item).flatMap((part) =>
+              part.kind === "text" && part.entryId ? [part.entryId] : [],
+            ),
+          ),
+        )
+      }
+      checkingEarlier={!items.length && Boolean(focusPending && !pagingError)}
+      onOpenSourceLocation={behavior.openSourceLocation}
+    />
   );
   const showsList = visibleParts.length > 0 && !(focused && items.length === 0);
   return (
@@ -1143,7 +1182,10 @@ export const ChatTranscript = observer(function ChatTranscript({
                       </Button>
                     </div>
                   ) : historical ? undefined : (
-                    footer
+                    <>
+                      {focusSources}
+                      {footer}
+                    </>
                   )
                 }
                 error={historical ? undefined : error}
@@ -1161,13 +1203,22 @@ export const ChatTranscript = observer(function ChatTranscript({
           {historyHeader}
           <Conversation className="px-6 pt-[42px] pb-[210px] max-[620px]:px-4">
             {focused ? (
-              <p role="status" className="text-sm text-muted-foreground">
-                {!focusPending
-                  ? "No messages tagged to this to-do."
-                  : !focusHistory.page && !pagingError
-                    ? "Checking earlier messages…"
-                    : null}
-              </p>
+              <>
+                {focusSources}
+                {initialFocusError ? (
+                  <Callout variant="error" role="alert">
+                    {initialFocusError}
+                  </Callout>
+                ) : !pagingError && focusPending && (firstFocusPage || !focusHistory.page) ? (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {initialFocusPending ? "Loading messages…" : "Checking earlier messages…"}
+                  </p>
+                ) : !pagingError && !focusPending && !hasLinkedSources ? (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    No messages tagged to this to-do.
+                  </p>
+                ) : null}
+              </>
             ) : (
               empty
             )}

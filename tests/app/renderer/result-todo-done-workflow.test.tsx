@@ -674,9 +674,10 @@ it("keeps fullscreen report footers passive and preserves explicit completion in
 });
 
 it.each(chats)(
-  "groups attributed follow-ups with one live rail label per switch and reveals without selecting context in %s",
+  "groups attributed follow-ups with one live rail label per switch and a read-only title action in %s",
   async (kind) => {
     await using f = await renderChat(kind);
+    const headingAction = kind === "Project Chat" ? "Focus to-do" : "Show in To-do";
     const A = f.items.workerTodo.id;
     const B = f.items.sessionTodo.id;
     // Real admission, main-response stream, durable metadata and history projection.
@@ -901,7 +902,7 @@ it.each(chats)(
           )
           .map((heading) =>
             kind === "Project Chat"
-              ? heading.querySelector('[aria-label^="Show in To-do:"]')?.textContent
+              ? heading.querySelector('[aria-label^="Focus to-do:"]')?.textContent
               : heading.querySelector("h3")?.textContent,
           );
       const originalTopics = ["Research options", "Fix the build", "Research options"];
@@ -909,7 +910,7 @@ it.each(chats)(
       await repair(A);
       await waitFor(() =>
         expect(
-          screen.getAllByRole("button", { name: "Show in To-do: Research options" }),
+          screen.getAllByRole("button", { name: `${headingAction}: Research options` }),
         ).toHaveLength(kind === "Project Chat" ? 1 : 3),
       );
       // Project Chat keeps one rail per contiguous task, retaining a distinct
@@ -921,26 +922,33 @@ it.each(chats)(
           screen.getByRole("heading", { name: "Unrelated: what is the weather in Oslo?" }),
         ).toBeDefined();
       } else expect(topicTitles()).toEqual(originalTopics);
-      expect(screen.queryByRole("button", { name: "Show in To-do: Fix the build" })).toBeNull();
+      expect(screen.queryByRole("button", { name: `${headingAction}: Fix the build` })).toBeNull();
       await repair(B);
       await waitFor(() =>
         expect(
-          screen.getAllByRole("button", { name: "Show in To-do: Research options" }),
+          screen.getAllByRole("button", { name: `${headingAction}: Research options` }),
         ).toHaveLength(2),
       );
     } finally {
       await engine.close();
     }
-    expect(screen.getAllByRole("button", { name: "Show in To-do: Research options" })).toHaveLength(
-      2,
+    expect(
+      screen.getAllByRole("button", { name: `${headingAction}: Research options` }),
+    ).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: `${headingAction}: Fix the build` })).toHaveLength(
+      1,
     );
-    expect(screen.getAllByRole("button", { name: "Show in To-do: Fix the build" })).toHaveLength(1);
     const messageCount = f.view.container.querySelectorAll("[data-part-id]").length;
     await f.user.click(
-      screen.getAllByRole("button", { name: "Show in To-do: Research options" })[0]!,
+      screen.getAllByRole("button", { name: `${headingAction}: Research options` })[0]!,
     );
-    expect(screen.getByRole("complementary", { name: "Workspace" })).toBeDefined();
     expect(f.mutateUser).not.toHaveBeenCalled();
+    if (kind === "Project Chat") {
+      expect(f.chat.todos.focusedItems.map(({ id }) => id)).toEqual([A]);
+      await f.user.click(screen.getByRole("button", { name: "All messages" }));
+    } else {
+      expect(screen.getByRole("complementary", { name: "Workspace" })).toBeDefined();
+    }
     expect(f.chat.todos.focusedItems).toEqual([]);
     const item = await f.read(A);
     await f.commit(
@@ -951,11 +959,11 @@ it.each(chats)(
         status: "Ready for review",
       }),
     );
-    expect(screen.getAllByRole("button", { name: "Show in To-do: Startup findings" })).toHaveLength(
-      2,
-    );
+    expect(
+      screen.getAllByRole("button", { name: `${headingAction}: Startup findings` }),
+    ).toHaveLength(2);
     const taskHeading = screen.getAllByRole("button", {
-      name: "Show in To-do: Startup findings",
+      name: `${headingAction}: Startup findings`,
     })[0]!.parentElement!;
     const label = within(taskHeading).getByRole("button", {
       name: /Change label for Startup findings/,
@@ -969,15 +977,15 @@ it.each(chats)(
     );
     expect((await f.read(A)).state).toBe("done");
     for (const heading of screen.getAllByRole("button", {
-      name: "Show in To-do: Startup findings",
+      name: `${headingAction}: Startup findings`,
     }))
       expect(
         within(heading.parentElement!).getByRole("button", { name: "Reopen: Startup findings" }),
       ).toBeDefined();
     expect(f.view.container.querySelectorAll("[data-part-id]")).toHaveLength(messageCount);
-    expect(screen.getAllByRole("button", { name: "Show in To-do: Startup findings" })).toHaveLength(
-      2,
-    );
+    expect(
+      screen.getAllByRole("button", { name: `${headingAction}: Startup findings` }),
+    ).toHaveLength(2);
 
     // The very same durable projection must not enable task sections in an ordinary session.
     f.view.unmount();
@@ -1034,12 +1042,15 @@ it.each(chats)(
   "groups consecutive incoming work by task and updates the existing rail after agent edits and session completion in %s",
   async (kind) => {
     await using f = await renderChat(kind);
+    const headingAction = kind === "Project Chat" ? "Focus to-do" : "Show in To-do";
     // The Benchmark notice separates the source card from its exact original.
     // Keep both contiguous sections rather than regrouping the transcript.
-    expect(screen.getAllByRole("button", { name: "Show in To-do: Fix the build" })).toHaveLength(2);
-    expect(screen.getAllByRole("button", { name: "Show in To-do: Research options" })).toHaveLength(
-      1,
+    expect(screen.getAllByRole("button", { name: `${headingAction}: Fix the build` })).toHaveLength(
+      2,
     );
+    expect(
+      screen.getAllByRole("button", { name: `${headingAction}: Research options` }),
+    ).toHaveLength(1);
     const count = f.view.container.querySelectorAll("[data-part-id]").length;
     await f.commit(
       projectTodos.update(f.scope, {
@@ -1050,14 +1061,16 @@ it.each(chats)(
       }),
     );
     expect(
-      screen.getByRole("button", { name: "Show in To-do: Research engine options" }),
+      screen.getByRole("button", { name: `${headingAction}: Research engine options` }),
     ).toBeDefined();
     await f.commit(projectTodos.completeResolved(f.scope, [f.items.sessionTodo]));
     expect((await f.read(f.items.sessionTodo.id)).completion?.by).toBe("sessions");
     expect(await f.paneState("Fix the build")).toBe("done");
     await f.clickPane("Reopen", "Fix the build");
     expect((await f.read(f.items.sessionTodo.id)).state).toBe("open");
-    expect(screen.getAllByRole("button", { name: "Show in To-do: Fix the build" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: `${headingAction}: Fix the build` })).toHaveLength(
+      2,
+    );
     expect(f.view.container.querySelectorAll("[data-part-id]")).toHaveLength(count);
   },
 );

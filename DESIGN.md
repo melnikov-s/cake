@@ -127,7 +127,9 @@ end cues show chevrons where conversation continues, independent of the visible 
 just below the last visible stop stays a dot when the latest content fits above the composer, even
 with whitespace left to scroll. The transcript pagers own loading messages. Opening a to-do row
 shows that conversation and assigns new messages to it until the user switches or chooses All
-messages. The row chevron controls details independently.
+messages. The sticky to-do title also opens that conversation; choosing the selected row again
+returns to All messages. The row chevron controls details independently. Focus shows exact tagged
+turns and explicitly linked originals, not the surrounding conversation from a source session.
 A genuine subject change starts a topic whether or not it has a linked to-do.
 Follow-ups stay under the same heading. Topic detection uses the normal reply;
 it does not create or assign a to-do. Project and global Cake Chat, their native

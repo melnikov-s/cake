@@ -13,7 +13,11 @@ import {
   type ProjectTodoUserMutation,
   type TodoChat,
 } from "../../contracts/projects/project-todos";
-import { parseSessionLink } from "../../contracts/conversations/message-reference";
+import {
+  messageReference,
+  parseSessionLink,
+} from "../../contracts/conversations/message-reference";
+import { MessageReferencePreviewStore } from "./MessageReferencePreviewStore";
 import { parseSubagentLink } from "../../contracts/subagents/subagent-reference";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
@@ -364,6 +368,29 @@ export class ProjectTodosStore extends Store<{
           ? this.selectedSnapshot
           : []),
     );
+  }
+  @computed
+  get focusedSources() {
+    const sources = new Map<
+      string,
+      Extract<ProjectTodo["associations"][number], { kind: "source" }>
+    >();
+    for (const todo of this.focusedItems)
+      for (const link of todo.associations)
+        if (link.kind === "source" && !sources.has(link.ref)) sources.set(link.ref, link);
+    return [...sources.values()];
+  }
+  @child
+  get focusedSourcePreviews(): MessageReferencePreviewStore[] {
+    return this.focusedSources.flatMap(({ ref }) => {
+      const target = parseSessionLink(ref);
+      const reference = target?.messageId
+        ? messageReference(target.sessionId, target.messageId)
+        : parseSubagentLink(ref)?.messageId
+          ? ref
+          : undefined;
+      return reference ? [createStore(MessageReferencePreviewStore, { key: ref, reference })] : [];
+    });
   }
   /** Narrowly derived membership for row reads, not a cache of list classification. */
   @computed

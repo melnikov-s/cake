@@ -11,6 +11,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 import { TaskAttributionDoc } from "../../src/services/pi-durable/durable-task-attribution";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
+import { showTodos } from "./fixtures/workspace-navigation";
 
 const repository = resolve(import.meta.dirname, "../..");
 const titleA = "Investigate slow project startup and repeated configuration reads";
@@ -128,17 +129,16 @@ for (const global of [false, true]) {
       await collapse.press("Enter");
 
       const showB = transcript.getByRole("button", {
-        name: `Show in To-do: ${titleB}`,
+        name: `${global ? "Show in To-do" : "Focus to-do"}: ${titleB}`,
         exact: true,
       });
       await expect(showB).toBeVisible();
       await showB.click();
-      // To-dos live in the Workspace accessory (582d0fc7); their Focus row action focuses
-      // one (3977f22d).
-      const panel = page.getByRole("complementary", { name: "Workspace", exact: true });
-      const selectB = panel.getByRole("button", { name: `${titleB}`, exact: true });
-      await selectB.click();
-      await expect(selectB).toHaveAttribute("aria-pressed", "true");
+      if (global) {
+        const panel = page.getByRole("complementary", { name: "Workspace", exact: true });
+        await panel.getByRole("button", { name: titleB, exact: true }).click();
+      }
+      await expect(page.getByRole("button", { name: "All messages", exact: true })).toBeVisible();
       // Focus shows only the focused task's tagged messages (1a6b0776): task A's turn, the
       // unattributed turn and untagged attachments all leave the view.
       await expect(shot).toHaveCount(0);
@@ -167,7 +167,8 @@ for (const global of [false, true]) {
           new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }),
         );
       }, pixels);
-      await selectB.click();
+      const workspace = await showTodos(page);
+      await workspace.getByRole("button", { name: titleB, exact: true }).click();
       await expect(page.getByRole("button", { name: "View draft.png enlarged" })).toBeVisible();
       await composer.click();
       await composer.pressSequentially("Keep this screenshot unsent.");

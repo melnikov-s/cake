@@ -25,7 +25,7 @@ const original = [
   "I’ll add a cold-launch comparison to the same investigation.",
 ];
 
-for (const mode of ["project", "global", "history", "exhausted"] as const) {
+for (const mode of ["project", "global", "history", "exhausted", "older-only"] as const) {
   test(`combines every repeated to-do section without folding (${mode})`, async ({}, testInfo) => {
     const root = await mkdtemp(join(tmpdir(), "cake-combined-focus-"));
     const paths = {
@@ -44,7 +44,7 @@ for (const mode of ["project", "global", "history", "exhausted"] as const) {
       await writeFile(file, JSON.stringify(application));
       await cp(directory, join(paths.cakeHome, "pi", "global-chat"), { recursive: true });
     }
-    if (mode === "history" || mode === "exhausted") {
+    if (mode === "history" || mode === "exhausted" || mode === "older-only") {
       // Opening the seeded Project Chat can exceed 30s before Focus is available.
       test.setTimeout(120_000);
       const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
@@ -77,7 +77,8 @@ for (const mode of ["project", "global", "history", "exhausted"] as const) {
             if (mode === "history" && i === 199)
               await append("Middle task update", todoId, "Middle task answer");
           }
-          await append("Latest task update", todoId, "Latest task answer");
+          if (mode !== "older-only")
+            await append("Latest task update", todoId, "Latest task answer");
         }, BACKGROUND_CONTEXT);
       } finally {
         await harness.close(BACKGROUND_CONTEXT);
@@ -133,7 +134,7 @@ for (const mode of ["project", "global", "history", "exhausted"] as const) {
           .locator(`[data-slot="task-section-header"][data-transcript-item-index="${index}"]`)
           .getByRole("button", { name: title, exact: true });
       };
-      if (mode !== "history" && mode !== "exhausted") {
+      if (mode === "project" || mode === "global") {
         await transcript.evaluate((element) => {
           element.scrollTop = 0;
         });
@@ -143,8 +144,28 @@ for (const mode of ["project", "global", "history", "exhausted"] as const) {
         await expect(transcript.getByText(original[0]!, { exact: true })).toHaveCount(0);
       }
       const panel = await showTodos(page);
-      await panel.getByRole("button", { name: title, exact: true }).click();
+      const row = panel.getByRole("button", { name: title, exact: true });
+      if (mode === "older-only") {
+        await expect(transcript.getByText(/^Unrelated history /).last()).toBeVisible();
+        await expect(transcript.getByText(original[0]!, { exact: true })).toHaveCount(0);
+      }
+      await row.click();
       await expect(pane.getByRole("button", { name: "All messages" })).toBeVisible();
+      if (mode === "older-only") {
+        await expect(transcript.getByText(original.at(-1)!, { exact: true })).toBeVisible();
+        await expect(transcript.getByText(/^Unrelated history /)).toHaveCount(0);
+        await expect(transcript.getByText("No messages tagged to this to-do.")).toHaveCount(0);
+        await expect(
+          transcript
+            .getByText(original.at(-1)!, { exact: true })
+            .locator('xpath=ancestor::*[@data-slot="transcript-item"]'),
+        ).toHaveAttribute("aria-current", "true");
+        await pane.screenshot({ path: testInfo.outputPath("focus-distant-tagged.png") });
+        await row.click();
+        await expect(pane.getByRole("button", { name: "All messages" })).toHaveCount(0);
+        await expect(transcript.getByText(/^Unrelated history /).last()).toBeAttached();
+        return;
+      }
       if (mode === "exhausted") {
         await expect(transcript.getByText("Latest task answer", { exact: true })).toBeVisible();
         const reads = () => app.evaluate(() => Reflect.get(globalThis, "focusReads")());

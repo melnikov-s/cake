@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
+import { showTodos } from "./fixtures/workspace-navigation";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -97,13 +98,13 @@ for (const theme of ["dark", "light"] as const)
       await expect(message).toBeHidden();
       await transcript
         .getByRole("button", {
-          name: "Show in To-do: Normalize default-branch worktree labels",
+          name: "Focus to-do: Normalize default-branch worktree labels",
           exact: true,
         })
         .click();
-      const pane = page.getByRole("complementary", { name: "Workspace" });
-      await expect(pane).toBeVisible();
-      // Show in To-do reveals the collapsed to-do row without focusing it (to-do redesign).
+      await expect(message).toBeVisible();
+      await expect(page.getByRole("button", { name: "All messages", exact: true })).toBeVisible();
+      const pane = await showTodos(page);
       const row = pane.getByRole("button", {
         name: "Normalize default-branch worktree labels",
         exact: true,
@@ -117,7 +118,7 @@ for (const theme of ["dark", "light"] as const)
           name: "Normalize default-branch worktree labels",
           exact: true,
         }),
-      ).toHaveAttribute("aria-pressed", "false");
+      ).toHaveAttribute("aria-pressed", "true");
       expect(
         await app.evaluate(({ BrowserWindow }) =>
           BrowserWindow.getAllWindows().every((window) => !window.isVisible()),

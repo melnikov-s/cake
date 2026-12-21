@@ -67,7 +67,7 @@ function useContentBelowFold(scroller: HTMLElement | null, lastItemKey: string) 
     const content = scroller?.querySelector(".transcript-content");
     const footer = content?.querySelector<HTMLElement>('[data-slot="transcript-footer"]');
     if (!scroller || !content || !footer) return;
-    const lastItem = `[data-transcript-item-key="${CSS.escape(lastItemKey)}"]`;
+    let lastItem: string | undefined;
     let frame: number | undefined;
     const update = () => {
       frame = undefined;
@@ -80,6 +80,7 @@ function useContentBelowFold(scroller: HTMLElement | null, lastItemKey: string) 
       // Count rendered notices, but not the blank inset reserved for the composer.
       let tail = bounds.bottom - padding;
       if (tail - bounds.top <= 0.5 && tail > fold) {
+        lastItem ??= `[data-transcript-item-key="${CSS.escape(lastItemKey)}"]`;
         const lastRow = scroller.querySelector<HTMLElement>(lastItem);
         if (lastRow) tail = rowContentBottom(lastRow);
       }

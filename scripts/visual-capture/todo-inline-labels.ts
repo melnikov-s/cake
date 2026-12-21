@@ -50,7 +50,7 @@ export function createTodoInlineLabelsScenario(
       const headings = transcript.locator('[data-slot="task-section-label"]');
       const blocked = headings
         .filter({
-          has: page.getByRole("button", { name: `Show in To-do: ${startup}`, exact: true }),
+          has: page.getByRole("button", { name: `Focus to-do: ${startup}`, exact: true }),
         })
         .first();
       const blockedDone = blocked.getByRole("button", {
@@ -64,7 +64,7 @@ export function createTodoInlineLabelsScenario(
       await page.getByRole("button", { name: "Dismiss notification", exact: true }).click();
 
       const heading = headings.filter({
-        has: page.getByRole("button", { name: `Show in To-do: ${title}`, exact: true }),
+        has: page.getByRole("button", { name: `Focus to-do: ${title}`, exact: true }),
       });
       const completion = heading.getByRole("button", { name: `Mark done: ${title}`, exact: true });
       const restore = heading.getByRole("button", { name: `Reopen: ${title}`, exact: true });

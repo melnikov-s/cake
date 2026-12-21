@@ -179,11 +179,11 @@ test("Project Chat preserves explicit attention context without overriding norma
               )
               .at(-1);
             return heading
-              ?.querySelector('[aria-label^="Show in To-do:"]')
+              ?.querySelector('[aria-label^="Focus to-do:"]')
               ?.getAttribute("aria-label");
           }, index),
         )
-        .toBe(`Show in To-do: ${title}`);
+        .toBe(`Focus to-do: ${title}`);
     };
     const openAttention = async (title: string) => {
       const section = page.getByRole("button", { name: /^Needs attention · \d+ to-dos$/ });
