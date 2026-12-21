@@ -226,6 +226,8 @@ export interface CakeSessionRuntimeOptions {
     ids: readonly string[],
     signal: AbortSignal,
   ): Promise<readonly ProjectTodo[]>;
+  /** Resolve one explicit assignment for a permanent Focus send, creation or correction. */
+  lookupFocusedTodo?(id: string, signal: AbortSignal): Promise<ProjectTodo | undefined>;
   /** Attach a proven original to this chat's own list, independently of agent edits. */
   onCakeChatTodoResponse?(todoId: string, ref: string, score: number): Promise<void>;
   /** Durable calls this only for committed, consumed input, never send preparation or queued rows. */

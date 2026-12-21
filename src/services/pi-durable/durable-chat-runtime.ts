@@ -330,9 +330,15 @@ export async function createDurableCakeChatRuntime(
       await runtime.applyConfiguration(model);
     },
   };
+  const lookupFocusedTodo = options.lookupFocusedTodo;
   const attributionOperations = taskAttributionOperations({
     conversation: () => engine.root,
-    todos: options.lookupCakeChatTodos ?? (() => []),
+    todos: lookupFocusedTodo
+      ? async (ids, signal) =>
+          (await Promise.all(ids.map((id) => lookupFocusedTodo(id, signal)))).flatMap((item) =>
+            item ? [item] : [],
+          )
+      : (options.lookupCakeChatTodos ?? (() => [])),
   });
   const operations = new CakeOperationRegistry(
     [
@@ -437,12 +443,16 @@ export async function createDurableCakeChatRuntime(
           // A committed mutation must not appear to fail (and be retried)
           // because its presentation metadata could not be written.
           if (work && !signal.aborted) {
-            const lookup = options.lookupCakeChatTodos;
             await work
               .bind(
                 result.json,
                 envelope.input?.todoId,
-                creatingShared && lookup ? (id) => lookup([id], signal) : undefined,
+                creatingShared && lookupFocusedTodo
+                  ? async (id) => {
+                      const item = await lookupFocusedTodo(id, signal);
+                      return item ? [item] : [];
+                    }
+                  : undefined,
               )
               .catch((error) => diagnostics.push(String(error)));
           }
@@ -912,14 +922,13 @@ export async function createDurableCakeChatRuntime(
     // Multiple reply targets have no single owner. Do not ask the model to pick one.
     const attributable = selected !== null && !subagentReport && isTopicHumanInput(text, internal);
     const opened = projectChat ? openedTodo(internal) : undefined;
+    const exact =
+      selected && lookupFocusedTodo
+        ? await lookupFocusedTodo(selected, new AbortController().signal)
+        : undefined;
     const taskContext =
       selected !== undefined
-        ? submittedTaskContext(
-            selected,
-            selected && options.lookupCakeChatTodos
-              ? await options.lookupCakeChatTodos([selected], new AbortController().signal)
-              : todoItems,
-          )
+        ? submittedTaskContext(selected, lookupFocusedTodo ? (exact ? [exact] : []) : todoItems)
         : opened
           ? { todoId: opened.todoId, first: true, ...(id ? { openedTurnId: id } : null) }
           : attributable && todoItems

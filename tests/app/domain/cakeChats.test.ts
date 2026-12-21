@@ -1094,6 +1094,10 @@ describe("permanent Cake Chat", () => {
           const found = yield* Effect.promise(() => lookup([todo.id, globalTodo.id], todoSignal));
           expect(found.map((item) => item.id)).toEqual([expected]);
         }
+        const lookupFocused = global.runtime.lookupFocusedTodo;
+        if (!lookupFocused) throw new Error("Expected an explicit permanent Focus lookup");
+        expect((yield* Effect.promise(() => lookupFocused(todo.id, todoSignal)))?.id).toBe(todo.id);
+        expect(sideChat.runtime.lookupFocusedTodo).toBeUndefined();
         const utilityModel = { provider: "p", modelId: "cheap", thinkingLevel: "off" } as const;
         f.setState({ ...f.state(), utilityModel });
         expect(global.runtime.utilityModel?.()).toEqual(utilityModel);

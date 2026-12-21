@@ -723,15 +723,11 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               : (application.snapshot().cakeChatTodos?.items ?? []),
       lookupCakeChatTodos: companion
         ? undefined
-        : (ids, signal) =>
-            run(
-              globalPermanent || owningProjectChat
-                ? Effect.forEach(ids, (id) =>
-                    sharedTodos.lookupChatTodo(target.sessionId, id),
-                  ).pipe(Effect.map((items) => items.flatMap((item) => (item ? [item] : []))))
-                : projectTodos.lookup(todoScope, ids),
-              { signal },
-            ),
+        : (ids, signal) => run(projectTodos.lookup(todoScope, ids), { signal }),
+      lookupFocusedTodo:
+        owningProjectChat || globalPermanent
+          ? (id, signal) => run(sharedTodos.lookupChatTodo(target.sessionId, id), { signal })
+          : undefined,
       sharedTodoEvidence:
         (owningProjectChat || globalPermanent) &&
         Option.isSome(durable) &&
