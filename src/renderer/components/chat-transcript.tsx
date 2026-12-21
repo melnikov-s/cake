@@ -84,11 +84,7 @@ import { useArrivals } from "../hooks/use-arrivals";
 import { useTranscriptScrollbar } from "../hooks/use-transcript-scrollbar";
 import { useTranscriptFollow } from "../lib/transcript-follow";
 
-export {
-  captureMessageSelection,
-  type ChatTranscriptBehavior,
-  type TranscriptSelectionCapture,
-} from "./chat-transcript-parts";
+export { captureMessageSelection, type ChatTranscriptBehavior } from "./chat-transcript-parts";
 
 export interface TranscriptBottomNavigation {
   conversationId: string;
