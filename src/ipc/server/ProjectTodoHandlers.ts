@@ -6,13 +6,13 @@ import { complete } from "../../domain/projects/projectTodoUserCompletion";
 import { globalProjectPaths } from "../../domain/projects/projectTodoAssociations";
 import { completeLinked } from "../../domain/projects/projectTodoResolution";
 import { ProjectTodoRpc } from "../protocol/ProjectTodoRpc";
-import { focusPage, readFocusSource } from "../../domain/cake-chats/sharedTodoConversation";
+import { focus, readFocusSource } from "../../domain/cake-chats/sharedTodoConversation";
 import type { CakeChatRuntimeConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
 
 export const makeProjectTodoHandlers = (configuration: CakeChatRuntimeConfiguration) =>
   ProjectTodoRpc.of({
     "projectTodos.focus": ({ sessionId, scope, id, before }) =>
-      focusPage(sessionId, scope, id, configuration, before),
+      focus(sessionId, scope, id, configuration, before),
     "projectTodos.focusSource": ({ sessionId, scope, id, ref, offset }) =>
       readFocusSource(sessionId, scope, id, ref, offset),
     "projectTodos.convertTopic": ({ scope, topic }) => convertTopic(scope, topic),

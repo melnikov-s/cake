@@ -24,6 +24,11 @@ import { readDurableOriginalPage } from "./durable-chat-history";
 import { admittedTaskDiscussion, durableInputPresentation } from "./durable-input-presentation";
 import { TaskAttributionDoc } from "./durable-task-attribution";
 
+export interface SharedTodoRead<A> {
+  readonly items: readonly A[];
+  readonly correctionRevision: number;
+}
+
 interface OriginalRange {
   position: SharedTodoPosition;
   entries: EntryRecord[];
@@ -47,6 +52,7 @@ async function scanOwnedRanges(
 ) {
   const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
   const doc = await session.snapshot(TaskAttributionDoc, ROOT_CONVERSATION_ID, context);
+  const correctionRevision = doc?.correctionRevision ?? 0;
   const links = new Set(
     todo.associations.flatMap((link) => {
       const ref = link.kind === "source" ? parseSessionLink(link.ref) : undefined;
@@ -146,7 +152,7 @@ async function scanOwnedRanges(
     }
     cursor = page.next;
   } while (cursor !== undefined);
-  return { ranges: [...ranges.values()], attributions: doc?.inputs };
+  return { ranges: [...ranges.values()], attributions: doc?.inputs, correctionRevision };
 }
 
 export async function readSharedTodoRanges(
@@ -157,13 +163,19 @@ export async function readSharedTodoRanges(
   signal: AbortSignal,
   before: SharedTodoPosition | undefined,
   limit: number,
-): Promise<SharedTodoRange[]> {
-  const { ranges, attributions } = await scanOwnedRanges(session, storage, sessionId, todo, signal);
+): Promise<SharedTodoRead<SharedTodoRange>> {
+  const { ranges, attributions, correctionRevision } = await scanOwnedRanges(
+    session,
+    storage,
+    sessionId,
+    todo,
+    signal,
+  );
   const selected = ranges
     .filter(({ position }) => !before || compareSharedTodoPosition(position, before) < 0)
     .sort((a, b) => compareSharedTodoPosition(b.position, a.position))
     .slice(0, limit);
-  return Promise.all(
+  const items = await Promise.all(
     selected.map(async ({ position, entries }) => {
       const { parts } = await readDurableOriginalPage(
         { entries: async () => ({ items: [] }) },
@@ -192,6 +204,7 @@ export async function readSharedTodoRanges(
       };
     }),
   );
+  return { items, correctionRevision };
 }
 
 export async function readSharedTodoEvidence(
@@ -200,9 +213,15 @@ export async function readSharedTodoEvidence(
   sessionId: string,
   todo: ProjectTodo,
   signal: AbortSignal,
-): Promise<SharedTodoEvidence[]> {
-  const { ranges } = await scanOwnedRanges(session, storage, sessionId, todo, signal);
-  return ranges.flatMap(({ entries }) =>
+): Promise<SharedTodoRead<SharedTodoEvidence>> {
+  const { ranges, correctionRevision } = await scanOwnedRanges(
+    session,
+    storage,
+    sessionId,
+    todo,
+    signal,
+  );
+  const items = ranges.flatMap(({ entries }) =>
     entries.flatMap((entry): SharedTodoEvidence[] => {
       const message = entry.model?.[0];
       if (!message) return [];
@@ -226,4 +245,5 @@ export async function readSharedTodoEvidence(
         : [];
     }),
   );
+  return { items, correctionRevision };
 }

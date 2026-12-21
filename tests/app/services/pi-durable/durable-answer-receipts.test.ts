@@ -142,7 +142,7 @@ it("recovers legacy Focus from more than 200 Pi admissions across pages and reop
         todo(A),
         new AbortController().signal,
       );
-      expect(shared.map((item) => item.text)).toEqual([
+      expect(shared.items.map((item) => item.text)).toEqual([
         "A1",
         "Reply to A1",
         "Mixed A",

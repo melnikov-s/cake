@@ -55,6 +55,7 @@ export function taskAttributionOperations(options: {
           )
             throw new Error("A settled human-turn attribution in this chat is required");
           doc.inputs[String(id)] = { ...attribution, pending: false, todoId, corrected: true };
+          doc.correctionRevision = (doc.correctionRevision ?? 0) + 1;
           if (doc.topic?.through === id) doc.topic.todoId = todoId;
         }, BACKGROUND_CONTEXT);
         return { entryId: String(id), todoId };

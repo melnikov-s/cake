@@ -41,6 +41,8 @@ export const TaskAttributionDoc = defineDoc<{
       recallTopic?: string;
     }
   >;
+  /** Changes independently of the to-do record. Fences in-flight shared history reads. */
+  correctionRevision?: number;
   topic?: { through: number; todoId: string | null };
   recallTopics?: Record<
     string,
@@ -248,6 +250,12 @@ const visibleMessage = (message: AssistantMessage, streaming = false): Assistant
   content: visibleTaskAttributionContent(message.content, streaming),
 });
 
+/** Exact original input and replacement receipt proven by Project Chat recovery. */
+export interface RecoveredTaskInput {
+  continuation: number;
+  original: SubmissionId;
+}
+
 /** One normal provider request, no scheduler, model call, history replay or tool round. */
 export async function prepareTaskAttribution(options: {
   conversation: Conversation;
@@ -258,7 +266,7 @@ export async function prepareTaskAttribution(options: {
   linkResponses?: boolean;
   projectChat?: boolean;
   topicMemory?: boolean;
-  recoveredInput?: { continuation: number; original: SubmissionId };
+  recoveredInput?: RecoveredTaskInput;
 }) {
   const { conversation, harness, storage } = options;
   const todos = () => options.todos?.() ?? [];

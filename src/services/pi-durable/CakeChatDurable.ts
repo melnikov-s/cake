@@ -26,7 +26,7 @@ import type {
   SharedTodoPosition,
   SharedTodoRange,
 } from "../../contracts/projects/shared-todo-conversation";
-import type { SharedTodoEvidence } from "./durable-shared-todo";
+import type { SharedTodoEvidence, SharedTodoRead } from "./durable-shared-todo";
 import { createDurableChatCatalog, readDurableRoot } from "./durable-chat-catalog";
 
 import { durableChatDatabase } from "./durable-chat-location";
@@ -86,12 +86,16 @@ export class CakeChatDurable extends Context.Service<
       todo: ProjectTodo,
       before: SharedTodoPosition | undefined,
       limit: number,
-    ) => Effect.Effect<readonly SharedTodoRange[], DurableChatError>;
+    ) => Effect.Effect<SharedTodoRead<SharedTodoRange>, DurableChatError>;
     readonly todoEvidence: (
       directory: string,
       sessionId: string,
       todo: ProjectTodo,
-    ) => Effect.Effect<readonly SharedTodoEvidence[], DurableChatError>;
+    ) => Effect.Effect<SharedTodoRead<SharedTodoEvidence>, DurableChatError>;
+    readonly todoCorrectionRevision: (
+      directory: string,
+      sessionId: string,
+    ) => Effect.Effect<number, DurableChatError>;
     readonly catalogEntry: (
       directory: string,
       sessionId?: string,
@@ -157,7 +161,7 @@ export const makeCakeChatDurableLive = (
           async (signal) =>
             (await readCatalog(directory, sessionId, (source) =>
               source.todoRanges(todo, signal, before, limit),
-            )) ?? [],
+            )) ?? { items: [], correctionRevision: 0 },
         ),
       todoEvidence: (directory, sessionId, todo) =>
         operation(
@@ -165,7 +169,15 @@ export const makeCakeChatDurableLive = (
           async (signal) =>
             (await readCatalog(directory, sessionId, (source) =>
               source.todoEvidence(todo, signal),
-            )) ?? [],
+            )) ?? { items: [], correctionRevision: 0 },
+        ),
+      todoCorrectionRevision: (directory, sessionId) =>
+        operation(
+          "todoCorrectionRevision",
+          async (signal) =>
+            (await readCatalog(directory, sessionId, (source) =>
+              source.todoCorrectionRevision(signal),
+            )) ?? 0,
         ),
       assistantContext: (context, connectionId) =>
         operation("assistantContext", async () => {

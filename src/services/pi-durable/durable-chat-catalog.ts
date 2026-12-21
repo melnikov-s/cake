@@ -1,4 +1,4 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import {
   createSession,
   ROOT_CONVERSATION_ID,
@@ -18,6 +18,7 @@ import { durableChatDatabase } from "./durable-chat-location";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import type { SharedTodoPosition } from "../../contracts/projects/shared-todo-conversation";
 import { readSharedTodoRanges, readSharedTodoEvidence } from "./durable-shared-todo";
+import { TaskAttributionDoc } from "./durable-task-attribution";
 
 /** Read through the SDK owner's existing connection without acquiring another storage
  * writer for migrations or checkpointing the active database on every inspection. */
@@ -38,6 +39,14 @@ export function createDurableChatCatalog(
     },
     todoEvidence(todo: ProjectTodo, signal: AbortSignal) {
       return readSharedTodoEvidence(session, storage, sessionId, todo, signal);
+    },
+    async todoCorrectionRevision(signal: AbortSignal) {
+      const attribution = await session.snapshot(
+        TaskAttributionDoc,
+        ROOT_CONVERSATION_ID,
+        withAbortSignal(signal, BACKGROUND_CONTEXT),
+      );
+      return attribution?.correctionRevision ?? 0;
     },
     async summary(): Promise<PiSessionSummary> {
       const metadata = await session.snapshot(

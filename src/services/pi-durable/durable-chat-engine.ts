@@ -984,6 +984,10 @@ export async function openDurableChatEngine(
           // Read the committed head even on recovery of a request whose old cutoff predates
           // the reset. Tool rounds and emergency compactions remain ordinary active context.
           active = await root.context(context);
+          const recoveredInput =
+            resumed?.projectRecoverySingleInput && input !== undefined
+              ? { continuation: resumed.submission, original: input }
+              : undefined;
           const project = await prepareTaskAttribution({
             conversation: root,
             harness,
@@ -992,10 +996,7 @@ export async function openDurableChatEngine(
             todos: options.todos,
             projectChat: options.projectChat,
             topicMemory: projectTopics !== undefined,
-            recoveredInput:
-              resumed?.projectRecoverySingleInput && input !== undefined
-                ? { continuation: resumed.submission, original: input }
-                : undefined,
+            recoveredInput,
             linkResponses: options.todoResponses !== undefined,
           });
           const requestedAt = now();
@@ -1010,7 +1011,7 @@ export async function openDurableChatEngine(
                 harness,
                 storage: options.storage,
                 messages: originalMessages,
-                entries: active.entries,
+                recoveredInput,
                 recall: options.sharedTodoEvidence,
                 signal,
                 fits: (candidate) => durableContextBreakdown(candidate).totalTokens < limit,

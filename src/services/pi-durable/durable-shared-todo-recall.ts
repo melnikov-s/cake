@@ -3,7 +3,6 @@ import {
   defineTool,
   LiveDoc,
   type Conversation,
-  type EntryRecord,
   type Harness,
   type Storage,
 } from "@earendil-works/pi-durable";
@@ -14,7 +13,7 @@ import {
   durableInputPresentation,
   withoutDurableInputPresentation,
 } from "./durable-input-presentation";
-import { TaskAttributionDoc } from "./durable-task-attribution";
+import { TaskAttributionDoc, type RecoveredTaskInput } from "./durable-task-attribution";
 import { textFromContent } from "../pi/runtime/tool-projection";
 import { isTopicHumanInput } from "../pi/runtime/internal-input-projection";
 
@@ -68,6 +67,7 @@ const request = Schema.Struct({
   query: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
 });
 const decode = Schema.decodeUnknownOption(request);
+const isSearchReceipt = Schema.is(Schema.Struct({ sharedTodoSubmission: Schema.Int }));
 
 export function sharedTodoSearchTool(root: () => Conversation) {
   return defineTool({
@@ -79,17 +79,27 @@ export function sharedTodoSearchTool(root: () => Conversation) {
       query: Type.String({ minLength: 1, maxLength: 500 }),
     }),
     replay: "safe",
-    async execute(_input, api) {
-      // Only a marker is durable. The provider boundary resolves the live scope for the
-      // current generation; archive, summaries, forks and subsequent turns see no quotes.
+    async execute(_input, api, context) {
+      // The marker binds this result to a placed submission, not a generation task
+      // (which changes every tool round) or a copied message from a failed attempt.
+      const live =
+        api.conversationId === root().id
+          ? await api.snapshot(LiveDoc, api.conversationId, context)
+          : undefined;
+      const submission =
+        live?.run?.inputs.length === 1 &&
+        live.tools?.some((tool) => tool.taskId === api.taskId && tool.callId === api.callId)
+          ? live.run.inputs[0]
+          : undefined;
       return {
+        ...(submission === undefined ? null : { details: { sharedTodoSubmission: submission } }),
         output: [
           {
             type: "text",
             text:
-              api.conversationId === root().id
-                ? "Shared to-do evidence is resolved for the current authorized request only."
-                : "Shared to-do search is unavailable here.",
+              submission === undefined
+                ? "Shared to-do search is unavailable here."
+                : "Shared to-do evidence is resolved for the current authorized request only.",
           },
         ],
       };
@@ -102,87 +112,112 @@ export async function withSharedTodoEvidence(options: {
   harness: Harness;
   storage: Storage;
   messages: Message[];
-  entries: readonly EntryRecord[];
+  recoveredInput?: RecoveredTaskInput;
   recall: SharedTodoRecall;
   signal: AbortSignal;
   fits(messages: Message[]): boolean;
 }) {
-  const { root, harness, storage, messages, entries, recall, signal, fits } = options;
+  const { root, harness, storage, messages, recoveredInput, recall, signal, fits } = options;
   const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
   const run = (await harness.snapshot(LiveDoc, root.id, context))?.run;
   if (!run || run.inputs.length !== 1) return messages;
-  const receipt = await storage.submission(run.inputs[0]!, context);
-  if (receipt?.type !== "input" || receipt.status !== "placed") return messages;
-  const record = (await storage.entry(root.id, receipt.entry, context))?.entry;
+  const submission = run.inputs[0]!;
+  const placed = await storage.submission(submission, context);
+  if (placed?.status !== "placed" || placed.conversationId !== root.id) return messages;
+  const recovering = placed.type === "continue";
+  if (recovering && recoveredInput?.continuation !== submission) return messages;
+  const receipt =
+    recovering && recoveredInput
+      ? await storage.submission(recoveredInput.original, context)
+      : placed;
+  if (
+    receipt?.type !== "input" ||
+    receipt.conversationId !== root.id ||
+    receipt.entry === undefined ||
+    (receipt.status !== "placed" &&
+      !(recovering && receipt.status === "unanswered" && receipt.reason !== "aborted"))
+  )
+    return messages;
+  const originalEntry = receipt.entry;
+  const record = (await storage.entry(root.id, originalEntry, context))?.entry;
   const user =
     record?.kind === "pi.user" && record.model?.find((message) => message.role === "user");
   if (!user) return messages;
   const input = durableInputPresentation(textFromContent(user.content));
-  if (!input.attribution || input.subagentReport || !isTopicHumanInput(input.text, input.internal))
+  if (
+    input.attribution?.conversationId !== root.id ||
+    input.subagentReport ||
+    !isTopicHumanInput(input.text, input.internal)
+  )
     return messages;
-  // Each tool round starts a new SDK generation task, but retains the same placed
-  // human input. Only calls after that exact input can receive fresh quotes.
-  // Static markers retained across resets, older turns, or a mixed steer never rehydrate.
-  const search = entries
-    .toReversed()
-    .filter(
-      (entry) =>
-        entry.conversationId === root.id &&
-        entry.kind === "pi.assistant" &&
-        entry.id > receipt.entry,
-    )
-    .flatMap(
-      (entry) =>
-        entry.model?.flatMap((message) =>
-          message.role === "assistant"
-            ? message.content
-                .toReversed()
-                .flatMap((part) => (part.type === "toolCall" && part.name === name ? [part] : []))
-            : [],
-        ) ?? [],
-    )
-    .find((call) =>
-      messages.some(
-        (message) =>
-          message.role === "toolResult" &&
-          message.toolName === name &&
-          !message.isError &&
-          message.toolCallId === call.id,
-      ),
-    );
-  if (search) {
-    const input = decode(search.arguments);
-    const result =
-      input._tag === "Some"
-        ? await recall(input.value.todoId, input.value.query, false, signal)
-        : undefined;
-    const replaced = messages.map((message): Message =>
+  const entryId = String(originalEntry);
+  const attribution = () => harness.snapshot(TaskAttributionDoc, root.id, context);
+  const doc = await attribution();
+  const todoOf = (snapshot: typeof doc) => {
+    const owner = snapshot?.inputs[entryId];
+    return owner?.pending ? undefined : owner?.todoId;
+  };
+  const todoId = todoOf(doc);
+  const current = async (requireOwner: boolean) => {
+    if (requireOwner && todoOf(await attribution()) !== todoId) return false;
+    const live = (await harness.snapshot(LiveDoc, root.id, context))?.run;
+    signal.throwIfAborted();
+    return live?.taskId === run.taskId && live.inputs.length === 1 && live.inputs[0] === submission;
+  };
+  if (recovering) {
+    const known = doc?.generations?.[String(run.taskId)];
+    if (!todoId || known?.length !== 1 || known[0] !== entryId) return messages;
+  }
+  const lastSearch = messages.findLastIndex(
+    (message) =>
       message.role === "toolResult" &&
       message.toolName === name &&
       !message.isError &&
-      message.toolCallId === search.id
-        ? {
-            ...message,
-            content: [
-              {
-                type: "text",
-                text: result
-                  ? JSON.stringify({ kind: quoteKind, ...result })
-                  : "No accessible project to-do with that ID.",
-              },
-            ],
-          }
-        : message,
-    );
-    if (fits(replaced)) return replaced;
-    return messages;
+      isSearchReceipt(message.details) &&
+      message.details.sharedTodoSubmission === submission,
+  );
+  const marker = messages[lastSearch];
+  if (marker?.role === "toolResult") {
+    const call = messages
+      .slice(0, lastSearch)
+      .findLast(
+        (message) =>
+          message.role === "assistant" &&
+          message.content.some(
+            (part) =>
+              part.type === "toolCall" && part.id === marker.toolCallId && part.name === name,
+          ),
+      );
+    const search =
+      call?.role === "assistant"
+        ? call.content.find(
+            (part) =>
+              part.type === "toolCall" && part.id === marker.toolCallId && part.name === name,
+          )
+        : undefined;
+    const query = search?.type === "toolCall" ? decode(search.arguments) : undefined;
+    const result =
+      query?._tag === "Some" && (!recovering || query.value.todoId === todoId)
+        ? await recall(query.value.todoId, query.value.query, false, signal)
+        : undefined;
+    const authorized = result && (await current(recovering));
+    const replaced = messages.slice();
+    replaced[lastSearch] = {
+      ...marker,
+      content: [
+        {
+          type: "text",
+          text: authorized
+            ? JSON.stringify({ kind: quoteKind, ...result })
+            : "No accessible project to-do with that ID.",
+        },
+      ],
+    };
+    return fits(replaced) ? replaced : messages;
   }
-  const doc = await harness.snapshot(TaskAttributionDoc, root.id, context);
-  const attribution = doc?.inputs[String(receipt.entry)];
-  const todoId = attribution?.pending ? undefined : attribution?.todoId;
   if (!todoId) return messages;
   const result = await recall(todoId, input.text.slice(0, 500), true, signal);
-  if (!result?.evidence.length) return messages;
+  if (!result?.evidence.length || !(await current(true))) return messages;
   const original = withoutDurableInputPresentation(user);
   const index = messages.findLastIndex(
     (message) =>
@@ -191,18 +226,18 @@ export async function withSharedTodoEvidence(options: {
       message.timestamp === original.timestamp &&
       JSON.stringify(message.content) === JSON.stringify(original.content),
   );
-  const current = messages[index];
-  if (current?.role !== "user") return messages;
+  const target = messages[index];
+  if (target?.role !== "user") return messages;
   for (let count = result.evidence.length; count > 0; count--) {
     const text =
       quotePrefix + JSON.stringify({ ...result, evidence: result.evidence.slice(0, count) });
     const candidate = messages.slice();
     candidate[index] = {
-      ...current,
+      ...target,
       content: [
-        ...(typeof current.content === "string"
-          ? [{ type: "text" as const, text: current.content }]
-          : current.content),
+        ...(typeof target.content === "string"
+          ? [{ type: "text" as const, text: target.content }]
+          : target.content),
         { type: "text", text },
       ],
     };

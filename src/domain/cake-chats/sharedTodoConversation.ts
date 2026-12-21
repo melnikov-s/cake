@@ -88,29 +88,25 @@ const sources = (scope: string, configuration: CakeChatConfiguration["Service"])
 const wrapSourceError = (cause: { message: string }) =>
   new ProjectError({ operation: "sharedTodoConversation", message: cause.message });
 
-export const focus = Effect.fn("SharedTodo.focus")(function* (
+const revalidate = Effect.fn("SharedTodo.revalidate")(function* (
   caller: string,
-  scope: string,
-  id: string,
-  configuration: CakeChatConfiguration["Service"],
-  before?: SharedTodoPosition,
+  match: { scope: string; todo: ProjectTodo },
+  reads: readonly { sessionId: string; directory: string; correctionRevision: number }[],
 ) {
-  const match = yield* findSharedTodo(caller, id, scope);
-  if (!match) return yield* denied();
+  const current = yield* findSharedTodo(caller, match.todo.id, match.scope);
+  if (!current || current.todo.revision !== match.todo.revision) return false;
   const durable = yield* CakeChatDurable;
-  const size = 12;
-  const results = yield* Effect.forEach(
-    sources(scope, configuration),
-    ({ sessionId, directory }) =>
-      durable.todoRanges(directory, sessionId, match.todo, before, size + 1),
+  // Check every scanned root after all reads finish. A correction in the fast
+  // source can revoke its membership while the other source is still scanning.
+  const unchanged = yield* Effect.forEach(
+    reads,
+    ({ sessionId, directory, correctionRevision }) =>
+      durable
+        .todoCorrectionRevision(directory, sessionId)
+        .pipe(Effect.map((revision) => revision === correctionRevision)),
     { concurrency: 2 },
   ).pipe(Effect.mapError(wrapSourceError));
-  // A removed project or changed link must not publish a page in flight.
-  const current = yield* findSharedTodo(caller, id, scope);
-  if (!current || current.todo.revision !== match.todo.revision) return yield* denied();
-  const sorted = results.flat().sort((a, b) => compareSharedTodoPosition(b.position, a.position));
-  const ranges = sorted.slice(0, size).reverse();
-  return { ranges, before: sorted.length > size ? (ranges[0]?.position ?? null) : null };
+  return unchanged.every(Boolean) && (yield* allowedTodoProject(caller, match.scope));
 });
 
 const linkedOriginals = (links: readonly ProjectTodoAssociation[]) =>
@@ -141,7 +137,7 @@ const focusLinkedSources = Effect.fn("SharedTodo.linkedSources")(function* (
   return links.filter((link) => accessible.has(link.sessionId)).map((link) => link.ref);
 });
 
-export const focusPage = Effect.fn("SharedTodo.focusPage")(function* (
+export const focus = Effect.fn("SharedTodo.focus")(function* (
   caller: string,
   scope: string,
   id: string,
@@ -150,16 +146,33 @@ export const focusPage = Effect.fn("SharedTodo.focusPage")(function* (
 ) {
   const match = yield* findSharedTodo(caller, id, scope);
   if (!match) return yield* denied();
-  const { page, linkedRefs } = yield* Effect.all(
+  const durable = yield* CakeChatDurable;
+  const size = 12;
+  const { reads, linkedRefs } = yield* Effect.all(
     {
-      page: focus(caller, scope, id, configuration, before),
+      reads: Effect.forEach(
+        sources(scope, configuration),
+        (source) =>
+          durable.todoRanges(source.directory, source.sessionId, match.todo, before, size + 1).pipe(
+            Effect.map((read) => ({ ...source, ...read })),
+            Effect.mapError(wrapSourceError),
+          ),
+        { concurrency: 2 },
+      ),
       linkedRefs: focusLinkedSources(scope, match.todo),
     },
     { concurrency: 2 },
   );
-  const current = yield* findSharedTodo(caller, id, scope);
-  if (!current || current.todo.revision !== match.todo.revision) return yield* denied();
-  return { ...page, linkedRefs };
+  const sorted = reads
+    .flatMap(({ items }) => items)
+    .sort((a, b) => compareSharedTodoPosition(b.position, a.position));
+  const ranges = sorted.slice(0, size).reverse();
+  if (!(yield* revalidate(caller, match, reads))) return yield* denied();
+  return {
+    ranges,
+    before: sorted.length > size ? (ranges[0]?.position ?? null) : null,
+    linkedRefs,
+  };
 });
 
 export const readFocusSource = Effect.fn("SharedTodo.readLinkedSource")(function* (
@@ -215,20 +228,21 @@ export const evidence = Effect.fn("SharedTodo.evidence")(function* (
   if (!match) return;
   const configuration = yield* CakeChatConfiguration;
   const durable = yield* CakeChatDurable;
-  const results = yield* Effect.forEach(
+  const reads = yield* Effect.forEach(
     sources(match.scope, configuration).filter(
       ({ sessionId }) => !recentCounterpartOnly || caller !== sessionId,
     ),
-    ({ sessionId, directory }) => durable.todoEvidence(directory, sessionId, match.todo),
+    (source) =>
+      durable
+        .todoEvidence(source.directory, source.sessionId, match.todo)
+        .pipe(Effect.map((read) => ({ ...source, ...read }))),
     { concurrency: 2 },
   ).pipe(Effect.mapError(wrapSourceError));
-  const current = yield* findSharedTodo(caller, id, match.scope);
-  if (!current || current.todo.revision !== match.todo.revision) return;
   const words = terms(query)
     .filter((term) => !stopwords.has(term))
     .slice(0, 24);
-  const items = results
-    .flat()
+  const items = reads
+    .flatMap(({ items }) => items)
     .flatMap((item) => {
       const body = item.text.toLowerCase();
       const offsets = words.map((word) => body.indexOf(word)).filter((offset) => offset >= 0);
@@ -240,6 +254,7 @@ export const evidence = Effect.fn("SharedTodo.evidence")(function* (
       (a, b) => b.score - a.score || compareSharedTodoPosition(b.item.position, a.item.position),
     )
     .slice(0, 5);
+  if (!(yield* revalidate(caller, match, reads))) return;
   return {
     todoId: id,
     title: match.todo.title.slice(0, 300),

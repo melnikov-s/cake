@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { Harness, LiveDoc, MemoryStorage, createRegistry } from "@earendil-works/pi-durable";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-durable-ai";
+import { createAssistantMessageEventStream, type Message } from "@earendil-works/pi-durable-ai";
 import { expect, it, vi } from "vitest";
 import type { ProjectTodo } from "../../../../src/contracts/projects/project-todos";
 import { todoMessageMatches } from "../../../../src/renderer/lib/todo-message-matches";
@@ -9,6 +9,15 @@ import {
   readTaskRanges,
 } from "../../../../src/services/pi-durable/durable-chat-history";
 import { TaskAttributionDoc } from "../../../../src/services/pi-durable/durable-task-attribution";
+import {
+  durableInputText,
+  withoutDurableInputPresentation,
+} from "../../../../src/services/pi-durable/durable-input-presentation";
+import {
+  hasSharedTodoQuotes,
+  withSharedTodoEvidence,
+  type SharedTodoRecall,
+} from "../../../../src/services/pi-durable/durable-shared-todo-recall";
 import { durableAnswer, durableModels } from "../../../fixtures/durable-chat";
 
 const todo: ProjectTodo = {
@@ -22,7 +31,7 @@ const todo: ProjectTodo = {
 };
 
 it.each(["proven", "unknown", "ambiguous", "old task"] as const)(
-  "uses only exact current continuation ownership for streaming Focus (%s)",
+  "requires exact current continuation ownership for streaming Focus and recall (%s)",
   async (proof) => {
     const storage = new MemoryStorage();
     const { models } = durableModels();
@@ -64,8 +73,22 @@ it.each(["proven", "unknown", "ambiguous", "old task"] as const)(
       const root = await harness.root(context, {
         agent: { model: { provider: "fixture", modelId: "fixture" } },
       });
+      const text = "Review release readiness";
+      const input = durableInputText(
+        text,
+        [],
+        false,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        root.id,
+        { todoId: todo.id, first: true },
+      );
       const original = await (
-        await root.submit({ type: "input", content: "Review release readiness" }, context)
+        await root.submit({ type: "input", content: input }, context)
       ).wait(context);
       if (
         original.type !== "input" ||
@@ -126,6 +149,66 @@ it.each(["proven", "unknown", "ambiguous", "old task"] as const)(
           ? { inputIds: [entry], todoId: todo.id, active: true }
           : { inputIds: [] },
       );
+      const live = await root.context(context);
+      const callId = "fixture-stale-search";
+      const messages: Message[] = [
+        ...live.messages.map((message) => withoutDurableInputPresentation(message)),
+        durableAnswer("", [
+          {
+            type: "toolCall",
+            name: "todo_context_search",
+            id: callId,
+            arguments: { todoId: todo.id, query: "release" },
+          },
+        ]),
+        {
+          role: "toolResult",
+          toolCallId: callId,
+          toolName: "todo_context_search",
+          content: [{ type: "text", text: "marker" }],
+          isError: false,
+          timestamp: 2,
+          details: { sharedTodoSubmission: proof === "proven" ? original.id : continued.id },
+        },
+      ];
+      const recall = vi.fn<SharedTodoRecall>().mockResolvedValue({
+        todoId: todo.id,
+        title: todo.title,
+        evidence: [
+          {
+            ref: "original",
+            source: "Cake Chat",
+            role: "user",
+            timestamp: 1,
+            excerpt: "Use the revised date",
+          },
+        ],
+      });
+      const provider = await withSharedTodoEvidence({
+        root,
+        harness,
+        storage,
+        messages,
+        recall,
+        recoveredInput:
+          proof === "unknown" ? undefined : { continuation: continued.id, original: original.id },
+        signal: new AbortController().signal,
+        fits: () => true,
+      });
+      if (proof === "proven") {
+        expect(recall).toHaveBeenCalledExactlyOnceWith(
+          todo.id,
+          expect.stringContaining(text),
+          true,
+          expect.any(AbortSignal),
+        );
+        expect(hasSharedTodoQuotes(provider)).toBe(true);
+        expect(provider.at(-1)).toEqual(messages.at(-1));
+      } else {
+        expect(recall).not.toHaveBeenCalled();
+        expect(provider).toBe(messages);
+      }
+      expect(hasSharedTodoQuotes((await root.context(context)).messages)).toBe(false);
       release.resolve();
       await continued.wait(context);
     } finally {

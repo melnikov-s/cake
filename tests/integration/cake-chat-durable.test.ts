@@ -83,6 +83,7 @@ import type { InternalInput } from "../../src/contracts/conversations/internal-i
 import { fakeCakeSessionRuntimes } from "../helpers/fakes/cakeSessionRuntimes";
 import * as durableChatEngine from "../../src/services/pi-durable/durable-chat-engine";
 import * as durableChatHistory from "../../src/services/pi-durable/durable-chat-history";
+import { TaskAttributionDoc } from "../../src/services/pi-durable/durable-task-attribution";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 
 it("keeps a zero-preset Cake Chat usable for setup without sending to the available catalog model", async () => {
@@ -2444,6 +2445,12 @@ it.each([
   }, BACKGROUND_CONTEXT);
   if (failedTask === undefined) throw new Error("Missing failed legacy run");
   const originalId = entryOf(failed, pending);
+  const originalTodo = "00000000-0000-4000-8000-000000000777";
+  if (choice === "continue")
+    await engine.root.commit(async (tx) => {
+      const doc = await tx.doc(TaskAttributionDoc, engine.root.id);
+      doc.inputs[originalId] = { todoId: originalTodo, pending: false };
+    }, BACKGROUND_CONTEXT);
   await first.close();
   if (cutover) {
     expect(await waiting).toBeInstanceOf(TurnDetachedError);
@@ -2491,12 +2498,24 @@ it.each([
       } else {
         const continuation = Promise.withResolvers<void>();
         f.hold(true);
+        const partial = "Streaming the recovered checklist answer";
         f.answer(() => {
           continuation.resolve();
-          return durableAnswer("");
+          return durableAnswer(partial);
         });
         await decide("continue");
         await continuation.promise;
+        if (choice === "continue")
+          await expect
+            .poll(async () =>
+              (await runtime.snapshot()).parts.find(
+                (part) => part.kind === "text" && part.text === partial,
+              ),
+            )
+            .toMatchObject({
+              status: "streaming",
+              taskFocus: { inputIds: [originalId], todoId: originalTodo, active: true },
+            });
         const sent = JSON.stringify(f.requests.at(-1)?.messages);
         expect(sent).toContain(pending);
         expect(sent).not.toContain(followUp);

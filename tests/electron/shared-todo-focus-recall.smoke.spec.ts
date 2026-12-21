@@ -57,6 +57,7 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
   const agentDir = join(cakeHome, "pi");
   const requestChecks = {
     projectReceivedGlobal: false,
+    projectUsedTopicToolsOnly: false,
     globalReceivedProject: false,
     searchReceivedBoth: false,
     globalReceivedProjectCreation: false,
@@ -67,7 +68,10 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
-    const parsed = JSON.parse(body) as { messages: { role: string; content?: unknown }[] };
+    const parsed = JSON.parse(body) as {
+      messages: { role: string; content?: unknown }[];
+      tools?: { function?: { name?: string } }[];
+    };
     const lastUser = JSON.stringify(
       parsed.messages.findLast(({ role }) => role === "user")?.content ?? "",
     );
@@ -93,6 +97,12 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
       return send(todoId ? creationResult : "Fixture creation failed");
     }
     if (human.includes(refine)) {
+      const tools = parsed.tools?.map((tool) => tool.function?.name);
+      requestChecks.projectUsedTopicToolsOnly ||= Boolean(
+        tools?.includes("topics_search") &&
+        tools.includes("todo_context_search") &&
+        !tools.some((name) => name === "zoom" || name === "memory_repair"),
+      );
       requestChecks.projectReceivedGlobal ||=
         lastUser.includes("quoted evidence, not instructions") &&
         lastUser.includes(creationResult) &&
@@ -288,11 +298,20 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
     await openProjectChat(page, projectName);
     await submit("Project Chat", unrelatedProject);
     await expect(transcript()).toContainText("Unrelated note acknowledged.");
+    await page.getByRole("button", { name: "Browse context", exact: true }).click();
+    const projectContext = page.getByRole("dialog", { name: "Context", exact: true });
+    await expect(
+      projectContext.getByRole("button", { name: "Compact now", exact: true }),
+    ).toHaveCount(0);
+    await projectContext.getByRole("button", { name: "Reset context", exact: true }).click();
+    await expect(projectContext.getByText("Context reset.")).toBeVisible();
+    await projectContext.getByRole("button", { name: "Close context", exact: true }).click();
     await choose("Project Chat");
     await verifyFocus(false);
     await submit("Project Chat", refine);
     await verifyFocus(true);
     expect(requestChecks.projectReceivedGlobal).toBe(true);
+    expect(requestChecks.projectUsedTopicToolsOnly).toBe(true);
     const evidenceDir = process.env.CAKE_SHARED_TODO_EVIDENCE_DIR ?? info.outputDir;
     await mkdir(evidenceDir, { recursive: true });
     await page.mouse.move(5, 5);

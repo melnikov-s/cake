@@ -106,7 +106,7 @@ it("reads exact legacy and attributed originals after reset and cold reopen, res
         ],
       };
       expect(
-        (await readSharedTodoEvidence(harness, storage, sessionId, linked, signal)).map(
+        (await readSharedTodoEvidence(harness, storage, sessionId, linked, signal)).items.map(
           (item) => item.text,
         ),
       ).toEqual([
@@ -128,31 +128,31 @@ it("reads exact legacy and attributed originals after reset and cold reopen, res
         undefined,
         1,
       );
-      expect(page.map(({ position }) => position.entryId)).toEqual([accepted.entry]);
+      expect(page.items.map(({ position }) => position.entryId)).toEqual([accepted.entry]);
       const previous = await readSharedTodoRanges(
         harness,
         storage,
         sessionId,
         linked,
         signal,
-        page[0]?.position,
+        page.items[0]?.position,
         1,
       );
-      expect(previous.map(({ position }) => position.entryId)).toEqual([old.entry]);
+      expect(previous.items.map(({ position }) => position.entryId)).toEqual([old.entry]);
     } finally {
       await harness.close(context);
     }
     const evidence = await readDurableRoot(directory, (session, storage) =>
       readSharedTodoEvidence(session, storage, sessionId, linked, signal),
     );
-    expect(evidence?.map((item) => item.text)).toEqual([
+    expect(evidence?.items.map((item) => item.text)).toEqual([
       "legacy original cobalt",
       "Answer: legacy original cobalt",
       "current owned original slate",
       "Answer: current owned original slate",
     ]);
     expect(
-      evidence?.every((item) => item.ref.startsWith(`cake://session/${sessionId}?message=`)),
+      evidence?.items.every((item) => item.ref.startsWith(`cake://session/${sessionId}?message=`)),
     ).toBe(true);
   } finally {
     await rm(directory, { recursive: true, force: true });
