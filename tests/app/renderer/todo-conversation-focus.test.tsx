@@ -196,6 +196,16 @@ for (const global of [false, true]) {
       const panel = within(screen.getByRole("complementary", { name: "To-do" }));
       const headingA = () => transcript.getAllByRole("button", { name: "Task A" });
       const headingB = () => transcript.getAllByRole("button", { name: "Task B" })[0]!;
+      // Leaving shared Focus remounts the local virtual list. Rows exist before
+      // its first layout completes, but the virtualizer still blocks clicks.
+      const clickHeadingA = async () => {
+        const heading = await waitFor(() => {
+          const button = headingA()[0]!;
+          expect(getComputedStyle(button).pointerEvents).not.toBe("none");
+          return button;
+        });
+        await u.click(heading);
+      };
       const expanded = () =>
         [...headingA(), headingB()].map((h) => h.getAttribute("aria-expanded"));
       await settleListLayout();
@@ -216,7 +226,7 @@ for (const global of [false, true]) {
         expect(store.focusedItems).toEqual([]);
         expect(transcript.getByText("casual-answer")).toBeDefined();
       }
-      await u.click(headingA()[0]!);
+      await clickHeadingA();
       expect(expanded()).toEqual(["false", "true", "true"]);
       await u.click(panel.getByRole("button", { name: "Task B" }));
       expect(await transcript.findByText("b1")).toBeDefined();
@@ -277,10 +287,10 @@ for (const global of [false, true]) {
       expect(store.transcriptFocusRequest).toBeUndefined();
       expect(expanded()).toEqual(["true", "true", "true"]);
       // Normal mode still supports independent collapsing after leaving focus.
-      await u.click(headingA()[0]!);
+      await clickHeadingA();
       expect(transcript.queryByText("a1-answer")).toBeNull();
       expect(transcript.getByText("a2-answer")).toBeDefined();
-      await u.click(headingA()[0]!);
+      await clickHeadingA();
       // The manual image choice survives filtering and clearing.
       await u.click(transcript.getByRole("button", { name: "Expand image: a1-shot.png" }));
       expect(transcript.getByRole("img", { name: "a1-shot.png" })).toBeDefined();
