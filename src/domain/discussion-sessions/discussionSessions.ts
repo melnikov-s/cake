@@ -13,6 +13,7 @@ import * as cakeChatRuntime from "../cake-chats/cakeChatRuntime";
 import * as cakeChatLocations from "../cake-chats/cakeChatLocations";
 import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
 import * as discussionSessionReferences from "./discussionSessionReferences";
+import * as discussionParentContext from "./discussionParentContext";
 import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
 import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
 import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
@@ -63,6 +64,7 @@ import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import type { InterviewRecord } from "../../contracts/interviews/interview";
 import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
+import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
 
 export * from "../../contracts/discussion-sessions/discussion-session-data";
 
@@ -108,10 +110,9 @@ const projectThread = (
 const isCakeChatSideChat = (record: { readonly parentSessionId: string }) =>
   isCakeChatSessionId(record.parentSessionId);
 
-const parentHandle = Effect.fn("DiscussionSessions.parentHandle")(function* (
-  target: DiscussionSessionTarget,
+const parentLocation = Effect.fn("DiscussionSessions.parentLocation")(function* (
+  target: Pick<DiscussionSessionTarget, "workingDirectory">,
 ) {
-  const sessions = yield* CakeSessionRuntimes;
   const locations = yield* projectSessionLocations.locations().pipe(asError("parentContext"));
   const location = locations.find(
     (candidate) => candidate.workingDirectory === target.workingDirectory,
@@ -121,6 +122,15 @@ const parentHandle = Effect.fn("DiscussionSessions.parentHandle")(function* (
       operation: "parentContext",
       message: "The Discussion Session parent Working Directory is unavailable",
     });
+  return location;
+});
+
+const parentHandle = Effect.fn("DiscussionSessions.parentHandle")(function* (
+  target: DiscussionSessionTarget,
+  known?: ProjectSessionLocation,
+) {
+  const sessions = yield* CakeSessionRuntimes;
+  const location = known ?? (yield* parentLocation(target));
   const options = yield* acquireProjectSessionOptions({
     location,
     sessionId: target.parentSessionId,
@@ -134,12 +144,22 @@ const refreshParentContext = Effect.fn("DiscussionSessions.refreshParentContext"
   record: DiscussionSessionRecord,
 ) {
   const environment = yield* DiscussionSessionEnvironment;
-  const parent = yield* parentHandle({
+  const target = {
     parentSessionId: record.parentSessionId,
     workingDirectory: record.workingDirectory,
     threadId: record.id,
-  });
-  const context = yield* parent.reviewParentContext().pipe(asError("parentContext"));
+  };
+  const location = yield* parentLocation(target);
+  const context = yield* discussionParentContext
+    .read({
+      target: {
+        workingDirectory: record.workingDirectory,
+        sessionId: record.parentSessionId,
+        sessionDirectory: location.sessionDirectory,
+      },
+      acquire: parentHandle(target, location),
+    })
+    .pipe(asError("parentContext"));
   yield* environment.prepareParentContext(record, context).pipe(asError("parentContext"));
 });
 
@@ -245,7 +265,9 @@ const acquireRecord = Effect.fn("DiscussionSessions.acquireRecord")(function* (
           ).pipe(
             Effect.provide(services),
             Effect.catchTag("DiscussionSessionError", (error) =>
-              error.operation === "parentContext" ? Effect.void : Effect.fail(error),
+              error.operation === "parentContext"
+                ? Effect.logWarning("Side chat parent context is unavailable", error.message)
+                : Effect.fail(error),
             ),
           ),
         ),
@@ -314,7 +336,12 @@ const sideChatConfiguration = Effect.fn("DiscussionSessions.sideChatConfiguratio
         "This Cake Chat side chat has no native Durable conversation. Start a new side chat from the parent message.",
     });
   const environment = yield* DiscussionSessionEnvironment;
-  const systemPrompt = yield* environment.sidecarSystemPrompt(record).pipe(asError("acquire"));
+  const systemPrompt = yield* environment
+    .sidecarSystemPrompt(
+      record,
+      yield* discussionParentContext.parentIntegration(record.parentSessionId),
+    )
+    .pipe(asError("acquire"));
   const locations = yield* projectSessionLocations.locations().pipe(asError("acquire"));
   const location = locations.find((item) => item.workingDirectory === record.workingDirectory);
   if (!location)
@@ -626,23 +653,27 @@ const deliverFirstPrompt = Effect.fn("DiscussionSessions.deliverFirstPrompt")(fu
   record: DiscussionSessionRecord,
   input: FirstPrompt,
   connectionId?: number,
+  localModel?: ChatConfiguration,
 ) {
   const environment = yield* DiscussionSessionEnvironment;
   const annotations = input.annotations ?? [];
   // A new thread starts on the parent's chosen model, even without a Cake default preset.
+  // A non-Pi parent's model is not a local Pi model, so it starts on the local default.
+  const inherited = localModel ? undefined : input.model;
   const prepared = yield* prepare(
     record,
-    input.model && {
-      provider: input.model.provider,
-      modelId: input.model.id,
-      thinkingLevel: input.thinkingLevel ?? "off",
-      fastMode: false,
-    },
+    localModel ??
+      (inherited && {
+        provider: inherited.provider,
+        modelId: inherited.id,
+        thinkingLevel: input.thinkingLevel ?? "off",
+        fastMode: false,
+      }),
   );
   yield* bindSidecarRenderer(prepared.sessionId, connectionId);
-  if (input.model)
-    yield* prepared.handle.setModel(input.model.provider, input.model.id).pipe(asError("start"));
-  if (input.thinkingLevel)
+  if (inherited)
+    yield* prepared.handle.setModel(inherited.provider, inherited.id).pipe(asError("start"));
+  if (!localModel && input.thinkingLevel)
     yield* prepared.handle.setThinkingLevel(input.thinkingLevel).pipe(asError("start"));
   const { sessionId } = prepared;
   const attachments = projectAttachments(
@@ -700,10 +731,16 @@ export const start = Effect.fn("DiscussionSessions.start")(function* (
 ) {
   yield* requirePrompt(input);
   const environment = yield* DiscussionSessionEnvironment;
+  // Check for a usable local Pi model before storing a thread for a non-Pi parent.
+  const integration = yield* discussionParentContext.parentIntegration(input.parentSessionId);
+  const localModel =
+    integration === "pi"
+      ? undefined
+      : yield* discussionParentContext.localSideChatModel(integration);
   const record = yield* environment
     .create(input.workingDirectory, input.parentSessionId, input.anchor)
     .pipe(asError("start"));
-  return yield* deliverFirstPrompt(record, input, connectionId);
+  return yield* deliverFirstPrompt(record, input, connectionId, localModel);
 });
 
 /**

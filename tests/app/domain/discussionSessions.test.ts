@@ -68,6 +68,9 @@ import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakeProjectAccess } from "../../helpers/fakes/projectAccess";
 import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequestCoordinator";
 import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
+import { fakePiModels } from "../../helpers/fakes/piModels";
+import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
+import type { ModelPreset } from "../../../src/contracts/application/application-data";
 
 const makeSnapshot = (sessionId: string, sessionFile: string): ConversationSnapshot => ({
   workspacePath: "/project",
@@ -138,6 +141,10 @@ const makeLayer = (
     readonly lateImportDialogue?: boolean;
     readonly mergeGate?: { entered: Deferred.Deferred<void>; complete: Deferred.Deferred<void> };
     readonly activityGate?: { entered: Deferred.Deferred<void>; complete: Deferred.Deferred<void> };
+    /** Binds parent-1 to this integration; the side chat itself stays on local Pi. */
+    readonly parentIntegration?: string;
+    /** Local Pi presets; the first is the default. Every preset resolves as signed in. */
+    readonly modelPresets?: ReadonlyArray<ModelPreset>;
   } = {},
 ) => {
   const durableFork = options.durableFork;
@@ -218,6 +225,8 @@ const makeLayer = (
   const prompts: Parameters<CakeSessionRuntime["prompt"]>[] = [];
   const queueOperations: string[] = [];
   let preparedContexts = 0;
+  const preparedSources: string[] = [];
+  const systemPromptIntegrations: string[] = [];
   let parentIndexRefreshes = 0;
   let inspections = 0;
   let lateImportDialogue = options.lateImportDialogue;
@@ -476,11 +485,15 @@ const makeLayer = (
         sessionDirectory: "/cake/reviews/thread-1",
         parentSessionDirectory: "/cake/sessions",
       }),
-    sidecarSystemPrompt: () =>
-      Effect.succeed("Read the bounded parent projection at /cake/reviews/context/parent.md"),
-    prepareParentContext: () =>
+    sidecarSystemPrompt: (_record, parentIntegration) =>
+      Effect.sync(() => {
+        systemPromptIntegrations.push(parentIntegration);
+        return "Read the bounded parent projection at /cake/reviews/context/parent.md";
+      }),
+    prepareParentContext: (_record, parent) =>
       Effect.sync(() => {
         preparedContexts += 1;
+        preparedSources.push(parent._tag);
       }),
     refreshParentIndex: () =>
       Effect.sync(() => {
@@ -491,6 +504,12 @@ const makeLayer = (
   let applicationState: ReturnType<ApplicationState["Service"]["snapshot"]> = {
     ...defaultApplicationState(),
     utilityModel: { provider: "google", modelId: "gemini-3.5-flash-lite", thinkingLevel: "low" },
+    ...(options.modelPresets?.length
+      ? {
+          modelPresets: [...options.modelPresets],
+          defaultModelPresetId: options.modelPresets[0]!.id,
+        }
+      : null),
     projects: [
       {
         path: "/project",
@@ -626,12 +645,34 @@ const makeLayer = (
             ),
           ),
       }),
+      ...(options.parentIntegration
+        ? [
+            Layer.mock(SessionBindingStorage, {
+              get: (sessionId) =>
+                Effect.succeed(
+                  sessionId === "parent-1"
+                    ? {
+                        sessionId,
+                        integration: options.parentIntegration!,
+                        nativeRef: "remote-parent",
+                        workingDirectory: "/project",
+                        sessionDirectory: "/cake/sessions",
+                        createdAt: 1,
+                      }
+                    : undefined,
+                ),
+            }),
+            fakePiModels({ resolve: (selection) => Effect.succeed(selection) }),
+          ]
+        : []),
     ),
     options: runtimeOptions,
     inspections: () => inspections,
     prompts,
     queueOperations,
     preparedContexts: () => preparedContexts,
+    preparedSources,
+    systemPromptIntegrations,
     parentIndexRefreshes: () => parentIndexRefreshes,
     createdRecords,
     linkedSidecars,
@@ -1715,6 +1756,89 @@ describe("Discussion Sessions domain", () => {
       assert.ok(fixture.parentIndexRefreshes() >= 1);
     }).pipe(Effect.provide(fixture.layer));
   });
+
+  it.effect("keeps a Pi parent on its native session projection and Pi prompt", () => {
+    const fixture = makeLayer();
+    return Effect.gen(function* () {
+      yield* discussionSessions.start({
+        parentSessionId: "parent-1",
+        workingDirectory: "/project",
+        anchor,
+        text: "Explain this",
+      });
+      expect(fixture.preparedSources).toEqual(["PiSession"]);
+      expect(fixture.systemPromptIntegrations).toEqual(["pi"]);
+      expect(fixture.inspections()).toBe(0);
+    }).pipe(Effect.provide(fixture.layer));
+  });
+
+  it.effect(
+    "refuses a custom-integration parent's side chat without a local Pi model, before storing it",
+    () => {
+      const fixture = makeLayer({ parentIntegration: "acme" });
+      return Effect.gen(function* () {
+        const error = yield* Effect.flip(
+          discussionSessions.start({
+            parentSessionId: "parent-1",
+            workingDirectory: "/project",
+            anchor,
+            text: "Explain this",
+            model: { provider: "acme", id: "agent" },
+          }),
+        );
+        expect(error.message).toContain(
+          "Side chats run locally on Pi, and this chat runs on acme.",
+        );
+        expect(fixture.createdRecords).toEqual([]);
+        expect(fixture.options).toEqual([]);
+        expect(fixture.prompts).toEqual([]);
+      }).pipe(Effect.provide(fixture.layer));
+    },
+  );
+
+  it.effect(
+    "starts a custom-integration parent's side chat on local Pi without opening the parent",
+    () => {
+      const fixture = makeLayer({
+        parentIntegration: "acme",
+        modelPresets: [
+          {
+            id: "11111111-1111-4111-8111-111111111111",
+            name: "Local",
+            provider: "anthropic",
+            modelId: "claude",
+            thinkingLevel: "medium",
+            fastMode: false,
+          },
+        ],
+      });
+      return Effect.gen(function* () {
+        yield* discussionSessions.start({
+          parentSessionId: "parent-1",
+          workingDirectory: "/project",
+          anchor,
+          text: "Explain this",
+          model: { provider: "acme", id: "agent" },
+          thinkingLevel: "high",
+        });
+        const sidecar = fixture.options.find((options) => options.directSessionDir);
+        expect(sidecar?.initialConfiguration).toMatchObject({
+          provider: "anthropic",
+          modelId: "claude",
+          thinkingLevel: "medium",
+        });
+        // The parent's remote model is never applied to the local sidecar.
+        expect(fixture.modelSelections).toEqual([]);
+        expect(fixture.systemPromptIntegrations).toEqual(["acme"]);
+        // The closed remote parent is read from cold history, never started. This
+        // fixture has none, so the turn proceeds without a projection.
+        expect(fixture.options.some((options) => options.sessionId === "parent-1")).toBe(false);
+        expect(fixture.inspections()).toBe(1);
+        expect(fixture.preparedContexts()).toBe(0);
+        expect(fixture.prompts.map(([text]) => text)).toEqual(["Explain this"]);
+      }).pipe(Effect.provide(fixture.layer));
+    },
+  );
 
   it.effect("starts a new thread on the parent's model without a Cake default preset", () => {
     const fixture = makeLayer();

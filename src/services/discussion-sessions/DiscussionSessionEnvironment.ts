@@ -1,5 +1,5 @@
 import { Context, Layer, Schema, type Effect } from "effect";
-import type { ReviewParentContext } from "../pi/runtime/sidecar-runtime";
+import type { DiscussionParentContext } from "../pi/runtime/sidecar-runtime";
 import type { DiscussionAnchor } from "../../contracts/discussion-sessions/discussion-session-data";
 
 export interface DiscussionSessionRecord {
@@ -60,14 +60,15 @@ export interface DiscussionSessionEnvironmentService {
   readonly location: (
     record: DiscussionSessionRecord,
   ) => Effect.Effect<DiscussionSessionLocation, DiscussionSessionEnvironmentError>;
-  /** The sidecar system prompt references its bounded parent projection. */
+  /** The sidecar system prompt references its bounded parent projection and the parent's integration. */
   readonly sidecarSystemPrompt: (
     record: DiscussionSessionRecord,
+    parentIntegration: string,
   ) => Effect.Effect<string, DiscussionSessionEnvironmentError>;
   /** Rewrites the read-only parent projection the sidecar reads during a turn. */
   readonly prepareParentContext: (
     record: DiscussionSessionRecord,
-    parent: ReviewParentContext,
+    parent: DiscussionParentContext,
   ) => Effect.Effect<void, DiscussionSessionEnvironmentError>;
   readonly refreshParentIndex: (
     record: DiscussionSessionRecord,

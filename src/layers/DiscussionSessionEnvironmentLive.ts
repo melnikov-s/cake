@@ -122,7 +122,7 @@ export const makeDiscussionSessionEnvironmentLive = (
           }),
         ),
         sidecarSystemPrompt: Effect.fn("DiscussionSessionEnvironment.sidecarSystemPrompt")(
-          function* (record) {
+          function* (record, parentIntegration) {
             const stored = yield* storage
               .get(record.workingDirectory, record.parentSessionId, record.id)
               .pipe(Effect.mapError((cause) => environmentError("sidecarSystemPrompt", cause)));
@@ -136,7 +136,7 @@ export const makeDiscussionSessionEnvironmentLive = (
               record.parentSessionId,
               record.id,
             );
-            return reviewSidecarSystemPrompt(stored, contextPath);
+            return reviewSidecarSystemPrompt(stored, contextPath, parentIntegration);
           },
         ),
         prepareParentContext: Effect.fn("DiscussionSessionEnvironment.prepareParentContext")(
