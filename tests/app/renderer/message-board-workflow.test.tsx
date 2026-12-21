@@ -7,7 +7,7 @@ import * as boards from "../../../src/domain/artifacts/messageBoards";
 import * as artifacts from "../../../src/domain/artifacts/artifactWorkflows";
 import { MessageBoardStorage } from "../../../src/services/storage/MessageBoardStorage";
 import { ArtifactLibrary } from "../../../src/renderer/components/artifact-library";
-import { messageBoardHarness } from "../helpers/messageBoardHarness";
+import { messageBoardDirectoryLayer } from "../helpers/messageBoardHarness";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { sessionSummary } from "./fixtures/catalog-fixtures";
 import { messageBoardEvents } from "./message-board-event-fixture";
@@ -38,7 +38,7 @@ describe("message-board artifact workflow", () => {
       const events = messageBoardEvents();
       const backend = ManagedRuntime.make(
         Layer.merge(
-          Layer.merge(messageBoardHarness().layer, events.layer),
+          Layer.merge(messageBoardDirectoryLayer, events.layer),
           fakeSessionFamilyStorage({
             familyForMember: () => Effect.succeed(family),
             state: () => Effect.succeed({ families: [family], turns: [], spawnedSessions: [] }),

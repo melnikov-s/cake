@@ -18,6 +18,7 @@ import {
   originalExchange,
   renderConversationDelivery,
 } from "./conversation-delivery-workflow-fixture";
+import { inMessage } from "./message-queries";
 
 const turnId = TurnId.make("10000000-0000-4000-8000-000000000001");
 const input = () => screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Message" });
@@ -101,7 +102,7 @@ describe("Conversation delivery workflow", () => {
       ),
     );
     expect(screen.getByText("You · sending")).toBeDefined();
-    expect(screen.getAllByText("Hello", { exact: true })).toHaveLength(1);
+    expect(screen.getAllByText("Hello", inMessage)).toHaveLength(1);
     expect(input().value).toBe("");
     fixture.publish([
       {
@@ -113,7 +114,7 @@ describe("Conversation delivery workflow", () => {
         status: "complete",
       },
     ]);
-    expect(screen.getAllByText("Hello", { exact: true })).toHaveLength(1);
+    expect(screen.getAllByText("Hello", inMessage)).toHaveLength(1);
     expect(screen.queryByText("You · sending")).toBeNull();
     await act(async () => {
       admission.resolve(turnId);
@@ -179,7 +180,7 @@ describe("Conversation delivery workflow", () => {
       canonical = [...canonical, ...projected];
       fixture.publish(canonical);
       await waitFor(() => expect(screen.queryByText("You · sending")).toBeNull());
-      expect(screen.getAllByText(text, { exact: true })).toHaveLength(index);
+      expect(screen.getAllByText(text, inMessage)).toHaveLength(index);
     }
   });
 
@@ -246,15 +247,15 @@ describe("Conversation delivery workflow", () => {
         ),
       );
       const conversation = within(screen.getByLabelText("Conversation"));
-      const edited = conversation.getByText(text, { exact: true });
+      const edited = conversation.getByText(text, inMessage);
       const reply = conversation.getByText("Original reply", { exact: true });
       // Public transcript order is the regression: the optimistic edit must stay
       // before the original reply instead of becoming a new appended prompt.
       expect(edited.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
       expect(conversation.getByText("You · sending")).toBeDefined();
-      expect(conversation.getAllByText(text, { exact: true })).toHaveLength(1);
+      expect(conversation.getAllByText(text, inMessage)).toHaveLength(1);
       fixture.publish([]);
-      expect(conversation.getByText(text, { exact: true })).toBeDefined();
+      expect(conversation.getByText(text, inMessage)).toBeDefined();
       fixture.publish([
         {
           id: "replacement-user",
@@ -266,12 +267,12 @@ describe("Conversation delivery workflow", () => {
         },
       ]);
       await waitFor(() => expect(conversation.queryByText("You · sending")).toBeNull());
-      expect(conversation.getAllByText(text, { exact: true })).toHaveLength(1);
+      expect(conversation.getAllByText(text, inMessage)).toHaveLength(1);
       await act(async () => {
         editing.resolve();
         await editing.promise;
       });
-      expect(conversation.getAllByText(text, { exact: true })).toHaveLength(1);
+      expect(conversation.getAllByText(text, inMessage)).toHaveLength(1);
     },
   );
 
@@ -287,7 +288,7 @@ describe("Conversation delivery workflow", () => {
     await fixture.user.type(input(), "Corrected text");
     await fixture.user.click(screen.getByRole("button", { name: "Save and regenerate" }));
     await waitFor(() => expect(editMessage).toHaveBeenCalledOnce());
-    expect(screen.getByText("Corrected text", { exact: true })).toBeDefined();
+    expect(screen.getByText("Corrected text", inMessage)).toBeDefined();
     await act(async () => {
       firstEdit.reject(new Error("Edit failed"));
       await firstEdit.promise.catch(() => undefined);
@@ -295,7 +296,7 @@ describe("Conversation delivery workflow", () => {
     expect(await screen.findByText("Edit failed")).toBeDefined();
     expect(input().value).toBe("Corrected text");
     const conversation = within(screen.getByLabelText("Conversation"));
-    expect(conversation.getByText("Original text")).toBeDefined();
+    expect(conversation.getByText("Original text", inMessage)).toBeDefined();
     expect(conversation.getByText("Original reply")).toBeDefined();
     expect(conversation.queryByText("Corrected text")).toBeNull();
     await fixture.user.click(screen.getByRole("button", { name: "Save and regenerate" }));
@@ -314,7 +315,7 @@ describe("Conversation delivery workflow", () => {
         status: "complete",
       },
     ]);
-    expect(conversation.getByText("Corrected text")).toBeDefined();
+    expect(conversation.getByText("Corrected text", inMessage)).toBeDefined();
     expect(screen.queryByText("Edit failed")).toBeNull();
     expect(input().value).toBe("");
   });

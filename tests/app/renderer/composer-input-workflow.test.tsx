@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { Client } from "../../../src/renderer/client/Client";
 import { composerInputSessionId, renderComposerInput } from "./composer-input-workflow-fixture";
+import { inMessage } from "./message-queries";
 
 afterEach(cleanup);
 
@@ -103,7 +104,7 @@ describe("Composer input projection workflow", () => {
       ),
     );
     expect(screen.getByText("You · sending")).toBeDefined();
-    expect(screen.getAllByText("First message", { exact: true })).toHaveLength(1);
+    expect(screen.getAllByText("First message", inMessage)).toHaveLength(1);
     fixture.publishPart({
       id: "canonical-user",
       entryId: "canonical-entry",
@@ -124,12 +125,12 @@ describe("Composer input projection workflow", () => {
       status: "complete",
     });
     await waitFor(() => expect(screen.queryByText("You · sending")).toBeNull());
-    expect(screen.getAllByText("First message", { exact: true })).toHaveLength(1);
+    expect(screen.getAllByText("First message", inMessage)).toHaveLength(1);
     await act(async () => {
       accept(TurnId.make("10000000-0000-4000-8000-000000000001"));
       await admission;
     });
-    expect(screen.getAllByText("First message", { exact: true })).toHaveLength(1);
+    expect(screen.getAllByText("First message", inMessage)).toHaveLength(1);
     expect(screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Message" }).value).toBe("");
   });
 });

@@ -18,6 +18,7 @@ import { applyDiscussionCatalogUpdate } from "../../../src/renderer/reducers/Dis
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { renderTranscriptRendering } from "./transcript-rendering-workflow-fixture";
+import { messageHeadings } from "./message-queries";
 
 function projectionFinishConversation(sessionId: string): ConversationSnapshot {
   return {
@@ -176,8 +177,8 @@ it("replaces a same-ID Markdown user message with literal text when authority om
     status: "complete" as const,
   };
   using fixture = renderTranscriptRendering([{ ...plain, renderAs: "markdown" }]);
-  expect(screen.getByRole("heading", { name: "Literal heading" })).toBeDefined();
+  expect(messageHeadings("Literal heading")).toHaveLength(1);
   fixture.publish([plain]);
   expect(screen.getByText("# Literal heading")).toBeDefined();
-  expect(screen.queryByRole("heading", { name: "Literal heading" })).toBeNull();
+  expect(messageHeadings("Literal heading")).toEqual([]);
 });

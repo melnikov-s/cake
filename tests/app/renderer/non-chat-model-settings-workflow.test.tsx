@@ -288,14 +288,18 @@ describe("Non-chat model settings workflow", () => {
     await h.user.tab();
     await screen.findByText("Codemode inline budget must be an integer from 0 to 100000.");
     expect(h.updatePi).toHaveBeenCalledTimes(4);
-    await h.user.clear(budget);
-    await h.user.type(budget, "0");
-    await h.user.tab();
-    await waitFor(() =>
-      expect(h.updatePi).toHaveBeenLastCalledWith(
-        { key: "codemodeInlineBudget", value: 0 },
-        expect.anything(),
-      ),
-    );
+    // Pi's own default is already 0, so change the budget before saving an explicit 0.
+    for (const value of [500, 0]) {
+      await h.user.clear(budget);
+      await h.user.type(budget, String(value));
+      await h.user.tab();
+      await waitFor(() =>
+        expect(h.updatePi).toHaveBeenLastCalledWith(
+          { key: "codemodeInlineBudget", value },
+          expect.anything(),
+        ),
+      );
+    }
+    expect(h.updatePi).toHaveBeenCalledTimes(6);
   });
 });

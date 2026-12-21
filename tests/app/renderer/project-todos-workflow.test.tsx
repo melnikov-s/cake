@@ -1632,6 +1632,10 @@ it("switches and toggles to-do focus, with independent done/reopen and explicit 
   await fixture.user.click(followUp());
   expect(title().getAttribute("aria-pressed")).toBe("false");
   expect(followUp().getAttribute("aria-pressed")).toBe("true");
+  // Choosing the open row again returns to All messages, as does the explicit control.
+  await fixture.user.click(followUp());
+  expect(followUp().getAttribute("aria-pressed")).toBe("false");
+  expect(fixture.store.focusedItems).toEqual([]);
   await fixture.user.click(followUp());
   expect(followUp().getAttribute("aria-pressed")).toBe("true");
   await fixture.user.click(screen.getByRole("button", { name: "All messages: Follow up" }));

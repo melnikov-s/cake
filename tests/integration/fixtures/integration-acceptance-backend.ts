@@ -27,6 +27,7 @@ import {
   type CakeSessionHandle,
 } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
+import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import {
   pi,
@@ -122,6 +123,18 @@ const waitForDelivery = Effect.gen(function* () {
     Effect.repeat({
       schedule: Schedule.spaced("50 millis"),
       until: (state) => state.turns.length === 0,
+    }),
+    Effect.timeout("10 seconds"),
+  );
+});
+// The answer is visible before its settlement is saved. A restart in between rightly reopens the
+// session to reconcile the turn; only a settled session stays cold.
+const waitForSettlement = Effect.gen(function* () {
+  const bindings = yield* SessionBindingStorage;
+  yield* bindings.get(sessionId).pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced("50 millis"),
+      until: (binding) => binding !== undefined && !binding.pendingTurns?.length,
     }),
     Effect.timeout("10 seconds"),
   );
@@ -286,7 +299,8 @@ try {
         yield* handle.prompt(piParent ? "Delegate to scripted" : "Delegate to Pi");
       }
       yield* waitForAnswer(handle, answer);
-      if (!lifecycle) yield* waitForDelivery;
+      if (lifecycle) yield* waitForSettlement;
+      else yield* waitForDelivery;
     }).pipe(Effect.scoped, Effect.provide(backend())),
   );
   if (defaults) {

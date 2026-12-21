@@ -478,7 +478,7 @@ describe("Project navigation workflow", () => {
     expect(await screen.findByPlaceholderText("Ask Cake to work in beta…")).toBeDefined();
     expect(screen.getAllByText("beta session").length).toBeGreaterThan(1);
   });
-  it("keeps the current conversation until the requested session hydrates and supports returning to a cached session", async () => {
+  it("keeps the current conversation until the requested session validates, then shows it opening, and supports returning to a cached session", async () => {
     const opening = deferred<void>();
     const open = vi.fn<Client["projectSessions"]["open"]>(() => opening.promise);
     using fixture = renderNavigation(open);
@@ -489,10 +489,16 @@ describe("Project navigation workflow", () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(screen.getByPlaceholderText("Ask Cake to work in alpha…")).toBeDefined();
+    const status = () => screen.queryByRole("status", { name: "Opening session in progress" });
+    expect(status()).toBeNull();
     await act(async () => opening.resolve());
-    expect(screen.getByPlaceholderText("Ask Cake to work in alpha…")).toBeDefined();
+    // Only a visible pane streams its transcript, so the validated session takes over first.
+    expect(screen.getByPlaceholderText("Ask Cake to work in beta…")).toBeDefined();
+    expect(screen.queryByPlaceholderText("Ask Cake to work in alpha…")).toBeNull();
+    expect(status()).not.toBeNull();
     await fixture.hydrate("beta");
-    expect(await screen.findByPlaceholderText("Ask Cake to work in beta…")).toBeDefined();
+    expect(status()).toBeNull();
+    expect(screen.getByPlaceholderText("Ask Cake to work in beta…")).toBeDefined();
     pressHistoryShortcut("back");
     expect(await screen.findByPlaceholderText("Ask Cake to work in alpha…")).toBeDefined();
     await fixture.openSession("beta session");
@@ -545,8 +551,12 @@ describe("Project navigation workflow", () => {
     expect(screen.getByPlaceholderText("Ask Cake to work in beta…")).toBeDefined();
   });
 
-  it("restores the outgoing chat after a hydration failure, reports it, and lets the user retry", async () => {
-    const open = vi.fn<Client["projectSessions"]["open"]>(async () => undefined);
+  it("reveals the requested chat after a hydration failure, reports it there, and lets the user retry", async () => {
+    const opening = deferred<void>();
+    const open = vi
+      .fn<Client["projectSessions"]["open"]>()
+      .mockReturnValueOnce(opening.promise)
+      .mockResolvedValue(undefined);
     using fixture = renderNavigation(open);
     const matchMedia = window.matchMedia;
     vi.stubGlobal("matchMedia", (query: string) => ({ ...matchMedia(query), matches: false }));
@@ -563,13 +573,18 @@ describe("Project navigation workflow", () => {
     await act(async () => exit!.onfinish?.call(exit!, {} as AnimationPlaybackEvent));
     const live = document.querySelector<HTMLElement>('[data-slot="content-transition-live"]')!;
     expect(live.classList.contains("opacity-0")).toBe(true);
+    await act(async () => opening.resolve());
     await fixture.failHydration("beta", "That session is no longer available");
-    await screen.findByText("That session is no longer available");
-    expect(live.classList.contains("opacity-0")).toBe(false);
-    expect(live.inert).toBe(false);
-    expect(screen.getByPlaceholderText("Ask Cake to work in alpha…")).toBeDefined();
+    const pane = document.querySelector<HTMLElement>('[data-slot="session-pane"]')!;
+    expect(pane.dataset.sessionId).toBe("beta");
+    const alert = within(pane).getByRole("alert");
+    expect(alert.textContent).toContain("That session is no longer available");
+    const revealed = alert.closest<HTMLElement>('[data-slot="content-transition-live"]')!;
+    expect(revealed.classList.contains("opacity-0")).toBe(false);
+    expect(revealed.inert).not.toBe(true);
+    expect(revealed.closest("[aria-hidden=true]")).toBeNull();
     await fixture.openSession("beta session");
-    await act(async () => exit!.onfinish?.call(exit!, {} as AnimationPlaybackEvent));
+    expect(within(pane).queryByRole("alert")).toBeNull();
     await fixture.hydrate("beta");
     expect(await screen.findByPlaceholderText("Ask Cake to work in beta…")).toBeDefined();
     expect(open).toHaveBeenCalledTimes(2);

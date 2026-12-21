@@ -3,6 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { MarkdownLinkProvider } from "../../../src/renderer/components/ai-elements/markdown";
+import { sessionReference } from "../../../src/contracts/project-sessions/session-reference";
 import { SessionIdLink } from "../../../src/renderer/components/ui/session-id-link";
 
 afterEach(cleanup);
@@ -22,7 +23,7 @@ it("links bare identity metadata with canonical destinations, including collisio
       <SessionIdLink sessionId={id} knownSessionIds={[id]} />
     </MarkdownLinkProvider>,
   );
-  const link = screen.getByRole("link", { name: "1f80c961e" });
+  const link = screen.getByRole("link", { name: sessionReference(id, [id, other]) });
   expect(link.getAttribute("href")).toBe(`cake://session/${id}`);
   expect(link.getAttribute("aria-description")).toBe(`cake://session/${id}`);
   await userEvent.setup().click(link);

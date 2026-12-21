@@ -64,10 +64,13 @@ it("two real browser tabs see shared saved edits and one activation reaches the 
             await browserExpect(row).toBeVisible();
             await row.click();
             await browserExpect(
-              page.getByText("Original saved request", { exact: true }),
+              page.getByRole("article").getByText("Original saved request", { exact: true }),
             ).toBeVisible();
           }
-          await first.getByText("Original saved request", { exact: true }).hover();
+          await first
+            .getByRole("article")
+            .getByText("Original saved request", { exact: true })
+            .hover();
           await first.getByRole("button", { name: "Edit latest prompt" }).click();
           const edit = first.getByLabel("Message", { exact: true });
           await browserExpect(edit).toBeFocused();
@@ -75,7 +78,7 @@ it("two real browser tabs see shared saved edits and one activation reaches the 
           await edit.fill("Updated in first tab");
           await first.getByRole("button", { name: "Save draft", exact: true }).click();
           await browserExpect(
-            second.getByText("Updated in first tab", { exact: true }),
+            second.getByRole("article").getByText("Updated in first tab", { exact: true }),
           ).toBeVisible();
           const activate = second.getByRole("button", { name: "Activate draft" });
           await activate.click();

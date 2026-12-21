@@ -19,9 +19,20 @@ describe("session ID presentation", () => {
     expect(resolveSessionLinkReference("f80c961e", [id])).toEqual({ ok: true, sessionId: id });
   });
 
-  it("extends colliding suffixes but never treats a display label as an authoritative identity", () => {
-    expect(sessionDisplayId(id, [id, other])).toBe("1f80c961e");
-    expect(sessionDisplayId(other, [id, other])).toBe("2f80c961e");
+  it("gives colliding suffixes stable alternatives but never treats a display label as an authoritative identity", () => {
+    const labels = [id, other].map((sessionId) => sessionDisplayId(sessionId, [id, other]));
+    expect(labels).toEqual([
+      sessionReference(id, [id, other]),
+      sessionReference(other, [id, other]),
+    ]);
+    expect(new Set(labels).size).toBe(2);
+    for (const label of labels) expect(label).toMatch(/^s[0-9a-z]{7}$/);
+    // The label keeps its meaning after the colliding session is gone.
+    expect(resolveSessionReference(labels[0]!, [id])).toEqual({ ok: true, sessionId: id });
+    expect(resolveSessionLinkReference(labels[1]!, [id, other])).toEqual({
+      ok: true,
+      sessionId: other,
+    });
     expect(resolveSessionReference("f80c961e", [id, other]).ok).toBe(false);
     expect(resolveSessionLinkReference("f80c961e", [id, other]).ok).toBe(false);
     expect(resolveSessionReference("1f80c961e", [id, other])).toEqual({

@@ -36,7 +36,7 @@ export async function createSelectionCommandFixture(
   const fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: selectionWorkspace, name: "Project" })],
     sessions: [selectionSessionId, ...(options.secondary ? ["other-tour"] : [])].map((sessionId) =>
-      sessionSummary({ sessionId, projectPath: selectionWorkspace, title: sessionId }),
+      sessionSummary({ sessionId, projectPath: selectionWorkspace, title: `${sessionId} review` }),
     ),
     client: {
       ...client,

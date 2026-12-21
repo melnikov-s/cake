@@ -73,6 +73,17 @@ const sessionId = globalChat
   : surface === "project-chat"
     ? projectChatSessionId(project)
     : "20000000-0000-4000-8000-000000000001";
+/** Resolve parks undelivered reports: kept as evidence, no longer eligible for delivery. */
+const savedReports = Effect.fn("fixture.savedReports")(function* (target: {
+  sessionId: string;
+  workingDirectory: string;
+}) {
+  const state = yield* (yield* SessionFamilyStorage).state();
+  const deliverable = state.deferredReferences ?? [];
+  if (!(yield* inspect(target)).resolved) return deliverable;
+  assert.deepEqual(deliverable, []);
+  return state.retainedResolution?.deferredReferences ?? [];
+});
 await mkdir(project, { recursive: true });
 if (mode?.startsWith("start"))
   await Effect.runPromise(
@@ -225,7 +236,7 @@ try {
               /Never run this queued input/,
             );
           }
-          const reports = (yield* (yield* SessionFamilyStorage).state()).deferredReferences ?? [];
+          const reports = yield* savedReports(target);
           assert.equal(reports.length, 1);
           assert.equal(reports[0]?.recipientSessionId, sessionId);
           assert.equal(reports[0]?.source?.handleId, owner.handleId);
@@ -258,7 +269,7 @@ try {
           assert.equal((yield* inspect(target)).resolved, true);
           assert.deepEqual(yield* coordinator.storage.list(), []);
           assert.deepEqual((yield* journal.get(sessionId))?.inputs, []);
-          const reports = (yield* (yield* SessionFamilyStorage).state()).deferredReferences ?? [];
+          const reports = yield* savedReports(target);
           assert.equal(reports.length, 1);
           assert.equal(reports[0]?.recipientSessionId, sessionId);
           assert.match(reports[0]?.text ?? "", /Worker finished/);

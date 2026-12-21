@@ -36,12 +36,13 @@ export function applySessionSignalsUpdate(
         ...signals.resolvedSessionIds.filter((sessionId) => !affected?.has(sessionId)),
         ...entries.filter(({ resolved }) => resolved).map(({ sessionId }) => sessionId),
       ];
-      if (update._tag === "Reconciled" || update._tag === "Removed") {
+      // Deleting a session keeps its recorded purpose, as the next Snapshot does:
+      // links in history still say who the removed session worked for.
+      if (update._tag === "Reconciled") {
         const purposes = { ...signals.purposes };
-        for (const id of affected) delete purposes[id];
-        if (update._tag === "Reconciled")
-          for (const { sessionId, purpose } of update.entries)
-            if (purpose) purposes[sessionId] = purpose;
+        for (const { sessionId, purpose } of update.entries)
+          if (purpose) purposes[sessionId] = purpose;
+          else delete purposes[sessionId];
         signals.purposes = purposes;
       }
     }

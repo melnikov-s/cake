@@ -16,6 +16,7 @@ import { isMacPlatform } from "../../../src/renderer/lib/platform";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { renderAppShellNavigation } from "./app-shell-navigation-fixture";
 import { automationRun } from "./fixtures/automation-fixtures";
+import { inMessage } from "./message-queries";
 
 beforeEach(() => {
   vi.stubGlobal("PointerEvent", MouseEvent);
@@ -180,7 +181,7 @@ it.each(["normal", "vscode", "browser"] as const)(
       expect(
         document.querySelector('[data-slot="session-pane"]')?.getAttribute("data-session-id"),
       ).toBe(id);
-      expect(await screen.findByText(body)).toBeDefined();
+      expect(await screen.findByText(body, inMessage)).toBeDefined();
       const breadcrumb = within(
         screen.getByRole("navigation", {
           name:

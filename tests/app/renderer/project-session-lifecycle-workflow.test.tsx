@@ -18,7 +18,7 @@ function deferred<Value>() {
   return { promise, resolve };
 }
 
-it("restores an archived project session and waits for a fresh projection before delivering a prompt or model command", async () => {
+it("restores an archived project session and waits for the live runtime before delivering a prompt or model command", async () => {
   for (const command of ["Continue", "/model openai/gpt-5"]) {
     const restoring = deferred<void>();
     const restore = vi.fn<Client["projectSessions"]["restore"]>(() => restoring.promise);
@@ -45,6 +45,10 @@ it("restores an archived project session and waits for a fresh projection before
     expect(prompt).not.toHaveBeenCalled();
     expect(setModel).not.toHaveBeenCalled();
     await fixture.publishFreshConversation();
+    // Neither does its transcript; only the lifecycle reports command readiness.
+    expect(prompt).not.toHaveBeenCalled();
+    expect(setModel).not.toHaveBeenCalled();
+    await fixture.publishRuntimeReady();
     if (command === "Continue") {
       await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
       expect(prompt).toHaveBeenCalledWith(

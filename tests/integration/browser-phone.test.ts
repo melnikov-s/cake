@@ -186,8 +186,8 @@ it.each([320, 360, 384, 390, 412])(
             ).toBeVisible();
             await browserExpect(page.locator('[data-slot="workspace-header"]')).toHaveCSS(
               "height",
-              // One 34px title bar in every mode (06eaa5e4).
-              "34px",
+              // The conversation identity row sits below the shell's own title bar (9e71574bc).
+              "44px",
             );
             await page.setViewportSize({ width, height: 844 });
             // Tree navigation is a composer command, not a dedicated toolbar action.

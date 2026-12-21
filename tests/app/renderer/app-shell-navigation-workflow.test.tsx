@@ -8,6 +8,7 @@ import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import { applySessionSignalsUpdate } from "../../../src/renderer/reducers/SessionSignalsReducer";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { renderAppShellNavigation } from "./app-shell-navigation-fixture";
+import { inMessage } from "./message-queries";
 
 beforeEach(() => {
   vi.stubGlobal("PointerEvent", MouseEvent);
@@ -461,7 +462,7 @@ describe("App shell navigation workflow", () => {
       ).toBe(localId);
       expect(cakeChatButton().getAttribute("aria-current")).not.toBe("page");
       expect(screen.queryByTestId("resolved-session-notice")).toBeNull();
-      expect(await screen.findByText("Local project history")).toBeDefined();
+      expect(await screen.findByText("Local project history", inMessage)).toBeDefined();
       const composer = screen.getByRole("combobox", { name: "Message Project Chat" });
       expect(composer).toHaveProperty("value", "Project draft");
       await fixture.user.click(screen.getByRole("button", { name: "Send" }));
@@ -647,7 +648,7 @@ describe("App shell navigation workflow", () => {
           sessionId: localId,
         }),
       );
-      expect(await screen.findByText("Owning project transcript")).toBeDefined();
+      expect(await screen.findByText("Owning project transcript", inMessage)).toBeDefined();
       expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toBeDefined();
       expect(screen.getByRole("navigation", { name: "Project identity" }).textContent).toBe("beta");
       expect(screen.queryByRole("navigation", { name: "Conversation identity" })).toBeNull();

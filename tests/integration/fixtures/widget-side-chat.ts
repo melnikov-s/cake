@@ -225,6 +225,8 @@ export async function widgetSideChatFixture(
       rules: "<rules>\n- Be concise in your responses\n</rules>",
       project_context: "<project_context>\nOnly verified revenue data.\n</project_context>",
       skills: `<skills>\n<skill><name>fixture</name><location>${join(skillDir, "SKILL.md")}</location></skill>\n</skills>`,
+      // Pi names the session's model in the prompt since 1.10.0.
+      model: `<model>\nYou are powered by the model Fixture vision (id: ${modelId}, provider: ${provider}).\n</model>`,
       cwd: `<cwd>\n${cwd}\n</cwd>`,
     },
     toolsAdded: parentTools,

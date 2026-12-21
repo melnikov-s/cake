@@ -9,6 +9,7 @@ import {
   renderConversationSession,
   workingAssistantPart,
 } from "./conversation-session-workflow-fixture";
+import { inMessage } from "./message-queries";
 
 afterEach(cleanup);
 
@@ -277,7 +278,7 @@ it("retries an edited Project Session prompt", async () => {
   await fixture.user.click(screen.getByRole("button", { name: "Save and regenerate" }));
   expect(await screen.findByText("Edit unavailable")).toBeDefined();
   expect(input().value).toBe("Edited prompt");
-  expect(screen.getByText("Original prompt")).toBeDefined();
+  expect(screen.getByText("Original prompt", inMessage)).toBeDefined();
   await fixture.user.click(screen.getByRole("button", { name: "Save and regenerate" }));
   await waitFor(() => expect(editMessage).toHaveBeenCalledTimes(2));
   expect(editMessage).toHaveBeenLastCalledWith(
@@ -290,7 +291,7 @@ it("retries an edited Project Session prompt", async () => {
     }),
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   );
-  expect(await screen.findByText("Edited prompt")).toBeDefined();
+  expect(await screen.findByText("Edited prompt", inMessage)).toBeDefined();
   expect(input().value).toBe("");
   expect(screen.queryByText("Edit unavailable")).toBeNull();
   expect(postProcessPrompt).not.toHaveBeenCalled();

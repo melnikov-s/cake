@@ -21,6 +21,7 @@ import type { CakeChatSessionStore } from "../../../src/renderer/stores/CakeChat
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { scrollTranscriptEarlier } from "./scroll-transcript-earlier";
+import { inMessage } from "./message-queries";
 
 const scopes = [
   ["global Cake Chat", CAKE_CHAT_SESSION_ID],
@@ -346,7 +347,7 @@ it.each(scopes)(
     ]);
     const messages = () =>
       panel
-        .getAllByText(/(?:Oldest|Older|Recent|Live) side-chat original/)
+        .getAllByText(/(?:Oldest|Older|Recent|Live) side-chat original/, inMessage)
         .map((node) => node.textContent);
     // The list settles its rows into reading order after layout.
     await waitFor(() => expect(messages()).toEqual([oldest.text, older.text, recent.text]));
@@ -364,7 +365,7 @@ it.each(scopes)(
   (_scope, parentSessionId) => {
     const history = vi.fn<Client["sessionChats"]["history"]>();
     using fixture = renderHistory(parentSessionId, history, false);
-    expect(fixture.panel.getByText("Recent side-chat original")).toBeTruthy();
+    expect(fixture.panel.getByText("Recent side-chat original", inMessage)).toBeTruthy();
     expect(fixture.panel.queryByRole("button", { name: "Load earlier messages" })).toBeNull();
     expect(history).not.toHaveBeenCalled();
   },

@@ -8,11 +8,11 @@ import { parseCrossSessionMessage } from "../../src/contracts/conversations/cros
 import { acquireOptions } from "../../src/domain/project-sessions/projectSessionRuntime";
 import { ManagedWorktrees } from "../../src/services/worktrees/ManagedWorktrees";
 import { ProjectAccess } from "../../src/services/projects/ProjectAccess";
-import { PiModels } from "../../src/services/pi/PiModels";
 import { SessionFamilyStorage } from "../../src/services/storage/SessionFamilyStorage";
 import { familyStorageHarness } from "../app/helpers/familyStorageHarness";
 import { messageBoardHarness } from "../app/helpers/messageBoardHarness";
 import { SessionArchiveStorage } from "../../src/services/storage/SessionArchiveStorage";
+import { browserTestModel } from "./fixtures/browser-backend";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 
 const project = {
@@ -37,11 +37,11 @@ it.live(
   "headless create control admits root and managed-worktree turns with no presentation client",
   () =>
     Effect.gen(function* () {
-      const backend = yield* makeNetworkTestBackend();
+      // Turn configuration is validated by the model owner captured in the backend's registry.
+      const backend = yield* makeNetworkTestBackend({ models: [browserTestModel] });
       const service = Context.get(backend.context, ManagedWorktrees);
       const access = Context.get(backend.context, ProjectAccess);
       const archive = Context.get(backend.context, SessionArchiveStorage);
-      const models = Context.get(backend.context, PiModels);
       const familyContext = yield* Layer.build(familyStorageHarness().layer);
       const boardContext = yield* Layer.build(messageBoardHarness().layer);
       const families = Context.get(familyContext, SessionFamilyStorage);
@@ -102,10 +102,6 @@ it.live(
         effect.pipe(
           Effect.provideService(ManagedWorktrees, worktrees),
           Effect.provideService(SessionFamilyStorage, families),
-          Effect.provideService(
-            PiModels,
-            PiModels.of({ ...models, resolve: (selection) => Effect.succeed(selection) }),
-          ),
           Effect.provideService(
             SessionArchiveStorage,
             SessionArchiveStorage.of({

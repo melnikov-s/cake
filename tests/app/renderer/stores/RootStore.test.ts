@@ -227,6 +227,7 @@ describe("RootStore agent-control transport and composition", () => {
         text: "Continue in the fork.",
         attachments: [],
         renderUserMessageAsMarkdown: false,
+        applicationGenerated: true,
       },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );

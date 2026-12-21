@@ -196,7 +196,7 @@ afterEach(() => {
 });
 
 describe("Session continuation workflow", () => {
-  it("immediately previews the fork in the project root and reconciles only when the runtime is hydrated", async () => {
+  it("immediately previews the fork in the project root and promotes it once its runtime is validated", async () => {
     const pendingOpen = deferred<void>();
     const open = vi.fn<Client["projectSessions"]["open"]>(() => pendingOpen.promise);
     const fork = vi.fn<Client["projectSessions"]["fork"]>(async () => ({ sessionId: "forked" }));
@@ -237,6 +237,7 @@ describe("Session continuation workflow", () => {
     expect(visibleSessionId()).toBe(previewId);
     await forkLookup.resolve();
     // Catalog arrival alone does not discard the ready-looking preview.
+    expect(visibleSessionId()).toBe(previewId);
     expect(forkLookup.lookup).toHaveBeenCalledWith(
       { sessionId: "forked" },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -246,9 +247,14 @@ describe("Session continuation workflow", () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     await act(async () => pendingOpen.resolve());
-    expect(visibleSessionId()).toBe(previewId);
-    await fixture.hydrateFork("/project");
+    // Only a visible pane streams its transcript, so the validated fork replaces the preview
+    // with the unsent draft in place, then attaches its own history.
     await waitFor(() => expect(visibleSessionId()).toBe("forked"));
+    expect((screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
+      "Continue from here",
+    );
+    await fixture.hydrateFork("/project");
+    expect(visibleSessionId()).toBe("forked");
     expect(screen.getByRole("navigation", { name: "Conversation identity" }).textContent).toContain(
       "Forked conversation",
     );
@@ -356,9 +362,9 @@ describe("Session continuation workflow", () => {
     await fixture.user.click(screen.getByRole("button", { name: "Retry fork setup" }));
     expect(create).toHaveBeenCalledTimes(2);
     expect(fork).toHaveBeenCalledTimes(1);
-    expect(visibleSessionId()).toBe(previewId);
-    await fixture.hydrateFork("/created-worktree");
     await waitFor(() => expect(visibleSessionId()).toBe("forked"));
+    await fixture.hydrateFork("/created-worktree");
+    expect(visibleSessionId()).toBe("forked");
     expect((screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
       "Keep this draft",
     );
@@ -384,14 +390,16 @@ describe("Session continuation workflow", () => {
       "textContent",
       expect.stringContaining("Runtime unavailable"),
     );
-    const previewId = visibleSessionId();
+    // An unvalidated fork never replaces its preview.
+    expect(visibleSessionId()).not.toBe("source");
+    expect(visibleSessionId()).not.toBe("forked");
     await fixture.user.click(screen.getByRole("button", { name: "Retry fork setup" }));
     expect(open).toHaveBeenCalledTimes(2);
     expect(create).toHaveBeenCalledTimes(1);
     expect(fork).toHaveBeenCalledTimes(1);
-    expect(visibleSessionId()).toBe(previewId);
-    await fixture.hydrateFork("/created-worktree");
     await waitFor(() => expect(visibleSessionId()).toBe("forked"));
+    await fixture.hydrateFork("/created-worktree");
+    expect(visibleSessionId()).toBe("forked");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

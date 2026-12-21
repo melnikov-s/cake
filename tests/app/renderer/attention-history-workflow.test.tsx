@@ -12,6 +12,7 @@ import { projectRecord } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { queuePart } from "./prompt-queue-workflow-fixture";
 import { snapshot } from "../helpers/piRuntimeFixture";
+import { inMessage } from "./message-queries";
 
 afterEach(cleanup);
 const chat = `project-chat:${"a".repeat(64)}`;
@@ -115,7 +116,7 @@ it.each([false, true])(
         },
       ]),
     );
-    expect(screen.getByText("Exact result")).toBeDefined();
+    expect(screen.getByText("Exact result", inMessage)).toBeDefined();
     expect(store.transcriptInteraction.resultReveal).toBeUndefined();
     expect(store.transcriptInteraction.transcriptScrollPosition).toEqual({ kind: "bottom" });
     expect(history).not.toHaveBeenCalled();
@@ -135,7 +136,8 @@ it.each([false, true])(
     view.unmount();
     store.transcriptInteraction.completeResultReveal(pending, ["late-result"], "late-turn");
     expect(store.transcriptInteraction.resultReveal).toBeUndefined();
-    render(content);
+    const reopened = render(content);
     expect(history).not.toHaveBeenCalled();
+    reopened.unmount();
   },
 );

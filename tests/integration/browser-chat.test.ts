@@ -449,8 +449,8 @@ it("real Chromium uses the shared navigation, project chat and Cake Chat without
             await page.setViewportSize({ width, height: 900 });
             await browserExpect(page.locator('[data-slot="workspace-header"]')).toHaveCSS(
               "height",
-              // One 34px title bar in every mode (06eaa5e4).
-              "34px",
+              // The conversation identity row sits below the shell's own title bar (9e71574bc).
+              "44px",
             );
             await browserExpect(
               page.getByRole("button", { name: "VS Code", exact: true }),

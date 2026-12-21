@@ -2302,14 +2302,22 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/blocked-project")])(
     const notice = (
       await f.waitUsage(first.runtime, (usage) => Boolean(usage.cakeChatMemoryNotice))
     ).cakeChatMemoryNotice;
-    expect(notice).toEqual({ id: 0, n: 1, reason: "completion-failed", model });
+    // The user sees a short excerpt of the provider's message (7eee4ce85). It stays in this
+    // notice: never in the transcript, nor in anything sent to a model.
+    const excerpt = "private credential and provider details";
+    expect(notice).toEqual({ id: 0, n: 1, reason: "completion-failed", model, error: excerpt });
     expect((await first.runtime.snapshot()).usage?.cakeChatMemoryPause).toBeUndefined();
     await first.close();
     const reopened = await f.open(undefined, undefined, scope);
     const snapshot = await reopened.runtime.snapshot();
     expect(snapshot.usage?.cakeChatMemoryNotice).toEqual(notice);
     expect(snapshot.usage?.cakeChatMemoryPause).toBeUndefined();
-    expect(JSON.stringify(snapshot)).not.toContain("private credential");
+    expect(
+      JSON.stringify({
+        ...snapshot,
+        usage: { ...snapshot.usage, cakeChatMemoryNotice: undefined },
+      }),
+    ).not.toContain("private credential");
     await reopened.runtime.assertMemoryReady?.();
     expect(summarize).toHaveBeenCalledTimes(1); // No provider replay on boot/admission.
     // The chat answers with the unsummarized original still in context.
@@ -2320,6 +2328,7 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/blocked-project")])(
     await reopened.runtime.prompt("Backfill now", "prompt", [], false, ids.third);
     await f.waitUsage(reopened.runtime, (usage) => !usage.cakeChatMemoryNotice);
     expect(summarize.mock.calls.length).toBeGreaterThan(1);
+    expect(JSON.stringify([f.requests, summarize.mock.calls])).not.toContain("private credential");
   },
 );
 

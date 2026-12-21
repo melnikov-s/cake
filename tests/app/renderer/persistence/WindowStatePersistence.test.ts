@@ -174,10 +174,21 @@ describe("WindowStatePersistence", () => {
     const preview = h.root.sessionRegistry.prepareForkPreview(sessionId, "entry", "Source");
     h.root.navigationStore.selectProjectSession(preview.sessionId);
     h.root.projectWorkbenchStore.showLoadedSession(preview.sessionId);
+    h.root.appShellStore.recordConversationInteraction({
+      kind: "project-session",
+      sessionId: preview.sessionId,
+    });
+    expect(h.root.appShellStore.recentVisits[0]?.sessionId).toBe(preview.sessionId);
     await h.persistence.flush();
     const persisted = h.save.mock.calls.at(-1)![0];
     expect(persisted).toMatchObject({
       children: {
+        appShellStore: {
+          state: {
+            recentVisits: [{ sessionId }],
+            lastInteractedConversation: { kind: "project-session", sessionId },
+          },
+        },
         sessionRegistry: { state: { targets: [{ sessionId, workspacePath: workspace }] } },
         sessionLayoutStore: {
           state: { history: [sessionId, sessionId], historyCursor: 1 },

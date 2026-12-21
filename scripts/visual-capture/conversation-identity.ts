@@ -23,6 +23,7 @@ export function createConversationIdentityScenario(
       "global-chat",
       "staged",
       "staged-browser",
+      "staged-named-browser",
       "resolved",
     ],
     async seed(paths, theme) {
@@ -98,14 +99,21 @@ export function createConversationIdentityScenario(
         await expect(
           identity.getByRole("button", { name: "New chat", exact: true }),
         ).toHaveAttribute("aria-current", "page");
-        if (state === "staged-browser") {
+        if (state === "staged-named-browser") {
+          const message = page.getByRole("combobox", { name: "Message", exact: true });
+          await message.fill("/name Release planning");
+          await message.press("Enter");
+          await expect(identity).toHaveText("visual-capture-project›Release planning");
+        }
+        if (state !== "staged") {
+          const staged = await identity.textContent();
           await page.getByRole("button", { name: "Browser", exact: true }).click();
-          await expect(breadcrumb).toHaveText("visual-capture-project›New chat");
           await page
             .getByRole("group", { name: "Companion content" })
             .getByRole("button", { name: "Chat", exact: true })
             .click();
-          await expect(identity).toHaveText("visual-capture-project›New chat");
+          await expect(project).toHaveText("visual-capture-project");
+          await expect(identity).toHaveText(staged!);
         }
         await page
           .getByRole("combobox", { name: "Message", exact: true })

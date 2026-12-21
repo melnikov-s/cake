@@ -7,6 +7,7 @@ import {
   originalUserPart,
   renderConversationSession,
 } from "./conversation-session-workflow-fixture";
+import { inMessage } from "./message-queries";
 
 afterEach(cleanup);
 
@@ -47,12 +48,12 @@ describe("cold Project Session history", () => {
       [originalUserPart],
       "Preview",
     );
-    expect(await screen.findByText("Original prompt", { exact: true })).toBeDefined();
+    expect(await screen.findByText("Original prompt", inMessage)).toBeDefined();
     const input = screen.getByRole("combobox", { name: "Message" });
     await fixture.user.type(input, "Continue this work");
     await fixture.user.click(screen.getByRole("button", { name: "Send" }));
     expect(prompt).not.toHaveBeenCalled();
-    expect(screen.getByText("Original prompt", { exact: true })).toBeDefined();
+    expect(screen.getByText("Original prompt", inMessage)).toBeDefined();
 
     fixture.publish({ streaming: false });
     await waitFor(() =>
@@ -62,7 +63,7 @@ describe("cold Project Session history", () => {
       ),
     );
     await waitFor(() => expect(input).toHaveProperty("value", ""));
-    expect(screen.getByText("Original prompt", { exact: true })).toBeDefined();
+    expect(screen.getByText("Original prompt", inMessage)).toBeDefined();
   });
 
   it("keeps readable history and the draft after initialization fails, then permits retry", async () => {
@@ -82,7 +83,7 @@ describe("cold Project Session history", () => {
     expect(
       await screen.findByText("Extension initialization failed", { exact: true }),
     ).toBeDefined();
-    expect(screen.getByText("Original prompt", { exact: true })).toBeDefined();
+    expect(screen.getByText("Original prompt", inMessage)).toBeDefined();
     await waitFor(() => expect(input).toHaveProperty("value", "Keep my instruction"));
     expect(prompt).not.toHaveBeenCalled();
 
@@ -101,7 +102,7 @@ describe("cold Project Session history", () => {
     await fixture.user.type(input, "Still composing");
     fixture.publish({ streaming: false });
     expect(input).toHaveProperty("value", "Still composing");
-    expect(screen.getByText("Original prompt", { exact: true })).toBeDefined();
+    expect(screen.getByText("Original prompt", inMessage)).toBeDefined();
     expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", false);
   });
 });

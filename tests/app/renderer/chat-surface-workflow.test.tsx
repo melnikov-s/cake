@@ -5,6 +5,7 @@ import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import type { Client } from "../../../src/renderer/client/Client";
 import { changedFile, chatSessionId, renderChatSurface } from "./chat-surface-workflow-fixture";
+import { messageHeadings } from "./message-queries";
 
 afterEach(cleanup);
 
@@ -54,7 +55,7 @@ describe("Shared Chat surface workflows", () => {
       };
       if (markdown) message = { ...message, renderAs: "markdown" };
       fixture.publish([message]);
-      if (markdown) expect(screen.getByRole("heading", { name: "Heading" })).toBeDefined();
+      if (markdown) expect(messageHeadings("Heading")).toHaveLength(1);
       else expect(screen.getByText("First line Second line")).toBeDefined();
       await fixture.user.click(
         screen.getByRole("button", {
@@ -73,7 +74,7 @@ describe("Shared Chat surface workflows", () => {
         }),
       ).toBeDefined();
       if (markdown) {
-        expect(screen.queryByRole("heading", { name: "Heading" })).toBeNull();
+        expect(messageHeadings("Heading")).toEqual([]);
         expect(screen.getByText("# Heading")).toBeDefined();
       }
     },

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import { renderChatSurface } from "./chat-surface-workflow-fixture";
+import { inMessage } from "./message-queries";
 
 afterEach(cleanup);
 const turnId = TurnId.make("10000000-0000-4000-8000-000000000001");
@@ -25,7 +26,10 @@ describe("composer Enter scroll provenance", () => {
       await fixture.user.type(input(), "Actual user message{enter}");
       await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
       expect(input()).toHaveProperty("value", "");
-      expect(screen.getByText("Actual user message", { exact: true })).toBeDefined();
+      // A queued input waits above the composer, not in the transcript.
+      expect(
+        screen.getByText("Actual user message", streaming ? undefined : inMessage),
+      ).toBeDefined();
       expect(interaction.composerEnterRequestRevision).toBe(1);
       expect(interaction.transcriptScrollPosition).toEqual({ kind: "bottom" });
       await fixture.user.keyboard("{enter}{enter}");

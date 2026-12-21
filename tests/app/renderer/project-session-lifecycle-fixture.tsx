@@ -10,6 +10,7 @@ import { Chat } from "../../../src/renderer/components/chat";
 import { SideChatLayout } from "../../../src/renderer/components/side-chat-layout";
 import { SideChatsMenu } from "../../../src/renderer/components/side-chats-menu";
 import {
+  applyConversationLifecycle,
   applyConversationUpdate,
   applyDiscussionSessionUpdate,
 } from "../../../src/renderer/reducers/ConversationReducer";
@@ -71,7 +72,17 @@ export function renderResolvedProjectLifecycle(client: TestClientOverrides) {
   });
   const session = fixture.root.sessionRegistry.load("resolved", "/project");
   const snapshot = conversation("resolved");
-  applyConversationUpdate(session.model, { _tag: "Snapshot", revision: 1, snapshot });
+  const publishRuntime = (ready: boolean) =>
+    applyConversationLifecycle(session.model, {
+      _tag: "Runtime",
+      sessionId: "resolved",
+      ready,
+      streaming: false,
+      activeTurnIds: [],
+    });
+  // An archived session shows saved history while its lifecycle reports no runtime.
+  applyConversationUpdate(session.model, { _tag: "Preview", revision: 0, snapshot });
+  publishRuntime(false);
   fixture.root.navigationStore.selectProjectSession("resolved");
   fixture.root.sessionLayoutStore.ensureSession("resolved");
   fixture.root.projectWorkbenchStore.showLoadedSession("resolved");
@@ -90,8 +101,11 @@ export function renderResolvedProjectLifecycle(client: TestClientOverrides) {
     },
     async publishFreshConversation() {
       await act(async () =>
-        applyConversationUpdate(session.model, { _tag: "Snapshot", revision: 2, snapshot }),
+        applyConversationUpdate(session.model, { _tag: "Snapshot", revision: 1, snapshot }),
       );
+    },
+    async publishRuntimeReady() {
+      await act(async () => publishRuntime(true));
     },
     [Symbol.dispose]() {
       view.unmount();

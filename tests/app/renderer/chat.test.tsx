@@ -17,6 +17,7 @@ import { ChatStore } from "../../../src/renderer/stores/ChatStore";
 import { chatSessionId, renderChatSurface } from "./chat-surface-workflow-fixture";
 import { queuePart } from "./prompt-queue-workflow-fixture";
 import { renderSessionAssistant } from "./session-assistant-workflow-fixture";
+import { messageHeadings } from "./message-queries";
 
 const turnId = TurnId.make("10000000-0000-4000-8000-000000000001");
 afterEach(() => {
@@ -72,8 +73,8 @@ describe("Chat composition", () => {
         expect(attributed.querySelector("pre")?.textContent).toContain("const result = true;"),
       );
       expect(screen.getByText("# Literal user heading")).toBeDefined();
-      expect(screen.queryByRole("heading", { name: "Literal user heading" })).toBeNull();
-      expect(screen.getByRole("heading", { name: "User opted into Markdown" })).toBeDefined();
+      expect(messageHeadings("Literal user heading")).toEqual([]);
+      expect(messageHeadings("User opted into Markdown")).toHaveLength(1);
       expect(screen.getAllByText("You", { exact: true })).toHaveLength(2);
     },
   );

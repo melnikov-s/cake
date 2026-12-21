@@ -20,6 +20,7 @@ import {
 import { applyDiscussionCatalogUpdate } from "../../../src/renderer/reducers/DiscussionReducer";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { inMessage } from "./message-queries";
 
 function renderChat(
   sessionId: string,
@@ -286,9 +287,9 @@ describe.each([
     ).toBeNull();
     const panel = await screen.findByRole("complementary", { name: "Side chat" });
     expect(within(panel).queryByRole("button", { name: "Original history" })).toBeNull();
-    expect(within(panel).getByText("The main question")).toBeDefined();
+    expect(within(panel).getByText("The main question", inMessage)).toBeDefined();
     expect(within(panel).getByText("A separate question")).toBeDefined();
-    expect(within(panel).getByText("The main question")).toBeDefined();
+    expect(within(panel).getByText("The main question", inMessage)).toBeDefined();
     expect(within(panel).getByText("The main answer")).toBeDefined();
     const sideInput = within(panel).getByRole("combobox");
     await fixture.user.type(sideInput, "Another separate question");
@@ -340,7 +341,7 @@ describe.each([
     expect(fixture.chat.messageCommentsStore.draftSelection).toBeUndefined();
     expect(fixture.chat.messageCommentsStore.draftChatStore.parts).toEqual([]);
     expect(within(panel).queryByText("Completed reply")).toBeNull();
-    expect(await screen.findByText("Completed reply")).toBeDefined();
+    expect(await screen.findByText("Completed reply", inMessage)).toBeDefined();
     await fixture.user.type(within(panel).getByRole("combobox"), "Explain that reply");
     await fixture.user.click(within(panel).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(fixture.startSideChat).toHaveBeenCalledTimes(1));
@@ -413,7 +414,7 @@ describe.each([
     expect(within(panel).queryByText("Completed reply")).toBeNull();
     expect(fixture.chat.sideChats.chatStore(fixture.thread.id)?.parts).toEqual([]);
     expect(within(panel).getByRole("combobox", { name: "Reply to side chat" })).toBeDefined();
-    expect(await screen.findByText("Completed reply")).toBeDefined();
+    expect(await screen.findByText("Completed reply", inMessage)).toBeDefined();
     expect(fixture.prompt).not.toHaveBeenCalled();
     expect(fixture.start).not.toHaveBeenCalled();
   });

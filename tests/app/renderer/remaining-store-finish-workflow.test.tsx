@@ -75,6 +75,8 @@ afterEach(() => {
 
 const sessions = () => within(screen.getByRole("region", { name: /^(?:Project|All) Sessions$/ }));
 
+const current = (name: string) => screen.getByRole("button", { name }).getAttribute("aria-current");
+
 describe("Remaining Store catalog workflow", () => {
   it("moves a submitted row to its authoritative Project while start is pending, without duplicating or resurrecting it", async () => {
     let accept!: (turnId: TurnId) => void;
@@ -86,11 +88,9 @@ describe("Remaining Store catalog workflow", () => {
     await fixture.user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(start).toHaveBeenCalledOnce());
     expect(sessions().getByRole("button", { name: /^Pending title / })).toBeDefined();
-    expect(
-      screen
-        .getByRole("button", { name: "Open Project Chat for Project" })
-        .getAttribute("aria-current"),
-    ).toBe("page");
+    // A visited session is current in Recents, so its project isn't also marked current.
+    expect(current("Open Pending title in Project")).toBe("page");
+    expect(current("Open Project Chat for Project")).toBeNull();
 
     // Catalog membership may be corrected independently of the runtime Working Directory.
     await fixture.publish([
@@ -103,11 +103,9 @@ describe("Remaining Store catalog workflow", () => {
     ]);
     expect(sessions().queryByRole("button", { name: /^Pending title / })).toBeNull();
     expect(sessions().getAllByRole("button", { name: /^Authoritative title / })).toHaveLength(1);
-    expect(
-      screen
-        .getByRole("button", { name: "Open Project Chat for Other" })
-        .getAttribute("aria-current"),
-    ).toBe("page");
+    expect(current("Open Authoritative title in Other")).toBe("page");
+    expect(screen.queryByRole("button", { name: /^Open Pending title in / })).toBeNull();
+    expect(current("Open Project Chat for Other")).toBeNull();
     expect(document.querySelectorAll(`.session-item[data-session-id="${sessionId}"]`)).toHaveLength(
       1,
     );

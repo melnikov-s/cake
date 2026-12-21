@@ -111,7 +111,7 @@ describe("Workspace Sessions navigation workflow", () => {
     const context = (target: HTMLElement) => fixture.user.pointer({ target, keys: "[MouseRight]" });
     await context(rowButton("original"));
     const input = await screen.findByRole("textbox", { name: "Session name" });
-    expect(input).toHaveProperty("value", "original");
+    expect(input).toHaveProperty("value", "original session");
     await fixture.user.clear(input);
     await fixture.user.type(input, "Renamed work{Enter}");
     await waitFor(() =>
@@ -539,13 +539,13 @@ describe("Workspace Sessions navigation workflow", () => {
     expect(within(row("failed")).getByLabelText("Idle")).toBeTruthy();
     // Waiting still owns an active turn, so shares Working's priority below green.
     for (const id of ["waiting", "running", "failed"]) {
+      // Status badges don't decide admission; the backend refuses Resolve while work executes.
+      expect(within(row(id)).getByRole("button", { name: `Resolve ${id} session` })).toBeDefined();
       if (id === "failed") {
-        expect(within(row(id)).getByRole("button", { name: `Resolve ${id}` })).toBeDefined();
         expect(row(id).querySelector("time")?.dateTime).toBe(
           sessions.find((session) => session.sessionId === id)!.modifiedAt,
         );
       } else {
-        expect(within(row(id)).queryByRole("button", { name: `Resolve ${id}` })).toBeNull();
         expect(row(id).querySelector("time")?.textContent).toBe("Working");
       }
     }

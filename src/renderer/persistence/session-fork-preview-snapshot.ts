@@ -31,6 +31,19 @@ export function withoutSessionForkPreviews(
       ...entry,
       sessionId: sources.get(entry.sessionId) ?? entry.sessionId,
     }));
+  if (navigation?.state) {
+    const { state } = navigation;
+    // The source was visited first and keeps its own Recents entry.
+    if (Array.isArray(state.recentVisits))
+      state.recentVisits = state.recentVisits.filter((visit) => !sources.has(visit.sessionId));
+    // SAFETY: captured directly from the local AppShellStore, not loaded window data.
+    const interacted = state.lastInteractedConversation as WindowConversationSelection | undefined;
+    if (interacted?.kind === "project-session" && sources.has(interacted.sessionId))
+      state.lastInteractedConversation = {
+        ...interacted,
+        sessionId: sources.get(interacted.sessionId),
+      };
+  }
   const capture = child(snapshot, "screenCaptureStore");
   // SAFETY: captured directly from the local ScreenCaptureAttachmentStore, not loaded window data.
   const lastTarget = capture?.state?.lastTarget as WindowConversationSelection | undefined;

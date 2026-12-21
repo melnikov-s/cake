@@ -11,6 +11,7 @@ import {
   applyConversationUpdate,
 } from "../../../src/renderer/reducers/ConversationReducer";
 import { renderAppShellNavigation } from "./app-shell-navigation-fixture";
+import { inMessage } from "./message-queries";
 
 beforeEach(() => {
   const measure = HTMLElement.prototype.getBoundingClientRect;
@@ -152,7 +153,7 @@ it.each(["alpha", CAKE_CHAT_SESSION_ID, `project-chat:${"1".repeat(64)}`])(
       });
       expect(screen.getByRole("separator", { name: "Resize side chat" })).toBeTruthy();
       expect(await within(panel).findByText("Separate side conversation body")).toBeTruthy();
-      expect(screen.getByText("Origin conversation body")).toBeTruthy();
+      expect(screen.getByText("Origin conversation body", inMessage)).toBeTruthy();
       expect(within(panel).queryByText("Origin conversation body")).toBeNull();
       const breadcrumb = within(
         screen.getByRole("navigation", {
@@ -251,7 +252,7 @@ it.each(["alpha", CAKE_CHAT_SESSION_ID, `project-chat:${"1".repeat(64)}`])(
     expect(within(panel).getByRole("combobox")).toHaveProperty("value", "Only the side draft");
     // Close hides the pane without resolving it, so its exact link remains reopenable.
     await fixture.user.click(within(panel).getByRole("button", { name: "Close side chat" }));
-    expect(await screen.findByText("Origin conversation body")).toBeTruthy();
+    expect(await screen.findByText("Origin conversation body", inMessage)).toBeTruthy();
 
     // Session links and app open-session requests share this navigation intent.
     await act(async () => {

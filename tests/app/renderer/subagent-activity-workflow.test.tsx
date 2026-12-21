@@ -12,6 +12,7 @@ import {
   workerActivity,
   workerTranscript,
 } from "./subagent-activity-workflow-fixture";
+import { inMessage, messageHeadings } from "./message-queries";
 
 afterEach(cleanup);
 
@@ -440,7 +441,7 @@ describe("Subagent activity workflow", () => {
       }),
     });
     const panel = await openWorkerChat(fixture.user);
-    expect(within(panel).getByRole("heading", { name: "Human heading" })).toBeDefined();
+    expect(messageHeadings("Human heading", panel)).toHaveLength(1);
     await fixture.user.click(within(panel).getByRole("button", { name: "Render as plain text" }));
     await waitFor(() =>
       expect(setUserMessageMarkdown).toHaveBeenCalledWith(
@@ -449,6 +450,7 @@ describe("Subagent activity workflow", () => {
       ),
     );
     expect(within(panel).getByText("# Human heading")).toBeDefined();
+    expect(messageHeadings("Human heading", panel)).toEqual([]);
     expect(within(panel).getByRole("button", { name: "Render as Markdown" })).toBeDefined();
   });
 
@@ -484,7 +486,7 @@ describe("Subagent activity workflow", () => {
     });
     using fixture = renderSubagentActivity({ activity: saved, parts: workerTranscript() });
     const panel = await openWorkerChat(fixture.user);
-    expect(await within(panel).findByText("Original worker request")).toBeDefined();
+    expect(await within(panel).findByText("Original worker request", inMessage)).toBeDefined();
     expect(within(panel).getByText("Original final answer")).toBeDefined();
     expect(within(panel).queryByRole("combobox", { name: "Message subagent" })).toBeNull();
     fixture.publish({
@@ -494,7 +496,7 @@ describe("Subagent activity workflow", () => {
       activities: [saved],
       backgroundActive: false,
     });
-    expect(within(panel).getByText("Original worker request")).toBeDefined();
+    expect(within(panel).getByText("Original worker request", inMessage)).toBeDefined();
   });
 
   it("a deep link waits for the independent persisted-worker snapshot, even without a parent tool/report", async () => {

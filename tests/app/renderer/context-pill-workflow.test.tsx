@@ -22,6 +22,7 @@ import { encodeCrossSessionMessage } from "../../../src/contracts/conversations/
 import { addPresentationModeReminder } from "../../../src/contracts/conversations/presentation-mode-reminders";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
+import { inMessage } from "./message-queries";
 
 const usage = {
   input: 0,
@@ -155,7 +156,7 @@ describe("Context visibility through the authoritative projection and shared Cha
       />,
     );
     try {
-      expect(screen.getByText("My next question", { exact: true })).toBeTruthy();
+      expect(screen.getByText("My next question", inMessage)).toBeTruthy();
       expect(screen.getByRole("status", { name: "Session results" })).toBeTruthy();
       expect(
         screen.getByRole("button", { name: "Review result" }).getAttribute("aria-expanded"),
@@ -266,7 +267,7 @@ describe("Context visibility through the authoritative projection and shared Cha
     });
     const assertOrder = () => {
       const ordered = [
-        screen.getByText("Earlier question", { exact: true }),
+        screen.getByText("Earlier question", inMessage),
         screen.getByText("Earlier answer", { exact: true }),
         screen.getByRole("button", { name: "Cake · presentation mode" }),
         screen.getByRole("status", { name: "Session results" }),
@@ -380,7 +381,7 @@ describe("Context visibility through the authoritative projection and shared Cha
       />,
     );
     try {
-      expect(screen.getByText("Question", { exact: true })).toBeTruthy();
+      expect(screen.getByText("Question", inMessage)).toBeTruthy();
       const pills = Array.from(view.container.querySelectorAll('[data-slot="context-pill"]'));
       expect(pills).toHaveLength(4);
       expect(screen.getByText("API review", { exact: true })).toBeTruthy();

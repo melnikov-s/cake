@@ -27,6 +27,7 @@ import { CakeChatSummary } from "../../../src/renderer/models/CakeChatSummary";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { createTestClient, type TestClientOverrides } from "./test-client";
 import { migrateSavedDrafts } from "../../../src/renderer/persistence/migrate-saved-drafts";
+import { inMessage, messageHeadings } from "./message-queries";
 
 const projectPath = "/project";
 const sessionId = "10000000-0000-4000-8000-000000000001";
@@ -264,7 +265,7 @@ describe("Saved Draft workflows", () => {
     expect(picker().textContent).toContain("GPT-5");
     expect(picker().textContent).toContain("High");
     expect(sidebar().getByText(original.title)).toBeDefined();
-    expect(screen.getByText(original.text)).toBeDefined();
+    expect(screen.getByText(original.text, inMessage)).toBeDefined();
     expect(screen.getByText(attachment.name, { exact: false })).toBeDefined();
     expect(sidebar().getByRole("img", { name: "Labels: Feature" })).toBeDefined();
     await fixture.user.click(screen.getByRole("button", { name: "Activate draft" }));
@@ -343,7 +344,7 @@ describe("Saved Draft workflows", () => {
     expect(save).toHaveBeenCalledOnce();
     using fixture = await renderDrafts(drafts, { savedDrafts: { activate } });
     expect(sidebar().getByText("Imported plan")).toBeDefined();
-    expect(await screen.findByText("Continue the legacy plan")).toBeDefined();
+    expect(await screen.findByText("Continue the legacy plan", inMessage)).toBeDefined();
     await fixture.user.click(screen.getByRole("button", { name: "Activate draft" }));
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Activate draft" })).toBeNull(),
@@ -450,7 +451,7 @@ describe("Saved Draft workflows", () => {
         await fixture.user.clear(input());
         await fixture.user.type(input(), "A different task");
         await fixture.user.click(screen.getByRole("button", { name: "Save draft" }));
-        await screen.findByText("A different task");
+        await screen.findByText("A different task", inMessage);
       } else {
         await fixture.user.click(screen.getByRole("button", { name: "Activate draft" }));
         await waitFor(() => expect(drafts.records.get(sessionId)?.status).toBe("activated"));
@@ -638,14 +639,14 @@ describe("Saved Draft workflows", () => {
     const update = vi.fn(drafts.client.update);
     const activate = vi.fn(drafts.client.activate);
     using fixture = await renderDrafts(drafts, { savedDrafts: { update, activate } });
-    expect(await screen.findByText("Implement the plan")).toBeDefined();
+    expect(await screen.findByText("Implement the plan", inMessage)).toBeDefined();
     await fixture.user.click(screen.getByRole("button", { name: "Edit latest prompt" }));
     expect(input()).toHaveProperty("value", "Implement the plan");
     await fixture.user.clear(input());
     await fixture.user.type(input(), "# Revised implementation plan");
     await fixture.user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(update).toHaveBeenCalledOnce());
-    await screen.findByRole("heading", { name: "Revised implementation plan" });
+    await waitFor(() => expect(messageHeadings("Revised implementation plan")).toHaveLength(1));
     expect(update).toHaveBeenLastCalledWith(
       expect.objectContaining({ sessionId, text: "# Revised implementation plan" }),
       1,
@@ -733,9 +734,9 @@ describe("Saved Draft workflows", () => {
     });
     drafts.records.set(sessionId, newer);
     await fixture.publishDrafts([newer]);
-    expect(screen.getByText(newer.text)).toBeDefined();
+    expect(screen.getByText(newer.text, inMessage)).toBeDefined();
     await fixture.publishDrafts([savedDraft()]);
-    expect(screen.getByText(newer.text)).toBeDefined();
+    expect(screen.getByText(newer.text, inMessage)).toBeDefined();
     expect(sidebar().getByText(newer.title)).toBeDefined();
     expect(sidebar().getByRole("img", { name: "Labels: Feature" })).toBeDefined();
     expect(screen.getByText(attachment.name, { exact: false })).toBeDefined();

@@ -96,7 +96,10 @@ describe("queued session commands", () => {
     expect(session.prompt).toHaveBeenCalledTimes(1); // Only the original queue submission.
     release.resolve();
     await delivered.promise;
-    expect(execute).toHaveBeenCalledWith("/compact keep decisions");
+    expect(execute).toHaveBeenCalledExactlyOnceWith(
+      "/compact keep decisions",
+      expect.any(AbortSignal),
+    );
     expect(
       vi
         .mocked(session.prompt)

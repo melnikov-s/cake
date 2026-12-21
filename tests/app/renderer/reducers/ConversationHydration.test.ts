@@ -88,10 +88,10 @@ it("measures bounded cold, repeated, changed and reopened snapshot hydration", (
     applyFullFields(expected, snapshot);
     expect(toSnapshot(model)).toEqual(toSnapshot(expected));
     expect(counts).toEqual({
-      cold: { fields: 2540, created: 240 },
+      cold: { fields: 2780, created: 240 },
       same: { fields: 260, created: 0 },
       changed: { fields: 261, created: 0 },
-      reopened: { fields: 2540, created: 240 },
+      reopened: { fields: 2780, created: 240 },
     });
   } finally {
     create.mockRestore();

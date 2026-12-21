@@ -26,6 +26,8 @@ export function sidebarSummary(
 ) {
   return sessionSummary({
     sessionId,
+    // Search never shows an ID as if it were a title.
+    title: `${sessionId} session`,
     projectPath: "/cake",
     createdAt: new Date(Date.UTC(2026, 0, day)).toISOString(),
     modifiedAt: new Date(Date.UTC(2026, 0, day)).toISOString(),

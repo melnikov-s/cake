@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { createModels, createProvider, normalizeContext, type Model } from "@earendil-works/pi-ai";
 import { stream, streamSimple } from "@earendil-works/pi-ai/api/openai-completions";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
+import { sessionReference } from "../../../../src/contracts/project-sessions/session-reference";
 import { createRequestInspectionHistory } from "../../../../src/services/pi-durable/request-inspection";
 import { durableModels } from "../../../../src/services/pi-durable/durable-models";
 import { openDurableChatEngine } from "../../../../src/services/pi-durable/durable-chat-engine";
@@ -79,8 +80,9 @@ it("shortens coordination envelopes in provider context without changing canonic
       },
     },
   );
-  expect(sent[0]).toContain("112345678");
-  expect(sent[0]).toContain("Review worker");
+  const reference = sessionReference(sender, [sender, other]);
+  expect(sent[0]).toContain(`[Agent ${reference} · notice · ignore]`);
+  expect(sent[0]).toContain(`Session ${reference} stopped without replying.`);
   expect(sent[0]).not.toContain(sender);
   expect(parseCrossSessionMessage(envelope)?.metadata.sender.sessionId).toBe(sender);
   expect(ids).toHaveBeenCalledOnce();

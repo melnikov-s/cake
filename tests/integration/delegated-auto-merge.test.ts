@@ -29,6 +29,7 @@ import {
   WorktreeLandingCoordinator,
   WorktreeLandingCoordinatorLive,
 } from "../../src/services/worktrees/WorktreeLandingCoordinator";
+import { SessionRuntimeError } from "../../src/services/integrations/CakeSessionRuntimes";
 import { familyStorageHarness } from "../app/helpers/familyStorageHarness";
 import { fakeApplicationState } from "../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../helpers/fakes/cakeSessionRuntimes";
@@ -39,8 +40,13 @@ import { makeTestWorktreeService } from "../helpers/worktree-service";
 const exec = promisify(execFile);
 const sessionId = "00000000-0000-4000-8000-000000000001";
 
-it.each(["fresh turn after restart", "family root", "undelivered child outcome"] as const)(
-  "lands a validated direct delegation and resolves without a report receipt unless a child outcome is pending (%s)",
+it.each([
+  "fresh turn after restart",
+  "family root",
+  "undelivered child outcome",
+  "executing child",
+] as const)(
+  "lands a validated direct delegation and resolves without a report receipt, parking pending outcomes, unless work is executing (%s)",
   { timeout: 20_000 },
   async (scenario) => {
     const temp = await realpath(await mkdtemp(join(tmpdir(), "cake-auto-handoff-")));
@@ -107,6 +113,17 @@ it.each(["fresh turn after restart", "family root", "undelivered child outcome"]
         }),
         fakeCakeSessionRuntimes({
           executingTurnIds: () => Effect.succeed([turnId]),
+          // No live runtime holds queued input here, so Resolve only commits its archive fence.
+          prepareResolution: () =>
+            scenario === "executing child"
+              ? Effect.fail(
+                  new SessionRuntimeError({
+                    operation: "prepareResolution",
+                    reason: "resolution-blocked",
+                    message: "Session child: work is still active.",
+                  }),
+                )
+              : Effect.succeed({ withdraw: (authorize) => authorize }),
           activeWorkingDirectories: () => Effect.sync(() => (active ? [worktreePath] : [])),
           sessionIds: (query) =>
             query.workingDirectory === worktreePath &&
@@ -277,19 +294,24 @@ it.each(["fresh turn after restart", "family root", "undelivered child outcome"]
             );
             yield* runPass();
             const result = yield* families.state();
-            const blocked = scenario === "undelivered child outcome";
+            // Only executing work vetoes the archive (docs/architecture/session-family-contract.md).
+            const blocked = scenario === "executing child";
             expect(result.autoMergeRequests?.at(-1)).toMatchObject({
               state: blocked ? "failed" : "landed",
               outcome: { merged: true, resolutionSucceeded: !blocked, landedCommit: commit },
             });
             if (blocked)
               expect(result.autoMergeRequests?.at(-1)?.outcome?.message).toContain(
-                "undelivered child outcome",
+                "work is still active",
               );
-            expect(result.turns.find((turn) => turn.turnId === turnId)).toMatchObject({
-              reported: false,
-              outcome: "complete",
-            });
+            // Resolve parks unreported outcomes as evidence that can no longer be delivered.
+            const saved = blocked ? result.turns : (result.retainedResolution?.turns ?? []);
+            if (!blocked) expect(result.turns).toEqual([]);
+            expect(saved.map((turn) => turn.turnId).sort()).toEqual(
+              scenario === "undelivered child outcome" ? [turnId, "child-turn"].sort() : [turnId],
+            );
+            for (const turn of saved)
+              expect(turn).toMatchObject({ reported: false, outcome: "complete" });
             expect(result.spawnedSessions[0]?.reportDelivered).toBe(false);
             expect(result.handledReports ?? []).toEqual([]);
             expect(

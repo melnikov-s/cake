@@ -51,6 +51,7 @@ afterEach(() => {
 });
 
 import { mockImageClipboard } from "./image-clipboard-fixture";
+import { inMessage } from "./message-queries";
 
 const pixels = "cGl4ZWxz"; // base64("pixels"), the pasted file's bytes
 const imageSrc = `data:image/png;base64,${pixels}`;
@@ -756,7 +757,7 @@ describe.each([
     {
       using chat = mountCakeChat(sessionId, { sessionChats: { prompt } });
       act(() => chat.publish([assistantPart, ...saved]));
-      expect(await screen.findByText(text)).toBeDefined();
+      expect(await screen.findByText(text, inMessage)).toBeDefined();
       const link = screen.getByRole("link", { name: "notes.txt" });
       expect(link.getAttribute("href")).toContain(fileReference.id);
       await userEvent.setup().click(link);
@@ -771,7 +772,7 @@ describe.each([
         assistantPart,
         ...saved,
       ]);
-      expect(await screen.findByText(text)).toBeDefined();
+      expect(await screen.findByText(text, inMessage)).toBeDefined();
       await userEvent.setup().click(screen.getByRole("link", { name: "notes.txt" }));
       expect(reloaded.openSession).toHaveBeenCalledExactlyOnceWith(
         sessionId,

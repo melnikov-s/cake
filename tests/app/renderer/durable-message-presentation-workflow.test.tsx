@@ -8,6 +8,7 @@ import { Chat } from "../../../src/renderer/components/chat";
 import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { inMessage, messageHeadings } from "./message-queries";
 
 const projectChatId = `project-chat:${"a".repeat(64)}`;
 afterEach(cleanup);
@@ -69,7 +70,7 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatId, "project-session"])(
     expect(Boolean(screen.queryByRole("button", { name: "Edit latest prompt" }))).toBe(!durable);
     await user.click(screen.getByRole("button", { name: "Render as Markdown" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole("heading", { name: "Saved heading" })).toBeDefined();
+    expect(messageHeadings("Saved heading")).toHaveLength(1);
     act(() => {
       snapshot = {
         ...snapshot,
@@ -86,6 +87,7 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatId, "project-session"])(
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(screen.getByText("# Saved heading")).toBeDefined();
+    expect(messageHeadings("Saved heading")).toEqual([]);
     if (!durable) {
       await user.click(screen.getByRole("button", { name: "Edit latest prompt" }));
       expect(screen.getByRole("combobox", { name: "Message" })).toHaveProperty(
@@ -93,6 +95,63 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatId, "project-session"])(
         "# Saved heading",
       );
     }
+    view.unmount();
+  },
+);
+
+it.each([CAKE_CHAT_SESSION_ID, projectChatId, "project-session"])(
+  "titles an untitled discussion once, without announcing its replies or follow-ups as headings (%s)",
+  (sessionId) => {
+    using fixture = createRendererStoreFixture({
+      projects: [projectRecord({ path: "/project" })],
+      sessions: [sessionSummary({ sessionId: "project-session", projectPath: "/project" })],
+    });
+    const durable = sessionId !== "project-session";
+    const owner = durable
+      ? fixture.root.cakeChatCollectionStore.registry.load(sessionId)
+      : fixture.root.sessionRegistry.load(sessionId, "/project");
+    const dialogue = [
+      ["user", "Plan the release"],
+      ["assistant", "Here is the plan"],
+      ["user", "Add a rollback step"],
+      ["assistant", "Rollback step added"],
+    ] as const;
+    act(() =>
+      applyConversationSnapshot(owner.model, {
+        sessionId,
+        sessionFile: durable ? "/chat.sqlite" : "/project/session.jsonl",
+        parts: dialogue.map(([role, text], index) => ({
+          id: `entry-${index + 1}`,
+          entryId: String(index + 1),
+          kind: "text",
+          role,
+          text,
+          status: "complete",
+        })),
+        models: [],
+        thinkingLevel: "off",
+        availableThinkingLevels: ["off"],
+        streaming: false,
+        diagnostics: [],
+        commands: [],
+        compatibility: { resources: [], diagnostics: [] },
+        extensionUi: { statuses: [] },
+        tree: [],
+      }),
+    );
+    const view = render(
+      <Chat
+        store={owner.conversationSessionStore.chatStore}
+        compact
+        composerFocusEnabled={false}
+      />,
+    );
+    // One section title, taken from the opening line. The dialogue itself is never repeated.
+    expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "Plan the release",
+    ]);
+    for (const [, text] of dialogue) expect(screen.getAllByText(text, inMessage)).toHaveLength(1);
+    for (const [, text] of dialogue.slice(1)) expect(screen.getAllByText(text)).toHaveLength(1);
     view.unmount();
   },
 );

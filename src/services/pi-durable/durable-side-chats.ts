@@ -1,6 +1,5 @@
 import { copyJson } from "@earendil-works/chord/json";
 import { shutdownDiagnostics, shutdownResource } from "../diagnostics/shutdown-diagnostics";
-import { TaskAttributionDoc } from "./durable-task-attribution";
 import { observeDurableAnswerReceipts } from "./durable-answer-receipts";
 import { taskAttributionOperations } from "./durable-task-attribution-operations";
 import {
@@ -798,21 +797,24 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
     importHistory,
     async preview(sessionId) {
       const { conversation, after } = await resolve(sessionId);
-      const page = await conversation.commit(
-        async (tx) =>
-          readDurableOriginalPage(
-            displayEntries((query, limit, cursor) =>
-              tx.scanEntries({ ...query, conversationId: conversation.id }, limit, cursor),
-            ),
-            undefined,
-            await readDurableActiveTools(tx, conversation.id),
-            (await tx.doc(UserMessagePresentationDoc, conversation.id)).overrides,
-            await readDurableActiveInterviews(tx, conversation.id),
-            (await tx.doc(TaskAttributionDoc, conversation.id)).inputs,
-            after,
+      const page = await conversation.commit(async (tx) => {
+        const { attribution, ranges } = await readTaskRanges(tx, conversation.id);
+        return readDurableOriginalPage(
+          displayEntries((query, limit, cursor) =>
+            tx.scanEntries({ ...query, conversationId: conversation.id }, limit, cursor),
           ),
-        BACKGROUND_CONTEXT,
-      );
+          undefined,
+          await readDurableActiveTools(tx, conversation.id),
+          (await tx.doc(UserMessagePresentationDoc, conversation.id)).overrides,
+          await readDurableActiveInterviews(tx, conversation.id),
+          attribution.inputs,
+          after,
+          undefined,
+          false,
+          undefined,
+          ranges,
+        );
+      }, BACKGROUND_CONTEXT);
       return {
         workspacePath: "",
         sessionId: cakeChatSideChatSessionId(conversation.id, host.parentSessionId),

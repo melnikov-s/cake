@@ -49,7 +49,6 @@ describe("Session identity workflows", () => {
       throw new Error("First start rejected");
     });
     using fixture = renderSessionIdentity({ client: { projectSessions: { start } } });
-    const header = () => screen.getByRole("navigation", { name: "Conversation breadcrumb" });
     const dock = () => screen.getByRole("navigation", { name: "Conversation identity" });
     expect(screen.getByRole("navigation", { name: "Project identity" }).textContent).toBe(
       "Project",
@@ -62,7 +61,13 @@ describe("Session identity workflows", () => {
     );
     for (const mode of ["Browser", "VS Code"]) {
       await fixture.user.click(screen.getByRole("button", { name: mode }));
-      expect(header().textContent).toBe("Project›Manual staged title");
+      // Tool modes keep the project in the title bar and the conversation in the companion.
+      expect(screen.getByRole("navigation", { name: "Project identity" }).textContent).toBe(
+        "Project",
+      );
+      expect(screen.queryByRole("navigation", { name: "Conversation breadcrumb" })).toBeNull();
+      expect(screen.getByText("Manual staged title", { selector: "strong" })).toBeDefined();
+      expect(dock().textContent).toBe("Project›Manual staged title");
     }
     await fixture.user.click(screen.getByRole("button", { name: "Main" }));
     expect(screen.queryByRole("navigation", { name: "Conversation breadcrumb" })).toBeNull();

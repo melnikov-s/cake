@@ -1,6 +1,17 @@
+import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { Effect, FileSystem, Layer, Path, PlatformError } from "effect";
 import { makeArtifactStorageLive } from "../../../src/services/storage/ArtifactStorageLive";
 import { makeMessageBoardStorageLive } from "../../../src/services/storage/MessageBoardStorageLive";
+
+/** Real storage in a scoped temporary directory. Listing the artifact library compares the
+ * catalog's on-disk file version, which the in-memory filesystem below cannot supply. */
+export const messageBoardDirectoryLayer = Layer.unwrap(
+  Effect.gen(function* () {
+    const files = yield* FileSystem.FileSystem;
+    const root = yield* files.makeTempDirectoryScoped({ prefix: "cake-message-boards-" });
+    return Layer.merge(makeArtifactStorageLive(root), makeMessageBoardStorageLive(root));
+  }),
+).pipe(Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)));
 
 /** Real storage policy with a deterministic in-memory filesystem boundary. */
 export const messageBoardHarness = (files = new Map<string, string>()) => {

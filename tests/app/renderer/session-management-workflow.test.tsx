@@ -744,14 +744,12 @@ describe("Session management workflow", () => {
     await fixture.user.keyboard("{Escape}");
     await act(async () => failedStart.reject(new Error("Could not start session")));
     await waitFor(() =>
-      expect(screen.getByRole("combobox", { name: "Message" }).getAttribute("aria-busy")).toBe(
-        "false",
+      expect(screen.getByRole("combobox", { name: "Message" })).toHaveProperty(
+        "value",
+        "Build the feature",
       ),
     );
-    expect(screen.getByRole("combobox", { name: "Message" })).toHaveProperty(
-      "value",
-      "Build the feature",
-    );
+    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", false);
     await fixture.user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
     expect(start).toHaveBeenLastCalledWith(

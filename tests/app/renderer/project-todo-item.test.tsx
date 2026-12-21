@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProjectTodoItem } from "../../../src/renderer/components/project-todo-item";
@@ -15,12 +16,13 @@ import {
   SparkleIcon,
 } from "../../../src/renderer/components/ui/icons";
 import { projectTodoAssociationDestination } from "../../../src/renderer/lib/project-todo-association";
-import type {
-  ProjectTodo,
-  ProjectTodoAssociation,
+import {
+  emptyProjectTodos,
+  type ProjectTodo,
+  type ProjectTodoAssociation,
 } from "../../../src/contracts/projects/project-todos";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
-import { sessionSummary } from "./fixtures/catalog-fixtures";
+import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 
 it("keeps mixed session purposes on their individual to-do links without reordering associations or to-dos", async () => {
   using fixture = createRendererStoreFixture({
@@ -190,14 +192,6 @@ it("renders authored titles and decorative destination icons through the existin
 });
 
 it("shows one latest update and preserves attention, activity and independent links", async () => {
-  using fixture = createRendererStoreFixture({
-    sessions: [
-      sessionSummary({ sessionId: "run", projectPath: "/project", running: true }),
-      sessionSummary({ sessionId: "done-1", projectPath: "/project", resolved: true }),
-      sessionSummary({ sessionId: "done-2", projectPath: "/project", resolved: true }),
-    ],
-  });
-  const store = fixture.root.cakeChatCollectionStore.registry.load("project-chat:test").todos;
   const item: ProjectTodo = {
     id: "00000000-0000-4000-8000-000000000099",
     title: "Fix concrete architecture review defects",
@@ -216,14 +210,36 @@ it("shows one latest update and preserves attention, activity and independent li
       { kind: "source", ref: "https://example.com/findings", title: "Prioritized findings" },
     ],
   };
+  using fixture = createRendererStoreFixture({
+    projects: [
+      {
+        ...projectRecord({ path: "/project" }),
+        todos: { ...emptyProjectTodos(), items: [item] },
+      },
+    ],
+    sessions: [
+      sessionSummary({ sessionId: "run", projectPath: "/project", running: true }),
+      sessionSummary({ sessionId: "done-1", projectPath: "/project", resolved: true }),
+      sessionSummary({ sessionId: "done-2", projectPath: "/project", resolved: true }),
+    ],
+  });
+  const chatId = `project-chat:${"a".repeat(64)}`;
+  applySnapshot(fixture.models.cakeChatCatalog, {
+    loaded: true,
+    sessions: [{ sessionId: chatId, title: "Project Chat", projectPath: "/project" }],
+  });
+  fixture.root.navigationStore.selectCakeChat(chatId);
+  const store = fixture.root.cakeChatCollectionStore.registry.load(chatId).todos;
   const view = render(
     <StoreProvider store={fixture.root}>
-      <ProjectTodoItem item={item} store={store} />
+      <ProjectTodoItem item={store.value!.items[0]!} store={store} />
     </StoreProvider>,
   );
   const user = userEvent.setup();
   const title = screen.getByRole("button", { name: item.title });
-  expect(title.getAttribute("aria-expanded")).toBe("false");
+  const details = screen.getByRole("button", { name: `Details: ${item.title}` });
+  expect(title.getAttribute("aria-pressed")).toBe("false");
+  expect(details.getAttribute("aria-expanded")).toBe("false");
   expect(screen.getAllByText(item.description)).toHaveLength(1);
   expect(document.getElementById(title.getAttribute("aria-describedby")!)?.textContent).toBe(
     item.description,
@@ -233,14 +249,15 @@ it("shows one latest update and preserves attention, activity and independent li
   expect(screen.getByRole("img", { name: "Needs attention" })).toBeDefined();
   expect(screen.getByText("1 running")).toBeDefined();
   expect(screen.getByText("2/3 resolved")).toBeDefined();
-  await user.click(screen.getByText(item.description));
-  expect(title.getAttribute("aria-expanded")).toBe("true");
+  await user.click(details);
+  expect(details.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getAllByText(item.description)).toHaveLength(1);
   expect(screen.queryByText(/Legacy status text/)).toBeNull();
   expect(screen.queryByText(item.remainingWork!)).toBeNull();
+  expect(title.getAttribute("aria-pressed")).toBe("false");
   expect(store.isFocused(item.id)).toBe(false);
-  await user.click(title);
-  expect(title.getAttribute("aria-expanded")).toBe("false");
+  await user.click(details);
+  expect(details.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("link", { name: "Deep consultant review" })).toBeNull();
   const toggle = () =>
     screen.getByRole("button", { name: /^(Show|Hide) 4 links for Fix concrete/ });
@@ -255,6 +272,10 @@ it("shows one latest update and preserves attention, activity and independent li
   await user.click(toggle());
   expect(toggle().getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("link", { name: "Deep consultant review" })).toBeNull();
+  // The row itself, including its description, opens the conversation instead of its details.
+  await user.click(screen.getByText(item.description));
+  expect(store.isFocused(item.id)).toBe(true);
+  expect(details.getAttribute("aria-expanded")).toBe("false");
   view.unmount();
 });
 
@@ -289,6 +310,7 @@ it("renders description Markdown whose links navigate without toggling the card"
   );
   const user = userEvent.setup();
   const title = screen.getByRole("button", { name: item.title });
+  const details = screen.getByRole("button", { name: `Details: ${item.title}` });
   const preview = () => document.getElementById(title.getAttribute("aria-describedby")!)!;
   // The clamped preview keeps inline Markdown and flattens blocks to one run of text.
   expect(preview().textContent).not.toContain("](");
@@ -304,17 +326,19 @@ it("renders description Markdown whose links navigate without toggling the card"
   expect(openExternalUrl).toHaveBeenCalledWith("https://delta.shopify.io/shop/world/pull/2486609");
   await user.click(screen.getByRole("link", { name: /worker/ }));
   expect(openSession).toHaveBeenCalledWith("task");
-  expect(title.getAttribute("aria-expanded")).toBe("false");
+  expect(details.getAttribute("aria-expanded")).toBe("false");
+  expect(store.isFocused(item.id)).toBe(false);
 
   // The expanded card renders the full Markdown.
-  await user.click(title);
-  expect(title.getAttribute("aria-expanded")).toBe("true");
+  await user.click(details);
+  expect(details.getAttribute("aria-expanded")).toBe("true");
   expect(preview().querySelector("h2")?.textContent).toBe("Rollout");
   expect(preview().querySelectorAll("li")).toHaveLength(2);
   expect(preview().querySelector("b")).toBeNull();
   expect(preview().textContent).toContain("<b>raw</b> second step");
   await user.click(screen.getByRole("link", { name: "#2486609" }));
   expect(openExternalUrl).toHaveBeenCalledTimes(2);
-  expect(title.getAttribute("aria-expanded")).toBe("true");
+  expect(details.getAttribute("aria-expanded")).toBe("true");
+  expect(store.isFocused(item.id)).toBe(false);
   view.unmount();
 });

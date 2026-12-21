@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import type { Client } from "../../../src/renderer/client/Client";
 import { renderTranscriptFinish, transcriptFinishSessionId } from "./transcript-finish-fixture";
+import { messageHeadings } from "./message-queries";
 
 const userMessage = {
   id: "saved-user",
@@ -24,7 +25,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-const heading = () => screen.queryByRole("heading", { name: "Saved heading" });
+const headings = () => messageHeadings("Saved heading");
 const markdownToggle = () => screen.getByRole("button", { name: "Render as Markdown" });
 const plainToggle = () => screen.getByRole("button", { name: "Render as plain text" });
 
@@ -43,10 +44,10 @@ describe("Transcript formatting workflow", () => {
       client: { sessionChats: { setUserMessageMarkdown: save } },
     });
 
-    expect(heading()).toBeNull();
+    expect(headings()).toEqual([]);
     expect(screen.getByText("# Saved heading")).toBeDefined();
     await fixture.user.click(markdownToggle());
-    expect(heading()).toBeDefined();
+    expect(headings()).toHaveLength(1);
     expect(plainToggle()).toHaveProperty("disabled", true);
     expect(save).toHaveBeenCalledExactlyOnceWith(
       { sessionId: transcriptFinishSessionId, entryId: "user-entry", renderAsMarkdown: true },
@@ -55,24 +56,24 @@ describe("Transcript formatting workflow", () => {
 
     // An unrelated authority snapshot still carries the old presentation.
     fixture.publish([userMessage]);
-    expect(heading()).toBeDefined();
+    expect(headings()).toHaveLength(1);
     await act(async () => {
       pendingSave.resolve();
       await pendingSave.promise;
     });
     await waitFor(() => expect(plainToggle()).toHaveProperty("disabled", false));
-    expect(heading()).toBeDefined();
+    expect(headings()).toHaveLength(1);
 
     fixture.publish([{ ...userMessage, renderAs: "markdown" }]);
-    expect(heading()).toBeDefined();
+    expect(headings()).toHaveLength(1);
     // Once authority has caught up, a later authority edit must take precedence
     // over the old optimistic preference (for example, from another window).
     fixture.publish([userMessage]);
-    expect(heading()).toBeNull();
+    expect(headings()).toEqual([]);
     expect(screen.getByText("# Saved heading")).toBeDefined();
 
     await fixture.user.click(markdownToggle());
-    expect(heading()).toBeDefined();
+    expect(headings()).toHaveLength(1);
     expect(plainToggle()).toHaveProperty("disabled", true);
     await act(async () => {
       failedSave.reject(new Error("Formatting service unavailable"));
@@ -80,12 +81,12 @@ describe("Transcript formatting workflow", () => {
     });
     expect(await screen.findByText("Formatting service unavailable")).toBeDefined();
     expect(screen.getByText("Could not change message formatting")).toBeDefined();
-    expect(heading()).toBeNull();
+    expect(headings()).toEqual([]);
     expect(markdownToggle()).toHaveProperty("disabled", false);
 
     await fixture.user.click(markdownToggle());
     await waitFor(() => expect(plainToggle()).toHaveProperty("disabled", false));
-    expect(heading()).toBeDefined();
+    expect(headings()).toHaveLength(1);
     expect(screen.queryByText("Formatting service unavailable")).toBeNull();
     expect(save).toHaveBeenCalledTimes(3);
     expect(save).toHaveBeenLastCalledWith(

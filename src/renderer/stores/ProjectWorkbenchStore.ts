@@ -206,9 +206,14 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     const previewTitle =
       this.activeSessionId && this.sessionRegistry.forkPreviewTitle(this.activeSessionId);
     if (previewTitle) return previewTitle;
-    const context = this.sessionContext();
-    const title = context ? this.props.catalog.find(context.sessionId)?.title : undefined;
-    return title ?? "New chat";
+    const sessionId = this.sessionContext()?.sessionId;
+    if (!sessionId) return "New chat";
+    // The catalog doesn't list an unsent session, but it can already have a name.
+    return (
+      this.props.catalog.find(sessionId)?.title ??
+      this.sessionRegistry.pendingSessions.conversation(sessionId)?.title ??
+      "New chat"
+    );
   }
 
   /** A Working Directory awaiting authorization must not materialize executable resources. */

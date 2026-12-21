@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { expect, it } from "vitest";
+import { serverBuildOptions } from "../../../scripts/build-server.mjs";
 
 it("real module loading and listener acquisition follow demand, including cold first-use cost", async () => {
   const root = resolve(import.meta.dirname, "../../..");
@@ -28,7 +29,8 @@ it("real module loading and listener acquisition follow demand, including cold f
       platform: "node",
       format: "esm",
       packages: "external",
-      loader: { ".md": "text" },
+      // Same `?raw` handling as the shipped server bundle.
+      plugins: serverBuildOptions.plugins,
     });
     const runner = join(directory, "runner.mjs");
     await writeFile(

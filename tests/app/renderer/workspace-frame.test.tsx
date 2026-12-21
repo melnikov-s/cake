@@ -17,6 +17,7 @@ import { applyPartUpdate } from "../../../src/renderer/reducers/SessionPartReduc
 import { emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { inMessage } from "./message-queries";
 
 const projectId = "workspace-project";
 const cakeChatId = `project-chat:${"a".repeat(64)}`;
@@ -526,7 +527,7 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
       const companion = screen.getByRole("complementary", {
         name: "Current conversation companion",
       });
-      expect(within(companion).getByText("Workspace answer")).toBeDefined();
+      expect(within(companion).getByText("Workspace answer", inMessage)).toBeDefined();
       expect(
         within(companion).getByRole("combobox", {
           name: kind === "project" ? "Message" : "Message Project Chat",
@@ -710,7 +711,7 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
       const companion = screen.getByRole("complementary", {
         name: "Current conversation companion",
       });
-      expect(await within(companion).findByText("Workspace answer")).toBeDefined();
+      expect(await within(companion).findByText("Workspace answer", inMessage)).toBeDefined();
       expect(
         within(companion).getByRole("combobox", {
           name: kind === "project" ? "Message" : "Message Project Chat",
@@ -738,7 +739,7 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
         screen.queryByRole("complementary", { name: "Current conversation companion" }),
       ).toBeNull();
       await invoke("vscode.enter");
-      expect(await screen.findByText("Workspace answer")).toBeDefined();
+      expect(await screen.findByText("Workspace answer", inMessage)).toBeDefined();
       expect(f.reveal).toHaveBeenCalledTimes(entry === "open" ? 3 : 2);
       await waitFor(() =>
         expect(screen.getByTitle("VS Code workspace").getAttribute("src")).toBe(
@@ -930,7 +931,7 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
           name: kind === "project" ? "Message" : "Message Project Chat",
         }),
       ).toBeDefined();
-      expect(await screen.findByText("Workspace answer")).toBeDefined();
+      expect(await screen.findByText("Workspace answer", inMessage)).toBeDefined();
       act(() => f.root.commands.execute("open-companion"));
       const quick = screen.getByRole("dialog", { name: "Quick session assistant" });
       await f.user.click(within(quick).getByRole("button", { name: "Open companion chat" }));
@@ -940,7 +941,7 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
       // hidden and inert; assert which actions the transcript wires, not geometry-driven placement.
       const messageActions = within(
         screen
-          .getByText("Workspace answer")
+          .getByText("Workspace answer", inMessage)
           .closest("article")!
           .querySelector<HTMLElement>('[data-slot="message-action-toolbar"]')!,
       );

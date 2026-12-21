@@ -7,6 +7,7 @@ import { queuePart, queueSessionId, renderQueue } from "./prompt-queue-workflow-
 import { renderChatSurface } from "./chat-surface-workflow-fixture";
 import { ContextIcon } from "../../../src/renderer/components/ui/icons";
 import { applyScheduledMessageUpdate } from "../../../src/renderer/reducers/ScheduledMessageReducer";
+import { inMessage } from "./message-queries";
 
 const turnId = TurnId.make("10000000-0000-4000-8000-000000000001");
 const commandOptions = expect.objectContaining({ signal: expect.any(AbortSignal) });
@@ -429,7 +430,7 @@ describe("Prompt queue workflow", () => {
         true,
       );
       expect(screen.queryByRole("list", { name: "Queued prompts" })).toBeNull();
-      expect(conversation().getAllByText(text, { exact: true })).toHaveLength(1);
+      expect(conversation().getAllByText(text, inMessage)).toHaveLength(1);
       expect(conversation().getAllByText(name, { exact: true })).toHaveLength(1);
       expect(prompt).toHaveBeenCalledOnce();
     },

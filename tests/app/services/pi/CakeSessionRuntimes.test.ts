@@ -1718,6 +1718,7 @@ describe("CakeSessionRuntimes", () => {
       yield* sessions.acquire(options()).pipe(Effect.provideService(Scope.Scope, owner));
       assert.deepEqual(yield* sessions.currentStatus(target), {
         streaming: false,
+        writing: false,
         pending: false,
         persisted: true,
         recoveryIssue: undefined,

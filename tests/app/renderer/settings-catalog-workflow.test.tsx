@@ -94,6 +94,7 @@ async function fixture() {
   await runtime.runPromise(Effect.flatMap(ApplicationState, (owner) => owner.initialize()));
   const root = createRendererStoreFixture({
     client: {
+      dictation: { listVoices: async () => ({ voices: [] }) },
       workspaces: {
         setTodoListLayout: (layout, options) =>
           runtime.runPromise(application.setTodoListLayout(layout), options),

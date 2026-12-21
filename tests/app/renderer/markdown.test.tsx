@@ -14,6 +14,7 @@ import { Tool } from "../../../src/renderer/components/ai-elements/tool";
 import { godotDiagram } from "../../fixtures/godot-diagram";
 import { installDiagramMeasurement } from "./diagram-browser-fixture";
 import type { Client } from "../../../src/renderer/client/Client";
+import { sessionReference } from "../../../src/contracts/project-sessions/session-reference";
 import {
   codeBodies,
   highlighted,
@@ -408,7 +409,7 @@ describe("Markdown rendering integration", () => {
     },
   );
 
-  it("extends colliding display suffixes while retaining exact message targets and authored titles", async () => {
+  it("shows stable labels for colliding suffixes while retaining exact message targets and authored titles", async () => {
     const sessionId = "01957936-0000-7000-8000-0001f80c961e";
     const otherId = "01957936-0000-7000-8000-0002f80c961e";
     const openSession = vi.fn();
@@ -416,7 +417,9 @@ describe("Markdown rendering integration", () => {
       `[1f80c961e](cake://session/${sessionId}?message=entry-42) · [Review worker](cake://session/${otherId})`,
       { actions: { sessionIds: () => [sessionId, otherId], openSession } },
     );
-    const link = screen.getByRole("link", { name: "1f80c961e" });
+    const label = sessionReference(sessionId, [sessionId, otherId]);
+    expect(label).toMatch(/^s[0-9a-z]{7}$/);
+    const link = screen.getByRole("link", { name: label });
     expect(link.getAttribute("href")).toBe(`cake://session/${sessionId}?message=entry-42`);
     await fixture.user.click(link);
     expect(openSession).toHaveBeenCalledWith(sessionId, "entry-42");

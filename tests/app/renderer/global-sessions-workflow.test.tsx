@@ -772,9 +772,8 @@ describe("Workspace session scopes", () => {
     );
     await user.click(screen.getByRole("button", { name: "Expand Shared title" }));
     expectChildGuard();
-    expect(
-      within(fixture.row("beta-session")).queryByRole("button", { name: /^Resolve / }),
-    ).toBeNull();
+    // A running root keeps Resolve; the backend decides whether its work can stop.
+    expect(expectResolve("beta-session", "Peer session")).toBeTruthy();
     act(() => {
       catalog.find("beta-session")!.running = false;
     });

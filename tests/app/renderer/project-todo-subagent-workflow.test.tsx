@@ -129,7 +129,9 @@ it("matches a subagent by public handle AND parent, changes/clears the shared cu
   expect(row().hasAttribute("data-associated")).toBe(false);
   await fixture.user.click(title());
   expect(row().getAttribute("data-associated")).toBe("true");
-  // Repeated activation stays in the same conversation.
+  // Repeated activation returns to All messages; the next one opens it again.
+  await fixture.user.click(title());
+  expect(row().hasAttribute("data-associated")).toBe(false);
   await fixture.user.click(title());
   expect(row().getAttribute("data-associated")).toBe("true");
   // View focus is window-local; it never writes the persisted selection.

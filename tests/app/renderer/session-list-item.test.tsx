@@ -78,7 +78,7 @@ describe("session row metadata", () => {
     expect(screen.getByRole("img", { name: "Running" })).toBeDefined();
     fireEvent.click(screen.getByText(props.session.title));
     expect(onOpen).toHaveBeenCalledWith(props.session.sessionId);
-    expect(screen.queryByRole("button", { name: `Resolve ${props.session.title}` })).toBeNull();
+    expect(screen.getByRole("button", { name: `Resolve ${props.session.title}` })).toBeDefined();
     expect(onResolve).not.toHaveBeenCalled();
     rerender(
       <SessionListItem
@@ -235,7 +235,7 @@ describe("session row action track", () => {
   ] as const;
 
   it.each(activeStatuses)(
-    "exposes %s status and no Resolve action on unselected or selected rows",
+    "exposes %s status and leaves Resolve admission to the backend on unselected or selected rows",
     (activity, statusLabel) => {
       const onOpen = vi.fn();
       const onResolve = vi.fn();
@@ -243,7 +243,9 @@ describe("session row action track", () => {
         <SessionListItem {...props} activity={activity} onOpen={onOpen} onResolve={onResolve} />,
       );
       const checkWorkingRow = () => {
-        expect(screen.queryByRole("button", { name: `Resolve ${props.session.title}` })).toBeNull();
+        expect(
+          screen.getByRole("button", { name: `Resolve ${props.session.title}` }),
+        ).toBeDefined();
         expect(screen.getByRole("img", { name: statusLabel })).toBeDefined();
       };
       checkWorkingRow();

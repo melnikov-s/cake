@@ -191,12 +191,13 @@ describe("IDE conversation workflows", () => {
         mode === "browser"
           ? await screen.findByLabelText("Browser viewport")
           : await screen.findByTitle("VS Code workspace");
-      // Main breadcrumb, companion header and the Project Session identity dock (0722d631).
+      // The rail's Recents row, companion header and Project Session identity dock. The title
+      // bar names only the project (DESIGN.md).
       expect(
         screen
           .getAllByText("Editor conversation")
           .map((label) => label.closest("nav")?.getAttribute("aria-label") ?? label.tagName),
-      ).toEqual(["Conversation breadcrumb", "STRONG", "Conversation identity"]);
+      ).toEqual(["Projects and global utilities", "STRONG", "Conversation identity"]);
       expect(screen.queryByLabelText("Open side chats")).toBeNull();
       expect(await screen.findByText("Because it preserves state.")).toBeDefined();
       expect(screen.getByRole("combobox", { name: "Reply to selection side chat" })).toBeDefined();
@@ -232,7 +233,7 @@ describe("IDE conversation workflows", () => {
       );
       await fixture.user.click(screen.getByRole("button", { name: /important detail/ }));
       await fixture.user.click(
-        within(screen.getByRole("navigation", { name: "Conversation breadcrumb" })).getByRole(
+        within(screen.getByRole("navigation", { name: "Conversation identity" })).getByRole(
           "button",
           { name: "Editor conversation" },
         ),
