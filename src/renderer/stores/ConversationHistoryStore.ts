@@ -91,8 +91,8 @@ export class ConversationHistoryStore extends Store<{
   }
 
   /** Probe without publishing unrelated pages or moving the ordinary history cursor.
-   * Only an explicit reader action commits the contiguous range (including gaps),
-   * so clearing Focus still shows the originals in order. */
+   * Applying a match commits the contiguous range (including gaps), so clearing
+   * Focus still shows the originals in order. */
   async readAhead(cursor: string, signal: AbortSignal, todos?: readonly ProjectTodo[]) {
     const model = this.props.model;
     const generation = this.generation;
@@ -158,7 +158,7 @@ export class ConversationHistoryStore extends Store<{
       continuesFocus,
       apply: async () => {
         if (!current()) return false;
-        // Restore skipped pages only on demand. Publish once so the list can
+        // Restore skipped pages only when applying. Publish once so the list can
         // anchor the reader across the entire prepend.
         const range: UiPart[][] = [];
         let ids: Set<string> | undefined;

@@ -10,12 +10,19 @@ import { createModels } from "@earendil-works/pi-durable-ai";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
+import {
+  CAKE_CHAT_SESSION_ID,
+  PROJECT_CHAT_PREFIX,
+} from "../../src/contracts/cake-chats/cake-chat-identity";
+import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { TaskAttributionDoc } from "../../src/services/pi-durable/durable-task-attribution";
 import { durableAnswer } from "../fixtures/durable-chat";
 
 const repository = resolve(import.meta.dirname, "../..");
 const title = "Investigate slow project startup and repeated configuration reads";
 const todoId = "00000000-0000-4000-8000-000000000011";
+const otherTodoId = "00000000-0000-4000-8000-000000000012";
+const latestUnrelated = "Unrelated history 809";
 const original = [
   "Investigate slow project startup.",
   "I’ll trace project loading and compare the slow steps.",
@@ -25,7 +32,14 @@ const original = [
   "I’ll add a cold-launch comparison to the same investigation.",
 ];
 
-for (const mode of ["project", "global", "history", "exhausted", "older-only"] as const) {
+for (const mode of [
+  "project",
+  "global",
+  "history",
+  "exhausted",
+  "older-only",
+  "global-older-only",
+] as const) {
   test(`combines every repeated to-do section without folding (${mode})`, async ({}, testInfo) => {
     const root = await mkdtemp(join(tmpdir(), "cake-combined-focus-"));
     const paths = {
@@ -33,19 +47,14 @@ for (const mode of ["project", "global", "history", "exhausted", "older-only"] a
       project: join(root, "project"),
       userData: join(root, "user-data"),
     };
-    const theme = mode === "global" ? "light" : "dark";
+    const globalChat = mode === "global" || mode === "global-older-only";
+    const olderOnly = mode === "older-only" || mode === "global-older-only";
+    const theme = globalChat ? "light" : "dark";
     await findVisualCaptureScenario("project-chat-task-rails")!.seed(paths, theme);
     const hash = createHash("sha256").update(paths.project).digest("hex");
     const directory = join(paths.cakeHome, "pi", "project-chats", hash);
-    if (mode === "global") {
-      const file = join(paths.cakeHome, "state", "application.json");
-      const application = JSON.parse(await readFile(file, "utf8"));
-      application.data.cakeChatTodos = application.data.projects[0].todos;
-      await writeFile(file, JSON.stringify(application));
-      await cp(directory, join(paths.cakeHome, "pi", "global-chat"), { recursive: true });
-    }
-    if (mode === "history" || mode === "exhausted" || mode === "older-only") {
-      // Opening the seeded Project Chat can exceed 30s before Focus is available.
+    if (mode === "history" || mode === "exhausted" || olderOnly) {
+      // Large seeded chats can exceed 30s before Focus is available.
       test.setTimeout(120_000);
       const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
       const harness = await Harness.open(
@@ -64,8 +73,18 @@ for (const mode of ["project", "global", "history", "exhausted", "older-only"] a
               pending: false,
               todoId: task,
             };
-            if (answer)
-              await tx.appendEntry(AssistantEntry, chat.id, { model: [durableAnswer(answer)] });
+            if (answer) {
+              const reply = await tx.appendEntry(AssistantEntry, chat.id, {
+                model: [durableAnswer(answer)],
+              });
+              await tx.createSubmission({
+                type: "input",
+                conversationId: chat.id,
+                status: "done",
+                entry: message.id,
+                answer: reply.id,
+              });
+            }
           };
           if (mode === "exhausted") {
             const doc = await tx.doc(TaskAttributionDoc, chat.id);
@@ -73,17 +92,26 @@ for (const mode of ["project", "global", "history", "exhausted", "older-only"] a
               if (input.todoId === todoId) input.todoId = null;
           }
           for (let i = 0; i < (mode === "history" ? 1010 : 810); i += 1) {
-            await append(`Unrelated history ${i}`, "00000000-0000-4000-8000-000000000012");
-            if (mode === "history" && i === 199)
+            await append(`Unrelated history ${i}`, otherTodoId);
+            if ((mode === "history" && i === 199) || (olderOnly && i === 399))
               await append("Middle task update", todoId, "Middle task answer");
           }
-          if (mode !== "older-only")
-            await append("Latest task update", todoId, "Latest task answer");
+          if (!olderOnly) await append("Latest task update", todoId, "Latest task answer");
         }, BACKGROUND_CONTEXT);
       } finally {
         await harness.close(BACKGROUND_CONTEXT);
         await storage.close(BACKGROUND_CONTEXT);
       }
+    }
+    if (globalChat) {
+      const file = join(paths.cakeHome, "state", "application.json");
+      const application = JSON.parse(await readFile(file, "utf8"));
+      // The global pane aggregates both scopes. Move the fixture to-dos so a
+      // duplicate project row cannot silently open Project Chat instead.
+      application.data.cakeChatTodos = application.data.projects[0].todos;
+      application.data.projects[0].todos = emptyProjectTodos();
+      await writeFile(file, JSON.stringify(application));
+      await cp(directory, join(paths.cakeHome, "pi", "global-chat"), { recursive: true });
     }
     const app = await electron.launch({
       args: [repository],
@@ -109,7 +137,7 @@ for (const mode of ["project", "global", "history", "exhausted", "older-only"] a
       }
       const page = await app.firstWindow();
       await page.setViewportSize({ width: 1400, height: 1800 });
-      if (mode === "global")
+      if (globalChat)
         await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
       else
         await page
@@ -118,10 +146,11 @@ for (const mode of ["project", "global", "history", "exhausted", "older-only"] a
           .click({ timeout: 90_000 });
       await expect(
         page.getByRole("combobox", {
-          name: mode === "global" ? "Message Cake Chat" : "Message Project Chat",
+          name: globalChat ? "Message Cake Chat" : "Message Project Chat",
         }),
       ).toBeVisible();
-      const pane = page.locator('[data-slot="session-pane"]');
+      const sessionId = globalChat ? CAKE_CHAT_SESSION_ID : `${PROJECT_CHAT_PREFIX}${hash}`;
+      const pane = page.locator(`[data-slot="session-pane"][data-session-id="${sessionId}"]`);
       const transcript = pane.locator(".transcript").last();
       const originalDisclosure = async () => {
         const row = transcript
@@ -145,25 +174,42 @@ for (const mode of ["project", "global", "history", "exhausted", "older-only"] a
       }
       const panel = await showTodos(page);
       const row = panel.getByRole("button", { name: title, exact: true });
-      if (mode === "older-only") {
-        await expect(transcript.getByText(/^Unrelated history /).last()).toBeVisible();
-        await expect(transcript.getByText(original[0]!, { exact: true })).toHaveCount(0);
+      const all = pane.getByRole("button", { name: "All messages", exact: true });
+      const originalStart = transcript.getByText(original[0]!, { exact: true });
+      const middle = transcript.getByText("Middle task answer", { exact: true });
+      if (olderOnly) {
+        const recent = transcript.getByText(latestUnrelated, { exact: true });
+        await expect(recent).toBeVisible();
+        await expect(middle).toHaveCount(0);
+        const other = panel.getByRole("button", {
+          name: "Improve project navigation",
+          exact: true,
+        });
+        await other.click();
+        await expect(other).toHaveAttribute("aria-pressed", "true");
+        await expect(recent).toBeVisible();
       }
       await row.click();
-      await expect(pane.getByRole("button", { name: "All messages" })).toBeVisible();
-      if (mode === "older-only") {
-        await expect(transcript.getByText(original.at(-1)!, { exact: true })).toBeVisible();
+      await expect(all).toBeVisible();
+      if (olderOnly) {
+        await expect(row).toHaveAttribute("aria-pressed", "true");
+        await expect(middle).toBeVisible();
         await expect(transcript.getByText(/^Unrelated history /)).toHaveCount(0);
         await expect(transcript.getByText("No messages tagged to this to-do.")).toHaveCount(0);
         await expect(
-          transcript
-            .getByText(original.at(-1)!, { exact: true })
-            .locator('xpath=ancestor::*[@data-slot="transcript-item"]'),
+          middle.locator('xpath=ancestor::*[@data-slot="transcript-item"]'),
         ).toHaveAttribute("aria-current", "true");
-        await pane.screenshot({ path: testInfo.outputPath("focus-distant-tagged.png") });
-        await row.click();
-        await expect(pane.getByRole("button", { name: "All messages" })).toHaveCount(0);
-        await expect(transcript.getByText(/^Unrelated history /).last()).toBeAttached();
+        const more = transcript.getByRole("button", { name: "Show more", exact: true });
+        await expect(more).toBeVisible();
+        await expect(originalStart).toHaveCount(0);
+        await pane.screenshot({ path: testInfo.outputPath(`focus-${mode}.png`) });
+        await more.click();
+        await expect(originalStart).toBeAttached();
+        await expect(more).toHaveCount(0);
+        await all.click();
+        await expect(all).toHaveCount(0);
+        await transcript.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+        await expect(transcript.getByText(latestUnrelated, { exact: true })).toBeVisible();
         return;
       }
       if (mode === "exhausted") {
@@ -179,10 +225,12 @@ for (const mode of ["project", "global", "history", "exhausted", "older-only"] a
         await expect(transcript.getByText("Earlier messages")).toHaveCount(0);
         await expect(transcript.getByRole("button", { name: "Show more" })).toHaveCount(0);
         await expect(transcript.getByText("Search further back")).toHaveCount(0);
-        await expect(transcript.locator('[data-slot="transcript-top-space"]')).toHaveJSProperty(
-          "previousElementSibling",
-          null,
-        );
+        // Linked originals still render, with no history placeholder ahead of them.
+        await expect(
+          transcript.locator(
+            '[aria-label="Linked sources"]:first-child + [data-slot="transcript-top-space"]',
+          ),
+        ).toBeAttached();
         await pane.screenshot({ path: testInfo.outputPath("focus-exhausted.png") });
         expect(await reads()).toBe(4);
         await pane.getByRole("button", { name: "All messages" }).click();

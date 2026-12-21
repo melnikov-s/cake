@@ -74,6 +74,7 @@ import { useFocusHistory } from "./use-focus-history";
 import { focusEntryId, todoMessageMatches } from "../lib/todo-message-matches";
 import { resultTodoOrigin, referenceTodoOrigin } from "../../utils/result-todo-origin";
 import {
+  CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
   isProjectChatSessionId,
   cakeChatSideChatParentId,
@@ -463,13 +464,14 @@ export const ChatTranscript = observer(function ChatTranscript({
         ),
     };
   });
-  // Open older-only Focus directly, and finish a range that spans a page
-  // boundary. Loading another, separate range remains a reader action.
+  // Both chats open older-only Focus directly. Only Project Chat also finishes
+  // a range that spans a page boundary; separate ranges remain a reader action.
   const firstFocusPage =
-    projectChat &&
     !presentedFullscreens &&
     focusHistory.page?.kind === "match" &&
-    (!items.length || focusHistory.page.continuesFocus)
+    (projectChat
+      ? !items.length || focusHistory.page.continuesFocus
+      : store.id === CAKE_CHAT_SESSION_ID && !items.length)
       ? focusHistory.page
       : undefined;
   useEffect(() => {
