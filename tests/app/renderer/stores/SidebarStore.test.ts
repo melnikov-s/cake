@@ -17,7 +17,7 @@ describe("Sidebar catalog demand", () => {
     const scope = vi.spyOn(navigator, "projectPath", "get").mockReturnValue("/pi");
     const list = fixture.root.sidebarStore.sessionListStore;
     navigator.show("sessions");
-    expect(list.projectSessionCatalogQueries).toEqual([active[1]]);
+    expect(list.projectSessionCatalogQueries).toEqual([active[1], archive("/pi", 0)]);
     list.setArchiveExpanded("/cake", true);
     list.setArchiveExpanded("/pi", true);
     expect(list.projectSessionCatalogQueries).toEqual([active[1], archive("/pi")]);
@@ -45,7 +45,12 @@ describe("Sidebar catalog demand", () => {
     const list = fixture.root.sidebarStore.sessionListStore;
     list.setArchiveExpanded("/cake", true);
     fixture.root.sidebarStore.sessionSearchStore.show();
-    expect(list.projectSessionCatalogQueries).toEqual([active[0], archive("/cake"), active[1]]);
+    expect(list.projectSessionCatalogQueries).toEqual([
+      active[0],
+      archive("/cake"),
+      active[1],
+      archive("/pi", 0),
+    ]);
     navigator.close();
     expect(list.projectSessionCatalogQueries).toEqual(active);
   });

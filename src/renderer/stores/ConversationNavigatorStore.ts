@@ -849,9 +849,7 @@ export class ConversationNavigatorStore extends Store<{
       const archiveRows = archiveExpanded ? this.scopeRows(path, projectPath, true) : [];
       const hasMatches = rows.length > 0 || archiveRows.length > 0;
       if (!scoped && searching && !hasMatches) continue;
-      const archiveCount = expanded ? this.archiveCount(path) : undefined;
-      const showArchive =
-        expanded && (searching ? archiveRows.length > 0 : archiveExpanded || archiveCount !== 0);
+      const showArchive = expanded && (!searching || archiveRows.length > 0);
       projects.push({
         path,
         name: this.projectName(path),
@@ -864,7 +862,7 @@ export class ConversationNavigatorStore extends Store<{
           : [],
         archive: showArchive
           ? {
-              count: archiveCount,
+              count: this.props.catalog.resolvedSessionTotal(path),
               expanded: archiveExpanded,
               rows: archiveRows,
               hasMore: archiveExpanded && !searching && list.hasMoreResolvedProjectSessions(path),
@@ -920,14 +918,6 @@ export class ConversationNavigatorStore extends Store<{
         },
       ];
     });
-  }
-
-  /** Includes all archived family members; a cold archive can have an unknown total. */
-  private archiveCount(path: string) {
-    const count = this.props.catalog.resolvedSessionTotal(path);
-    if (count === undefined) return undefined;
-    // A just-resolved row can arrive through the active lane before the archive page refreshes.
-    return Math.max(count, this.props.catalog.projectSessions(path, true).length);
   }
 
   async open(node: ConversationNavigationEntry) {

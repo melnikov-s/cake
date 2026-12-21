@@ -125,6 +125,13 @@ test("resolves and restores a selected session with an idle queued reply", async
     await expect(page.getByRole("combobox", { name: "Message", exact: true })).toBeVisible();
     const workspace = await showSessions(page);
 
+    const resolvedToggle = workspace.getByRole("button", {
+      name: "Resolved sessions",
+      exact: true,
+    });
+    const resolvedCount = resolvedToggle.locator('[data-slot="group-count"]');
+    await expect(resolvedCount).toHaveText("0");
+
     const selectedSession = page
       .locator(".session-item.active")
       .filter({ has: page.locator(".session-resolve-action") });
@@ -158,11 +165,8 @@ test("resolves and restores a selected session with an idle queued reply", async
       .getByRole("button", { name: "Open Project Chat for project", exact: true })
       .click();
     await showSessions(page);
-    const resolvedToggle = workspace.getByRole("button", {
-      name: "Resolved sessions",
-      exact: true,
-    });
     await expect(resolvedToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(resolvedCount).toHaveText("1");
     await resolvedToggle.click();
     const resolvedLane = workspace.getByRole("region", { name: "Resolved sessions" });
     const resolvedSession = resolvedLane.locator(`.session-item[data-session-id="${sessionId}"]`);
@@ -191,6 +195,7 @@ test("resolves and restores a selected session with an idle queued reply", async
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await restoreAction.click();
     await expect(restoreAction).toHaveCount(0);
+    await expect(resolvedCount).toHaveText("0");
     await expect(page.locator('[data-slot="composer-leading-accessory"]')).toHaveCount(0);
     await expect(selectedSession.locator('[data-slot="avatar"]')).toHaveAttribute(
       "data-variant",

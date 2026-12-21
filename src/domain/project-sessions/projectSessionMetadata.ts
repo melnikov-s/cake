@@ -393,6 +393,13 @@ const resolvedCatalogPage = Effect.fn("ProjectSessions.resolvedCatalogPage")(fun
           });
     }
   }
+  // Family members travel with their root, so the count includes child sessions.
+  const total = roots.reduce(
+    (sum, root) => sum + (root.family ? familyMemberIds(root.family).length : 1),
+    0,
+  );
+  if (query.limit === 0) return { _tag: "InitialBatch" as const, sessions: [], total };
+
   roots.sort(compareResolvedSessionSummaries);
   const selected = roots.slice(0, query.limit ?? 10);
   const selectedEntries = selected.flatMap((root) =>
@@ -432,11 +439,7 @@ const resolvedCatalogPage = Effect.fn("ProjectSessions.resolvedCatalogPage")(fun
     _tag: "InitialBatch" as const,
     sessions,
     hasMore: roots.length > selected.length,
-    // Family members travel with their root, so the count includes child sessions.
-    total: roots.reduce(
-      (sum, root) => sum + (root.family ? familyMemberIds(root.family).length : 1),
-      0,
-    ),
+    total,
   };
 });
 

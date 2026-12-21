@@ -462,9 +462,11 @@ describe("Workspace session scopes", () => {
       expect.arrayContaining([
         { projectPath: archivePath, resolved: true, limit: 20 },
         { projectPath: alpha, resolved: true, limit: 10 },
+        { projectPath: beta, resolved: true, limit: 0 },
+        { projectPath: delegatedPath, resolved: true, limit: 0 },
+        { projectPath: emptyPath, resolved: true, limit: 0 },
       ]),
     );
-    expect(list.projectSessionCatalogQueries.filter(({ resolved }) => resolved)).toHaveLength(2);
     act(() => fixture.navigator.setQuery(undefined, "history-12"));
     expect(history().getByText("history-12")).toBeTruthy();
     expect(screen.queryByText("Archived Alpha")).toBeNull();
@@ -889,27 +891,38 @@ describe("Workspace session scopes", () => {
     expect(fixture.models.projectConversations).toHaveLength(0);
   });
 
-  it("lets the user close the archive after all projects return an empty history", async () => {
+  it("shows the archive count before expansion and retains zero after closing an empty archive", async () => {
     using fixture = renderSessions(alpha);
-    const archive = within(screen.getByRole("region", { name: "Alpha" })).getByRole("button", {
-      name: "Resolved sessions",
-    });
-    await fixture.user.click(archive);
+    const project = within(screen.getByRole("region", { name: "Alpha" }));
+    const archive = project.getByRole("button", { name: "Resolved sessions", expanded: false });
+    const count = () => archive.querySelector('[data-slot="group-count"]')?.textContent;
     act(() => {
-      for (const path of [alpha, beta])
-        fixture.models.sessionCatalog.resolvedTotalByProject[path] = 0;
-      const catalog = fixture.models.sessionCatalog;
-      for (let index = catalog.sessions.length - 1; index >= 0; index--)
-        if (catalog.sessions[index]?.resolved) catalog.sessions.splice(index, 1);
+      fixture.models.sessionCatalog.resolvedTotalByProject[alpha] = 1;
     });
-    expect(archive.getAttribute("aria-expanded")).toBe("true");
+    expect(count()).toBe("1");
+    expect(project.queryByText("Archived Alpha")).toBeNull();
+    expect(project.queryByRole("button", { name: "My Sessions" })).toBeNull();
+    expect(project.queryByRole("button", { name: "Delegated" })).toBeNull();
+
     await fixture.user.click(archive);
-    expect(screen.queryByRole("button", { name: "Resolved sessions" })).toBeNull();
-    expect(
-      fixture.root.sidebarStore.sessionListStore.projectSessionCatalogQueries.every(
-        (query) => !query.resolved,
-      ),
-    ).toBe(true);
+    expect(archive.getAttribute("aria-expanded")).toBe("true");
+    expect(project.getByText("Archived Alpha")).toBeTruthy();
+    act(() => {
+      fixture.models.sessionCatalog.resolvedTotalByProject[alpha] = 0;
+      const catalog = fixture.models.sessionCatalog;
+      catalog.sessions.splice(
+        catalog.sessions.findIndex((session) => session.sessionId === "alpha-resolved"),
+        1,
+      );
+    });
+    expect(count()).toBe("0");
+    await fixture.user.click(archive);
+    expect(archive.getAttribute("aria-expanded")).toBe("false");
+    expect(count()).toBe("0");
+    expect(fixture.root.sidebarStore.sessionListStore.projectSessionCatalogQueries).toEqual([
+      { projectPath: alpha, resolved: false },
+      { projectPath: alpha, resolved: true, limit: 0 },
+    ]);
   });
 
   it("keeps metadata and lineage identities stable for activity but not ownership labels", () => {

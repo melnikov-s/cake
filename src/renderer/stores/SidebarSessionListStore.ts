@@ -459,10 +459,14 @@ export class SidebarSessionListStore extends Store<{
         : this.projects.orderedProjectPaths;
     return paths.flatMap((projectPath) => [
       { projectPath, resolved: false },
-      ...(mode === "sessions" &&
-      (scopedProject === undefined || projectPath === scopedProject) &&
-      this.isArchiveExpanded(projectPath)
-        ? [{ projectPath, resolved: true, limit: this.sessionLimit(projectPath, true) }]
+      ...(mode === "sessions" && (scopedProject === undefined || projectPath === scopedProject)
+        ? [
+            {
+              projectPath,
+              resolved: true,
+              limit: this.isArchiveExpanded(projectPath) ? this.sessionLimit(projectPath, true) : 0,
+            },
+          ]
         : []),
     ]);
   }

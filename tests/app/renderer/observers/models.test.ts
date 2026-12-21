@@ -231,7 +231,7 @@ describe("Project Session composition observer", () => {
     let revision = 0;
     let freshTitle = alpha.title;
     const ended: string[] = [];
-    const catalogs = vi.fn((query: ProjectSessionCatalogQuery) =>
+    const activeCatalog = vi.fn((query: ProjectSessionCatalogQuery) =>
       Stream.succeed({
         _tag: "Snapshot" as const,
         revision: ++revision,
@@ -244,6 +244,9 @@ describe("Project Session composition observer", () => {
           }),
         ),
       ),
+    );
+    const catalogs = vi.fn((query: ProjectSessionCatalogQuery) =>
+      query.resolved ? Stream.never : activeCatalog(query),
     );
     const client = baseClient({
       managedWorktrees: {
@@ -309,12 +312,12 @@ describe("Project Session composition observer", () => {
 
       fixture.root.workspaceNavigatorStore.show("sessions");
       await vi.waitFor(() => expect(fixture.models.sessionCatalog.sessions).toHaveLength(2));
-      expect(catalogs).toHaveBeenCalledTimes(2);
+      expect(activeCatalog).toHaveBeenCalledTimes(2);
       expect(
         fixture.root.conversationNavigatorStore.tree(undefined).byKey.get("session:alpha")?.title,
       ).toBe("Current alpha");
       fixture.root.workspaceNavigatorStore.show("sessions");
-      expect(catalogs).toHaveBeenCalledTimes(2);
+      expect(activeCatalog).toHaveBeenCalledTimes(2);
       fixture.root.widgetAttachmentStore.applyApplicationState(1, {
         ...defaultApplicationState(),
         widgetAttachments: [
@@ -348,12 +351,12 @@ describe("Project Session composition observer", () => {
       await vi.waitFor(() =>
         expect(fixture.root.sessionMetadataStore.sessionActivity("alpha")).toBe("unread"),
       );
-      expect(catalogs).toHaveBeenCalledTimes(2);
+      expect(activeCatalog).toHaveBeenCalledTimes(2);
       expect(signalStream).toHaveBeenCalledOnce();
 
       freshTitle = "Fresh reentry title";
       fixture.root.workspaceNavigatorStore.show("sessions");
-      await vi.waitFor(() => expect(catalogs).toHaveBeenCalledTimes(4));
+      await vi.waitFor(() => expect(activeCatalog).toHaveBeenCalledTimes(4));
       await vi.waitFor(() =>
         expect(fixture.models.sessionCatalog.find("alpha")?.title).toBe("Fresh reentry title"),
       );
@@ -362,22 +365,26 @@ describe("Project Session composition observer", () => {
       await fixture.root.navigationStore.openSessionLink("alpha");
       expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("alpha");
       expect(fixture.root.workspaceNavigatorStore.visible).toBe(false);
-      expect(catalogs).toHaveBeenCalledTimes(4);
+      expect(activeCatalog).toHaveBeenCalledTimes(4);
       expect(signalStream).toHaveBeenCalledOnce();
       fixture.root.workspaceNavigatorStore.show("sessions");
-      await vi.waitFor(() => expect(catalogs).toHaveBeenCalledTimes(5));
-      expect(catalogs.mock.calls.slice(4).map(([query]) => query)).toEqual([
-        { projectPath: "/project", resolved: false },
-      ]);
+      await vi.waitFor(() => expect(activeCatalog).toHaveBeenCalledTimes(5));
+      expect(activeCatalog.mock.calls[4]?.[0]).toEqual({
+        projectPath: "/project",
+        resolved: false,
+      });
       fixture.root.workspaceNavigatorStore.show("my-sessions");
-      await vi.waitFor(() => expect(catalogs).toHaveBeenCalledTimes(6));
-      expect(catalogs.mock.calls[5]?.[0]).toEqual({ projectPath: "/other", resolved: false });
+      await vi.waitFor(() => expect(activeCatalog).toHaveBeenCalledTimes(6));
+      expect(activeCatalog.mock.calls[5]?.[0]).toEqual({ projectPath: "/other", resolved: false });
       fixture.root.workspaceNavigatorStore.close();
       await vi.waitFor(() => expect(ended).toHaveLength(6));
+      const beforeSearch = catalogs.mock.calls.length;
       fixture.root.sidebarStore.sessionSearchStore.show();
-      // Search spans every Project's active lane only; collapsed archives stay unobserved.
-      await vi.waitFor(() => expect(catalogs).toHaveBeenCalledTimes(8));
-      expect(catalogs.mock.calls.slice(6).every(([query]) => !query.resolved)).toBe(true);
+      // Global search on its own only needs the active lanes.
+      await vi.waitFor(() => expect(catalogs).toHaveBeenCalledTimes(beforeSearch + 2));
+      expect(catalogs.mock.calls.slice(beforeSearch).every(([query]) => !query.resolved)).toBe(
+        true,
+      );
       expect(fixture.root.workspaceNavigatorStore.visible).toBe(false);
       fixture.root.sidebarStore.sessionSearchStore.close();
       await vi.waitFor(() => expect(ended).toHaveLength(8));
@@ -387,7 +394,7 @@ describe("Project Session composition observer", () => {
     }
   });
 
-  it("activates, replaces paged demand and releases collapsed archive subscriptions", async () => {
+  it("replaces count-only and paged archive demand as disclosure changes", async () => {
     using fixture = createRendererStoreFixture({
       projects: [projectRecord({ path: "/project" })],
     });
@@ -396,7 +403,7 @@ describe("Project Session composition observer", () => {
       Stream.succeed({
         _tag: "Snapshot" as const,
         revision: 1,
-        hasMore: query.resolved && (query.limit ?? 10) < 12,
+        ...(query.resolved ? { total: 12, hasMore: (query.limit ?? 10) < 12 } : {}),
         sessions: query.resolved
           ? Array.from({ length: Math.min(query.limit ?? 10, 12) }, (_, index) =>
               sessionSummary({
@@ -430,9 +437,12 @@ describe("Project Session composition observer", () => {
     fixture.root.workspaceNavigatorStore.show("sessions");
     const stop = observeModels(runtimeFor(client), fixture.models, fixture.root);
     const list = fixture.root.sidebarStore.sessionListStore;
+    const countQuery = { projectPath: "/project", resolved: true, limit: 0 };
+    const total = () => fixture.models.sessionCatalog.resolvedTotalByProject["/project"];
     try {
-      await vi.waitFor(() => expect(catalogs).toHaveBeenCalledTimes(1));
-      expect(catalogs.mock.calls[0]?.[0].resolved).toBe(false);
+      await vi.waitFor(() => expect(total()).toBe(12));
+      expect(catalogs.mock.calls.filter(([query]) => query.resolved)).toEqual([[countQuery]]);
+      expect(fixture.models.sessionCatalog.sessions).toHaveLength(0);
       list.setArchiveExpanded("/project", true);
       await vi.waitFor(() => expect(fixture.models.sessionCatalog.sessions).toHaveLength(10));
       expect(list.hasMoreResolvedProjectSessions("/project")).toBe(true);
@@ -443,7 +453,15 @@ describe("Project Session composition observer", () => {
       list.setArchiveExpanded("/project", false);
       await vi.waitFor(() => expect(fixture.models.sessionCatalog.sessions).toHaveLength(0));
       expect(ended).toContainEqual({ projectPath: "/project", resolved: true, limit: 20 });
+      expect(total()).toBe(12);
+      expect(catalogs.mock.calls.filter(([query]) => query.limit === 0)).toEqual([
+        [countQuery],
+        [countQuery],
+      ]);
       expect(catalogs.mock.calls.filter(([query]) => !query.resolved)).toHaveLength(1);
+      fixture.root.workspaceNavigatorStore.close();
+      await vi.waitFor(() => expect(total()).toBeUndefined());
+      expect(ended.filter((query) => query.limit === 0)).toHaveLength(2);
     } finally {
       stop();
     }

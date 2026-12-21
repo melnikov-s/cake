@@ -5212,6 +5212,12 @@ describe("Project Sessions domain", () => {
               },
             }),
           );
+      const [collapsed] = yield* page(0);
+      assert.ok(collapsed?._tag === "Snapshot");
+      assert.equal(collapsed.total, 12);
+      assert.deepEqual(collapsed.sessions, []);
+      assert.equal(titlePages.length, 0);
+
       const [first] = yield* page(10);
       assert.ok(first?._tag === "Snapshot");
       const expectedOrder = entries.map((entry) => entry.sessionId).reverse();
@@ -5245,12 +5251,16 @@ describe("Project Sessions domain", () => {
 
   it.effect("pages resolved roots without splitting their family members", () =>
     Effect.gen(function* () {
-      const updates = yield* projectSessionMetadata.observeCatalog({
-        projectPath: "/project",
-        resolved: true,
-        limit: 1,
-      });
-      const [page] = yield* updates.pipe(Stream.take(1), Stream.runCollect);
+      const firstPage = (limit: number) =>
+        projectSessionMetadata
+          .observeCatalog({ projectPath: "/project", resolved: true, limit })
+          .pipe(Effect.flatMap((updates) => updates.pipe(Stream.take(1), Stream.runCollect)));
+      const [collapsed] = yield* firstPage(0);
+      assert.ok(collapsed?._tag === "Snapshot");
+      assert.deepEqual(collapsed.sessions, []);
+      assert.equal(collapsed.total, nestedFamilyIds.length + 1);
+
+      const [page] = yield* firstPage(1);
       assert.ok(page?._tag === "Snapshot");
       assert.deepEqual(
         page.sessions.map((row) => row.sessionId),

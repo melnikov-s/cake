@@ -344,20 +344,44 @@ function createScenario(
         } else await page.mouse.move(1, 1);
         return;
       }
+      const empty = state === "empty";
+      const projectName = empty ? "Empty project" : "visual-capture-project";
       await page
-        .getByRole("button", { name: "Open Project Chat for visual-capture-project", exact: true })
+        .getByRole("button", { name: `Open Project Chat for ${projectName}`, exact: true })
         .click();
-      await page.getByRole("button", { name: /^(?:Project|All) Sessions ·/ }).click();
-      await expect(
-        list.locator('[data-slot="conversation-navigator-row"][data-session-id]'),
-      ).not.toHaveCount(0);
-      const project = list.getByRole("region", { name: "visual-capture-project", exact: true });
+      await workspaceTab(/^Project Sessions ·/).click();
+      const project = list.getByRole("region", { name: projectName, exact: true });
       const resolved = project.getByRole("button", { name: "Resolved sessions", exact: true });
       const group = project.getByRole("region", { name: "Delegated", exact: true });
-      await expect(group.getByRole("switch")).toBeVisible();
-      await expect(group.getByRole("heading", { name: "Delegated", exact: true })).toBeVisible();
       const mine = project.getByRole("region", { name: "My Sessions", exact: true });
-      await expect(mine).toBeVisible();
+      const mineHeading = mine.getByRole("heading", { name: "My Sessions", exact: true });
+      const delegatedHeading = group.getByRole("heading", { name: "Delegated", exact: true });
+      const count = '[data-slot="group-count"]';
+      await expect(mineHeading.locator(count)).toHaveText(
+        String(empty ? 0 : active.filter((session) => session.kind === "user").length),
+      );
+      await expect(delegatedHeading.locator(count)).toHaveText(
+        String(empty ? 0 : active.filter((session) => session.kind === "delegated").length),
+      );
+      await expect(resolved.locator(count)).toHaveText(empty ? "0" : "3");
+      await expect(resolved).toHaveAttribute("aria-expanded", "false");
+      await expect(project.getByRole("region", { name: "Resolved sessions" })).toHaveCount(0);
+      await expect(mineHeading.getByRole("button")).toHaveCount(0);
+      await expect(delegatedHeading.getByRole("button")).toHaveCount(0);
+      const labels = [
+        mineHeading.getByText("My Sessions", { exact: true }),
+        delegatedHeading.getByText("Delegated", { exact: true }),
+        resolved.getByText("Resolved sessions", { exact: true }),
+      ];
+      await expect
+        .poll(async () => {
+          const bounds = await Promise.all(labels.map((label) => label.boundingBox()));
+          if (bounds.some((box) => box === null)) return Infinity;
+          const leftEdges = bounds.map((box) => box?.x ?? Infinity);
+          return Math.max(...leftEdges) - Math.min(...leftEdges);
+        })
+        .toBeLessThanOrEqual(0.5);
+      if (!empty) await expect(group.getByRole("switch")).toBeVisible();
       await expect(mine.getByRole("switch")).toHaveCount(0);
       if (variant === "mixed") {
         await expect(list.getByRole("region", { name: "Build tools" })).toHaveCount(0);
@@ -368,7 +392,7 @@ function createScenario(
       }
       if (state === "resolved-expanded") {
         await resolved.click();
-        await expect(resolved.locator('[data-slot="group-count"]')).toHaveText("3");
+        await expect(resolved.locator(count)).toHaveText("3");
         const history = project.getByRole("region", { name: "Resolved sessions" });
         const rows = history.locator('[data-slot="conversation-navigator-row"]');
         await expect(rows).toHaveCount(3);
@@ -398,6 +422,7 @@ export const sidebarSessionGroupsScenarios: VisualCaptureScenario[] = [
   ]),
   createScenario("mixed", [
     "default",
+    "empty",
     "expanded",
     "resolved-expanded",
     "global-sessions",

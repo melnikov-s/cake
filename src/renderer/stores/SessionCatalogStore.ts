@@ -265,7 +265,7 @@ export class SessionCatalogStore extends Store<{
     return this.props.model.resolvedHasMoreByProject[projectPath] === true;
   }
 
-  /** Unknown until the Project's archive page is observed. */
+  /** Available from count-only and paged archive observations. */
   resolvedSessionTotal(projectPath: string): number | undefined {
     return this.props.model.resolvedTotalByProject[projectPath];
   }
