@@ -386,7 +386,10 @@ test("Cake Chat delegates to a project-context worker in the existing live subag
         join(repositoryRoot, "src/services/agent/runtime/prompts/general-research.md"),
         "utf8",
       )
-    ).split("\n")[0]!;
+    )
+      .split("\n")[0]!
+      .split("{{")[0]!
+      .trim();
     expect(JSON.stringify(researchRequests)).toContain(JSON.stringify(researchPrompt).slice(1, -1));
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
     await page.reload();

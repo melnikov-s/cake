@@ -3503,6 +3503,52 @@ describe("Subagents", () => {
     }),
   );
 
+  it.effect("omits Cake tool guidance and rejects forwarded refs for a tool-less integration", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      const model = {
+        prefer: "exact" as const,
+        integration: "scripted",
+        options: { tier: "fast" },
+        provider: "test",
+        modelId: "model",
+      };
+      yield* Effect.gen(function* () {
+        const rejected = yield* subagents
+          .start(
+            {
+              task: "Read the shared source",
+              model,
+              messageRefs: ["cake://session/source?message=entry"],
+            },
+            parent(fixture),
+          )
+          .pipe(Effect.flip);
+        assert.match(rejected.message, /cannot call Cake tools/);
+        assert.equal(yield* Ref.get(fixture.constructions), 0);
+        const worker = yield* subagents.start({ task: "Tool-less worker", model }, parent(fixture));
+        const childId = yield* Queue.take(fixture.childStarted);
+        const childOptions = (yield* Ref.get(fixture.constructedOptions)).find(
+          (options) => options.sessionId === childId,
+        );
+        assert.ok(childOptions);
+        assert.deepEqual(childOptions.tools, []);
+        assert.equal(childOptions.attachmentReferenceControl, undefined);
+        assert.equal(childOptions.messageReferenceControl, undefined);
+        assert.equal(
+          childOptions.isolatedSystemPrompt,
+          subagentSystemPrompt(undefined, { cakeTools: false }),
+        );
+        assert.doesNotMatch(childOptions.isolatedSystemPrompt ?? "", /message_parent|cake /);
+        yield* completeChild(fixture, childId);
+        yield* subagents.wait("parent", worker.handleId);
+      }).pipe(
+        Effect.provideService(IntegrationRegistry, workerModelRegistry()),
+        Effect.provide(fixture.layer),
+      );
+    }),
+  );
+
   it.effect.each([
     "I found a blocker in the queue policy.",
     "[Report](cake://session/worker?message=entry)",

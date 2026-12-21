@@ -195,6 +195,9 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
   const isolated = runtime.isolatedSystemPrompt !== undefined;
   const customWorkspace = integration.workspace?.bind(integration);
   const remote = customWorkspace !== undefined;
+  // Tool-less agents get no Cake workflow instructions or docs path; remote agents get no
+  // host-local paths (skills, AGENTS.md, worktree). Built-in Pi is tool-capable and local.
+  const cakeTools = Boolean(integration.capabilities?.tools);
   const workspace =
     runtime.reportOnly || isolated
       ? undefined
@@ -207,7 +210,7 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
     Effect.tryPromise(() =>
       prepareAgentResources(
         runtime.globalControl ? { ...runtime, isolatedSystemPrompt: "" } : runtime,
-        !remote,
+        { local: !remote, cakeTools },
       ),
     ),
   );
@@ -229,7 +232,7 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
     () => {
       lifetime.throwIfAborted();
       return (tools ??=
-        !runtime.reportOnly && integration.capabilities?.tools
+        !runtime.reportOnly && cakeTools
           ? sessionTools(runtime, lifetime, access, () => current)
           : []);
     },
@@ -248,13 +251,13 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
         runtime.personalInstructions?.(),
         !isolated ? runtime.sessionRelationshipPrompt?.() : undefined,
         loadPresetContext(current?.preset, runtime.modelPresets?.().presets),
-        resources.skillDirectory ? skillIndex(resources.skillDirectory, true) : [],
+        !remote && resources.skillDirectory ? skillIndex(resources.skillDirectory, true) : [],
         local && resources.skillDirectory
           ? skillIndex(join(runtime.cwd, ".agents", "skills"), false)
           : [],
       ]);
       const instructions = [
-        runtime.isolatedSystemPrompt ?? runtime.cakeChatSystemPrompt?.(),
+        runtime.isolatedSystemPrompt ?? (cakeTools ? runtime.cakeChatSystemPrompt?.() : undefined),
         ...resources.sections.map((text) =>
           text.startsWith("<cake_system_prompt>")
             ? text.replace("Pi owns execution/history;", "The integration owns execution/history;")

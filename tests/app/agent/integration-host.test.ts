@@ -276,3 +276,69 @@ it.effect(
       expect(remote.tools).toEqual([]);
     }),
 );
+
+it.effect.each([
+  { name: "tool-less local", tools: false, remote: false },
+  { name: "tool-less remote", tools: false, remote: true },
+  { name: "tool-capable remote", tools: true, remote: true },
+])("gates Cake workflow and host-local resources for a $name agent", ({ tools, remote }) =>
+  Effect.gen(function* () {
+    const cwd = yield* directory();
+    const skill = join(cwd, ".agents", "skills", "publish");
+    yield* Effect.promise(async () => {
+      await mkdir(skill, { recursive: true });
+      await writeFile(
+        join(skill, "SKILL.md"),
+        "---\nname: publish\ndescription: Publish a package\n---\n",
+      );
+      await writeFile(join(cwd, "AGENTS.md"), "Project policy.");
+    });
+    const agentDir = join(cwd, "agent");
+    const host = yield* makeIntegrationHost(
+      {
+        runtime: {
+          cwd,
+          agentDir,
+          sessionId: "root:opaque",
+          additionalSystemPrompt: "Session policy.",
+          personalInstructions: async () => "Personal preference.",
+          cakeChatSystemPrompt: () => "Cake Chat workflow.",
+          messageParent: async () => undefined,
+          initialConfiguration: {
+            integration: integration.id,
+            provider: "p",
+            modelId: "m",
+            thinkingLevel: "off",
+            fastMode: false,
+            preset: { id: "abc", prompt: "Preset instruction." },
+          },
+        },
+      },
+      {
+        ...integration,
+        capabilities: { tools },
+        ...(remote ? { workspace: async () => ({ workingDirectory: "/remote" }) } : null),
+      },
+    );
+    const resources = yield* Effect.promise(() => host.resources());
+    for (const kept of ["Session policy.", "Personal preference.", "Preset instruction."])
+      expect(resources.instructions).toContain(kept);
+    const workflow = ["<cake_system_prompt>", "Cake Chat workflow.", "cake-docs"];
+    for (const text of workflow)
+      if (tools) expect(resources.instructions).toContain(text);
+      else expect(resources.instructions).not.toContain(text);
+    expect(host.tools?.map((tool) => tool.name)).toEqual(tools ? ["message_parent", "cake"] : []);
+    if (remote) {
+      expect(resources.instructions).not.toContain("Project policy.");
+      expect(resources.instructions).not.toContain(join(cwd, ".agents"));
+      expect(resources.skills).toEqual([]);
+    } else {
+      expect(resources.instructions).toContain("Project policy.");
+      expect(resources.skills?.map((s) => s.name)).toEqual([
+        "cake:create-integration",
+        "cake:prototype-ui",
+        "publish",
+      ]);
+    }
+  }),
+);

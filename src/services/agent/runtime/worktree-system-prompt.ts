@@ -14,15 +14,16 @@ export interface GitWorktreeContext {
   branch: string;
 }
 
+/** Without a landing mode (no Cake tools), omit the worktrees.* landing instructions. */
 export function worktreeSystemPrompt(
   context: GitWorktreeContext,
-  landing: "merge" | "pull-request",
+  landing: "merge" | "pull-request" | undefined,
 ): string {
   return renderPromptTemplate(worktreePromptTemplate, {
     worktreePath: context.worktreePath,
     mainCheckoutPath: context.mainCheckoutPath,
     branch: context.branch,
-    landing: (landing === "pull-request" ? pullRequestLanding : mergeLanding).trim(),
+    landing: landing ? (landing === "pull-request" ? pullRequestLanding : mergeLanding).trim() : "",
   });
 }
 

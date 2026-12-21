@@ -30,14 +30,29 @@ export interface AgentResourceOptions {
 export const section = (name: string, text?: string) =>
   text ? `<${name}>\n${text}\n</${name}>` : "";
 
+/**
+ * What the agent can reach. `local`: it shares Cake's filesystem, so host paths (skills,
+ * worktree) are usable. `cakeTools`: it can call Cake-hosted tools, so Cake workflow
+ * instructions and the Cake documentation path apply.
+ */
+export interface AgentResourceAccess {
+  readonly local?: boolean;
+  readonly cakeTools?: boolean;
+}
+
 /** Shared Cake prompt fragments. Native loaders can append these without repeating discovery. */
-export async function prepareAgentResources(options: AgentResourceOptions, local = true) {
+export async function prepareAgentResources(
+  options: AgentResourceOptions,
+  { local = true, cakeTools = true }: AgentResourceAccess = {},
+) {
   if (options.reportOnly || options.isolatedSystemPrompt !== undefined)
     return { sections: [], skillDirectory: undefined };
   const [docs, worktree, skillDirectory] = await Promise.all([
-    options.projectInvestigation ? undefined : cakeAgentDocumentationDirectory(options.agentDir),
+    options.projectInvestigation || !cakeTools
+      ? undefined
+      : cakeAgentDocumentationDirectory(options.agentDir),
     local ? detectGitWorktree(options.cwd) : undefined,
-    !options.auxiliary || options.projectInvestigation
+    local && (!options.auxiliary || options.projectInvestigation)
       ? materializeBuiltinSkills(options.agentDir)
       : undefined,
   ]);
@@ -55,12 +70,19 @@ export async function prepareAgentResources(options: AgentResourceOptions, local
     section("session_instructions", options.additionalSystemPrompt),
     section(
       "worktree_instructions",
-      worktree && worktreeSystemPrompt(worktree, options.worktreeLanding ?? "merge"),
+      worktree &&
+        worktreeSystemPrompt(
+          worktree,
+          cakeTools ? (options.worktreeLanding ?? "merge") : undefined,
+        ),
     ),
     section(
       "project_investigation",
       options.projectInvestigation
-        ? projectInvestigationSystemPrompt({ allowMutations: options.allowMutations ?? false })
+        ? projectInvestigationSystemPrompt({
+            allowMutations: options.allowMutations ?? false,
+            cakeTools,
+          })
         : undefined,
     ),
   ].filter(Boolean);

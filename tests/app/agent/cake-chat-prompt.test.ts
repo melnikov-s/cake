@@ -72,3 +72,12 @@ it.each([
   expect(prompt).not.toContain(other.trim());
   expect(prompt).not.toContain("{{");
 });
+
+it("omits worktrees.* landing for an agent without Cake tools", () => {
+  const prompt = worktreeSystemPrompt(
+    { worktreePath: "/trees/change", mainCheckoutPath: "/project", branch: "agent/change" },
+    undefined,
+  );
+  expect(prompt).toContain("/trees/change");
+  expect(prompt).not.toMatch(/worktrees\.|\{\{/);
+});

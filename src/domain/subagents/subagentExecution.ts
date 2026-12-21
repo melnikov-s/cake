@@ -56,6 +56,7 @@ import {
   forwardMessages,
   withInputReferences,
   withMessageReferences,
+  workerCakeTools,
 } from "./subagentTaskPreparation";
 import { checkpoint, mutateHandle, requireHandleById } from "./subagentHandleState";
 import {
@@ -69,7 +70,8 @@ import {
 } from "./subagentCompletion";
 import { expireWhenIdle } from "./subagentLifetime";
 const HANDLE_LIFETIME = "30 minutes";
-const systemPrompt = (task: SubagentTask) => subagentSystemPrompt(task.instructions);
+const systemPrompt = (task: SubagentTask, cakeTools: boolean) =>
+  subagentSystemPrompt(task.instructions, { cakeTools });
 
 export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
   handleId: SubagentHandleId,
@@ -326,6 +328,18 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
   const environment = yield* SubagentEnvironment;
   const sessions = yield* CakeSessionRuntimes;
   const application = yield* ApplicationState;
+  const cakeTools = yield* workerCakeTools(prepared.resolvedModel.integration);
+  // Forwarded refs are readable only through the cake tool, which this worker cannot call.
+  if (
+    !cakeTools &&
+    !restored &&
+    (prepared.input.inputRefs?.length || prepared.input.messageRefs?.length)
+  )
+    return yield* new SubagentError({
+      operation: "start",
+      message:
+        "This worker's integration cannot call Cake tools, so it cannot read inputRefs or messageRefs. Put the needed content in the task text instead.",
+    });
   const location = yield* environment.location(prepared.workingDirectory).pipe(asError("start"));
   const handleId = restored?.handleId ?? SubagentHandleId.make(crypto.randomUUID());
   const lazy =
@@ -385,20 +399,20 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
     const recipientSessionId = restored?.privateSessionId ?? crypto.randomUUID();
     if (prepared.initializeContext && !restored)
       yield* prepared.initializeContext(recipientSessionId);
-    const attachmentAccess = prepared.parent.attachments?.(
-      prepared.parent.parentSessionId,
-      recipientSessionId,
-    );
+    const attachmentAccess = cakeTools
+      ? prepared.parent.attachments?.(prepared.parent.parentSessionId, recipientSessionId)
+      : undefined;
     const inputReferences =
       restored?.inputReferences ??
       (yield* forwardInputs(attachmentAccess, prepared.input.inputRefs));
-    const messageAccess = prepared.parent.messages?.(recipientSessionId);
+    const messageAccess = cakeTools ? prepared.parent.messages?.(recipientSessionId) : undefined;
     const messageReferences = yield* forwardMessages(
       messageAccess,
       restored?.messageReferences ?? prepared.input.messageRefs,
     );
-    const tools =
-      attachmentAccess || messageAccess
+    const tools = !cakeTools
+      ? []
+      : attachmentAccess || messageAccess
         ? [...new Set([...prepared.tools, "cake"])]
         : prepared.tools;
     const persisted =
@@ -460,8 +474,8 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         isolatedSystemPrompt: prepared.input.projectPath
           ? undefined
           : prepared.parent.options.profile._tag === "CakeChatSession"
-            ? researchSystemPrompt({ allowMutations: prepared.input.allowMutations })
-            : systemPrompt(prepared.input),
+            ? researchSystemPrompt({ allowMutations: prepared.input.allowMutations, cakeTools })
+            : systemPrompt(prepared.input, cakeTools),
         requestUi: async () => undefined,
         fastMode: {
           get: () => prepared.input.fastMode,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   projectInvestigationSystemPrompt,
   researchSystemPrompt,
+  subagentSystemPrompt,
 } from "../../../src/services/agent/subagent-system-prompt";
 import mutationPolicy from "../../../src/services/agent/runtime/prompts/worker-mutations.md?raw";
 import investigationOnlyPolicy from "../../../src/services/agent/runtime/prompts/worker-investigation-only.md?raw";
@@ -18,5 +19,35 @@ describe.each([
     expect(text).toContain(selected.trim());
     expect(text).not.toContain(other.trim());
     expect(text).not.toContain("{{");
+  });
+});
+
+describe("worker prompts by Cake tool access", () => {
+  const prompts = (cakeTools?: boolean) => [
+    subagentSystemPrompt("Extra.", cakeTools === undefined ? undefined : { cakeTools }),
+    researchSystemPrompt({
+      allowMutations: false,
+      ...(cakeTools === undefined ? null : { cakeTools }),
+    }),
+    projectInvestigationSystemPrompt({
+      allowMutations: false,
+      ...(cakeTools === undefined ? null : { cakeTools }),
+    }),
+  ];
+
+  it("keeps message_parent and cake guidance by default", () => {
+    expect(prompts()).toEqual(prompts(true));
+    for (const text of prompts()) expect(text).toContain("message_parent");
+    expect(prompts()[0]).toContain(
+      "Handle only the assigned task. Use available tools. message_parent is for substantive blockers/questions, not acknowledgments.",
+    );
+  });
+
+  it("omits Cake-hosted tools for a tool-less integration", () => {
+    for (const text of prompts(false)) {
+      expect(text).not.toMatch(/message_parent|\bcake\b|\{\{/);
+      expect(text).toMatch(/blockers\/questions in (the|your) (final )?report/);
+    }
+    expect(prompts(false)[0]).toContain("Extra.");
   });
 });

@@ -33,6 +33,7 @@ import {
   type CakeSessionRuntimeAcquireOptions,
 } from "../../services/integrations/CakeSessionRuntimes";
 import { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
+import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import { SubagentEnvironment } from "../../services/subagents/SubagentEnvironment";
 import { subagentErrorMessage } from "./subagent-error-message";
 import { asSubagentError as asError } from "./subagent-error-message";
@@ -114,6 +115,20 @@ export const delegatedMessage = Effect.fn("Subagents.delegatedMessage")(function
       workingDirectory,
     },
   });
+});
+
+/**
+ * Whether a worker's integration receives Cake-hosted tools (message_parent, cake).
+ * Built-in Pi always does. An uninstalled integration cannot run tools either.
+ */
+export const workerCakeTools = Effect.fn("Subagents.workerCakeTools")(function* (
+  integration: string | undefined,
+) {
+  if (!integration) return true;
+  return yield* (yield* IntegrationRegistry).get(integration).pipe(
+    Effect.map((owner) => owner.capabilities?.tools === true),
+    Effect.catch(() => Effect.succeed(false)),
+  );
 });
 
 export const forwardInputs = Effect.fn("Subagents.forwardInputs")(function* (
