@@ -19,6 +19,7 @@ export class MessageReferencePreviewStore extends Store<{
   partId?: string;
   complete?: boolean;
   presentation?: "transcript";
+  sharedTodo?: { sessionId: string; scope: string; id: string };
 }> {
   expanded = false;
 
@@ -29,6 +30,7 @@ export class MessageReferencePreviewStore extends Store<{
       reference: this.props.reference,
       complete: true,
       presentation: this.props.presentation,
+      sharedTodo: this.props.sharedTodo,
     });
   }
 
@@ -57,18 +59,28 @@ export class MessageReferencePreviewStore extends Store<{
     const publicRef = parseSubagentLink(this.props.reference ?? "")?.messageId
       ? this.props.reference
       : undefined;
-    const value = await ClientContext.consume(this)!.sessionChats.inspect(
-      {
-        sessionId,
-        kind: "messages-read",
-        entryId,
-        offset,
-        maxChars: 20_000,
-        ...(this.props.presentation ? { presentation: this.props.presentation } : null),
-        ...(publicRef ? { ref: publicRef } : null),
-      },
-      { signal: this.signal },
-    );
+    const client = ClientContext.consume(this)!;
+    const value = this.props.sharedTodo
+      ? await client.projectTodos.focusSource(
+          {
+            ...this.props.sharedTodo,
+            ref: this.props.reference ?? messageReference(sessionId, entryId),
+            offset,
+          },
+          { signal: this.signal },
+        )
+      : await client.sessionChats.inspect(
+          {
+            sessionId,
+            kind: "messages-read",
+            entryId,
+            offset,
+            maxChars: 20_000,
+            ...(this.props.presentation ? { presentation: this.props.presentation } : null),
+            ...(publicRef ? { ref: publicRef } : null),
+          },
+          { signal: this.signal },
+        );
     const page = decodeMessageReadResult(value);
     if (
       page.message.ref !== (publicRef ?? messageReference(sessionId, entryId)) ||
@@ -82,6 +94,7 @@ export class MessageReferencePreviewStore extends Store<{
 
   /** Resolve against the producer, including sources absent from the viewer's catalog. */
   loadWorkspaceImage = async (path: string, signal: AbortSignal) => {
+    if (this.props.sharedTodo) throw new Error("Open the original to view its files");
     const sessionId = this.page?.message.sessionId;
     if (!sessionId) throw new Error("No original message is loaded");
     const client = ClientContext.consume(this)!;
@@ -98,6 +111,7 @@ export class MessageReferencePreviewStore extends Store<{
   };
 
   loadAttachmentImage = async (reference: string, signal: AbortSignal) => {
+    if (this.props.sharedTodo) throw new Error("Open the original to view its attachments");
     const target = parseSessionLink(reference);
     const sessionId = this.page?.message.sessionId;
     if (!sessionId || target?.sessionId !== sessionId || !target.attachmentId)
@@ -120,7 +134,10 @@ export class MessageReferencePreviewStore extends Store<{
 
   private async readCompleteText(current: MessageReadResult) {
     const { sessionId, entryId } = current.message;
-    let page = current.offset === 0 ? current : await this.readPage(sessionId, entryId, 0);
+    let page =
+      current.offset === 0 && !this.props.sharedTodo
+        ? current
+        : await this.readPage(sessionId, entryId, 0);
     const chunks = [page.text];
     while (page.nextOffset !== null) {
       if (page.nextOffset <= page.offset)

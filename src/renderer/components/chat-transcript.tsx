@@ -70,6 +70,7 @@ import {
 } from "../lib/transcript-presentation-rows";
 import { TaskSectionRail } from "./task-section-rail";
 import { TodoFocusSources } from "./todo-focus-sources";
+import { SharedTodoFocus } from "./shared-todo-focus";
 import { useFocusHistory } from "./use-focus-history";
 import { focusEntryId, todoMessageMatches } from "../lib/todo-message-matches";
 import { resultTodoOrigin, referenceTodoOrigin } from "../../utils/result-todo-origin";
@@ -139,7 +140,32 @@ function captureScrollPosition(
     : undefined;
 }
 
-export const ChatTranscript = observer(function ChatTranscript({
+export const ChatTranscript = observer(function ChatTranscript(
+  props: Parameters<typeof LocalChatTranscript>[0],
+) {
+  const visible = useContext(TranscriptVisibilityContext);
+  const todos = props.behavior?.todos;
+  const scope = todos?.sharedFocusScope;
+  const todo = todos?.focusedItems[0];
+  if (todos?.ownsConversation(props.store.id) && scope && todo)
+    return (
+      <SharedTodoFocus
+        key={JSON.stringify([props.store.id, scope, todo.id])}
+        store={props.store}
+        todos={todos}
+        scope={scope}
+        todo={todo}
+        behavior={props.behavior}
+        footer={props.footer}
+        errorOverride={props.error}
+        onBottomNavigationChange={props.onBottomNavigationChange}
+        visible={visible}
+      />
+    );
+  return <LocalChatTranscript {...props} />;
+});
+
+const LocalChatTranscript = observer(function LocalChatTranscript({
   store,
   behavior = defaultTranscriptBehavior,
   empty,

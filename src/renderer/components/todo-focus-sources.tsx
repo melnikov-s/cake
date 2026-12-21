@@ -25,22 +25,25 @@ export const TodoFocusSources = observer(function TodoFocusSources({
   sessionId,
   localEntries,
   checkingEarlier,
+  authorizedRefs,
   onOpenSourceLocation,
 }: {
   todos: ProjectTodosStore;
   sessionId: string;
-  localEntries: ReadonlySet<string>;
-  checkingEarlier: boolean;
+  localEntries?: ReadonlySet<string>;
+  checkingEarlier?: boolean;
+  authorizedRefs?: ReadonlySet<string>;
   onOpenSourceLocation?(location: SourceLocation): void;
 }) {
   const actions = useMarkdownLinkActions();
   const previews = new Map(todos.focusedSourcePreviews.map((store) => [store.key, store]));
   const links = todos.focusedSources
     .flatMap((link) => {
+      if (authorizedRefs && !authorizedRefs.has(link.ref)) return [];
       const target = parseSessionLink(link.ref);
       const entryId =
         target?.sessionId === sessionId && !target.attachmentId ? target.messageId : undefined;
-      if (entryId && localEntries.has(entryId)) return [];
+      if (entryId && localEntries?.has(entryId)) return [];
       const pending = Boolean(entryId && checkingEarlier);
       const preview = pending ? undefined : previews.get(link.ref);
       return [{ link, pending, preview }];

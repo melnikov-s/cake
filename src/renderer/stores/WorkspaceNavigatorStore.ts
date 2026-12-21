@@ -191,13 +191,10 @@ export class WorkspaceNavigatorStore extends Store<{
     return this.props.attachTodoContext(scope, id, name, text);
   }
 
-  /** Rows in the global list or beside a Project Session belong to their own Project Chat. */
+  /** Beside a Project Session, open the owning chat. In Cake Chat, keep Focus local. */
   openTodoOwner(scope: string, id: string, conversationId?: string) {
     const active = this.props.activeSessionId();
-    if (
-      !isCakeChatTodoScope(scope) &&
-      (conversationId === CAKE_CHAT_SESSION_ID || (active && active !== conversationId))
-    ) {
+    if (!isCakeChatTodoScope(scope) && active && active !== conversationId) {
       void this.props.openProjectTodo(scope, id);
       return true;
     }

@@ -39,6 +39,7 @@ import { anthropicCacheEstimate, durableCacheEvidence } from "./durable-cache-ev
 import { ChatMetadataDoc } from "./durable-chat-metadata";
 import { isDurableTranscriptEntry } from "./durable-chat-history";
 import { prepareTaskAttribution } from "./durable-task-attribution";
+import { withSharedTodoEvidence, type SharedTodoRecall } from "./durable-shared-todo-recall";
 import { observeTodoResponses, type AttachTodoResponse } from "./durable-todo-responses";
 import { durableInputPresentation } from "./durable-input-presentation";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
@@ -282,6 +283,7 @@ export async function openDurableChatEngine(
     todos?(): readonly ProjectTodo[];
     projectChat?: boolean;
     todoResponses?: { sessionId: string; attach: AttachTodoResponse };
+    sharedTodoEvidence?: SharedTodoRecall;
   } & (
     | { memory: DurableMemoryOptions; projectTopics?: never }
     | {
@@ -999,12 +1001,29 @@ export async function openDurableChatEngine(
           const requestedAt = now();
           await acknowledgeScheduledInputs(root, options.storage, requestedAt);
           const evidence = durableCacheEvidence(model.api);
+          const originalMessages = active.messages.map((message) =>
+            withoutDurableInputPresentation(message),
+          );
+          const messages = options.sharedTodoEvidence
+            ? await withSharedTodoEvidence({
+                root,
+                harness,
+                storage: options.storage,
+                messages: originalMessages,
+                entries: active.entries,
+                recall: options.sharedTodoEvidence,
+                signal,
+                fits: (candidate) => durableContextBreakdown(candidate).totalTokens < limit,
+              }).catch((error) => {
+                signal.throwIfAborted();
+                options.onReport(error);
+                return originalMessages;
+              })
+            : originalMessages;
           preparing = false;
           const source = options.models.streamSimple(
             model,
-            {
-              messages: active.messages.map((message) => withoutDurableInputPresentation(message)),
-            },
+            { messages },
             {
               ...streamOptions,
               maxTokens: reserve,

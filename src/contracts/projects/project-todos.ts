@@ -369,7 +369,12 @@ const ProjectTodoInputTitle = Schema.String.check(
   description: "Short task name, at most 80 characters.",
 });
 
+const agentTodoProject = Schema.optionalKey(
+  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
+);
+
 export const ProjectTodoCreate = Schema.Struct({
+  projectPath: agentTodoProject,
   remainingWork: ProjectTodo.fields.remainingWork,
   title: ProjectTodoInputTitle,
   description: ProjectTodo.fields.description,
@@ -427,6 +432,7 @@ export type ProjectTodoUserMutation = typeof ProjectTodoUserMutation.Type;
 
 export const ProjectTodoListInput = Schema.Struct({
   ...AgentListInput.fields,
+  projectPath: agentTodoProject,
   limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
   state: Schema.optionalKey(Schema.Literals(["open", "done", "all"])),
   category: Schema.optionalKey(Schema.Literals(["attention", "active", "snoozed", "done"])),

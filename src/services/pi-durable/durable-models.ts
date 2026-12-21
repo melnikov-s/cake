@@ -18,6 +18,7 @@ import {
 import { createCodexFastRouting } from "../pi/codex-fast-routing";
 import { durableModelFacade } from "./durable-model-facade";
 import type { RequestInspection } from "./request-inspection";
+import { hasSharedTodoQuotes } from "./durable-shared-todo-recall";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type { SessionReferenceControl } from "../../contracts/agent/cake-operation-options";
 import {
@@ -112,7 +113,9 @@ export function durableModels(
   const routeCodex = createCodexFastRouting();
   const streamSimple: Models["streamSimple"] = (model, context, options) => {
     const fast = fastMode();
-    const capture = inspection?.begin(sessionId, model, options, fast);
+    const capture = hasSharedTodoQuotes(context.messages)
+      ? undefined
+      : inspection?.begin(sessionId, model, options, fast);
     let observeResponse: ReturnType<typeof observeFastModeResponse> | undefined;
     return relay(
       async () =>
@@ -146,7 +149,9 @@ export function durableModels(
     );
   };
   const stream: Models["stream"] = (model, context, options) => {
-    const capture = inspection?.begin(sessionId, model, options);
+    const capture = hasSharedTodoQuotes(context.messages)
+      ? undefined
+      : inspection?.begin(sessionId, model, options);
     return relay(
       async () =>
         runtime.stream<Api>(model, await projectContext(context, options?.signal), {

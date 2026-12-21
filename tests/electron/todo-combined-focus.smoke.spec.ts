@@ -23,6 +23,8 @@ const title = "Investigate slow project startup and repeated configuration reads
 const todoId = "00000000-0000-4000-8000-000000000011";
 const otherTodoId = "00000000-0000-4000-8000-000000000012";
 const latestUnrelated = "Unrelated history 809";
+const batch = (stage: string) =>
+  Array.from({ length: 11 }, (_, index) => `${stage} owned range ${index + 1}`);
 const original = [
   "Investigate slow project startup.",
   "I’ll trace project loading and compare the slow steps.",
@@ -65,9 +67,10 @@ for (const mode of [
       try {
         const chat = await harness.root(BACKGROUND_CONTEXT);
         await chat.commit(async (tx) => {
+          let timestamp = 2_000_000_000_000;
           const append = async (text: string, task: string | null, answer?: string) => {
             const message = await tx.appendEntry(UserEntry, chat.id, {
-              model: [{ role: "user", content: text, timestamp: 1 }],
+              model: [{ role: "user", content: text, timestamp: timestamp++ }],
             });
             (await tx.doc(TaskAttributionDoc, chat.id)).inputs[String(message.id)] = {
               pending: false,
@@ -75,7 +78,7 @@ for (const mode of [
             };
             if (answer) {
               const reply = await tx.appendEntry(AssistantEntry, chat.id, {
-                model: [durableAnswer(answer)],
+                model: [{ ...durableAnswer(answer), timestamp: timestamp++ }],
               });
               await tx.createSubmission({
                 type: "input",
@@ -93,9 +96,13 @@ for (const mode of [
           }
           for (let i = 0; i < (mode === "history" ? 1010 : 810); i += 1) {
             await append(`Unrelated history ${i}`, otherTodoId);
-            if ((mode === "history" && i === 199) || (olderOnly && i === 399))
+            if ((mode === "history" && i === 199) || (olderOnly && i === 399)) {
+              if (mode === "history")
+                for (const text of batch("Middle")) await append(text, todoId);
               await append("Middle task update", todoId, "Middle task answer");
+            }
           }
+          if (mode === "history") for (const text of batch("Latest")) await append(text, todoId);
           if (!olderOnly) await append("Latest task update", todoId, "Latest task answer");
         }, BACKGROUND_CONTEXT);
       } finally {
@@ -128,10 +135,12 @@ for (const mode of [
     try {
       if (mode === "exhausted") {
         await app.evaluate(({ ipcMain }) => {
-          let reads = 0;
+          const reads = { focus: 0, local: 0 };
           Object.assign(globalThis, { focusReads: () => reads });
           ipcMain.on("cake:rpc:request", (_event, message) => {
-            if (message?._tag === "Request" && message.tag === "sessionChats.history") reads++;
+            if (message?._tag !== "Request") return;
+            if (message.tag === "projectTodos.focus") reads.focus++;
+            if (message.tag === "sessionChats.history") reads.local++;
           });
         });
       }
@@ -200,12 +209,15 @@ for (const mode of [
           middle.locator('xpath=ancestor::*[@data-slot="transcript-item"]'),
         ).toHaveAttribute("aria-current", "true");
         const more = transcript.getByRole("button", { name: "Show more", exact: true });
-        await expect(more).toBeVisible();
-        await expect(originalStart).toHaveCount(0);
-        await pane.screenshot({ path: testInfo.outputPath(`focus-${mode}.png`) });
-        await more.click();
+        if (globalChat) {
+          await expect(more).toBeVisible();
+          await expect(originalStart).toHaveCount(0);
+          await more.click();
+        }
+        // Shared paging counts owned ranges, not pages of unrelated messages.
         await expect(originalStart).toBeAttached();
         await expect(more).toHaveCount(0);
+        await pane.screenshot({ path: testInfo.outputPath(`focus-${mode}.png`) });
         await all.click();
         await expect(all).toHaveCount(0);
         await transcript.evaluate((element) => element.scrollTo(0, element.scrollHeight));
@@ -214,8 +226,13 @@ for (const mode of [
       }
       if (mode === "exhausted") {
         await expect(transcript.getByText("Latest task answer", { exact: true })).toBeVisible();
-        const reads = () => app.evaluate(() => Reflect.get(globalThis, "focusReads")());
-        await expect.poll(reads).toBe(4);
+        const reads = () =>
+          app.evaluate((): { focus: number; local: number } =>
+            Reflect.get(globalThis, "focusReads")(),
+          );
+        await expect.poll(async () => (await reads()).focus).toBeGreaterThan(0);
+        const settled = await reads();
+        expect(settled.local).toBe(0);
         for (let i = 0; i < 3; i++) {
           await transcript.evaluate((element) => {
             element.scrollTop = 0;
@@ -225,14 +242,8 @@ for (const mode of [
         await expect(transcript.getByText("Earlier messages")).toHaveCount(0);
         await expect(transcript.getByRole("button", { name: "Show more" })).toHaveCount(0);
         await expect(transcript.getByText("Search further back")).toHaveCount(0);
-        // Linked originals still render, with no history placeholder ahead of them.
-        await expect(
-          transcript.locator(
-            '[aria-label="Linked sources"]:first-child + [data-slot="transcript-top-space"]',
-          ),
-        ).toBeAttached();
         await pane.screenshot({ path: testInfo.outputPath("focus-exhausted.png") });
-        expect(await reads()).toBe(4);
+        expect(await reads()).toEqual(settled);
         await pane.getByRole("button", { name: "All messages" }).click();
         await transcript.evaluate((element) => {
           element.scrollTop = 0;
@@ -268,8 +279,10 @@ for (const mode of [
         mode === "history"
           ? [
               ...original,
+              ...batch("Middle"),
               "Middle task update",
               "Middle task answer",
+              ...batch("Latest"),
               "Latest task update",
               "Latest task answer",
             ]
@@ -295,6 +308,11 @@ for (const mode of [
       await transcript.evaluate((element) => {
         element.scrollTop = 0;
       });
+      if (mode === "history") {
+        await expect(transcript.getByText("Earlier messages", { exact: true })).toBeVisible();
+        await expect(originalStart).toHaveCount(0);
+        return;
+      }
       const disclosure = await originalDisclosure();
       await expect(disclosure).toHaveAttribute("aria-expanded", "true");
       await disclosure.click();

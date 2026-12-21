@@ -91,6 +91,15 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
     return createStore(CakeChatRegistryStore, {
       projectForChat: this.props.projectForChat,
       cakeChatTodos: this.props.cakeChatTodos,
+      sharedFocusRevision: (scope) =>
+        JSON.stringify(
+          this.props.catalog.sessions.flatMap((chat) =>
+            chat.sessionId === CAKE_CHAT_SESSION_ID ||
+            (chat.projectPath === scope && isProjectChatSessionId(chat.sessionId))
+              ? [[chat.sessionId, chat.running, chat.modifiedAt, chat.messageCount]]
+              : [],
+          ),
+        ),
       sessionModel: this.props.sessionModel,
       artifactModel: this.props.artifactModel,
       controlsModel: this.props.controlsModel,

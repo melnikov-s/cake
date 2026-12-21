@@ -10,10 +10,39 @@ import {
 } from "../../contracts/projects/project-todos";
 import { ProjectError } from "../../contracts/projects/project-error";
 import { AttentionActivation } from "../../contracts/projects/attention-activation";
+import {
+  MessageReadInput,
+  MessageReadResult,
+} from "../../contracts/conversations/message-reference";
+import {
+  SharedTodoPage,
+  SharedTodoPosition,
+} from "../../contracts/projects/shared-todo-conversation";
 
 const scope = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096));
 const pageIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const ProjectTodoRpc = RpcGroup.make(
+  Rpc.make("projectTodos.focus", {
+    payload: Schema.Struct({
+      sessionId: Schema.String,
+      scope,
+      id: ProjectTodo.fields.id,
+      before: Schema.optionalKey(SharedTodoPosition),
+    }),
+    success: SharedTodoPage,
+    error: ProjectError,
+  }),
+  Rpc.make("projectTodos.focusSource", {
+    payload: Schema.Struct({
+      sessionId: Schema.String,
+      scope,
+      id: ProjectTodo.fields.id,
+      ref: MessageReadInput.fields.ref,
+      offset: pageIndex,
+    }),
+    success: MessageReadResult,
+    error: ProjectError,
+  }),
   Rpc.make("projectTodos.archive", {
     payload: Schema.Struct({
       scope,

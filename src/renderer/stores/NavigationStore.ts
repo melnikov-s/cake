@@ -358,12 +358,14 @@ export class NavigationStore extends Store<{
     if (!(await this.openSession(sessionId)))
       throw new Error("Cake could not open the linked session");
     if (this.signal.aborted) return;
-    const projectMessageLink = Boolean(messageId && isProjectChatSessionId(sessionId));
+    const permanentMessageLink = Boolean(
+      messageId && (sessionId === CAKE_CHAT_SESSION_ID || isProjectChatSessionId(sessionId)),
+    );
     const stillOpeningLink = () =>
       !this.signal.aborted &&
       this.sessionLinkRevision === revision &&
       this.props.shell.activeConversation?.sessionId === sessionId;
-    if (projectMessageLink && !stillOpeningLink()) return;
+    if (permanentMessageLink && !stillOpeningLink()) return;
     const discussion = this.props.discussionNavigation().session(sessionId);
     if (discussion) {
       if (!messageId) return;
@@ -372,9 +374,10 @@ export class NavigationStore extends Store<{
       discussion.chatStore.transcriptInteraction.navigateToMessage(target.id);
       return;
     }
-    const session =
-      this.props.cakeChat().registry.find(sessionId) ?? this.props.registry.findSession(sessionId);
+    const cakeChat = this.props.cakeChat().registry.find(sessionId);
+    const session = cakeChat ?? this.props.registry.findSession(sessionId);
     session?.showPresentation("normal");
+    if (messageId) cakeChat?.todos.clearFocus();
     const conversation =
       session?.conversationSessionStore ??
       this.props.automationSessions().selectedSession?.conversationSessionStore;
@@ -388,7 +391,7 @@ export class NavigationStore extends Store<{
       !isCakeChatSessionId(sessionId) &&
       !session?.model.sessionFile &&
       !this.workbench.integrationUnavailable(sessionId);
-    if (session && (projectMessageLink || coldProjectSession)) {
+    if (session && (permanentMessageLink || coldProjectSession)) {
       const signal = AbortSignal.any([this.signal, session.signal]);
       const ready = await this.waitForLinkedTranscript(session.model, signal, stillOpeningLink);
       if (!ready || signal.aborted || !stillOpeningLink()) return;
@@ -396,7 +399,7 @@ export class NavigationStore extends Store<{
     let target = linkedMessageTarget(chat.parts, messageId);
     // Durable Project Chat projects a recent window, not the full original history.
     // Bring the original into the same transcript instead of opening the standalone reader.
-    const history = projectMessageLink ? chat.history : undefined;
+    const history = permanentMessageLink ? chat.history : undefined;
     while (!target && history?.hasMore) {
       if (!stillOpeningLink()) return;
       const advanced = await history.load();

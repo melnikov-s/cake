@@ -5,6 +5,7 @@ import {
 import type { ProjectChatSectionIndex } from "../../../contracts/cake-chats/project-chat-sections";
 import type { IntegrationHost } from "../../../integration-sdk";
 import type { ProjectTopicSources } from "../../pi-durable/project-topic-index";
+import type { SharedTodoRecall } from "../../pi-durable/durable-shared-todo-recall";
 import { createSubagentParentTool } from "../subagent-parent-tool";
 import { retiredSessionModel } from "./retired-session-model";
 import type {
@@ -236,6 +237,7 @@ export interface CakeSessionRuntimeOptions {
   >;
   /** Owning Project Chat only: permission-checked originals in its linked Project Sessions. */
   projectTopicSources?: ProjectTopicSources;
+  sharedTodoEvidence?: SharedTodoRecall;
   /** Replaces Pi's normal prompt and disables context-file loading for an isolated runtime. */
   isolatedSystemPrompt?: string;
   /** Explicit SDK tools available only to this runtime. */

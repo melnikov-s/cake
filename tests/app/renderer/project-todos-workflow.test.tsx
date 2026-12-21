@@ -8,7 +8,7 @@ import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { upsertProject } from "../../../src/domain/application/application";
 import * as projectTodos from "../../../src/domain/projects/projectTodos";
-import { projectTodoHandlers } from "../../../src/ipc/server/ProjectTodoHandlers";
+import { makeProjectTodoHandlers } from "../../../src/ipc/server/ProjectTodoHandlers";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
@@ -73,6 +73,11 @@ function todoSection(label: string) {
       Array.from(pane.querySelectorAll(selector)).filter(inSection),
   };
 }
+
+const projectTodoHandlers = makeProjectTodoHandlers({
+  agentDirectory: "/fixture/pi",
+  location: { workingDirectory: "/fixture", sessionDirectory: "/fixture/chat" },
+});
 
 const projectChat = `project-chat:${"a".repeat(64)}`;
 const todoRegions = () =>

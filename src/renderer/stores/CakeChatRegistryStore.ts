@@ -18,6 +18,7 @@ import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordin
 export interface CakeChatRegistryStoreProps {
   projectForChat?(sessionId: string): Project | undefined;
   cakeChatTodos?(): CakeChatTodoList;
+  sharedFocusRevision?(scope: string): string;
   sessionModel(sessionId: string): Conversation;
   artifactModel: ArtifactCatalog;
   controlsModel(sessionId: string): CakeChatControls;
@@ -51,6 +52,7 @@ export class CakeChatRegistryStore extends Store<CakeChatRegistryStoreProps> {
         sessionId,
         project: () => this.props.projectForChat?.(sessionId),
         cakeChatTodos: () => this.props.cakeChatTodos?.(),
+        sharedFocusRevision: this.props.sharedFocusRevision,
         model: this.props.sessionModel(sessionId),
         artifactModel: this.props.artifactModel,
         controls: this.props.controlsModel(sessionId),

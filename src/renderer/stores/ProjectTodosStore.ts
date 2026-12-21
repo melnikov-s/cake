@@ -1,4 +1,9 @@
 import { child, computed, createStore, observable, snapshot, Store } from "r-state-tree";
+import {
+  CAKE_CHAT_SESSION_ID,
+  isProjectChatSessionId,
+} from "../../contracts/cake-chats/cake-chat-identity";
+import type { SharedTodoPosition } from "../../contracts/projects/shared-todo-conversation";
 import type { TodoResultOrigin } from "../../contracts/cake-chats/project-chat-sections";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import { classifyProjectTodos, type ProjectTodoCategory } from "../lib/classify-project-todos";
@@ -110,6 +115,7 @@ function createResultIndexer() {
 
 export class ProjectTodosStore extends Store<{
   conversationId?: string;
+  sharedFocusRevision?(scope: string): string;
   topicConverted?(inputIds: readonly string[], todoId: string): void;
   list(): TodoListSource | undefined;
   /** Other authoritative lists shown only in global Cake Chat. */
@@ -135,6 +141,7 @@ export class ProjectTodosStore extends Store<{
   inspectedItemId: string | undefined;
   /** Window-local conversation; each submitted message captures its own owner. */
   focusedItemIds: string[] = [];
+  private focusedScope: string | undefined;
   /** One-shot explicit navigation, resolved against the committed transcript task sections. */
   transcriptFocusRequest: { todoId: string } | undefined;
   paneRequest: { id: string; scroll: "top" | "nearest" | "none"; focus: boolean } | undefined;
@@ -154,7 +161,13 @@ export class ProjectTodosStore extends Store<{
       () => this.focusedItems.map((item) => item.id).join(","),
       () => {
         this.transcriptSections = {};
-        if (this.focusedItemIds.length && !this.focusedItems.length && !this.value?.archiveRevision)
+        if (
+          this.focusedItemIds.length &&
+          !this.focusedItems.length &&
+          (!this.value?.archiveRevision ||
+            (this.focusedScope !== this.source?.scope &&
+              !this.allSources.some((source) => source.scope === this.focusedScope)))
+        )
           this.unavailable();
       },
     );
@@ -263,12 +276,30 @@ export class ProjectTodosStore extends Store<{
       source: () => this.source,
       kind: "ids",
       pinned: () => [
-        ...this.focusedItemIds,
+        ...(this.focusedScope === this.source?.scope ? this.focusedItemIds : []),
         ...(this.inspectedSnapshot ? [this.inspectedSnapshot.id] : []),
       ],
       missing: (ids) => {
         if (this.focusedItemIds.some((id) => ids.includes(id))) this.unavailable();
         if (this.inspectedItemId && ids.includes(this.inspectedItemId)) this.clearInspection();
+      },
+      failed: (message) => {
+        this.error = message;
+      },
+    });
+  }
+  @child
+  get focusedReferences(): TodoReferencesStore {
+    return createStore(TodoReferencesStore, {
+      key: this.focusedScope ?? "",
+      source: () =>
+        this.focusedScope === this.source?.scope
+          ? undefined
+          : this.allSources.find((source) => source.scope === this.focusedScope),
+      kind: "ids",
+      pinned: () => this.focusedItemIds,
+      missing: (ids) => {
+        if (ids.some((id) => this.focusedItemIds.includes(id))) this.unavailable();
       },
       failed: (message) => {
         this.error = message;
@@ -317,11 +348,19 @@ export class ProjectTodosStore extends Store<{
           items.push(item);
           displayed.add(item.id);
         }
-      if (scope === this.source?.scope && !this.query.trim() && this.filter === "all") {
+      if (
+        (scope === this.source?.scope || scope === this.focusedScope) &&
+        !this.query.trim() &&
+        this.filter === "all"
+      ) {
         const inspected =
+          scope === this.source?.scope &&
           this.inspectedItemId &&
           (this.transcriptTodos.get(this.inspectedItemId) ?? this.inspectedSnapshot);
-        for (const item of [...this.focusedItems, ...(inspected ? [inspected] : [])])
+        for (const item of [
+          ...(scope === this.focusedScope ? this.focusedItems : []),
+          ...(inspected ? [inspected] : []),
+        ])
           if (!displayed.has(item.id)) {
             items.push(item);
             displayed.add(item.id);
@@ -348,19 +387,53 @@ export class ProjectTodosStore extends Store<{
   private sourceFor(item: ProjectTodo) {
     const scope = this.archive.rows.find((row) => row.item === item)?.scope;
     if (scope) return this.allSources.find((source) => source.scope === scope);
-    if (
-      this.transcriptTodos.get(item.id) === item ||
-      this.selectedSnapshot === item ||
-      this.inspectedSnapshot === item
-    )
+    if (this.transcriptTodos.get(item.id) === item || this.inspectedSnapshot === item)
       return this.source;
+    if (this.selectedSnapshot === item || this.focusedReferences.items.includes(item))
+      return this.allSources.find((source) => source.scope === this.focusedScope);
     return this.paneSources.find((source) => source.owner.todos.items.includes(item));
+  }
+  get sharedFocusScope() {
+    const scope = this.focusedScope;
+    const sessionId = this.props.conversationId;
+    return scope &&
+      !isCakeChatTodoScope(scope) &&
+      (sessionId === CAKE_CHAT_SESSION_ID || (sessionId && isProjectChatSessionId(sessionId)))
+      ? scope
+      : undefined;
+  }
+  readSharedFocus(
+    scope: string,
+    id: string,
+    sessionId: string,
+    signal: AbortSignal,
+    before?: SharedTodoPosition,
+  ) {
+    return ClientContext.consume(this)!.projectTodos.focus(
+      { scope, id, sessionId, ...(before ? { before } : null) },
+      { signal },
+    );
+  }
+  get sharedFocusRevision() {
+    const scope = this.sharedFocusScope;
+    return scope ? this.props.sharedFocusRevision?.(scope) : undefined;
   }
   @computed
   get focusedItems() {
     // Rows also observe the authority revision here: snapshot reconciliation can
     // retain plain item identities while updating their content in place.
     if (this.focusedItemIds.length === 0) return [];
+    if (this.focusedScope !== this.source?.scope) {
+      const source = this.allSources.find(({ scope }) => scope === this.focusedScope);
+      if (!source) return [];
+      return this.focusedItemIds.flatMap(
+        (id) =>
+          source.owner.todos.items.find((item) => item.id === id) ??
+          this.focusedReferences.items.find((item) => item.id === id) ??
+          this.archive.rows.find((row) => row.scope === source.scope && row.item.id === id)?.item ??
+          (this.selectedSnapshot?.id === id ? [this.selectedSnapshot] : []),
+      );
+    }
     return this.focusedItemIds.flatMap(
       (id) =>
         this.transcriptTodos.get(id) ??
@@ -382,6 +455,10 @@ export class ProjectTodosStore extends Store<{
   }
   @child
   get focusedSourcePreviews(): MessageReferencePreviewStore[] {
+    const scope = this.sharedFocusScope;
+    const id = this.focusedItems[0]?.id;
+    const sessionId = this.props.conversationId;
+    const sharedTodo = scope && id && sessionId ? { scope, id, sessionId } : undefined;
     return this.focusedSources.flatMap(({ ref }) => {
       const target = parseSessionLink(ref);
       const reference =
@@ -394,8 +471,9 @@ export class ProjectTodosStore extends Store<{
         ? [
             createStore(MessageReferencePreviewStore, {
               key: ref,
-              reference,
+              reference: sharedTodo ? ref : reference,
               presentation: "transcript",
+              sharedTodo,
             }),
           ]
         : [];
@@ -774,14 +852,15 @@ export class ProjectTodosStore extends Store<{
     }
     const workspace = WorkspaceNavigatorContext.consume(this);
     if (workspace?.openTodoOwner(source.scope, item.id, this.props.conversationId)) return;
-    this.selectConversation(item.id, item);
+    this.selectConversation(item.id, item, source.scope);
   }
-  selectConversation(id: string, row?: ProjectTodo) {
-    const item = this.transcriptTodos.get(id) ?? row;
+  selectConversation(id: string, row?: ProjectTodo, scope = this.source?.scope) {
+    const item = row ?? this.transcriptTodos.get(id);
     this.clearInspection();
     if (!item && this.value?.archiveRevision) {
       // An aggregate archive row opened its Project Chat. Demand this ID there,
       // not a page from the owner's archive.
+      this.focusedScope = scope;
       this.focusedItemIds = [id];
       this.selectedSnapshot = undefined;
       this.transcriptFocusRequest = { todoId: id };
@@ -793,6 +872,7 @@ export class ProjectTodosStore extends Store<{
     }
     // Projection reconciliation may reuse the vacated array slot for a different task.
     this.selectedSnapshot = { ...item };
+    this.focusedScope = scope;
     this.focusedItemIds = [item.id];
     this.transcriptFocusRequest = { todoId: item.id };
     // Focus is first within its project, not necessarily first in the aggregate pane.
@@ -800,7 +880,11 @@ export class ProjectTodosStore extends Store<{
   }
   leaveConversation(item: ProjectTodo) {
     if (!this.isFocused(item.id)) return;
-    if (item.state === "done" && !this.archive.expanded) {
+    if (
+      item.state === "done" &&
+      this.focusedScope === this.source?.scope &&
+      !this.archive.expanded
+    ) {
       this.inspectedItemId = item.id;
       this.inspectedSnapshot = item;
     }
@@ -814,6 +898,7 @@ export class ProjectTodosStore extends Store<{
   }
   clearFocus() {
     this.focusedItemIds = [];
+    this.focusedScope = undefined;
     this.selectedSnapshot = undefined;
     this.completeTranscriptFocusRequest();
   }

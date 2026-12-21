@@ -27,6 +27,7 @@ import {
 } from "../../../../src/services/pi-durable/durable-chat-history";
 import { createDurableCakeChatRuntime } from "../../../../src/services/pi-durable/durable-chat-runtime";
 import { TaskAttributionDoc } from "../../../../src/services/pi-durable/durable-task-attribution";
+import { readSharedTodoEvidence } from "../../../../src/services/pi-durable/durable-shared-todo";
 import { durableAnswer, durableModels } from "../../../fixtures/durable-chat";
 
 const A = "00000000-0000-4000-8000-000000000001";
@@ -134,6 +135,20 @@ it("recovers legacy Focus from more than 200 Pi admissions across pages and reop
       expect(
         (await harness.snapshot(TaskAttributionDoc, root.id, context))?.generations,
       ).toBeUndefined();
+      const shared = await readSharedTodoEvidence(
+        harness,
+        storage,
+        sessionId,
+        todo(A),
+        new AbortController().signal,
+      );
+      expect(shared.map((item) => item.text)).toEqual([
+        "A1",
+        "Reply to A1",
+        "Mixed A",
+        "A2",
+        "Reply to A2",
+      ]);
       const scan = vi.spyOn(storage, "scanSubmissions");
       const receipts = observeDurableAnswerReceipts(harness, root, storage);
       const page = (cursor?: string) =>

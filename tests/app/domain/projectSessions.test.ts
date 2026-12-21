@@ -85,7 +85,7 @@ import type { SubagentRecord } from "../../../src/services/storage/SubagentStora
 import { initialize as recoverPrivateWorkers } from "../../../src/domain/subagents/subagentRecovery";
 import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
 import { projectSessionHandlers } from "../../../src/ipc/server/ProjectSessionHandlers";
-import { projectTodoHandlers } from "../../../src/ipc/server/ProjectTodoHandlers";
+import { makeProjectTodoHandlers } from "../../../src/ipc/server/ProjectTodoHandlers";
 import { DiscussionSessionEnvironment } from "../../../src/services/discussion-sessions/DiscussionSessionEnvironment";
 import * as projectTodos from "../../../src/domain/projects/projectTodos";
 import * as projectTodoAssociations from "../../../src/domain/projects/projectTodoAssociations";
@@ -179,6 +179,11 @@ import { fakePiModels } from "../../helpers/fakes/piModels";
 import { fakeProjectAccess } from "../../helpers/fakes/projectAccess";
 import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequestCoordinator";
 import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
+
+const projectTodoHandlers = makeProjectTodoHandlers({
+  agentDirectory: "/fixture/pi",
+  location: { workingDirectory: "/fixture", sessionDirectory: "/fixture/chat" },
+});
 
 const snapshot: ConversationSnapshot = {
   workspacePath: "/project",

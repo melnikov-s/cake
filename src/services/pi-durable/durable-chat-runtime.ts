@@ -107,6 +107,7 @@ import {
 } from "./durable-archive-recall";
 
 import { createDurableProjectTopics, projectTopicInstructions } from "./durable-project-topics";
+import { sharedTodoInstructions, sharedTodoSearchTool } from "./durable-shared-todo-recall";
 import { durableChatDatabase } from "./durable-chat-location";
 import { createDurableChatCatalog } from "./durable-chat-catalog";
 import { coordinatorSystemPrompt } from "./coordinator-system-prompt";
@@ -222,6 +223,7 @@ export async function createDurableCakeChatRuntime(
           : TASK_ATTRIBUTION_INSTRUCTIONS
         : TOPIC_ONLY_INSTRUCTIONS,
       projectChat && !scope ? projectTopicInstructions : "",
+      options.sharedTodoEvidence && !scope ? sharedTodoInstructions : "",
       projectChat && options.createTopicTodo && options.cakeChatTodos && !scope
         ? [
             PROJECT_WORK_INSTRUCTIONS,
@@ -395,13 +397,18 @@ export async function createDurableCakeChatRuntime(
             envelope.command !== "messages.read"
           )
             await assertRecommendationReadOnly(engine.root, engine.harness, storage);
+          const creatingShared =
+            sessionId === CAKE_CHAT_SESSION_ID &&
+            envelope.command === "todos.create" &&
+            typeof envelope.input?.projectPath === "string";
           const work =
-            projectChat &&
             options.cakeChatTodos &&
             envelope.command &&
-            ["todos.create", "sessions.create", "sessions.fork", "subagents.start"].includes(
-              envelope.command,
-            )
+            (creatingShared ||
+              (projectChat &&
+                ["todos.create", "sessions.create", "sessions.fork", "subagents.start"].includes(
+                  envelope.command,
+                )))
               ? await prepareProjectWork(
                   engine.root,
                   engine.harness,
@@ -429,10 +436,16 @@ export async function createDurableCakeChatRuntime(
           });
           // A committed mutation must not appear to fail (and be retried)
           // because its presentation metadata could not be written.
-          if (work && !signal.aborted)
+          if (work && !signal.aborted) {
+            const lookup = options.lookupCakeChatTodos;
             await work
-              .bind(result.json, envelope.input?.todoId)
+              .bind(
+                result.json,
+                envelope.input?.todoId,
+                creatingShared && lookup ? (id) => lookup([id], signal) : undefined,
+              )
               .catch((error) => diagnostics.push(String(error)));
+          }
           return { output: result.content, details: copyJson(result.details) };
         },
       );
@@ -573,6 +586,7 @@ export async function createDurableCakeChatRuntime(
     }),
     ...localTools.active,
     ...(projectTopics?.tools ?? []),
+    ...(options.sharedTodoEvidence ? [sharedTodoSearchTool(() => engine.root)] : []),
     createCakeChatMcpTool(mcp),
   ];
   const registeredTools: ToolRegistration[] = [...tools, ...localTools.inactive];
@@ -695,6 +709,7 @@ export async function createDurableCakeChatRuntime(
     onInputConsumed: options.onCakeChatInputConsumed,
     todos: options.cakeChatTodos,
     projectChat,
+    sharedTodoEvidence: options.sharedTodoEvidence,
     todoResponses: options.onCakeChatTodoResponse
       ? { sessionId, attach: options.onCakeChatTodoResponse }
       : undefined,
@@ -899,7 +914,12 @@ export async function createDurableCakeChatRuntime(
     const opened = projectChat ? openedTodo(internal) : undefined;
     const taskContext =
       selected !== undefined
-        ? submittedTaskContext(selected, todoItems)
+        ? submittedTaskContext(
+            selected,
+            selected && options.lookupCakeChatTodos
+              ? await options.lookupCakeChatTodos([selected], new AbortController().signal)
+              : todoItems,
+          )
         : opened
           ? { todoId: opened.todoId, first: true, ...(id ? { openedTurnId: id } : null) }
           : attributable && todoItems

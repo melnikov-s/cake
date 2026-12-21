@@ -15,6 +15,9 @@ import type {
 import { ChatMetadataDoc } from "./durable-chat-metadata";
 import { readDurableOriginalPage } from "./durable-chat-history";
 import { durableChatDatabase } from "./durable-chat-location";
+import type { ProjectTodo } from "../../contracts/projects/project-todos";
+import type { SharedTodoPosition } from "../../contracts/projects/shared-todo-conversation";
+import { readSharedTodoRanges, readSharedTodoEvidence } from "./durable-shared-todo";
 
 /** Read through the SDK owner's existing connection without acquiring another storage
  * writer for migrations or checkpointing the active database on every inspection. */
@@ -25,6 +28,17 @@ export function createDurableChatCatalog(
   sessionId = CAKE_CHAT_SESSION_ID,
 ) {
   return {
+    todoRanges(
+      todo: ProjectTodo,
+      signal: AbortSignal,
+      before: SharedTodoPosition | undefined,
+      limit: number,
+    ) {
+      return readSharedTodoRanges(session, storage, sessionId, todo, signal, before, limit);
+    },
+    todoEvidence(todo: ProjectTodo, signal: AbortSignal) {
+      return readSharedTodoEvidence(session, storage, sessionId, todo, signal);
+    },
     async summary(): Promise<PiSessionSummary> {
       const metadata = await session.snapshot(
         ChatMetadataDoc,
@@ -64,10 +78,9 @@ export function createDurableChatCatalog(
 
 /** Readers use the SDK's document kernel, not a Harness: discovery cannot create a
  * conversation, load providers, resume tasks, or run scheduler recovery cleanup. */
-async function read<A>(
+export async function readDurableRoot<A>(
   directory: string,
-  sessionId: string,
-  evaluate: (catalog: ReturnType<typeof createDurableChatCatalog>) => Promise<A>,
+  evaluate: (session: Session, storage: Storage) => Promise<A>,
 ): Promise<A | undefined> {
   const path = durableChatDatabase(directory);
   try {
@@ -80,7 +93,7 @@ async function read<A>(
   const session = createSession(storage);
   try {
     if (!(await storage.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))) return undefined;
-    return await evaluate(createDurableChatCatalog(directory, session, storage, sessionId));
+    return await evaluate(session, storage);
   } finally {
     await session.close(BACKGROUND_CONTEXT);
   }
@@ -90,12 +103,16 @@ export function readDurableChatSummary(
   directory: string,
   sessionId = CAKE_CHAT_SESSION_ID,
 ): Promise<PiSessionSummary | undefined> {
-  return read(directory, sessionId, (catalog) => catalog.summary());
+  return readDurableRoot(directory, (session, storage) =>
+    createDurableChatCatalog(directory, session, storage, sessionId).summary(),
+  );
 }
 
 export function readDurableChatPreview(
   directory: string,
   sessionId = CAKE_CHAT_SESSION_ID,
 ): Promise<PiSessionPreview | undefined> {
-  return read(directory, sessionId, (catalog) => catalog.preview());
+  return readDurableRoot(directory, (session, storage) =>
+    createDurableChatCatalog(directory, session, storage, sessionId).preview(),
+  );
 }

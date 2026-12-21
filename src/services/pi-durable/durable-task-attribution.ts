@@ -188,7 +188,11 @@ export async function prepareProjectWork(
         ...(todoId && command === "sessions.create" && !args.todoId ? { todoId } : null),
       };
     },
-    async bind(result: unknown, requestedId?: unknown) {
+    async bind(
+      result: unknown,
+      requestedId?: unknown,
+      resolveCreated?: (id: string) => Promise<readonly ProjectTodo[]>,
+    ) {
       if (todoId || !result || typeof result !== "object" || ("ok" in result && !result.ok)) return;
       const id =
         command === "todos.create" && "id" in result
@@ -198,7 +202,11 @@ export async function prepareProjectWork(
             : requestedId;
       const sessionId =
         command === "sessions.create" && "sessionId" in result ? result.sessionId : undefined;
-      const matching = todos().filter(
+      const items =
+        command === "todos.create" && typeof id === "string" && resolveCreated
+          ? await resolveCreated(id)
+          : todos();
+      const matching = items.filter(
         (todo) =>
           todo.state === "open" &&
           (id

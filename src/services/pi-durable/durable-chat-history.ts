@@ -97,12 +97,14 @@ export async function readTaskRanges(
   const activeIds: string[] = [];
   for (const id of run?.inputs ?? []) {
     const input = await tx.submission(id);
-    if (
-      input?.conversationId === conversationId &&
-      input.type === "input" &&
-      input.status === "placed"
-    )
-      activeIds.push(String(input.entry));
+    if (input?.conversationId !== conversationId || input.status !== "placed") continue;
+    if (input.type === "input") activeIds.push(String(input.entry));
+    else if (input.type === "continue" && run?.inputs.length === 1) {
+      // A continue has no placed entry. Recovery can record an exact original on
+      // this generation; never borrow an input from an earlier run or a mixed set.
+      const owned = attribution.generations?.[String(run.taskId)];
+      if (owned?.length === 1 && owned[0]) activeIds.push(owned[0]);
+    }
   }
   return {
     attribution,

@@ -21,6 +21,13 @@ import {
   cakeChatSideChatParentId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import type { RequestInspection } from "./request-inspection";
+import type { ProjectTodo } from "../../contracts/projects/project-todos";
+import type {
+  SharedTodoPosition,
+  SharedTodoRange,
+} from "../../contracts/projects/shared-todo-conversation";
+import type { SharedTodoEvidence } from "./durable-shared-todo";
+import { createDurableChatCatalog, readDurableRoot } from "./durable-chat-catalog";
 
 import { durableChatDatabase } from "./durable-chat-location";
 import { createRequestInspectionHistory } from "./request-inspection";
@@ -73,6 +80,18 @@ export class CakeChatDurable extends Context.Service<
     readonly inspectSideChat: (
       sessionId: string,
     ) => Effect.Effect<PiSessionPreview | undefined, DurableChatError>;
+    readonly todoRanges: (
+      directory: string,
+      sessionId: string,
+      todo: ProjectTodo,
+      before: SharedTodoPosition | undefined,
+      limit: number,
+    ) => Effect.Effect<readonly SharedTodoRange[], DurableChatError>;
+    readonly todoEvidence: (
+      directory: string,
+      sessionId: string,
+      todo: ProjectTodo,
+    ) => Effect.Effect<readonly SharedTodoEvidence[], DurableChatError>;
     readonly catalogEntry: (
       directory: string,
       sessionId?: string,
@@ -84,7 +103,7 @@ export class CakeChatDurable extends Context.Service<
   }
 >()("cake/services/pi-durable/CakeChatDurable") {}
 
-const operation = <A>(name: string, evaluate: () => Promise<A>) =>
+const operation = <A>(name: string, evaluate: (signal: AbortSignal) => Promise<A>) =>
   Effect.tryPromise({
     try: evaluate,
     catch: (error) =>
@@ -119,7 +138,35 @@ export const makeCakeChatDurableLive = (
       const runtime = live.get(sessionId);
       return runtime?.sessionFile === durableChatDatabase(directory) ? runtime.catalog : undefined;
     };
+    const readCatalog = async <A>(
+      directory: string,
+      sessionId: string,
+      read: (source: ReturnType<typeof createDurableChatCatalog>) => Promise<A>,
+    ) => {
+      const current = catalog(directory, sessionId);
+      return current
+        ? read(current)
+        : readDurableRoot(directory, (session, storage) =>
+            read(createDurableChatCatalog(directory, session, storage, sessionId)),
+          );
+    };
     return CakeChatDurable.of({
+      todoRanges: (directory, sessionId, todo, before, limit) =>
+        operation(
+          "todoRanges",
+          async (signal) =>
+            (await readCatalog(directory, sessionId, (source) =>
+              source.todoRanges(todo, signal, before, limit),
+            )) ?? [],
+        ),
+      todoEvidence: (directory, sessionId, todo) =>
+        operation(
+          "todoEvidence",
+          async (signal) =>
+            (await readCatalog(directory, sessionId, (source) =>
+              source.todoEvidence(todo, signal),
+            )) ?? [],
+        ),
       assistantContext: (context, connectionId) =>
         operation("assistantContext", async () => {
           const runtime = live.get(SESSION_ASSISTANT_ID);

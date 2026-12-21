@@ -57,6 +57,8 @@ import { inputRefsSchema } from "../../contracts/conversations/task-input";
 import { toJsonValue } from "../../utils/to-json-value";
 import { forwardTaskInputControl, safeCoordinatorProjection } from "./taskInputControls";
 import { accessibleTopicSessions, readProjectTopicSource } from "./projectTopicSources";
+import * as sharedTodos from "./sharedTodoConversation";
+import { ProjectError } from "../../contracts/projects/project-error";
 import type { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
@@ -436,8 +438,27 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           : Effect.succeed(result ?? null);
       }),
     );
-  /** Project Chat edits its Project's to-do list; global Cake Chat keeps its own list. */
+  /** Global defaults to its own list; a registered project path selects its canonical list. */
   const todoScope = project?.path ?? CAKE_CHAT_TODO_SCOPE;
+  const globalPermanent = target.sessionId === CAKE_CHAT_SESSION_ID && !sideChatSessionId;
+  const scopedTodoList = Effect.fn("CakeChats.scopedTodoList")(function* (path?: string) {
+    if (path === undefined && !owningProjectChat) return todoScope;
+    const requested = path ?? todoScope;
+    if (
+      (!globalPermanent && !owningProjectChat) ||
+      !(yield* sharedTodos.allowedTodoProject(target.sessionId, requested))
+    )
+      return yield* new ProjectError({
+        operation: "todoScope",
+        message: "Project to-do list is not available in this chat",
+      });
+    return requested;
+  });
+  const listOwningTodo = Effect.fn("CakeChats.listOwningTodo")(function* (id: string) {
+    if (globalPermanent && !(yield* projectTodos.lookup(todoScope, [id])).length)
+      return (yield* sharedTodos.findSharedTodo(target.sessionId, id))?.scope ?? todoScope;
+    return yield* scopedTodoList();
+  });
   const modelPresets = () => cakeModelCatalog(application.snapshot());
   const getRuntimeOptions = () => runtimeOptions;
   const browserRequest = async (
@@ -702,7 +723,30 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               : (application.snapshot().cakeChatTodos?.items ?? []),
       lookupCakeChatTodos: companion
         ? undefined
-        : (ids, signal) => run(projectTodos.lookup(todoScope, ids), { signal }),
+        : (ids, signal) =>
+            run(
+              globalPermanent || owningProjectChat
+                ? Effect.forEach(ids, (id) =>
+                    sharedTodos.lookupChatTodo(target.sessionId, id),
+                  ).pipe(Effect.map((items) => items.flatMap((item) => (item ? [item] : []))))
+                : projectTodos.lookup(todoScope, ids),
+              { signal },
+            ),
+      sharedTodoEvidence:
+        (owningProjectChat || globalPermanent) &&
+        Option.isSome(durable) &&
+        Option.isSome(chatConfiguration)
+          ? (id, query, recentCounterpartOnly, signal) =>
+              run(
+                sharedTodos
+                  .evidence(target.sessionId, id, query, recentCounterpartOnly)
+                  .pipe(
+                    Effect.provideService(CakeChatDurable, durable.value),
+                    Effect.provideService(CakeChatConfiguration, chatConfiguration.value),
+                  ),
+                { signal },
+              )
+          : undefined,
       onCakeChatTodoResponse:
         companion || sideChatSessionId
           ? undefined
@@ -902,14 +946,47 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               .pipe(Effect.map(({ selectedId }) => ({ selectedId }))),
             { signal },
           ),
-        list: (input, signal) => run(projectTodoAssociations.list(todoScope, input), { signal }),
-        read: (id, signal) => run(projectTodoAssociations.read(todoScope, id), { signal }),
+        list: (input, signal) =>
+          run(
+            scopedTodoList(input.projectPath).pipe(
+              Effect.flatMap((scope) => projectTodoAssociations.list(scope, input)),
+            ),
+            { signal },
+          ),
+        read: (id, signal) =>
+          run(
+            listOwningTodo(id).pipe(
+              Effect.flatMap((scope) => projectTodoAssociations.read(scope, id)),
+            ),
+            { signal },
+          ),
         create: (input, signal) =>
-          run(projectTodoAssociations.create(todoScope, input), { signal }),
+          run(
+            scopedTodoList(input.projectPath).pipe(
+              Effect.flatMap((scope) => projectTodoAssociations.create(scope, input)),
+            ),
+            { signal },
+          ),
         update: (input, signal) =>
-          run(projectTodoAssociations.update(todoScope, input), { signal }),
+          run(
+            listOwningTodo(input.id).pipe(
+              Effect.flatMap((scope) => projectTodoAssociations.update(scope, input)),
+            ),
+            { signal },
+          ),
         updateMany: (input, signal) =>
-          run(projectTodoAssociations.updateMany(todoScope, input), { signal }),
+          run(
+            Effect.gen(function* () {
+              const scopes = new Set(yield* Effect.forEach(input, ({ id }) => listOwningTodo(id)));
+              if (scopes.size !== 1)
+                return yield* new ProjectError({
+                  operation: "todoScope",
+                  message: "An atomic to-do update must belong to one list",
+                });
+              return yield* projectTodoAssociations.updateMany([...scopes][0] ?? todoScope, input);
+            }),
+            { signal },
+          ),
       },
       projectChatInstructions: {
         get: (input, signal) => run(projectChatInstructions.get(input, project?.path), { signal }),

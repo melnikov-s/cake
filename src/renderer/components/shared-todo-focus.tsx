@@ -1,0 +1,286 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { observer } from "r-state-tree/react";
+import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import { messageReference } from "../../contracts/conversations/message-reference";
+import type { SharedTodoPage } from "../../contracts/projects/shared-todo-conversation";
+import type { ProjectTodo } from "../../contracts/projects/project-todos";
+import { groupTranscriptParts } from "../../utils/chat-transcript-items";
+import type { ChatStore } from "../stores/ChatStore";
+import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
+import { describeError } from "../lib/error-details";
+import { MarkdownLink } from "./ai-elements/markdown";
+import { ChatTranscriptItem } from "./chat-transcript-item";
+import { ChatTranscriptFooter, footerNoticeKey } from "./chat-transcript-footer";
+import type { TranscriptBottomNavigation } from "./chat-transcript";
+import { ConversationMarkdownProvider } from "./conversation-markdown-provider";
+import type { ChatTranscriptBehavior, CanonicalTranscriptBehavior } from "./chat-message";
+import { Button } from "./ui/button";
+import { Callout } from "./ui/callout";
+import { LoadingState } from "./ui/loading-state";
+import { TodoFocusSources } from "./todo-focus-sources";
+
+export const SharedTodoFocus = observer(function SharedTodoFocus({
+  store,
+  todos,
+  todo,
+  scope,
+  behavior,
+  footer,
+  errorOverride,
+  onBottomNavigationChange,
+  visible,
+}: {
+  store: ChatStore;
+  todos: ProjectTodosStore;
+  todo: ProjectTodo;
+  scope: string;
+  behavior?: ChatTranscriptBehavior;
+  footer?: ReactNode;
+  errorOverride?: { message: string; details?: string; title?: string };
+  onBottomNavigationChange?(navigation: TranscriptBottomNavigation | undefined): void;
+  visible: boolean;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const [openingSelection, setOpeningSelection] = useState<string>();
+  const [atEnd, setAtEnd] = useState(true);
+  const [pages, setPages] = useState<SharedTodoPage[]>([]);
+  const [depth, setDepth] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string>();
+  const [retry, setRetry] = useState(0);
+  const revision = todos.sharedFocusRevision;
+  const streaming = store.streaming;
+  const reportedError = errorOverride ?? store.error;
+  const errorKey = reportedError?.message ? footerNoticeKey(reportedError) : undefined;
+  useEffect(() => store.observeFooterNotice(errorKey), [store, errorKey]);
+  const footerError =
+    errorKey && store.dismissedFooterNotice !== errorKey && reportedError
+      ? { ...reportedError, onDismiss: () => store.dismissFooterNotice(errorKey) }
+      : undefined;
+  useLayoutEffect(() => (visible ? store.retainTranscript() : undefined), [store, visible]);
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    if (!visible || !node || !content.current) return;
+    const resize = new ResizeObserver(() => {
+      if (following.current) node.scrollTop = node.scrollHeight;
+    });
+    resize.observe(content.current);
+    resize.observe(node);
+    return () => resize.disconnect();
+  }, [visible]);
+  const enterRequest = store.transcriptInteraction.composerEnterRequestRevision;
+  useLayoutEffect(() => {
+    following.current = true;
+    setAtEnd(true);
+    setOpeningSelection(undefined);
+  }, [enterRequest]);
+  useEffect(() => {
+    if (!visible || atEnd) return;
+    onBottomNavigationChange?.({
+      conversationId: store.id,
+      jumpToBottom() {
+        following.current = true;
+        setAtEnd(true);
+        const node = scroller.current;
+        if (node) {
+          node.scrollTop = node.scrollHeight;
+          node.focus({ preventScroll: true });
+        }
+      },
+    });
+    return () => onBottomNavigationChange?.(undefined);
+  }, [atEnd, onBottomNavigationChange, store.id, visible]);
+  useEffect(() => {
+    if (!visible) return;
+    const request = new AbortController();
+    setLoading(true);
+    setError(undefined);
+    void (async () => {
+      const next = [];
+      let before;
+      for (let index = 0; index < depth; index++) {
+        const page = await todos.readSharedFocus(scope, todo.id, store.id, request.signal, before);
+        next.push(page);
+        before = page.before ?? undefined;
+        if (!before) break;
+      }
+      if (!request.signal.aborted) setPages(next);
+    })()
+      .catch((cause: unknown) => {
+        if (request.signal.aborted) return;
+        // Never keep a stale authorized page after a failed revalidation.
+        setPages([]);
+        setError(describeError(cause).message);
+      })
+      .finally(() => {
+        if (!request.signal.aborted) setLoading(false);
+      });
+    return () => request.abort();
+  }, [depth, retry, revision, scope, store.id, streaming, todo.id, todo.revision, todos, visible]);
+  const ranges = pages.toReversed().flatMap((page) => page.ranges);
+  const committed = new Set(
+    ranges
+      .filter(({ position }) => position.sessionId === store.id)
+      .flatMap(({ parts }) => parts.map((part) => part.id)),
+  );
+  const active = pages.length
+    ? store.parts.filter(
+        (part) =>
+          part.taskFocus?.active && part.taskFocus.todoId === todo.id && !committed.has(part.id),
+      )
+    : [];
+  const local: CanonicalTranscriptBehavior = { ...behavior, store, hideTodoAssociations: true };
+  const visibleParts = <T extends { kind: string }>(parts: readonly T[]) =>
+    store.hideThinking ? parts.filter((part) => part.kind !== "reasoning") : parts;
+  const live = groupTranscriptParts(visibleParts(active));
+  const rangeKey = (sessionId: string, entryId: number) => `${sessionId}:${entryId}`;
+  const request = todos.transcriptFocusRequest;
+  useLayoutEffect(() => {
+    if (!request || !pages.length) return;
+    const newest = pages[0]?.ranges.at(-1);
+    const original = newest && newest.parts.findLast((part) => part.kind === "text");
+    if (newest && original) {
+      const sessionId = newest.position.sessionId;
+      const part = sessionId === store.id ? original.id : `${sessionId}:${original.id}`;
+      setOpeningSelection(`${rangeKey(sessionId, newest.position.entryId)}:${part}`);
+    }
+    todos.completeTranscriptFocusRequest();
+  }, [pages, request, store.id, todos]);
+  let rowIndex = 0;
+  const draw = (
+    items: ReturnType<typeof groupTranscriptParts>,
+    source: CanonicalTranscriptBehavior,
+    origin: string,
+  ) =>
+    items.map((item) => (
+      <ChatTranscriptItem
+        key={item.id}
+        itemKey={item.id}
+        item={item}
+        index={rowIndex++}
+        arriving={false}
+        errorFollowsUser={false}
+        selected={openingSelection === `${origin}:${item.id}`}
+        behavior={source}
+        loadingStartedAt={undefined}
+        loadingLabel={undefined}
+      />
+    ));
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    if (node && following.current) node.scrollTop = node.scrollHeight;
+  });
+  return (
+    <ConversationMarkdownProvider
+      workspacePath={scope}
+      projectPath={scope}
+      stateSessionId={store.id}
+    >
+      <div
+        ref={scroller}
+        tabIndex={-1}
+        role="region"
+        aria-label="Conversation"
+        data-slot="shared-todo-focus"
+        className="transcript isolate @container/transcript h-full min-h-0 min-w-0 overflow-x-hidden overflow-y-auto outline-none"
+        onScroll={() => {
+          const node = scroller.current;
+          if (!node) return;
+          following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
+          setAtEnd(following.current);
+        }}
+      >
+        <div
+          ref={content}
+          className="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-6 ps-9 max-[620px]:pe-4 in-[.chat-layout-compact]:pe-3"
+        >
+          {pages.at(-1)?.before && (
+            <div className="grid justify-items-center py-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={loading}
+                onClick={() => {
+                  following.current = false;
+                  setDepth(depth + 1);
+                }}
+              >
+                Show more
+              </Button>
+            </div>
+          )}
+          {error && (
+            <div className="mx-auto max-w-3xl py-4">
+              <Callout variant="error">{error}</Callout>
+              <Button variant="ghost" size="sm" onClick={() => setRetry(retry + 1)}>
+                Retry loading messages
+              </Button>
+            </div>
+          )}
+          {loading && !pages.length && (
+            <div className="mx-auto max-w-3xl py-4">
+              <LoadingState label="Loading to-do messages" />
+            </div>
+          )}
+          {Boolean(pages[0]?.linkedRefs.length) && (
+            <div className="mx-auto w-full max-w-3xl py-4">
+              <TodoFocusSources
+                todos={todos}
+                sessionId={store.id}
+                authorizedRefs={new Set(pages[0]?.linkedRefs)}
+                onOpenSourceLocation={behavior?.openSourceLocation}
+              />
+            </div>
+          )}
+          {!loading && !error && !ranges.length && !live.length && !pages[0]?.linkedRefs.length && (
+            <p className="mx-auto max-w-3xl py-4 text-sm text-muted-foreground">
+              No messages yet for this to-do.
+            </p>
+          )}
+          {ranges.map(({ position, parts }) => {
+            const source =
+              position.sessionId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat";
+            const remote = position.sessionId !== store.id;
+            const sourceBehavior: CanonicalTranscriptBehavior = remote
+              ? {
+                  store,
+                  messageReferenceSessionId: position.sessionId,
+                  workspacePath: scope,
+                  plainText: true,
+                  hideTodoAssociations: true,
+                }
+              : local;
+            const rows = groupTranscriptParts(
+              visibleParts(parts).map((part) =>
+                remote ? { ...part, id: `${position.sessionId}:${part.id}` } : part,
+              ),
+            );
+            return (
+              <section
+                key={`${position.sessionId}:${position.entryId}`}
+                aria-label={source}
+                data-slot="shared-todo-range"
+                className="min-w-0"
+              >
+                <header className="mx-auto mb-2 w-full max-w-3xl border-t border-hairline pt-2 text-xs text-muted-foreground">
+                  <MarkdownLink
+                    href={messageReference(position.sessionId, String(position.entryId))}
+                    presentation="text"
+                    showSessionPurpose={false}
+                  >
+                    {source}
+                  </MarkdownLink>
+                </header>
+                {draw(rows, sourceBehavior, rangeKey(position.sessionId, position.entryId))}
+              </section>
+            );
+          })}
+          {live.length > 0 && draw(live, local, "live")}
+          <ChatTranscriptFooter footer={footer} error={footerError} />
+        </div>
+      </div>
+    </ConversationMarkdownProvider>
+  );
+});

@@ -74,54 +74,46 @@ function renderFocus(item: ProjectTodo, client: RendererStoreFixtureOptions["cli
 
 afterEach(cleanup);
 
-it("opens Focus directly on a distant tagged turn after the initial Project Chat projection", async () => {
+it("opens directly on the shared range without replacing or advancing the local transcript", async () => {
   const old = message("Distant tagged update", todoId);
-  const finalPage = Promise.withResolvers<{ parts: UiPart[] }>();
-  const history = vi.fn<Client["sessionChats"]["history"]>(async ({ cursor }) => {
-    if (cursor === "7") return finalPage.promise;
-    return { parts: [message(`Unrelated page ${cursor}`)], cursor: String(Number(cursor) + 1) };
-  });
-  using f = renderFocus(task(), { sessionChats: { history } });
-  const { model, todos, conversationSessionStore } = f.session;
+  const finalPage = Promise.withResolvers<Awaited<ReturnType<Client["projectTodos"]["focus"]>>>();
+  const focus = vi.fn<Client["projectTodos"]["focus"]>(() => finalPage.promise);
+  const history = vi.fn<Client["sessionChats"]["history"]>();
+  using f = renderFocus(task(), { projectTodos: { focus }, sessionChats: { history } });
+  const { model, todos } = f.session;
   act(() => {
     model.lifecycleObserved = true;
     todos.selectConversation(todoId);
   });
-  expect(screen.getByText("Loading messages…")).toBeDefined();
-  expect(screen.queryByText("No messages tagged to this to-do.")).toBeNull();
+  expect(screen.getByText("Loading to-do messages")).toBeDefined();
+  expect(screen.queryByText("No messages yet for this to-do.")).toBeNull();
   act(() => {
     model.transcriptCurrent = true;
     model.historyCursor = "1";
     applyPartUpdate(model.parts, message("Recent unrelated turn"), projectChatId);
   });
-  expect(screen.getByText("Checking earlier messages…")).toBeDefined();
   expect(model.earlierParts).toHaveLength(0);
-  await act(async () => finalPage.resolve({ parts: [old] }));
+  await act(async () =>
+    finalPage.resolve({
+      ranges: [{ position: { sessionId: projectChatId, entryId: 1, timestamp: 1 }, parts: [old] }],
+      before: null,
+      linkedRefs: [],
+    }),
+  );
   expect(await screen.findByText("Distant tagged update")).toBeDefined();
-  expect(history.mock.calls.map(([request]) => request.cursor)).toEqual([
-    "1",
-    "2",
-    "3",
-    "4",
-    "5",
-    "6",
-    "7",
-    "4",
-    "5",
-    "6",
-  ]);
-  expect(conversationSessionStore.chatStore.transcriptInteraction.selectedMessageId).toBe(old.id);
-  expect(screen.queryByText(/^Unrelated page |^Recent unrelated turn$/)).toBeNull();
+  expect(focus).toHaveBeenCalled();
+  for (const [request] of focus.mock.calls)
+    expect(request).toEqual({ sessionId: projectChatId, scope: "/cake", id: todoId });
+  expect(history).not.toHaveBeenCalled();
+  expect(screen.queryByText("Recent unrelated turn")).toBeNull();
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   act(() => todos.clearFocus());
-  expect(model.uiParts.map((part) => part.id)).toEqual([
-    old.id,
-    ...[6, 5, 4, 3, 2, 1].map((i) => `Unrelated page ${i}`),
-    "Recent unrelated turn",
-  ]);
+  expect(screen.getAllByText("Recent unrelated turn").length).toBeGreaterThan(0);
+  expect(model.uiParts.map((part) => part.id)).toEqual(["Recent unrelated turn"]);
+  expect(model.historyCursor).toBe("1");
 });
 
-it("loads the beginning of a sliced range without showing neighboring work or loading a separate range", async () => {
+it("renders the complete shared range and its worklog before paging to a separate older range", async () => {
   const range = { inputIds: ["a-input"], todoId };
   const tool = (id: string, taskFocus: UiPart["taskFocus"]): UiPart => ({
     id,
@@ -138,13 +130,6 @@ it("loads the beginning of a sliced range without showing neighboring work or lo
     ...message("Earlier separate range"),
     taskFocus: { inputIds: ["previous-a"], todoId },
   };
-  const history = vi.fn<Client["sessionChats"]["history"]>(async ({ cursor }) =>
-    cursor === "sliced"
-      ? { parts: [input, own, foreign], cursor: "previous" }
-      : { parts: [previous] },
-  );
-  using f = renderFocus(task(), { sessionChats: { history } });
-  const { model, todos } = f.session;
   const reply: UiPart = {
     id: "a-reply",
     kind: "text",
@@ -153,9 +138,20 @@ it("loads the beginning of a sliced range without showing neighboring work or lo
     status: "complete",
     taskFocus: range,
   };
+  const position = { sessionId: projectChatId, entryId: 2, timestamp: 2 };
+  const focus = vi.fn<Client["projectTodos"]["focus"]>(async ({ before }) =>
+    before
+      ? {
+          ranges: [{ position: { ...position, entryId: 1, timestamp: 1 }, parts: [previous] }],
+          before: null,
+          linkedRefs: [],
+        }
+      : { ranges: [{ position, parts: [input, own, reply] }], before: position, linkedRefs: [] },
+  );
+  using f = renderFocus(task(), { projectTodos: { focus } });
+  const { model, todos } = f.session;
   act(() => {
-    model.historyCursor = "sliced";
-    applyPartUpdate(model.parts, reply, projectChatId);
+    applyPartUpdate(model.parts, foreign, projectChatId);
     todos.selectConversation(todoId);
   });
   expect(await screen.findByText("First prompt in the sliced range")).toBeDefined();
@@ -163,17 +159,42 @@ it("loads the beginning of a sliced range without showing neighboring work or lo
   await userEvent.setup().click(log.querySelector("summary")!);
   expect(log.querySelector('[data-part-id="owned_lookup"]')).not.toBeNull();
   expect(log.querySelector('[data-part-id="unrelated_lookup"]')).toBeNull();
+  const resumed: UiPart = {
+    ...reply,
+    id: "resumed",
+    text: "Recovered live reply",
+    status: "streaming",
+    taskFocus: { ...range, active: true },
+  };
+  act(() => {
+    applyPartUpdate(model.parts, resumed, projectChatId);
+    applyPartUpdate(
+      model.parts,
+      { ...resumed, id: "unknown", text: "Unproven live reply", taskFocus: { inputIds: [] } },
+      projectChatId,
+    );
+  });
+  expect(screen.getByText("Recovered live reply")).toBeDefined();
+  expect(screen.queryByText("Unproven live reply")).toBeNull();
   expect(screen.queryByText("Earlier separate range")).toBeNull();
   await userEvent.setup().click(await screen.findByRole("button", { name: "Show more" }));
   expect(await screen.findByText("Earlier separate range")).toBeDefined();
+  expect(focus.mock.calls.at(-1)?.[0].before).toEqual(position);
+  expect(model.uiParts.map((part) => part.id)).toEqual([foreign.id, "resumed", "unknown"]);
 });
 
 it.each(["readable", "denied", "wrong original"] as const)(
   "keeps a source-only Focus exact and navigable when the original is %s",
   async (outcome) => {
-    const request = Promise.withResolvers<Awaited<ReturnType<Client["sessionChats"]["inspect"]>>>();
-    const inspect = vi.fn<Client["sessionChats"]["inspect"]>(() => request.promise);
-    using f = renderFocus(task([source]), { sessionChats: { inspect } });
+    const request =
+      Promise.withResolvers<Awaited<ReturnType<Client["projectTodos"]["focusSource"]>>>();
+    const focusSource = vi.fn<Client["projectTodos"]["focusSource"]>(() => request.promise);
+    using f = renderFocus(task([source]), {
+      projectTodos: {
+        focus: async () => ({ ranges: [], before: null, linkedRefs: [ref] }),
+        focusSource,
+      },
+    });
     const originalText = "The linked original contains the baseline revisions.";
     const wrongText = "An unrelated message should never appear.";
     const local = message("Unrelated Project Chat message");
@@ -181,19 +202,12 @@ it.each(["readable", "denied", "wrong original"] as const)(
       applyPartUpdate(f.session.model.parts, local, projectChatId);
       f.session.todos.selectConversation(todoId);
     });
-    const linked = within(screen.getByRole("region", { name: "Linked sources" }));
+    const linked = within(await screen.findByRole("region", { name: "Linked sources" }));
     const open = linked.getByRole("link", { name: `Open source: ${title}` });
     expect(open.getAttribute("href")).toBe(ref);
     expect(linked.getByText("Loading original message")).toBeDefined();
-    expect(inspect.mock.calls.map(([target]) => target)).toEqual([
-      {
-        sessionId: sourceSession,
-        kind: "messages-read",
-        entryId,
-        offset: 0,
-        maxChars: 20_000,
-        presentation: "transcript",
-      },
+    expect(focusSource.mock.calls.map(([target]) => target)).toEqual([
+      { sessionId: projectChatId, scope: "/cake", id: todoId, ref, offset: 0 },
     ]);
     await act(async () => {
       if (outcome === "denied") request.reject(new Error("Source access denied"));
@@ -229,7 +243,7 @@ it.each(["readable", "denied", "wrong original"] as const)(
       expect(linked.queryByText(originalText)).toBeNull();
       expect(linked.queryByText(wrongText)).toBeNull();
     }
-    expect(screen.queryByText("No messages tagged to this to-do.")).toBeNull();
+    expect(screen.queryByText("No messages yet for this to-do.")).toBeNull();
     expect(screen.queryByText(local.id)).toBeNull();
     await userEvent.setup().click(open);
     expect(f.openSession).toHaveBeenCalledExactlyOnceWith(sourceSession, entryId);

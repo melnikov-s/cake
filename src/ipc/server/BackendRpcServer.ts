@@ -37,7 +37,7 @@ import { piSettingsHandlers } from "./PiSettingsHandlers";
 import { providerAuthHandlers } from "./ProviderAuthHandlers";
 import { projectSessionHandlers } from "./ProjectSessionHandlers";
 import { projectCanvasHandlers } from "./ProjectCanvasHandlers";
-import { projectTodoHandlers } from "./ProjectTodoHandlers";
+import { makeProjectTodoHandlers } from "./ProjectTodoHandlers";
 import { projectWorkflowHandlers } from "./ProjectWorkflowHandlers";
 import { scheduledMessageHandlers } from "./ScheduledMessageHandlers";
 import { savedDraftHandlers } from "./SavedDraftHandlers";
@@ -95,7 +95,9 @@ export const makeBackendRpcHandlersLive = (
       integrationPluginsHandlers,
     ),
     ProjectSessionRpc.middleware(RendererConnectionMiddleware).toLayer(projectSessionHandlers),
-    ProjectTodoRpc.middleware(RendererConnectionMiddleware).toLayer(projectTodoHandlers),
+    ProjectTodoRpc.middleware(RendererConnectionMiddleware).toLayer(
+      makeProjectTodoHandlers(cakeChatConfiguration),
+    ),
     DiscussionRpc.middleware(RendererConnectionMiddleware).toLayer(discussionHandlers),
     CakeChatRpc.middleware(RendererConnectionMiddleware).toLayer(
       makeCakeChatHandlers(cakeChatConfiguration),

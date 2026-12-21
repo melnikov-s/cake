@@ -130,9 +130,12 @@ shows that conversation and assigns new messages to it until the user switches o
 messages. The sticky to-do title also opens that conversation; choosing the selected row again
 returns to All messages. The row chevron controls details independently. Focus shows the
 complete conversation ranges assigned to that to-do, with the same visible work logs and
-live replies as All messages. Separate ranges keep their original order. Linked originals
-appear before the discussion with a link back to the source, never the neighboring turns
-from another session.
+live replies as All messages. For a project-owned to-do, Focus stays in the chat that opened it. Cake Chat and
+its owning Project Chat show the same paged ranges in chronological order, with a
+source link on each range. All messages returns to that chat's own transcript.
+Explicit original links may contribute exact history, never nearby turns or a whole
+chat. Shared agent recall reads the same authorized dialogue as quoted evidence;
+it does not import a transcript or grant access to other chats.
 A genuine subject change starts a topic whether or not it has a linked to-do.
 Follow-ups stay under the same heading. Topic detection uses the normal reply;
 it does not create or assign a to-do. Project and global Cake Chat, their native

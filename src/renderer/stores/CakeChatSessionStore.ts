@@ -44,6 +44,7 @@ import { MessageCommentsStore } from "./MessageCommentsStore";
 import { ConversationModeContext, conversationModeTarget } from "./ConversationModeStore";
 
 export interface CakeChatSessionStoreProps {
+  sharedFocusRevision?(scope: string): string;
   sessionId: string;
   project?(): Project | undefined;
   /** Global Cake Chat's own to-do list; only the global chat uses it. */
@@ -201,6 +202,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
   get todos(): ProjectTodosStore {
     return createStore(ProjectTodosStore, {
       conversationId: this.sessionId,
+      sharedFocusRevision: this.props.sharedFocusRevision,
       topicConverted: (inputIds, todoId) => {
         // Durable refreshes the live page. Earlier originals are a window-local projection.
         const converted = new Set(inputIds);

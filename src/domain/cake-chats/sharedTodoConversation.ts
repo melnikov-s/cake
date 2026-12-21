@@ -1,0 +1,254 @@
+import { Effect } from "effect";
+import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import { CAKE_CHAT_TODO_SCOPE, type ProjectTodo } from "../../contracts/projects/project-todos";
+import { ProjectError } from "../../contracts/projects/project-error";
+import { parseSessionLink } from "../../contracts/conversations/message-reference";
+import type { ProjectTodoAssociation } from "../../contracts/projects/project-todos";
+import { accessibleTopicSessions } from "./projectTopicSources";
+import { read as readMessage } from "../conversations/messageReferences";
+import {
+  compareSharedTodoPosition,
+  type SharedTodoPosition,
+} from "../../contracts/projects/shared-todo-conversation";
+import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
+import { ProjectAccess } from "../../services/projects/ProjectAccess";
+import { ApplicationState } from "../../services/storage/ApplicationState";
+import { projectChatSessionId, projectLocation } from "./cakeChatLocations";
+import { lookup } from "../projects/projectTodos";
+
+const denied = () =>
+  new ProjectError({
+    operation: "sharedTodoConversation",
+    message: "Project to-do is not available in this chat",
+  });
+
+export const allowedTodoProject = Effect.fn("SharedTodo.allowedProject")(function* (
+  caller: string,
+  scope: string,
+) {
+  if (caller !== CAKE_CHAT_SESSION_ID && caller !== projectChatSessionId(scope)) return false;
+  return (
+    (yield* ApplicationState).snapshot().projects.some((project) => project.path === scope) &&
+    (yield* (yield* ProjectAccess).isAllowed(scope))
+  );
+});
+
+/** Resolve the canonical list, never infer project ownership from a message/title/session link. */
+export const findSharedTodo = Effect.fn("SharedTodo.find")(function* (
+  caller: string,
+  id: string,
+  scope?: string,
+) {
+  const projects = (yield* ApplicationState).snapshot().projects;
+  const requested =
+    scope ??
+    (caller === CAKE_CHAT_SESSION_ID
+      ? undefined
+      : projects.find((project) => projectChatSessionId(project.path) === caller)?.path);
+  if (requested === undefined && caller !== CAKE_CHAT_SESSION_ID) return;
+  if (requested !== undefined && !(yield* allowedTodoProject(caller, requested))) return;
+  // Attribution receipts predate this feature and carry a UUID, not a list path. An
+  // ambiguous legacy UUID (even in a list the caller cannot read) grants nothing.
+  if ((yield* lookup(CAKE_CHAT_TODO_SCOPE, [id])).length) return;
+  let match: { scope: string; todo: ProjectTodo } | undefined;
+  for (const project of projects) {
+    const [todo] = yield* lookup(project.path, [id]);
+    if (!todo) continue;
+    if (match) return;
+    match = { scope: project.path, todo };
+  }
+  if (
+    match &&
+    (requested === undefined || requested === match.scope) &&
+    (yield* allowedTodoProject(caller, match.scope))
+  )
+    return match;
+});
+
+export const lookupChatTodo = Effect.fn("SharedTodo.lookupForChat")(function* (
+  caller: string,
+  id: string,
+) {
+  if (caller === CAKE_CHAT_SESSION_ID) {
+    const [local] = yield* lookup(CAKE_CHAT_TODO_SCOPE, [id]);
+    if (local) return local;
+  }
+  return (yield* findSharedTodo(caller, id))?.todo;
+});
+
+const sources = (scope: string, configuration: CakeChatConfiguration["Service"]) => [
+  { sessionId: CAKE_CHAT_SESSION_ID, directory: configuration.location.sessionDirectory },
+  {
+    sessionId: projectChatSessionId(scope),
+    directory: projectLocation(configuration.location, scope).sessionDirectory,
+  },
+];
+
+const wrapSourceError = (cause: { message: string }) =>
+  new ProjectError({ operation: "sharedTodoConversation", message: cause.message });
+
+export const focus = Effect.fn("SharedTodo.focus")(function* (
+  caller: string,
+  scope: string,
+  id: string,
+  configuration: CakeChatConfiguration["Service"],
+  before?: SharedTodoPosition,
+) {
+  const match = yield* findSharedTodo(caller, id, scope);
+  if (!match) return yield* denied();
+  const durable = yield* CakeChatDurable;
+  const size = 12;
+  const results = yield* Effect.forEach(
+    sources(scope, configuration),
+    ({ sessionId, directory }) =>
+      durable.todoRanges(directory, sessionId, match.todo, before, size + 1),
+    { concurrency: 2 },
+  ).pipe(Effect.mapError(wrapSourceError));
+  // A removed project or changed link must not publish a page in flight.
+  const current = yield* findSharedTodo(caller, id, scope);
+  if (!current || current.todo.revision !== match.todo.revision) return yield* denied();
+  const sorted = results.flat().sort((a, b) => compareSharedTodoPosition(b.position, a.position));
+  const ranges = sorted.slice(0, size).reverse();
+  return { ranges, before: sorted.length > size ? (ranges[0]?.position ?? null) : null };
+});
+
+const linkedOriginals = (links: readonly ProjectTodoAssociation[]) =>
+  links.flatMap((link) => {
+    if (link.kind !== "source") return [];
+    const target = parseSessionLink(link.ref);
+    return target?.messageId && !target.attachmentId
+      ? [{ ref: link.ref, sessionId: target.sessionId, entryId: target.messageId }]
+      : [];
+  });
+
+/** Preserve existing exact Project Session links as source cards, not ranges. The
+ * project-topic authority already excludes Side Chats, private workers and other projects. */
+const focusLinkedSources = Effect.fn("SharedTodo.linkedSources")(function* (
+  scope: string,
+  todo: ProjectTodo,
+) {
+  const links = linkedOriginals(todo.associations).filter(
+    (link) =>
+      link.sessionId !== CAKE_CHAT_SESSION_ID && link.sessionId !== projectChatSessionId(scope),
+  );
+  if (!links.length) return [];
+  const accessible = new Set(
+    yield* accessibleTopicSessions(scope, [...new Set(links.map((link) => link.sessionId))]).pipe(
+      Effect.mapError(wrapSourceError),
+    ),
+  );
+  return links.filter((link) => accessible.has(link.sessionId)).map((link) => link.ref);
+});
+
+export const focusPage = Effect.fn("SharedTodo.focusPage")(function* (
+  caller: string,
+  scope: string,
+  id: string,
+  configuration: CakeChatConfiguration["Service"],
+  before?: SharedTodoPosition,
+) {
+  const match = yield* findSharedTodo(caller, id, scope);
+  if (!match) return yield* denied();
+  const { page, linkedRefs } = yield* Effect.all(
+    {
+      page: focus(caller, scope, id, configuration, before),
+      linkedRefs: focusLinkedSources(scope, match.todo),
+    },
+    { concurrency: 2 },
+  );
+  const current = yield* findSharedTodo(caller, id, scope);
+  if (!current || current.todo.revision !== match.todo.revision) return yield* denied();
+  return { ...page, linkedRefs };
+});
+
+export const readFocusSource = Effect.fn("SharedTodo.readLinkedSource")(function* (
+  caller: string,
+  scope: string,
+  id: string,
+  ref: string,
+  offset: number,
+) {
+  const match = yield* findSharedTodo(caller, id, scope);
+  const link = match && linkedOriginals(match.todo.associations).find((link) => link.ref === ref);
+  if (
+    !match ||
+    !link ||
+    !(yield* accessibleTopicSessions(scope, [link.sessionId]).pipe(
+      Effect.mapError(wrapSourceError),
+    )).includes(link.sessionId)
+  )
+    return yield* denied();
+  const page = yield* readMessage({
+    ref,
+    offset,
+    maxChars: 20_000,
+    presentation: "transcript",
+  }).pipe(Effect.mapError(wrapSourceError));
+  const current = yield* findSharedTodo(caller, id, scope);
+  if (
+    !current ||
+    current.todo.revision !== match.todo.revision ||
+    page.message.sessionId !== link.sessionId ||
+    page.message.entryId !== link.entryId
+  )
+    return yield* denied();
+  // Exact text is not permission to read referenced files or input attachments.
+  return { ...page, message: { ...page.message, inputRefs: [], hasImages: false } };
+});
+
+const terms = (text: string) =>
+  [...new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])].filter((term) => term.length > 2);
+const stopwords = new Set(
+  "the and are was were with for from what when where which who how that this previous about you can did does have had been would should could our what remind please tell".split(
+    " ",
+  ),
+);
+
+export const evidence = Effect.fn("SharedTodo.evidence")(function* (
+  caller: string,
+  id: string,
+  query: string,
+  recentCounterpartOnly: boolean,
+) {
+  const match = yield* findSharedTodo(caller, id);
+  if (!match) return;
+  const configuration = yield* CakeChatConfiguration;
+  const durable = yield* CakeChatDurable;
+  const results = yield* Effect.forEach(
+    sources(match.scope, configuration).filter(
+      ({ sessionId }) => !recentCounterpartOnly || caller !== sessionId,
+    ),
+    ({ sessionId, directory }) => durable.todoEvidence(directory, sessionId, match.todo),
+    { concurrency: 2 },
+  ).pipe(Effect.mapError(wrapSourceError));
+  const current = yield* findSharedTodo(caller, id, match.scope);
+  if (!current || current.todo.revision !== match.todo.revision) return;
+  const words = terms(query)
+    .filter((term) => !stopwords.has(term))
+    .slice(0, 24);
+  const items = results
+    .flat()
+    .flatMap((item) => {
+      const body = item.text.toLowerCase();
+      const offsets = words.map((word) => body.indexOf(word)).filter((offset) => offset >= 0);
+      if (words.length && !offsets.length && !recentCounterpartOnly) return [];
+      const start = offsets.length ? Math.max(0, Math.min(...offsets) - 180) : 0;
+      return [{ item, score: offsets.length, start }];
+    })
+    .sort(
+      (a, b) => b.score - a.score || compareSharedTodoPosition(b.item.position, a.item.position),
+    )
+    .slice(0, 5);
+  return {
+    todoId: id,
+    title: match.todo.title.slice(0, 300),
+    evidence: items.map(({ item, start }) => ({
+      ref: item.ref,
+      source: item.position.sessionId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat",
+      role: item.role,
+      timestamp: item.position.timestamp,
+      excerpt: item.text.slice(start, start + 900),
+    })),
+  };
+});

@@ -129,11 +129,33 @@ for (const global of [false, true]) {
     const mutations: ProjectTodoUserMutation[] = [];
     const history = todoArchive(() => todos.items);
     const project = () => ({ ...projectRecord({ path: "/cake" }), todos: activeProjection(todos) });
+    const parts = [
+      user("casual", null),
+      answer("casual-answer"),
+      user("a1", a),
+      image("a1-shot"),
+      answer("a1-answer"),
+      user("b1", b),
+      image("b1-shot"),
+      image("b1-detail"),
+      answer("b1-answer"),
+      user("a2", a),
+      answer("a2-answer"),
+    ];
     using fixture = createRendererStoreFixture({
       projects: [global ? projectRecord({ path: "/cake" }) : project()],
       client: {
         projectTodos: {
           ...history,
+          focus: async ({ id }) => ({
+            ranges: parts.flatMap((part, index) =>
+              part.kind === "text" && part.taskTodoId === id
+                ? [{ position: { sessionId, entryId: index + 1, timestamp: index }, parts: [part] }]
+                : [],
+            ),
+            before: null,
+            linkedRefs: [],
+          }),
           mutateUser: async ({ mutation }) => {
             mutations.push(mutation);
             throw new Error("View focus must not mutate to-dos");
@@ -152,19 +174,6 @@ for (const global of [false, true]) {
     });
     const session = fixture.root.cakeChatCollectionStore.registry.load(sessionId);
     const store = session.todos;
-    const parts = [
-      user("casual", null),
-      answer("casual-answer"),
-      user("a1", a),
-      image("a1-shot"),
-      answer("a1-answer"),
-      user("b1", b),
-      image("b1-shot"),
-      image("b1-detail"),
-      answer("b1-answer"),
-      user("a2", a),
-      answer("a2-answer"),
-    ];
     parts.forEach((part) => applyPartUpdate(session.model.parts, part, sessionId));
     store.open();
     const view = render(
@@ -210,13 +219,14 @@ for (const global of [false, true]) {
       await u.click(headingA()[0]!);
       expect(expanded()).toEqual(["false", "true", "true"]);
       await u.click(panel.getByRole("button", { name: "Task B" }));
-      expect(transcript.getByText("b1")).toBeDefined();
+      expect(await transcript.findByText("b1")).toBeDefined();
       expect(transcript.queryByText("a1")).toBeNull();
       expect(transcript.queryByText("casual-answer")).toBeNull();
       expect(transcript.queryByText("b1-answer")).toBeNull();
       expect(transcript.queryByRole("img", { name: "b1-shot.png" })).toBeNull();
       await u.click(panel.getByRole("button", { name: "Task A" }));
       // The selection bar alone titles focus: no duplicate heading or status row.
+      await transcript.findByText("a1");
       expect(transcript.queryByRole("button", { name: headingAction(global) })).toBeNull();
       expect(transcript.queryByText("Task A")).toBeNull();
       expect(view.container.querySelector('[data-slot="task-section-label"]')).toBeNull();
