@@ -65,6 +65,32 @@ afterEach(() => {
 });
 
 describe("project icon generation workflow", () => {
+  it("offers no default model that another integration runs", async () => {
+    using fixture = setup();
+    const id = "00000000-0000-4000-8000-000000000001";
+    act(() =>
+      fixture.root.settingsStore.applyApplicationState(1, {
+        ...defaultApplicationState(),
+        modelPresets: [
+          {
+            id,
+            name: "Remote",
+            integration: "remote",
+            provider: "openai",
+            modelId: "gpt-5",
+            thinkingLevel: "off",
+            fastMode: false,
+          },
+        ],
+        defaultModelPresetId: id,
+      }),
+    );
+    await fixture.user.click(screen.getByRole("button", { name: "Icon generation model" }));
+    expect(screen.getByRole("radio", { name: "Default model" })).toHaveProperty("disabled", true);
+    expect(screen.getByText("“Remote” runs on remote. Icons need a Pi model.")).toBeDefined();
+    expect(screen.getByRole("radio", { name: "Utility model" })).toHaveProperty("checked", true);
+  });
+
   it("makes no model request on open, rename or model selection; Generate defaults to utility and reuses the chosen default model", async () => {
     const generateProjectIcon = vi.fn<Client["workspaces"]["generateProjectIcon"]>(
       async () => artwork,

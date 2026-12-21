@@ -142,6 +142,26 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/coordinator")])(
   },
 );
 
+it("says why a permanent chat has no model when only sessions can follow the default", async () => {
+  const h = await fixture();
+  const plugin = {
+    id: ids.second,
+    name: "Plugin",
+    integration: "remote",
+    provider: "openai",
+    modelId: "fixture",
+    thinkingLevel: "off" as const,
+    fastMode: false,
+  };
+  const { runtime } = await h.open(undefined, undefined, {
+    modelPresets: () => ({ presets: [plugin], defaultPresetId: plugin.id }),
+  });
+  await expect(runtime.prompt("Do not send", "prompt", [])).rejects.toThrow(
+    /always run on Pi, and the default preset “Plugin” runs on remote/,
+  );
+  expect(h.requests).toHaveLength(0);
+});
+
 it("inherits the live local Pi model for summaries after its preset moves to a plugin", async () => {
   const f = await fixture();
   const local = {

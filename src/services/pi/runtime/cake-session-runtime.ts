@@ -19,7 +19,9 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   cakeDefaultModelConfiguration,
+  isPiSelection,
   missingCakeDefaultModel,
+  piModelRequired,
 } from "../../../contracts/model-presets/cake-model-selection";
 import { createPiModelRuntime } from "./create-pi-model-runtime";
 import { savedSessionModel } from "./saved-session-model";
@@ -515,6 +517,8 @@ export async function createCakeSessionRuntime(
     (saved ? undefined : cakeDefaultModelConfiguration(options.modelPresets?.()));
   const selection = launch ?? saved;
   if (!selection) throw new Error(missingCakeDefaultModel);
+  if (launch && !isPiSelection(launch))
+    throw new Error(piModelRequired("This session runs", launch));
   // The SDK falls back to Pi defaults (including auth-dependent restoration)
   // if either option is omitted. Cake supplies both, even for imported sessions.
   const model = isRetiredModel(selection)

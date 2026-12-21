@@ -1,11 +1,13 @@
 import { isRetiredModel, retiredModelMessage } from "../../contracts/model-presets/retired-model";
-import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { Effect, Stream } from "effect";
 import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
 import { SavedDraftError } from "../../contracts/storage/saved-draft-storage-errors";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
+import { isPiSelection } from "../../contracts/model-presets/cake-model-selection";
+import { cakeModelCatalog } from "../model-presets/cake-model-selection";
+import { integrationDefault, requireLaunchModel } from "../model-presets/launch-model";
 import * as projectSessionLocations from "./projectSessionLocations";
 import * as projectSessionOperations from "./projectSessionOperations";
 import * as managedWorktrees from "../worktrees/managedWorktrees";
@@ -224,21 +226,21 @@ export const activate = Effect.fn("SavedDrafts.activate")(function* (input: {
       });
   }
   const state = (yield* ApplicationState).snapshot();
+  const models = cakeModelCatalog(state);
   const configuration =
     existing.configuration ??
+    integrationDefault(models) ??
     state.modelPresets.find((preset) => preset.id === state.defaultModelPresetId);
-  if ((configuration?.integration ?? "pi") === "pi" && isRetiredModel(configuration))
+  if (isRetiredModel(configuration))
     return yield* new SavedDraftError({ operation: "activate", message: retiredModelMessage });
-  // A missing owner is a deterministic pre-admission failure. Leave the draft
-  // editable and avoid reserving a worktree so reinstall can retry it.
-  if (configuration?.integration && configuration.integration !== "pi")
-    yield* (yield* IntegrationRegistry)
-      .get(configuration.integration)
-      .pipe(
-        Effect.mapError(
-          (cause) => new SavedDraftError({ operation: "activate", message: cause.message }),
-        ),
-      );
+  // A missing owner or model is a deterministic pre-admission failure. Leave the draft
+  // editable and avoid reserving a worktree so the user can fix it and retry.
+  if (configuration && !isPiSelection(configuration))
+    yield* requireLaunchModel(configuration, models).pipe(
+      Effect.mapError(
+        (cause) => new SavedDraftError({ operation: "activate", message: cause.message }),
+      ),
+    );
   let live = liveActivations.get(storage);
   if (!live) liveActivations.set(storage, (live = new Set()));
   const activations = live;

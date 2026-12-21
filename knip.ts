@@ -16,6 +16,8 @@ export default {
     "scripts/performance/session-list.mjs",
     "scripts/performance/backend-amplification.mjs",
     "tests/integration/fixtures/headless-backend.ts",
+    // Bundled dynamically by the scripted integration tests.
+    "tests/integration/fixtures/integration-acceptance-backend.ts",
     "tests/integration/fixtures/restart-backend.ts",
     // Bundled dynamically by the isolated tooltip lifecycle Electron test.
     "tests/electron/tooltip-lifecycle-fixture.tsx",

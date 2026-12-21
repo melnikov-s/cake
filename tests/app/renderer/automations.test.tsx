@@ -186,6 +186,35 @@ describe("automation product workflows", () => {
     expect(fixture.models.sessionCatalog.sessions).toHaveLength(0);
   });
 
+  it("asks for a Pi model instead of using a default that another integration runs", async () => {
+    using fixture = setup();
+    const id = "50000000-0000-4000-8000-000000000002";
+    act(() => {
+      fixture.root.settingsStore.applyApplicationState(2, {
+        ...defaultApplicationState(),
+        modelPresets: [
+          {
+            id,
+            name: "Remote",
+            integration: "remote",
+            provider: "test",
+            modelId: "test",
+            thinkingLevel: "off",
+            fastMode: false,
+          },
+        ],
+        defaultModelPresetId: id,
+      });
+      fixture.root.navigationStore.createAutomation();
+    });
+    expect(screen.getByRole("button", { name: "Automation model" }).textContent).toBe(
+      "Choose model",
+    );
+    expect(
+      screen.getByText(/Automations run on Pi, so they can’t use your default “Remote”/),
+    ).toBeDefined();
+  });
+
   it("cancels creation, discards the draft, and returns to the list", async () => {
     const create = vi.fn<Client["automations"]["create"]>();
     const update = vi.fn<Client["automations"]["update"]>();

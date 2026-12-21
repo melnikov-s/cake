@@ -1,4 +1,4 @@
-import { Store, child, computed, createStore, snapshot } from "r-state-tree";
+import { Store, child, computed, createStore, snapshot, untracked } from "r-state-tree";
 import type { SideChatTarget } from "./SideChatStore";
 import { applyDiscussionThread } from "../reducers/DiscussionReducer";
 import { describeError } from "../lib/error-details";
@@ -78,6 +78,8 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
   // Once an inherited owner is confirmed missing, changing window defaults
   // must not authorize this draft to send on another integration.
   @snapshot requiresExplicitModel?: boolean;
+  /** The default it was waiting for. That same default may start once it works again. */
+  @snapshot blockedDefault?: { presetId: string; integration: string };
   private readSettledTurnRevision = 0;
   private pendingSideChatThreadId: string | undefined;
   private pendingSideChatTarget: SideChatTarget | undefined;
@@ -91,8 +93,31 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
       if (this.requiresExplicitModel || !this.selected || !this.pending.isTemporary(this.sessionId))
         return;
       const config = this.conversationSessionStore.configurationStore;
-      if (config.needsModelSelection && config.catalog.integrations.loaded)
-        this.requiresExplicitModel = true;
+      if (!config.needsModelSelection || !config.catalog.integrations.loaded) return;
+      const inherited = this.creation.request(this.sessionId)?.inherited;
+      if (inherited?.integration && inherited.preset)
+        this.blockedDefault = {
+          presetId: inherited.preset.id,
+          integration: inherited.integration,
+        };
+      this.requiresExplicitModel = true;
+    });
+    // Learn that a default was withdrawn while its draft is open, not after the user writes a
+    // prompt. Ask once per visit and per change to that default: the answer re-runs this effect.
+    let asked: string | undefined;
+    this.effect(() => {
+      const inherited =
+        this.selected && this.pending.isTemporary(this.sessionId)
+          ? this.creation.request(this.sessionId)?.inherited
+          : undefined;
+      const { integrations } = this.conversationSessionStore.configurationStore.catalog;
+      const next =
+        inherited?.integration && inherited.preset && integrations.available(inherited.integration)
+          ? JSON.stringify(inherited)
+          : undefined;
+      if (next === asked) return;
+      asked = next;
+      if (next) untracked(() => void this.creation.checkDefault());
     });
     // Only the still-visible request may consume late catalog/sidecar delivery.
     this.reaction(
@@ -130,6 +155,10 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
 
   private get pending() {
     return ProjectPendingSessionsContext.consume(this)!;
+  }
+
+  private get creation() {
+    return ProjectSessionCreationContext.consume(this)!;
   }
 
   private get navigation() {
@@ -525,7 +554,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
   get conversationSessionStore(): ConversationSessionStore {
     // Bind Project Session policy here; shared conversations/composers remain
     // reusable without depending on Project-only ambient capabilities.
-    const creation = ProjectSessionCreationContext.consume(this)!;
+    const creation = this.creation;
     const management = SessionManagementContext.consume(this)!;
     const pending = ProjectPendingSessionsContext.consume(this)!;
     return createStore(ConversationSessionStore, {
@@ -601,6 +630,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
         allowIntegrationSelection: true,
         effectiveConfiguration: () => creation.request(this.sessionId)?.configuration,
         needsModelSelection: () => creation.request(this.sessionId)?.needsModelSelection ?? false,
+        modelProblem: () => creation.request(this.sessionId)?.modelProblem,
         setPendingConfiguration: (configuration) =>
           pending.setConfiguration(this.sessionId, configuration),
       },

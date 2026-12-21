@@ -11,6 +11,7 @@ export const AutomationTaskFields = observer(function AutomationTaskFields() {
   const editor = root.automationsStore.editor;
   const task = editor.definition?.task;
   if (!task) return null;
+  const { integrationDefault } = root.settingsStore.modelPresets;
   return (
     <section className="grid min-w-0 gap-2" aria-label="Prompt">
       <h2 className="text-xs font-medium">Prompt</h2>
@@ -71,6 +72,12 @@ export const AutomationTaskFields = observer(function AutomationTaskFields() {
           />
         }
       >
+        {integrationDefault && !task.configuration.modelId && (
+          <p className="px-2 pb-2 text-xs text-muted-foreground">
+            Automations run on Pi, so they can’t use your default “{integrationDefault.name}”.
+            Choose a Pi model.
+          </p>
+        )}
         {task.attachments.length > 0 && (
           <div className="flex flex-wrap gap-2 px-2 pb-2">
             {task.attachments.map((attachment, index) => (

@@ -4,6 +4,7 @@
 
 models.list/info: presets. Omit overrides unless requested; strings are preset names, not model IDs. Explicit model settings use provider/modelId/thinkingLevel/fastMode.
 Sessions/drafts/children/workflow agents and project workers use the configured preset; Cake Chat workers use its Subagent default (inherit chat unless changed).
+A preset, including the default, can run on an integration instead of Pi. If that integration is off or no longer offers the model, the launch fails, names the preset and creates nothing. Report it and ask; never retry on another model or provider, which can change who gets billed.
 models.reference produces message chips without launching/switching models. Forward explicit settings/preset, excluding display-only presetName. A reference alone is not launch permission.
 Preserve edited effort/Fast overrides; a preset name alone may lose them. [Model reference details](model-generation.md#model-references) covers canonical text and snapshots.
 

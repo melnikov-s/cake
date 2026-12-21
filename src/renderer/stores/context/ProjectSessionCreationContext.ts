@@ -8,6 +8,7 @@ export const ProjectSessionCreationContext =
       ProjectSessionCreationStore,
       | "start"
       | "request"
+      | "checkDefault"
       | "loadStagedCommands"
       | "activateSavedDraft"
       | "configureDraftActivation"

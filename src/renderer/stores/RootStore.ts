@@ -292,6 +292,7 @@ export class RootStore extends Store<{
     return () => ({
       presets: this.settingsStore.modelPresets.piPresets,
       defaultPresetId: this.settingsStore.modelPresets.defaultPresetId,
+      integrationDefault: this.settingsStore.modelPresets.integrationDefault,
       utilityModel: this.settingsStore.utilityModel.model,
     });
   }
@@ -1295,6 +1296,8 @@ export class RootStore extends Store<{
       operations: this.sessionOperationCoordinator,
       catalog: this.sessionCatalogStore,
       defaultConfiguration: () => this.settingsStore.modelPresets.defaultConfiguration,
+      defaultProblem: () => this.settingsStore.modelPresets.integrationDefaultProblem,
+      checkDefault: () => this.settingsStore.modelPresets.checkIntegrationDefault(),
       reportError: (error) => this.projectWorkbenchStore.setError(error),
     });
   }

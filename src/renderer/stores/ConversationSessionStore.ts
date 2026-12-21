@@ -438,7 +438,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
 
   private async deliver(input: ComposerDeliveryInput) {
     if (this.configurationStore.needsModelSelection)
-      throw new Error("Choose a model before sending.");
+      throw new Error(this.configurationStore.modelProblem ?? "Choose a model before sending.");
     if (this.configurationStore.integrationStatus)
       throw new Error(this.configurationStore.pickerError ?? "Checking the session integration.");
     if (input.delivery === "steer" && !this.configurationStore.supportsSteering)

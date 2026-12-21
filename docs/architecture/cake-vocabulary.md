@@ -426,7 +426,9 @@ execution settings, ready for Pi to use.
 
 A named Cake-owned configuration that resolves to a Model Selection. Cake
 preserves an unresolved preset and reports its state rather than silently
-substituting another model.
+substituting another model. A preset may name an integration; as the default, it
+selects that integration for new Project Sessions. A launch fails, and names the
+preset, when the integration is off or no longer offers the model.
 
 Public Cake operations accept a model as either a configured preset name or an
 explicit provider, model ID, thinking level, and optional Fast mode setting. A

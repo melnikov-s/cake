@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Effect, Layer, Schedule, Stream } from "effect";
+import { defaultIntegrationSessions } from "./default-integration-sessions";
 import { privateWorkers } from "./private-integration-workers";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
@@ -59,8 +60,12 @@ const workers = scenario?.startsWith("worker-")
   ? privateWorkers(scenario, home, project)
   : undefined;
 const mySessions = scenario === "my-sessions";
+const defaults =
+  scenario === "default-sessions" ? defaultIntegrationSessions(home, project) : undefined;
 const server = await startFixtureModelServer({
-  assistant: mySessions ? () => fixtureTextReply("Pi reply") : (workers?.assistant ?? piReply),
+  assistant: mySessions
+    ? () => fixtureTextReply("Pi reply")
+    : (defaults?.assistant ?? workers?.assistant ?? piReply),
 });
 const piParent = scenario === "pi-parent";
 const preset = piParent || workers ? pi : scripted;
@@ -262,6 +267,7 @@ try {
       const plugins = yield* IntegrationPlugins;
       yield* plugins.install(plugin, approve);
       if (mySessions) return yield* checkMySessions();
+      if (defaults) return yield* defaults.beforeRestart;
       if (workers) {
         if (workers.missing) yield* plugins.remove(scripted.integration, approve);
         return yield* workers.run;
@@ -283,7 +289,9 @@ try {
       if (!lifecycle) yield* waitForDelivery;
     }).pipe(Effect.scoped, Effect.provide(backend())),
   );
-  if (mySessions) {
+  if (defaults) {
+    await Effect.runPromise(defaults.afterRestart.pipe(Effect.scoped, Effect.provide(backend())));
+  } else if (mySessions) {
     assert.equal((await calls()).filter((call) => call.operation === "submit").length, 2);
     assert.equal(server.assistantRequests.length, 1);
   } else if (workers) {

@@ -8,7 +8,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
-import type { Client } from "../../../src/renderer/client/Client";
+import { ClientError, type Client } from "../../../src/renderer/client/Client";
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
 import { ChatConfigurationSelector } from "../../../src/renderer/components/chat-configuration-selector";
 import { ChatSubmitAction } from "../../../src/renderer/components/chat-submit-action";
@@ -37,6 +37,14 @@ const preset = {
   thinkingLevel: "high" as const,
   fastMode: false,
 };
+const localPreset = {
+  id: "00000000-0000-4000-8000-000000000003",
+  name: "Use my model",
+  provider: base.provider,
+  modelId: base.id,
+  thinkingLevel: "medium" as const,
+  fastMode: false,
+};
 const project = projectRecord({ path: "/project" });
 const bound = {
   ...sessionSummary({ sessionId: "bound", projectPath: project.path }),
@@ -44,6 +52,52 @@ const bound = {
 };
 const list = async () => [pi, plugin];
 afterEach(cleanup);
+
+/** A visible, unsent draft while the integration's preset is the default for new sessions. */
+async function defaultDraft(client: Parameters<typeof createRendererStoreFixture>[0] = {}) {
+  const f = createRendererStoreFixture({
+    projects: [project],
+    ...client,
+    client: {
+      models: { list: async () => [base, model] },
+      workspaces: {
+        loadStagedSlashCommands: async () => [],
+        generateSessionTitle: async () => undefined,
+      },
+      ...client.client,
+    },
+  });
+  const { root } = f;
+  const setDefault = (revision: number, id: string, modelPresets = [preset, localPreset]) =>
+    root.settingsStore.applyApplicationState(revision, {
+      ...defaultApplicationState(),
+      modelPresets,
+      defaultModelPresetId: id,
+    });
+  setDefault(1, preset.id);
+  const session = root.sessionRegistry.pendingSessions.prepareStaged(project.path, "fresh");
+  root.navigationStore.selectProjectSession("fresh");
+  root.projectWorkbenchStore.showLoadedSession("fresh");
+  const conversation = session.conversationSessionStore;
+  conversation.chatStore.setDraft("hello");
+  const view = render(
+    <StoreProvider store={root}>
+      <ProjectConversationSurface browserMode={false} />
+    </StoreProvider>,
+  );
+  await waitFor(() => expect(root.modelCatalogStore.integrations.loaded).toBe(true));
+  return {
+    root,
+    conversation,
+    setDefault,
+    user: userEvent.setup(),
+    configuration: () => root.projectSessionCreationStore.request("fresh")?.configuration,
+    [Symbol.dispose]() {
+      view.unmount();
+      f[Symbol.dispose]();
+    },
+  };
+}
 
 const queuedSnapshot = (actions: Parameters<typeof projectSnapshot>[2]) =>
   projectSnapshot(
@@ -408,6 +462,148 @@ describe("Integration settings and project sessions", () => {
       expect(root.settingsStore.modelPresets.defaultConfiguration?.integration).toBe(plugin.id);
     },
   );
+
+  it("starts a new session on the default integration and model without another choice", async () => {
+    const start = vi.fn<Client["projectSessions"]["start"]>(async () =>
+      TurnId.make("40000000-0000-4000-8000-000000000009"),
+    );
+    const resolve = vi.fn<Client["modelPresets"]["resolve"]>(async () => preset);
+    using f = await defaultDraft({
+      client: {
+        integrationPlugins: { list },
+        modelPresets: { resolve },
+        projectSessions: { start },
+        workspaces: {
+          loadStagedSlashCommands: async () => [],
+          generateSessionTitle: async () => undefined,
+        },
+      },
+    });
+    await waitFor(() => expect(resolve).toHaveBeenCalledWith(preset.id, expect.anything()));
+    expect(screen.queryByText(/default preset/)).toBeNull();
+    await f.user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    expect(start.mock.calls[0]?.[0].configuration).toEqual({
+      integration: plugin.id,
+      options: preset.options,
+      provider: preset.provider,
+      modelId: preset.modelId,
+      thinkingLevel: preset.thinkingLevel,
+      fastMode: false,
+      preset: { id: preset.id },
+    });
+    // The answer to the check must not make the open draft ask again.
+    expect(resolve).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains a withdrawn default model before sending, retries it, and accepts another choice", async () => {
+    const start = vi.fn<Client["projectSessions"]["start"]>();
+    const message =
+      "Scripted can’t use openai/gpt-5 from the default preset “Scripted preset”: Unknown model.";
+    let withdrawn = true;
+    const events: string[] = [];
+    const resolve = vi.fn<Client["modelPresets"]["resolve"]>(async () => {
+      events.push("resolve");
+      if (withdrawn) throw new ClientError("rejected", "modelPresets.resolve", message, message);
+      return preset;
+    });
+    const saved = Promise.withResolvers<void>();
+    const update = vi.fn<Client["modelPresets"]["update"]>(async (input) => {
+      await saved.promise;
+      withdrawn = false;
+      events.push("saved");
+      return { presets: [input, localPreset], defaultPresetId: preset.id };
+    });
+    using f = await defaultDraft({
+      client: {
+        integrationPlugins: { list },
+        modelPresets: { resolve, update },
+        projectSessions: { start },
+      },
+    });
+    expect(await screen.findByText(message)).toBeTruthy();
+    const trigger = screen.getByRole("button", { name: "Model configuration" });
+    expect(trigger.textContent).toBe("Choose model");
+    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+    expect(f.configuration()).toBeUndefined();
+    await expect(f.conversation.sendMessage("Send anyway")).rejects.toThrow(message);
+    expect(start).not.toHaveBeenCalled();
+
+    // The same default is what the user configured, so it may start once it works again.
+    withdrawn = false;
+    await f.user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+    expect(f.configuration()).toMatchObject({ integration: plugin.id, preset: { id: preset.id } });
+    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", false);
+
+    withdrawn = true;
+    const edited = { ...preset, modelId: "older" };
+    act(() => f.setDefault(2, preset.id, [edited, localPreset]));
+    expect(await screen.findByText(message)).toBeTruthy();
+
+    // Fixing the preset in Settings is checked after it is saved, never against the old model.
+    events.length = 0;
+    act(() => void f.root.settingsStore.modelPresets.updatePreset({ ...preset, modelId: "new" }));
+    await act(async () => saved.resolve());
+    await waitFor(() => expect(events).toEqual(["saved", "resolve"]));
+    await waitFor(() => expect(f.configuration()).toMatchObject({ modelId: "new" }));
+    expect(screen.queryByText(message)).toBeNull();
+
+    withdrawn = true;
+    act(() => f.setDefault(3, preset.id, [edited, localPreset]));
+    expect(await screen.findByText(message)).toBeTruthy();
+    await f.user.click(trigger);
+    await f.user.click(screen.getByText(localPreset.name));
+    expect(screen.queryByText(message)).toBeNull();
+    expect(f.configuration()?.integration).toBeUndefined();
+    expect(f.configuration()?.preset?.id).toBe(localPreset.id);
+    expect(f.root.settingsStore.modelPresets.defaultConfiguration?.integration).toBe(plugin.id);
+  });
+
+  it("does not block a draft when the default could not be checked", async () => {
+    const resolve = vi.fn<Client["modelPresets"]["resolve"]>(async () => {
+      throw new ClientError("transport", "modelPresets.resolve", "Connection lost", "");
+    });
+    using f = await defaultDraft({
+      client: { integrationPlugins: { list }, modelPresets: { resolve } },
+    });
+    await waitFor(() => expect(resolve).toHaveBeenCalled());
+    expect(f.conversation.canSubmit).toBe(true);
+    expect(f.configuration()?.integration).toBe(plugin.id);
+  });
+
+  it("names an integration turned off after it became the default, and resumes only that default", async () => {
+    let entries = [pi, plugin];
+    const resolve = vi.fn<Client["modelPresets"]["resolve"]>(async () => preset);
+    using f = await defaultDraft({
+      client: { integrationPlugins: { list: async () => entries }, modelPresets: { resolve } },
+    });
+    const { root } = f;
+    const reload = () => act(async () => root.modelCatalogStore.integrations.load());
+    await waitFor(() => expect(f.conversation.canSubmit).toBe(true));
+    entries = [pi];
+    await reload();
+    const notice =
+      /default preset “Scripted preset” needs the scripted integration, which is turned off/;
+    expect(screen.getByText(notice)).toBeTruthy();
+    expect(f.conversation.canSubmit).toBe(false);
+    expect(f.configuration()).toBeUndefined();
+
+    // Another default may bill elsewhere. This draft must not adopt it on its own.
+    act(() => f.setDefault(2, localPreset.id));
+    expect(screen.getByText(/default model changed after this draft was opened/)).toBeTruthy();
+    expect(f.configuration()).toBeUndefined();
+
+    act(() => f.setDefault(3, preset.id));
+    await f.user.click(screen.getByRole("button", { name: "Open Integrations" }));
+    expect(root.settingsStore.activePage).toBe("integrations");
+    act(() => root.navigationStore.selectProjectSession("fresh"));
+    entries = [pi, plugin];
+    await reload();
+    expect(screen.queryByText(notice)).toBeNull();
+    expect(f.configuration()?.integration).toBe(plugin.id);
+    expect(f.conversation.canSubmit).toBe(true);
+  });
 
   it("does not assign an owner when an unrelated plugin exists or the missing default changes", async () => {
     const user = userEvent.setup();

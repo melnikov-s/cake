@@ -4,7 +4,9 @@ import type { ProjectSessionStartInput } from "../../contracts/project-sessions/
 import type { Attachment, ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import type { ComposerDeliveryInput } from "./ConversationComposerStore";
+import { isPiSelection } from "../../contracts/model-presets/cake-model-selection";
 import { ModelCatalogContext } from "./context/ModelCatalogContext";
+import { integrationOff } from "../lib/integration-off";
 import { ClientContext } from "./context/ClientContext";
 import { ProjectPendingSessionsContext } from "./context/ProjectPendingSessionsContext";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
@@ -47,6 +49,9 @@ export interface ProjectSessionCreationStoreProps {
   operations: SessionOperationCoordinatorStore;
   catalog: SessionCatalogStore;
   defaultConfiguration?(): ChatConfiguration | undefined;
+  /** Why the default's integration refused it, and how to ask again. */
+  defaultProblem?(): string | undefined;
+  checkDefault?(): Promise<void>;
   reportError(error: unknown): void;
 }
 
@@ -414,6 +419,10 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     }
   }
 
+  checkDefault() {
+    return this.props.checkDefault?.() ?? Promise.resolve();
+  }
+
   private waitForRuntime(sessionId: string): Promise<boolean> {
     if (this.signal.aborted) return Promise.resolve(false);
     return new Promise((resolve) => {
@@ -443,18 +452,39 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
       this.pending.savedRecord(sessionId)?.configuration ??
       this.pending.conversation(sessionId)?.configuration;
     const configuration = explicit ?? this.props.defaultConfiguration?.();
-    const integration = configuration?.integration;
+    const inherited = explicit || isPiSelection(configuration) ? undefined : configuration;
+    const { integrations } = ModelCatalogContext.consume(this)!;
+    const missing = !!inherited?.integration && !integrations.available(inherited.integration);
+    const refusal = inherited && this.props.defaultProblem?.();
+    // The default this draft was blocked on may start once it works again; another may not.
+    const blocked = session.blockedDefault;
+    const changed =
+      !explicit &&
+      session.requiresExplicitModel === true &&
+      !(
+        blocked &&
+        blocked.presetId === inherited?.preset?.id &&
+        blocked.integration === inherited.integration
+      );
     // A missing inherited choice isn't a binding, but omission would start Pi.
     // Leave the draft unconfigured until its owner is verified or the user chooses.
-    const needsModelSelection =
-      !explicit &&
-      (session.requiresExplicitModel === true ||
-        (!!integration &&
-          integration !== "pi" &&
-          !ModelCatalogContext.consume(this)!.integrations.available(integration)));
+    const needsModelSelection = changed || missing || refusal !== undefined;
     return {
       path: session.workspacePath,
       needsModelSelection,
+      /** The integration default this draft follows, even while it cannot be used. */
+      inherited,
+      modelProblem:
+        refusal ??
+        (missing
+          ? integrations.loaded
+            ? integrationOff(
+                `The last model you used needs the ${inherited.integration} integration`,
+              )
+            : undefined
+          : changed
+            ? "The default model changed after this draft was opened. Choose a model to continue."
+            : undefined),
       configuration: needsModelSelection ? undefined : configuration,
       name:
         this.pending.savedRecord(sessionId)?.title ?? this.pending.conversation(sessionId)?.name,

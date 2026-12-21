@@ -124,9 +124,13 @@ export async function modelChoice(
     await expect(
       page.getByText(/^(Pi|Session integration|Permanent chat|Local Pi Durable)$/i),
     ).toHaveCount(0);
-    await expect(page.locator('[data-slot="composer-dock"]:visible')).not.toContainText(
-      /Durable|integration|permanent chat/i,
-    );
+    const dock = page.locator('[data-slot="composer-dock"]:visible');
+    if (kind === "missing-default") {
+      await expect(dock.getByRole("status")).toContainText(
+        "needs the scripted integration, which is turned off or not installed",
+      );
+      await capture(page, "missing-default");
+    } else await expect(dock).not.toContainText(/Durable|integration|permanent chat/i);
   }
   await trigger.click();
   const picker = page.getByRole("dialog", { name: "Model configuration", exact: true });

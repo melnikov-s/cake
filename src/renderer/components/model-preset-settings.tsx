@@ -5,7 +5,7 @@ import type { ModelPresetCreateInput } from "../../contracts/model-presets/model
 import { isRetiredModel, retiredModelName } from "../../contracts/model-presets/retired-model";
 import { modelPresetDragType } from "../lib/model-preset-drag";
 import { cn } from "../lib/utils";
-import { modelEligibility } from "./settings-model-eligibility";
+import { integrationName, modelEligibility } from "./settings-model-eligibility";
 import { IntegrationChoice } from "./integration-choice";
 import { IntegrationOptions } from "./integration-options";
 import { ModelPicker, reasoningLabel } from "./model-picker";
@@ -16,6 +16,7 @@ import { GripIcon } from "./ui/icons";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
 import { ErrorNotice } from "./error-notice";
+import { Callout } from "./ui/callout";
 import type {
   ModelPresetResolutionStatus,
   ModelPresetSettingsStore,
@@ -37,6 +38,41 @@ const unresolvedLabel = (status: ModelPresetResolutionStatus) => {
   if (status === "unsupported-fast-mode") return "Fast mode unavailable";
   return undefined;
 };
+
+/** A default on another integration covers sessions only. Say what everything else uses. */
+const IntegrationDefaultScope = observer(function IntegrationDefaultScope({
+  settings,
+}: {
+  settings: ModelPresetSettingsStore;
+}) {
+  const preset = settings.integrationDefault;
+  if (!preset) return null;
+  const { catalog, coordinatorCatalog } = settings;
+  const checking = !catalog.integrations.loaded || (catalog.loading && !catalog.models.length);
+  const unusable = !checking && settings.resolutionStatus(preset) !== "available";
+  const fallback = coordinatorCatalog.presets.find(
+    (candidate) => candidate.id === coordinatorCatalog.defaultPresetId,
+  );
+  return (
+    <Callout variant={unusable ? "warning" : "default"} role="status">
+      {unusable && (
+        <span>
+          “{preset.name}” can’t be used right now. New sessions will ask for a model; Cake won’t
+          switch to another one.
+        </span>
+      )}
+      <span>
+        “{preset.name}” runs new sessions and their subagents on{" "}
+        {integrationName(catalog, preset.integration)}. Global Chat, Project Chats and Side Chats
+        always run on Pi:{" "}
+        {fallback
+          ? `without a Pi model of their own, they use “${fallback.name}”.`
+          : "add a Pi preset for them, or choose a Pi model in each chat."}{" "}
+        Automations and project icons need a Pi model too.
+      </span>
+    </Callout>
+  );
+});
 
 export const ModelPresetSettings = observer(function ModelPresetSettings({
   settings,
@@ -269,6 +305,7 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
           );
         })}
       </div>
+      <IntegrationDefaultScope settings={settings} />
       {editingId && (
         <form
           className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50"

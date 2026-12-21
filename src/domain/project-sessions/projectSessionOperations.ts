@@ -1,6 +1,5 @@
 import { Context, Effect, Exit, Option, Schedule, Stream } from "effect";
 import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
-import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
@@ -17,6 +16,8 @@ import { parseCrossSessionMessage } from "../../contracts/conversations/cross-se
 import type { JsonObject } from "../../contracts/serialization/json-contract";
 import { SESSION_TITLE_MAX_LENGTH } from "../../contracts/conversations/session-contract";
 import { setProjectSessionLabels } from "../application/application";
+import { cakeModelCatalog } from "../model-presets/cake-model-selection";
+import { integrationDefault, requireLaunchIntegration } from "../model-presets/launch-model";
 import * as managedWorktrees from "../worktrees/managedWorktrees";
 import * as projectSessionLifecycle from "./projectSessionLifecycle";
 import {
@@ -276,8 +277,11 @@ const validateCreation = Effect.fn("ProjectSessions.validateCreation")(function*
       operation: "start",
       message: "A Project Session cannot change integration or working directory",
     });
-  if (integration !== "pi") {
-    yield* (yield* IntegrationRegistry).get(integration).pipe(asError("start"));
+  if (configuration && integration !== "pi") {
+    yield* requireLaunchIntegration(
+      configuration,
+      cakeModelCatalog((yield* ApplicationState).snapshot()),
+    ).pipe(asError("start"));
     if (!bound) {
       // Legacy IDs were not namespaced. A new owner must not mask a native
       // session, including an archived one or one in another checkout.
@@ -354,7 +358,12 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
       operation: "start",
       message: "The Working Directory is not associated with that Project",
     });
-  const integration = yield* validateCreation(input.sessionId, location, input.configuration);
+  // Omission means the configured default. Left to Pi, an integration's default would open on
+  // Pi's provider of the same name.
+  const configuration =
+    input.configuration ??
+    integrationDefault(cakeModelCatalog((yield* ApplicationState).snapshot()));
+  const integration = yield* validateCreation(input.sessionId, location, configuration);
   // Validate every selected input before creating/naming a session.
   const attachments = yield* prepareTaskInputs(input.sessionId, false, input.attachments).pipe(
     asError("start"),
@@ -399,21 +408,15 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
           ),
         }
       : undefined;
-    const handle = yield* acquireTarget(
-      location,
-      input.sessionId,
-      true,
-      input.configuration,
-      creation,
-    );
+    const handle = yield* acquireTarget(location, input.sessionId, true, configuration, creation);
     if (input.labelIds?.length)
       yield* setProjectSessionLabels(location.projectPath, input.sessionId, input.labelIds).pipe(
         asError("start"),
       );
     // Named integrations receive the initial selection at create/open.
     // A later change requires the optional configure capability.
-    if (integration === "pi" && input.configuration)
-      yield* handle.applyConfiguration(input.configuration).pipe(asError("start"));
+    if (integration === "pi" && configuration)
+      yield* handle.applyConfiguration(configuration).pipe(asError("start"));
     if (input.name?.trim()) yield* handle.rename(input.name.trim()).pipe(asError("start"));
     const turnId = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {

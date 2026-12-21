@@ -2,6 +2,7 @@ import {
   coordinatorModelCatalog,
   cakeDefaultModelConfiguration,
   isCoordinatorSelection,
+  isPiSelection,
 } from "../../contracts/model-presets/cake-model-selection";
 import { Store, batch, observable, snapshot } from "r-state-tree";
 import type {
@@ -13,9 +14,11 @@ import type {
   ModelPresetCreateInput,
   ModelPresetUpdateInput,
 } from "../../contracts/model-presets/model-preset-data";
+import { ClientError } from "../client/Client";
 import { ClientContext } from "./context/ClientContext";
 import { ModelCatalogContext } from "./context/ModelCatalogContext";
 import { describeError } from "../lib/error-details";
+import { integrationOff } from "../lib/integration-off";
 
 interface ModelPresetProjection {
   readonly presets: readonly ModelPreset[];
@@ -40,6 +43,10 @@ const samePresetProjection = (left: ModelPresetProjection, right: ModelPresetPro
       preset.promptFile === candidate.promptFile
     );
   });
+
+/** What an owner was asked to run, so an answer never outlives an edit to the preset. */
+const ownerRequest = ({ id, integration, options, provider, modelId }: ModelPreset) =>
+  JSON.stringify([id, integration, options, provider, modelId]);
 
 export type ModelPresetResolutionStatus =
   | "available"
@@ -70,6 +77,7 @@ export class ModelPresetSettingsStore extends Store {
   private applicationRevision = -1;
   private presetProjectionRevision = -1;
   private readonly authoritativeIds = observable(new Map<string, string>());
+  private integrationDefaultCheck: { request: string; problem?: string } | undefined;
 
   get client() {
     return ClientContext.consume(this)!;
@@ -118,6 +126,46 @@ export class ModelPresetSettingsStore extends Store {
       return "unsupported-thinking-level";
     if (preset.fastMode && !model.fastMode) return "unsupported-fast-mode";
     return "available";
+  }
+
+  /** A default that only sessions follow: Pi-only chats and background work cannot use it. */
+  get integrationDefault() {
+    const preset = this.presets.find((candidate) => candidate.id === this.defaultPresetId);
+    return isPiSelection(preset) ? undefined : preset;
+  }
+
+  /** Why sessions cannot start on the default: its integration is off, or refused the model
+   * when last asked about this exact preset. */
+  get integrationDefaultProblem() {
+    const preset = this.integrationDefault;
+    if (!preset) return undefined;
+    if (this.catalog.integrations.unavailable(preset.integration))
+      return integrationOff(
+        `The default preset “${preset.name}” needs the ${preset.integration} integration`,
+      );
+    return this.integrationDefaultCheck?.request === ownerRequest(preset)
+      ? this.integrationDefaultCheck.problem
+      : undefined;
+  }
+
+  /** Ask the integration itself; its catalog may not list every model it accepts. */
+  async checkIntegrationDefault() {
+    // The backend answers for its saved preset, so let an edit still being saved finish first.
+    await this.commandQueue;
+    const preset = this.integrationDefault;
+    if (!preset) return;
+    const request = ownerRequest(preset);
+    let problem: string | undefined;
+    try {
+      await this.client.modelPresets.resolve(preset.id, { signal: this.signal });
+    } catch (error) {
+      // A lost connection says nothing about the model. Starting the session checks again.
+      if (!(error instanceof ClientError) || error.kind !== "rejected") return;
+      problem = error.message;
+    }
+    if (this.signal.aborted || !this.integrationDefault) return;
+    if (ownerRequest(this.integrationDefault) === request)
+      this.integrationDefaultCheck = { request, ...(problem ? { problem } : null) };
   }
 
   get piPresets() {

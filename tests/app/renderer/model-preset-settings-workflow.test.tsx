@@ -35,6 +35,7 @@ const model: ModelOption = {
   available: true,
   authTypes: ["oauth"],
 };
+const secondId = "00000000-0000-4000-8000-000000000002";
 type Projection = Awaited<ReturnType<Client["modelPresets"]["create"]>>;
 
 async function renderSettings(client: TestClientOverrides = {}, presets: ModelPreset[] = [preset]) {
@@ -54,6 +55,7 @@ async function renderSettings(client: TestClientOverrides = {}, presets: ModelPr
   let applicationRevision = 0;
   return {
     user: userEvent.setup(),
+    reloadIntegrations: () => act(async () => fixture.root.modelCatalogStore.integrations.load()),
     async publishPresets(projection: Projection) {
       await act(async () => {
         fixture.root.settingsStore.applyApplicationState(++applicationRevision, {
@@ -120,6 +122,46 @@ describe("Model preset settings workflow", () => {
     await fixture.user.click(screen.getByRole("button", { name: "Utility model" }));
     expect(screen.getByRole("button", { name: /GPT-5.6 Sol/ })).toBeDefined();
     expect(screen.queryByRole("button", { name: /Other model/ })).toBeNull();
+  });
+
+  it("states what follows an integration default, what stays on Pi, and when sessions cannot use it", async () => {
+    const remote = { ...preset, id: secondId, name: "Remote", integration: "remote" };
+    let entries = [
+      { id: "pi", name: "Pi", builtin: true },
+      { id: "remote", name: "Remote engine", builtin: false },
+    ];
+    const setDefault = vi.fn<Client["modelPresets"]["setDefault"]>(async (id) => ({
+      presets: [preset, remote],
+      defaultPresetId: id,
+    }));
+    using fixture = await renderSettings(
+      {
+        integrationPlugins: { list: async () => entries },
+        models: { list: async () => [model, { ...model, integration: "remote" }] },
+        modelPresets: { setDefault },
+      },
+      [preset, remote],
+    );
+    await fixture.publishPresets({ presets: [preset, remote], defaultPresetId: preset.id });
+    expect(screen.queryByText(/always run on Pi/)).toBeNull();
+
+    await fixture.user.click(row(remote.name).getByRole("button", { name: "Set default" }));
+    expect(setDefault).toHaveBeenCalledWith(remote.id, expect.anything());
+    const scope = await screen.findByText(/always run on Pi/);
+    expect(scope.textContent).toContain(
+      "“Remote” runs new sessions and their subagents on Remote engine.",
+    );
+    expect(scope.textContent).toContain(`they use “${preset.name}”`);
+    expect(screen.queryByText(/can’t be used right now/)).toBeNull();
+
+    await fixture.publishPresets({ presets: [remote], defaultPresetId: remote.id });
+    expect(screen.getByText(/add a Pi preset for them/)).toBeDefined();
+
+    entries = entries.slice(0, 1);
+    await fixture.reloadIntegrations();
+    expect(screen.getByText(/can’t be used right now/)).toBeDefined();
+    expect(row(remote.name).getByText("Integration unavailable: remote")).toBeDefined();
+    expect(row(remote.name).getByRole("button", { name: "Default" })).toBeDefined();
   });
 
   it("disambiguates plugins with identical display names in the editor", async () => {

@@ -6,7 +6,11 @@ import {
   type ModelPreset as ModelPresetValue,
 } from "../../contracts/application/application-data";
 import { resolveIntegrationModel } from "../model-preferences/integration-models";
-import { modelPresetConfiguration } from "../../contracts/model-presets/cake-model-selection";
+import {
+  isPiSelection,
+  modelPresetConfiguration,
+} from "../../contracts/model-presets/cake-model-selection";
+import { requireLaunchModel } from "./launch-model";
 import { ModelPresetPrompts } from "../../services/storage/ModelPresetPrompts";
 import { ApplicationState as ApplicationStateOwner } from "../../services/storage/ApplicationState";
 import type {
@@ -197,5 +201,8 @@ export const resolve = Effect.fn("ModelPresets.resolve")(function* (id: string) 
   const state = yield* list();
   const preset = state.presets.find((candidate) => candidate.id === id);
   if (!preset) return yield* new ModelPresetNotFoundError({ id });
-  return yield* resolveIntegrationModel(modelPresetConfiguration(preset));
+  const selection = modelPresetConfiguration(preset);
+  return yield* isPiSelection(selection)
+    ? resolveIntegrationModel(selection)
+    : requireLaunchModel(selection, state);
 });

@@ -12,7 +12,7 @@ export function RadioGroup<T extends string>({
 }: {
   label: string;
   value: T;
-  options: readonly { value: T; label: string; description?: string }[];
+  options: readonly { value: T; label: string; description?: string; disabled?: boolean }[];
   variant?: "inline" | "cards";
   onValueChange(value: T): void;
   disabled?: boolean;
@@ -38,6 +38,7 @@ export function RadioGroup<T extends string>({
               name={name}
               value={option.value}
               checked={value === option.value}
+              disabled={option.disabled}
               onChange={() => onValueChange(option.value)}
               className="peer mt-0.5 size-3.5 shrink-0 appearance-none rounded-full border border-border bg-card checked:border-4 checked:border-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/25 disabled:opacity-50"
             />

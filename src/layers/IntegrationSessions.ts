@@ -1,5 +1,5 @@
 import { Clock, Effect, Equal, Exit, Hash, Layer, RcMap, Scope } from "effect";
-import { resolveIntegrationModel } from "../domain/model-preferences/integration-models";
+import { requireLaunchModel } from "../domain/model-presets/launch-model";
 import {
   IntegrationRegistry,
   makeIntegrationRegistry,
@@ -112,7 +112,9 @@ export const IntegrationSessionsLive = Layer.effect(
               );
             const initial = runtime.initialConfiguration;
             const configuration = initial
-              ? yield* resolveIntegrationModel(initial).pipe(Effect.provide(context))
+              ? yield* requireLaunchModel(initial, runtime.modelPresets?.()).pipe(
+                  Effect.provide(context),
+                )
               : undefined;
             if (configuration)
               options = {

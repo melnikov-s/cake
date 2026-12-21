@@ -290,6 +290,73 @@ test("scripted session streams, reconnects and stops; cold catalog and reinstall
   );
 });
 
+test("a default chosen in Settings starts new sessions on its integration, across restart, and never falls back", async () => {
+  await isolated(pi.id, async ({ page, restart, calls, assistantRequests, cakeHome }) => {
+    const created = async () => (await calls()).filter((call) => call.operation === "create");
+    await openSettings(page);
+    await leaveRail(page);
+    await page.getByRole("button", { name: /^Models\b/ }).click();
+    const presets = page.getByRole("region", { name: "Model Presets" });
+    const row = presets.locator(`[data-preset-id="${scripted.id}"]`);
+    await row.getByRole("button", { name: "Set default", exact: true }).click();
+    await expect(row.getByRole("button", { name: "Default", exact: true })).toBeVisible();
+    await expect(presets.getByRole("status")).toContainText(
+      `“${scripted.name}” runs new sessions and their subagents on Scripted.`,
+    );
+    await expect(presets.getByRole("status")).toContainText(`they use “${pi.name}”`);
+    await capture(page, "default-chosen");
+    await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+
+    await createSessionInProject(page, /^Project\b/i);
+    const model = page.getByRole("button", { name: "Model configuration", exact: true });
+    await expect(model).toContainText("Scripted");
+    await capture(page, "default-draft");
+    await send(page, "First");
+    await expect(page.getByText("Scripted answer: First", { exact: true })).toBeVisible();
+    page = await restart();
+    await createSessionInProject(page, /^Project\b/i);
+    await send(page, "Second");
+    await expect(page.getByText("Scripted answer: Second", { exact: true })).toBeVisible();
+    expect(await created()).toHaveLength(2);
+
+    // The integration stops offering the default's model while Cake is closed.
+    const file = join(cakeHome, "state/application.json");
+    page = await restart(async () => {
+      const state = JSON.parse(await readFile(file, "utf8"));
+      for (const preset of state.data.modelPresets)
+        if (preset.id === scripted.id) preset.modelId = "withdrawn-model";
+      await writeFile(file, JSON.stringify(state));
+    });
+    await createSessionInProject(page, /^Project\b/i);
+    const dock = page.locator('[data-slot="composer-dock"]:visible');
+    await expect(dock.getByRole("status")).toContainText(
+      `Scripted can’t use fixture/withdrawn-model from the default preset “${scripted.name}”: Unknown scripted model.`,
+    );
+    const draft = page.getByRole("combobox", { name: "Message", exact: true });
+    await draft.fill("Third");
+    const sendButton = page.getByRole("button", { name: "Send", exact: true });
+    await expect(sendButton).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Model configuration" })).toHaveText(
+      "Choose model",
+    );
+    await capture(page, "default-withdrawn");
+    expect(assistantRequests).toHaveLength(0);
+
+    // Only the user's own choice moves this session to Pi. The default stays as configured.
+    await page.getByRole("button", { name: "Model configuration" }).click();
+    await page
+      .getByRole("dialog", { name: "Model configuration" })
+      .getByText(pi.name, { exact: true })
+      .click();
+    await expect(dock.getByRole("status")).toHaveCount(0);
+    await sendButton.click();
+    await expect.poll(() => assistantRequests.length).toBe(1);
+    expect(await created()).toHaveLength(2);
+    const saved = JSON.parse(await readFile(file, "utf8"));
+    expect(saved.data.defaultModelPresetId).toBe(scripted.id);
+  });
+});
+
 test("the first install and last removal change ordinary sessions but never permanent chat pickers", async () => {
   await isolated(
     pi.id,

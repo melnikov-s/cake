@@ -47,7 +47,20 @@ In Cake, ask for `cake:create-integration` or run `/skill:cake:create-integratio
 
 An integration runs inside the Cake backend, **not in a sandbox**. Review the code before approving it. It has the same file, network and credential access as the backend.
 
-Global Cake Chat and each permanent Project Chat always run on local Pi Durable. Their reserved addresses never consult selectable-session bindings, and their own model choices and memory summaries use Pi only. If an ordinary default names an integration, the coordinator uses the first configured Pi preset or stays unconfigured when none exists. A stored Durable conversation resumes its own model and history. Its native side chats remain forks. This restriction does not apply to delegated tasks: ordinary sessions can select any installed integration and default to regular Pi when no integration is specified.
+Global Cake Chat and each permanent Project Chat always run on local Pi Durable. Their reserved addresses never consult selectable-session bindings, and their own model choices and memory summaries use Pi only. A stored Durable conversation resumes its own model and history. Its native side chats remain forks. This restriction does not apply to delegated tasks: ordinary sessions can select any installed integration and default to regular Pi when no integration is specified.
+
+To make an integration the default for new sessions, save a Model Preset with that integration in **Settings → Models** and choose **Set default** (or update `models.defaultPreset` with `settings.update`). New Project Sessions, saved drafts and `sessions.create` without a model then start on that preset's integration and model. The choice survives a restart.
+
+Cake never replaces an unusable default, because another model or provider can change who gets billed. Before it creates a session, Cake asks the integration: `models.validate` decides when it exists; otherwise `models.catalog` must list the model as available. `sessions.create`, child sessions and saved drafts ask before reserving a worktree or report. If the integration is off or missing, or refuses the model, the launch fails and names the preset and the reason. An open draft shows the same reason with Send disabled until the default works again or the user chooses a model. It never adopts a different default on its own. Throw a short, plain reason from `validate`: users see it as written.
+
+These places cannot use an integration default. Settings and each surface say so:
+
+- Global Chat and Project Chats use the first Pi preset. A Side Chat of an integration session does too. Without a Pi preset they ask for a model.
+- New automations start with no model selected.
+- Project icon generation disables **Default model**.
+- Cake Chat's **Summarization model**, when set to **Default preset**, uses the first Pi preset. **Subagent default model** set to **Default preset** does follow the integration.
+
+Titles, labels, worktree names, prompt cleanup and to-do updates use the separate Utility model, which is always a Pi model.
 
 Write one standalone `.ts` module that default-exports a `CakeIntegration`. The [public SDK](../../src/integration-sdk.ts) is type-only. Use `import type { CakeIntegration } from "cake/integration-sdk"` where the Cake package is available, or copy that standalone contract into your project for local type checking. The packaged app includes `src/integration-sdk.ts`. Use `node:` specifiers for runtime imports; bundle other dependencies into your file before installing. Cake does not run package installers or resolve project-relative modules.
 

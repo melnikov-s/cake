@@ -102,6 +102,20 @@ describe("project icon generation", () => {
       }),
   );
 
+  it.effect("never runs an integration's default on Pi's provider of the same name", () =>
+    Effect.gen(function* () {
+      const error = yield* run(
+        generateProjectIcon({ name: "Atlas", model: { source: "default" } }),
+        () => Effect.die("must not request a completion"),
+        {
+          ...state,
+          modelPresets: state.modelPresets.map((preset) => ({ ...preset, integration: "remote" })),
+        },
+      ).pipe(Effect.flip);
+      expect(error.message).toMatch(/runs on Pi, so it can’t use a model from the remote/);
+    }),
+  );
+
   it.effect.each([
     "<svg><script>alert(1)</script></svg>",
     JSON.stringify({ ...artwork, paths: [{ d: 'M0 0" onload="alert(1)', fill: "#ffffff" }] }),

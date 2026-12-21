@@ -8,6 +8,7 @@ const run = promisify(execFile);
 it.each([
   "lifecycle",
   "my-sessions",
+  "default-sessions",
   "pi-parent",
   "scripted-parent",
   "worker-explicit",

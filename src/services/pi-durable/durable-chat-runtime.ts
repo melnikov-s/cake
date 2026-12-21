@@ -46,7 +46,7 @@ import {
   cakeDefaultModelConfiguration,
   coordinatorModelCatalog,
   isCoordinatorSelection,
-  missingCakeDefaultModel,
+  missingCoordinatorModel,
   type CakeModelSelection,
   type ExplicitCakeModelSelection,
   type CakeModelLaunch,
@@ -190,9 +190,10 @@ export async function createDurableCakeChatRuntime(
     !isCoordinatorSelection(options.initialConfiguration, catalog())
   )
     throw new Error("Permanent chats require local Pi Durable");
-  const missingSelection = companion
-    ? "Configure a utility model in Settings before using the companion"
-    : missingCakeDefaultModel;
+  const missingSelection = () =>
+    companion
+      ? "Configure a utility model in Settings before using the companion"
+      : missingCoordinatorModel(catalog());
   const sessionFile = durableChatDatabase(options.sessionDir);
   const settings = SettingsManager.create(options.cwd, options.agentDir, {
     projectTrusted: true,
@@ -256,7 +257,7 @@ export async function createDurableCakeChatRuntime(
   const selectedModel = (ref: ModelRef | undefined) =>
     ref && catalogRuntime.getModel(ref.provider, ref.modelId);
   const requireSelection = () => {
-    if (!selection) throw new Error(missingSelection);
+    if (!selection) throw new Error(missingSelection());
     if (isRetiredModel(selection)) throw new Error(retiredModelMessage);
     return requireRegisteredModel(catalogRuntime, selection);
   };
@@ -293,7 +294,7 @@ export async function createDurableCakeChatRuntime(
     if (typeof selection === "string")
       throw new Error("Model preset resolution is unavailable in this runtime");
     const configuration = selection ?? caller;
-    if (!configuration) throw new Error(missingSelection);
+    if (!configuration) throw new Error(missingSelection());
     return { ...configuration };
   };
   const operationBridge = {

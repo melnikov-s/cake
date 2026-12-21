@@ -12,6 +12,9 @@ import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoverySt
 import { DateTime, Effect, Exit, Schema } from "effect";
 import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
 import { resolveIntegrationModel } from "../model-preferences/integration-models";
+import { cakeModelCatalog } from "../model-presets/cake-model-selection";
+import { requireLaunchModel } from "../model-presets/launch-model";
+import { isPiSelection } from "../../contracts/model-presets/cake-model-selection";
 import {
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
@@ -22,6 +25,7 @@ import {
   SessionArchiveStorage,
   type SessionArchiveLocation,
 } from "../../services/storage/SessionArchiveStorage";
+import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import {
   familyChildren,
@@ -130,7 +134,9 @@ export const createChild = Effect.fn("SessionFamilies.createChild")(
     const catalogs = yield* SessionCatalogChanges;
     // Validate even backend-direct callers before creating a reservation or runtime.
     const assignment = yield* Schema.decodeUnknownEffect(ChildSessionAssignment)(input.assignment);
-    const configuration = yield* resolveIntegrationModel(input.model);
+    const configuration = yield* isPiSelection(input.model)
+      ? resolveIntegrationModel(input.model)
+      : requireLaunchModel(input.model, cakeModelCatalog((yield* ApplicationState).snapshot()));
     const archiveLocation = (workingDirectory: string) => ({
       cwd: workingDirectory,
       activeRoot: location.sessionDirectory,

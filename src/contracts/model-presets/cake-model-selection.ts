@@ -117,3 +117,16 @@ export function cakeDefaultModelConfiguration(
 
 export const missingCakeDefaultModel =
   "Choose a model to continue: no default model preset is configured. Create a preset in Settings → Models, or explicitly select a model.";
+
+/** Why a permanent chat has no model, including a default that only sessions can follow. */
+export function missingCoordinatorModel(
+  catalog: Pick<CakeModelPresetCatalog, "presets" | "defaultPresetId"> | undefined,
+): string {
+  const preset = catalog?.presets.find((entry) => entry.id === catalog.defaultPresetId);
+  if (!preset || isPiSelection(preset)) return missingCakeDefaultModel;
+  return `Choose a Pi model to continue: Global Chat, Project Chats and Side Chats always run on Pi, and the default preset “${preset.name}” runs on ${preset.integration}. Select a model here, or add a Pi preset in Settings → Models.`;
+}
+
+/** Pi may offer the same provider and model ID, but on a different account and bill. */
+export const piModelRequired = (work: string, selection: { readonly integration?: string }) =>
+  `${work} on Pi, so it can’t use a model from the ${selection.integration} integration. Choose a Pi model to continue.`;

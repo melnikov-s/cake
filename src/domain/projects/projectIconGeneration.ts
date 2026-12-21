@@ -1,6 +1,10 @@
 import { Effect, Schema } from "effect";
 import { ProjectIconArtwork } from "../../contracts/projects/project-icon-generation";
-import type { CakeModelChoice } from "../../contracts/model-presets/cake-model-selection";
+import {
+  isPiSelection,
+  piModelRequired,
+  type CakeModelChoice,
+} from "../../contracts/model-presets/cake-model-selection";
 import { ProjectError } from "../../contracts/projects/project-error";
 import { PiModels } from "../../services/pi/PiModels";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -17,6 +21,11 @@ export const generateProjectIcon = Effect.fn("Projects.generateProjectIcon")(fun
     catch: (cause) =>
       new ProjectError({ operation: "generateProjectIcon", message: String(cause) }),
   });
+  if (!isPiSelection(selection))
+    return yield* new ProjectError({
+      operation: "generateProjectIcon",
+      message: piModelRequired("Project icon generation runs", selection),
+    });
   const models = yield* PiModels;
   const text = yield* models
     .complete({

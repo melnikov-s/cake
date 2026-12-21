@@ -7093,8 +7093,8 @@ describe("Project Sessions domain", () => {
           worktreeName: "remote-work",
           model: {
             integration,
-            provider: "p",
-            modelId: "m",
+            provider: "",
+            modelId: "",
             thinkingLevel: "off",
             fastMode: false,
           },
@@ -8727,6 +8727,98 @@ describe("Project Sessions domain", () => {
           }),
         ),
       ),
+  );
+
+  it.effect(
+    "a default the integration no longer offers reserves nothing and names the preset",
+    () => {
+      const preset = {
+        id: "00000000-0000-4000-8000-000000000001",
+        name: "Everyday",
+        integration: "other",
+        provider: "acme",
+        modelId: "withdrawn",
+        thinkingLevel: "off" as const,
+        fastMode: false,
+      };
+      const message =
+        "Other can’t use acme/withdrawn from the default preset “Everyday”: Unknown model acme/withdrawn. Cake did not switch to another model. Choose another model, or change the preset in Settings → Models.";
+      return Effect.gen(function* () {
+        yield* (yield* IntegrationRegistry).register({
+          id: "other",
+          name: "Other",
+          open: async () => {
+            throw new Error("must not open");
+          },
+          models: {
+            catalog: async () => ({
+              providers: [{ id: "acme", name: "Acme" }],
+              models: [{ provider: "acme", id: "current", name: "Current" }],
+            }),
+          },
+        });
+        const worktrees = yield* ManagedWorktrees;
+        const refused = yield* createPrompted({
+          projectPath: "/project",
+          name: "Delegated",
+          initialPrompt: "Work",
+          worktreeName: "delegated",
+          model: { ...preset, preset: { id: preset.id } },
+        }).pipe(
+          Effect.provideService(ManagedWorktrees, {
+            ...worktrees,
+            createCheckout: () => Effect.die("must not reserve a worktree"),
+          }),
+          Effect.flip,
+        );
+        assert.equal(refused.message, message);
+        const sessionId = crypto.randomUUID();
+        const draft = yield* savedDrafts
+          .activate({ sessionId, expectedRevision: 1, worktreeName: "test" })
+          .pipe(
+            Effect.provide(
+              Layer.mock(SavedDraftStorage, {
+                list: () =>
+                  Effect.succeed([
+                    {
+                      sessionId,
+                      projectPath: "/project",
+                      workingDirectory: "/project",
+                      title: "Draft",
+                      text: "Hello",
+                      attachments: [],
+                      labelIds: [],
+                      resolved: false,
+                      status: "saved" as const,
+                      revision: 1,
+                      createdAt: "",
+                      modifiedAt: "",
+                    },
+                  ]),
+                claim: () => Effect.die("a withdrawn default must not claim the draft"),
+              }),
+            ),
+            Effect.flip,
+          );
+        assert.equal(draft.message, message);
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            ...defaultApplicationState(),
+            projects: [
+              {
+                path: "/project",
+                name: "Project",
+                addedAt: "2026-01-01T00:00:00.000Z",
+                lastOpenedAt: "2026-01-01T00:00:00.000Z",
+              },
+            ],
+            modelPresets: [preset],
+            defaultModelPresetId: preset.id,
+          }),
+        ),
+      );
+    },
   );
 
   it.effect("missing integration leaves a draft unclaimed before worktree creation", () =>

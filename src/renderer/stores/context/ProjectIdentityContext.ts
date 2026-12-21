@@ -6,6 +6,8 @@ export const ProjectIdentityContext = createContext<
   () => {
     presets: readonly ModelPreset[];
     defaultPresetId: string | undefined;
+    /** The default, when an integration runs it and icon generation therefore cannot use it. */
+    integrationDefault: ModelPreset | undefined;
     utilityModel: UtilityModel | undefined;
   }
 >();

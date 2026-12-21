@@ -31,6 +31,8 @@ export interface ChatConfigurationStoreProps {
   /** True while the chat is a deferred new session with no runtime yet. */
   deferredNewSession?(): boolean;
   needsModelSelection?(): boolean;
+  /** Why an inherited default cannot start this chat. */
+  modelProblem?(): string | undefined;
   /** The configuration the first prompt will carry (pending override or default preset). */
   effectiveConfiguration?(): ChatConfiguration | undefined;
   setPendingConfiguration?(configuration: ChatConfiguration): void | Promise<void>;
@@ -65,6 +67,10 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
 
   get needsModelSelection() {
     return this.deferred && Boolean(this.props.needsModelSelection?.());
+  }
+
+  get modelProblem() {
+    return this.needsModelSelection ? this.props.modelProblem?.() : undefined;
   }
 
   get integrationStatus() {

@@ -34,6 +34,10 @@ import * as projectSessionOperations from "./projectSessionOperations";
 import * as projectSessionLocations from "./projectSessionLocations";
 import * as managedWorktrees from "../worktrees/managedWorktrees";
 import { remoteWorkspaceIntegration } from "../../services/integrations/remoteWorkspace";
+import { isPiSelection } from "../../contracts/model-presets/cake-model-selection";
+import { ApplicationState } from "../../services/storage/ApplicationState";
+import { cakeModelCatalog } from "../model-presets/cake-model-selection";
+import { requireLaunchModel } from "../model-presets/launch-model";
 
 /** One backend admission for independent sessions; presentation is never part of creation. */
 export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(function* (input: {
@@ -103,6 +107,16 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
       operation: "createPrompted",
       message: `${input.model.integration} runs in a cloud workspace; omit worktreeName.`,
     });
+  // Fail before reserving a worktree, task or report for a session that cannot start.
+  if (!isPiSelection(input.model))
+    yield* requireLaunchModel(
+      input.model,
+      cakeModelCatalog((yield* ApplicationState).snapshot()),
+    ).pipe(
+      Effect.mapError(
+        (error) => new ProjectSessionError({ operation: "createPrompted", message: error.message }),
+      ),
+    );
   const todoScope = input.todoId
     ? yield* existingTaskScope(
         input.projectPath,

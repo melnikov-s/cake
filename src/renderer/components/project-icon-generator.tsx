@@ -16,6 +16,7 @@ export const ProjectIconGenerator = observer(function ProjectIconGenerator({
   const anchor = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [choosingModel, setChoosingModel] = useState(false);
+  const { integrationDefault } = store.preferences;
   return (
     <div className="grid gap-2">
       <div>
@@ -40,7 +41,16 @@ export const ProjectIconGenerator = observer(function ProjectIconGenerator({
             }}
             options={[
               { value: "utility", label: "Utility model" },
-              { value: "default", label: "Default model" },
+              {
+                value: "default",
+                label: "Default model",
+                ...(integrationDefault
+                  ? {
+                      disabled: true,
+                      description: `“${integrationDefault.name}” runs on ${integrationDefault.integration}. Icons need a Pi model.`,
+                    }
+                  : null),
+              },
             ]}
           />
           <Button
