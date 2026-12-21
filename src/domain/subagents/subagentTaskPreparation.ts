@@ -429,6 +429,7 @@ export const prepareTasks = Effect.fn("Subagents.prepareTasks")(function* (
         task.input.projectPath,
         task.input.todoId,
         parent.parentSessionId,
+        "subagent",
       ).pipe(asError("preflight"));
       return { ...task, todoScope };
     }),

@@ -33,7 +33,7 @@ export function coreChatOperations(operations: CakeOperationRegistry): string {
     ])
   )
     lines.push(
-      "Standalone completion/reopening: state done/open. Clear remainingWork with null before standalone agent completion; it never vetoes resolved session-linked closure. Revision conflict: reread before retrying.",
+      "Standalone completion/reopening: state done/open. Clear remainingWork with null before agent completion; while set, or after an explicit open, resolved session-linked work stays open. Revision conflict: reread before retrying.",
     );
   // Omission targets the sender's recorded parent; permanent chats have none, so always address.
   if (add("sessions.send", ["delivery", "resultDelivery"], [], ["sessionId"]))

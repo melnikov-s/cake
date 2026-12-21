@@ -95,15 +95,13 @@ it.effect(
       const ids = yield* Effect.gen(function* () {
         yield* upsertProject(project, "Project");
         const canonical = yield* todos.create(project, {
-          title: "Stale landing hold",
+          title: "Resolved while closed",
           description: "Resolved while Cake was closed.",
-          remainingWork: "Fresh readiness required; owning project unavailable",
           associations: [link(a)],
         });
         const suffix = yield* seedHistoricalTodo(project, {
           title: "Legacy work",
           description: "Historical suffix link.",
-          remainingWork: "Independent review still needed",
           associations: [link("00000011")],
         });
         const source = yield* todos.create(project, {

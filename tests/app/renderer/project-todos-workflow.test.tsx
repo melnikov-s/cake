@@ -428,7 +428,6 @@ it("repairs only the opened list through the real backend and projection, never 
       projectTodos.create("/cake", {
         title: "Interrupted completion",
         description: "Resolved while closed.",
-        remainingWork: "Landing hold; fresh readiness required",
         associations: [{ kind: "session", sessionId: "first", title: "Work" }],
       }),
     );

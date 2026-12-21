@@ -264,12 +264,9 @@ it.effect(
         expectedRevision: item.revision,
         needsAttention: true,
       })).items[0]!;
+      // An active request holds automatic session completion; it never silently clears it.
       yield* todos.completeResolved(scope, [item]);
-      expect(yield* todos.read(scope, item.id)).toMatchObject({
-        needsAttention: false,
-        completion: { by: "sessions" },
-        attentionReason: item.attentionReason,
-      });
+      expect(yield* todos.read(scope, item.id)).toEqual(item);
     }).pipe(Effect.provide(projectTodoLayer())),
 );
 

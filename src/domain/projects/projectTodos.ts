@@ -33,6 +33,7 @@ import {
   projectTodoRecommendationItem,
   type ProjectTodoRecommendation,
   projectTodoSessionIds,
+  projectTodoCompletionHeld,
   projectTodoResultKeys,
   projectTodoAssociationKey,
   ProjectTodoCreate,
@@ -70,6 +71,7 @@ function commit(
       | "attentionReason"
       | "attentionRequestId"
       | "completionReviews"
+      | "heldOpen"
     >
   >,
   by: ProjectTodoCompletion["by"],
@@ -80,6 +82,14 @@ function commit(
   if (next.remainingWork === undefined || next.state === "done") delete next.remainingWork;
   // Completion and reopening never carry an active request into the new lifecycle state.
   if (next.state === "done" || item.state === "done") next.needsAttention = false;
+  // New required work or completion ends an explicit reopen hold.
+  const linked = new Set(projectTodoSessionIds(item));
+  if (
+    !next.heldOpen ||
+    next.state === "done" ||
+    projectTodoSessionIds(next).some((id) => !linked.has(id))
+  )
+    delete next.heldOpen;
   const until = deadline === undefined ? snoozedUntil : deadline;
   if (next.state !== "done") return until ? { ...next, snoozedUntil: until } : next;
   if (item.state === "done") return completion ? { ...next, completion } : next;
@@ -560,16 +570,17 @@ export const create = Effect.fn("ProjectTodos.create")(function* (
 ) {
   const input = yield* Schema.decodeUnknownEffect(ProjectTodoCreate)(request).pipe(mapError);
   const { remainingWork, ...content } = input;
+  const done = resolved && !projectTodoCompletionHeld(input);
   const item = {
     ...content,
-    ...(!resolved && remainingWork ? { remainingWork } : null),
+    ...(!done && remainingWork ? { remainingWork } : null),
     status: input.status ?? "",
-    needsAttention: resolved ? false : (input.needsAttention ?? false),
+    needsAttention: done ? false : (input.needsAttention ?? false),
     associations: input.associations ?? [],
     id: topicTurnId ?? randomUUID(),
-    state: resolved ? ("done" as const) : ("open" as const),
+    state: done ? ("done" as const) : ("open" as const),
     revision: 0,
-    ...(resolved ? { completion: { revision: 0, by: "sessions" as const } } : null),
+    ...(done ? { completion: { revision: 0, by: "sessions" as const } } : null),
   };
   if (input.needsAttention && !input.attentionReason)
     return yield* error("Needs attention requires an attention reason");
@@ -681,13 +692,20 @@ export const updateMany = Effect.fn("ProjectTodos.updateMany")(function* (
           return yield* error("Needs attention requires an attention reason");
         const remainingWork =
           input.remainingWork === null ? undefined : (input.remainingWork ?? item.remainingWork);
-        const automatic = input.state === undefined && resolved.has(item.id);
+        const links = input.associations ?? item.associations;
+        // An explicit open of session-linked work survives already-resolved links.
+        const heldOpen =
+          input.state === "open" && projectTodoSessionIds({ associations: links }).length > 0
+            ? true
+            : item.heldOpen;
+        const automatic =
+          input.state === undefined &&
+          resolved.has(item.id) &&
+          !projectTodoCompletionHeld({ needsAttention, remainingWork, heldOpen });
         // Agent Done cannot exempt required sessions from future restore reconciliation.
         const sessionCompletion =
           automatic ||
-          (input.state === "done" &&
-            projectTodoSessionIds({ associations: input.associations ?? item.associations })
-              .length > 0);
+          (input.state === "done" && projectTodoSessionIds({ associations: links }).length > 0);
         const humanTakesReview =
           user &&
           (input.needsAttention === true || input.attentionReason !== undefined) &&
@@ -704,7 +722,8 @@ export const updateMany = Effect.fn("ProjectTodos.updateMany")(function* (
             ...(attentionReason ? { attentionReason } : null),
             ...(!humanTakesReview && attentionRequestId ? { attentionRequestId } : null),
             state: input.state ?? (automatic && item.state === "open" ? "done" : item.state),
-            associations: input.associations ?? item.associations,
+            associations: links,
+            heldOpen,
           },
           user ? "user" : sessionCompletion ? "sessions" : "agent",
           deadline,
@@ -864,7 +883,13 @@ export const completeResolved = Effect.fn("ProjectTodos.completeResolved")(funct
     let result = value;
     for (const candidate of candidates) {
       const item = result.items.find((item) => item.id === candidate.id);
-      if (!item || item.state !== "open" || item.revision !== candidate.revision) continue;
+      if (
+        !item ||
+        item.state !== "open" ||
+        item.revision !== candidate.revision ||
+        projectTodoCompletionHeld(item)
+      )
+        continue;
       const updated = commit(item, { state: "done" }, "sessions");
       result = enqueue(
         { ...result, items: result.items.map((other) => (other.id === item.id ? updated : other)) },
@@ -1041,11 +1066,27 @@ export const mutateUser = Effect.fn("ProjectTodos.mutateUser")(function* (
   });
 });
 
+type AssociationKind = ProjectTodo["associations"][number]["kind"];
+
+/** A new Project Session may reopen automatic session completion for its next wave of work.
+ * Human Done stays closed; supporting evidence never reopens anything. */
+function admissionError(item: ProjectTodo, kind: AssociationKind) {
+  if (item.state === "open" || (kind === "session" && item.completion?.by === "sessions")) return;
+  return error(
+    item.completion?.by === "user"
+      ? "Human Done keeps this outcome closed; create a new to-do for new work"
+      : kind === "session"
+        ? "Only an open outcome to-do can accept new work; new sessions can also reopen session-completed work"
+        : "Only an open outcome to-do can accept new work",
+  );
+}
+
 /** Resolve only within the caller's task authority; never search unrelated project lists. */
 export const existingTaskScope = Effect.fn("ProjectTodos.existingTaskScope")(function* (
   projectPath: string | undefined,
   todoId: string,
   callerSessionId?: string,
+  kind: AssociationKind = "session",
 ) {
   yield* Schema.decodeUnknownEffect(ProjectTodo.fields.id)(todoId).pipe(mapError);
   const application = yield* ApplicationState;
@@ -1066,33 +1107,53 @@ export const existingTaskScope = Effect.fn("ProjectTodos.existingTaskScope")(fun
   if (matches.length !== 1) return yield* error("Unknown or inaccessible to-do for this Project");
   const scope = matches[0];
   if (scope === undefined) return yield* error("Unknown to-do");
-  const item = yield* read(scope, todoId);
-  if (item.state !== "open") return yield* error("Only an open outcome to-do can accept new work");
+  const failure = admissionError(yield* read(scope, todoId), kind);
+  if (failure) return yield* failure;
   return scope;
 });
 
 /** Reserve the canonical association before exposing/launching work. Appends serialize with
- * completion and other admissions; no stale whole-list replacement and no automatic owner. */
+ * completion and other admissions; no stale whole-list replacement and no automatic owner.
+ * A new session atomically reopens session-completed work; a failed launch detaches it and
+ * ordinary reconciliation closes it again. */
 export const attachExisting = Effect.fn("ProjectTodos.attachExisting")(function* (
   scope: string,
   todoId: string,
   association: ProjectTodo["associations"][number],
 ) {
   let attached = false;
-  yield* change(scope, [], (value) =>
+  yield* change(scope, [todoId], (value) =>
     Effect.gen(function* () {
       const item = value.items.find((item) => item.id === todoId);
-      if (!item || item.state !== "open")
-        return yield* error("Only an existing open outcome to-do can accept new work");
+      if (!item) return yield* error("Only an existing open outcome to-do can accept new work");
+      const failure = admissionError(item, association.kind);
+      if (failure) return yield* failure;
       const key = projectTodoAssociationKey(association);
       if (item.associations.some((link) => projectTodoAssociationKey(link) === key)) return value;
       if (item.associations.length >= 20) return yield* error("To-do association list is full");
       attached = true;
-      const updated = commit(item, { associations: [...item.associations, association] }, "agent");
-      return {
+      const reopen = item.state === "done";
+      const updated = commit(
+        item,
+        {
+          associations: [...item.associations, association],
+          ...(reopen ? { state: "open" as const } : null),
+        },
+        "agent",
+      );
+      const result = {
         ...value,
         items: value.items.map((other) => (other.id === todoId ? updated : other)),
       };
+      return reopen
+        ? enqueue(result, {
+            _tag: "ItemState",
+            id: item.id,
+            title: item.title,
+            state: "open",
+            sequence: result.sequence + 1,
+          })
+        : result;
     }),
   );
   return attached;

@@ -122,7 +122,7 @@ const Associations = Schema.Array(ProjectTodoAssociation).check(
 
 /** The canonical agent-facing rule; reuse it wherever agents read to-do guidance. */
 export const PROJECT_TODO_AUTO_COMPLETION_RULE =
-  "Session-linked to-dos close through session resolution, only when all required sessions resolve. Agents: resolve sessions, not manual done. Human Mark done resolves required links first; blockers keep items open.";
+  "Session-linked to-dos close through session resolution, only when all required sessions resolve and no hold applies (needsAttention, remainingWork or an explicit reopen). Agents: resolve sessions, not manual done. Human Mark done resolves required links first; blockers keep items open.";
 
 /** When a to-do must exist; shared by the injected baseline, operation help and chat-todos.md. */
 export const PROJECT_TODO_CREATION_RULE =
@@ -141,7 +141,7 @@ export const PROJECT_TODO_DESCRIPTION_GUIDANCE = `Title names the task (max 80 c
 
 /** Canonical detailed link policy, disclosed by to-do mutation help and chat-todos.md. */
 export const PROJECT_TODO_LINK_GUIDANCE =
-  "Link useful PRs, previews and exact findings originals; never invent refs or use ?message=last. Keep session/subagent associations: updates replace the whole list. Use public worker handles, not private Pi IDs. Sources do not affect closure; subagents are supporting evidence, not required Project Sessions; subagent-only items close explicitly. remainingWork records context, not a closure veto for session-linked items; link every required Project Session before resolving current work. Standalone items with remainingWork require it cleared before agent completion. Reports/merge never authorize resolution. No extra report wake-ups.";
+  "Link useful PRs, previews and exact findings originals; never invent refs or use ?message=last. Keep session/subagent associations: updates replace the whole list. Use public worker handles, not private Pi IDs. Sources do not affect closure; subagents are supporting evidence, not required Project Sessions; subagent-only items close explicitly. remainingWork holds the item open, even after all linked sessions resolve; clear it with null when nothing remains. Link every required Project Session before resolving current work. Reports/merge never authorize resolution. No extra report wake-ups.";
 
 /** Only explicit human requests own actionable attention; routine reports use the inbox. */
 export const PROJECT_TODO_ATTENTION_GUIDANCE =
@@ -211,8 +211,11 @@ export const ProjectTodo = Schema.Struct({
   status: text(4096),
   /** Explicit reference into the owning list's session label catalog. Missing means unlabelled. */
   labelId: Schema.optionalKey(ProjectTodoLabelId),
-  /** Remaining-work context; never vetoes completion when all required sessions resolve. */
+  /** Remaining-work context. While set, it holds the item open after all required sessions resolve. */
   remainingWork: Schema.optionalKey(ProjectTodoRemainingWork),
+  /** Explicit reopen of session-linked work: already-resolved links cannot close it again.
+   * Cleared when a new required session is linked or the item completes. */
+  heldOpen: Schema.optionalKey(Schema.Boolean),
   state: Schema.Literals(["open", "done"]),
   /** Absent on older saved items means false; no reason is invented for existing work. */
   needsAttention: Schema.optionalKey(Schema.Boolean),
@@ -527,6 +530,11 @@ const projectTodoSubagents = (item: Pick<ProjectTodo, "associations">) =>
 export const projectTodoSessionIds = (item: Pick<ProjectTodo, "associations">) =>
   item.associations.flatMap((link) => (link.kind === "session" ? [link.sessionId] : []));
 
+/** An active decision, explicit remaining work or an explicit reopen keeps resolved work open. */
+export const projectTodoCompletionHeld = (
+  item: Pick<ProjectTodo, "needsAttention" | "remainingWork" | "heldOpen">,
+) => Boolean(item.needsAttention || item.remainingWork || item.heldOpen);
+
 /** Plain explanation of why an item is done, for receipts and conflict errors. */
 export function projectTodoCompletionSummary(item: ProjectTodo): string {
   const sessions = projectTodoSessionIds(item);
@@ -577,6 +585,7 @@ export function projectTodoBaseline(value: ProjectTodos, chat: TodoChat = "Proje
           descriptionPreview: item.description.slice(0, 240),
           statusPreview: item.status.slice(0, 240),
           ...(item.remainingWork ? { remainingWork: item.remainingWork } : null),
+          ...(item.heldOpen ? { heldOpen: true } : null),
           needsAttention: Boolean(item.needsAttention),
           ...(item.attentionReason ? { attentionReason: item.attentionReason } : null),
           ...(item.attentionRequestId ? { attentionRequestId: item.attentionRequestId } : null),

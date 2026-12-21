@@ -20,7 +20,6 @@ export function createTodoResolvedSessionScenario(
       const item = application.data.projects[0].todos.items[1];
       item.title = "Keep header logo visible with truncated titles";
       item.description = "Header fix is complete. The linked Project Session is resolved.";
-      item.remainingWork = "Landing hold; owning project is unavailable; fresh readiness required";
       item.associations[0].title = "Header logo correction";
       const originalSessionId = item.associations[0].sessionId;
       const sessionId = "00000000-0000-4000-8000-000000000011";

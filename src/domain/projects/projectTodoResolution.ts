@@ -6,6 +6,7 @@ import {
   CAKE_CHAT_TODO_SCOPE,
   PROJECT_TODO_OPEN_LIMIT,
   isCakeChatTodoScope,
+  projectTodoCompletionHeld,
   projectTodoSessionIds,
   type ProjectTodo,
 } from "../../contracts/projects/project-todos";
@@ -145,8 +146,9 @@ export const checkUpgradeRestores = Effect.fn("ProjectTodos.checkUpgradeRestores
 });
 
 /** Repair persisted state as well as lifecycle events. Required sessions own automatic
- * completion; prose and readiness are not blockers. Restore reopens session-linked agent
- * completion too. Revision checks preserve concurrent edits and explicit Human Done.
+ * completion unless an attention request, remainingWork or an explicit reopen holds the item.
+ * Restore reopens session-linked agent completion too. Revision checks preserve concurrent
+ * edits and explicit Human Done.
  */
 export const completeLinked = Effect.fn("ProjectTodos.completeLinked")(function* (
   scope: string,
@@ -195,6 +197,7 @@ export const completeLinked = Effect.fn("ProjectTodos.completeLinked")(function*
           .filter(
             ({ item, sessions }) =>
               item.state === "open" &&
+              !projectTodoCompletionHeld(item) &&
               sessions.length > 0 &&
               sessions.every((session) => session.resolved === true),
           )

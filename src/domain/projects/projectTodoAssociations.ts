@@ -209,6 +209,7 @@ export const list = Effect.fn("ProjectTodos.listForAgent")(function* (
     ...(item.attentionRequestId ? { attentionRequestId: item.attentionRequestId } : null),
     ...(item.snoozedUntil ? { snoozedUntil: item.snoozedUntil } : null),
     ...(item.remainingWork ? { remainingWork: item.remainingWork } : null),
+    ...(item.heldOpen ? { heldOpen: true } : null),
     revision: item.revision,
   });
   if (input.view !== "reconciliation") return { ...page, items: page.items.map(summary) };
@@ -272,13 +273,13 @@ export const updateMany = Effect.fn("ProjectTodos.updateManyWithAssociations")(f
       for (const input of canonical) {
         if (input.state !== "done") continue;
         const candidate = joined.find(({ item }) => item.id === input.id);
+        // Agent completion clears remainingWork explicitly, with or without linked sessions.
         if (
           candidate &&
-          (candidate.sessions.length > 0
-            ? !resolved.has(input.id)
-            : input.remainingWork === undefined
+          ((candidate.sessions.length > 0 && !resolved.has(input.id)) ||
+            (input.remainingWork === undefined
               ? candidate.item.remainingWork
-              : input.remainingWork)
+              : input.remainingWork))
         )
           return yield* new ProjectError({
             operation: "projectTodoAssociations",

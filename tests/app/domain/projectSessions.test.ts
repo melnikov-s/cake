@@ -7116,6 +7116,71 @@ describe("Project Sessions domain", () => {
     },
   );
 
+  it.effect.each(["sessions", "user"] as const)(
+    "explicit todoId on %s-completed work reopens only automatic completion for the next wave",
+    (by) => {
+      let constructions = 0;
+      return Effect.gen(function* () {
+        const first = crypto.randomUUID();
+        const task = yield* projectTodos.create("/project", {
+          title: "Multi-wave outcome",
+          description: "The first wave is resolved.",
+          associations: [{ kind: "session", sessionId: first, title: "First wave" }],
+        });
+        if (by === "sessions") yield* projectTodos.completeResolved("/project", [task]);
+        else
+          yield* projectTodos.mutateUser("/project", {
+            _tag: "SetState",
+            id: task.id,
+            expectedRevision: task.revision,
+            state: "done",
+          });
+        assert.equal((yield* projectTodos.read("/project", task.id)).completion?.by, by);
+        const before = (yield* ApplicationState).snapshot();
+        const chat = {
+          kind: "cake-chat" as const,
+          sessionId: projectChatSessionId("/project"),
+          title: "Chat",
+        };
+        const launch = createPrompted({
+          projectPath: "/project",
+          todoId: task.id,
+          source: chat,
+          requester: chat,
+          name: "Second wave",
+          initialPrompt: "Continue the outcome.",
+          model: { provider: "test", modelId: "test", thinkingLevel: "off", fastMode: false },
+        });
+        if (by === "user") {
+          const failure = yield* launch.pipe(Effect.flip);
+          assert.match(failure.message, /Human Done/);
+          assert.equal(constructions, 0);
+          assert.deepEqual((yield* ApplicationState).snapshot(), before);
+          return;
+        }
+        const { sessionId } = yield* launch;
+        const item = yield* projectTodos.read("/project", task.id);
+        assert.equal(item.state, "open");
+        assert.equal(item.completion, undefined);
+        assert.deepEqual(
+          item.associations.map((link) => (link.kind === "session" ? link.sessionId : link.kind)),
+          [first, sessionId],
+        );
+        assert.equal((yield* projectTodos.list("/project")).items.length, 1);
+      }).pipe(
+        Effect.provide(
+          makeLayer(undefined, {
+            applicationLayer: projectTodoLayer(),
+            runtime: (options) => {
+              constructions++;
+              return fakeRuntime(options);
+            },
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect(
     "explicit renderer start reuses an existing outcome through the application boundary",
     () =>

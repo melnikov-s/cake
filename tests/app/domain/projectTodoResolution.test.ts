@@ -258,7 +258,7 @@ it.effect(
 );
 
 it.effect.each(["running", "complete", "error"] as const)(
-  "all required sessions own completion despite remaining work and supporting %s subagents",
+  "all required sessions own completion once holds clear, with supporting %s subagents",
   (status) => {
     const f = fixture([{ ...worker, status }]);
     return Effect.gen(function* () {
@@ -283,7 +283,7 @@ it.effect.each(["running", "complete", "error"] as const)(
         expectedRevision: task.revision,
         remainingWork: "Independent review still needed",
       });
-      // Required follow-up work must be linked, not expressed as a prose closure veto.
+      // Required follow-up work is linked; remainingWork additionally holds closure.
       yield* todos.attachExisting(project, task.id, link(root));
       f.resolved.add(a); // actual lifecycle authority, not a report or merge
       yield* completeLinked(project);
@@ -314,6 +314,21 @@ it.effect.each(["running", "complete", "error"] as const)(
       expect(removedBlocker.message).toContain("unresolved required sessions");
       f.resolved.add(root);
       yield* completeLinked(project);
+      // Every required session resolved, but explicit remaining work and the request still hold.
+      expect(yield* todos.read(project, task.id)).toEqual(task);
+      task = yield* controls.update(project, {
+        id: task.id,
+        expectedRevision: task.revision,
+        remainingWork: null,
+      });
+      expect(task).toMatchObject({ state: "open", needsAttention: true });
+      yield* todos.mutateUser(project, {
+        _tag: "SetAttention",
+        id: task.id,
+        expectedRevision: task.revision,
+        needsAttention: false,
+      });
+      yield* completeLinked(project);
       task = yield* todos.read(project, task.id);
       expect(task).toMatchObject({
         state: "done",
@@ -329,16 +344,16 @@ it.effect.each(["running", "complete", "error"] as const)(
 );
 
 it.effect.each(["create", "update", "done", "read", "list"] as const)(
-  "%s completes a single resolved session despite remainingWork",
+  "%s keeps a resolved session's item open while remainingWork is set; clearing it closes normally",
   (access) => {
     const f = fixture();
     return Effect.gen(function* () {
       yield* upsertProject(project, "Project");
       const request = {
         title: "Resolved work",
-        description: "Old landing hold is not required work.",
+        description: "The first wave is resolved; more work remains.",
         associations: [link(a)],
-        remainingWork: "Owning project is unavailable; fresh readiness required",
+        remainingWork: "Second wave: integrate the findings",
       };
       let task;
       if (access === "create") {
@@ -347,18 +362,34 @@ it.effect.each(["create", "update", "done", "read", "list"] as const)(
       } else {
         task = yield* todos.create(project, request);
         f.resolved.add(a);
-        if (access === "update" || access === "done")
+        if (access === "update")
           task = yield* controls.update(project, {
             id: task.id,
             expectedRevision: task.revision,
-            ...(access === "done" ? { state: "done" as const } : { status: "Still held" }),
+            status: "Still held",
           });
-        else if (access === "read") task = yield* controls.read(project, task.id);
+        else if (access === "done") {
+          const denied = yield* controls
+            .update(project, { id: task.id, expectedRevision: task.revision, state: "done" })
+            .pipe(Effect.flip);
+          expect(denied.message).toContain("remaining work");
+          task = yield* todos.read(project, task.id);
+        } else if (access === "read") task = yield* controls.read(project, task.id);
         else {
           yield* controls.list(project, { state: "done" });
           task = yield* todos.read(project, task.id);
         }
       }
+      expect(task).toMatchObject({ state: "open", remainingWork: request.remainingWork });
+      expect(task.completion).toBeUndefined();
+      const heldWrites = f.reads.writes;
+      yield* completeLinked(project);
+      expect(f.reads.writes).toBe(heldWrites);
+      task = yield* controls.update(project, {
+        id: task.id,
+        expectedRevision: task.revision,
+        remainingWork: null,
+      });
       expect(task.state).toBe("done");
       expect(task.completion?.by).toBe("sessions");
       expect(task.remainingWork).toBeUndefined();
@@ -386,7 +417,6 @@ it.effect(
         title: "Unavailable owner",
         description: "Persisted required session outlives its project and worktree.",
         associations: [link(a)],
-        remainingWork: "Landing hold",
       });
       f.resolved.add(a);
       expect(yield* controls.read(CAKE_CHAT_TODO_SCOPE, item.id)).toMatchObject({
@@ -468,11 +498,179 @@ it.effect.each([project, CAKE_CHAT_TODO_SCOPE])(
       expect((yield* todos.read(scope, task.id)).state).toBe("open");
       f.resolved.add(root);
       yield* completeLinked(scope);
+      // The open request still holds the item after every session resolves.
+      task = yield* todos.read(scope, task.id);
+      expect(task).toMatchObject({ state: "open", needsAttention: true });
+      yield* todos.mutateUser(scope, {
+        _tag: "SetAttention",
+        id: task.id,
+        expectedRevision: task.revision,
+        needsAttention: false,
+      });
+      yield* completeLinked(scope);
       expect(yield* todos.read(scope, task.id)).toMatchObject({
         state: "done",
         needsAttention: false,
         completion: { by: "sessions" },
       });
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
+it.effect.each(["agent", "user"] as const)(
+  "an active attention request holds resolved session work until the %s clears it",
+  (actor) => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      yield* upsertProject(project, "Project");
+      f.resolved.add(a);
+      let task = yield* controls.create(project, {
+        title: "Rollout decision",
+        description: "Implementation resolved; the user chooses the rollout.",
+        associations: [link(a)],
+        needsAttention: true,
+        attentionReason: "Choose the rollout plan",
+      });
+      expect(task).toMatchObject({ state: "open", needsAttention: true });
+      yield* completeLinked(project);
+      expect(yield* controls.read(project, task.id)).toMatchObject({
+        state: "open",
+        needsAttention: true,
+        sessions: [{ sessionId: a, resolved: true }],
+      });
+      if (actor === "agent")
+        task = yield* controls.update(project, {
+          id: task.id,
+          expectedRevision: task.revision,
+          needsAttention: false,
+        });
+      else {
+        yield* todos.mutateUser(project, {
+          _tag: "SetAttention",
+          id: task.id,
+          expectedRevision: task.revision,
+          needsAttention: false,
+        });
+        yield* completeLinked(project);
+        task = yield* todos.read(project, task.id);
+      }
+      expect(task).toMatchObject({
+        state: "done",
+        needsAttention: false,
+        completion: { by: "sessions" },
+      });
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
+it.effect.each(["agent", "user"] as const)(
+  "an explicit %s reopen keeps session-completed work open until new linked work resolves",
+  (actor) => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      yield* upsertProject(project, "Project");
+      let task = yield* controls.create(project, {
+        title: "Multi-wave outcome",
+        description: "First wave in progress.",
+        associations: [link(a)],
+      });
+      f.resolved.add(a);
+      yield* completeLinked(project);
+      task = yield* todos.read(project, task.id);
+      expect(task).toMatchObject({ state: "done", completion: { by: "sessions" } });
+      if (actor === "agent")
+        task = yield* controls.update(project, {
+          id: task.id,
+          expectedRevision: task.revision,
+          state: "open",
+        });
+      else {
+        yield* todos.mutateUser(project, {
+          _tag: "SetState",
+          id: task.id,
+          expectedRevision: task.revision,
+          state: "open",
+        });
+        task = yield* todos.read(project, task.id);
+      }
+      expect(task).toMatchObject({ state: "open", heldOpen: true });
+      // Already-resolved links never re-close it, on any reconciliation path.
+      yield* completeLinked(project);
+      yield* completeLinkedForProject(project);
+      expect((yield* controls.list(project, { view: "reconciliation" })).items).toMatchObject([
+        {
+          id: task.id,
+          state: "open",
+          heldOpen: true,
+          sessions: [{ sessionId: a, resolved: true }],
+        },
+      ]);
+      expect(yield* controls.read(project, task.id)).toMatchObject({ state: "open" });
+      task = yield* todos.read(project, task.id);
+      // The next wave ends the hold; the outcome closes once that work resolves.
+      yield* todos.attachExisting(project, task.id, link(root));
+      task = yield* todos.read(project, task.id);
+      expect(task.state).toBe("open");
+      expect(task).not.toHaveProperty("heldOpen");
+      yield* completeLinked(project);
+      expect((yield* todos.read(project, task.id)).state).toBe("open");
+      f.resolved.add(root);
+      yield* completeLinked(project);
+      task = yield* todos.read(project, task.id);
+      expect(task).toMatchObject({ state: "done", completion: { by: "sessions" } });
+      expect(task).not.toHaveProperty("heldOpen");
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
+it.effect(
+  "a new session reopens session-completed work atomically; Human Done stays closed",
+  () => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      yield* upsertProject(project, "Project");
+      const automatic = yield* todos.create(project, {
+        title: "Automatic",
+        description: "First wave.",
+        associations: [link(a)],
+      });
+      const human = yield* todos.create(project, {
+        title: "Human",
+        description: "User accepted it.",
+        associations: [link(b)],
+      });
+      f.resolved.add(a);
+      yield* completeLinked(project);
+      expect((yield* todos.read(project, automatic.id)).completion?.by).toBe("sessions");
+      const done = yield* todos.read(project, human.id);
+      yield* todos.mutateUser(project, {
+        _tag: "SetState",
+        id: human.id,
+        expectedRevision: done.revision,
+        state: "done",
+      });
+      expect((yield* todos.read(project, human.id)).completion?.by).toBe("user");
+      // Supporting subagents cannot reopen session completion.
+      const worker = {
+        kind: "subagent" as const,
+        parentSessionId: a,
+        handleId: SubagentHandleId.make("10000000-0000-4000-8000-000000000009"),
+        title: "Findings",
+      };
+      const subagent = yield* todos.attachExisting(project, automatic.id, worker).pipe(Effect.flip);
+      expect(subagent.message).toContain("open outcome");
+      const next = "00000000-0000-4000-8000-000000000044";
+      expect(yield* todos.existingTaskScope(project, automatic.id)).toBe(project);
+      expect(yield* todos.attachExisting(project, automatic.id, link(next))).toBe(true);
+      const reopened = yield* todos.read(project, automatic.id);
+      expect(reopened).toMatchObject({ state: "open", associations: [link(a), link(next)] });
+      expect(reopened.completion).toBeUndefined();
+      const before = yield* todos.read(project, human.id);
+      const scoped = yield* todos.existingTaskScope(project, human.id).pipe(Effect.flip);
+      expect(scoped.message).toContain("Human Done");
+      const attached = yield* todos.attachExisting(project, human.id, link(next)).pipe(Effect.flip);
+      expect(attached.message).toContain("Human Done");
+      expect(yield* todos.read(project, human.id)).toEqual(before);
     }).pipe(Effect.provide(f.layer));
   },
 );
@@ -1140,7 +1338,6 @@ it.effect.each([project, CAKE_CHAT_TODO_SCOPE])(
         title: "Interrupted reconciliation",
         description: "Resolved while Cake was closed.",
         associations: [link(a)],
-        remainingWork: "Landing hold; stale readiness requires owning project",
       });
       const other = yield* todos.create("/other", {
         title: "Do not sweep me",
@@ -1173,7 +1370,6 @@ it.effect(
         title: "Read me",
         description: "Resolved while Cake was closed.",
         associations: [link(a)],
-        remainingWork: "Stale readiness; fresh readiness required",
       });
       const other = yield* todos.create(project, {
         title: "Not accessed",
