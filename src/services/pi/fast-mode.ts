@@ -33,10 +33,13 @@ const OPENAI_FAST_MODE_MODEL_IDS = [
 
 // Verified against live responses: these report `usage.speed: "fast"`. Opus 4.6
 // accepts `speed` but is served at standard speed, so it is not offered.
+// Exception: Opus 5.6 is not live-verified yet. Anthropic documents its Fast mode on
+// Google Cloud only; the direct Claude API is documented to reject `speed` for it.
 const ANTHROPIC_FAST_MODE_MODEL_IDS = [
   "claude-opus-4-8",
   "claude-opus-5",
   "claude-opus-5-5",
+  "claude-opus-5-6",
 ] as const;
 
 /**

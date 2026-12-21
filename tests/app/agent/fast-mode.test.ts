@@ -63,7 +63,7 @@ describe.each(["openai", "openai-codex", "openai-1m"])("%s Fast mode", (provider
 describe.each(["anthropic", "anthropic-1m", "anthropic-250k-prefer-using-this-one"])(
   "%s Fast mode",
   (provider) => {
-    it.each(["claude-opus-4-8", "claude-opus-5", "claude-opus-5-5"])(
+    it.each(["claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-opus-5-6"])(
       "exposes Fast for %s",
       (id) => {
         expect(supportsFastMode({ provider, id })).toBe(true);
@@ -77,17 +77,20 @@ describe.each(["anthropic", "anthropic-1m", "anthropic-250k-prefer-using-this-on
       },
     );
 
-    it("requests speed fast with the beta appended to Pi's betas only when enabled", () => {
-      const model = { provider, id: "claude-opus-5-5" };
-      const payload = { model: model.id, stream: true, betas: ["fine-grained-tool-streaming"] };
-      expect(applyFastModePayload(payload, model, true)).toEqual({
-        ...payload,
-        speed: "fast",
-        betas: ["fine-grained-tool-streaming", ANTHROPIC_FAST_MODE_BETA],
-      });
-      expect(payload).not.toHaveProperty("speed");
-      expect(applyFastModePayload(payload, model, false)).toBe(payload);
-    });
+    it.each(["claude-opus-5-5", "claude-opus-5-6"])(
+      "requests speed fast for %s with the beta appended to Pi's betas only when enabled",
+      (id) => {
+        const model = { provider, id };
+        const payload = { model: id, stream: true, betas: ["fine-grained-tool-streaming"] };
+        expect(applyFastModePayload(payload, model, true)).toEqual({
+          ...payload,
+          speed: "fast",
+          betas: ["fine-grained-tool-streaming", ANTHROPIC_FAST_MODE_BETA],
+        });
+        expect(payload).not.toHaveProperty("speed");
+        expect(applyFastModePayload(payload, model, false)).toBe(payload);
+      },
+    );
 
     it("adds the beta when Pi sent none and never duplicates it", () => {
       const model = { provider, id: "claude-opus-5" };
@@ -112,6 +115,7 @@ it.each([
   { provider: "github-copilot", id: "gpt-6-luna" },
   { provider: "openai-flex", id: "gpt-5.5" },
   { provider: "anthropic-flex", id: "claude-opus-5-5" },
+  { provider: "anthropic-flex", id: "claude-opus-5-6" },
   { provider: "github-copilot", id: "claude-opus-5" },
   { provider: "amazon-bedrock", id: "claude-opus-5-5" },
 ])("does not expose or apply Fast mode for unsupported $provider/$id", (model) => {
@@ -147,13 +151,17 @@ describe("served speed", () => {
     response: { id: "resp", ...(service_tier === undefined ? {} : { service_tier }) },
   });
 
-  it("reads Anthropic usage.speed from message_start", () => {
-    expect(served(opus, messageStart({ speed: "fast" }))).toBe("fast");
-    expect(served(opus, messageStart({ speed: "standard" }))).toBe("standard");
-    // Vertex/Bedrock fallback strips speed entirely.
-    expect(served(opus, messageStart({}))).toBe("standard");
-    expect(served(opus, { type: "content_block_delta" })).toBeUndefined();
-  });
+  it.each(["claude-opus-5-5", "claude-opus-5-6"])(
+    "reads Anthropic usage.speed from message_start for %s",
+    (id) => {
+      const model = { ...opus, id };
+      expect(served(model, messageStart({ speed: "fast" }))).toBe("fast");
+      expect(served(model, messageStart({ speed: "standard" }))).toBe("standard");
+      // Vertex/Bedrock fallback strips speed entirely.
+      expect(served(model, messageStart({}))).toBe("standard");
+      expect(served(model, { type: "content_block_delta" })).toBeUndefined();
+    },
+  );
 
   it("ignores events from the other vendor's protocol", () => {
     expect(served(luna, messageStart({}))).toBeUndefined();
