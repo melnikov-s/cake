@@ -3,7 +3,7 @@ import type { AgentControlSource } from "../../../src/renderer/app-control/app-c
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ModelType, ModelTypeMap } from "@earendil-works/pi-ai";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
-import { Effect, Layer, ManagedRuntime, Schema } from "effect";
+import { Effect, Layer, ManagedRuntime, Schema, Stream } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import { applySnapshot, toSnapshot, createStore, mount } from "r-state-tree";
 import { DesktopConnectionStore } from "../../../src/renderer/stores/DesktopConnectionStore";
@@ -296,6 +296,8 @@ async function fixture(
                 list: () => Effect.succeed(catalogs.chat ?? []),
                 listNonChat: () => Effect.succeed(catalogs.nonChat ?? []),
                 refreshCatalog: () => Effect.sync(() => void catalogRefreshes.push("network")),
+                refreshStaleCatalog: () => Effect.void,
+                catalogChanges: () => Stream.empty,
                 login: () => Effect.die("Interactive login must stay renderer-owned"),
                 logout: (provider) =>
                   Effect.tryPromise({
@@ -471,10 +473,12 @@ describe("Agent Settings through the real application-control/Client/domain boun
       await expect(h.call("settings.providers.list", { offset: -1 })).rejects.toThrow();
       expect(value(await h.call("settings.providers.refresh"))).toEqual({ refreshed: true });
       expect(h.catalogRefreshes).toEqual(["network", "sessions"]);
+      expect(h.piEvents).toEqual([{ type: "models-catalog-changed" }]);
       expect(value(await h.call("settings.providers.logout", { provider: "fixture" }))).toEqual({
         provider: "fixture",
         disconnected: true,
       });
+      expect(h.piEvents).toHaveLength(2);
       expect(
         value(await h.call("settings.providers.login", { provider: "fixture", authType: "oauth" })),
       ).toEqual({ provider: "fixture", authorized: true });
@@ -662,6 +666,7 @@ describe("Agent Settings through the real application-control/Client/domain boun
       await h.call("settings.pi.reload");
       expect(h.piEvents).toEqual([
         { type: "pi-settings-changed", settings: current },
+        { type: "models-catalog-changed" },
         { type: "pi-settings-changed", settings: current },
       ]);
       expect(h.reloads).toEqual(["all", "all"]);

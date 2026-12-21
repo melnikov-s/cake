@@ -141,7 +141,7 @@ export async function widgetSideChatFixture(
   const runtime = await ModelRuntime.create({
     authPath: join(agentDir, "auth.json"),
     modelsPath: null,
-    modelsStorePath: join(agentDir, "models-cache.json"),
+    modelsStorePath: join(agentDir, "models-store.json"),
     refreshOnCreate: false,
   });
   runtime.registerProvider(provider, {

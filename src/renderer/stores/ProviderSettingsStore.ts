@@ -57,7 +57,7 @@ export class ProviderSettingsStore extends Store<ProviderSettingsStoreProps> {
   }
 
   hydrate() {
-    return Promise.all([this.catalog.ensureLoaded(), this.ensureSettings()]).then(() => undefined);
+    return Promise.all([this.catalog.revalidate(), this.ensureSettings()]).then(() => undefined);
   }
 
   async setPiSetting(update: PiSettingUpdate) {

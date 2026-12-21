@@ -2,7 +2,9 @@ import { composePresetPrompt } from "../../../contracts/model-presets/preset-con
 import { loadPresetContext } from "../../storage/load-preset-context";
 import { createCodexFastRouting } from "../codex-fast-routing";
 import { refreshPiModelRuntime } from "../runtime/refresh-pi-model-runtime";
-import { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { createPiModelRuntime, piModelFiles } from "../runtime/create-pi-model-runtime";
+import { stat } from "node:fs/promises";
+import { type ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/compat";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai";
 import { PiModelCompletionError } from "../../../contracts/pi/model-data";
@@ -13,7 +15,20 @@ import type {
   SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import type { TSchema } from "typebox";
-import { Cache, Clock, Duration, Effect, Exit, Layer, Option, Schema, Semaphore } from "effect";
+import {
+  Cache,
+  Clock,
+  Duration,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  PubSub,
+  Schema,
+  Scope,
+  Semaphore,
+  Stream,
+} from "effect";
 import { makePiModels, PiModels } from "../PiModels";
 import type { AuthenticationInteraction as PiProviderAuthInteraction } from "../../../integration-sdk";
 import type {
@@ -195,34 +210,101 @@ export const makeSessionlessRuntimeCache = Effect.fn("PiModelsLive.makeRuntimeCa
  * leaves the built-in catalog rather than no catalog.
  */
 export async function createSessionlessRuntime(agentDirectory: string): Promise<ModelRuntime> {
-  const modelRuntime = await ModelRuntime.create({
-    authPath: `${agentDirectory}/auth.json`,
-    modelsPath: `${agentDirectory}/models.json`,
-    modelsStorePath: `${agentDirectory}/models-cache.json`,
-  });
+  const modelRuntime = await createPiModelRuntime(agentDirectory);
   await registerAgentDirectoryExtensionProviders(agentDirectory, modelRuntime);
   return modelRuntime;
+}
+
+/** Same limit Pi's CLI puts on its background catalog refresh. */
+const BACKGROUND_REFRESH_TIMEOUT = "15 seconds";
+
+/** Changes whenever anything rewrites Pi's downloaded catalog or the user's models.json. */
+async function catalogFilesRevision(agentDirectory: string): Promise<string> {
+  const { modelsPath, modelsStorePath } = piModelFiles(agentDirectory);
+  const revisions = await Promise.all(
+    [modelsPath, modelsStorePath].map((path) =>
+      stat(path, { bigint: true }).then(
+        (file) => `${file.ino}:${file.size}:${file.mtimeNs}`,
+        () => "missing",
+      ),
+    ),
+  );
+  return revisions.join("|");
 }
 
 export const makePiModelsLive = (agentDirectory: string) =>
   Layer.effect(
     PiModels,
     Effect.gen(function* () {
+      const layerScope = yield* Scope.Scope;
+      const changes = yield* PubSub.unbounded<void>();
+      const readRevision = Effect.promise(() => catalogFilesRevision(agentDirectory));
+      // The files' revision this runtime last loaded, and the one consumers last heard about.
+      let loadedRevision: string | undefined;
+      let announcedRevision: string | undefined;
       // Pi owns model/auth data. This main-process Layer owns one lazy,
       // process-lifetime session-less runtime. Cache shares concurrent
       // initialization, retains successful construction indefinitely, and
       // immediately evicts failures so a later call can retry. ModelRuntime
       // exposes no disposal operation for this runtime and Cake persists no projection.
       const runtimes = yield* makeSessionlessRuntimeCache(
-        Effect.tryPromise({
-          try: () => createSessionlessRuntime(agentDirectory),
-          catch: (cause) => cause,
+        Effect.gen(function* () {
+          const revision = yield* readRevision;
+          const runtime = yield* Effect.tryPromise({
+            try: () => createSessionlessRuntime(agentDirectory),
+            catch: (cause) => cause,
+          });
+          loadedRevision = announcedRevision = revision;
+          return runtime;
         }),
       );
       const getRuntime = Effect.fn("PiModelsLive.getRuntime")(() => Cache.get(runtimes, "runtime"));
+      const announceChange = Effect.fn("PiModelsLive.announceChange")(function* () {
+        const revision = yield* readRevision;
+        if (revision === announcedRevision) return;
+        announcedRevision = revision;
+        yield* PubSub.publish(changes, undefined);
+      });
+
+      // Pi cancels an older refresh of a provider when a newer one starts on the same
+      // runtime, so every refresh takes this gate.
+      const catalogRefreshGate = yield* Semaphore.make(1);
+      let networkRefreshes = 0;
+      const refreshFromNetwork = <A, E, R>(refresh: Effect.Effect<A, E, R>) =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => void networkRefreshes++),
+          () => catalogRefreshGate.withPermit(refresh),
+          () => Effect.sync(() => void networkRefreshes--),
+        );
+
+      /** Load what the CLI, another Cake process or a canceled refresh left on disk. */
+      const loadChangedFiles = Effect.fn("PiModelsLive.loadChangedFiles")(function* (
+        runtime: ModelRuntime,
+      ) {
+        // A network refresh can take many seconds offline. It publishes each provider to this
+        // runtime as it arrives and announces the result, so reads neither wait nor cancel it.
+        if (networkRefreshes > 0) return;
+        yield* catalogRefreshGate.withPermit(
+          Effect.gen(function* () {
+            const revision = yield* readRevision;
+            if (revision === loadedRevision) return;
+            yield* Effect.tryPromise({
+              try: (signal) => refreshPiModelRuntime(runtime, { allowNetwork: false, signal }),
+              catch: (cause) => cause,
+            }).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Some models could not be reloaded from disk", cause),
+              ),
+            );
+            loadedRevision = revision;
+            yield* announceChange();
+          }),
+        );
+      });
 
       const loadCatalog = Effect.fn("PiModelsLive.loadCatalog")(function* () {
         const runtime = yield* getRuntime();
+        yield* loadChangedFiles(runtime);
         return yield* Effect.tryPromise({
           try: (signal) => projectModelCatalog(runtime, getSupportedThinkingLevels, signal),
           catch: (cause) => cause,
@@ -230,37 +312,43 @@ export const makePiModelsLive = (agentDirectory: string) =>
       });
       const loadNonChatCatalog = Effect.fn("PiModelsLive.loadNonChatCatalog")(function* () {
         const runtime = yield* getRuntime();
+        yield* loadChangedFiles(runtime);
         return yield* Effect.tryPromise({
           try: (signal) => projectNonChatModelCatalog(runtime, signal),
           catch: (cause) => cause,
         });
       });
-      const catalogRefreshGate = yield* Semaphore.make(1);
       const refreshCatalog = Effect.fn("PiModelsLive.refreshCatalog")(function* () {
         const runtime = yield* getRuntime();
-        yield* catalogRefreshGate.withPermit(
+        yield* refreshFromNetwork(
           Effect.tryPromise({
             try: (signal) =>
               refreshPiModelRuntime(runtime, { allowNetwork: true, force: true, signal }),
             catch: (cause) => cause,
-          }).pipe(
-            // A shard may have reached disk just before cancellation, without
-            // reaching this runtime's in-memory snapshot.
-            Effect.onInterrupt(() =>
-              Effect.tryPromise({
-                try: () => refreshPiModelRuntime(runtime, { allowNetwork: false }),
-                catch: (cause) => cause,
-              }).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning(
-                    "Could not rehydrate the model catalog after cancellation",
-                    cause,
-                  ),
-                ),
-              ),
-            ),
+          }),
+        ).pipe(
+          Effect.onExit((exit) =>
+            // Providers finish independently, so a canceled refresh may still have changed the
+            // catalog after its caller stopped listening. Otherwise the caller announces it.
+            Exit.hasInterrupts(exit)
+              ? announceChange()
+              : Effect.map(readRevision, (revision) => void (announcedRevision = revision)),
           ),
         );
+      });
+      const refreshStaleCatalog = Effect.fn("PiModelsLive.refreshStaleCatalog")(function* (
+        providers?: readonly string[],
+      ) {
+        const runtime = yield* getRuntime();
+        yield* refreshFromNetwork(
+          Effect.tryPromise({
+            // Without `force`, Pi asks pi.dev about a provider at most every four hours.
+            // Without `allowNetwork`, Pi decides, so PI_OFFLINE still turns this off.
+            try: (signal) =>
+              refreshPiModelRuntime(runtime, { signal, ...(providers ? { providers } : null) }),
+            catch: (cause) => cause,
+          }).pipe(Effect.timeout(BACKGROUND_REFRESH_TIMEOUT)),
+        ).pipe(Effect.ensuring(announceChange()));
       });
       const getAuthSettings = yield* Effect.cached(
         Effect.sync(() =>
@@ -274,7 +362,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
       ) {
         const runtime = yield* getRuntime();
         const authSettings = yield* getAuthSettings;
-        return yield* Effect.tryPromise({
+        yield* Effect.tryPromise({
           try: async (signal) => {
             try {
               return await runtime.login(
@@ -308,6 +396,13 @@ export const makePiModelsLive = (agentDirectory: string) =>
           },
           catch: (cause) => cause,
         });
+        // Pi skips providers without credentials, so this one's models may be missing or old.
+        yield* refreshStaleCatalog([provider]).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning(`Could not refresh ${provider} models after login`, cause),
+          ),
+          Effect.forkIn(layerScope),
+        );
       });
       const logout = Effect.fn("PiModelsLive.logout")(function* (provider: string) {
         const runtime = yield* getRuntime();
@@ -523,6 +618,8 @@ export const makePiModelsLive = (agentDirectory: string) =>
         loadCatalog,
         loadNonChatCatalog,
         refreshCatalog,
+        refreshStaleCatalog,
+        catalogChanges: () => Stream.fromPubSub(changes),
         login,
         logout,
         complete,

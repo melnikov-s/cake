@@ -12,7 +12,6 @@ import type {
 } from "../../../contracts/cake-chats/memory-heal";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
 import {
-  ModelRuntime,
   SessionManager,
   SettingsManager,
   createAgentSession,
@@ -22,6 +21,7 @@ import {
   cakeDefaultModelConfiguration,
   missingCakeDefaultModel,
 } from "../../../contracts/model-presets/cake-model-selection";
+import { createPiModelRuntime } from "./create-pi-model-runtime";
 import { savedSessionModel } from "./saved-session-model";
 import { createCakeSessionRuntimeSubscription } from "./cake-session-runtime-subscription";
 import { installPiTranscriptTopics } from "./pi-transcript-topics";
@@ -430,11 +430,7 @@ export async function createCakeSessionRuntime(
     ? SettingsManager.inMemory()
     : SettingsManager.create(options.cwd, agentDir, { projectTrusted: true });
   if (options.alwaysAutoCompact) keepAutoCompactionEnabled(settingsManager);
-  const modelRuntime = await ModelRuntime.create({
-    authPath: `${agentDir}/auth.json`,
-    modelsPath: `${agentDir}/models.json`,
-    modelsStorePath: `${agentDir}/models-cache.json`,
-  });
+  const modelRuntime = await createPiModelRuntime(agentDir);
   const configurationState = createCakeSessionRuntimeConfigurationState(
     options.fastMode,
     options.modelPresets,

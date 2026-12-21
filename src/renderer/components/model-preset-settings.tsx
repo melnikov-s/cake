@@ -333,6 +333,7 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                   });
                 }}
                 groups={() => groups}
+                onOpen={() => void settings.catalog.revalidate()}
                 currentModelName={
                   groups
                     .find((group) => group.id === draft.provider)

@@ -231,6 +231,10 @@ const cakeEventSchemas = {
   "integration-plugins-changed": Schema.Struct({
     type: Schema.Literal("integration-plugins-changed"),
   }),
+  /** The backend's model directory changed; every window re-reads its copy. */
+  "models-catalog-changed": Schema.Struct({
+    type: Schema.Literal("models-catalog-changed"),
+  }),
   "pi-settings-changed": Schema.Struct({
     type: Schema.Literal("pi-settings-changed"),
     settings: piSettingsSchema,
@@ -361,6 +365,7 @@ export const applicationEventSchema = Schema.Union([
   cakeEventSchemas["agent-action-notice"],
   cakeEventSchemas["pi-settings-changed"],
   cakeEventSchemas["integration-plugins-changed"],
+  cakeEventSchemas["models-catalog-changed"],
   cakeEventSchemas["interview-requested"],
   cakeEventSchemas["interview-closed"],
   cakeEventSchemas["screen-capture-requested"],
@@ -431,6 +436,7 @@ export const cakeEventSchema = Schema.Union([
   cakeEventSchemas["agent-action-notice"],
   cakeEventSchemas["pi-settings-changed"],
   cakeEventSchemas["integration-plugins-changed"],
+  cakeEventSchemas["models-catalog-changed"],
   cakeEventSchemas["artifact-state-invalidated"],
   cakeEventSchemas["artifact-execution-invalidated"],
   cakeEventSchemas["screen-capture-requested"],

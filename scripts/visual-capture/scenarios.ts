@@ -1356,6 +1356,23 @@ const screenCaptureSettingsScenario: VisualCaptureScenario = {
   },
 };
 
+const modelSettingsScenario: VisualCaptureScenario = {
+  name: "model-settings",
+  description: "Model presets and utility model, with the page's Refresh models action",
+  states: ["default"],
+  seed: assistantMarkdownCode.seed,
+  async prepare(page, state, application) {
+    await assistantMarkdownCode.prepare(page, state, application);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Refresh models" })).toBeEnabled();
+    await page.waitForFunction(() => document.fonts.status === "loaded");
+    await page.mouse.move(1, 1);
+  },
+  region(page) {
+    return page.locator("#settings-content-scroll");
+  },
+};
+
 const captureOverlayRegions = new WeakMap<Page, Locator>();
 const screenCaptureOverlayScenario: VisualCaptureScenario = {
   name: "screen-capture-overlay",
@@ -11003,6 +11020,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   speechOutputSettingsScenario,
   speechCleanupSettingsScenario,
   speechInputSettingsScenario,
+  modelSettingsScenario,
   screenCaptureSettingsScenario,
   agentNavigationSettingsScenario,
   compactionSettingsScenario,

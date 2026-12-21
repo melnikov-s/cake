@@ -59,6 +59,11 @@ export const observeApplicationEvents = (
         root.modelCatalogStore.invalidate();
         return;
       }
+      if (event.type === "models-catalog-changed") {
+        root.modelCatalogStore.invalidate();
+        root.modelCatalogStore.coordinator.invalidate();
+        return;
+      }
       if (event.type === "pi-settings-changed") {
         root.settingsStore.providers.piSettings = event.settings;
         return;

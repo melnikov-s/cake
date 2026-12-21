@@ -22,6 +22,7 @@ import type {
   ModelSelection as NativeSelection,
 } from "../../integration-sdk";
 import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
+import { announceCatalogChange } from "./model-catalog-changes";
 
 const catalogSchema = Schema.Struct({
   providers: IntegrationCatalogInfo.fields.providers,
@@ -98,10 +99,16 @@ export const modelDirectory = Effect.fn("Models.directory")(function* (
   return { integrations, models };
 });
 
-export const listIntegrationModels = Effect.fn("Models.list")(
-  (integration?: string, refresh = false) =>
-    modelDirectory(integration, refresh).pipe(Effect.map((directory) => directory.models)),
-);
+export const listIntegrationModels = Effect.fn("Models.list")((
+  integration?: string,
+  refresh = false,
+) => {
+  const models = modelDirectory(integration, refresh).pipe(
+    Effect.map((directory) => directory.models),
+  );
+  // Owners update independently, so a failed or canceled refresh may still have changed some.
+  return refresh ? models.pipe(Effect.ensuring(announceCatalogChange())) : models;
+});
 
 export function nativeSelection(selection: ModelSelection): NativeSelection {
   const options =
@@ -223,4 +230,5 @@ export const authenticateProvider = Effect.fn("Models.authenticate")(function* (
     try: (signal) => authenticate({ provider, action, ...login, signal }),
     catch: fail,
   });
+  yield* announceCatalogChange();
 });

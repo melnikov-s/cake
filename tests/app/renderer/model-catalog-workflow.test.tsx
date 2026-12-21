@@ -1,7 +1,9 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Effect, Queue, Stream } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { applicationEventSchema } from "../../../src/contracts/application/cake-rpc-contract";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import type {
   ModelOption,
@@ -11,9 +13,11 @@ import type { Client } from "../../../src/renderer/client/Client";
 import { ChatConfigurationSelector } from "../../../src/renderer/components/chat-configuration-selector";
 import { ModelPresetSettings } from "../../../src/renderer/components/model-preset-settings";
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
+import { observeApplicationEvents } from "../../../src/renderer/observers/application-events";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { configurationModel, configurationSnapshot } from "./chat-configuration-workflow-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
+import { observerClient, observerRuntime } from "./observers/observer-test-runtime";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import type { TestClientOverrides } from "./test-client";
 
@@ -213,7 +217,8 @@ describe("Window model catalog workflows", () => {
       expect(screen.queryByRole("button", { name: "Refreshed GPT gpt-5" })).toBeNull();
       await fixture.user.click(picker(region));
     }
-    expect(list).toHaveBeenCalledTimes(4); // initial, login, refresh, logout; never per-picker copies
+    // Initial, login, refresh, opening the Settings picker, logout; never per composer picker.
+    expect(list).toHaveBeenCalledTimes(5);
   });
 
   it("shows a refresh failure without hiding models fetched from successful providers", async () => {
@@ -399,4 +404,143 @@ describe("Window model catalog workflows", () => {
       expect(list).toHaveBeenCalledTimes(phase === "refresh" ? 1 : 2);
     },
   );
+});
+
+const available: ModelOption = { ...model, authenticated: true };
+const newlyReleased: ModelOption = { ...available, id: "gpt-6", name: "GPT-6" };
+
+/** One window on Settings → Models, receiving the backend's application events. */
+async function openModelSettings(client: TestClientOverrides) {
+  const fixture = createRendererStoreFixture({ client });
+  fixture.root.settingsStore.applyApplicationState(0, {
+    ...defaultApplicationState(),
+    modelPresets: [{ ...preset, modelId: newlyReleased.id }],
+    utilityModel: { provider: model.provider, modelId: newlyReleased.id, thinkingLevel: "off" },
+  });
+  await fixture.root.modelCatalogStore.ensureLoaded();
+  const events = Effect.runSync(Queue.unbounded<typeof applicationEventSchema.Type>());
+  const runtime = observerRuntime(
+    observerClient({ events: { application: () => Stream.fromQueue(events) } }),
+  );
+  const cancel = observeApplicationEvents(runtime, fixture.root);
+  const view = render(<SettingsPage settings={fixture.root.settingsStore} />);
+  return {
+    root: fixture.root,
+    user: userEvent.setup(),
+    async catalogChanged() {
+      await act(async () => {
+        Queue.offerUnsafe(events, { type: "models-catalog-changed" });
+        await Effect.runPromise(Queue.take(runtime.consumed));
+      });
+    },
+    async [Symbol.asyncDispose]() {
+      view.unmount();
+      cancel();
+      await runtime.dispose();
+      fixture[Symbol.dispose]();
+    },
+  };
+}
+const presetPicker = () => screen.getByRole("button", { name: "Preset model" });
+const utilityPicker = () => screen.getByRole("button", { name: "Utility model" });
+const refreshButton = () => screen.getByRole("button", { name: /^Refresh/ });
+
+describe("Settings → Models follows the backend's catalog", () => {
+  it("shows a newly released model in the preset and utility pickers, even while one is open", async () => {
+    let models = [available];
+    await using settings = await openModelSettings({ models: { list: async () => models } });
+    expect(screen.getByText("Model unavailable")).toBeDefined();
+    await settings.user.click(screen.getByRole("button", { name: "Edit" }));
+    await settings.user.click(utilityPicker());
+    await settings.user.click(screen.getByRole("button", { name: "Change model" }));
+    expect(screen.queryByRole("button", { name: "GPT-6 gpt-6" })).toBeNull();
+
+    models = [available, newlyReleased];
+    await settings.catalogChanged();
+    expect(await screen.findByRole("button", { name: "GPT-6 gpt-6" })).toBeDefined();
+    expect(utilityPicker().textContent).toContain("GPT-6");
+    expect(presetPicker().textContent).toContain("GPT-6");
+    expect(screen.queryByText("Model unavailable")).toBeNull();
+    expect(refreshButton()).toHaveProperty("disabled", false);
+  });
+
+  it("re-reads the catalog when a picker opens, in case no change was announced", async () => {
+    let models = [available];
+    await using settings = await openModelSettings({ models: { list: async () => models } });
+    models = [available, newlyReleased];
+    await settings.user.click(utilityPicker());
+    await waitFor(() => expect(utilityPicker().textContent).toContain("GPT-6"));
+  });
+
+  it("refreshes from Settings → Models and shows a failure there beside the models that did load", async () => {
+    let models = [available];
+    const refreshing = deferred<void>();
+    await using settings = await openModelSettings({
+      models: { list: async () => models, refresh: () => refreshing.promise },
+    });
+    await settings.user.click(refreshButton());
+    expect(refreshButton().textContent).toBe("Refreshing…");
+    expect(refreshButton()).toHaveProperty("disabled", true);
+
+    // The backend announces the change to every window just before it answers this one.
+    models = [available, newlyReleased];
+    await settings.catalogChanged();
+    await act(async () => refreshing.reject(new Error("Another provider could not refresh")));
+    expect(await screen.findByText("Could not load models")).toBeDefined();
+    expect(utilityPicker().textContent).toContain("GPT-6");
+    expect(refreshButton().textContent).toBe("Refresh models");
+  });
+
+  it("repeats a read that a change overtook instead of keeping its older answer", async () => {
+    const older = deferred<readonly ModelOption[]>();
+    const list = vi
+      .fn<Client["models"]["list"]>()
+      .mockResolvedValueOnce([available])
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValue([available, newlyReleased]);
+    await using settings = await openModelSettings({
+      models: { list, refresh: () => new Promise(() => {}) },
+    });
+    await settings.user.click(refreshButton());
+    // Another operation supersedes the refresh and reads before the canceled refresh settles.
+    await act(async () => void settings.root.modelCatalogStore.reload());
+    expect(list).toHaveBeenCalledTimes(2);
+    await settings.catalogChanged();
+    await settings.catalogChanged();
+    await act(async () => older.resolve([available]));
+    await waitFor(() => expect(utilityPicker().textContent).toContain("GPT-6"));
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(refreshButton()).toHaveProperty("disabled", false);
+  });
+
+  it.each(["never answers", "fails"])(
+    "shows chat models when the image and classifier list %s",
+    async (problem) => {
+      let models = [available];
+      let nonChat = async (): Promise<never[]> => [];
+      await using settings = await openModelSettings({
+        models: { list: async () => models },
+        nonChatModels: { list: () => nonChat() },
+      });
+      models = [available, newlyReleased];
+      nonChat =
+        problem === "fails"
+          ? () => Promise.reject(new Error("No image models"))
+          : () => new Promise(() => {});
+      await settings.catalogChanged();
+      await waitFor(() => expect(utilityPicker().textContent).toContain("GPT-6"));
+    },
+  );
+
+  it("updates an open permanent chat picker's catalog", async () => {
+    let models = [available];
+    await using settings = await openModelSettings({
+      models: { list: async () => models, coordinatorList: async () => models },
+    });
+    const { coordinator } = settings.root.modelCatalogStore;
+    await act(() => coordinator.ensureLoaded());
+    models = [available, newlyReleased];
+    await settings.catalogChanged();
+    await waitFor(() => expect(coordinator.models.map(({ id }) => id)).toContain("gpt-6"));
+  });
 });

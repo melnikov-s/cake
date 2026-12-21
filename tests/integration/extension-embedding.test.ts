@@ -97,7 +97,7 @@ async function runtimeFixture(factory: ExtensionFactory, sessionless = false) {
   const runtime = await ModelRuntime.create({
     authPath: join(agentDir, "auth.json"),
     modelsPath: join(agentDir, "models.json"),
-    modelsStorePath: join(agentDir, "models-cache.json"),
+    modelsStorePath: join(agentDir, "models-store.json"),
   });
   const settings = SettingsManager.inMemory({
     defaultProvider: provider,

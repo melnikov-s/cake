@@ -4,6 +4,7 @@ import { modelEligibility } from "./settings-model-eligibility";
 import { Button } from "./ui/button";
 import { StatusDot } from "./ui/status-dot";
 import { ErrorNotice } from "./error-notice";
+import { RefreshModelsButton } from "./refresh-models-button";
 
 export const SettingsProvidersSection = observer(function SettingsProvidersSection({
   providers,
@@ -24,16 +25,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
         <h2 id="providers-title" className="text-xs font-semibold text-foreground">
           Providers
         </h2>
-        <Button
-          variant="outline"
-          size="sm"
-          type="button"
-          className="rounded-sm"
-          disabled={providers.catalog.loading}
-          onClick={() => void providers.catalog.refresh()}
-        >
-          {providers.catalog.loading ? "Refreshing…" : "Refresh models"}
-        </Button>
+        <RefreshModelsButton catalog={providers.catalog} />
       </header>
       {providers.catalog.catalogs.map(
         (info) =>

@@ -101,6 +101,7 @@ export const ClientEventsLive = Layer.effect(
           "agent-action-notice",
           "auto-merge-landed",
           "integration-plugins-changed",
+          "models-catalog-changed",
           "pi-settings-changed",
           "interview-requested",
           "interview-closed",

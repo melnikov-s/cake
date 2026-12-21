@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Schema, SchemaIssue } from "effect";
+import { Context, Effect, Layer, Schema, SchemaIssue, Stream } from "effect";
 import type {
   AuthenticationInteraction as PiProviderAuthInteraction,
   ModelSelection as NativeSelection,
@@ -42,6 +42,8 @@ export interface PiModelsAdapter {
   readonly loadCatalog: () => Effect.Effect<unknown, unknown>;
   readonly loadNonChatCatalog: () => Effect.Effect<unknown, unknown>;
   readonly refreshCatalog: () => Effect.Effect<void, unknown>;
+  readonly refreshStaleCatalog?: (providers?: readonly string[]) => Effect.Effect<void, unknown>;
+  readonly catalogChanges?: () => Stream.Stream<void>;
   readonly login: (
     provider: string,
     authType: "api_key" | "oauth",
@@ -61,7 +63,14 @@ export class PiModels extends Context.Service<
     readonly defaults?: ModelDefaults;
     readonly list: () => Effect.Effect<ReadonlyArray<PiModel>, PiModelCatalogError>;
     readonly listNonChat: () => Effect.Effect<ReadonlyArray<PiNonChatModel>, PiModelCatalogError>;
+    /** The user's refresh: always asks the network. The caller announces the result. */
     readonly refreshCatalog: () => Effect.Effect<void, PiModelCatalogError>;
+    /** Background refresh: asks the network only for providers Pi considers stale. */
+    readonly refreshStaleCatalog: (
+      providers?: readonly string[],
+    ) => Effect.Effect<void, PiModelCatalogError>;
+    /** Catalog changes no caller asked for: background refreshes, and Pi's files changing on disk. */
+    readonly catalogChanges: () => Stream.Stream<void>;
     readonly login: (
       provider: string,
       authType: "api_key" | "oauth",
@@ -117,14 +126,16 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
     );
   });
 
+  const refreshError = Effect.mapError(
+    (cause: unknown) =>
+      new PiModelCatalogError({ operation: "refresh", message: messageOf(cause) }),
+  );
   const refreshCatalog = Effect.fn("PiModels.refreshCatalog")(() =>
-    adapter
-      .refreshCatalog()
-      .pipe(
-        Effect.mapError(
-          (cause) => new PiModelCatalogError({ operation: "refresh", message: messageOf(cause) }),
-        ),
-      ),
+    adapter.refreshCatalog().pipe(refreshError),
+  );
+  const refreshStaleCatalog = Effect.fn("PiModels.refreshStaleCatalog")(
+    (providers?: readonly string[]) =>
+      (adapter.refreshStaleCatalog?.(providers) ?? Effect.void).pipe(refreshError),
   );
 
   const login = Effect.fn("PiModels.login")(
@@ -266,6 +277,8 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
     list,
     listNonChat,
     refreshCatalog,
+    refreshStaleCatalog,
+    catalogChanges: adapter.catalogChanges ?? (() => Stream.empty),
     login,
     logout,
     resolve,

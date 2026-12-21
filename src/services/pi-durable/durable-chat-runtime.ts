@@ -8,8 +8,9 @@ import { emptyProjectTodos, projectTodoBaseline } from "../../contracts/projects
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS } from "../../contracts/cake-chats/cake-chat-preferences";
+import { createPiModelRuntime } from "../pi/runtime/create-pi-model-runtime";
 import { refreshPiModelRuntime } from "../pi/runtime/refresh-pi-model-runtime";
-import { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/compat";
 import {
   AgentDoc,
@@ -31,7 +32,7 @@ import { durableAssistantEntryId } from "./durable-operation-context";
 import { randomUUID } from "node:crypto";
 import { copyJson } from "@earendil-works/chord/json";
 import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import type {
   Attachment,
   ChatConfiguration,
@@ -223,11 +224,7 @@ export async function createDurableCakeChatRuntime(
     ]
       .filter(Boolean)
       .join("\n\n");
-  const catalogRuntime = await ModelRuntime.create({
-    authPath: join(options.agentDir, "auth.json"),
-    modelsPath: join(options.agentDir, "models.json"),
-    modelsStorePath: join(options.agentDir, "models-cache.json"),
-  });
+  const catalogRuntime = await createPiModelRuntime(options.agentDir);
   let fastMode = options.fastMode?.get() ?? false;
   const agentExtensions = await loadAgentDirectoryExtensions(options.agentDir, catalogRuntime);
   const scratchDirectory = cakeChatScratchDirectory(options.sessionDir);

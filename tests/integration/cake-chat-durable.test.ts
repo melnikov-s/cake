@@ -304,7 +304,7 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
   const legacy = await ModelRuntime.create({
     authPath: join(agentDir, "auth.json"),
     modelsPath: null,
-    modelsStorePath: join(agentDir, "models-cache.json"),
+    modelsStorePath: join(agentDir, "models-store.json"),
   });
   const provider = legacy.getProvider("openai");
   if (!provider) throw new Error("Missing fixture provider");

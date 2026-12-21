@@ -6,7 +6,6 @@ import {
 } from "@earendil-works/pi-ai";
 import {
   DefaultResourceLoader,
-  ModelRuntime,
   SettingsManager,
   createAgentSession,
   createReadTool,
@@ -22,6 +21,7 @@ import {
 } from "./extension-providers";
 import { createPromptCacheLineage } from "./prompt-cache-lineage";
 import { emptyToolErrorExtension } from "./tool-error-text";
+import { createPiModelRuntime } from "./create-pi-model-runtime";
 import { savedSessionModel } from "./saved-session-model";
 import { createWidgetContextExtension } from "./widget-context-extension";
 import { createWidgetBranchTools } from "./widget-branch-tools";
@@ -174,11 +174,7 @@ export async function runIsolatedSession(
   // Widget build sessions are private and persist across revisions; nobody can compact
   // them by hand, so the user's project-session auto-compaction preference does not apply.
   if (widgetBranch) keepAutoCompactionEnabled(settingsManager);
-  const modelRuntime = await ModelRuntime.create({
-    authPath: `${options.agentDir}/auth.json`,
-    modelsPath: `${options.agentDir}/models.json`,
-    modelsStorePath: `${options.agentDir}/models-cache.json`,
-  });
+  const modelRuntime = await createPiModelRuntime(options.agentDir);
   // Discovered extensions stay disabled. The agent directory's providers still
   // apply, as do explicit Cake-owned context/cache hooks for widget branches.
   await registerAgentDirectoryExtensionProviders(options.agentDir, modelRuntime);

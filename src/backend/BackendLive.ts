@@ -1,6 +1,7 @@
 import * as discussionTitles from "../domain/discussion-sessions/discussionTitles";
 import * as subagentTitles from "../domain/subagents/subagentTitles";
 import { DiscussionTitleRequests } from "../services/discussion-sessions/DiscussionTitleRequests";
+import * as modelCatalogChanges from "../domain/model-preferences/model-catalog-changes";
 import * as projectTodoUpdates from "../domain/projects/projectTodoUpdates";
 import { ProjectTodoReports } from "../services/projects/ProjectTodoReports";
 import * as projectTodoSnoozes from "../domain/projects/projectTodoSnoozes";
@@ -472,6 +473,7 @@ export const makeBackendLive = <HostServices, HostError>(
     Layer.effectDiscard(
       startupDiagnostics.measure("todo-updates-initialize", projectTodoUpdates.initialize()),
     ),
+    Layer.effectDiscard(modelCatalogChanges.runCatalogWorker().pipe(Effect.forkScoped)),
     Layer.effectDiscard(discussionTitles.initialize()),
     Layer.effectDiscard(subagentTitles.initialize()),
     Layer.effectDiscard(

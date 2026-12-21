@@ -19,6 +19,14 @@ class CoordinatorModelCatalogStore extends Store {
     }));
   }
 
+  /** The backend's directory changed. A read already running may predate that change. */
+  invalidate() {
+    if (!this.pending && this.models.length === 0 && !this.error) return;
+    void Promise.resolve(this.pending).then(() =>
+      this.signal.aborted ? undefined : this.ensureLoaded(),
+    );
+  }
+
   private async load() {
     this.error = undefined;
     try {
@@ -59,6 +67,8 @@ export class ModelCatalogStore extends Store {
   private loaded = false;
   private pending: Promise<void> | undefined;
   private request: AbortController | undefined;
+  /** The backend's directory changed after the running read may have started. */
+  private outdated = false;
 
   get client() {
     return ClientContext.consume(this)!;
@@ -109,8 +119,17 @@ export class ModelCatalogStore extends Store {
     ]);
   }
 
+  /** The backend's directory changed. The running read repeats rather than being canceled,
+   * so a refresh keeps its error and a burst of changes costs one extra read. */
   invalidate() {
-    if (this.loaded || this.pending) void this.reload();
+    if (this.pending) this.outdated = true;
+    else if (this.request) void this.reload();
+  }
+
+  /** Read again when Settings shows models: another program may have changed Pi's files. */
+  revalidate(): Promise<void> {
+    if (this.loaded && !this.pending) return this.reload();
+    return this.ensureLoaded();
   }
 
   /** Share initial loading; picker opens never retain or reload a private copy. */
@@ -136,8 +155,11 @@ export class ModelCatalogStore extends Store {
     const request = new AbortController();
     this.request = request;
     const signal = AbortSignal.any([this.signal, request.signal]);
-    this.loading = true;
-    this.error = undefined;
+    // Re-reading a catalog that is already on screen is not worth a loading state.
+    if (refresh || !this.loaded) {
+      this.loading = true;
+      this.error = undefined;
+    }
     const pending = Promise.resolve().then(async () => {
       try {
         if (signal.aborted) return;
@@ -151,30 +173,16 @@ export class ModelCatalogStore extends Store {
             refreshError = describeError(error);
           }
         }
-        if (signal.aborted) return;
-        let catalogs: readonly IntegrationCatalogInfo[] = [];
-        const [models, nonChatModels] = await Promise.allSettled([
-          this.client.models.list({
-            signal,
-            onIntegrations: (entries) => {
-              catalogs = entries;
-            },
-          }),
-          this.client.nonChatModels.list({ signal }),
-        ]);
+        let readError: ReturnType<typeof describeError> | undefined;
+        do {
+          if (signal.aborted) return;
+          this.outdated = false;
+          readError = await this.read(signal);
+        } while (this.outdated);
         if (signal.aborted) return;
         batch(() => {
-          if (models.status === "fulfilled") {
-            this.catalogs.splice(0, this.catalogs.length, ...catalogs);
-            this.models.splice(0, this.models.length, ...models.value);
-          }
-          if (nonChatModels.status === "fulfilled")
-            this.nonChatModels.splice(0, this.nonChatModels.length, ...nonChatModels.value);
-          this.loaded = models.status === "fulfilled" && nonChatModels.status === "fulfilled";
-          if (refreshError) this.error = refreshError;
-          else if (models.status === "rejected") this.error = describeError(models.reason);
-          else if (nonChatModels.status === "rejected")
-            this.error = describeError(nonChatModels.reason);
+          this.loaded = !readError;
+          this.error = refreshError ?? readError;
         });
       } catch (error) {
         if (!signal.aborted) this.error = describeError(error);
@@ -187,6 +195,32 @@ export class ModelCatalogStore extends Store {
     });
     this.pending = pending;
     return pending;
+  }
+
+  /** Each list is shown as soon as it arrives; neither waits for, or fails with, the other. */
+  private async read(signal: AbortSignal) {
+    let catalogs: readonly IntegrationCatalogInfo[] = [];
+    const results = await Promise.allSettled([
+      this.client.models
+        .list({
+          signal,
+          onIntegrations: (entries) => {
+            catalogs = entries;
+          },
+        })
+        .then((models) => {
+          if (signal.aborted) return;
+          batch(() => {
+            this.catalogs.splice(0, this.catalogs.length, ...catalogs);
+            this.models.splice(0, this.models.length, ...models);
+          });
+        }),
+      this.client.nonChatModels.list({ signal }).then((models) => {
+        if (!signal.aborted) this.nonChatModels.splice(0, this.nonChatModels.length, ...models);
+      }),
+    ]);
+    const failed = results.find((result) => result.status === "rejected");
+    return failed && describeError(failed.reason);
   }
 
   private groupModels<M extends ModelOption | PiNonChatModel>(models: readonly M[]) {

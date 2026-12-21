@@ -7,6 +7,7 @@ import { PiSettingsError } from "../../contracts/pi/pi-settings-errors";
 import { PiSettings } from "../../services/pi/PiSettings";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ClientEvents } from "../../services/clients/ClientEvents";
+import { announceCatalogChange } from "../model-preferences/model-catalog-changes";
 
 const reloadSessions = (operation: string) =>
   Effect.flatMap(CakeSessionRuntimes, (sessions) => sessions.reloadAll()).pipe(
@@ -27,5 +28,6 @@ export const update = Effect.fn("PiSettings.update")(function* (input: PiSetting
 
 export const reload = Effect.fn("PiSettings.reload")(function* () {
   yield* reloadSessions("reload");
+  yield* announceCatalogChange();
   return yield* publish(yield* (yield* PiSettings).load());
 });

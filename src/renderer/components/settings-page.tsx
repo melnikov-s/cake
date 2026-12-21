@@ -21,6 +21,7 @@ import { Select } from "./ui/select";
 import { ChatConfigurationSelector } from "./chat-configuration-selector";
 import { ModelPicker } from "./model-picker";
 import { ModelPresetSettings } from "./model-preset-settings";
+import { RefreshModelsButton } from "./refresh-models-button";
 import { SettingsLinesField } from "./settings/settings-lines-field";
 import { SettingsPackagesField } from "./settings/settings-packages-field";
 import { SettingsExtensionsSection } from "./settings-extensions-section";
@@ -266,7 +267,10 @@ export const SettingsPage = observer(function SettingsPage({
       >
         <div className="mx-auto max-w-4xl px-8 py-8 pb-16 max-[620px]:px-4 max-[620px]:py-4">
           <div className="mb-6">
-            <h2 className="text-xl font-semibold text-foreground">{pageMetadata.label}</h2>
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-xl font-semibold text-foreground">{pageMetadata.label}</h2>
+              {activePage === "models" && <RefreshModelsButton catalog={providers.catalog} />}
+            </div>
             {activePage !== "mcp" && (
               <p className="mt-1 text-xs text-muted-foreground">
                 {(hasCustom ? pageMetadata.integrationIntroduction : undefined) ??
@@ -405,6 +409,7 @@ export const SettingsPage = observer(function SettingsPage({
                       allowClear
                       showFastMode={false}
                       groups={() => providerGroups}
+                      onOpen={() => void providers.catalog.revalidate()}
                       currentModelName={
                         providerGroups
                           .find((group) => group.id === utilityModel?.provider)
