@@ -12,6 +12,8 @@ import {
 import { jsonObjectSchema } from "../../contracts/serialization/json-contract";
 import { toJsonValue } from "../../utils/to-json-value";
 import { SessionBindingStorage } from "../storage/SessionBindingStorage";
+import { SessionCardStorage } from "../storage/SessionCardStorage";
+import { cardPointers, cardsThrough, indexCards } from "./cards";
 import { historyBinding, historyForTarget, type HistoryTarget } from "./history";
 import { integrationMessages } from "./projection";
 import { IntegrationRegistry } from "./IntegrationRegistry";
@@ -140,10 +142,18 @@ export const forkOriginal = Effect.fn("IntegrationHistory.forkOriginal")(functio
   target: HistoryTarget,
   request: { messageId: string; title: string; destinationWorkingDirectory: string },
 ) {
-  const { fork, integration } = yield* withHistory(target, async (history, binding) => {
+  const cardStorage = yield* Effect.serviceOption(SessionCardStorage);
+  const cards = indexCards(
+    Option.isSome(cardStorage) ? yield* cardStorage.value.get(target.sessionId) : [],
+  );
+  const { fork, integration, inherited } = yield* withHistory(target, async (history, binding) => {
     if (!history.fork)
       throw new Error(`Integration ${binding.integrationId} does not support cold workspace forks`);
+    const parts = cards.size
+      ? ((await history.inspect(binding, target.workingDirectory))?.parts ?? [])
+      : [];
     return {
+      inherited: cardsThrough(cards, parts, request.messageId),
       fork: await history.fork(binding, target.workingDirectory, request),
       integration: binding.integrationId,
     };
@@ -164,5 +174,7 @@ export const forkOriginal = Effect.fn("IntegrationHistory.forkOriginal")(functio
       createdAt: yield* Clock.currentTimeMillis,
       name: request.title,
     });
-  return { sessionId, artifactPointers };
+  if (inherited.length && Option.isSome(cardStorage))
+    yield* cardStorage.value.put(sessionId, inherited);
+  return { sessionId, artifactPointers: [...artifactPointers, ...cardPointers(inherited)] };
 });

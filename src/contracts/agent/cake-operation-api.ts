@@ -1,4 +1,4 @@
-import type { ResolveWidgetTemplate } from "../widgets/widget-template";
+import type { LoadWidgetTemplate } from "../widgets/widget-template";
 import type { ResultDelivery } from "../conversations/result-delivery";
 import type { ChildSessionAssignment } from "../project-sessions/child-session-assignment";
 import type {
@@ -78,7 +78,7 @@ export interface RuntimeOperationApi {
 /** Optional native transcript hooks are granted only by supporting integrations. */
 export type ProjectCakeOperations = (bridge: {
   host?: CakeOperationHost;
-  resolveWidgetTemplate?: ResolveWidgetTemplate;
+  resolveWidgetTemplate?: LoadWidgetTemplate;
   api(): RuntimeOperationApi;
   sessionId(): string | undefined;
   getAvailableOfType?(

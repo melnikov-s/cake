@@ -17,9 +17,10 @@ import { useOptionalStore } from "r-state-tree/react";
 import { DictationStore } from "../stores/DictationStore";
 import { useInputEditHistory } from "../hooks/use-input-edit-history";
 import { flushSync } from "react-dom";
-import type {
-  FileSuggestion,
-  ConversationSnapshot,
+import {
+  isIntegrationSlashCommand,
+  type FileSuggestion,
+  type ConversationSnapshot,
 } from "../../contracts/conversations/session-contract";
 import { ComposerInput } from "./ai-elements/composer";
 import { NavItem } from "./ui/nav-item";
@@ -518,7 +519,7 @@ export function SlashCommandCombobox({
                   }
                   label={command.description ?? command.name}
                   description={
-                    command.source === "builtin"
+                    command.source === "builtin" || isIntegrationSlashCommand(command)
                       ? command.sourceInfo.source
                       : `${command.source} · ${command.sourceInfo.scope}`
                   }

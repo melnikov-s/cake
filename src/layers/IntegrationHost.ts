@@ -1,26 +1,12 @@
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { Effect, Option, Schema } from "effect";
-import type { CakeIntegration, IntegrationTool, IntegrationWorkspace } from "../integration-sdk";
-import { cakeToolDescription, cakeToolEnvelopeSchema } from "../contracts/agent/cake-operation";
-import type { RuntimeOperationApi } from "../contracts/agent/cake-operation-api";
-import type {
-  CakeOperationOptions,
-  SessionReferenceControl,
-} from "../contracts/agent/cake-operation-options";
+import { Effect, Option } from "effect";
+import type { CakeIntegration, IntegrationWorkspace } from "../integration-sdk";
 import type { ChatConfiguration } from "../contracts/conversations/session-contract";
-import type {
-  CakeModelLaunch,
-  CakeModelSelection,
-  ExplicitCakeModelSelection,
-} from "../contracts/model-presets/cake-model-selection";
 import { composePresetPrompt } from "../contracts/model-presets/preset-context";
-import { jsonValueSchema, toDraft07JsonSchema } from "../contracts/serialization/json-contract";
-import { CakeOperationRegistry } from "../services/agent/runtime/cake-operation-registry";
-import { sessionOperationControls } from "../services/agent/runtime/session-operation-controls";
 import {
   PreparedAgentHost,
   type AgentHostAccess,
+  type AgentHostSession,
   prepareAgentResources,
   projectContext,
   section,
@@ -30,143 +16,15 @@ import {
 import { loadPresetContext } from "../services/storage/load-preset-context";
 import { Git } from "../services/git/Git";
 import { isRemoteWorkspace } from "../services/integrations/remoteWorkspace";
+import type { OpenSessionCards } from "../services/integrations/cards";
 import { coordinatorCakeOperations, projectCakeOperations } from "./AgentOperations";
+import { createIntegrationTools, type IntegrationToolOptions } from "./IntegrationTools";
 
-interface HostOptions extends CakeOperationOptions, AgentResourceOptions {
-  sessionId?: string;
+interface HostOptions extends IntegrationToolOptions, AgentResourceOptions {
   initialConfiguration?: ChatConfiguration;
-  sessionReferences?: SessionReferenceControl;
   personalInstructions?(): Promise<string>;
   sessionRelationshipPrompt?(): Promise<string>;
   cakeChatSystemPrompt?(): string;
-  messageParent?(text: string): Promise<void>;
-  resolveModelSelection?(
-    selection: CakeModelSelection | undefined,
-    caller: ExplicitCakeModelSelection | undefined,
-    launch?: CakeModelLaunch,
-  ): ExplicitCakeModelSelection;
-}
-
-// The public contract doesn't grant mutation of native transcript entries or session settings.
-// Do not advertise commands whose handlers require these hooks.
-const nativeOnly = new Set([
-  "session.fork",
-  "session.rename",
-  "session.resolve",
-  "session.set-model",
-  "session.usage",
-  "context.status",
-  "context.compact",
-  "artifacts.create",
-  "artifacts.update",
-  "artifacts.restore",
-  "widgets.present",
-  "widgets.instantiate",
-]);
-const unavailable = (): never => {
-  throw new Error("Native session operation unavailable");
-};
-
-function sessionApi(
-  options: HostOptions,
-  sessionId: string,
-  selectionNow: () => ChatConfiguration | undefined,
-): RuntimeOperationApi {
-  const controls = sessionOperationControls(
-    options,
-    (selection, launch) => {
-      if (options.resolveModelSelection)
-        return options.resolveModelSelection(selection, selectionNow(), launch);
-      if (Schema.is(Schema.String)(selection))
-        throw new Error("Model preset resolution is unavailable");
-      if (!selection) throw new Error("Select a model for this session");
-      return selection;
-    },
-    () => ({ usedTokens: null, windowTokens: null }),
-  );
-  return {
-    ...controls,
-    async info() {
-      const current = selectionNow();
-      const control = options.currentSessionControl;
-      const family = (await control?.readPolicy())?.family;
-      return Schema.decodeUnknownSync(jsonValueSchema)({
-        sessionId,
-        workspacePath: options.cwd,
-        resolved: control?.resolved() ?? false,
-        ...(current ? { model: current } : null),
-        ...(family ? { family } : null),
-      });
-    },
-    usage: unavailable,
-    contextStatus: unavailable,
-    compact: unavailable,
-    rename: unavailable,
-    forkSession: unavailable,
-    setModel: unavailable,
-    setResolved: unavailable,
-  };
-}
-
-const parentInput = Schema.Struct({
-  text: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(16000)),
-});
-
-function sessionTools(
-  options: HostOptions,
-  lifetime: AbortSignal,
-  access: AgentHostAccess,
-  selectionNow: () => ChatConfiguration | undefined,
-): IntegrationTool[] {
-  const tools: IntegrationTool[] = [];
-  const sessionId = options.sessionId;
-  const send = options.messageParent;
-  if (send)
-    tools.push({
-      name: "message_parent",
-      description:
-        "Send a substantive progress update, blocker or question to the parent. Final results are delivered automatically.",
-      parameters: toDraft07JsonSchema(parentInput),
-      async execute(input, signal) {
-        lifetime.throwIfAborted();
-        signal?.throwIfAborted();
-        await send(Schema.decodeUnknownSync(parentInput)(input).text);
-        return { delivered: true };
-      },
-    });
-  if (!sessionId) return tools;
-  const api = sessionApi(options, sessionId, selectionNow);
-  const granted = access.coordinator
-    ? access.coordinator({
-        sessionId,
-        resolveModel: api.resolveModelSelection,
-        info: api.info,
-        usage: unavailable,
-        contextStatus: unavailable,
-        compact: unavailable,
-        setModel: unavailable,
-      })
-    : (access.operations?.({ api: () => api, sessionId: () => sessionId }) ?? []);
-  const definitions = granted.filter(
-    ({ command }) =>
-      !nativeOnly.has(command) && !(options.globalControl && command === "todos.create"),
-  );
-  if (!definitions.length) return tools;
-  const registry = new CakeOperationRegistry(definitions, options.sessionReferences?.project);
-  tools.push({
-    name: "cake",
-    description: cakeToolDescription,
-    parameters: toDraft07JsonSchema(cakeToolEnvelopeSchema),
-    async execute(input, signal) {
-      const result = await registry.invoke(input, {
-        runtime: { sessionId },
-        toolCallId: randomUUID(),
-        signal: signal ? AbortSignal.any([lifetime, signal]) : lifetime,
-      });
-      return result.structuredContent;
-    },
-  });
-  return tools;
 }
 
 const localWorkspace = Effect.fn("IntegrationHost.localWorkspace")(function* (
@@ -191,6 +49,7 @@ const localWorkspace = Effect.fn("IntegrationHost.localWorkspace")(function* (
 export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
   { runtime }: { readonly runtime: HostOptions },
   integration: CakeIntegration,
+  cards?: OpenSessionCards,
 ) {
   const lifetime = yield* Effect.abortSignal;
   const isolated = runtime.isolatedSystemPrompt !== undefined;
@@ -217,7 +76,24 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
       ),
     ),
   );
+  let session: AgentHostSession | undefined;
+  let granted: ReturnType<typeof createIntegrationTools> | undefined;
+  const skills = async () => {
+    const { skillDirectory } = await access.fragments();
+    if (!skillDirectory || remote) return [];
+    const local = !isolated && !runtime.globalControl;
+    return (
+      await Promise.all([
+        skillIndex(skillDirectory, true),
+        local ? skillIndex(join(runtime.cwd, ".agents", "skills"), false) : [],
+      ])
+    ).flat();
+  };
   const access: AgentHostAccess = {
+    connect: (opened) => {
+      session = opened;
+    },
+    interruptCalls: () => granted?.interruptCalls(),
     configure: (selection) => {
       current = selection;
     },
@@ -229,15 +105,21 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
       ? { coordinator: coordinatorCakeOperations(runtime) }
       : { operations: projectCakeOperations(runtime) }),
   };
-  let tools: IntegrationTool[] | undefined;
   return new PreparedAgentHost(
     access,
     () => {
       lifetime.throwIfAborted();
-      return (tools ??=
-        !runtime.reportOnly && cakeTools
-          ? sessionTools(runtime, lifetime, access, () => current)
-          : []);
+      if (runtime.reportOnly || !cakeTools) return [];
+      granted ??= createIntegrationTools({
+        options: runtime,
+        lifetime,
+        selectionNow: () => current,
+        session: () => session,
+        skills,
+        execute,
+        ...(cards ? { cards } : null),
+      });
+      return granted.tools;
     },
     async () => {
       const resources = await access.fragments();
@@ -249,15 +131,12 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
           skills: [],
         };
       const local = !isolated && !remote && !runtime.globalControl;
-      const [context, personal, relationship, preset, builtins, project] = await Promise.all([
+      const [context, personal, relationship, preset, available] = await Promise.all([
         local ? projectContext(runtime.cwd) : undefined,
         runtime.personalInstructions?.(),
         !isolated ? runtime.sessionRelationshipPrompt?.() : undefined,
         loadPresetContext(current?.preset, runtime.modelPresets?.().presets),
-        !remote && resources.skillDirectory ? skillIndex(resources.skillDirectory, true) : [],
-        local && resources.skillDirectory
-          ? skillIndex(join(runtime.cwd, ".agents", "skills"), false)
-          : [],
+        skills(),
       ]);
       const instructions = [
         runtime.isolatedSystemPrompt ?? (cakeTools ? runtime.cakeChatSystemPrompt?.() : undefined),
@@ -275,7 +154,7 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
 
       return {
         instructions: composePresetPrompt(instructions, preset),
-        skills: [...builtins, ...project],
+        skills: available,
       };
     },
     workspace,

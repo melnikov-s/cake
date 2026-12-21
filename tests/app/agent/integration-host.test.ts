@@ -3,10 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { vi } from "vitest";
+import type { CakeArtifactV1 } from "../../../src/contracts/artifacts/artifact-contract";
+import type { SessionCard } from "../../../src/contracts/conversations/session-card";
 import type { CakeIntegration } from "../../../src/integration-sdk";
+import { openSessionCards } from "../../../src/services/integrations/cards";
 import { makeIntegrationHost } from "../../../src/layers/IntegrationHost";
 import { configureCakeSessionRuntime } from "../../../src/layers/CakeOperations";
 import {
+  connectIntegrationHost,
   PreparedAgentHost,
   refreshIntegrationHost,
 } from "../../../src/services/agent/runtime/agent-resources";
@@ -346,5 +351,202 @@ it.effect.each([
         "publish",
       ]);
     }
+  }),
+);
+
+const question = {
+  protocol: "cake.request/v1",
+  id: "choice",
+  title: "Choose",
+  responseSchema: { type: "object", properties: { answer: { type: "string" } } },
+  view: { type: "form", fields: [{ id: "answer", label: "Answer", type: "text" }] },
+  fallback: { markdown: "Choose an answer." },
+} as const;
+const widget = {
+  id: "counter",
+  title: "Counter",
+  brief: "Count.",
+  source: "export default function Counter() { return <p>1</p> }",
+  fallback: { markdown: "A counter." },
+};
+
+/** A host over in-memory artifacts, with every Pi model path rigged to fail the test. */
+const interactiveHost = Effect.fn("Test.interactiveHost")(function* (acceptsImages = true) {
+  const cwd = yield* directory();
+  const saved: SessionCard[] = [];
+  const persisted: CakeArtifactV1[] = [];
+  const answer = Promise.withResolvers<{ answer: string } | undefined>();
+  const pi = vi.fn(async () => {
+    throw new Error("A Pi model ran");
+  });
+  const cards = yield* openSessionCards(
+    {
+      get: () => Effect.succeed([]),
+      list: () => Effect.succeed([]),
+      put: (_sessionId, next) => Effect.sync(() => void saved.push(...next)),
+      remove: () => Effect.void,
+    },
+    "caller",
+  );
+  const host = yield* makeIntegrationHost(
+    {
+      runtime: {
+        cwd,
+        agentDir: cwd,
+        sessionId: "caller",
+        requestInterview: () => answer.promise,
+        generateInlineWidget: pi,
+        reviseInlineWidget: pi,
+        renderAuthoredWidget: async ({ files }) => ({
+          source: Object.values(files)[0] ?? "",
+          preview: { mimeType: "image/png", data: "AAAA" },
+          diagnostics: [],
+          retain: async () => ({ digest: "a".repeat(64) }),
+        }),
+        persistArtifact: async (artifact) => {
+          persisted.push(artifact);
+          return {
+            artifact,
+            workspacePath: cwd,
+            digest: "b".repeat(64),
+            createdAt: "",
+            updatedAt: "",
+          };
+        },
+        resolveArtifact: async (reference) => ({
+          record: {
+            artifact: persisted.at(-1)!,
+            workspacePath: cwd,
+            digest: "b".repeat(64),
+            createdAt: "",
+            updatedAt: "",
+          },
+          metadata: {
+            lineageId: "visual",
+            kind: "html",
+            exactRef: reference,
+            stableRef: "cake://artifact/visual",
+            selectedRevision: 1,
+            latestRevision: 1,
+            digest: "b".repeat(64),
+            linkMode: "follow-latest",
+            exactPath: join(cwd, "visual"),
+            files: [],
+          },
+        }),
+      },
+    },
+    integration,
+    cards,
+  );
+  connectIntegrationHost(host, { acceptsImages: Effect.succeed(acceptsImages) });
+  const cake = host.tools?.find((tool) => tool.name === "cake");
+  if (!cake) throw new Error("Missing Cake tool");
+  return { cake, answer, saved, persisted, pi, host };
+});
+
+it.effect("keeps an integration's question open past five minutes and saves the late answer", () =>
+  Effect.gen(function* () {
+    const { cake, answer, saved } = yield* interactiveHost();
+    yield* Effect.promise(async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      try {
+        const input = { command: "interview.open", input: { request: question } };
+        const pending = cake.call(input, { callId: "row-1" });
+        await expect(cake.call(input, { callId: "row-1" })).rejects.toThrow("already running");
+        await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+        expect(saved).toEqual([{ kind: "interview", callId: "row-1", request: question }]);
+        answer.resolve({ answer: "late" });
+        const result = { interviewId: "row-1", cancelled: false, value: { answer: "late" } };
+        expect((await pending).value).toEqual(result);
+        expect(saved.at(-1)).toEqual({
+          kind: "interview",
+          callId: "row-1",
+          request: question,
+          result,
+        });
+      } finally {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      }
+    });
+  }),
+);
+
+it.effect("keeps working for integrations that only use execute, without cards or widgets", () =>
+  Effect.gen(function* () {
+    const { cake, answer, saved, persisted, pi } = yield* interactiveHost();
+    yield* Effect.promise(async () => {
+      expect(
+        await cake.execute({
+          command: "html.present",
+          input: { id: "visual", title: "Visual", html: "<p>Hi</p>" },
+        }),
+      ).toMatchObject({ command: "html.present", result: { lineageId: "visual" } });
+      expect(persisted).toHaveLength(1);
+      const asked = cake.execute({ command: "interview.open", input: { request: question } });
+      answer.resolve({ answer: "yes" });
+      expect(await asked).toMatchObject({ result: { value: { answer: "yes" } } });
+      // There is no named row to put a card on, and no way to show the agent a screenshot.
+      expect(saved).toEqual([]);
+      await expect(cake.execute({ command: "widgets.present", input: { widget } })).rejects.toThrow(
+        "must use call()",
+      );
+      expect(persisted).toHaveLength(1);
+      expect(pi).not.toHaveBeenCalled();
+    });
+  }),
+);
+
+it.effect("refuses a widget from a text-only model instead of using Pi", () =>
+  Effect.gen(function* () {
+    const { cake, persisted, pi } = yield* interactiveHost(false);
+    yield* Effect.promise(async () => {
+      await expect(
+        cake.call({ command: "widgets.present", input: { widget } }, { callId: "row-1" }),
+      ).rejects.toThrow("text-only");
+      expect(persisted).toEqual([]);
+      expect(pi).not.toHaveBeenCalled();
+    });
+  }),
+);
+
+it.effect("asks for source, not a brief for another model, and publishes only on acceptance", () =>
+  Effect.gen(function* () {
+    const { cake, persisted, saved, pi } = yield* interactiveHost();
+    yield* Effect.promise(async () => {
+      const { source: _source, ...brief } = widget;
+      await expect(
+        cake.call({ command: "widgets.present", input: { widget: brief } }, { callId: "row-1" }),
+      ).rejects.toThrow("Invalid widgets.present input");
+      const help = await cake.call({ command: "widgets.present.help" }, { callId: "row-2" });
+      expect(help.value).toContain("You write this widget yourself");
+      expect(help.value).toContain("cakeArtifact");
+      const draft = await cake.call(
+        { command: "widgets.present", input: { widget } },
+        { callId: "row-3" },
+      );
+      expect(draft.content.at(-1)).toEqual({ type: "image", mimeType: "image/png", data: "AAAA" });
+      expect(persisted).toEqual([]);
+      const { candidate } = draft.value as { candidate: string };
+      const accept = { command: "widgets.present", input: { accept: candidate } };
+      expect((await cake.call(accept, { callId: "row-4" })).value).toMatchObject({
+        artifactId: "counter",
+        exactRef: "cake://artifact/counter@r1",
+      });
+      expect(persisted).toEqual([
+        expect.objectContaining({
+          kind: "widget",
+          payload: expect.objectContaining({
+            source: widget.source,
+            browser: { digest: "a".repeat(64) },
+          }),
+        }),
+      ]);
+      expect(saved.map((card) => [card.kind, card.callId])).toEqual([["artifact", "row-4"]]);
+      await expect(cake.call(accept, { callId: "row-5" })).rejects.toThrow("no longer held");
+      expect(pi).not.toHaveBeenCalled();
+    });
   }),
 );

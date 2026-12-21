@@ -740,11 +740,11 @@ export function createDurableSideChats(host: DurableSideChatHost): DurableSideCh
       });
       return { output: result.content, details: copyJson(result.details) };
     },
-    async executeInterview(input, api, context) {
+    async executeInterview(input, api, context, waitForPerson) {
       const dispatch = interviews.get(api.conversationId);
       if (!dispatch)
         throw new Error("Interviews are unavailable in this closed or unsupported side chat");
-      return dispatch(input, api, context);
+      return dispatch(input, api, context, waitForPerson);
     },
     async taskContext(entryId) {
       let at: EntryId | undefined;

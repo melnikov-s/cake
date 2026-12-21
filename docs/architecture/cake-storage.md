@@ -27,6 +27,8 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   ├── session-metadata/
 │   ├── session-families.json
 │   ├── recovery-intents/
+│   ├── session-bindings/          # Which integration owns each custom session
+│   ├── session-cards/             # Cards Cake published in those sessions
 │   ├── private-workers/
 │   ├── session-coordination.json
 │   ├── resolved-project-metadata/
@@ -367,6 +369,15 @@ schedule records into the main chat without changing their timing or provenance.
 Any unreconciled occurrence still checks the old chat's Pi receipt before the worker
 can deliver to the new owner. If the schedule write fails, the Side Chat stays open
 and the transcript import can be retried without duplicating dialogue.
+
+### Cards in custom-integration sessions
+
+`state/session-cards/<sha256-of-session-id>.json` proves which questions, visuals and widgets
+Cake itself published in a session whose transcript belongs to an integration. Each record has
+the tool call ID and either the question with its validated answer, or an artifact pointer. It
+has no conversation text or artifact payload. Pi sessions keep the same facts as custom entries
+in Pi history and have no file here. Artifact cleanup counts these sessions and pointers as
+reachable. Permanent session deletion removes the file.
 
 ### Primary-session restart recovery
 

@@ -22,7 +22,7 @@ export type ComposerDeliveryInput = ConversationDeliveryInput;
 
 export interface ConversationComposerStoreProps extends Pick<
   ConversationDeliveryStoreProps,
-  "captureReviewContext"
+  "captureReviewContext" | "ownsCommand"
 > {
   projectPath?(): string | undefined;
   sessionId(): string | undefined;
@@ -88,6 +88,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
       deliver: this.props.deliver,
       editMessage: this.props.editMessage,
       compact: this.props.compact,
+      ownsCommand: this.props.ownsCommand,
       operations: this.props.operations,
       operationOwner: this.props.operationOwner,
       restoreDraft: (text, attachments) => this.draftStore.restoreAfterFailure(text, attachments),
@@ -148,7 +149,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
 
     // Side-chat commands must never become a saved draft or an assistant prompt,
     // including in staged or unsupported conversations.
-    if (parseBuiltinCommand(text)?.name === "sidechat") {
+    if (this.builtinCommand(text)?.name === "sidechat") {
       const commandResult = await this.dispatchApplicationCommand(text);
       if (commandResult.handled) return commandResult.result;
     }
@@ -249,10 +250,16 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     this.draftStore.clearError();
   }
 
+  /** An integration's own command wins over a Cake command with the same name. */
+  private builtinCommand(text: string) {
+    return this.props.ownsCommand?.(text) ? undefined : parseBuiltinCommand(text);
+  }
+
   private isApplicationCommand(text: string) {
+    if (this.props.ownsCommand?.(text)) return false;
     const command = text.toLocaleLowerCase();
     if (command === "/tree" || command === "/resources" || command === "/changelog") return true;
-    const name = parseBuiltinCommand(text)?.name;
+    const name = this.builtinCommand(text)?.name;
     return (
       name === "toolprune" ||
       name === "model" ||
@@ -275,7 +282,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
       );
       return { handled: true, result: true };
     }
-    const builtin = parseBuiltinCommand(text);
+    const builtin = this.builtinCommand(text);
     if (builtin?.name === "toolprune") {
       const assistantPart = this.props
         .canonicalParts()

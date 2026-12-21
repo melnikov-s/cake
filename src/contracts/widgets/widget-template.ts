@@ -9,4 +9,7 @@ export interface WidgetTemplate {
   readonly generationSessionId?: string;
 }
 
+/** Templates prepared up front, before the session accepts requests. */
 export type ResolveWidgetTemplate = (skill: string) => WidgetTemplate;
+/** An operation's view: a session may also prepare a template on first use. */
+export type LoadWidgetTemplate = (skill: string) => WidgetTemplate | Promise<WidgetTemplate>;

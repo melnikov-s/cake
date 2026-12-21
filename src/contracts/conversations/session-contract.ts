@@ -1,7 +1,7 @@
 import { integrationCatalogFields } from "../models/integration-model-data";
 import { PresetContext } from "../model-presets/preset-context";
 import { EditorDiffDocument } from "../editor/editor-selection";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { AgentUpdateSource } from "./agent-update";
 import { TurnNoticeSource } from "./turn-stop";
 import type { SessionContextMetadata } from "./session-context-metadata";
@@ -652,6 +652,40 @@ export const slashCommandSchema = Schema.Struct({
     origin: Schema.Literals(["package", "top-level"]),
   }),
 });
+
+const integrationCommandPath = "integration:";
+type SlashCommand = typeof slashCommandSchema.Type;
+
+/** A suggestion supplied by the session's integration. Choosing it sends ordinary input. */
+export function integrationSlashCommand(
+  integration: string,
+  command: {
+    readonly name: string;
+    readonly description?: string;
+    readonly argumentHint?: string;
+    readonly kind?: "command" | "skill";
+  },
+): SlashCommand | undefined {
+  const { name, description, argumentHint, kind } = command;
+  const typed = name.replace(/^\//, "");
+  if (/\s/.test(typed)) return undefined;
+  return Option.getOrUndefined(
+    Schema.decodeUnknownOption(slashCommandSchema)({
+      name: typed,
+      ...(description === undefined ? null : { description }),
+      ...(argumentHint === undefined ? null : { argumentHint }),
+      source: kind === "skill" ? "skill" : "extension",
+      sourceInfo: {
+        path: `${integrationCommandPath}${integration}`,
+        source: integration,
+        scope: "temporary",
+        origin: "top-level",
+      },
+    }),
+  );
+}
+export const isIntegrationSlashCommand = (command: SlashCommand) =>
+  command.sourceInfo.path.startsWith(integrationCommandPath);
 
 const builtinSourceInfo = {
   path: "builtin:pi-cli",

@@ -13,6 +13,7 @@ import SKILL from "../skills/create-integration/SKILL.md?raw";
 import build from "../skills/create-integration/build.md?raw";
 import capabilities from "../skills/create-integration/capabilities.md?raw";
 import history from "../skills/create-integration/history.md?raw";
+import interactive from "../skills/create-integration/interactive.md?raw";
 import models from "../skills/create-integration/models.md?raw";
 import queue from "../skills/create-integration/queue.md?raw";
 import recovery from "../skills/create-integration/recovery.md?raw";
@@ -34,6 +35,7 @@ const bundles = {
     "build.md": build,
     "capabilities.md": capabilities,
     "history.md": history,
+    "interactive.md": interactive,
     "models.md": models,
     "queue.md": queue,
     "recovery.md": recovery,

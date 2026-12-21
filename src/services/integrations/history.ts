@@ -12,6 +12,8 @@ import {
 import { IntegrationRegistry } from "./IntegrationRegistry";
 import { projectSnapshot } from "./projection";
 import { isRemoteWorkspace } from "./remoteWorkspace";
+import { SessionCardStorage } from "../storage/SessionCardStorage";
+import { indexCards } from "./cards";
 
 type ColdHistory = Pick<
   CakeSessionRuntimes["Service"],
@@ -102,6 +104,10 @@ export const readColdPage = Effect.fn("Integrations.history.readColdPage")(funct
       message: "Session history is unavailable",
     });
   const integration = yield* registry.value.get(row.integration);
+  const cardStorage = yield* Effect.serviceOption(SessionCardStorage);
+  const cards = indexCards(
+    Option.isSome(cardStorage) ? yield* cardStorage.value.get(row.sessionId) : [],
+  );
   const binding = {
     sessionId: row.sessionId,
     integrationId: row.integration,
@@ -118,7 +124,14 @@ export const readColdPage = Effect.fn("Integrations.history.readColdPage")(funct
       const source = historyForTarget(history, row, signal);
       if (!source.page) throw new Error("The integration does not support read-only history pages");
       const snapshot = await source.page(binding, row.workingDirectory, cursor);
-      return projectSnapshot(binding, snapshot, integration.capabilities, row.workingDirectory);
+      return projectSnapshot(
+        binding,
+        snapshot,
+        integration.capabilities,
+        row.workingDirectory,
+        [],
+        cards,
+      );
     },
     catch: historyError("history"),
   });
@@ -134,6 +147,7 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
   native: ColdHistory,
 ) {
   const storage = yield* SessionBindingStorage;
+  const cardStorage = yield* SessionCardStorage;
   const registry = yield* IntegrationRegistry;
   const rowsFor = Effect.fn("Integrations.history.rowsFor")(
     function* (query: Query) {
@@ -202,10 +216,20 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
           message: `Session ${target.sessionId} was not found`,
         });
       const { contextMetadata } = yield* Schema.decodeUnknownEffect(previewMetadata)(snapshot);
+      const cards = indexCards(
+        integration.id === "pi" ? [] : yield* cardStorage.get(binding.sessionId),
+      );
       // Cold and live projections must apply the same validation, ownership and rich-part precedence.
       const projection = yield* Effect.try({
         try: () =>
-          projectSnapshot(binding, snapshot, integration.capabilities, target.workingDirectory),
+          projectSnapshot(
+            binding,
+            snapshot,
+            integration.capabilities,
+            target.workingDirectory,
+            [],
+            cards,
+          ),
         catch: historyError("inspect"),
       });
       const preview = {
@@ -255,7 +279,26 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
     );
   const result: ColdHistory = {
     catalogSnapshot: native.catalogSnapshot,
-    durableArtifactReferences: native.durableArtifactReferences,
+    // A custom session has no Pi transcript to scan, but its artifacts are just as reachable.
+    durableArtifactReferences: Effect.fn("Integrations.history.durableArtifactReferences")(
+      function* (roots) {
+        const references = yield* native.durableArtifactReferences(roots);
+        const owned = new Set(
+          (yield* storage.list())
+            .filter((row) => row.integration !== "pi" && !row.deleted)
+            .map((row) => row.sessionId),
+        );
+        const lineageIds = (yield* cardStorage.list())
+          .filter((record) => owned.has(record.sessionId))
+          .flatMap((record) => record.cards)
+          .flatMap((card) => (card.kind === "artifact" ? [card.pointer.lineageId] : []));
+        return {
+          sessionIds: [...new Set([...references.sessionIds, ...owned])],
+          lineageIds: [...new Set([...references.lineageIds, ...lineageIds])],
+        };
+      },
+      Effect.mapError(historyError("durableArtifactReferences")),
+    ),
     sessionIds: (query) =>
       Stream.unwrap(
         rowsFor(query).pipe(

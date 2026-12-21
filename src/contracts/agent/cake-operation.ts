@@ -21,9 +21,14 @@ export const cakeToolEnvelopeSchema = Schema.Struct({
 
 export const MAX_CAKE_OPERATION_IMAGE_BYTES = 8_000_000;
 
+/** Runs a wait on a human answer without spending the operation's time budget. */
+export type WaitForPerson = <A>(wait: () => Promise<A>) => Promise<A>;
+
 export interface CakeOperationExecutionContext {
   signal: AbortSignal;
   toolCallId: string;
+  /** Pauses this call's deadline, and any outer one, only while a person is deciding. */
+  waitForPerson?: WaitForPerson;
   onUpdate?(value: JsonValue): void;
   runtime: CakeOperationRuntime;
 }
@@ -91,6 +96,8 @@ export interface CakeOperationDefinition<
   examples: readonly CakeOperationExample[];
   result: string;
   limitations?: readonly string[];
+  /** Waits for a human answer, which has no time limit. Changes generated help only. */
+  waitsForPerson?: boolean;
   available?(): boolean;
   execute(input: Input, context: CakeOperationExecutionContext): Promise<Output>;
 }

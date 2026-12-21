@@ -15,8 +15,9 @@ Show again with artifacts.present. Static HTML has no retained artifacts.preview
 ## Interactive widgets
 
 Give goal, audience, verified facts, bounded data and fallback to widgets.present. HTML is self-contained inline CSS/JS with no JSX/packages/bundling; React supports installed libraries and prototype manifests.
+In a session run by an integration other than Pi, you write the source yourself and accept a screenshot: see widgets.present.help.
 [Widget authoring](widget-authoring.md) covers state, links, speech and templates; [live themes](widget-theme.md) covers tokens and verification.
 
 ## Questions
 
-interview: group independent questions with recommended defaults. Discuss dependent follow-ups in chat. Ask one at a time only for dependent decisions or when requested.
+interview: group independent questions with recommended defaults. The user can take as long as they need; there is no timeout. Discuss dependent follow-ups in chat. Ask one at a time only for dependent decisions or when requested.

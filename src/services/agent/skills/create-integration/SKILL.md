@@ -23,6 +23,7 @@ Read only the relevant guides:
 - [Models and authentication](models.md): presets, options, credentials, cancellation.
 - [Native history and events](history.md): streaming, projection, reconnect and forks.
 - [Rich messages](rich.md): live tools, reasoning, files, usage and errors, with [rich.ts](rich.ts).
+- [Questions, visuals, widgets and slash commands](interactive.md): cards on tool rows, images to the model, suggestions.
 - [Queue and steering](queue.md): owner operations and edits, with [queued.ts](queued.ts).
 - [Tools and resources](tools.md): inject instructions, scoped operations and workspace access.
 - [Recovery](recovery.md): idempotency, receipts and restart, with [scripted.ts](scripted.ts).

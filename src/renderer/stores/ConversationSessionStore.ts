@@ -1,9 +1,10 @@
 import { Store, child, createStore, effect as reactiveEffect } from "r-state-tree";
 import type { Conversation } from "../models/Conversation";
-import type {
-  ModelPreset,
-  ConversationSnapshot,
-  UiPart,
+import {
+  isIntegrationSlashCommand,
+  type ModelPreset,
+  type ConversationSnapshot,
+  type UiPart,
 } from "../../contracts/conversations/session-contract";
 import type { ComposerDeliveryInput } from "./ConversationComposerStore";
 import type { ReviewChatContext } from "../../contracts/reviews/review-chat-context";
@@ -44,6 +45,7 @@ type ComposerCapabilities = Omit<
   | "deliver"
   | "editMessage"
   | "compact"
+  | "ownsCommand"
 >;
 
 type ConfigurationCapabilities = Omit<
@@ -183,6 +185,15 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
             { signal: this.signal },
           );
         }),
+      ownsCommand: (text) => {
+        const name = /^\/(\S+)/.exec(text)?.[1]?.toLocaleLowerCase();
+        return this.props.chat
+          .commands()
+          .some(
+            (command) =>
+              isIntegrationSlashCommand(command) && command.name.toLocaleLowerCase() === name,
+          );
+      },
       canonicalParts: () => this.model.uiParts,
       canSubmit: () => this.canSubmit,
       isStreaming: () => this.streaming,

@@ -1,4 +1,8 @@
-import { refreshIntegrationHost } from "../agent/runtime/agent-resources";
+import {
+  connectIntegrationHost,
+  interruptIntegrationCalls,
+  refreshIntegrationHost,
+} from "../agent/runtime/agent-resources";
 import { subagentCompletionInput } from "../../contracts/subagents/subagent-report";
 import { Clock, Effect, Exit, PubSub, Queue, Schema, Scope, Semaphore, Stream } from "effect";
 import { ConversationLifecycle, TurnId } from "../../contracts/conversations/conversation-data";
@@ -7,6 +11,7 @@ import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import type {
   ChatConfiguration,
   ConversationSnapshot,
+  UiPart,
 } from "../../contracts/conversations/session-contract";
 import { artifactPointerSchema } from "../../contracts/artifacts/artifact-contract";
 import type {
@@ -32,6 +37,8 @@ import type {
   RuntimeRecoveryStorage,
 } from "../storage/RuntimeRecoveryStorage";
 import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
+import type { SessionCardStorage } from "../storage/SessionCardStorage";
+import { cardPointers, cardsThrough, withCards, type OpenSessionCards } from "./cards";
 import { run, runtimeError, sessionCommands, unsupported } from "./commands";
 import {
   completedReply,
@@ -79,6 +86,11 @@ function sdkInput(input: Admission): IntegrationInput {
     ...(attachments.length ? { attachments } : null),
   };
 }
+/** Cake's own event: a card was saved for a row the integration may already be showing. */
+interface CardRecorded {
+  readonly type: "card-recorded";
+  readonly callId: string;
+}
 interface OpenContext {
   readonly options: CakeSessionRuntimeAcquireOptions;
   readonly integration: CakeIntegration;
@@ -91,6 +103,9 @@ interface OpenContext {
   readonly retain?: () => Effect.Effect<unknown, unknown, Scope.Scope>;
   /** Restart journal. Project Sessions of owners that implement recover save full inputs here. */
   readonly recovery?: RuntimeRecoveryStorage["Service"];
+  /** Questions, visuals and widgets Cake published for this session's tool calls. */
+  readonly cards?: OpenSessionCards;
+  readonly cardStorage?: SessionCardStorage["Service"];
 }
 export const openIntegrationSession = Effect.fn("Integrations.open")(function* ({
   options,
@@ -102,6 +117,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   cleanupScope,
   disconnect,
   recovery,
+  cards,
+  cardStorage,
 }: OpenContext) {
   const { integrationId } = binding;
   let sessionId = binding.sessionId;
@@ -109,7 +126,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   let capabilities = integration.capabilities;
   const updates = yield* PubSub.unbounded<SessionRuntimeUpdate>();
   const lifecycle = yield* PubSub.unbounded<ConversationLifecycle>();
-  const events = yield* Queue.unbounded<IntegrationObservation>();
+  const events = yield* Queue.unbounded<IntegrationObservation | CardRecorded>();
   const turns = new Map<string, { lease?: Scope.Closeable; sender?: string; stop?: TurnStop }>();
   const admissions = yield* Semaphore.make(1);
   const queueEdits = yield* Semaphore.make(1);
@@ -141,7 +158,33 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       capabilities,
       runtime.cwd,
       queue,
+      cards?.cards,
     );
+  /** Rows still running, so a card can join its row without rereading the conversation. */
+  const running = new Map<string, Extract<UiPart, { kind: "tool" }>>();
+  const trackRunning = (parts: readonly UiPart[]) => {
+    for (const part of parts)
+      if (part.kind === "tool" && part.state === "running") running.set(part.id, part);
+      else running.delete(part.id);
+  };
+  const publishRows = (part: UiPart, projectionRevision?: number) =>
+    Effect.forEach(
+      withCards(part, cards?.cards ?? new Map(), sessionId),
+      (row) =>
+        PubSub.publish(updates, {
+          _tag: "Event",
+          event: {
+            type: "part-updated",
+            sessionId,
+            part: row,
+            ...(projectionRevision === undefined ? null : { projectionRevision }),
+          },
+        }),
+      { discard: true },
+    );
+  cards?.onRecorded((callId) => {
+    if (!closed) Queue.offerUnsafe(events, { type: "card-recorded", callId });
+  });
   const hydrate = (value: IntegrationSnapshot) => {
     executingIds = value.activeTurnIds ?? (value.streaming ? active() : []);
     status = { ...status, streaming: value.streaming, pending: turns.size > 0 };
@@ -317,7 +360,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     effect.pipe(Effect.catch((error) => Effect.logError(message, error)));
   const projectLive = async (value: IntegrationSnapshot) => project(value, await queue?.list());
   const snapshot = () =>
-    run("snapshot", async () => projectLive(hydrate(observed(await session.snapshot()))));
+    run("snapshot", async () => {
+      const value = await projectLive(hydrate(observed(await session.snapshot())));
+      trackRunning(value.parts);
+      return value;
+    });
   const refreshQueue = queue
     ? run("queueSnapshot", () => session.snapshot()).pipe(
         Effect.flatMap((snapshot) => Queue.offer(events, { type: "snapshot" as const, snapshot })),
@@ -325,11 +372,26 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         Effect.catch((error) => Effect.logError("Queue projection refresh failed", error)),
       )
     : Effect.void;
-  const publish = Effect.fn("Integrations.publish")(function* (event: IntegrationObservation) {
+  const publish = Effect.fn("Integrations.publish")(function* (
+    event: IntegrationObservation | CardRecorded,
+  ) {
     switch (event.type) {
+      case "card-recorded": {
+        const { callId } = event;
+        const row =
+          running.get(callId) ??
+          [...running.values()].find((part) =>
+            part.nestedCalls?.calls.some((call) => call.id === callId),
+          );
+        // Otherwise the row has not been reported yet and will arrive with its card.
+        if (row) yield* publishRows(row);
+        return;
+      }
       case "snapshot-updated":
       case "snapshot": {
         const snapshot = yield* run("snapshot", () => projectLive(event.snapshot));
+        running.clear();
+        trackRunning(snapshot.parts);
         if (status.streaming !== snapshot.streaming)
           yield* PubSub.publish(lifecycle, {
             _tag: "StreamingChanged",
@@ -378,6 +440,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             streaming: value.streaming,
           });
         }
+        if (value.type === "part-updated") {
+          trackRunning([value.part]);
+          yield* publishRows(value.part, value.projectionRevision);
+          return;
+        }
+        if (value.type === "part-removed") running.delete(value.partId);
         yield* PubSub.publish(updates, { _tag: "Event", event: value });
         return;
       }
@@ -606,6 +674,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       : (yield* run("snapshot", () => session.snapshot())).model;
     return modelAcceptsImages(catalog, chosen) ?? true;
   });
+  connectIntegrationHost(host, { acceptsImages: acceptsImages() });
   const submit = Effect.fn("Integrations.submit")(function* (input: Admission) {
     const { delivery, turnId, text, internal } = input;
     if (closed) return yield* unsupported("sending to a closed session");
@@ -847,7 +916,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     abort: (stop) =>
       run("stop", async () => {
         if (stop) for (const item of turns.values()) item.stop = stop;
-        await session.stop(stop ? object(stop) : undefined);
+        const stopping = session.stop(stop ? object(stop) : undefined);
+        // An open question must close even if the integration never aborts its tool call.
+        interruptIntegrationCalls(host);
+        await stopping;
       }).pipe(
         // Like Pi, an explicit stop keeps the remaining journaled inputs paused on restart.
         Effect.tap(() =>
@@ -893,6 +965,13 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     fork: Effect.fn("Integrations.fork")(
       function* (id, title) {
         if (!fork) return yield* unsupported("fork");
+        const inherited = cards?.cards.size
+          ? cardsThrough(
+              cards.cards,
+              (yield* run("fork", () => session.snapshot())).parts ?? [],
+              id,
+            )
+          : [];
         const result = yield* run("fork", () => fork.call(session, id, title));
         const childId = retain ? crypto.randomUUID() : result.nativeRef;
         if (retain)
@@ -906,10 +985,15 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             workingDirectory: runtime.cwd,
             name: title,
           });
+        if (inherited.length && cardStorage) yield* cardStorage.put(childId, inherited);
         const artifactPointers = yield* Schema.decodeUnknownEffect(
           Schema.Array(artifactPointerSchema),
         )(result.artifactPointers ?? []);
-        return { sessionId: childId, sessionFile: result.location ?? "", artifactPointers };
+        return {
+          sessionId: childId,
+          sessionFile: result.location ?? "",
+          artifactPointers: [...artifactPointers, ...cardPointers(inherited)],
+        };
       },
       Effect.mapError((error) => runtimeError("fork", error)),
     ),

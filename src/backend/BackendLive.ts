@@ -49,6 +49,7 @@ import {
   makeSessionBindingStorageLive,
   SessionBindingStorage,
 } from "../services/storage/SessionBindingStorage";
+import { makeSessionCardStorageLive } from "../services/storage/SessionCardStorage";
 import { makeCakeSessionRuntimesLive } from "../services/pi/CakeSessionRuntimes";
 import {
   createProjectSessionRuntime,
@@ -159,7 +160,10 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
   const applicationStorage = makeApplicationStorageLive(paths.state, paths.prompts);
   const scheduledMessageStorage = makeScheduledMessageStorageLive(paths.state);
   const automationStorage = makeAutomationStorageLive(paths.state);
-  const BindingsLive = makeSessionBindingStorageLive(paths.state);
+  const BindingsLive = Layer.merge(
+    makeSessionBindingStorageLive(paths.state),
+    makeSessionCardStorageLive(paths.state),
+  );
   const StorageLive = Layer.mergeAll(
     BindingsLive,
     applicationStorage,

@@ -89,8 +89,17 @@ export async function prepareAgentResources(
   return { sections, skillDirectory };
 }
 
+/** What Cake tools need from the open session that calls them. */
+export interface AgentHostSession {
+  /** Whether the session's current model can look at an image. */
+  readonly acceptsImages: Effect.Effect<boolean, unknown>;
+}
+
 /** Keep native registration hooks private. The public host carries only the granted tools. */
 export interface AgentHostAccess {
+  readonly connect?: (session: AgentHostSession) => void;
+  /** Ends every running tool call, including an open question. */
+  readonly interruptCalls?: () => void;
   readonly fragments: () => ReturnType<typeof prepareAgentResources>;
   readonly operations?: ProjectCakeOperations;
   readonly coordinator?: CoordinatorCakeOperations;
@@ -126,6 +135,11 @@ export const refreshIntegrationHost = Effect.fn("IntegrationHost.refresh")(
   (host: IntegrationHost, selection: ChatConfiguration) =>
     Effect.sync(() => PreparedAgentHost.access(host)?.configure(selection)),
 );
+
+export const connectIntegrationHost = (host: IntegrationHost, session: AgentHostSession) =>
+  PreparedAgentHost.access(host)?.connect?.(session);
+export const interruptIntegrationCalls = (host: IntegrationHost) =>
+  PreparedAgentHost.access(host)?.interruptCalls?.();
 
 const missing = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "ENOENT";

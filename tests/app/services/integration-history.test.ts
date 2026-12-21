@@ -1,3 +1,4 @@
+import { makeIntegrationStorageLive } from "../helpers/integrationStorage";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { it } from "@effect/vitest";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
@@ -23,10 +24,7 @@ import {
   IntegrationRegistry,
   makeIntegrationRegistry,
 } from "../../../src/services/integrations/IntegrationRegistry";
-import {
-  makeSessionBindingStorageLive,
-  SessionBindingStorage,
-} from "../../../src/services/storage/SessionBindingStorage";
+import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { messageReference } from "../../../src/contracts/conversations/message-reference";
 import type { CakeIntegration, IntegrationSnapshot } from "../../../src/integration-sdk";
@@ -167,7 +165,7 @@ it.effect(
           Layer.mergeAll(
             fakeCakeSessionRuntimes(),
             Layer.succeed(IntegrationRegistry, registry),
-            makeSessionBindingStorageLive(root),
+            makeIntegrationStorageLive(root),
           ),
         ),
       );
@@ -348,7 +346,7 @@ it.effect(
           Layer.mergeAll(
             fakeCakeSessionRuntimes(),
             Layer.succeed(IntegrationRegistry, registry),
-            makeSessionBindingStorageLive(root),
+            makeIntegrationStorageLive(root),
           ),
         ),
       );
@@ -438,6 +436,6 @@ it.effect(
           ),
         ).toMatch(/nonempty regular file/);
         expect(yield* fs.readFileString(file)).toBe("");
-      }).pipe(Effect.provide(Layer.merge(registry, makeSessionBindingStorageLive(root))));
+      }).pipe(Effect.provide(Layer.merge(registry, makeIntegrationStorageLive(root))));
     }).pipe(Effect.provide(platform)),
 );

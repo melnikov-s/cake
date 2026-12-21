@@ -1,3 +1,4 @@
+import { makeIntegrationStorageLive } from "../helpers/integrationStorage";
 import { AgentControlTestLive } from "../helpers/agentControlTestLayer";
 import {
   makeSubagentStorageTestLayer,
@@ -13,10 +14,7 @@ import { SessionCoordinationStorageError } from "../../../src/contracts/storage/
 import { messageReference } from "../../../src/contracts/conversations/message-reference";
 import { encodeCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import * as runtimeRecovery from "../../../src/domain/project-sessions/runtimeRecovery";
-import {
-  makeSessionBindingStorageLive,
-  SessionBindingStorage,
-} from "../../../src/services/storage/SessionBindingStorage";
+import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
 import { IntegrationSessionsLive } from "../../../src/layers/IntegrationSessions";
 import type { CakeIntegration, IntegrationSession } from "../../../src/integration-sdk";
 import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
@@ -10096,10 +10094,7 @@ describe("custom-integration Project Session restart recovery", () => {
     const base = makeLayer(undefined, {
       recoveryLayer: makeRuntimeRecoveryStorageLive(root).pipe(Layer.provide(platform)),
     });
-    const deps = Layer.merge(
-      base,
-      makeSessionBindingStorageLive(root).pipe(Layer.provide(platform)),
-    );
+    const deps = Layer.merge(base, makeIntegrationStorageLive(root).pipe(Layer.provide(platform)));
     const sessions = IntegrationSessionsLive.pipe(Layer.provide(deps));
     return Effect.gen(function* () {
       yield* (yield* IntegrationRegistry).register(owner.integration());

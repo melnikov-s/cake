@@ -1,10 +1,12 @@
 import type {
+  AuthoredWidgetRender,
+  AuthoredWidgetRequest,
   InlineWidgetGenerationRequest,
   InlineWidgetGenerationResult,
   InlineWidgetRevisionRequest,
 } from "../widgets/widget-generation";
 
-import type { ResolveWidgetTemplate } from "../widgets/widget-template";
+import type { LoadWidgetTemplate } from "../widgets/widget-template";
 import type { WidgetBrowserOutput } from "../widgets/widget-browser-output";
 import type { WidgetPreview } from "../widgets/widget-preview";
 import type { JsonValue } from "../serialization/json-contract";
@@ -35,7 +37,11 @@ export interface CakeArtifactOperationOptions {
     input: InlineWidgetGenerationRequest,
   ): Promise<InlineWidgetGenerationResult>;
   reviseInlineWidget?(input: InlineWidgetRevisionRequest): Promise<InlineWidgetGenerationResult>;
-  resolveWidgetTemplate?: ResolveWidgetTemplate;
+  /** Compiles and renders source the calling agent wrote. Never runs a model. */
+  renderAuthoredWidget?(input: AuthoredWidgetRequest): Promise<AuthoredWidgetRender>;
+  /** Rejects when the caller could not see a screenshot returned from this call. */
+  requireImageResults?(toolCallId: string): Promise<void>;
+  resolveWidgetTemplate?: LoadWidgetTemplate;
   captureWidgetInstance?(input: {
     sessionId: string;
     browser: WidgetBrowserOutput;

@@ -50,6 +50,8 @@ export interface ConversationDeliveryStoreProps {
     input: Omit<ConversationDeliveryInput, "delivery"> & { entryId: string },
   ): Promise<void>;
   compact(sessionId: string, instructions?: string): Promise<void>;
+  /** The session's integration defines this slash command, so it is ordinary input. */
+  ownsCommand?(text: string): boolean;
   operations: SessionOperationCoordinatorStore;
   operationOwner: string;
   restoreDraft(text: string, attachments: readonly Attachment[]): void;
@@ -105,7 +107,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     const sessionId = this.props.sessionId();
     if (!sessionId || (!text && attachments.length === 0)) return false;
     this.clearError();
-    const builtin = parseBuiltinCommand(text);
+    const builtin = this.props.ownsCommand?.(text) ? undefined : parseBuiltinCommand(text);
     if (builtin?.name === "compact")
       return this.compact(sessionId, builtin.args || undefined, text, attachments, restoreOnError);
 

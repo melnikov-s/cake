@@ -15,6 +15,12 @@ HTML/React widget. The public input protocol is independent of `cake.artifact/v1
   originating assistant-entry/tool-call provenance. Pi remains the only
   transcript authority; Cake does not store a second transcript or an artifact
   blob, revision, digest, catalog link, or artifact pointer for the interview.
+- A custom integration owns its transcript, so Cake cannot append to it. The runtime
+  saves the definition and validated answer in `state/session-cards` under the tool
+  call ID the integration supplied, and projection joins them to that tool row. An
+  answer or card claimed only by the integration is ignored. See
+  [integrations](../development/integrations.md#questions-html-visuals-and-widgets).
+- Waiting for the user has no time limit. Stop, cancellation and disposal end it.
 - Projection attaches the definition and eventual tool result to the originating
   tool part on the active Pi branch. Orphaned or wrongly correlated metadata does
   not create a synthetic transcript row.

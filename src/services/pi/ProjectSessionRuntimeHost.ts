@@ -10,6 +10,7 @@ export type ProjectSessionRuntimeIntegrations = Pick<
   | "generateInlineWidget"
   | "captureWidgetInstance"
   | "reviseInlineWidget"
+  | "renderAuthoredWidget"
   | "readArtifactState"
   | "replaceArtifactState"
   | "updateArtifactState"

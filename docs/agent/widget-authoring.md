@@ -10,6 +10,10 @@ Give the specialist verified facts, audience, goal, bounded data, interactions a
 
 Permanent Project Chat and Global Chat publish directly with `widgets.present`; use `widgets` or `widgets.present.help` for discovery. Their specialist receives the supplied brief/data, not inherited chat history. The accepted widget appears on the successful tool result. `widgets.attach` places the same widget instance in chat slots; there is no separate Session Plugin renderer or SDK. `artifacts.commands` discovers the Cake bridge, not direct widget publishing.
 
+## Sessions run by another integration
+
+There is no specialist. `widgets.present` takes `source` (or a prototype's named `files`), renders it privately and returns a screenshot and a candidate. Check it, then call `widgets.present` with `{"accept":"<candidate>"}` to show it. `artifacts.replace` takes the complete revised `source`, not `instructions`. `widgets.present.help` has the source rules.
+
 ## Saved JSON state
 
 HTML uses `globalThis.cakeArtifact.read()`, `getSnapshot()`, `subscribe(listener)`, `replace(value,expectedVersion)`. Await hydration/read before mounting an editor or saving. Version zero uses seed; saved null is real data. Save against the observed version, reread conflicts, never blindly retry.

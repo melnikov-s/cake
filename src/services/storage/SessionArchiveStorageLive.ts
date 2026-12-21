@@ -37,6 +37,7 @@ import {
 import { piSessionFileMatchesWorkingDirectory } from "../pi/PiPaths";
 import { sessionTitleFromFile } from "../pi/runtime/session-title";
 import { SessionBindingStorage, type SessionBinding } from "./SessionBindingStorage";
+import { SessionCardStorage } from "./SessionCardStorage";
 import { atomicWriteFile } from "./internal/atomicFile";
 
 const archiveError = (operation: string, sessionId: string, cause: unknown) =>
@@ -78,6 +79,7 @@ export const makeSessionArchiveStorageLive = (
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+      const cards = yield* Effect.serviceOption(SessionCardStorage);
       // Only Pi uses the legacy file namespace. Other integrations retain
       // ownership of history even while removed or disconnected.
       const privateBinding = Effect.fn("SessionArchiveStorage.privateBinding")(function* (
@@ -539,7 +541,10 @@ export const makeSessionArchiveStorageLive = (
               ),
             );
           if (source) yield* fileSystem.remove(source);
-          else if (Option.isSome(bindings)) yield* bindings.value.markDeleted(sessionId);
+          else if (Option.isSome(bindings)) {
+            yield* bindings.value.markDeleted(sessionId);
+            if (Option.isSome(cards)) yield* cards.value.remove(sessionId);
+          }
           yield* setResolution(sessionId, location, false);
           const entry = yield* readProjectEntry(operation, sessionId);
           if (entry) yield* removeProjectEntryUnlocked(operation, entry);

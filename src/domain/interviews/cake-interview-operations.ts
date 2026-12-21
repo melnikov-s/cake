@@ -7,11 +7,12 @@ import {
   validateInterviewResponse,
   type InterviewRecord,
 } from "../../contracts/interviews/interview";
-import { jsonValueSchema, type JsonValue } from "../../contracts/serialization/json-contract";
+import { jsonValueSchema } from "../../contracts/serialization/json-contract";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
+import type { CakeOperationHost } from "../../contracts/agent/cake-operation-context";
 
 export function createCakeInterviewOperations(
-  pi: { appendEntry(type: string, data: JsonValue): void },
+  host: Pick<CakeOperationHost, "appendEntry" | "origin" | "settleInterview">,
   options: CakeInterviewOperationOptions,
 ): CakeOperationDefinition[] {
   return [
@@ -51,6 +52,7 @@ export function createCakeInterviewOperations(
       ],
       result:
         "The validated response and interview invocation ID, or an explicit cancelled result.",
+      waitsForPerson: true,
       limitations: [
         "Interview widgets have no network, filesystem, Node, Electron, parent, or Cake API access.",
       ],
@@ -59,8 +61,10 @@ export function createCakeInterviewOperations(
         const { request } = input as { request: InterviewDefinition };
         const { sessionId, assistantEntryId } = context.runtime;
         if (!sessionId) throw new Error("The Cake session is not ready");
-        if (!assistantEntryId)
-          throw new Error("An interview requires an originating assistant message");
+        const origin =
+          host.origin?.(context.toolCallId) ??
+          (assistantEntryId ? { assistantEntryId, toolCallId: context.toolCallId } : undefined);
+        if (!origin) throw new Error("An interview requires an originating assistant message");
         const record: InterviewRecord = {
           id: context.toolCallId,
           sessionId,
@@ -68,20 +72,29 @@ export function createCakeInterviewOperations(
         };
         const entry = Schema.decodeUnknownSync(InterviewEntry)({
           ...record,
-          origin: { assistantEntryId, toolCallId: context.toolCallId },
+          origin,
         });
-        pi.appendEntry("cake.interview/v1", Schema.decodeUnknownSync(jsonValueSchema)(entry));
-        const value = await options.requestInterview(record, context.signal);
+        await host.appendEntry(
+          "cake.interview/v1",
+          Schema.decodeUnknownSync(jsonValueSchema)(entry),
+        );
+        const ask = () => options.requestInterview(record, context.signal);
+        const value = await (context.waitForPerson ? context.waitForPerson(ask) : ask());
         if (value === undefined && context.signal.aborted)
           throw context.signal.reason instanceof Error
             ? context.signal.reason
             : new Error("The interview ended because its turn was interrupted");
-        if (value === undefined) return { interviewId: record.id, cancelled: true };
-        return Schema.decodeUnknownSync(InterviewResult)({
-          interviewId: record.id,
-          cancelled: false,
-          value: validateInterviewResponse(request.responseSchema, value),
-        });
+        const result = Schema.decodeUnknownSync(InterviewResult)(
+          value === undefined
+            ? { interviewId: record.id, cancelled: true }
+            : {
+                interviewId: record.id,
+                cancelled: false,
+                value: validateInterviewResponse(request.responseSchema, value),
+              },
+        );
+        await host.settleInterview?.(result);
+        return result;
       },
     },
   ];

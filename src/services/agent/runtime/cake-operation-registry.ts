@@ -261,7 +261,9 @@ export class CakeOperationRegistry {
       `Result: ${operation.result}`,
       ...operation.examples.slice(0, 1).map((example) => formatExample(operation.command, example)),
       ...(operation.outputSchema ? [`Result schema: ${operation.command}.output-schema`] : []),
-      "Limitation: Cake calls have a 5-minute maximum wait, including blocking/user-input calls. Timeout does not imply rollback; inspect state before retrying. Background work continues after its launch receipt.",
+      operation.waitsForPerson
+        ? "Waiting for the user's answer has no time limit. Stopping the turn ends the wait."
+        : "Limitation: Cake calls have a 5-minute maximum wait, including blocking calls. Timeout does not imply rollback; inspect state before retrying. Background work continues after its launch receipt.",
       ...(operation.limitations ?? []).map((line) => `Limitation: ${line}`),
     ].join("\n");
   }
@@ -323,8 +325,13 @@ export class CakeOperationRegistry {
     const command = envelope.command ?? "help";
     let acceptingUpdates = true;
     try {
-      return await withCakeOperationDeadline(command, context.signal, (signal) => {
-        const boundedContext = { ...context, signal };
+      return await withCakeOperationDeadline(command, context.signal, (signal, waitForPerson) => {
+        const outer = context.waitForPerson;
+        const boundedContext: CakeOperationExecutionContext = {
+          ...context,
+          signal,
+          waitForPerson: outer ? (wait) => outer(() => waitForPerson(wait)) : waitForPerson,
+        };
         if (context.onUpdate)
           boundedContext.onUpdate = (value) => {
             if (acceptingUpdates && !signal.aborted) context.onUpdate?.(value);

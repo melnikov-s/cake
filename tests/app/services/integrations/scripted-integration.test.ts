@@ -3,10 +3,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
-import type { IntegrationEvent, IntegrationHost } from "../../../../src/integration-sdk";
+import type {
+  IntegrationEvent,
+  IntegrationHost,
+  IntegrationTool,
+} from "../../../../src/integration-sdk";
 import scripted from "../../../fixtures/scripted-integration";
 
 const resources = async () => ({ instructions: "Scripted host" });
+/** This agent reads data only, like integrations written before `call` existed. */
+const dataTool = (execute: IntegrationTool["execute"]): IntegrationTool => ({
+  name: "cake",
+  description: "",
+  parameters: {},
+  execute,
+  async call() {
+    throw new Error("The scripted agent uses execute");
+  },
+});
 
 async function setup(host: IntegrationHost = { resources }) {
   const directory = await mkdtemp(join(tmpdir(), "scripted-native-"));
@@ -102,7 +116,7 @@ it("a tool result returning after close cannot overwrite a stop on the new handl
   const execute = vi.fn(() => tool.promise);
   await using fixture = await setup({
     resources,
-    tools: [{ name: "cake", description: "", parameters: {}, execute }],
+    tools: [dataTool(execute)],
   });
   const first = await fixture.open();
   await first.submit({ delivery: "prompt", text: "Delegate to Pi", turnId: "tool" });
@@ -125,7 +139,7 @@ it("a repeated admission invokes the scoped Cake tool once and exposes its cold 
   const readResources = vi.fn(resources);
   await using fixture = await setup({
     resources: readResources,
-    tools: [{ name: "cake", description: "", parameters: {}, execute }],
+    tools: [dataTool(execute)],
   });
   const session = await fixture.open();
   expect(readResources).not.toHaveBeenCalled();

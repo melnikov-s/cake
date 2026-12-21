@@ -1,3 +1,4 @@
+import { makeIntegrationStorageLive } from "../../helpers/integrationStorage";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { Effect, Fiber, FileSystem, Layer, Queue, Stream } from "effect";
@@ -11,7 +12,6 @@ import {
   makeIntegrationRegistry,
 } from "../../../../src/services/integrations/IntegrationRegistry";
 import {
-  makeSessionBindingStorageLive,
   SessionBindingError,
   SessionBindingStorage,
 } from "../../../../src/services/storage/SessionBindingStorage";
@@ -85,7 +85,7 @@ it.effect.each(["live", "disconnected"] as const)(
           };
         },
       });
-      const disk = makeSessionBindingStorageLive(cwd);
+      const disk = makeIntegrationStorageLive(cwd);
       yield* Effect.gen(function* () {
         const storage = yield* SessionBindingStorage;
         yield* storage.bind({
@@ -204,7 +204,7 @@ it.effect(
             Layer.succeed(IntegrationRegistry, registry),
             Layer.mock(CakeSessionRuntimes, { hasTranscript: () => Effect.succeed(false) }),
             makeRuntimeRecoveryStorageTestLayer(),
-            makeSessionBindingStorageLive(cwd).pipe(Layer.provide(platform)),
+            makeIntegrationStorageLive(cwd).pipe(Layer.provide(platform)),
           ),
         ),
       );
@@ -282,7 +282,7 @@ it.effect(
             Layer.succeed(IntegrationRegistry, registry),
             Layer.mock(CakeSessionRuntimes, { hasTranscript: () => Effect.succeed(false) }),
             makeRuntimeRecoveryStorageTestLayer(),
-            makeSessionBindingStorageLive(cwd).pipe(Layer.provide(platform)),
+            makeIntegrationStorageLive(cwd).pipe(Layer.provide(platform)),
           ),
         ),
       );

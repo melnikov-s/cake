@@ -3,7 +3,7 @@ import { copyJson } from "@earendil-works/chord/json";
 import type { EntryId, ToolExecutionApi, ToolExecutionResult } from "@earendil-works/pi-durable";
 import { Option, Schema } from "effect";
 import type { CakeOperationHost } from "../../contracts/agent/cake-operation-context";
-import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
+import type { CakeOperationDefinition, WaitForPerson } from "../../contracts/agent/cake-operation";
 import { InterviewEntry, InterviewResult } from "../../contracts/interviews/interview";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { CakeOperationRegistry } from "../agent/runtime/cake-operation-registry";
@@ -49,6 +49,7 @@ export function createDurableSideChatInterview(
     input: unknown,
     api: ToolExecutionApi,
     context: Context,
+    waitForPerson?: WaitForPerson,
   ): Promise<ToolExecutionResult> => {
     const task = await api.getTask(api.taskId, context);
     const source = Schema.decodeUnknownOption(ModelToolInput)(task?.input);
@@ -88,6 +89,7 @@ export function createDurableSideChatInterview(
     const result = await registry.invoke(input, {
       signal: context.abortSignal ?? new AbortController().signal,
       toolCallId: api.callId,
+      waitForPerson,
       runtime: {
         sessionId,
         assistantEntryId: String(source.value.assistant),

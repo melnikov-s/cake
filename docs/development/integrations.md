@@ -72,7 +72,31 @@ Write one standalone `.ts` module that default-exports a `CakeIntegration`. The 
 
 A permanent chat can launch a private worker on another integration. For example, `subagents.start` with `{"task":"Check the build log","model":"Report review"}` uses the named preset, even when Pi has a model with the same provider and ID. Omit `model` to follow **Settings → Cake Chat → Subagent default model**. The initial setting inherits the parent's model. Choose a preset or a specific model for a different integration. The result resumes the calling chat by default; the chat itself does not switch integrations. Removing the selected integration does not redirect the work to Pi.
 
-For [rich activity](../../src/services/agent/skills/create-integration/rich.md), supply ordered `IntegrationSnapshot.parts` and use `part-updated` with a consistent ID for a running and completed action. Parts replace the text-only display; they do not append to it. Keep author-visible reasoning summaries, tool outputs and diffs in native history. Supply `turnId` on user text, `responseToTurnIds` on replies, and mark complete only when final. An admission receipt alone cannot settle an interrupted reply. Cake-owned interview, artifact, and companion controls are not plugin display actions.
+For [rich activity](../../src/services/agent/skills/create-integration/rich.md), supply ordered `IntegrationSnapshot.parts` and use `part-updated` with a consistent ID for a running and completed action. Parts replace the text-only display; they do not append to it. Keep author-visible reasoning summaries, tool outputs and diffs in native history. Supply `turnId` on user text, `responseToTurnIds` on replies, and mark complete only when final. An admission receipt alone cannot settle an interrupted reply. Cake-owned interview, artifact, and companion controls are not plugin display actions: Cake drops those fields from supplied parts.
+
+## Questions, HTML visuals and widgets
+
+An integration with `capabilities.tools` can do these through Cake's `cake` tool. The skill's [interactive guide](../../src/services/agent/skills/create-integration/interactive.md) has the code.
+
+1. **The integration names its row.** It shows a running `tool` part, then calls `tool.call(input, { callId, signal })` with that part's `id`.
+2. **Cake publishes and remembers.** When Cake asks the question or saves the artifact, it records the card under that `callId` in `state/session-cards`. The record holds the question and answer, or a pointer to the exact artifact revision. It never holds conversation text.
+3. **Cake joins them on display.** Live events, snapshots, cold previews and forks all match records to rows by ID. A row that merely claims a card has no record, so nothing appears.
+
+For example, `html.present` called with `callId: "tool-7"` shows the visual on row `tool-7`, and shows it there again after a restart. Startup cleanup keeps every artifact these sessions link. Deleting the session deletes its card records.
+
+`tool.execute(input, signal)` keeps working for older integrations. It returns data only: no card, no images and no widget building.
+
+**Widgets are written by the session's own agent.** `widgets.present` takes the source, compiles it, renders it in the sandbox and returns a screenshot with a candidate ID. Nothing is visible to the user until the agent calls `widgets.present` with `{"accept": "<candidate>"}`. `artifacts.replace` revises source the same way. Cake removes Pi's widget specialist from these tools before the session starts, so there is no fallback to a Pi model. If the session's model cannot see images, the call fails and says so. Candidates live in memory and disappear when the session closes.
+
+Results from `tool.call` include images, such as that screenshot or `artifacts.preview`. Images from the agent's own tools go in `outputContent`.
+
+`IntegrationSnapshot.commands` lists the agent's slash commands for the composer. Choosing one submits it as ordinary input.
+
+A question waits as long as the user needs. The five-minute limit on Cake commands pauses while a person is deciding; see [headless backend](headless-backend.md).
+
+Where this lives: the contract is in `src/integration-sdk.ts`, the tools in `src/layers/IntegrationTools.ts`, the row matching in `src/services/integrations/cards.ts`, the saved records in `src/services/storage/SessionCardStorage.ts`, and widget candidates in `src/domain/widgets/authoredWidgets.ts`.
+
+## Queues, recovery and installation
 
 For queued turns, declare `capabilities.queue` and return a session with `queue.list` and `queue.remove`. Keep the original `turnId` in every row. Return unconsumed inputs only, separate from transcript messages. Cake projects these rows and discovers optional controls from the live methods. Implement `queue.edit` to replace text, `queue.steer` to promote an existing row, and `queue.move` to move it before another ID in the same delivery lane (omit the destination to append). Direct steering uses `capabilities.steer` and `submit({ delivery: "steer", ... })`. Return `queuePaused` on snapshots when pause is supported. Emit snapshots for autonomous changes and one settlement for each accepted input, including aborted withdrawals. See the [public-only example](../../tests/fixtures/queued-integration.ts); no command extensions or presentation payloads are required.
 

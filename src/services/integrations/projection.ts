@@ -10,6 +10,7 @@ import type {
 import {
   conversationSnapshotSchema,
   extensionUiEventSchema,
+  integrationSlashCommand,
   sessionUsageSchema,
   uiPartSchema,
   type ConversationSnapshot,
@@ -17,6 +18,8 @@ import {
   type SessionUsage,
 } from "../../contracts/conversations/session-contract";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import type { SessionCards } from "../../contracts/conversations/session-card";
+import { withCards } from "./cards";
 
 /** The native messages view is authoritative when supplied. A parts-only
  * adapter can still identify exact originals and settled assistant turns. */
@@ -55,8 +58,21 @@ export function completedReply(snapshot: IntegrationSnapshot, turnId: string) {
   )?.text;
 }
 
+const noCards: SessionCards = new Map();
+
+/** An unusable suggestion is dropped, never the conversation that carried it. */
+function slashCommands(integrationId: string, commands: IntegrationSnapshot["commands"] = []) {
+  const projected = new Map<string, ReturnType<typeof integrationSlashCommand>>();
+  for (const command of commands) {
+    const parsed = integrationSlashCommand(integrationId, command);
+    if (parsed && !projected.has(parsed.name)) projected.set(parsed.name, parsed);
+  }
+  return [...projected.values()];
+}
+
 // A renderer projection is display data, not authority to manufacture a Cake
 // admission, task link, interview, artifact action or coordinator memory state.
+// Cards return only through withCards, from records Cake wrote itself.
 function displayPart(value: UiPart): UiPart {
   const { pendingIncoming: _pending, sideChatImport: _import, taskFocus: _focus, ...part } = value;
   switch (part.kind) {
@@ -99,6 +115,7 @@ export function projectSnapshot(
   capabilities?: IntegrationCapabilities,
   workspacePath = "",
   queue: readonly IntegrationInput[] = [],
+  cards: SessionCards = noCards,
 ): ConversationSnapshot {
   const { model, messages } = snapshot;
   const builtin = binding.integrationId === "pi";
@@ -155,6 +172,7 @@ export function projectSnapshot(
       ? snapshot
       : {
           diagnostics: snapshot.diagnostics ?? [],
+          commands: slashCommands(binding.integrationId, snapshot.commands),
           ...(snapshot.usage ? { usage: displayUsage(snapshot.usage) } : null),
           ...(snapshot.extensionUi
             ? { extensionUi: Struct.pick(snapshot.extensionUi, ["title", "statuses"]) }
@@ -210,8 +228,8 @@ export function projectSnapshot(
   if (builtin || !snapshot.parts) return decoded;
   return {
     ...decoded,
-    parts: decoded.parts.map((part, index) =>
-      index >= originals.length ? part : displayPart(part),
+    parts: decoded.parts.flatMap((part, index) =>
+      index >= originals.length ? [part] : withCards(displayPart(part), cards, binding.sessionId),
     ),
   };
 }

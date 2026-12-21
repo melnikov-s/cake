@@ -1,0 +1,282 @@
+import { randomUUID } from "node:crypto";
+import { dirname } from "node:path";
+import { Schema, type Effect } from "effect";
+import type { IntegrationResources, IntegrationTool, Options } from "../integration-sdk";
+import {
+  cakeToolDescription,
+  cakeToolEnvelopeSchema,
+  type CakeOperationInvocation,
+} from "../contracts/agent/cake-operation";
+import type { RuntimeOperationApi } from "../contracts/agent/cake-operation-api";
+import type { CakeOperationHost } from "../contracts/agent/cake-operation-context";
+import type {
+  CakeOperationOptions,
+  SessionReferenceControl,
+} from "../contracts/agent/cake-operation-options";
+import { artifactPointerSchema } from "../contracts/artifacts/artifact-contract";
+import type { ChatConfiguration } from "../contracts/conversations/session-contract";
+import { SessionCardCallId, type SessionCard } from "../contracts/conversations/session-card";
+import { InterviewEntry } from "../contracts/interviews/interview";
+import type {
+  CakeModelLaunch,
+  CakeModelSelection,
+  ExplicitCakeModelSelection,
+} from "../contracts/model-presets/cake-model-selection";
+import { jsonValueSchema, toDraft07JsonSchema } from "../contracts/serialization/json-contract";
+import type { WidgetTemplate } from "../contracts/widgets/widget-template";
+import type { WidgetBrowserOutput } from "../contracts/widgets/widget-browser-output";
+import type { AgentHostSession } from "../services/agent/runtime/agent-resources";
+import { CakeOperationRegistry } from "../services/agent/runtime/cake-operation-registry";
+import { sessionOperationControls } from "../services/agent/runtime/session-operation-controls";
+import type { OpenSessionCards } from "../services/integrations/cards";
+import { prepareSkillWidgetTemplates } from "../services/pi/runtime/skill-widget-templates";
+import { coordinatorCakeOperations, projectCakeOperations } from "./AgentOperations";
+
+export interface IntegrationToolOptions extends CakeOperationOptions {
+  sessionId?: string;
+  sessionReferences?: SessionReferenceControl;
+  messageParent?(text: string): Promise<void>;
+  compileArtifactBrowser?(
+    language: WidgetTemplate["language"],
+    source: string,
+  ): Promise<WidgetBrowserOutput>;
+  resolveModelSelection?(
+    selection: CakeModelSelection | undefined,
+    caller: ExplicitCakeModelSelection | undefined,
+    launch?: CakeModelLaunch,
+  ): ExplicitCakeModelSelection;
+}
+
+// The public contract doesn't grant mutation of native transcript entries or session settings.
+// Do not advertise commands whose handlers require these hooks.
+const nativeOnly = new Set([
+  "session.fork",
+  "session.rename",
+  "session.resolve",
+  "session.set-model",
+  "session.usage",
+  "context.status",
+  "context.compact",
+]);
+const unavailable = (): never => {
+  throw new Error("Native session operation unavailable");
+};
+
+function sessionApi(
+  options: IntegrationToolOptions,
+  sessionId: string,
+  selectionNow: () => ChatConfiguration | undefined,
+): RuntimeOperationApi {
+  const controls = sessionOperationControls(
+    options,
+    (selection, launch) => {
+      if (options.resolveModelSelection)
+        return options.resolveModelSelection(selection, selectionNow(), launch);
+      if (Schema.is(Schema.String)(selection))
+        throw new Error("Model preset resolution is unavailable");
+      if (!selection) throw new Error("Select a model for this session");
+      return selection;
+    },
+    () => ({ usedTokens: null, windowTokens: null }),
+  );
+  return {
+    ...controls,
+    async info() {
+      const current = selectionNow();
+      const control = options.currentSessionControl;
+      const family = (await control?.readPolicy())?.family;
+      return Schema.decodeUnknownSync(jsonValueSchema)({
+        sessionId,
+        workspacePath: options.cwd,
+        resolved: control?.resolved() ?? false,
+        ...(current ? { model: current } : null),
+        ...(family ? { family } : null),
+      });
+    },
+    usage: unavailable,
+    contextStatus: unavailable,
+    compact: unavailable,
+    rename: unavailable,
+    forkSession: unavailable,
+    setModel: unavailable,
+    setResolved: unavailable,
+  };
+}
+
+const parentInput = Schema.Struct({
+  text: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(16000)),
+});
+
+/** Skill renderers are compiled on first use, so opening a session costs nothing extra. */
+function widgetTemplates(
+  skills: () => Promise<NonNullable<IntegrationResources["skills"]>>,
+  compile: IntegrationToolOptions["compileArtifactBrowser"],
+) {
+  const prepared = new Map<string, Promise<WidgetTemplate>>();
+  return (name: string) => {
+    const existing = prepared.get(name);
+    if (existing) return existing;
+    const template = (async () => {
+      const skill = (await skills()).find((candidate) => candidate.name === name);
+      const resolve = await prepareSkillWidgetTemplates(
+        skill ? [{ name, baseDir: dirname(skill.path) }] : [],
+        compile,
+      );
+      return resolve(name);
+    })();
+    prepared.set(name, template);
+    template.catch(() => prepared.delete(name));
+    return template;
+  };
+}
+
+interface RunningCall {
+  readonly controller: AbortController;
+  /** The integration named its own transcript row and can receive images. */
+  readonly identified: boolean;
+}
+
+interface IntegrationToolGrant {
+  readonly tools: IntegrationTool[];
+  /** Ends every call still running, including one waiting for the user. */
+  readonly interruptCalls: () => void;
+}
+
+/** Every tool closes over Cake's authenticated session, never a caller-supplied session ID. */
+export function createIntegrationTools(input: {
+  readonly options: IntegrationToolOptions;
+  readonly lifetime: AbortSignal;
+  readonly selectionNow: () => ChatConfiguration | undefined;
+  readonly session: () => AgentHostSession | undefined;
+  readonly skills: () => Promise<NonNullable<IntegrationResources["skills"]>>;
+  readonly cards?: OpenSessionCards;
+  readonly execute: <A>(effect: Effect.Effect<A, unknown>) => Promise<A>;
+}): IntegrationToolGrant {
+  const { options, lifetime, selectionNow, cards, execute } = input;
+  const { sessionId, messageParent: send } = options;
+  const calls = new Map<string, RunningCall>();
+  const tools: IntegrationTool[] = [];
+  const interruptCalls = () => {
+    for (const { controller } of calls.values())
+      controller.abort(new Error("The turn was stopped"));
+  };
+
+  if (send) {
+    const deliver = async (value: Options, signal?: AbortSignal) => {
+      lifetime.throwIfAborted();
+      signal?.throwIfAborted();
+      await send(Schema.decodeUnknownSync(parentInput)(value).text);
+      return { delivered: true };
+    };
+    tools.push({
+      name: "message_parent",
+      description:
+        "Send a substantive progress update, blocker or question to the parent. Final results are delivered automatically.",
+      parameters: toDraft07JsonSchema(parentInput),
+      execute: deliver,
+      async call(value, { signal }) {
+        return {
+          value: await deliver(value, signal),
+          content: [{ type: "text", text: "Delivered." }],
+        };
+      },
+    });
+  }
+  if (!sessionId) return { tools, interruptCalls };
+
+  const save = async (card: SessionCard) => {
+    // Without the integration's own row ID there is no row to put a card on.
+    if (cards && calls.get(card.callId)?.identified) await execute(cards.record(card));
+  };
+  const host: CakeOperationHost = {
+    origin: (toolCallId) => ({ assistantEntryId: toolCallId, toolCallId }),
+    async appendEntry(type, data) {
+      if (type === "cake.artifact/v1") {
+        const pointer = Schema.decodeUnknownSync(artifactPointerSchema)(data);
+        if (pointer.origin)
+          await save({ kind: "artifact", callId: pointer.origin.toolCallId, pointer });
+      } else if (type === "cake.interview/v1") {
+        const { id, request } = Schema.decodeUnknownSync(InterviewEntry)(data);
+        await save({ kind: "interview", callId: id, request });
+      } else throw new Error(`Unsupported integration card ${type}`);
+    },
+    async settleInterview(result) {
+      const card = cards?.cards.get(result.interviewId);
+      if (card?.kind === "interview") await save({ ...card, result });
+    },
+  };
+  // The session's own agent writes widgets. Removing the Pi specialist here, rather than
+  // choosing at call time, leaves no path from an integration's tools to a Pi model.
+  const owned: IntegrationToolOptions = {
+    ...options,
+    generateInlineWidget: undefined,
+    reviseInlineWidget: undefined,
+    async requireImageResults(toolCallId) {
+      if (!calls.get(toolCallId)?.identified)
+        throw new Error(
+          "Building a widget returns a screenshot that must be checked. This integration calls Cake with execute(), which cannot return images; it must use call().",
+        );
+      const session = input.session();
+      if (session && !(await execute(session.acceptsImages)))
+        throw new Error(
+          "Building a widget needs a model that can see images, to check the screenshot. This session's model is text-only.",
+        );
+    },
+  };
+  const api = sessionApi(options, sessionId, selectionNow);
+  const granted = options.globalControl
+    ? coordinatorCakeOperations(owned)({
+        sessionId,
+        resolveModel: api.resolveModelSelection,
+        info: api.info,
+        usage: unavailable,
+        contextStatus: unavailable,
+        compact: unavailable,
+        setModel: unavailable,
+      })
+    : projectCakeOperations(owned)({
+        host,
+        api: () => api,
+        sessionId: () => sessionId,
+        resolveWidgetTemplate: widgetTemplates(input.skills, options.compileArtifactBrowser),
+      });
+  const definitions = granted.filter(
+    ({ command }) =>
+      !nativeOnly.has(command) && !(options.globalControl && command === "todos.create"),
+  );
+  if (!definitions.length) return { tools, interruptCalls };
+  const registry = new CakeOperationRegistry(definitions, options.sessionReferences?.project);
+  const invoke = async (
+    value: Options,
+    callId: string | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<CakeOperationInvocation> => {
+    const toolCallId =
+      callId === undefined ? randomUUID() : Schema.decodeUnknownSync(SessionCardCallId)(callId);
+    if (calls.has(toolCallId)) throw new Error(`Tool call ${toolCallId} is already running`);
+    const controller = new AbortController();
+    calls.set(toolCallId, { controller, identified: callId !== undefined });
+    try {
+      return await registry.invoke(value, {
+        runtime: { sessionId },
+        toolCallId,
+        signal: AbortSignal.any([lifetime, controller.signal, ...(signal ? [signal] : [])]),
+      });
+    } finally {
+      calls.delete(toolCallId);
+    }
+  };
+  tools.push({
+    name: "cake",
+    description: cakeToolDescription,
+    parameters: toDraft07JsonSchema(cakeToolEnvelopeSchema),
+    async call(value, { callId, signal }) {
+      const { content, json } = await invoke(value, callId, signal);
+      return { content, value: json };
+    },
+    async execute(value, signal) {
+      return (await invoke(value, undefined, signal)).structuredContent;
+    },
+  });
+  return { tools, interruptCalls };
+}

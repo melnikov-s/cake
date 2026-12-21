@@ -38,6 +38,24 @@ export interface InlineWidgetGenerationResult {
   state?: JsonValue;
 }
 
+/** Source written by the calling agent itself, checked by Cake without any model call. */
+export interface AuthoredWidgetRequest {
+  sessionId: string;
+  language: InlineWidgetLanguage;
+  /** Named widget files, exactly as the Pi specialist would write them. */
+  files: Readonly<Record<string, string>>;
+  initialState?: JsonValue;
+  signal: AbortSignal;
+}
+
+/** A rendered candidate. Nothing is stored until `retain`, which only acceptance calls. */
+export interface AuthoredWidgetRender {
+  source: string;
+  preview: WidgetPreview;
+  diagnostics: ReadonlyArray<string>;
+  retain(): Promise<WidgetBrowserOutput>;
+}
+
 export interface InlineWidgetRevisionRequest {
   sessionId: string;
   generationSessionId: string;

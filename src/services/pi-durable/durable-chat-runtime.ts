@@ -373,13 +373,13 @@ export async function createDurableCakeChatRuntime(
       return withCakeOperationDeadline(
         envelope.command ?? "help",
         callerContext.abortSignal ?? new AbortController().signal,
-        async (signal) => {
+        async (signal, waitForPerson) => {
           const context = { ...callerContext, abortSignal: signal };
           // Forks inherit the declaration, but execute with their own identity and
           // originating conversation's controls, never the root's runtime bridge.
           if (api.conversationId !== engine.root.id) {
             if (envelope.command === "interview.open")
-              return sideChats.executeInterview(input, api, context);
+              return sideChats.executeInterview(input, api, context, waitForPerson);
             return sideChats.executeCake(input, api, context);
           }
           if (
@@ -409,6 +409,7 @@ export async function createDurableCakeChatRuntime(
               : input;
           const result = await operations.invoke(request, {
             signal,
+            waitForPerson,
             toolCallId: api.callId,
             runtime: {
               sessionId,

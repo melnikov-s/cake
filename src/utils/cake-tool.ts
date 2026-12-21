@@ -1,5 +1,8 @@
 import { Schema } from "effect";
-import { INITIAL_WIDGET_PREVIEW_LABEL } from "../contracts/widgets/widget-view-evidence";
+import {
+  INITIAL_WIDGET_PREVIEW_LABEL,
+  WIDGET_REVIEW_STATUS,
+} from "../contracts/widgets/widget-view-evidence";
 import type { UiPart } from "../contracts/conversations/session-contract";
 
 export type ToolPart = Extract<UiPart, { kind: "tool" }>;
@@ -8,6 +11,19 @@ export type ToolPart = Extract<UiPart, { kind: "tool" }>;
 const cakeEnvelopeProjectionSchema = Schema.Struct({
   command: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
 });
+
+const reviewResultSchema = Schema.fromJsonString(
+  Schema.Struct({ status: Schema.Literal(WIDGET_REVIEW_STATUS) }),
+);
+
+/** An agent checking its own unpublished widget, which the user should not mistake for it. */
+function isWidgetReview(part: ToolPart) {
+  const result = part.outputContent?.find((block) => block.type === "text");
+  return (
+    result?.type === "text" &&
+    Schema.decodeUnknownOption(reviewResultSchema)(result.text)._tag === "Some"
+  );
+}
 
 export function toolImageCaption(part: ToolPart) {
   return [
@@ -24,10 +40,13 @@ export function toolImageCaption(part: ToolPart) {
 /**
  * Script `image()` output and widget/artifact previews are results shown to the user, so they
  * stay visible beneath a collapsed work log. Other tool images (file and attachment reads,
- * browser screenshots) are inspection details shown inside the expanded tool entry.
+ * browser screenshots, a widget an agent is still checking) are inspection details shown
+ * inside the expanded tool entry.
  */
 export function toolImagesAreConversationResults(part: ToolPart) {
-  return part.name === "codemode" || toolImageCaption(part) !== undefined;
+  return (
+    part.name === "codemode" || (toolImageCaption(part) !== undefined && !isWidgetReview(part))
+  );
 }
 
 export function toolOperationName(part: ToolPart) {

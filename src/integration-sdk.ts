@@ -119,10 +119,32 @@ export interface IntegrationModels {
   }): Promise<void>;
   inherit?(parent: ModelSelection): Promise<ModelSelection | undefined>;
 }
+export interface IntegrationToolCall {
+  /**
+   * The `id` of the `tool` part, or nested call, that shows this call in your transcript. Cake
+   * puts the question, HTML visual or widget it publishes on that row, live and after reload.
+   * Never reuse an ID for a different call in the session. At most 256 characters.
+   */
+  readonly callId: string;
+  readonly signal?: AbortSignal;
+}
+export interface IntegrationToolResult {
+  /** What the model should read, in order. Images are included, such as a rendered widget. */
+  readonly content: readonly IntegrationOutputContent[];
+  /** The same result as data. */
+  readonly value: Json;
+}
 export interface IntegrationTool {
   readonly name: string;
   readonly description: string;
   readonly parameters: Options;
+  /**
+   * Runs a call your agent made. Required for cards on the tool row, images in results and
+   * building widgets. `interview.open` waits as long as the user needs, so do not add your own
+   * timeout; abort `signal` when the turn stops.
+   */
+  call(input: Options, call: IntegrationToolCall): Promise<IntegrationToolResult>;
+  /** Data only: no card on a tool row and no images. */
   execute(input: Options, signal?: AbortSignal): Promise<Json>;
 }
 export interface IntegrationResources {
@@ -470,6 +492,16 @@ export type IntegrationLifecycle =
       readonly message?: string;
       readonly stopped?: boolean;
     };
+/** A slash command your agent understands. Cake suggests it and submits `/name args` as input. */
+export interface IntegrationCommand {
+  /** Without the leading slash, and without spaces. */
+  readonly name: string;
+  readonly description?: string;
+  /** Shown after the name, for example `<path>`. */
+  readonly argumentHint?: string;
+  /** Enter runs a command (default). A skill is completed in the composer to add a request. */
+  readonly kind?: "command" | "skill";
+}
 export interface IntegrationSnapshot {
   readonly messages: readonly IntegrationMessage[];
   /** When present these replace messages for display. Keep recoverable originals in messages or use text parts with entryId and responseToTurnIds. */
@@ -479,6 +511,8 @@ export interface IntegrationSnapshot {
   readonly diagnostics?: readonly string[];
   readonly extensionUi?: IntegrationExtensionUi;
   readonly streaming: boolean;
+  /** The complete list for this session. Emit a new snapshot when it changes. */
+  readonly commands?: readonly IntegrationCommand[];
   readonly title?: string;
   readonly model?: ModelSelection & { readonly name?: string };
   readonly cursor?: string;

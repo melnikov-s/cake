@@ -165,6 +165,15 @@ export const makeProjectSessionRuntimeHostLive = (
         yield* rendererRequests.releaseWorkingDirectory(workingDirectory);
       });
       const prepare = (workingDirectory: string, sessionId: string) => {
+        const requireWidgetCapture = async () => {
+          if (Option.isNone(widgetCapture))
+            throw new RenderedWidgetCaptureError({
+              kind: "infrastructure",
+              message: "Rendered widget capture is unavailable in this host",
+            });
+          if (widgetCapture.value.preflight)
+            await runAdapter(widgetCapture.value.preflight(sessionId));
+        };
         const host = new ProjectSessionIntegrationHost({
           workspacePath: workingDirectory,
           agentDir: options.agentDirectory,
@@ -197,14 +206,9 @@ export const makeProjectSessionRuntimeHostLive = (
                   ),
               { signal },
             ),
+          requireWidgetCapture,
           requireVisionModel: async (model) => {
-            if (Option.isNone(widgetCapture))
-              throw new RenderedWidgetCaptureError({
-                kind: "infrastructure",
-                message: "Rendered widget capture is unavailable in this host",
-              });
-            if (widgetCapture.value.preflight)
-              await runAdapter(widgetCapture.value.preflight(sessionId));
+            await requireWidgetCapture();
             if (!model)
               throw new Error(
                 "widgets.present requires the active session to use a configured vision-capable model",

@@ -334,7 +334,9 @@ All Cake commands also have a **five-minute maximum caller wait** at
 `CakeOperationRegistry.invoke`, shared by registered Pi tools, Durable chats and
 internal/direct Cake dispatch. This includes execution and result projection;
 earlier caller cancellation and shorter native deadlines still win. There are
-no command exemptions or automatic retries. Even handlers that ignore cancellation
+no automatic retries. The only time not counted is an `interview.open` question
+waiting for the user: `waitForPerson` in `cake-operation-deadline.ts` pauses the
+budget, including the outer one of a Durable chat, and resumes it after the answer. Even handlers that ignore cancellation
 cannot hold the caller indefinitely. As with native deadlines, a blocked host
 event loop can delay the timer; this is not process preemption.
 
@@ -348,8 +350,7 @@ independent invocation is capped too. Late rejection is consumed, not replayed.
 The budget is for the call, not work already handed to a background owner.
 Asynchronous launch/follow-up returns a receipt; the worker continues with its
 existing result-delivery policy after the call settles. Explicit blocking
-subagent calls and human-driven Cake waits (including `interview.open` and the
-browser element picker) are capped as well. Browser UI interactions outside Cake
+subagent calls and the browser element picker are capped as well. Browser UI interactions outside Cake
 dispatch retain their native/user-selection lifetimes. Bash and non-Cake scripts
 retain their own deadlines.
 

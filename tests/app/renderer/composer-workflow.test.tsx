@@ -4,6 +4,7 @@ import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { integrationSlashCommand } from "../../../src/contracts/conversations/session-contract";
 import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
@@ -32,7 +33,11 @@ async function pasteAttachment(user: ReturnType<typeof userEvent.setup>, label: 
 
 async function renderComposer(
   client: TestClientOverrides = {},
-  options: { editor?: boolean; streaming?: boolean } = {},
+  options: {
+    editor?: boolean;
+    streaming?: boolean;
+    commands?: Parameters<typeof integrationSlashCommand>[1][];
+  } = {},
 ) {
   const fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project", name: "Project" })],
@@ -72,7 +77,10 @@ async function renderComposer(
       availableThinkingLevels: ["off"],
       streaming: options.streaming ?? false,
       diagnostics: [],
-      commands: [],
+      ...(options.commands ? { integration: "agent" } : null),
+      commands: (options.commands ?? []).flatMap(
+        (command) => integrationSlashCommand("agent", command) ?? [],
+      ),
       compatibility: { resources: [], diagnostics: [] },
       extensionUi: { statuses: [] },
       tree: [],
@@ -317,6 +325,43 @@ describe("Chat composer workflow", () => {
       text: "Next message",
       attachments: [textAttachment("next")],
     });
+  });
+
+  it("suggests an integration's slash commands and sends them to it, even when Cake has one with that name", async () => {
+    const compact = vi.fn<Client["sessionChats"]["compact"]>(async () => undefined);
+    const toolPrune = vi.fn<Client["projectSessions"]["toolPrune"]>();
+    const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () => continuationTurnId);
+    using fixture = await renderComposer(
+      { sessionChats: { prompt, compact }, projectSessions: { toolPrune } },
+      {
+        commands: [
+          { name: "review", description: "Review the current changes", argumentHint: "[path]" },
+          { name: "compact", description: "Shorten this agent's own history" },
+          { name: "toolprune" },
+          { name: "release-notes", description: "Write release notes", kind: "skill" },
+          { name: "not usable" },
+        ],
+      },
+    );
+    await fixture.user.type(input(), "/");
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(4);
+    expect(options[0]?.textContent).toContain("/review [path]");
+    expect(options[0]?.textContent).toContain("Review the current changes");
+    expect(options[0]?.textContent).toContain("agent");
+    // Enter completes a skill, so that the user can say what it is for.
+    await fixture.user.type(input(), "release{Enter}");
+    expect(input().value).toBe("/release-notes ");
+    expect(prompt).not.toHaveBeenCalled();
+    await fixture.user.clear(input());
+    for (const text of ["/compact now", "/toolprune"]) {
+      prompt.mockClear();
+      await typeAndSend(fixture.user, text);
+      await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
+      expect(prompt.mock.calls[0]?.[0]).toMatchObject({ text });
+    }
+    expect(compact).not.toHaveBeenCalled();
+    expect(toolPrune).not.toHaveBeenCalled();
   });
 
   it("restores the whole command on compaction failure and sends its attachment once on retry", async () => {

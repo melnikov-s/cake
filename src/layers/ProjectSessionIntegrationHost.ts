@@ -29,6 +29,8 @@ import {
   runInlineWidgetVisualReview,
 } from "../services/pi/runtime/sidecar-runtime";
 import {
+  type AuthoredWidgetRender,
+  type AuthoredWidgetRequest,
   type InlineWidgetRevisionRequest,
   type InlineWidgetGenerationRequest,
 } from "../contracts/widgets/widget-generation";
@@ -164,6 +166,8 @@ export interface ProjectSessionIntegrationHostOptions {
   readonly requireVisionModel?: (
     model: { provider: string; id: string } | undefined,
   ) => Promise<void>;
+  /** Fails before any work when this host cannot render widgets. */
+  readonly requireWidgetCapture?: () => Promise<void>;
   readonly artifactRepository?: ArtifactRepositoryPort;
   readonly importWorkspaceFile?: (input: ImportWorkspaceFileInput) => Promise<CakeArtifactV1>;
   readonly reviewRepository?: ReviewRepositoryPort;
@@ -215,6 +219,7 @@ export class ProjectSessionIntegrationHost {
   private readonly requireVisionModel: NonNullable<
     ProjectSessionIntegrationHostOptions["requireVisionModel"]
   >;
+  private readonly requireWidgetCapture: () => Promise<void>;
   private readonly artifactRepository: ArtifactRepositoryPort;
   private readonly importWorkspaceFile: NonNullable<
     ProjectSessionIntegrationHostOptions["importWorkspaceFile"]
@@ -261,6 +266,7 @@ export class ProjectSessionIntegrationHost {
         if (!model)
           throw new Error("Rendered widget review requires a configured vision-capable model");
       });
+    this.requireWidgetCapture = options.requireWidgetCapture ?? (async () => undefined);
     this.importWorkspaceFile =
       options.importWorkspaceFile ??
       (async () => {
@@ -314,6 +320,7 @@ export class ProjectSessionIntegrationHost {
       requestInterview: (record, signal) => this.requestInterviewFromRenderer(record, signal),
       generateInlineWidget: (input) => this.execute(this.generateInlineWidget(input), input.signal),
       reviseInlineWidget: (input) => this.execute(this.reviseInlineWidget(input), input.signal),
+      renderAuthoredWidget: (input) => this.renderAuthoredWidget(input),
       captureWidgetInstance: (input) => this.captureWidgetInstance(input),
       readArtifactState: (lineageId) =>
         this.execute(this.artifactRepository.readState(sessionId, lineageId)),
@@ -369,18 +376,41 @@ export class ProjectSessionIntegrationHost {
     input: Parameters<NonNullable<CakeArtifactOperationOptions["captureWidgetInstance"]>>[0],
   ) {
     input.signal.throwIfAborted();
-    const compiled = await this.openWidgetBrowser(input.browser);
+    return (await this.renderCompiled(await this.openWidgetBrowser(input.browser), input)).preview;
+  }
+
+  /** The compile and sandboxed render checks of a specialist-built widget, without a model. */
+  private async renderAuthoredWidget(input: AuthoredWidgetRequest): Promise<AuthoredWidgetRender> {
+    await this.requireWidgetCapture();
     input.signal.throwIfAborted();
+    const source = assembleWidgetSource(input.files, input.language);
+    const compiled = await this.compileWidget(input.language, source, "artifact");
+    return {
+      source,
+      ...(await this.renderCompiled(compiled, input)),
+      retain: () => this.retainWidgetBrowser(compiled),
+    };
+  }
+
+  private async renderCompiled(
+    compiled: CompiledInlineWidgetDocument,
+    {
+      sessionId,
+      signal,
+      initialState,
+    }: { sessionId: string; signal: AbortSignal; initialState?: JsonValue },
+  ) {
+    signal.throwIfAborted();
     const widget = publishInlineWidget(compiled);
     try {
-      const capture = await this.captureWidget(
-        input.sessionId,
+      const { pngBase64, diagnostics } = await this.captureWidget(
+        sessionId,
         widget,
-        input.signal,
-        input.initialState,
+        signal,
+        initialState,
       );
-      input.signal.throwIfAborted();
-      return { mimeType: "image/png" as const, data: capture.pngBase64 };
+      signal.throwIfAborted();
+      return { preview: { mimeType: "image/png" as const, data: pngBase64 }, diagnostics };
     } finally {
       revokeInlineWidget(widget.token);
     }

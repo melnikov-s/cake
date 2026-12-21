@@ -1,3 +1,4 @@
+import { makeIntegrationStorageLive } from "../../helpers/integrationStorage";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { Effect, FileSystem, Layer } from "effect";
@@ -9,10 +10,7 @@ import {
   IntegrationRegistry,
   makeIntegrationRegistry,
 } from "../../../../src/services/integrations/IntegrationRegistry";
-import {
-  makeSessionBindingStorageLive,
-  SessionBindingStorage,
-} from "../../../../src/services/storage/SessionBindingStorage";
+import { SessionBindingStorage } from "../../../../src/services/storage/SessionBindingStorage";
 import { makeRuntimeRecoveryStorageTestLayer } from "../../helpers/piRuntimeFixture";
 
 const platform = Layer.merge(NodeFileSystem.layer, NodePath.layer);
@@ -37,7 +35,7 @@ const harness = (plugin: CakeIntegration) =>
       },
     });
     yield* registry.register(plugin);
-    const storage = makeSessionBindingStorageLive(cwd).pipe(Layer.provide(platform));
+    const storage = makeIntegrationStorageLive(cwd).pipe(Layer.provide(platform));
     const layer = Layer.merge(
       IntegrationSessionsLive.pipe(
         Layer.provide(

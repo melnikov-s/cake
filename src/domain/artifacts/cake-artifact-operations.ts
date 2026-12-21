@@ -1,6 +1,9 @@
 import type { WidgetTemplate } from "../../contracts/widgets/widget-template";
 import type { CakeArtifactOperationOptions } from "../../contracts/artifacts/artifact-agent-control";
-import type { CakeOperationHost } from "../../contracts/agent/cake-operation-context";
+import type {
+  CakeCardOrigin,
+  CakeOperationHost,
+} from "../../contracts/agent/cake-operation-context";
 import { editText } from "../../services/pi/edit-text";
 import { createCakeArtifactStateOperations } from "./cake-artifact-state-operations";
 import { createSelectedDesignOperations } from "./cake-selected-design-operations";
@@ -25,6 +28,11 @@ import {
   type CakeArtifactV1,
 } from "../../contracts/artifacts/artifact-contract";
 
+import {
+  authoredWidgetGuidance,
+  createAuthoredWidgets,
+  widgetSourceVariants,
+} from "../widgets/authoredWidgets";
 import { widgetConversationFromOperation } from "../widgets/widgetOperationContext";
 import { ArtifactProjectionMetadata } from "../../contracts/artifacts/artifact-projection-data";
 import {
@@ -49,21 +57,16 @@ const markdownSchema = Schema.String.check(
   Schema.isMaxLength(MAX_ARTIFACT_INPUT_BYTES),
 );
 
-const widgetSchema = Schema.Struct({
+const widgetFields = {
   description: descriptionSchema,
   language: Schema.optionalKey(inlineWidgetLanguageSchema),
   id: artifactIdSchema,
   title: titleSchema,
   brief: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(262_144)),
-  data: Schema.optionalKey(Schema.Unknown),
   initialState: Schema.optionalKey(jsonValueSchema),
-  fallback: Schema.Struct({
-    markdown: Schema.String.check(
-      Schema.isMinLength(1),
-      Schema.isMaxLength(MAX_ARTIFACT_INPUT_BYTES),
-    ),
-  }),
-});
+  fallback: Schema.Struct({ markdown: markdownSchema }),
+};
+const widgetSchema = Schema.Struct({ ...widgetFields, data: Schema.optionalKey(Schema.Unknown) });
 
 const htmlPresentSchema = Schema.Struct({
   description: descriptionSchema,
@@ -126,28 +129,34 @@ const artifactUpdateSchema = Schema.Struct({
     }),
   ).check(Schema.isMinLength(1)),
 });
+const replacementFields = {
+  lineageId: artifactIdSchema,
+  expectedRevision: expectedRevisionSchema,
+  title: Schema.optionalKey(titleSchema),
+  description: descriptionSchema,
+};
+const markdownReplaceSchema = Schema.Struct({ ...replacementFields, markdown: markdownSchema });
+const fileReplaceSchema = Schema.Struct({
+  ...replacementFields,
+  path: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)),
+});
 const artifactReplaceSchema = Schema.Union([
+  markdownReplaceSchema,
+  fileReplaceSchema,
   Schema.Struct({
-    lineageId: artifactIdSchema,
-    expectedRevision: expectedRevisionSchema,
-    title: Schema.optionalKey(titleSchema),
-    description: descriptionSchema,
-    markdown: markdownSchema,
-  }),
-  Schema.Struct({
-    lineageId: artifactIdSchema,
-    expectedRevision: expectedRevisionSchema,
-    title: Schema.optionalKey(titleSchema),
-    description: descriptionSchema,
-    path: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)),
-  }),
-  Schema.Struct({
-    lineageId: artifactIdSchema,
-    expectedRevision: expectedRevisionSchema,
-    title: Schema.optionalKey(titleSchema),
-    description: descriptionSchema,
+    ...replacementFields,
     instructions: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(262_144)),
   }),
+]);
+/** Sessions whose own agent writes widgets send the revised source, never instructions. */
+const authoredReplaceSchema = Schema.Union([
+  markdownReplaceSchema,
+  fileReplaceSchema,
+  ...widgetSourceVariants({ ...replacementFields, state: Schema.optionalKey(jsonValueSchema) }),
+]);
+const authoredPresentSchema = Schema.Union([
+  Schema.Struct({ widget: Schema.Union(widgetSourceVariants(widgetFields)) }),
+  Schema.Struct({ accept: Schema.String.check(Schema.isUUID()) }),
 ]);
 const artifactRestoreSchema = Schema.Struct({
   lineageId: artifactIdSchema,
@@ -226,6 +235,20 @@ function runtimeContext(context: CakeOperationExecutionContext) {
   return { ...context.runtime, sessionId };
 }
 
+/** A five-option prototype stays one: saved choices name its option IDs. */
+function assertPrototypeKept(current: { language: string; source: string }, next: string) {
+  const previous = current.language === "react" ? readPrototypeSource(current.source) : undefined;
+  if (!previous) return;
+  const replacement = readPrototypeSource(next);
+  if (
+    !replacement ||
+    previous.options.some((option) => !replacement.options.some((item) => item.id === option.id))
+  )
+    throw new Error(
+      "Prototype revisions must preserve the manifest and all five stable option IDs",
+    );
+}
+
 const stableReference = (value: string) =>
   value.startsWith("cake://artifact/") ? value : `cake://artifact/${value}`;
 
@@ -249,13 +272,13 @@ export function createCakeArtifactOperations(
       ? options.persistArtifact(artifact)
       : options.persistArtifact(artifact, stagedState);
   };
-  const appendPointer = (
+  const appendPointer = async (
     record: ArtifactRecord,
-    origin: { assistantEntryId: string; toolCallId: string },
+    origin: CakeCardOrigin,
     presentation?: "selected-revision",
   ) => {
     if (!pi) throw new Error("Artifact publication requires a transcript host");
-    pi.appendEntry(
+    await pi.appendEntry(
       "cake.artifact/v1",
       Schema.decodeUnknownSync(artifactPointerSchema)({
         protocol: "cake.artifact/v1",
@@ -271,9 +294,10 @@ export function createCakeArtifactOperations(
       }),
     );
   };
-  const pointerOrigin = (context: CakeOperationExecutionContext) => {
-    const runtime = runtimeContext(context);
-    const assistantEntryId = runtime.entryId;
+  const pointerOrigin = (context: CakeOperationExecutionContext): CakeCardOrigin => {
+    const origin = pi?.origin?.(context.toolCallId);
+    if (origin) return origin;
+    const assistantEntryId = runtimeContext(context).entryId;
     if (!assistantEntryId)
       throw new Error("Artifact creation requires an originating assistant message");
     return { assistantEntryId, toolCallId: context.toolCallId };
@@ -281,6 +305,28 @@ export function createCakeArtifactOperations(
   const resolveArtifact = async (reference: string) => {
     if (!options.resolveArtifact) throw new Error("Artifact resolution is unavailable");
     return options.resolveArtifact(stableReference(reference));
+  };
+
+  // A caller without Pi's specialist writes its own widgets. There is no fallback between them.
+  const authored =
+    !options.generateInlineWidget && !options.reviseInlineWidget && options.renderAuthoredWidget
+      ? createAuthoredWidgets(
+          {
+            renderAuthoredWidget: options.renderAuthoredWidget,
+            requireImageResults: options.requireImageResults,
+          },
+          persist,
+        )
+      : undefined;
+  const publishedWidget = (record: ArtifactRecord) => {
+    const exactRef = `cake://artifact/${record.artifact.id}@r${record.artifact.revision}`;
+    return {
+      artifactId: record.artifact.id,
+      artifactRevision: record.artifact.revision,
+      exactRef,
+      digest: record.digest,
+      previewEvidence: retainedWidgetPreviewEvidence(exactRef),
+    };
   };
 
   if (pi?.on && options.hasLinkedArtifacts)
@@ -342,7 +388,7 @@ export function createCakeArtifactOperations(
         const resolved = await resolveArtifact(
           `cake://artifact/${record.artifact.id}@r${record.artifact.revision}`,
         );
-        if (origin) appendPointer(record, origin);
+        if (origin) await appendPointer(record, origin);
         return resolved.metadata;
       },
     },
@@ -442,7 +488,7 @@ export function createCakeArtifactOperations(
           ? await options.resolveArtifactForPresentation(stableReference(reference))
           : await resolveArtifact(reference);
         if (context.signal.aborted) throw new Error("Artifact presentation was cancelled");
-        if (origin) appendPointer(resolved.record, origin, "selected-revision");
+        if (origin) await appendPointer(resolved.record, origin, "selected-revision");
         return resolved.metadata;
       },
     },
@@ -537,7 +583,7 @@ export function createCakeArtifactOperations(
         if (draft.description !== undefined)
           artifact = { ...artifact, description: draft.description };
         const record = await persist(artifact, sessionId);
-        appendPointer(record, pointerOrigin(context));
+        await appendPointer(record, pointerOrigin(context));
         return (await resolveArtifact(`cake://artifact/${record.artifact.id}@r1`)).metadata;
       },
     },
@@ -595,7 +641,7 @@ export function createCakeArtifactOperations(
         if (update.description !== undefined)
           artifact = { ...artifact, description: update.description };
         const record = await persist(artifact, sessionId);
-        appendPointer(record, pointerOrigin(context));
+        await appendPointer(record, pointerOrigin(context));
         return (
           await resolveArtifact(`cake://artifact/${record.artifact.id}@r${artifact.revision}`)
         ).metadata;
@@ -607,9 +653,11 @@ export function createCakeArtifactOperations(
       summary: "Replace content or revise widget source",
       guidance: [
         "Use for source/behavior changes, publishing a new revision. Live data: state.read/update; display: present; independent copy: widgets.instantiate.",
-        "Markdown: complete replacement, or update for targeted edits. File: workspace-relative snapshot. Widget: revision instructions; rendered/reviewed before publication, returns PNG. Language stays fixed.",
+        authored
+          ? "Markdown: complete replacement, or update for targeted edits. File: workspace-relative snapshot. Widget: the complete revised source, plus state only to change saved data. It returns a screenshot and a candidate to publish with widgets.present {accept}; see widgets.present.help. Language stays fixed."
+          : "Markdown: complete replacement, or update for targeted edits. File: workspace-relative snapshot. Widget: revision instructions; rendered/reviewed before publication, returns PNG. Language stays fixed.",
       ],
-      inputSchema: artifactReplaceSchema,
+      inputSchema: authored ? authoredReplaceSchema : artifactReplaceSchema,
       examples: [
         {
           input: {
@@ -621,8 +669,10 @@ export function createCakeArtifactOperations(
       ],
       result: "Bounded newly published revision metadata and its read-only projection path.",
       async execute(input, context) {
-        // SAFETY: CakeOperationRegistry parsed input with artifactReplaceSchema.
-        const update = input as typeof artifactReplaceSchema.Type;
+        // SAFETY: CakeOperationRegistry parsed input with one of these two schemas.
+        const update = input as
+          | typeof artifactReplaceSchema.Type
+          | typeof authoredReplaceSchema.Type;
         const origin = pi ? pointerOrigin(context) : undefined;
         const current = (await resolveArtifact(update.lineageId)).record;
         if (current.artifact.revision !== update.expectedRevision)
@@ -662,8 +712,41 @@ export function createCakeArtifactOperations(
         } else {
           if (current.artifact.kind !== "widget")
             throw new Error(
-              `Artifact ${update.lineageId} is ${current.artifact.kind}; revision instructions are only valid for widgets`,
+              `Artifact ${update.lineageId} is ${current.artifact.kind}; ${"instructions" in update ? "revision instructions are" : "widget source is"} only valid for widgets`,
             );
+          if (!("instructions" in update)) {
+            if (!authored) throw new Error("Widget source replacement is unavailable");
+            if (!options.readArtifactState) throw new Error("Artifact state access is unavailable");
+            const { version, value } = await options.readArtifactState(update.lineageId);
+            const widget = current.artifact;
+            // Another author's private build history no longer describes this source.
+            const { generationSessionId: _history, ...retained } = widget.payload;
+            const saved = version === 0 ? undefined : value;
+            return authored.stage(
+              {
+                source: update,
+                language: widget.payload.language,
+                brief: widget.payload.brief,
+                initialState: update.state === undefined ? saved : update.state,
+                ...(update.state === undefined
+                  ? null
+                  : { stagedState: { expectedVersion: version, value: update.state } }),
+                check: (source) => assertPrototypeKept(widget.payload, source),
+                artifact: (payload) => ({
+                  ...widget,
+                  sessionId,
+                  revision,
+                  payload: { ...retained, ...payload },
+                  ...(update.title === undefined ? null : { title: update.title }),
+                  ...(update.description === undefined
+                    ? null
+                    : { description: update.description }),
+                }),
+              },
+              context,
+              sessionId,
+            );
+          }
           const generationSessionId = current.artifact.payload.generationSessionId;
           if (generationSessionId ? !options.reviseInlineWidget : !options.generateInlineWidget)
             throw new Error("Durable widget revision is unavailable");
@@ -695,22 +778,7 @@ export function createCakeArtifactOperations(
             throw new Error("Accepted widget revision has no retained browser output");
           if (generated.language !== current.artifact.payload.language)
             throw new Error("Widget revisions must preserve the source language");
-          const previousPrototype =
-            current.artifact.payload.language === "react"
-              ? readPrototypeSource(current.artifact.payload.source)
-              : undefined;
-          if (previousPrototype) {
-            const nextPrototype = readPrototypeSource(generated.source);
-            if (
-              !nextPrototype ||
-              previousPrototype.options.some(
-                (option) => !nextPrototype.options.some((next) => next.id === option.id),
-              )
-            )
-              throw new Error(
-                "Prototype revisions must preserve the manifest and all five stable option IDs",
-              );
-          }
+          assertPrototypeKept(current.artifact.payload, generated.source);
           if (generated.state !== undefined)
             stagedState = {
               expectedVersion: latestState.version,
@@ -736,7 +804,7 @@ export function createCakeArtifactOperations(
           ...(update.description === undefined ? null : { description: update.description }),
         };
         const record = await persist(artifact, sessionId, stagedState);
-        if (origin) appendPointer(record, origin);
+        if (origin) await appendPointer(record, origin);
         const resolved = await resolveArtifact(
           `cake://artifact/${record.artifact.id}@r${revision}`,
         );
@@ -764,7 +832,7 @@ export function createCakeArtifactOperations(
         // SAFETY: CakeOperationRegistry parsed input with artifactRestoreSchema.
         const parsed = input as typeof artifactRestoreSchema.Type;
         const restored = await options.restoreArtifact(parsed);
-        appendPointer(restored.record, pointerOrigin(context));
+        await appendPointer(restored.record, pointerOrigin(context));
         return restored.record.artifact.kind === "widget" &&
           restored.record.artifact.payload.preview
           ? cakeOperationImageResult(
@@ -865,7 +933,7 @@ export function createCakeArtifactOperations(
         } else {
           if (!options.resolveWidgetTemplate)
             throw new Error("Skill widget templates are unavailable in this session");
-          implementation = options.resolveWidgetTemplate(instance.template);
+          implementation = await options.resolveWidgetTemplate(instance.template);
         }
         const preview = await captureWidgetInstance({
           sessionId: runtime.sessionId,
@@ -899,7 +967,7 @@ export function createCakeArtifactOperations(
           runtime.sessionId,
           { expectedVersion: 0, value: instance.initialState },
         );
-        if (origin) appendPointer(record, origin);
+        if (origin) await appendPointer(record, origin);
         const exactRef = `cake://artifact/${record.artifact.id}@r1`;
         return cakeOperationImageResult(
           {
@@ -917,6 +985,80 @@ export function createCakeArtifactOperations(
             },
           },
           [{ type: "image", ...preview }],
+        );
+      },
+    });
+
+  if (authored)
+    operations.push({
+      command: "widgets.present",
+      topic: "widgets",
+      summary: "Write, check and publish an interactive widget",
+      guidance: [
+        "Prefer inline Markdown when it is enough, and html.present for static HTML. Use a widget for interaction or saved state.",
+        ...authoredWidgetGuidance,
+        "brief records the purpose, audience and facts for later revisions. initialState is the widget's first saved JSON.",
+        "Data: artifacts.state.read/update. Show again: artifacts.present. Independent copy: widgets.instantiate. Change source or behavior: artifacts.replace with the new source.",
+      ],
+      inputSchema: authoredPresentSchema,
+      examples: [
+        {
+          input: {
+            widget: {
+              id: "tap-counter",
+              title: "Tap counter",
+              language: "html",
+              brief: "A counter that keeps its value.",
+              source:
+                "<!doctype html><html><body><button>0</button><script>const b=document.querySelector('button');cakeArtifact.subscribe(()=>{const s=cakeArtifact.getSnapshot();if(s.hydrated)b.textContent=s.value.count});b.onclick=()=>{const s=cakeArtifact.getSnapshot();return cakeArtifact.replace({count:s.value.count+1},s.version)};</script></body></html>",
+              initialState: { count: 0 },
+              fallback: { markdown: "A counter." },
+            },
+          },
+        },
+      ],
+      result:
+        "For source: a candidate ID, render diagnostics and a screenshot; nothing is published. For accept: the published widget ID, revision, digest and exact reference, shown on this tool call.",
+      limitations: [
+        "The complete widget, including source and screenshot, must fit the 1 MiB artifact limit.",
+        "Sandboxed: no parent page, Node, Electron or network access, and only installed React libraries.",
+        "The screenshot covers one initial state, not every interaction, theme or size.",
+      ],
+      async execute(input, context) {
+        const request = Schema.decodeUnknownSync(authoredPresentSchema)(input);
+        const { sessionId } = runtimeContext(context);
+        if ("accept" in request) {
+          const origin = pi ? pointerOrigin(context) : undefined;
+          const record = await authored.publish(request.accept, sessionId, context.signal);
+          if (origin) await appendPointer(record, origin);
+          return publishedWidget(record);
+        }
+        const { widget } = request;
+        const { id, title, description, brief, fallback, initialState } = widget;
+        return authored.stage(
+          {
+            source: widget,
+            language: widget.language ?? "react",
+            brief,
+            initialState,
+            ...(initialState === undefined
+              ? null
+              : { stagedState: { expectedVersion: 0, value: initialState } }),
+            artifact: (payload) => ({
+              protocol: "cake.artifact/v1",
+              id,
+              sessionId,
+              revision: 1,
+              kind: "widget",
+              title,
+              ...(description === undefined ? null : { description }),
+              payload,
+              fallback,
+              interaction: { mode: "present" },
+            }),
+          },
+          context,
+          sessionId,
         );
       },
     });
@@ -1015,21 +1157,12 @@ export function createCakeArtifactOperations(
             : undefined,
         );
         // Durable presents the successful tool result; regular Pi needs its custom pointer.
-        if (pi) appendPointer(record, pointerOrigin(context));
+        if (pi) await appendPointer(record, pointerOrigin(context));
         if (record.artifact.kind !== "widget" || !record.artifact.payload.preview)
           throw new Error("Published widget is missing its accepted preview");
-        return cakeOperationImageResult(
-          {
-            artifactId: record.artifact.id,
-            artifactRevision: record.artifact.revision,
-            exactRef: `cake://artifact/${record.artifact.id}@r${record.artifact.revision}`,
-            digest: record.digest,
-            previewEvidence: retainedWidgetPreviewEvidence(
-              `cake://artifact/${record.artifact.id}@r${record.artifact.revision}`,
-            ),
-          },
-          [{ type: "image", ...record.artifact.payload.preview }],
-        );
+        return cakeOperationImageResult(publishedWidget(record), [
+          { type: "image", ...record.artifact.payload.preview },
+        ]);
       },
     });
 
