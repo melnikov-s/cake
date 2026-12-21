@@ -10,6 +10,12 @@ import {
 } from "../storage/SessionCoordinationStorage";
 
 type TurnOutcome = "complete" | "failed" | "aborted";
+type WithdrawalIdentity = Pick<
+  CoordinationMessage,
+  "messageId" | "senderSessionId" | "targetSessionId"
+> & {
+  readonly threadId: string;
+};
 
 /** Durable application-wide correlation metadata; Pi remains the message authority.
  * The backend owns admission and serializes metadata commits independently of model execution.
@@ -49,6 +55,7 @@ export class SessionCoordination extends Context.Service<
     readonly settleTurn: (
       turnId: string,
       outcome: TurnOutcome,
+      withdrawal?: WithdrawalIdentity,
     ) => Effect.Effect<void, SessionCoordinationStorageError>;
     readonly outcome: (message: CoordinationMessage) => Effect.Effect<TurnOutcome | undefined>;
   }
@@ -205,11 +212,26 @@ export class SessionCoordination extends Context.Service<
             );
           },
         ),
-        settleTurn: Effect.fn("SessionCoordination.settleTurn")((turnId, outcome) => {
-          const tracked = () =>
-            [...threads.values()].some((thread) =>
-              thread.messages.some((message) => message.turnId === turnId),
-            );
+        settleTurn: Effect.fn("SessionCoordination.settleTurn")((turnId, outcome, withdrawal) => {
+          const tracked = () => {
+            let found = false;
+            for (const thread of threads.values())
+              for (const message of thread.messages) {
+                if (message.turnId !== turnId) continue;
+                // Archived queue text is recovery material, not authority to
+                // mutate an unrelated thread with a conflicting receipt.
+                if (
+                  withdrawal &&
+                  (thread.threadId !== withdrawal.threadId ||
+                    message.messageId !== withdrawal.messageId ||
+                    message.senderSessionId !== withdrawal.senderSessionId ||
+                    message.targetSessionId !== withdrawal.targetSessionId)
+                )
+                  return false;
+                found = true;
+              }
+            return found;
+          };
           return commit(
             (document) =>
               outcomes.has(turnId) || !tracked()

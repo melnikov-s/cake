@@ -3,6 +3,7 @@ import { it } from "@effect/vitest";
 import { Effect, FileSystem, Layer } from "effect";
 import { expect } from "vitest";
 import type { CakeIntegration } from "../../../../src/integration-sdk";
+import { encodeCrossSessionMessage } from "../../../../src/contracts/conversations/cross-session-message";
 import { IntegrationSessionsLive } from "../../../../src/layers/IntegrationSessions";
 import { CakeSessionRuntimes } from "../../../../src/services/integrations/CakeSessionRuntimes";
 import {
@@ -34,12 +35,21 @@ it.effect.each(["live", "disconnected"] as const)(
         workingDirectory: cwd,
         sessionDirectory: opts.runtime.sessionDir,
       };
+      const turnId = "10000000-0000-4000-8000-000000000001";
       const queued = {
-        turnId: "queued",
-        text: "Exact queued text",
+        turnId,
+        text: encodeCrossSessionMessage("Exact queued text", {
+          version: 1,
+          messageId: turnId,
+          threadId: "10000000-0000-4000-8000-000000000002",
+          sequence: 1,
+          expectsResponse: false,
+          sender: { sessionId: "sender", title: "Sender", kind: "project-session" },
+        }),
         delivery: "follow-up" as const,
       };
-      const pending = [{ turnId: "queued" }, { turnId: "old-unknown-receipt" }];
+      const pending = [{ turnId }, { turnId: "old-unknown-receipt" }];
+      const canceledReceipts = new Set<string>();
       let items = [queued];
       let executing: readonly string[] = ["executing"];
       let failSave = false;
@@ -60,11 +70,15 @@ it.effect.each(["live", "disconnected"] as const)(
               throw new Error("Do not Stop during Resolve");
             },
             async close() {},
+            async receipt(id) {
+              return canceledReceipts.has(id) ? "canceled" : undefined;
+            },
             queue: {
               async list() {
                 return items;
               },
               async remove(turnId) {
+                if (items.some((item) => item.turnId === turnId)) canceledReceipts.add(turnId);
                 items = items.filter((item) => item.turnId !== turnId);
               },
             },
@@ -106,9 +120,14 @@ it.effect.each(["live", "disconnected"] as const)(
         yield* Effect.gen(function* () {
           const runtimes = yield* CakeSessionRuntimes;
           if (owner === "live") yield* runtimes.acquire(opts);
+          const receipts: Array<{ sessionId: string; ids: readonly string[] }> = [];
           const withdraw = Effect.gen(function* () {
             const prepared = yield* runtimes.prepareResolution([target]);
-            yield* prepared.withdraw(Effect.void);
+            yield* prepared.withdraw(Effect.void, (sessionId, inputs) =>
+              Effect.sync(() => {
+                receipts.push({ sessionId, ids: inputs.map((input) => input.turnId) });
+              }),
+            );
           }).pipe(Effect.scoped);
           expect((yield* Effect.flip(withdraw)).reason).toBe("resolution-blocked");
           expect(items).toEqual([queued]);
@@ -116,10 +135,12 @@ it.effect.each(["live", "disconnected"] as const)(
           failSave = true;
           expect((yield* Effect.flip(withdraw)).message).toContain("Injected write failure");
           expect(items).toEqual([queued]);
+          expect(receipts).toEqual([]);
           failSave = false;
           yield* withdraw;
           expect(items).toEqual([]);
           expect((yield* storage.get(target.sessionId))?.withdrawnInputs).toEqual([queued]);
+          expect(receipts).toEqual([{ sessionId: target.sessionId, ids: [turnId] }]);
         }).pipe(Effect.provide(service));
       }).pipe(Effect.provide(disk));
     }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),

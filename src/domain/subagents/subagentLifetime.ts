@@ -240,6 +240,18 @@ export const releaseParent = Effect.fn("Subagents.releaseParent")(function* (
   });
 });
 
+export const clearWorkerResolutionFence = Effect.fn("Subagents.clearWorkerResolutionFence")(
+  function* (root: string) {
+    const coordinator = yield* SubagentCoordinator;
+    yield* SubscriptionRef.update(coordinator.state, (state) => {
+      if (!state.resolutionFences?.has(root)) return state;
+      const resolutionFences = new Map(state.resolutionFences);
+      resolutionFences.delete(root);
+      return { ...state, resolutionFences };
+    });
+  },
+);
+
 /** Test and fence the entire worker tree before Resolve writes anything.
  * Notification fibers never own the fence, and Resolve never calls Stop on a worker. */
 export const withIdleWorkersForResolution = Effect.fn("Subagents.withIdleWorkersForResolution")(
@@ -247,6 +259,8 @@ export const withIdleWorkersForResolution = Effect.fn("Subagents.withIdleWorkers
     sessionIds: readonly string[],
     use: (release: Effect.Effect<void, SubagentError>) => Effect.Effect<A, E, R>,
   ) {
+    const root = sessionIds[0];
+    if (!root) return yield* use(Effect.void);
     const coordinator = yield* SubagentCoordinator;
     const sessions = yield* CakeSessionRuntimes;
     const families = yield* SessionFamilyStorage;
@@ -269,12 +283,12 @@ export const withIdleWorkersForResolution = Effect.fn("Subagents.withIdleWorkers
         }
         const starting = owned.find((handle) => handle.dispatching);
         return [
-          { parents: starting ? new Set<string>() : parents, owned, starting },
+          { owned, starting },
           starting
             ? state
             : {
                 ...state,
-                resolvingParents: new Set([...(state.resolvingParents ?? []), ...parents]),
+                resolutionFences: new Map(state.resolutionFences).set(root, parents),
               },
         ] as const;
       }),
@@ -336,13 +350,24 @@ export const withIdleWorkersForResolution = Effect.fn("Subagents.withIdleWorkers
           });
           return yield* use(release);
         }).pipe(Effect.scoped),
-      ({ parents }) =>
-        SubscriptionRef.update(coordinator.state, (state) => ({
-          ...state,
-          resolvingParents: new Set(
-            [...(state.resolvingParents ?? [])].filter((id) => !parents.has(id)),
-          ),
-        })),
+      ({ starting }) =>
+        Effect.gen(function* () {
+          if (starting) return;
+          // The family lock still belongs to Resolve. A failed write after the
+          // durable fence committed must not release queued workers on this process.
+          const state = yield* families.state().pipe(Effect.result);
+          if (state._tag === "Failure") {
+            yield* Effect.logWarning(
+              "Keeping worker admission fenced; cannot read Resolve state",
+              state.failure,
+            );
+            return;
+          }
+          if (!state.success.pendingWithdrawals?.some((id) => sessionIds.includes(id)))
+            yield* clearWorkerResolutionFence(root).pipe(
+              Effect.provideService(SubagentCoordinator, coordinator),
+            );
+        }),
     );
   },
 );

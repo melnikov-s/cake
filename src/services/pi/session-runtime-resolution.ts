@@ -1,6 +1,7 @@
 import { Deferred, Effect, Equal, Option, Struct, type Semaphore } from "effect";
 import {
   SessionRuntimeError,
+  type ReconcileResolutionCancellations,
   type SessionResolutionTarget,
 } from "../integrations/CakeSessionRuntimes";
 import {
@@ -83,6 +84,7 @@ const retainInputs = Effect.fn("CakeSessionRuntimes.retainResolutionInputs")(fun
   live: readonly RuntimeRecoveryInput[],
   storage: RuntimeRecoveryStorage["Service"],
   fullPayloads: boolean,
+  shared?: SharedRuntime,
 ) {
   const { sessionId, workingDirectory, sessionDirectory, profile = "ProjectSession" } = target;
   const record = yield* storage.get(sessionId).pipe(atSession(sessionId));
@@ -93,36 +95,56 @@ const retainInputs = Effect.fn("CakeSessionRuntimes.retainResolutionInputs")(fun
       record.sessionDirectory !== sessionDirectory)
   )
     return yield* changed(sessionId);
-  if (!record?.inputs.length && !live.length) return;
+  const previouslyCanceled = new Set(record?.canceledInputIds);
+  const parked = record?.withdrawnInputs ?? [];
+  const provisional = parked.filter((input) => previouslyCanceled.has(input.turnId));
+  if (!record?.inputs.length && !live.length && !provisional.length) return;
 
-  // The journal may lag a persisted answer. Keep the actual transcript and do not
-  // create a cancellation receipt for a turn already consumed by Pi.
-  const branch = record?.inputs.length
-    ? yield* runtimeOperation(operation, async () => {
-        const file = await findSessionFileById(sessionId, {
-          workingDirectory,
-          root: sessionDirectory,
-          direct: target.direct,
-        });
-        return file ? openExisting(file, workingDirectory, sessionId).getBranch() : [];
-      }).pipe(atSession(sessionId))
-    : [];
+  // A failed attempt can leave a provisional cancellation in the archived queue.
+  // On retry Pi's persisted answer still wins, even if the live runtime is gone.
+  const branch =
+    record?.inputs.length || provisional.length
+      ? yield* runtimeOperation(operation, async () => {
+          const file = await findSessionFileById(sessionId, {
+            workingDirectory,
+            root: sessionDirectory,
+            direct: target.direct,
+          });
+          return file ? openExisting(file, workingDirectory, sessionId).getBranch() : [];
+        }).pipe(atSession(sessionId))
+      : [];
   const unfinished = (record?.inputs ?? []).filter(
     (input) => restartDecision(branch, input.turnId).kind !== "settled",
   );
-  const withdrawn = [...(record?.withdrawnInputs ?? [])];
+  const answered = new Set(
+    provisional
+      .filter((input) => {
+        const saved = shared?.runtime.savedResult?.(input.turnId);
+        return (
+          saved?.stopReason === "stop" ||
+          saved?.stopReason === "error" ||
+          saved?.stopReason === "length" ||
+          restartDecision(branch, input.turnId).kind === "settled"
+        );
+      })
+      .map((input) => input.turnId),
+  );
+  if (!record?.inputs.length && !live.length && !answered.size) return;
+  const withdrawn = parked.filter((input) => !answered.has(input.turnId));
   const sameInput = (a: RuntimeRecoveryInput, b: RuntimeRecoveryInput) =>
     a.turnId === b.turnId && a.text === b.text;
-  const snapshots = live.map((item) => {
-    const saved =
-      unfinished.find((input) => sameInput(input, item)) ??
-      withdrawn.find((input) => sameInput(input, item));
-    return !saved
-      ? item
-      : fullPayloads
-        ? { ...saved, ...item }
-        : { ...saved, delivery: item.delivery };
-  });
+  const snapshots = live
+    .filter((item) => restartDecision(branch, item.turnId).kind !== "settled")
+    .map((item) => {
+      const saved =
+        unfinished.find((input) => sameInput(input, item)) ??
+        withdrawn.find((input) => sameInput(input, item));
+      return !saved
+        ? item
+        : fullPayloads
+          ? { ...saved, ...item }
+          : { ...saved, delivery: item.delivery };
+    });
   for (const item of [
     ...unfinished.filter((input) => !live.some((item) => sameInput(input, item))),
     ...snapshots,
@@ -139,17 +161,29 @@ const retainInputs = Effect.fn("CakeSessionRuntimes.retainResolutionInputs")(fun
     inputs: [],
   };
   const canceled = [...unfinished, ...snapshots].filter(
-    (item) => restartDecision(branch, item.turnId).kind === "pending",
+    (item) => !answered.has(item.turnId) && restartDecision(branch, item.turnId).kind === "pending",
   );
+  const canceledBase =
+    base.canceledRequests && answered.size
+      ? {
+          ...base,
+          canceledRequests: base.canceledRequests.filter((item) => !answered.has(item.turnId)),
+        }
+      : base;
   yield* storage
     .update({
-      ...Struct.omit(base, ["issue"]),
+      ...Struct.omit(canceledBase, ["issue"]),
       state: "stopped",
       inputs: [],
-      ...canceledRequests(base, [...new Map(canceled.map((item) => [item.turnId, item])).values()]),
+      ...canceledRequests(canceledBase, [
+        ...new Map(canceled.map((item) => [item.turnId, item])).values(),
+      ]),
       withdrawnInputs: withdrawn,
       canceledInputIds: [
-        ...new Set([...(base.canceledInputIds ?? []), ...canceled.map((item) => item.turnId)]),
+        ...new Set([
+          ...[...previouslyCanceled].filter((id) => !answered.has(id)),
+          ...canceled.map((item) => item.turnId),
+        ]),
       ],
     })
     .pipe(atSession(sessionId));
@@ -201,6 +235,7 @@ export const prepareSessionResolution = Effect.fn("CakeSessionRuntimes.prepareRe
     return {
       withdraw: Effect.fn("CakeSessionRuntimes.withdrawForResolution")(function* <E>(
         authorize: Effect.Effect<void, E>,
+        reconcileCanceled?: ReconcileResolutionCancellations<E>,
       ) {
         const inputs: (readonly RuntimeRecoveryInput[])[] = [];
         for (const { target, shared, frozen } of queues) {
@@ -214,28 +249,40 @@ export const prepareSessionResolution = Effect.fn("CakeSessionRuntimes.prepareRe
         yield* authorize;
         for (const [index, { target, shared, frozen }] of queues.entries()) {
           const live = inputs[index] ?? [];
-          yield* gate.withPermit(retainInputs(target, live, storage, frozen !== undefined));
-          if (!shared || !live.length) continue;
-          yield* Effect.gen(function* () {
-            shared.resolving = true;
-            const runs = live.flatMap(({ turnId }) => {
-              const run = shared.runs.get(turnId);
-              return run ? [run] : [];
-            });
-            yield* runtimeOperation(operation, () => shared.runtime.clearQueue()).pipe(
-              atSession(target.sessionId),
+          yield* gate.withPermit(retainInputs(target, live, storage, frozen !== undefined, shared));
+          if (shared && live.length)
+            yield* Effect.gen(function* () {
+              const resolution: NonNullable<SharedRuntime["resolution"]> = {};
+              shared.resolution = resolution;
+              const runs = live.flatMap(({ turnId }) => {
+                const run = shared.runs.get(turnId);
+                return run ? [run] : [];
+              });
+              yield* runtimeOperation(operation, () => shared.runtime.clearQueue()).pipe(
+                atSession(target.sessionId),
+              );
+              // Join cancellations for this queue only, not unrelated result delivery.
+              yield* Effect.forEach(runs, (run) => Deferred.await(run).pipe(Effect.ignore), {
+                discard: true,
+              });
+              if (resolution.writeFailure) return yield* resolution.writeFailure;
+            }).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  shared.resolution = undefined;
+                }),
+              ),
             );
-            // Join cancellations for this queue only, not unrelated result delivery.
-            yield* Effect.forEach(runs, (run) => Deferred.await(run).pipe(Effect.ignore), {
-              discard: true,
-            });
-          }).pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                shared.resolving = false;
-              }),
-            ),
-          );
+          // The Pi run can settle while its live row is being cleared. Re-read
+          // the committed evidence after its settlement hook, not the provisional draft.
+          if (reconcileCanceled) {
+            const record = yield* storage.get(target.sessionId).pipe(atSession(target.sessionId));
+            const canceled = new Set(record?.canceledInputIds);
+            const inputs = (record?.withdrawnInputs ?? []).filter((input) =>
+              canceled.has(input.turnId),
+            );
+            if (inputs.length) yield* reconcileCanceled(target.sessionId, inputs);
+          }
         }
       }, Effect.uninterruptible),
     };

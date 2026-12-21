@@ -166,7 +166,15 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
     },
     onTurnSettled: (event) =>
       Effect.gen(function* () {
+        // A withdrawn input was not delivered. Record its actual outcome without
+        // reactivating the report, board, automation, or to-do delivery paths.
+        if (event.withdrawnByResolve) {
+          yield* coordination.settleTurn(event.turnId, event.outcome);
+          return;
+        }
+        const familyState = yield* families.state();
         if (
+          !familyState.retainedResolution?.turns.some((turn) => turn.turnId === event.turnId) &&
           Option.isSome(automationEvents) &&
           event.outcome === "complete" &&
           event.result?.stopReason === "stop" &&
@@ -185,10 +193,6 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
             Effect.tapError((error) => Effect.logWarning("Automation source event failed", error)),
             Effect.ignore,
           );
-        // Resolve parked the material before clearing its runnable copy. This is
-        // not a delivery receipt, even if the owner emits the event after archive.
-        if (event.withdrawnByResolve) return;
-        const familyState = yield* families.state();
         const boardDeliveries = familyState.boardDeliveries ?? [];
         if (boardDeliveries.some((item) => item.turnId === event.turnId))
           yield* families.updateBoardDelivery(
@@ -205,7 +209,10 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
           boardDeliveries.some((item) => item.recipientSessionId === sessionId)
         )
           yield* families.setBoardDeliveryPaused(sessionId, true);
-        yield* coordination.settleTurn(event.turnId, event.outcome);
+        // An independent receipt write must not discard the Pi answer's family evidence.
+        const receipt = yield* coordination
+          .settleTurn(event.turnId, event.outcome)
+          .pipe(Effect.result);
         if (event.outcome !== "aborted") yield* markFinishedTurnUnread;
         // The runtime owns settlement, not each observing window. Publish once,
         // including headless/failed/aborted turns, after the recovery journal and unread flag.
@@ -213,11 +220,15 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
           _tag: "ProjectSessionTurnSettled",
           ...identity,
         });
-        const familyTurn = (yield* families.state()).turns.find(
+        const settlementState = yield* families.state();
+        const parked = settlementState.retainedResolution?.turns.find(
           (turn) => turn.turnId === event.turnId,
         );
-        // An explicit report was already queued when recorded; do not summarize it twice.
-        const todoReport = familyTurn?.report ? undefined : substantiveTurnResult(event.result);
+        const familyTurn =
+          parked ?? settlementState.turns.find((turn) => turn.turnId === event.turnId);
+        // Retained answers are evidence, not another request to summarize or deliver.
+        const todoReport =
+          parked || familyTurn?.report ? undefined : substantiveTurnResult(event.result);
         if (event.outcome !== "aborted" && todoReport && Option.isSome(todoReports))
           yield* todoReports.value.offer({
             projectPath: location.projectPath,
@@ -261,6 +272,7 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
             ),
             Effect.retry(Schedule.spaced("1 second")),
           );
+        if (receipt._tag === "Failure") return yield* receipt.failure;
       }),
   };
   return hooks;

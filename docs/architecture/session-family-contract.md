@@ -261,10 +261,12 @@ still have their separate admission and safety checks.
 Resolve fences turn admission and automatic delivery, then parks queue inputs and pending
 handoffs durably before withdrawing runnable copies. Pi keeps original transcript evidence;
 withdrawn drafts, including attachments and commands, remain in the recovery journal, and
-parked delivery records keep their original payloads without a delivered receipt. The write-ahead
-fence prevents restart from replaying a partially withdrawn queue. If a write fails before the
-archive commits, retry Resolve. The family root archive commits the whole family; restore does
-not make parked work runnable again.
+parked delivery records keep their original payloads. A verified withdrawal records a canceled
+cross-session receipt, not delivery. If Pi saves an answer before withdrawal wins, settlement
+attaches that evidence to the parked turn without reopening its handoff. The write-ahead fence
+keeps a partially withdrawn queue and its private workers from starting, both in the current
+process and after restart. If a write fails before the archive commits, retry Resolve. The family
+root archive commits the whole family; restore does not make parked work runnable again.
 
 The archive also closes pending/deferred completion decisions for the resolved sessions as
 `handled`. That closes the decision, not its message delivery. Restoring does not reopen those

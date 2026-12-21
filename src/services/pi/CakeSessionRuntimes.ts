@@ -152,15 +152,37 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         yield* recoveryGate.withPermit(
           Effect.gen(function* () {
             const record = yield* recoveryStorage.get(sessionId);
-            if (!record?.inputs.some((item) => item.turnId === turnId)) return;
+            if (!record) return;
+            const parkedAnswer =
+              outcome !== "aborted" &&
+              record.withdrawnInputs?.some((item) => item.turnId === turnId);
+            if (!parkedAnswer && !record.inputs.some((item) => item.turnId === turnId)) return;
             const inputs = record.inputs.filter((item) => item.turnId !== turnId);
             const canceledInputIds =
               outcome === "aborted"
                 ? [...new Set([...(record.canceledInputIds ?? []), turnId])]
-                : record.canceledInputIds;
+                : parkedAnswer
+                  ? record.canceledInputIds?.filter((id) => id !== turnId)
+                  : record.canceledInputIds;
             yield* recoveryStorage.update({
               ...record,
               inputs,
+              // The transcript won the race with queue clearing. Do not publish
+              // the provisional withdrawal as a cancellation receipt.
+              ...(parkedAnswer && record.withdrawnInputs
+                ? {
+                    withdrawnInputs: record.withdrawnInputs.filter(
+                      (item) => item.turnId !== turnId,
+                    ),
+                  }
+                : null),
+              ...(parkedAnswer && record.canceledRequests
+                ? {
+                    canceledRequests: record.canceledRequests.filter(
+                      (item) => item.turnId !== turnId,
+                    ),
+                  }
+                : null),
               ...(outcome === "aborted"
                 ? canceledRequests(
                     record,

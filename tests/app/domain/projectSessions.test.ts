@@ -8,6 +8,9 @@ import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import { toJsonValue } from "../../../src/utils/to-json-value";
 import { coordinationStorageHarness } from "../helpers/coordinationStorageHarness";
+import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
+import { SessionCoordinationStorageError } from "../../../src/contracts/storage/session-coordination-storage-errors";
+import { messageReference } from "../../../src/contracts/conversations/message-reference";
 import { encodeCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import * as runtimeRecovery from "../../../src/domain/project-sessions/runtimeRecovery";
 import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
@@ -38,6 +41,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { CAKE_CHAT_TODO_SCOPE } from "../../../src/contracts/projects/project-todos";
 import {
+  Context,
   Deferred,
   Effect,
   Fiber,
@@ -146,6 +150,7 @@ import { SessionFamilyStorageError } from "../../../src/contracts/storage/sessio
 import {
   SubagentCoordinatorLive,
   SubagentCoordinator,
+  workerResolutionFenced,
 } from "../../../src/services/subagents/SubagentCoordinator";
 import { Terminal } from "../../../src/services/terminal/Terminal";
 import { ManagedWorktrees } from "../../../src/services/worktrees/ManagedWorktrees";
@@ -1859,56 +1864,112 @@ describe("Project Sessions domain", () => {
 
     it.effect.each(["reply", "notice"] as const)(
       "parks the reported idle queued %s and its delivery evidence, without acknowledging or replaying it",
-      (kind) =>
-        Effect.gen(function* () {
-          const { storage, recovery } = yield* seed;
-          const saved = yield* recovery.get("parent");
-          assert.ok(saved);
-          const replyId = crypto.randomUUID();
-          const reply = {
-            ...input,
-            turnId: replyId,
-            text: encodeCrossSessionMessage("Completed work; exact report text", {
-              ...metadata,
-              messageId: replyId,
-              expectsResponse: false,
-              sender: { ...metadata.sender, sessionId: "child" },
-              ...(kind === "reply"
-                ? { replyToMessageId: turn.requestMessageId }
-                : { generatedNotice: true }),
-            }),
-          };
-          yield* recovery.update({ ...saved, inputs: [reply] });
-          yield* storage.settleTurn(turn.turnId, "complete", {
-            outcome: "result",
-            text: "Completed work",
-          });
-          yield* storage.markNoticeAttempt(turn.turnId, replyId);
-          yield* storage.markNoticeFailure(turn.turnId, "Previous delivery failed");
-          yield* storage.deferPassiveNotice({
-            id: "notice",
-            recipientSessionId: "parent",
-            text: "Unread text",
-            crossSession: metadata,
-          });
-          const before = yield* storage.state();
-          yield* resolve(true);
-          assert.equal(
-            (yield* projectSessionMetadata.inspect({ sessionId: "parent" })).resolved,
-            true,
+      (kind) => {
+        const coordinationDisk = coordinationStorageHarness();
+        const coordinationLayer = SessionCoordination.layer.pipe(
+          Layer.provide(coordinationDisk.layer),
+        );
+        return Effect.gen(function* () {
+          const coordination = Context.get(
+            yield* Layer.build(Layer.fresh(coordinationLayer)),
+            SessionCoordination,
           );
-          const state = yield* storage.state();
-          assert.deepEqual(state.turns, []);
-          assert.deepEqual(state.retainedResolution?.turns, before.turns);
-          assert.deepEqual(state.retainedResolution?.passiveNotices, before.passiveNotices);
-          assert.equal(state.retainedResolution?.turns[0]?.reported, false);
-          const retained = yield* recovery.get("parent");
-          assert.deepEqual(retained?.inputs, []);
-          assert.deepEqual(retained?.withdrawnInputs, [reply]);
-          yield* projectSessionLifecycle.restore({ sessionId: "parent" });
-          yield* runtimeRecovery.initialize();
-          assert.deepEqual(yield* recovery.get("parent"), retained);
-          assert.deepEqual((yield* storage.state()).turns, []);
+          yield* Effect.gen(function* () {
+            const { storage, recovery } = yield* seed;
+            const thread = yield* coordination.create("child", "parent");
+            const saved = yield* recovery.get("parent");
+            assert.ok(saved);
+            const replyId = crypto.randomUUID();
+            const receipt = {
+              turnId: replyId,
+              messageId: replyId,
+              senderSessionId: "child",
+              targetSessionId: "parent",
+              status: "queued",
+              delivery: "queue",
+            } as const;
+            yield* coordination.record(thread, receipt);
+            const reply = {
+              ...input,
+              turnId: replyId,
+              text: encodeCrossSessionMessage("Completed work; exact report text", {
+                ...metadata,
+                threadId: thread.threadId,
+                messageId: replyId,
+                expectsResponse: false,
+                sender: { ...metadata.sender, sessionId: "child" },
+                ...(kind === "reply"
+                  ? { replyToMessageId: turn.requestMessageId }
+                  : { generatedNotice: true }),
+              }),
+            };
+            yield* recovery.update({ ...saved, inputs: [reply] });
+            yield* storage.settleTurn(turn.turnId, "complete", {
+              outcome: "result",
+              text: "Completed work",
+            });
+            yield* storage.markNoticeAttempt(turn.turnId, replyId);
+            yield* storage.markNoticeFailure(turn.turnId, "Previous delivery failed");
+            yield* storage.deferPassiveNotice({
+              id: "notice",
+              recipientSessionId: "parent",
+              text: "Unread text",
+              crossSession: metadata,
+            });
+            const before = yield* storage.state();
+            const first = yield* resolve(true).pipe(
+              Effect.provideService(SessionCoordination, {
+                ...coordination,
+                settleTurn: (id, outcome, identity) =>
+                  id === replyId
+                    ? Effect.fail(
+                        new SessionCoordinationStorageError({
+                          operation: "save",
+                          message: "Injected receipt write failure",
+                        }),
+                      )
+                    : coordination.settleTurn(id, outcome, identity),
+              }),
+              Effect.flip,
+            );
+            assert.match(first.message, /Injected receipt write failure/);
+            assert.equal(
+              (yield* projectSessionMetadata.inspect({ sessionId: "parent" })).resolved,
+              false,
+            );
+            assert.equal(yield* coordination.outcome(receipt), undefined);
+            assert.deepEqual((yield* recovery.get("parent"))?.withdrawnInputs, [reply]);
+            const retryCoordination = Context.get(
+              yield* Layer.build(Layer.fresh(coordinationLayer)),
+              SessionCoordination,
+            );
+            assert.equal(yield* retryCoordination.outcome(receipt), undefined);
+            yield* resolve(true).pipe(
+              Effect.provideService(SessionCoordination, retryCoordination),
+            );
+            assert.equal(
+              (yield* projectSessionMetadata.inspect({ sessionId: "parent" })).resolved,
+              true,
+            );
+            assert.equal(yield* retryCoordination.outcome(receipt), "aborted");
+            const state = yield* storage.state();
+            assert.deepEqual(state.turns, []);
+            assert.deepEqual(state.retainedResolution?.turns, before.turns);
+            assert.deepEqual(state.retainedResolution?.passiveNotices, before.passiveNotices);
+            assert.equal(state.retainedResolution?.turns[0]?.reported, false);
+            const retained = yield* recovery.get("parent");
+            assert.deepEqual(retained?.inputs, []);
+            assert.deepEqual(retained?.withdrawnInputs, [reply]);
+            yield* projectSessionLifecycle.restore({ sessionId: "parent" });
+            yield* runtimeRecovery.initialize();
+            assert.deepEqual(yield* recovery.get("parent"), retained);
+            assert.deepEqual((yield* storage.state()).turns, []);
+            const reopened = Context.get(
+              yield* Layer.build(Layer.fresh(coordinationLayer)),
+              SessionCoordination,
+            );
+            assert.equal(yield* reopened.outcome(receipt), "aborted");
+          }).pipe(Effect.provideService(SessionCoordination, coordination));
         }).pipe(
           Effect.provide(
             Layer.merge(
@@ -1918,7 +1979,162 @@ describe("Project Sessions domain", () => {
               familyStorageHarness().layer,
             ),
           ),
-        ),
+        );
+      },
+    );
+
+    it.effect.each(["complete", "aborted", "answer journal failure"] as const)(
+      "retains truthful evidence when Pi clears a live queue: %s",
+      (scenario) => {
+        const outcome = scenario === "aborted" ? "aborted" : "complete";
+        const files = new Map<string, string>();
+        const answer = "The assignment is finished.";
+        const entryId = "answer-entry";
+        const queued = Promise.withResolvers<void>();
+        const result = Promise.withResolvers<void>();
+        let waiting = false;
+        let savedAnswer = false;
+        let submittedText = "";
+        let failAnswerWrite = scenario === "answer journal failure";
+        const recoveryLayer = Layer.effect(
+          RuntimeRecoveryStorage,
+          Effect.gen(function* () {
+            const disk = yield* RuntimeRecoveryStorage;
+            return RuntimeRecoveryStorage.of({
+              ...disk,
+              update: (record) => {
+                if (!failAnswerWrite || !savedAnswer || record.sessionId !== "child")
+                  return disk.update(record);
+                failAnswerWrite = false;
+                return Effect.fail(
+                  new RuntimeRecoveryStorageError({
+                    operation: "write",
+                    message: "Injected late answer journal failure",
+                  }),
+                );
+              },
+            });
+          }),
+        ).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
+        const location = {
+          projectPath: "/project",
+          projectName: "Project",
+          workingDirectory: "/project",
+          sessionDirectory: "/sessions",
+          resolvedSessionDirectory: "/resolved-sessions",
+        };
+        const families = familyStorageHarness(files).layer;
+        return Effect.gen(function* () {
+          const { storage, recovery } = yield* seed;
+          yield* storage.completeNotice(turn.turnId);
+          yield* recovery.remove("child");
+          const coordination = yield* SessionCoordination;
+          const thread = yield* coordination.create("parent", "child");
+          const receipt = {
+            turnId: input.turnId,
+            messageId: input.turnId,
+            senderSessionId: "parent",
+            targetSessionId: "child",
+            status: "queued",
+            delivery: "queue",
+          } as const;
+          yield* coordination.record(thread, receipt);
+          const child = yield* projectSessionOperations.acquireTarget(location, "child", false);
+          yield* child.submit({
+            ...input,
+            text: encodeCrossSessionMessage("Continue the assignment", {
+              ...metadata,
+              threadId: thread.threadId,
+            }),
+          });
+          yield* Effect.promise(() => queued.promise);
+          if (scenario === "answer journal failure") {
+            const failed = yield* resolve(true).pipe(Effect.flip);
+            assert.match(failed.message, /Injected late answer journal failure/);
+            assert.equal(
+              (yield* projectSessionMetadata.inspect({ sessionId: "parent" })).resolved,
+              false,
+            );
+            assert.deepEqual((yield* storage.state()).pendingWithdrawals, ["parent", "child"]);
+            assert.equal(
+              (yield* storage.state()).retainedResolution?.turns[0]?.outcome,
+              "complete",
+            );
+            assert.equal(yield* coordination.outcome(receipt), "complete");
+          }
+          yield* resolve(true);
+          const state = yield* storage.state();
+          const evidence = state.retainedResolution?.turns[0];
+          assert.deepEqual(state.turns, []);
+          assert.equal(evidence?.reported, false);
+          // A withdrawal is not a response; the real answer, if any, belongs to the parked turn.
+          assert.equal(evidence?.outcome, outcome === "complete" ? "complete" : undefined);
+          assert.deepEqual(
+            evidence?.report,
+            outcome === "complete"
+              ? {
+                  outcome: "result",
+                  text: answer,
+                  resultMessageRef: messageReference("child", entryId),
+                }
+              : undefined,
+          );
+          assert.equal(yield* coordination.outcome(receipt), outcome);
+          assert.equal(
+            (yield* recovery.get("child"))?.canceledInputIds?.includes(input.turnId),
+            outcome === "aborted",
+          );
+          assert.ok(child.inputReceipt);
+          assert.equal(
+            yield* child.inputReceipt(input.turnId),
+            outcome === "complete" ? "consumed" : "canceled",
+          );
+          yield* projectSessionLifecycle.restore({ sessionId: "parent" });
+          yield* runtimeRecovery.initialize();
+          const reopened = yield* Effect.gen(function* () {
+            return yield* (yield* SessionFamilyStorage).state();
+          }).pipe(Effect.provide(Layer.fresh(families)));
+          assert.deepEqual(reopened.retainedResolution?.turns, [evidence]);
+          assert.deepEqual(reopened.turns, []);
+          assert.deepEqual(reopened.completionInbox ?? [], []);
+        }).pipe(
+          Effect.provide(
+            Layer.merge(
+              makeLayer(undefined, {
+                recoveryLayer,
+                runtime: (options) => ({
+                  ...fakeRuntime(options),
+                  prompt: (text) => {
+                    submittedText = text;
+                    waiting = true;
+                    queued.resolve();
+                    return result.promise;
+                  },
+                  pendingRecoveryInputs: () => (waiting ? [{ ...input, text: submittedText }] : []),
+                  listQueuedMessages: async () => ({
+                    steering: [],
+                    followUp: waiting ? [submittedText] : [],
+                  }),
+                  clearQueue: async () => {
+                    waiting = false;
+                    savedAnswer = outcome === "complete";
+                    result.reject(new TurnCanceledError("Queue cleared"));
+                    return { steering: [], followUp: [submittedText] };
+                  },
+                  savedResult: (id) =>
+                    savedAnswer && id === input.turnId
+                      ? { stopReason: "stop", respondsToSessionId: "parent", text: answer, entryId }
+                      : undefined,
+                  inputReceipt: async (id) =>
+                    savedAnswer && id === input.turnId ? "consumed" : undefined,
+                  abort: async () => assert.fail("Resolve must not Stop Pi"),
+                }),
+              }),
+              families,
+            ),
+          ),
+        );
+      },
     );
 
     it.effect.each(["parent", "child", "grandchild"] as const)(
@@ -2351,6 +2567,7 @@ describe("Project Sessions domain", () => {
       status: SubagentRecord["status"] = "complete",
       continuation: SubagentRecord["continuation"] = "none",
       persistedOnly = false,
+      activate: Effect.Effect<void> = Effect.never,
     ) {
       const coordinator = yield* SubagentCoordinator;
       const terminal = status !== "queued" && status !== "running";
@@ -2399,7 +2616,7 @@ describe("Project Sessions domain", () => {
           run(effect, { signal }),
         ),
         true,
-        Effect.never,
+        activate,
       );
       return { coordinator, record, location };
     });
@@ -2429,6 +2646,111 @@ describe("Project Sessions domain", () => {
         makeLayer(undefined, { prompt: async () => assert.fail("Resolve must not send a prompt") }),
         familyStorageHarness().layer,
       );
+
+    it.effect(
+      "keeps a queued worker fenced in process after the parent journal write fails",
+      () => {
+        const reachedRuntime = Promise.withResolvers<void>();
+        let armed = false;
+        let failNextWrite = false;
+        let starts = 0;
+        const recoveryLayer = Layer.effect(
+          RuntimeRecoveryStorage,
+          Effect.gen(function* () {
+            const disk = yield* RuntimeRecoveryStorage;
+            return RuntimeRecoveryStorage.of({
+              ...disk,
+              update: (record) => {
+                if (!failNextWrite || record.sessionId !== target.sessionId)
+                  return disk.update(record);
+                failNextWrite = false;
+                return Effect.fail(
+                  new RuntimeRecoveryStorageError({
+                    operation: "write",
+                    message: "Injected journal write failure",
+                  }),
+                );
+              },
+            });
+          }),
+        ).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
+        return Effect.gen(function* () {
+          const activate = yield* Deferred.make<void>();
+          const { coordinator, record, location } = yield* seedWorker(
+            "queued",
+            "none",
+            false,
+            Deferred.await(activate),
+          );
+          const recovery = yield* RuntimeRecoveryStorage;
+          const input = {
+            turnId: "root-draft",
+            text: "Park this draft",
+            delivery: "follow-up",
+            attachments: [],
+            markdown: false,
+          } as const;
+          yield* recovery.update({
+            ...target,
+            profile: "ProjectSession",
+            sessionDirectory: location.sessionDirectory,
+            state: "stopped",
+            transcriptPersisted: true,
+            inputs: [input],
+          });
+          failNextWrite = true;
+          const failed = yield* resolve().pipe(Effect.flip);
+          assert.match(failed.message, /Injected journal write failure/);
+          const families = yield* SessionFamilyStorage;
+          assert.deepEqual((yield* families.state()).pendingWithdrawals, [target.sessionId]);
+          assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, false);
+          armed = true;
+          yield* Deferred.succeed(activate, undefined);
+          yield* Effect.promise(() => reachedRuntime.promise);
+          yield* TestClock.adjust(0);
+          const state = yield* SubscriptionRef.get(coordinator.state);
+          assert.equal(workerResolutionFenced(state, target.sessionId), true);
+          assert.equal(state.handles.get(record.handleId)?.status, "queued");
+          assert.equal(starts, 0);
+          assert.deepEqual((yield* recovery.get(target.sessionId))?.inputs, [input]);
+          yield* resolve();
+          assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, true);
+          assert.deepEqual(
+            (yield* coordinator.storage.history.get(record.handleId))?.withdrawnInputs,
+            record.pendingInputs,
+          );
+          yield* projectSessionLifecycle.restore(target);
+          yield* runtimeRecovery.initialize();
+          assert.equal(
+            workerResolutionFenced(yield* SubscriptionRef.get(coordinator.state), target.sessionId),
+            false,
+          );
+          assert.equal(starts, 0);
+        }).pipe(
+          Effect.provide(
+            Layer.merge(
+              makeLayer(undefined, {
+                recoveryLayer,
+                runtime: (options) => {
+                  const runtime = fakeRuntime(options);
+                  return {
+                    ...runtime,
+                    snapshot: async () => {
+                      if (armed && options.auxiliary) reachedRuntime.resolve();
+                      return runtime.snapshot();
+                    },
+                    prompt: async () => {
+                      starts++;
+                    },
+                  };
+                },
+              }),
+              familyStorageHarness().layer,
+            ),
+          ),
+        );
+      },
+    );
 
     it.effect("parks saved workers on restart after an interrupted parent Resolve", () =>
       Effect.gen(function* () {

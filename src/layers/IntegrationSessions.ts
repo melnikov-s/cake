@@ -10,6 +10,7 @@ import { openIntegrationSession, selection } from "../services/integrations/sess
 import {
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
+  type ReconcileResolutionCancellations,
   type SessionRuntimeError,
   type SessionRuntimeTarget,
 } from "../services/integrations/CakeSessionRuntimes";
@@ -344,6 +345,7 @@ export const IntegrationSessionsLive = Layer.effect(
         return {
           withdraw: Effect.fn("Integrations.withdrawForResolution")(function* <E>(
             authorize: Effect.Effect<void, E>,
+            reconcileCanceled?: ReconcileResolutionCancellations<E>,
           ) {
             for (const { target, session, live } of owners) {
               if (active(target) !== (live ? session : undefined))
@@ -353,8 +355,9 @@ export const IntegrationSessionsLive = Layer.effect(
                 );
               yield* session.assertIdleForResolution();
             }
-            yield* nativeResolution.withdraw(authorize);
-            for (const { session } of owners) yield* session.withdrawForResolution();
+            yield* nativeResolution.withdraw(authorize, reconcileCanceled);
+            for (const { session } of owners)
+              yield* session.withdrawForResolution(reconcileCanceled);
           }),
         };
       }),

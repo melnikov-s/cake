@@ -58,7 +58,7 @@ export interface SharedRuntime {
   readonly settledOutcomes: Map<string, "complete" | "failed" | "aborted">;
   readonly queueEdits: Semaphore.Semaphore;
   readonly stops: Semaphore.Semaphore;
-  resolving: boolean;
+  resolution?: { writeFailure?: SessionRuntimeError };
   /** A turn owns its runtime until Pi and the durable settlement callbacks finish. */
   readonly runs: Map<string, Deferred.Deferred<void, SessionRuntimeError>>;
   /** Accepted inputs whose fork has not entered the runtime yet. */
@@ -313,7 +313,6 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
               activityTiming,
               queueEdits: Semaphore.makeUnsafe(1),
               stops: Semaphore.makeUnsafe(1),
-              resolving: false,
               runs: new Map(),
               startingInputs: new Set(),
               executions: new Set(),

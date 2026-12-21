@@ -22,6 +22,7 @@ import type {
   CakeSessionHandle,
   CakeSessionRuntimeAcquireOptions,
   CakeSessionRuntimeStatus,
+  ReconcileResolutionCancellations,
   SessionRuntimeUpdate,
 } from "../integrations/CakeSessionRuntimes";
 import { SessionRuntimeError } from "../integrations/CakeSessionRuntimes";
@@ -650,12 +651,14 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         message: `Session ${sessionId}: work is still active. Wait for it to finish before resolving.`,
       });
   });
-  const withdrawForResolution = Effect.fn("Integrations.withdrawForResolution")(function* () {
+  const withdrawForResolution = Effect.fn("Integrations.withdrawForResolution")(function* <E>(
+    reconcileCanceled?: ReconcileResolutionCancellations<E>,
+  ) {
     const queue = session.queue;
     yield* assertIdleForResolution();
     if (!queue) return;
     const items = yield* run("prepareResolution", () => queue.list());
-    if (!items.length) return;
+    if (!items.length && (!receipt || !reconcileCanceled)) return;
     const previous =
       (yield* storage
         .get(sessionId)
@@ -667,9 +670,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       if (!retained.some((saved) => JSON.stringify(saved) === JSON.stringify(payload)))
         retained.push(payload);
     }
-    yield* storage
-      .updateMetadata(sessionId, { withdrawnInputs: retained })
-      .pipe(Effect.mapError((cause) => runtimeError("prepareResolution", cause)));
+    if (items.length)
+      yield* storage
+        .updateMetadata(sessionId, { withdrawnInputs: retained })
+        .pipe(Effect.mapError((cause) => runtimeError("prepareResolution", cause)));
     for (const item of items) {
       yield* assertIdleForResolution();
       withdrawing.add(item.turnId);
@@ -677,7 +681,21 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       yield* run("prepareResolution", () => queue.remove(item.turnId));
     }
     yield* assertIdleForResolution();
-    yield* refreshQueue;
+    if (items.length) yield* refreshQueue;
+    if (receipt && reconcileCanceled) {
+      // A native queue may change independently. A confirmed cancellation, not
+      // absence from the list, is evidence that the input was never delivered.
+      const isInput = Schema.is(Schema.Struct({ turnId: Schema.String, text: Schema.String }));
+      const canceled: Pick<IntegrationInput, "turnId" | "text">[] = [];
+      for (const item of retained) {
+        if (!isInput(item) || !parseCrossSessionMessage(item.text)) continue;
+        if (
+          (yield* run("prepareResolution", () => receipt.call(session, item.turnId))) === "canceled"
+        )
+          canceled.push(item);
+      }
+      if (canceled.length) yield* reconcileCanceled(sessionId, canceled);
+    }
   });
   return {
     handle,

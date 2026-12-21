@@ -376,24 +376,19 @@ export function createSessionRuntimeHandle(input: {
         next.delete(turnId);
         return [true, next] as const;
       });
-      // Stop can cancel the live correlation between Pi persisting the answer and
-      // agent_settled. The transcript wins over cancellation in that narrow window.
+      // Clearing the queue can race Pi persisting the answer just before
+      // agent_settled. The transcript wins over withdrawal in that narrow window.
+      const resolution = retained.resolution;
       const result =
         retained.turnResults.get(turnId) ??
-        (retained.resolving && outcome === "aborted"
-          ? retained.runtime.savedResult?.(turnId)
-          : undefined);
+        (resolution && outcome === "aborted" ? retained.runtime.savedResult?.(turnId) : undefined);
       retained.turnResults.delete(turnId);
       // A run whose final response errored or was cut off at a token limit never
       // produced a final answer, even though Pi's prompt resolved normally.
       const unfinished = result?.stopReason === "error" || result?.stopReason === "length";
       const settledOutcome =
         outcome !== "complete" &&
-        !(
-          retained.resolving &&
-          outcome === "aborted" &&
-          (result?.stopReason === "stop" || unfinished)
-        )
+        !(resolution && outcome === "aborted" && (result?.stopReason === "stop" || unfinished))
           ? outcome
           : unfinished
             ? "failed"
@@ -412,7 +407,7 @@ export function createSessionRuntimeHandle(input: {
         if (settledMessage !== undefined) Object.assign(event, { message: settledMessage });
         // Settle the authoritative journal before callbacks can wait on
         // report delivery while a newer turn runs and succeeds.
-        const withdrawnByResolve = retained.resolving && settledOutcome === "aborted";
+        const withdrawnByResolve = resolution !== undefined && settledOutcome === "aborted";
         yield* removeRecoveryInput(
           retained.runtime.sessionId,
           turnId,
@@ -423,13 +418,19 @@ export function createSessionRuntimeHandle(input: {
               : "draft"
             : undefined,
         ).pipe(
-          // A transient failure must not strand settledInputIds. Resolve will
-          // re-read the original input and durably retry under the family fence.
-          Effect.catch((cause) =>
-            withdrawnByResolve
-              ? Effect.logWarning("Deferring cancellation receipt to Resolve", { turnId, cause })
-              : Effect.die(cause),
-          ),
+          Effect.catch((cause) => {
+            if (!resolution) return Effect.die(cause);
+            // Keep publishing the genuine turn result, but do not commit Resolve
+            // or reconcile a provisional cancellation after a journal write failed.
+            resolution.writeFailure = new SessionRuntimeError({
+              operation: "prepareResolution",
+              message: messageOf(cause),
+            });
+            return Effect.logWarning("Resolve could not persist queue settlement", {
+              turnId,
+              cause,
+            });
+          }),
         );
         yield* publishTurnEvent(retained, event);
         yield* options.onTurnActivityChanged ?? Effect.void;

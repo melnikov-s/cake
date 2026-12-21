@@ -19,6 +19,7 @@ import {
 } from "../../contracts/subagents/subagent-data";
 import {
   SubagentCoordinator,
+  workerResolutionFenced,
   queuedWorkerInputId,
   updateHandle,
   type SubagentHandleState,
@@ -150,7 +151,7 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
             if (
               !current ||
               current.parentSessionId !== parentSessionId ||
-              state.resolvingParents?.has(parentSessionId)
+              workerResolutionFenced(state, parentSessionId)
             )
               return [{ kind: "closed" } as const, state] as const;
             const active = current.status === "queued" || current.status === "running";
@@ -382,7 +383,7 @@ export const editQueuedUserInput = Effect.fn("Subagents.editQueuedUserInput")(fu
     const coordinator = yield* SubagentCoordinator;
     const removed = yield* SubscriptionRef.modify(coordinator.state, (state) => {
       if (
-        state.resolvingParents?.has(handle.parentSessionId) ||
+        workerResolutionFenced(state, handle.parentSessionId) ||
         state.handles.get(handle.handleId)?.status !== "queued"
       )
         return [false, state] as const;

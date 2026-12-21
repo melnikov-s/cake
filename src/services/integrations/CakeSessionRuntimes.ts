@@ -359,6 +359,11 @@ export type SessionResolutionTarget = SessionRuntimeTarget & {
   readonly profile?: "ProjectSession" | "AutomationSession" | "SubagentSession";
 };
 
+export type ReconcileResolutionCancellations<E> = (
+  sessionId: string,
+  inputs: readonly Pick<RuntimeRecoveryInput, "turnId" | "text">[],
+) => Effect.Effect<void, E>;
+
 export interface CakeSessionRuntimeStatus {
   /** Start of the current accepted/executing stretch, not transcript modification time. */
   readonly workingStartedAt?: number;
@@ -435,6 +440,7 @@ export class CakeSessionRuntimes extends Context.Service<
       {
         readonly withdraw: <E>(
           authorize: Effect.Effect<void, E>,
+          reconcileCanceled?: ReconcileResolutionCancellations<E>,
         ) => Effect.Effect<void, E | SessionRuntimeError>;
       },
       SessionRuntimeError,

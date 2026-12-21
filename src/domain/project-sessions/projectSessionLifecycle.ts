@@ -43,6 +43,8 @@ import {
   CakeSessionRuntimes,
   type SessionRuntimeError,
 } from "../../services/integrations/CakeSessionRuntimes";
+import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
+import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
@@ -152,6 +154,7 @@ const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function*
     const families = yield* SessionFamilyStorage;
     if ((yield* families.state()).pendingWithdrawals?.some((id) => resolvedSessionIds.includes(id)))
       yield* families.fenceResolution(resolvedSessionIds, false).pipe(asError(operation));
+    yield* subagentLifetime.clearWorkerResolutionFence(sessionId);
     // Every entry point (merge-and-resolve, auto-merge, sessions.resolve, Done) commits here, so
     // no review/merge/resolve/next-step decision outlives the work it asked about.
     yield* families.closeResolvedCompletions(resolvedSessionIds).pipe(asError(operation));
@@ -209,14 +212,19 @@ interface ResolutionOptions {
   readonly preserveUnlandedWork?: boolean;
 }
 
+type LifecycleTransition =
+  | { readonly resolved: true; readonly coordination: SessionCoordination["Service"] }
+  | { readonly resolved: false };
+
 const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
   target: ProjectSessionTarget,
-  resolved: boolean,
+  mode: LifecycleTransition,
   operation: string,
   options: ResolutionOptions = {},
   publish = true,
   standaloneOnly = false,
 ) {
+  const { resolved } = mode;
   const storage = yield* SessionFamilyStorage;
   const archive = yield* SessionArchiveStorage;
   const sessions = yield* CakeSessionRuntimes;
@@ -285,15 +293,15 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
               })
               .pipe(asError(operation))
           : undefined;
-        if (!resolved) {
+        if (!mode.resolved) {
           if (!currentNamespace)
             return yield* error(operation, "Only a resolved Project Session can be restored");
           // The archive can have committed before a later bookkeeping write failed.
-          if (
-            currentNamespace === "resolved" &&
-            (yield* storage.state()).pendingWithdrawals?.some((id) => ids.includes(id))
-          )
-            yield* storage.fenceResolution(ids, false);
+          if (currentNamespace === "resolved") {
+            if ((yield* storage.state()).pendingWithdrawals?.some((id) => ids.includes(id)))
+              yield* storage.fenceResolution(ids, false);
+            yield* subagentLifetime.clearWorkerResolutionFence(target.sessionId);
+          }
           const restoredDirectories = new Set<string>();
           for (const member of members) {
             if (!restoredDirectories.has(member.workingDirectory)) {
@@ -340,8 +348,24 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
                         .pipe(asError(operation));
                   }
                 });
+                const { coordination } = mode;
                 yield* prepared
-                  .withdraw(fence)
+                  .withdraw(fence, (targetSessionId, inputs) =>
+                    Effect.gen(function* () {
+                      for (const input of inputs) {
+                        const envelope = parseCrossSessionMessage(input.text)?.metadata;
+                        if (envelope)
+                          yield* coordination
+                            .settleTurn(input.turnId, "aborted", {
+                              targetSessionId,
+                              threadId: envelope.threadId,
+                              messageId: envelope.messageId,
+                              senderSessionId: envelope.sender.sessionId,
+                            })
+                            .pipe(asError(operation));
+                      }
+                    }),
+                  )
                   .pipe(
                     Effect.mapError((cause) =>
                       cause instanceof ProjectSessionError ? cause : runtimeError(cause),
@@ -375,19 +399,31 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
     .pipe(asLifecycleError(operation));
 }, Effect.scoped);
 
-export const resolve = Effect.fn("ProjectSessions.resolve")(
-  (target: ProjectSessionTarget, options?: ResolutionOptions) =>
-    transition(target, true, "resolve", options),
-);
+export const resolve = Effect.fn("ProjectSessions.resolve")(function* (
+  target: ProjectSessionTarget,
+  options?: ResolutionOptions,
+) {
+  const coordination = yield* SessionCoordination;
+  return yield* transition(target, { resolved: true, coordination }, "resolve", options);
+});
 
 export const restore = Effect.fn("ProjectSessions.restore")((target: ProjectSessionTarget) =>
-  transition(target, false, "restore").pipe(asError("restore")),
+  transition(target, { resolved: false }, "restore").pipe(asError("restore")),
 );
 
 /** Deferred fork-and-resolve may not acquire authority over a new Session Family. */
 export const resolveDeferredStandalone = Effect.fn("ProjectSessions.resolveDeferredStandalone")(
-  (target: ProjectSessionTarget) =>
-    transition(target, true, "resolveDeferredStandalone", {}, true, true),
+  function* (target: ProjectSessionTarget) {
+    const coordination = yield* SessionCoordination;
+    return yield* transition(
+      target,
+      { resolved: true, coordination },
+      "resolveDeferredStandalone",
+      {},
+      true,
+      true,
+    );
+  },
 );
 
 /** Discovers and resolves every active Project Session in one Working Directory sequentially. */
@@ -460,10 +496,11 @@ export const resolveWorkingDirectory = Effect.fn("ProjectSessions.resolveWorking
     const standaloneResolvedIds: string[] = [];
     const failures: WorkingDirectoryResolutionFailure[] = [];
     const cleanupFailures: ResolutionCleanupFailed[] = [];
+    const coordination = yield* SessionCoordination;
     for (const target of targets) {
       const outcome = yield* transition(
         { sessionId: target.sessionId, workingDirectory: target.workingDirectory },
-        true,
+        { resolved: true, coordination },
         "resolveWorkingDirectory",
         {},
         false,

@@ -73,8 +73,8 @@ export interface SubagentHandleState {
 export interface SubagentCoordinatorState {
   readonly revision: number;
   readonly handles: ReadonlyMap<SubagentHandleId, SubagentHandleState>;
-  /** Prevents worker admission while the owning session's Resolve commits. */
-  readonly resolvingParents?: ReadonlySet<string>;
+  /** One worker admission fence per resolving Project Session/family root. */
+  readonly resolutionFences?: ReadonlyMap<string, ReadonlySet<string>>;
   /** Identity changes only when a parent's live or saved metadata may have changed. */
   readonly metadataChange?: { readonly parentSessionId: string };
 }
@@ -139,6 +139,12 @@ export const SubagentCoordinatorLive = Layer.effect(
     });
   }),
 );
+
+export function workerResolutionFenced(state: SubagentCoordinatorState, parentSessionId: string) {
+  for (const parents of state.resolutionFences?.values() ?? [])
+    if (parents.has(parentSessionId)) return true;
+  return false;
+}
 
 export const queuedWorkerInputId = (turnId: string) => `worker-input:${turnId}`;
 

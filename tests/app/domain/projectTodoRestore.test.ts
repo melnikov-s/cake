@@ -30,6 +30,8 @@ import {
 import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
+import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
+import { coordinationStorageHarness } from "../helpers/coordinationStorageHarness";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { makeApplicationStorageLive } from "../../../src/services/storage/ApplicationStorage";
 import { TODO_ARCHIVE_NAME } from "../../../src/services/storage/TodoArchive";
@@ -203,6 +205,7 @@ const fixture = Effect.fn("Restore.fixture")(function* (
       resolvedSessionDirectory: "/resolved",
     }),
     Layer.mock(SessionCatalogChanges, { publish: () => Effect.void }),
+    SessionCoordination.layer.pipe(Layer.provide(coordinationStorageHarness().layer)),
     Layer.succeed(CakeChatConfiguration, {
       agentDirectory: "/agent",
       location: { workingDirectory: project, sessionDirectory: "/sessions" },

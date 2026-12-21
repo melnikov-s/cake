@@ -76,6 +76,40 @@ describe("durable SessionCoordination", () => {
     },
   );
 
+  it.effect("requires the exact correlation to cancel an input from an archived queue", () =>
+    Effect.gen(function* () {
+      const service = yield* SessionCoordination;
+      const thread = yield* service.create("parent", "child");
+      const queued = message("withdrawn");
+      yield* service.record(thread, queued);
+      const identity = {
+        threadId: thread.threadId,
+        messageId: queued.messageId,
+        senderSessionId: "parent",
+        targetSessionId: "child",
+      };
+      yield* service.settleTurn(queued.turnId, "aborted", {
+        ...identity,
+        targetSessionId: "different-child",
+      });
+      assert.equal(yield* service.outcome(queued), undefined);
+      yield* service.settleTurn(queued.turnId, "aborted", identity);
+      assert.equal(yield* service.outcome(queued), "aborted");
+      const answered = message("answered");
+      yield* service.record(thread, answered);
+      yield* service.settleTurn(answered.turnId, "complete");
+      yield* service.settleTurn(answered.turnId, "aborted", {
+        ...identity,
+        messageId: answered.messageId,
+      });
+      assert.equal(yield* service.outcome(answered), "complete");
+    }).pipe(
+      Effect.provide(
+        SessionCoordination.layer.pipe(Layer.provide(coordinationStorageHarness().layer)),
+      ),
+    ),
+  );
+
   it.effect("does not acknowledge or mutate memory when the durable write fails", () =>
     Effect.gen(function* () {
       const service = yield* SessionCoordination;

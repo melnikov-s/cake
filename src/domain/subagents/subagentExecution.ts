@@ -37,6 +37,7 @@ import {
 } from "../../services/agent/subagent-system-prompt";
 import {
   SubagentCoordinator,
+  workerResolutionFenced,
   insertHandle,
   removeHandle,
   updateHandle,
@@ -209,10 +210,10 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
       // Claim the runnable worker in the same state transition as the parent's
       // Resolve fence. A queued worker may be retired without ever starting.
       const inputs = yield* SubscriptionRef.changes(coordinator.state).pipe(
-        Stream.filter((state) => !state.resolvingParents?.has(handle.parentSessionId)),
+        Stream.filter((state) => !workerResolutionFenced(state, handle.parentSessionId)),
         Stream.mapEffect(() =>
           SubscriptionRef.modify(coordinator.state, (state) =>
-            state.resolvingParents?.has(handle.parentSessionId)
+            workerResolutionFenced(state, handle.parentSessionId)
               ? ([undefined, state] as const)
               : ([
                   state.handles.get(handleId)?.recovery.pendingInputs ?? [],
@@ -417,7 +418,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
       checkExecution: Effect.gen(function* () {
         const state = yield* SubscriptionRef.get(coordinator.state);
         if (
-          state.resolvingParents?.has(prepared.parent.parentSessionId) ||
+          workerResolutionFenced(state, prepared.parent.parentSessionId) ||
           !state.handles.has(handleId)
         )
           return yield* new SubagentError({
@@ -607,7 +608,8 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
       const owned = [...state.handles.values()].filter(
         (item) => item.parentSessionId === prepared.parent.parentSessionId,
       ).length;
-      if (state.resolvingParents?.has(handle.parentSessionId)) return ["resolving", state] as const;
+      if (workerResolutionFenced(state, handle.parentSessionId))
+        return ["resolving", state] as const;
       if (owned >= MAX_HANDLES_PER_PARENT) return ["capacity", state] as const;
       return ["inserted", insertHandle(state, handle)] as const;
     });

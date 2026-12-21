@@ -3,6 +3,7 @@ import { Cause, Effect, Exit, Layer } from "effect";
 import { expect, vi } from "vitest";
 import { makeTurnLifecycle } from "../../../src/domain/project-sessions/projectSessionTurnLifecycle";
 import { ApplicationWriteError } from "../../../src/contracts/storage/application-storage-errors";
+import { SessionCoordinationStorageError } from "../../../src/contracts/storage/session-coordination-storage-errors";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
@@ -140,6 +141,55 @@ it.effect.each([
         mergeReady: false,
       });
       expect(test.coordinate).toHaveBeenCalledWith("turn", scenario.outcome);
+    }).pipe(Effect.provide(test.dependencies));
+  }),
+);
+
+it.effect("retains a parked answer even if the independent coordination receipt write fails", () =>
+  Effect.gen(function* () {
+    const test = yield* fixture({ familyLayer: familyStorageHarness().layer });
+    yield* Effect.gen(function* () {
+      const storage = yield* SessionFamilyStorage;
+      yield* storage.recordTurn({
+        sessionId: "session",
+        senderSessionId: "requester",
+        turnId: "turn",
+        requestMessageId: "request",
+        threadId: "thread",
+        reported: false,
+      });
+      yield* storage.fenceResolution(["session"], true);
+      const coordination = yield* SessionCoordination;
+      const badReceipt = new SessionCoordinationStorageError({
+        operation: "save",
+        message: "Receipt store unavailable",
+      });
+      const hooks = yield* makeTurnLifecycle({ sessionId: "session", location }).pipe(
+        Effect.provideService(SessionCoordination, {
+          ...coordination,
+          settleTurn: () => Effect.fail(badReceipt),
+        }),
+      );
+      const outcome = yield* hooks
+        .onTurnSettled({
+          sessionId: "session",
+          turnId: "turn",
+          outcome: "complete",
+          result: {
+            stopReason: "stop",
+            text: "Late answer with findings.",
+            respondsToSessionId: "requester",
+          },
+        })
+        .pipe(Effect.flip);
+      expect(outcome).toBe(badReceipt);
+      const state = yield* storage.state();
+      expect(state.turns).toEqual([]);
+      expect(state.retainedResolution?.turns[0]).toMatchObject({
+        outcome: "complete",
+        reported: false,
+        report: { text: "Late answer with findings." },
+      });
     }).pipe(Effect.provide(test.dependencies));
   }),
 );

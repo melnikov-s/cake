@@ -1272,19 +1272,51 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
               : [...document.spawnedSessions, session],
           })),
       );
+      const settledTurn = (
+        turn: FamilyTurn,
+        outcome: "complete" | "failed" | "aborted",
+        report: SessionCompletionReport | undefined,
+        stop: TurnStop | undefined,
+        landingHold?: FamilyTurn["landingHold"],
+      ): FamilyTurn => {
+        const evidence =
+          outcome === "failed" || turn.report?.outcome === "result"
+            ? (report ?? turn.report)
+            : (turn.report ?? report);
+        const source =
+          report?.resultMessageRef && (outcome === "failed" || !turn.report?.resultMessageRef)
+            ? report.resultMessageRef
+            : undefined;
+        return {
+          ...turn,
+          outcome,
+          ...(landingHold ? { landingHold } : null),
+          // The settled answer and its source are one piece of evidence.
+          ...(evidence
+            ? { report: { ...evidence, ...(source ? { resultMessageRef: source } : null) } }
+            : null),
+          ...(stop && outcome === "aborted" ? { stop } : null),
+        };
+      };
       const recordReport = Effect.fn("SessionFamilyStorage.recordReport")(
         (turnId: string, report: SessionCompletionReport) =>
-          update((document) => ({
-            ...document,
-            turns: document.turns.map((turn) =>
+          update((document) => {
+            const attach = (turn: FamilyTurn) =>
               turn.turnId === turnId &&
               !turn.reported &&
               (!turn.report || turn.report.outcome === "result") &&
               turn.outcome === undefined
                 ? { ...turn, report }
-                : turn,
-            ),
-          })),
+                : turn;
+            const retained = document.retainedResolution;
+            return {
+              ...document,
+              turns: document.turns.map(attach),
+              ...(retained
+                ? { retainedResolution: { ...retained, turns: retained.turns.map(attach) } }
+                : null),
+            };
+          }),
       );
       const settleTurn = Effect.fn("SessionFamilyStorage.settleTurn")(function* (
         turnId: string,
@@ -1295,6 +1327,22 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
       ) {
         const settledAt = projectTask ? DateTime.formatIso(yield* DateTime.now) : undefined;
         yield* update((document) => {
+          const retained = document.retainedResolution;
+          const parked = retained?.turns.find((item) => item.turnId === turnId);
+          if (retained && parked) {
+            if (parked.outcome !== undefined) return document;
+            // Retain late Pi evidence, but never run readiness, delivery or review
+            // transitions on a turn that Resolve already removed from the live queue.
+            return {
+              ...document,
+              retainedResolution: {
+                ...retained,
+                turns: retained.turns.map((item) =>
+                  item === parked ? settledTurn(item, outcome, report, stop) : item,
+                ),
+              },
+            };
+          }
           const turn = document.turns.find((item) => item.turnId === turnId);
           const request =
             projectTask &&
@@ -1385,29 +1433,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
                 ? [turn]
                 : turn.reported
                   ? []
-                  : [
-                      {
-                        ...turn,
-                        outcome,
-                        ...(landingHold ? { landingHold } : null),
-                        ...(report || turn.report
-                          ? {
-                              report: {
-                                // An unclassified send can be a progress update. Prefer the
-                                // settled answer and its source as one piece of evidence.
-                                ...(outcome === "failed" || turn.report?.outcome === "result"
-                                  ? (report ?? turn.report!)
-                                  : (turn.report ?? report!)),
-                                ...(report?.resultMessageRef &&
-                                (outcome === "failed" || !turn.report?.resultMessageRef)
-                                  ? { resultMessageRef: report.resultMessageRef }
-                                  : null),
-                              },
-                            }
-                          : null),
-                        ...(stop && outcome === "aborted" ? { stop } : null),
-                      },
-                    ],
+                  : [settledTurn(turn, outcome, report, stop, landingHold)],
             ),
           };
         });
