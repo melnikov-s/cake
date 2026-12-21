@@ -873,7 +873,11 @@ describe("permanent Cake Chat", () => {
           target: { sessionId, tools: cakeChatControlTools() },
           newSession: false,
         });
-        expect(options.runtime.tools).toEqual(["cake", "zoom", "date", "read", "bash", "mcp"]);
+        expect(options.runtime.tools).toEqual(["cake", "read", "bash", "mcp"]);
+        expect(options.runtime.cakeChatMemory).toBeUndefined();
+        expect(options.runtime.projectChatPreferences?.()).toMatchObject({
+          instructions: expect.any(String),
+        });
         const configured = configureCakeSessionRuntime({
           ...options.runtime,
           onEvent: () => undefined,
@@ -1555,9 +1559,11 @@ describe("permanent Cake Chat", () => {
       const guidance = yield* Effect.promise(() => options.runtime.personalInstructions!());
       expect(guidance.split("UNIVERSAL_SCOPE")).toHaveLength(2);
       expect(guidance).not.toMatch(/USER_SCOPE|DELEGATED_SCOPE|DURABLE_SCOPE/);
-      expect(
-        options.runtime.cakeChatMemory!.preferences().instructions.includes("DURABLE_SCOPE"),
-      ).toBe(sessionId !== SESSION_ASSISTANT_ID);
+      const preferences =
+        options.runtime.projectChatPreferences ?? options.runtime.cakeChatMemory?.preferences;
+      expect(preferences?.().instructions.includes("DURABLE_SCOPE")).toBe(
+        sessionId !== SESSION_ASSISTANT_ID,
+      );
       f.setState({ ...f.state(), globalCustomInstructions: "UPDATED_SCOPE" });
       expect(yield* Effect.promise(() => options.runtime.personalInstructions!())).toContain(
         "UPDATED_SCOPE",

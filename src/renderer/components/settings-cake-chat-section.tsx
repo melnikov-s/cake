@@ -27,9 +27,8 @@ export const SettingsCakeChatSection = observer(function SettingsCakeChatSection
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <strong className="text-xs font-medium text-foreground">Active context limit</strong>
             <small className="text-xs text-muted-foreground">
-              Summarize at this token limit or the model window, whichever is smaller. Otherwise
-              retain context while cache is likely warm; uncertain or expired cache rebuilds memory
-              on the next input.
+              Reset at this limit or the model window minus output room, whichever is smaller.
+              Project Chat uses topics and originals rather than summaries.
             </small>
           </span>
           <Select
@@ -52,8 +51,8 @@ export const SettingsCakeChatSection = observer(function SettingsCakeChatSection
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <strong className="text-xs font-medium text-foreground">History-view budget</strong>
             <small className="text-xs text-muted-foreground">
-              OptMem history grows to this size, then consolidates toward half (40/20 KB by
-              default). Model-window admission may lower it. Originals are retained.
+              Global Cake Chat only. OptMem consolidates toward half this size. Model-window
+              admission may lower it. Originals are retained.
             </small>
           </span>
           <Select
@@ -73,7 +72,7 @@ export const SettingsCakeChatSection = observer(function SettingsCakeChatSection
           settings={settings}
           setting="summarizationModel"
           label="Summarization model"
-          description="Summarizes history when cache expires, is uncertain, or the active context limit is reached."
+          description="Summarizes history in Global Cake Chat. Project Chat does not use this model."
         />
         <SettingsModelChoiceField
           settings={settings}

@@ -623,7 +623,7 @@ model output room (by default up to 16,384 tokens, capped by model output capaci
 the request output cap uses that same reserve.
 Side-chat requests retain their separate SDK behavior rather than mutating the root head.
 
-A failed memory summary pauses a permanent chat only when the next turn cannot fit.
+For permanent chats using OptMem, a failed memory summary pauses the chat only when the next turn cannot fit.
 With headroom, the latest failure is stored as a non-blocking notice in the
 `cake.chat-memory-blocker` document (version 2). Unsummarized originals stay in the
 active context, and later maintenance retries the same range: on the next turn, not
@@ -662,12 +662,10 @@ with a model failure is stamped with the current generation and is not retried u
 later generation lists its category. An unusable summary model (configuration,
 authentication, transient) stops the run without stamping anything.
 
-The Context surface's **Compact now** action explicitly prepares OptMem and commits
-a memory handoff for an idle permanent Project Chat or global Cake Chat, without
-waiting for cache expiry or a context threshold. In Project Chat, the active topic
-directory takes precedence if the two compete for space. This action does not use
-the SDK's ordinary prefix-summary compaction, change automatic policy, generate a
-reply, or delete originals.
+The Context surface's **Compact now** action explicitly prepares OptMem for an idle
+Global Cake Chat or Companion, without waiting for cache expiry or a context threshold.
+Project Chat instead offers **Reset context**, a deterministic topic-directory reset.
+Neither action uses SDK compaction, generates a reply, or deletes originals.
 Busy chats reject the action; a changed context or failed preparation leaves the active
 head intact. Completion is reported only after the memory head is committed, then the
 Context surface refreshes. Zoom and original-history browsing remain available.
@@ -686,7 +684,9 @@ imports the rest of that session.
 `project-topics.sqlite` contains derived FTS5 token postings, indexing progress
 and topic/source joins. Pi retains the originals and the Project Chat's topic
 registry. `topics_search` uses BM25 over bounded overlapping passages and returns
-exact refs plus offsets in the visible dialogue projection. Search can filter to
+up to eight distinct original refs by default, with offsets in the visible dialogue
+projection. Compare several hits, then read topic history in transcript order to
+check later decisions or corrections regardless of their search rank. Search can filter to
 one topic across linked sessions or cover the project's topics, including ones
 that are resolved. `topics_list`, `topic_sessions`, and `topic_history` expose a
 bounded directory, linked sessions and exact originals. History groups by session
@@ -707,6 +707,16 @@ they may affect ranking or use search candidate slots, and replacement text is
 not indexed under the same ID. Normal Pi edits create new originals; link those
 explicitly rather than silently transferring the old membership.
 
+Project Chat does not create or maintain an OptMem tree, call a summary model, or
+register Zoom. At the first root provider request or manual context reset after
+upgrade, an existing chat can carry up to four 300-character leads from a committed
+summary head or up to eight directly referenced retained nodes. The leads are optional,
+fit after the topic context, and are not topic links or evidence. The cutover marker
+commits atomically with the replacement head, even with no leads. An interrupted
+request reuses that head; a later reset discards the leads without reading OptMem again.
+No originals or legacy index data are deleted or backfilled. Old untagged originals
+and exact tool records remain available via `archive_search` and `archive_read`.
+
 Topic activity is independent of to-do status. `topic_set_state` explicitly resolves
 or reopens a topic. Historical search, links and originals survive either state.
 A reset supplies all active topic IDs and titles that fit the request, with the
@@ -724,10 +734,9 @@ and lifecycle blocks, not from inferred summaries. Looking up or discussing a
 resolved topic does not reopen it.
 
 The directory uses durable metadata and originals, not inferred summary text.
-Automatic cache, limit and overflow resets keep a ready OptMem view if it does
-not crowd out active topics. A classified Project Chat can reset without waiting
-for summary inference. Zoom, the archive, idle OptMem indexing and explicit
-compaction remain available. No existing transcript/index or setting is migrated.
+Project Chat resets deterministically at the context limit or on provider overflow.
+A likely expired cache can also refresh a topic directory, but an uncertain cache
+or a directory with no topics does not discard the verbatim prefix on its own.
 
 #### OptMem whole-chat memory
 

@@ -161,9 +161,12 @@ function fixture(
 }
 
 it.each(["global", "project-chat"] as const)(
-  "compacts the displayed %s now, disables duplicate clicks and refreshes confirmed memory",
+  "resets the displayed %s context, disables duplicate clicks and refreshes confirmed context",
   async (scope) => {
     using f = fixture(status, scope);
+    const topicChat = scope === "project-chat";
+    const reset = topicChat ? "Reset context" : "Compact now";
+    const completed = topicChat ? "Context reset." : "Compaction complete.";
     const done = Promise.withResolvers<void>();
     f.compact.mockImplementationOnce(async () => {
       await done.promise;
@@ -186,27 +189,27 @@ it.each(["global", "project-chat"] as const)(
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Browse context" }));
     await screen.findByRole("button", { name: "Worktree preference" });
-    await user.click(screen.getByRole("button", { name: "Compact now" }));
-    const busy = screen.getByRole("button", { name: "Compacting…" });
+    await user.click(screen.getByRole("button", { name: reset }));
+    const busy = screen.getByRole("button", { name: topicChat ? "Resetting…" : "Compacting…" });
     expect(busy.hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("status", { name: "Compacting memory" })).toBeTruthy();
+    expect(
+      screen.getByRole("status", { name: topicChat ? "Resetting context" : "Compacting memory" }),
+    ).toBeTruthy();
     await user.click(busy);
     expect(f.compact).toHaveBeenCalledExactlyOnceWith(
       { sessionId: scope === "global" ? CAKE_CHAT_SESSION_ID : projectChatSessionId("/project") },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(f.inspect).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText("Compaction complete.")).toBeNull();
+    expect(screen.queryByText(completed)).toBeNull();
     await act(async () => done.resolve());
-    await screen.findByText("Compaction complete.");
+    await screen.findByText(completed);
     await waitFor(() => expect(f.inspect).toHaveBeenCalledTimes(2));
     expect(screen.getByText("Manual")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Browse context" }).textContent).toContain(
       "≈8k/300k",
     );
-    expect(screen.getByRole("button", { name: "Compact now" }).hasAttribute("disabled")).toBe(
-      false,
-    );
+    expect(screen.getByRole("button", { name: reset }).hasAttribute("disabled")).toBe(false);
   },
 );
 
@@ -229,7 +232,7 @@ const pause = (
 });
 
 it("keeps sending enabled when summaries fail with headroom and shows a dismissible notice", async () => {
-  using f = fixture(status, "project-chat");
+  using f = fixture(status);
   const notice = { id: 0, n: 1, reason: "empty-summary", model: "fixture/offline" } as const;
   f.publish(status, false, { notice });
   const draft = f.owner.conversationSessionStore.composerStore.draftStore;
@@ -249,53 +252,72 @@ it("keeps sending enabled when summaries fail with headroom and shows a dismissi
   expect(screen.getByLabelText("Memory summaries are failing")).toBeTruthy();
 });
 
-it.each(["global", "project-chat"] as const)(
-  "pauses %s at the limit with honest copy, an inline summarization model and Retry",
-  async (scope) => {
-    using f = fixture(status, scope);
-    f.publish(status, false, { pause: pause() });
-    const draft = f.owner.conversationSessionStore.composerStore.draftStore;
-    act(() => draft.setText("Keep this next question"));
-    const banner = screen.getByLabelText(pausedLabel);
-    expect(banner.textContent).toContain(pausedLabel);
-    expect(banner.textContent).toContain("needs about 301,000 tokens; the limit is 300,000");
-    expect(banner.textContent).toContain("offline · Sign in");
-    expect(banner.textContent).not.toMatch(/new chat|handoff/i);
-    expect(f.owner.conversationSessionStore.canSubmit).toBe(false);
-    const user = userEvent.setup();
-    // The picker sits inline in the banner, not behind another popover.
-    const picker = within(banner).getByRole("combobox", { name: "Summarization model" });
-    await user.selectOptions(picker, "inherit");
-    await waitFor(() =>
-      expect(f.savedPreferences.at(-1)?.summarizationModel).toEqual({ source: "inherit" }),
-    );
-    const done = Promise.withResolvers<void>();
-    f.retry.mockReturnValueOnce(done.promise);
-    await waitFor(() =>
-      expect(
-        within(banner)
-          .getByRole("button", { name: /^Retry$/ })
-          .hasAttribute("disabled"),
-      ).toBe(false),
-    );
-    await user.click(within(banner).getByRole("button", { name: /^Retry$/ }));
-    const retrying = screen.getByRole("button", { name: /^Retrying…/ });
-    expect(retrying.hasAttribute("disabled")).toBe(true);
-    // Not the faded primary fill: the busy state stays readable at full opacity.
-    expect(retrying.className).toContain("disabled:opacity-100");
-    expect(retrying.className).not.toContain("bg-primary");
-    // Retry runs after the chosen model is saved, so the live summarizer uses it.
-    expect(f.savedPreferences).toHaveLength(1);
-    expect(f.retry).toHaveBeenCalledExactlyOnceWith(
-      { sessionId: f.sessionId },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-    await act(async () => done.resolve());
-    f.publish(status);
-    expect(screen.queryByLabelText(pausedLabel)).toBeNull();
-    expect(draft.text).toBe("Keep this next question");
-  },
-);
+it("pauses Global Cake Chat at the limit with honest copy, an inline summarization model and Retry", async () => {
+  using f = fixture(status);
+  f.publish(status, false, { pause: pause() });
+  const draft = f.owner.conversationSessionStore.composerStore.draftStore;
+  act(() => draft.setText("Keep this next question"));
+  const banner = screen.getByLabelText(pausedLabel);
+  expect(banner.textContent).toContain(pausedLabel);
+  expect(banner.textContent).toContain("needs about 301,000 tokens; the limit is 300,000");
+  expect(banner.textContent).toContain("offline · Sign in");
+  expect(banner.textContent).not.toMatch(/new chat|handoff/i);
+  expect(f.owner.conversationSessionStore.canSubmit).toBe(false);
+  const user = userEvent.setup();
+  // The picker sits inline in the banner, not behind another popover.
+  const picker = within(banner).getByRole("combobox", { name: "Summarization model" });
+  await user.selectOptions(picker, "inherit");
+  await waitFor(() =>
+    expect(f.savedPreferences.at(-1)?.summarizationModel).toEqual({ source: "inherit" }),
+  );
+  const done = Promise.withResolvers<void>();
+  f.retry.mockReturnValueOnce(done.promise);
+  await waitFor(() =>
+    expect(
+      within(banner)
+        .getByRole("button", { name: /^Retry$/ })
+        .hasAttribute("disabled"),
+    ).toBe(false),
+  );
+  await user.click(within(banner).getByRole("button", { name: /^Retry$/ }));
+  const retrying = screen.getByRole("button", { name: /^Retrying…/ });
+  expect(retrying.hasAttribute("disabled")).toBe(true);
+  // Not the faded primary fill: the busy state stays readable at full opacity.
+  expect(retrying.className).toContain("disabled:opacity-100");
+  expect(retrying.className).not.toContain("bg-primary");
+  // Retry runs after the chosen model is saved, so the live summarizer uses it.
+  expect(f.savedPreferences).toHaveLength(1);
+  expect(f.retry).toHaveBeenCalledExactlyOnceWith(
+    { sessionId: f.sessionId },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+  await act(async () => done.resolve());
+  f.publish(status);
+  expect(screen.queryByLabelText(pausedLabel)).toBeNull();
+  expect(draft.text).toBe("Keep this next question");
+});
+
+it("does not pause Project Chat or forecast summarization from obsolete summary state", () => {
+  using f = fixture(status, "project-chat");
+  f.publish({ ...status, activity: "summarizing", totalTokens: 301_000 }, false, {
+    pause: pause(),
+    notice: pause().failure,
+  });
+  act(() =>
+    f.owner.conversationSessionStore.composerStore.draftStore.setText(
+      "Continue on the current topic",
+    ),
+  );
+  expect(f.owner.conversationSessionStore.canSubmit).toBe(true);
+  expect(screen.queryByLabelText(pausedLabel)).toBeNull();
+  expect(screen.queryByLabelText("Memory summaries are failing")).toBeNull();
+  expect(screen.queryByText("Summarizing memory…")).toBeNull();
+  const tooltip = screen
+    .getByRole("button", { name: "Browse context" })
+    .getAttribute("aria-description");
+  expect(tooltip).toContain("Next: Reset context (limit)");
+  expect(tooltip).not.toContain("Summarize");
+});
 
 it.each([
   ["prune", "Tool prune", false, "Keeps the dialogue: about 120,000 tokens after."],
@@ -308,7 +330,7 @@ it.each([
 ] as const)(
   "offers only the %s trim that makes the next turn fit",
   async (kind, label, dropOldest, detail) => {
-    using f = fixture(status, "project-chat");
+    using f = fixture(status);
     f.publish(status, false, { pause: pause({ kind, afterTokens: 120_000 }) });
     const banner = screen.getByLabelText(pausedLabel);
     expect(banner.textContent).toContain(detail);
@@ -348,7 +370,7 @@ it.each([
     "Your latest message alone is about 299,500 tokens; with the system prompt it exceeds this chat’s 300,000-token context limit.",
   ],
 ] as const)("explains the %o dead end without useless buttons", (recovery, title, detail) => {
-  using f = fixture(status, "project-chat");
+  using f = fixture(status);
   f.publish(status, false, { pause: pause(recovery) });
   const banner = screen.getByLabelText(title);
   expect(banner.textContent).toContain(detail);
@@ -359,7 +381,7 @@ it.each([
 });
 
 it("names the summarization model briefly and keeps its full ID on hover", () => {
-  using f = fixture(status, "project-chat");
+  using f = fixture(status);
   const model = "fireworks-300k/fireworks:accounts/fireworks/models/deepseek-v4p1-flash-1017";
   f.publish(status, false, {
     pause: pause(undefined, { id: 0, n: 1, reason: "authentication", model }),
@@ -412,7 +434,7 @@ it("reserves the paused banner's height at the transcript bottom with an opaque 
       return box(560, 800);
     return box(0, 0);
   });
-  using f = fixture(status, "project-chat", [], { embedded: false });
+  using f = fixture(status, "global", [], { embedded: false });
   f.publish(status, false, { pause: pause() });
   act(() => notify());
   const banner = screen.getByLabelText(label);
@@ -425,7 +447,7 @@ it("reserves the paused banner's height at the transcript bottom with an opaque 
 });
 
 it("presents an invalid summarization request as a Cake bug, not a model choice", async () => {
-  using f = fixture(status, "project-chat");
+  using f = fixture(status);
   f.publish(status, false, {
     pause: pause(undefined, { id: 0, n: 1, reason: "invalid-request", model: "fixture/offline" }),
   });
@@ -443,7 +465,7 @@ it.each([
   ["transient", "did not respond after 3 attempts"],
   ["tool-output", "returned a tool call instead of a summary 3 times"],
 ] as const)("says a %s pause came after the silent retries ran out", (reason, text) => {
-  using f = fixture(status, "project-chat");
+  using f = fixture(status);
   f.publish(status, false, {
     pause: pause(undefined, { id: 0, n: 1, reason, model: "fixture/flaky" }),
   });
@@ -592,42 +614,39 @@ it("keeps missing cache metadata unknown and plans blocking preparation for the 
   expect(f.compact).not.toHaveBeenCalled();
 });
 
-it.each(["global", "project-chat"] as const)(
-  "presents %s preparation only in the activity row and restores normal activity",
-  (scope) => {
-    const parts: ConversationSnapshot["parts"] = [
-      { id: "user", kind: "text", role: "user", text: "Continue", status: "complete" },
-    ];
-    using f = fixture(status, scope, parts);
-    const expectActivity = (label: string) => {
-      const indicator = screen.getByRole("status", { name: `${label} in progress` });
-      expect(document.querySelectorAll('[data-slot="loading-state"]')).toHaveLength(1);
-      expect(indicator.closest(".transcript")).not.toBeNull();
-      expect(indicator.closest(".workbench-composer")).toBeNull();
-      expect(screen.getAllByText(label)).toHaveLength(1);
-    };
-    // Forecasting a future summary must not create a running indicator.
-    f.publish({ ...status, totalTokens: 300_000 });
-    expect(screen.queryByRole("status")).toBeNull();
-    f.publish(status, true);
-    expectActivity("Churning");
-    f.publish({ ...status, activity: "summarizing" }, true);
-    expectActivity("Summarizing memory…");
-    expect(screen.queryByText("Churning")).toBeNull();
-    f.publish({ ...status, activity: "consolidating" }, true);
-    expectActivity("Consolidating memory…");
-    f.publish(status, true);
-    expectActivity("Churning");
-    f.publish(status);
-    expect(screen.queryByRole("status")).toBeNull();
-    // Preparation may be observed before streaming starts. Its end clears
-    // the row directly from authority, including a failed or stopped turn.
-    f.publish({ ...status, activity: "summarizing" });
-    expectActivity("Summarizing memory…");
-    f.publish(status);
-    expect(screen.queryByRole("status")).toBeNull();
-  },
-);
+it("presents Global Cake Chat summary preparation in the activity row and restores normal activity", () => {
+  const parts: ConversationSnapshot["parts"] = [
+    { id: "user", kind: "text", role: "user", text: "Continue", status: "complete" },
+  ];
+  using f = fixture(status, "global", parts);
+  const expectActivity = (label: string) => {
+    const indicator = screen.getByRole("status", { name: `${label} in progress` });
+    expect(document.querySelectorAll('[data-slot="loading-state"]')).toHaveLength(1);
+    expect(indicator.closest(".transcript")).not.toBeNull();
+    expect(indicator.closest(".workbench-composer")).toBeNull();
+    expect(screen.getAllByText(label)).toHaveLength(1);
+  };
+  // Forecasting a future summary must not create a running indicator.
+  f.publish({ ...status, totalTokens: 300_000 });
+  expect(screen.queryByRole("status")).toBeNull();
+  f.publish(status, true);
+  expectActivity("Churning");
+  f.publish({ ...status, activity: "summarizing" }, true);
+  expectActivity("Summarizing memory…");
+  expect(screen.queryByText("Churning")).toBeNull();
+  f.publish({ ...status, activity: "consolidating" }, true);
+  expectActivity("Consolidating memory…");
+  f.publish(status, true);
+  expectActivity("Churning");
+  f.publish(status);
+  expect(screen.queryByRole("status")).toBeNull();
+  // Preparation may be observed before streaming starts. Its end clears
+  // the row directly from authority, including a failed or stopped turn.
+  f.publish({ ...status, activity: "summarizing" });
+  expectActivity("Summarizing memory…");
+  f.publish(status);
+  expect(screen.queryByRole("status")).toBeNull();
+});
 
 it("uses the same activity row for preparation with an empty transcript", () => {
   using f = fixture();

@@ -152,7 +152,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   get canSubmit() {
     return (
       (DeliveryAvailabilityContext.consume(this)?.() ?? true) &&
-      !this.model.usage?.cakeChatMemoryPause &&
+      !this.contextInspectorStore.memoryPause &&
       !this.configurationStore.integrationStatus &&
       !this.configurationStore.needsModelSelection &&
       (this.configurationStore.supportsQueue ||

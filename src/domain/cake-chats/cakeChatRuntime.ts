@@ -82,8 +82,11 @@ import {
   defaultCakeChatPreferences,
   defaultAssistantPreferences,
 } from "../../contracts/cake-chats/cake-chat-preferences";
-import { SESSION_ASSISTANT_ID } from "../../contracts/cake-chats/cake-chat-identity";
-import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import {
+  CAKE_CHAT_SESSION_ID,
+  SESSION_ASSISTANT_ID,
+  isProjectChatSessionId,
+} from "../../contracts/cake-chats/cake-chat-identity";
 import type { CakeChatTarget } from "../../contracts/cake-chats/cake-chat-data";
 import {
   CakeChatConfiguration,
@@ -775,8 +778,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       // selection, which does not necessarily activate extension tools.
       tools: [
         "cake",
-        "zoom",
-        "date",
+        ...(!isProjectChatSessionId(target.sessionId) ? ["zoom", "date"] : []),
         "read",
         "bash",
         "mcp",
@@ -914,45 +916,52 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         update: (input, signal) =>
           run(projectChatInstructions.update(input, project?.path), { signal }),
       },
-      cakeChatMemory: {
-        preferences: () =>
-          companion
-            ? (application.snapshot().assistantPreferences ?? defaultAssistantPreferences())
-            : (application.snapshot().cakeChatPreferences ?? defaultCakeChatPreferences()),
-        summarize: (input) => {
-          const state = application.snapshot();
-          let selection;
-          try {
-            selection = resolveCakeModelChoice(
-              (companion
-                ? { source: "utility" as const }
-                : state.cakeChatPreferences?.summarizationModel) ??
-                cakeChatModelSettingDefaults.summarizationModel,
-              coordinatorModelCatalog(cakeModelCatalog(state)),
-              input.caller,
-            );
-            if (!isCoordinatorSelection(selection, { presets: state.modelPresets }))
-              return Promise.reject(new MemorySummaryError({ reason: "configuration" }));
-          } catch {
-            return Promise.reject(new MemorySummaryError({ reason: "configuration" }));
+      ...(isProjectChatSessionId(target.sessionId)
+        ? {
+            projectChatPreferences: () =>
+              application.snapshot().cakeChatPreferences ?? defaultCakeChatPreferences(),
           }
-          input.onModel?.(`${selection.provider}/${selection.modelId}`);
-          return run(
-            models.complete(
-              {
-                selection,
-                instructions: input.instructions,
-                context: input.context,
-                chat: { tools: input.tools ?? [], previous: input.previous ?? [] },
-                maximumOutputCharacters: 4_096,
+        : {
+            cakeChatMemory: {
+              preferences: () =>
+                companion
+                  ? (application.snapshot().assistantPreferences ?? defaultAssistantPreferences())
+                  : (application.snapshot().cakeChatPreferences ?? defaultCakeChatPreferences()),
+              summarize: (input) => {
+                const state = application.snapshot();
+                let selection;
+                try {
+                  selection = resolveCakeModelChoice(
+                    (companion
+                      ? { source: "utility" as const }
+                      : state.cakeChatPreferences?.summarizationModel) ??
+                      cakeChatModelSettingDefaults.summarizationModel,
+                    coordinatorModelCatalog(cakeModelCatalog(state)),
+                    input.caller,
+                  );
+                  if (!isCoordinatorSelection(selection, { presets: state.modelPresets }))
+                    return Promise.reject(new MemorySummaryError({ reason: "configuration" }));
+                } catch {
+                  return Promise.reject(new MemorySummaryError({ reason: "configuration" }));
+                }
+                input.onModel?.(`${selection.provider}/${selection.modelId}`);
+                return run(
+                  models.complete(
+                    {
+                      selection,
+                      instructions: input.instructions,
+                      context: input.context,
+                      chat: { tools: input.tools ?? [], previous: input.previous ?? [] },
+                      maximumOutputCharacters: 4_096,
+                    },
+                    input.observeRequest,
+                    input.onUsage,
+                  ),
+                  { signal: input.signal },
+                );
               },
-              input.observeRequest,
-              input.onUsage,
-            ),
-            { signal: input.signal },
-          );
-        },
-      },
+            },
+          }),
       browserControl,
       vscodeControl:
         project || companion

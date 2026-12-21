@@ -1237,19 +1237,21 @@ export function createSessionRuntimeHandle(input: {
     retryMemory: () =>
       call("retryMemory", (runtime) => {
         if (!runtime.retryMemory)
-          throw new Error("Memory recovery is only available for permanent chats.");
+          throw new Error("Memory recovery is only available for chats that use summaries.");
         return runtime.retryMemory();
       }),
     memoryHeal: (request) =>
       call("memoryHeal", (runtime) => {
         if (!runtime.memoryHeal)
-          throw new Error("Memory repair is only available for permanent chats.");
+          throw new Error("Memory repair is only available for chats that use summaries.");
         return runtime.memoryHeal(request);
       }),
     trimMemoryContext: (dropOldest) =>
       call("trimMemoryContext", (runtime) => {
         if (!runtime.trimMemoryContext)
-          throw new Error("Context trimming is only available for permanent chats.");
+          throw new Error(
+            "Summary recovery trimming is only available for chats that use summaries.",
+          );
         return runtime.trimMemoryContext(dropOldest);
       }),
     compactIfIdle: Effect.fn("CakeSessionRuntimes.compactIfIdle")(function* (instructions) {

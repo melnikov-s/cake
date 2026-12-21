@@ -90,6 +90,7 @@ import {
 
 import { AntigravityReplyEntry, isAntigravityOriginal } from "./durable-antigravity-entries";
 import type { ProjectTopicHandoff, ProjectTopicHandoffInput } from "./durable-project-topics";
+import { fitLegacyProjectLeads, readLegacyProjectLeads } from "./durable-project-memory-cutover";
 
 /** Problem runs returned to the Context dialog; the rest are counted, not listed. */
 const MEMORY_STATUS_RUNS = 200;
@@ -149,6 +150,8 @@ const Boundary = Schema.Struct({
   topicRevision: Schema.optionalKey(Schema.Int),
   topicHead: Schema.optionalKey(Schema.NullOr(Schema.Int)),
   topicMissing: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+  /** The legacy lead read and its replacement head commit together. */
+  topicCutover: Schema.optionalKey(Schema.Boolean),
   resumed: Schema.optionalKey(
     Schema.Struct({
       input: Schema.Int,
@@ -242,44 +245,71 @@ export const markSystemCarried = async (tx: Tx, conversationId: ConversationId) 
 
 /** Durable owns the inbox and transcript. At the provider boundary, Cake keeps the
  * active prefix until cache uncertainty/expiry or the configured context limit. */
-export async function openDurableChatEngine(options: {
-  storage: Storage;
-  shutdownResource?: string;
-  models: Models;
-  registry: Registry;
-  agent?: AgentChange;
-  memory: DurableMemoryOptions;
-  contextLimitTokens?: () => number;
-  now?: () => number;
-  settings?: HarnessSettings;
-  env?: HarnessOptions["env"];
-  onChanged(change?: "generation" | "context"): void;
-  onReport(error: unknown): void;
-  onInputConsumed?(text: string, signal: AbortSignal): Promise<void>;
-  todos?(): readonly ProjectTodo[];
-  projectChat?: boolean;
-  topicHandoff?(
-    root: Conversation,
-    input: ProjectTopicHandoffInput,
-    signal: AbortSignal,
-  ): Promise<ProjectTopicHandoff | undefined>;
-  todoResponses?: { sessionId: string; attach: AttachTodoResponse };
-}) {
+export async function openDurableChatEngine(
+  options: {
+    storage: Storage;
+    shutdownResource?: string;
+    models: Models;
+    registry: Registry;
+    agent?: AgentChange;
+    contextLimitTokens?: () => number;
+    now?: () => number;
+    settings?: HarnessSettings;
+    env?: HarnessOptions["env"];
+    onChanged(change?: "generation" | "context"): void;
+    onReport(error: unknown): void;
+    onInputConsumed?(text: string, signal: AbortSignal): Promise<void>;
+    todos?(): readonly ProjectTodo[];
+    projectChat?: boolean;
+    todoResponses?: { sessionId: string; attach: AttachTodoResponse };
+  } & (
+    | { memory: DurableMemoryOptions; projectTopics?: never }
+    | {
+        memory?: never;
+        projectTopics: {
+          existing: boolean;
+          handoff(
+            root: Conversation,
+            input: ProjectTopicHandoffInput,
+            signal: AbortSignal,
+          ): Promise<ProjectTopicHandoff | undefined>;
+        };
+      }
+  ),
+) {
+  const { memory: memoryOptions, projectTopics } = options;
   const closing = new AbortController();
   let root: Conversation;
-  let memory: ReturnType<typeof createDurableChatMemory>;
+  let memory: ReturnType<typeof createDurableChatMemory> | undefined;
+  const unavailable = () => new Error("Summary memory is not available in Project Chat.");
+  const summaryMemory = () => {
+    if (!memory) throw unavailable();
+    return memory;
+  };
+  const summaryBudget = () => {
+    if (!memoryOptions) throw unavailable();
+    return memoryOptions.budget();
+  };
   let heal: ReturnType<typeof createDurableMemoryHeal> | undefined;
   let activity: CakeChatContextStatus["activity"];
   let memoryProgress: CakeChatMemoryProgress | undefined;
   let contextRevision = 0;
   let compacting = false;
-  const writeMemoryHead = async (
+  const writeContextHead = async (
     tx: Tx,
     messages: Message[],
-    memoryRanges: MemoryHeadRange[],
     summary: NonNullable<CakeChatContextStatus["lastSummary"]>,
-    input?: number,
-    topicCoverage?: { revision: number; missing: readonly string[] },
+    {
+      input,
+      memoryRanges,
+      topicCoverage,
+      cutover,
+    }: {
+      input?: number;
+      memoryRanges?: MemoryHeadRange[];
+      topicCoverage?: { revision: number; missing: readonly string[] };
+      cutover?: boolean;
+    },
   ) => {
     const boundary = await tx.doc(BoundaryDoc, root.id);
     if (topicCoverage) boundary.topicRevision = topicCoverage.revision;
@@ -289,11 +319,14 @@ export async function openDurableChatEngine(options: {
     const policy = await tx.doc(ContextPolicyDoc, root.id);
     delete policy.request;
     policy.lastSummary = summary;
-    const reset = await tx.appendEntry(MemoryHeadEntry, root.id, {
-      head: "self",
-      model: messages,
-      data: { memoryRanges },
-    });
+    const reset = memoryRanges
+      ? await tx.appendEntry(MemoryHeadEntry, root.id, {
+          head: "self",
+          model: messages,
+          data: { memoryRanges },
+        })
+      : await tx.appendEntry(ResetEntry, root.id, { head: "self", model: messages });
+    if (cutover) boundary.topicCutover = true;
     if (topicCoverage) boundary.topicHead = reset.id;
     else delete boundary.topicHead;
     if (messages[0]?.role === "system") await markSystemCarried(tx, root.id);
@@ -306,44 +339,75 @@ export async function openDurableChatEngine(options: {
   const now = () => options.now?.() ?? Date.now();
   const topicHandoff = async (input: ProjectTopicHandoffInput, signal: AbortSignal) => {
     try {
-      return await options.topicHandoff?.(root, input, signal);
+      return await projectTopics?.handoff(root, input, signal);
     } catch {
       signal.throwIfAborted();
       options.onReport(
-        new Error("Project Chat topic context unavailable; retained OptMem and original archive."),
+        new Error("Project Chat topic context unavailable; use the original archive."),
       );
       return undefined;
     }
   };
-  const memoryMessages = (
-    view: string,
+  const headMessages = (
     system: Message | undefined,
     tail: readonly Message[],
-    limit: number,
-    topics: ProjectTopicHandoff | undefined,
-  ) => {
+    { summary, topicText, legacy }: { summary?: string; topicText?: string; legacy?: string },
+  ): Message[] => {
     const timestamp = now();
-    const build = (topicText?: string): Message[] => [
+    const clock = `<current-time>Backend clock (UTC): ${new Date(timestamp).toISOString()}</current-time>`;
+    return [
       ...(system ? [system] : []),
       {
         role: "user",
-        content: `${view ? `${view}\n\n` : ""}<current-time>Backend clock (UTC): ${new Date(timestamp).toISOString()}</current-time>${topicText ? `\n\n${topicText}` : ""}`,
+        content: [summary, clock, legacy, topicText].filter(Boolean).join("\n\n"),
         timestamp,
       },
       ...tail,
     ];
-    const directory = topics?.((text) => durableContextBreakdown(build(text)).totalTokens < limit);
-    return {
-      messages: build(directory?.text),
-      topicCoverage: directory,
-      omittedTopics: directory?.omittedTopics ?? Infinity,
-    };
+  };
+  const projectHead = async (
+    active: Awaited<ReturnType<Conversation["context"]>>,
+    boundary: Readonly<Boundary> | undefined,
+    system: Message | undefined,
+    tail: readonly Message[],
+    limit: number,
+    context: ReturnType<typeof withAbortSignal>,
+    signal: AbortSignal,
+    input: ProjectTopicHandoffInput,
+  ) => {
+    const topics = await topicHandoff(input, signal);
+    const fits = (messages: Message[]) => durableContextBreakdown(messages).totalTokens < limit;
+    const topicCoverage = topics?.((topicText) => fits(headMessages(system, tail, { topicText })));
+    const topicText = topicCoverage?.text;
+    const cutover = boundary?.topicCutover !== true;
+    let legacy: string | undefined;
+    if (cutover) {
+      // Only a Cake-authored head is a summary source; user-authored lookalikes are originals.
+      const head =
+        active.head?.id === boundary?.marker || carriedMemoryHeadData(active.head, active.messages)
+          ? active.head
+          : undefined;
+      try {
+        const leads = await readLegacyProjectLeads(harness, root, options.storage, head, context);
+        legacy = fitLegacyProjectLeads(leads, (legacy) =>
+          fits(headMessages(system, tail, { topicText, legacy })),
+        );
+      } catch {
+        signal.throwIfAborted();
+        options.onReport(
+          new Error(
+            "Project Chat legacy recall was unavailable during cutover; the original archive remains available.",
+          ),
+        );
+      }
+    }
+    return { messages: headMessages(system, tail, { topicText, legacy }), topicCoverage, cutover };
   };
   // A single SDK-boundary worker serializes indexing with request preparation. It does not
   // cache nodes/originals or own model runs; the Harness owns those persisted tasks.
   let worker = Promise.resolve();
   const readBlocker = async (signal: AbortSignal) => {
-    if (!options.memory.strictSummaryFailures) return undefined;
+    if (!memoryOptions?.strictSummaryFailures) return undefined;
     const doc = await harness.snapshot(
       BlockerDoc,
       root.id,
@@ -352,13 +416,13 @@ export async function openDurableChatEngine(options: {
     return doc?.blocked && Schema.decodeUnknownPromise(PersistedBlocker)(doc.blocked);
   };
   const memoryBlocker = async (tx: Tx) => {
-    if (!options.memory.strictSummaryFailures) return undefined;
+    if (!memoryOptions?.strictSummaryFailures) return undefined;
     const failure = (await tx.doc(BlockerDoc, root.id)).blocked?.failure;
     // SDK document values are transaction-scoped overlays.
     return failure && { ...failure };
   };
   const memoryNotice = async (tx: Tx) => {
-    if (!options.memory.strictSummaryFailures) return undefined;
+    if (!memoryOptions?.strictSummaryFailures) return undefined;
     const notice = (await tx.doc(BlockerDoc, root.id)).notice;
     return notice && { ...notice };
   };
@@ -368,8 +432,8 @@ export async function openDurableChatEngine(options: {
   const index = (
     signal: AbortSignal,
     cutoff?: EntryId,
-    budget = options.memory.budget(),
-    batch: Parameters<typeof memory.synchronize>[3] & {
+    budget = summaryBudget(),
+    batch: Parameters<ReturnType<typeof summaryMemory>["synchronize"]>[3] & {
       retry?: PersistedBlocker;
       resume?: PersistedBlocker["resume"];
       /** The next turn cannot fit without this summary: a failure pauses the chat. */
@@ -384,7 +448,7 @@ export async function openDurableChatEngine(options: {
       if (!batch.retry && (await readBlocker(signal))) throw new MemoryBlockedError();
       let view;
       try {
-        view = await memory.synchronize(signal, cutoff, budget, {
+        view = await summaryMemory().synchronize(signal, cutoff, budget, {
           ...batch,
           work,
           retryRange: batch.retry?.failure,
@@ -434,7 +498,7 @@ export async function openDurableChatEngine(options: {
   const repairMemory = (id: number, n: number, signal: AbortSignal) => {
     const result = worker.then(() => {
       signal.throwIfAborted();
-      return memory.repair(id, n, memoryWork(signal));
+      return summaryMemory().repair(id, n, memoryWork(signal));
     });
     worker = result.then(
       () => undefined,
@@ -453,7 +517,7 @@ export async function openDurableChatEngine(options: {
   let maintenanceAbort: AbortController | undefined;
   let foreground = 0;
   const maintain = () => {
-    if (closing.signal.aborted || foreground > 0 || maintenance) return;
+    if (!memory || closing.signal.aborted || foreground > 0 || maintenance) return;
     // Nothing new to index: a started "Fix all" may continue.
     if (pendingCutoff === undefined) return heal?.resume();
     // Normal summarization comes first.
@@ -619,12 +683,15 @@ export async function openDurableChatEngine(options: {
           now(),
         );
         const newInput = input !== undefined && boundary.input !== input;
-        const reset = async (reason: "limit" | "cache-cold" | "cache-unknown" | "overflow") => {
+        const reset = async (
+          reason: Exclude<NonNullable<CakeChatContextStatus["lastSummary"]>["reason"], "manual">,
+        ) => {
           const readyOnly = reason === "cache-cold" || reason === "cache-unknown";
           preparing = true;
-          preparationWork ??= memoryWork(signal);
-          const context = withAbortSignal(preparationWork.signal, BACKGROUND_CONTEXT);
-          preparationWork.signal.throwIfAborted();
+          if (memoryOptions) preparationWork ??= memoryWork(signal);
+          const resetSignal = preparationWork?.signal ?? signal;
+          const context = withAbortSignal(resetSignal, BACKGROUND_CONTEXT);
+          resetSignal.throwIfAborted();
           if (input === undefined)
             throw new Error("Cannot recover context without a committed current input.");
           const submission = await options.storage.submission(input, context);
@@ -651,7 +718,10 @@ export async function openDurableChatEngine(options: {
           // On a large tool round, keep the latest call/results together. Older
           // completed rounds can enter memory without orphaning tool responses.
           let start = 0;
-          if (reason === "limit")
+          if (
+            reason === "limit" ||
+            (projectTopics && (reason === "overflow" || reason === "topic-cutover"))
+          )
             for (let i = 0; i < entries.length; i += 1)
               if (
                 entries[i]?.model?.some(
@@ -674,7 +744,8 @@ export async function openDurableChatEngine(options: {
           const defer = async () => {
             // Cache freshness is not admission. Leave the active head intact
             // and let the idle owner resume the persisted rebuild after this run.
-            if (pendingCutoff === undefined || pendingCutoff < cutoff) pendingCutoff = cutoff;
+            if (memory && (pendingCutoff === undefined || pendingCutoff < cutoff))
+              pendingCutoff = cutoff;
             await root.commit(async (tx) => {
               (await tx.doc(BoundaryDoc, root.id)).input = input;
             }, context);
@@ -705,6 +776,64 @@ export async function openDurableChatEngine(options: {
                 "The current input, its latest tool results and the instructions cannot fit the context limit. Shorten the input or raise the Cake Chat limit.",
             });
           }
+          const resetBefore = durableContextBreakdown(active.messages).totalTokens;
+          const save = async (
+            messages: Message[],
+            data: Parameters<typeof writeContextHead>[3],
+          ) => {
+            const after = durableContextBreakdown(messages).totalTokens;
+            if (after >= limit) {
+              if (readyOnly) return defer();
+              throw new Error(
+                projectTopics
+                  ? "Reset context cannot fit the Cake Chat context limit."
+                  : "Summarized context cannot fit the Cake Chat context limit.",
+              );
+            }
+            await root.commit(
+              (tx) =>
+                writeContextHead(
+                  tx,
+                  messages,
+                  {
+                    beforeTokens: resetBefore,
+                    afterTokens: after,
+                    reason,
+                    completedAt: now(),
+                  },
+                  { ...data, input },
+                ),
+              context,
+            );
+          };
+          if (projectTopics) {
+            const committed = await harness.snapshot(BoundaryDoc, root.id, context);
+            const fitLimit = reason === "overflow" ? Math.min(limit, resetBefore) : limit;
+            const next = await projectHead(
+              active,
+              committed,
+              system,
+              current,
+              fitLimit,
+              context,
+              resetSignal,
+              {
+                cutoff,
+                requireTopics: readyOnly,
+              },
+            );
+            // With no topics, preserve the verbatim prefix until admission actually needs a reset.
+            if (readyOnly && !next.topicCoverage) return defer();
+            if (
+              reason === "overflow" &&
+              durableContextBreakdown(next.messages).totalTokens >= resetBefore
+            )
+              throw new ContextTooLargeError({
+                message:
+                  "Provider context overflow: the current input, tools and instructions cannot be reduced safely. Shorten the input.",
+              });
+            return save(next.messages, next);
+          }
           let hasHistory: boolean;
           let historyCursor;
           do {
@@ -728,74 +857,43 @@ export async function openDurableChatEngine(options: {
             activity = "summarizing";
             options.onChanged("context");
             try {
-              const topics = await topicHandoff({ cutoff }, preparationWork.signal);
-              // Keep a complete OptMem view when available. At a boundary with
-              // committed topic metadata, the originals-based reset can proceed
-              // without waiting for a summary model. OptMem still indexes in idle work.
-              const deterministic = memoryMessages("", system, current, limit, topics);
-              const canRecall = deterministic.topicCoverage !== undefined;
-              const budget = Math.min(
-                options.memory.budget(),
-                Math.floor(((remaining - 64) * 3.5) / 2),
-              );
+              const budget = Math.min(summaryBudget(), Math.floor(((remaining - 64) * 3.5) / 2));
               const resume =
-                !readyOnly && live?.run
+                live?.run && (reason === "limit" || reason === "overflow")
                   ? { input, task: live.run.taskId, reset: reason }
                   : undefined;
               const view = await index(signal, cutoff, budget, {
                 work: preparationWork,
-                readyOnly: readyOnly || canRecall,
+                readyOnly,
                 resume,
-                block: !readyOnly && !canRecall,
+                block: !readyOnly,
               });
-              if (!view.complete && !canRecall) return defer();
-              const hybrid = view.complete
-                ? memoryMessages(view.text, system, current, limit, topics)
-                : undefined;
-              // An optional summary must not crowd out topic IDs/titles that otherwise fit.
-              const useOptMem =
-                hybrid !== undefined && hybrid.omittedTopics <= deterministic.omittedTopics;
-              const { messages, topicCoverage } = useOptMem ? hybrid : deterministic;
-              if (!view.complete && (pendingCutoff === undefined || pendingCutoff < cutoff))
-                pendingCutoff = cutoff;
-              const after = durableContextBreakdown(messages).totalTokens;
-              if (after >= limit) {
-                if (readyOnly) return defer();
-                throw new Error("Summarized context cannot fit the Cake Chat context limit.");
-              }
-              await root.commit(
-                (tx) =>
-                  writeMemoryHead(
-                    tx,
-                    messages,
-                    useOptMem ? view.memoryRanges : [],
-                    {
-                      beforeTokens: before.totalTokens,
-                      afterTokens: after,
-                      reason,
-                      completedAt: now(),
-                    },
-                    input,
-                    topicCoverage,
-                  ),
-                context,
-              );
+              if (!view.complete) return defer();
+              await save(headMessages(system, current, { summary: view.text }), {
+                memoryRanges: view.memoryRanges,
+              });
             } finally {
               activity = undefined;
               options.onChanged("context");
             }
           }
         };
-        if (resumed?.reset) {
+        if (projectTopics && !boundary.topicCutover && input !== undefined) {
+          await reset("topic-cutover");
+        } else if (resumed?.reset) {
           await reset(resumed.reset);
-        } else if (input !== undefined && (reason === "limit" || (newInput && reason))) {
+        } else if (
+          input !== undefined &&
+          (reason === "limit" ||
+            (newInput && reason && (!projectTopics || reason === "cache-cold")))
+        ) {
           await reset(reason);
         } else if (newInput) {
           await root.commit(async (tx) => {
             (await tx.doc(BoundaryDoc, root.id)).input = input;
           }, context);
         }
-        if ((newInput || resumed !== undefined) && options.topicHandoff) {
+        if ((newInput || resumed !== undefined) && projectTopics) {
           const committed = await harness.snapshot(BoundaryDoc, root.id, context);
           const current = await root.context(context);
           const head = current.head?.id ?? null;
@@ -855,7 +953,7 @@ export async function openDurableChatEngine(options: {
             signal,
             todos: options.todos,
             projectChat: options.projectChat,
-            topicMemory: options.topicHandoff !== undefined,
+            topicMemory: projectTopics !== undefined,
             linkResponses: options.todoResponses !== undefined,
           });
           const requestedAt = now();
@@ -1021,63 +1119,67 @@ export async function openDurableChatEngine(options: {
       BACKGROUND_CONTEXT,
       options.agent ? { agent: options.agent } : undefined,
     );
-    memory = createDurableChatMemory(harness, root, options.storage, {
-      ...options.memory,
-      onConsolidating: () => {
-        if (activity) {
-          activity = "consolidating";
+    if (memoryOptions) {
+      memory = createDurableChatMemory(harness, root, options.storage, {
+        ...memoryOptions,
+        onConsolidating: () => {
+          if (activity) {
+            activity = "consolidating";
+            options.onChanged("context");
+          }
+        },
+        onProgress: (progress) => {
+          memoryProgress = progress;
           options.onChanged("context");
-        }
-      },
-      onProgress: (progress) => {
-        memoryProgress = progress;
-        options.onChanged("context");
-      },
-      now,
-      // Provider text never enters reports (it may hold private bodies or retry wording).
-      onExcerpt: ({ id, n, fromEntryId, throughEntryId, reason, attempts, model }) =>
-        options.onReport(
-          new Error(
-            `Cake Chat memory degraded: ${JSON.stringify({
-              id,
-              n,
-              fromEntryId,
-              throughEntryId,
-              category: reason,
-              attempts,
-              model,
-            })}. Originals remain retrievable; memory_repair can retry this range explicitly.`,
+        },
+        now,
+        // Provider text never enters reports (it may hold private bodies or retry wording).
+        onExcerpt: ({ id, n, fromEntryId, throughEntryId, reason, attempts, model }) =>
+          options.onReport(
+            new Error(
+              `Cake Chat memory degraded: ${JSON.stringify({
+                id,
+                n,
+                fromEntryId,
+                throughEntryId,
+                category: reason,
+                attempts,
+                model,
+              })}. Originals remain retrievable; memory_repair can retry this range explicitly.`,
+            ),
           ),
-        ),
-    });
-    heal = createDurableMemoryHeal({
-      harness,
-      root,
-      memory,
-      closing: closing.signal,
-      now,
-      onChanged: () => options.onChanged("context"),
-      onReport: options.onReport,
-      // Attaching rebuilt nodes rewrites the tree state: serialize it with indexing.
-      exclusive: (run) => {
-        const result = worker.then(run);
-        worker = result.then(
-          () => undefined,
-          () => undefined,
-        );
-        return result;
-      },
-      idle: async () =>
-        !closing.signal.aborted &&
-        foreground === 0 &&
-        maintenance === undefined &&
-        !compacting &&
-        !(await harness.snapshot(LiveDoc, root.id, BACKGROUND_CONTEXT))?.run &&
-        !(await readBlocker(closing.signal)),
-    });
-    await memory.initializeToolPolicy(closing.signal);
+      });
+      heal = createDurableMemoryHeal({
+        harness,
+        root,
+        memory,
+        closing: closing.signal,
+        now,
+        onChanged: () => options.onChanged("context"),
+        onReport: options.onReport,
+        // Attaching rebuilt nodes rewrites the tree state: serialize it with indexing.
+        exclusive: (run) => {
+          const result = worker.then(run);
+          worker = result.then(
+            () => undefined,
+            () => undefined,
+          );
+          return result;
+        },
+        idle: async () =>
+          !closing.signal.aborted &&
+          foreground === 0 &&
+          maintenance === undefined &&
+          !compacting &&
+          !(await harness.snapshot(LiveDoc, root.id, BACKGROUND_CONTEXT))?.run &&
+          !(await readBlocker(closing.signal)),
+      });
+      await memory.initializeToolPolicy(closing.signal);
+    }
     await root.commit(async (tx) => {
       await tx.doc(ChatMetadataDoc, root.id);
+      if (projectTopics && !projectTopics.existing)
+        (await tx.doc(BoundaryDoc, root.id)).topicCutover = true;
     }, BACKGROUND_CONTEXT);
     const advance = (publication: CommitPublication) => {
       if (closing.signal.aborted) return;
@@ -1117,10 +1219,12 @@ export async function openDurableChatEngine(options: {
         ) {
           const imported = durableSideChatImport(change.value);
           originals += imported?.messages.length ?? 1;
-          if (imported || AntigravityReplyEntry.is(change.value)) pendingCutoff = change.value.id;
+          if (memory && (imported || AntigravityReplyEntry.is(change.value)))
+            pendingCutoff = change.value.id;
           for (const message of change.value.model ?? [])
             if (message.role === "toolResult") reportSlowCakeToolExecution("durable", message);
           if (
+            memory &&
             change.value.kind === "pi.assistant" &&
             change.value.model?.some(
               (message) =>
@@ -1134,7 +1238,11 @@ export async function openDurableChatEngine(options: {
         }
         if (change.type === "document" && change.record.kind === "pi.live") liveChanged = true;
         if (change.type === "entry" && isDurableTranscriptEntry(change.value)) visible = true;
-        if (change.type === "document" && change.record.kind === memoryBlockerDocumentKind)
+        if (
+          memory &&
+          change.type === "document" &&
+          change.record.kind === memoryBlockerDocumentKind
+        )
           memoryStatusChanged = true;
         if (
           change.type === "document" &&
@@ -1176,17 +1284,19 @@ export async function openDurableChatEngine(options: {
       // projection can observe a newer commit. The runtime schedules the read.
       if (visible) options.onChanged(generationOnly ? "generation" : undefined);
       else if (contextChanged || memoryStatusChanged) options.onChanged("context");
-      if (originals > 0 || liveChanged) queueMicrotask(maintain);
+      if (memory && (originals > 0 || liveChanged)) queueMicrotask(maintain);
     };
     const commits = harness.observeCommits({ advance, end() {} });
     const todoResponses = options.todoResponses
       ? observeTodoResponses({ ...options, ...options.todoResponses, root, harness })
       : undefined;
-    // Reopen resumes the same persisted cursor, never replays indexed originals.
-    pendingCutoff = (await root.entries({}, 1, undefined, BACKGROUND_CONTEXT)).items[0]?.id;
-    // A known summary failure is retried by the next turn's maintenance, not on boot.
-    if (!(await harness.snapshot(BlockerDoc, root.id, BACKGROUND_CONTEXT))?.notice)
-      queueMicrotask(maintain);
+    if (memory) {
+      // Reopen resumes the same persisted cursor, never replays indexed originals.
+      pendingCutoff = (await root.entries({}, 1, undefined, BACKGROUND_CONTEXT)).items[0]?.id;
+      // A known summary failure is retried by the next turn's maintenance, not on boot.
+      if (!(await harness.snapshot(BlockerDoc, root.id, BACKGROUND_CONTEXT))?.notice)
+        queueMicrotask(maintain);
+    }
     /** Clear the pause and continue the turn it interrupted. After a retry the turn
      * redoes its reset from the now-built summaries; after a trim the new head
      * already fits, so the same input continues without another reset. */
@@ -1232,7 +1342,9 @@ export async function openDurableChatEngine(options: {
     return {
       harness,
       root,
-      memory,
+      get memory() {
+        return summaryMemory();
+      },
       signal: closing.signal,
       isCompacting: () => compacting,
       storage: options.storage,
@@ -1243,10 +1355,14 @@ export async function openDurableChatEngine(options: {
       assertMemoryReady,
       memoryBlockerDocumentKind,
       /** "Fix all": preview, start or cancel rebuilding Cake-caused summary failures. */
-      memoryHeal: (request: CakeChatMemoryHealRequest) => heal!.request(request),
+      async memoryHeal(request: CakeChatMemoryHealRequest) {
+        if (!heal) throw unavailable();
+        return heal.request(request);
+      },
       /** Recovery uses the persisted work window and the live settings port. The
        * SDK continuation reuses the committed input, never copy-submits text. */
       async retryMemory() {
+        if (!memory) throw unavailable();
         if (compacting) throw new Error("Memory preparation is already running for this chat.");
         compacting = true;
         foreground += 1;
@@ -1305,6 +1421,7 @@ export async function openDurableChatEngine(options: {
         model: { contextWindow: number; maxTokens?: number },
         request: { dropOldest: boolean },
       ) {
+        if (!memory) throw unavailable();
         if (compacting) throw new Error("Memory preparation is already running for this chat.");
         compacting = true;
         foreground += 1;
@@ -1385,38 +1502,52 @@ export async function openDurableChatEngine(options: {
           const remaining = limit - durableContextBreakdown(base).totalTokens;
           if (remaining < 128)
             throw new Error("Instructions cannot fit the Cake Chat context limit.");
-          activity = "summarizing";
-          options.onChanged("context");
-          const view = await index(
-            signal,
-            undefined,
-            Math.min(options.memory.budget(), Math.floor(((remaining - 64) * 3.5) / 2)),
-          );
-          if (!view.complete) throw new Error("Memory preparation did not complete.");
-          if (view.sourceCount === 0) throw new Error("No dialogue to compact yet.");
-          const topics = await topicHandoff({}, signal);
-          const hybrid = memoryMessages(view.text, system, [], limit, topics);
-          const directory = memoryMessages("", system, [], limit, topics);
-          const useOptMem = hybrid.omittedTopics <= directory.omittedTopics;
-          const { messages, topicCoverage } = useOptMem ? hybrid : directory;
-          const after = durableContextBreakdown(messages).totalTokens;
+          const plan = async () => {
+            if (projectTopics) {
+              if (!active.messages.some((message) => message.role !== "system"))
+                throw new Error("No dialogue to reset yet.");
+              const boundary = await harness.snapshot(BoundaryDoc, root.id, context);
+              return projectHead(active, boundary, system, [], limit, context, signal, {});
+            }
+            activity = "summarizing";
+            options.onChanged("context");
+            const view = await index(
+              signal,
+              undefined,
+              Math.min(summaryBudget(), Math.floor(((remaining - 64) * 3.5) / 2)),
+            );
+            if (!view.complete) throw new Error("Memory preparation did not complete.");
+            if (view.sourceCount === 0) throw new Error("No dialogue to compact yet.");
+            return {
+              messages: headMessages(system, [], { summary: view.text }),
+              memoryRanges: view.memoryRanges,
+            };
+          };
+          const next = await plan();
+          const after = durableContextBreakdown(next.messages).totalTokens;
+          // Before the first upgraded request, the committed system can still be the
+          // old one. Budget for it, but let Durable supply fresh instructions/tools.
+          const messages =
+            "cutover" in next && next.cutover && system ? next.messages.slice(1) : next.messages;
           if (after >= limit)
-            throw new Error("Summarized context cannot fit the Cake Chat context limit.");
+            throw new Error(
+              projectTopics
+                ? "Reset context cannot fit the Cake Chat context limit."
+                : "Summarized context cannot fit the Cake Chat context limit.",
+            );
           await root.commit(async (tx) => {
             if (revision !== contextRevision || (await tx.doc(LiveDoc, root.id)).run)
               throw new Error("Chat changed while compacting. Try again when it is idle.");
-            await writeMemoryHead(
+            await writeContextHead(
               tx,
               messages,
-              useOptMem ? view.memoryRanges : [],
               {
                 beforeTokens: before.totalTokens,
                 afterTokens: after,
                 reason: "manual",
                 completedAt: now(),
               },
-              undefined,
-              topicCoverage,
+              next,
             );
           }, context);
         } catch (error) {
@@ -1470,7 +1601,8 @@ export async function openDurableChatEngine(options: {
         if (cache) Object.assign(status, { cache });
         if (activity) Object.assign(status, { activity });
         if (memoryProgress) Object.assign(status, { memoryProgress });
-        if (policy?.lastSummary) Object.assign(status, { lastSummary: policy.lastSummary });
+        if (policy?.lastSummary && (!projectTopics || boundary?.topicCutover))
+          Object.assign(status, { lastSummary: policy.lastSummary });
         const healing = heal?.progress();
         if (healing && healing.state !== "idle") Object.assign(status, { memoryHeal: healing });
         return status;
@@ -1478,7 +1610,7 @@ export async function openDurableChatEngine(options: {
       /** Read-only summary health for the Context dialog; never waits on or starts a pass. */
       async memoryStatus(signal: AbortSignal): Promise<CakeChatMemoryStatus> {
         const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
-        const health = await memory.status(signal);
+        const health = await summaryMemory().status(signal);
         const paused = (await readBlocker(signal)) !== undefined;
         const live = { paused, running: memoryProgress !== undefined };
         const withRetry = <T extends { state: MemoryNodeStatus["state"] | "uncovered" }>(
@@ -1542,7 +1674,12 @@ export async function openDurableChatEngine(options: {
           context.head?.id === boundary?.marker
             ? context.head?.model?.find((message) => message.role === "user")
             : undefined;
-        return durableContextInspection(context.messages, cwd, handoff);
+        return durableContextInspection(
+          context.messages,
+          cwd,
+          handoff,
+          projectTopics !== undefined,
+        );
       },
       async close() {
         commits.detach();
@@ -1554,13 +1691,15 @@ export async function openDurableChatEngine(options: {
           harness.close(BACKGROUND_CONTEXT),
         );
         closing.abort();
-        await shutdownDiagnostics.promise("durable.memory.heal", resource, () => heal?.close());
-        await shutdownDiagnostics.promise(
-          "durable.memory.maintenance",
-          resource,
-          () => maintenance,
-        );
-        await shutdownDiagnostics.promise("durable.memory.worker", resource, () => worker);
+        if (memory) {
+          await shutdownDiagnostics.promise("durable.memory.heal", resource, () => heal?.close());
+          await shutdownDiagnostics.promise(
+            "durable.memory.maintenance",
+            resource,
+            () => maintenance,
+          );
+          await shutdownDiagnostics.promise("durable.memory.worker", resource, () => worker);
+        }
         await closed;
       },
     };

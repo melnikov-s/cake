@@ -15,6 +15,7 @@ export function durableContextInspection(
   messages: readonly Message[],
   cwd: string,
   memoryHandoff: Message | undefined,
+  topicOnly = false,
 ): ContextInspection {
   const sources = contextSources(getCurrentSystemPrompt(messages), getCurrentTools(messages), cwd);
   const originals: ContextInspectionNode[] = [];
@@ -31,12 +32,12 @@ export function durableContextInspection(
       message.role === "user" &&
       typeof message.content === "string"
         ? message.content.match(
-            /^<chat>\n([\s\S]*?)\n<\/chat>\n\n(<current-time>Backend clock \(UTC\):[^<]*<\/current-time>)(?:\n\n(<project-topic-recall>[\s\S]*<\/project-topic-recall>))?$/,
+            /^(?:<chat>\n([\s\S]*?)\n<\/chat>\n\n)?(<current-time>Backend clock \(UTC\):[^<]*<\/current-time>)(?:\n\n(<legacy-project-recall>[^<]*<\/legacy-project-recall>))?(?:\n\n(<project-topic-recall>[^<]*<\/project-topic-recall>))?$/,
           )
         : null;
     if (remembered) {
       handoffRead = true;
-      for (const line of remembered[1]!.split("\n")) {
+      for (const line of topicOnly ? [] : (remembered[1]?.split("\n") ?? [])) {
         const range = line.match(/^(\d+)\+(\d+)\|([\s\S]*)$/);
         if (!range) continue;
         memories.push({
@@ -50,7 +51,9 @@ export function durableContextInspection(
       }
       sources.push({ id: `clock-${index}`, title: "Clock", text: remembered[2]! });
       if (remembered[3])
-        sources.push({ id: `topics-${index}`, title: "Project topic recall", text: remembered[3] });
+        sources.push({ id: `legacy-${index}`, title: "Legacy recall leads", text: remembered[3] });
+      if (remembered[4])
+        sources.push({ id: `topics-${index}`, title: "Project topic recall", text: remembered[4] });
     } else {
       originals.push(contextMessage(`message-${index}`, message.role, message.content));
     }

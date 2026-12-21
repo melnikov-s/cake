@@ -73,7 +73,11 @@ export const summaryReasonText = {
     "5–10 minutes had passed since the last request, or the model or instructions changed, so Cake could not tell whether the provider still cached this chat. It rebuilt the context from memory rather than resend the full history uncached.",
   ],
   overflow: ["Provider overflow", "The provider rejected the request as too long."],
-  manual: ["Manual", "You chose Compact now."],
+  manual: ["Manual", "You reset the active context."],
+  "topic-cutover": [
+    "Topic recall upgrade",
+    "Project Chat now uses topics and originals for recall.",
+  ],
 } as const satisfies Record<
   NonNullable<CakeChatContextStatus["lastSummary"]>["reason"],
   readonly [string, string]

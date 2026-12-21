@@ -24,7 +24,7 @@ export function taskAttributionOperations(options: {
       topic: "messages",
       summary: "Correct a historical human turn's to-do display grouping in this chat.",
       guidance: [
-        "Use only for an explicit user-requested grouping correction. entryId is the original Durable user entry ID from archive recall, not a zoom range ID.",
+        "Use only for an explicit user-requested grouping correction. Use the original Durable user entry ID from archive recall.",
         "Only settled human-turn attributions in this conversation can be corrected. todoId must be an existing to-do in this chat, or null to leave the turn ungrouped. This changes no message text, to-do content, or session association.",
       ],
       inputSchema: Input,

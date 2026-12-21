@@ -1,5 +1,8 @@
 import { batch, Store } from "r-state-tree";
-import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
+import {
+  isCakeChatSessionId,
+  isProjectChatSessionId,
+} from "../../contracts/cake-chats/cake-chat-identity";
 import {
   decodeContextInspection,
   type ContextInspectionNode,
@@ -85,13 +88,13 @@ export class ContextInspectorStore extends Store<{
     return this.now;
   }
   get memoryPause() {
-    return this.props.memoryPause?.();
+    return this.usesTopicMemory ? undefined : this.props.memoryPause?.();
   }
 
   /** A background summary failure never blocks; its notice hides until a new failure. */
   private dismissedNotice: string | undefined;
   get memoryNotice() {
-    const notice = this.props.memoryNotice?.();
+    const notice = this.usesTopicMemory ? undefined : this.props.memoryNotice?.();
     if (!notice || this.memoryPause) return undefined;
     return this.dismissedNotice === memoryFailureKey(notice) ? undefined : notice;
   }
@@ -168,17 +171,25 @@ export class ContextInspectorStore extends Store<{
       ? "Paused — context full"
       : !this.status
         ? "Unknown"
-        : this.status.activity === "summarizing"
-          ? "Summarizing"
-          : this.status.activity === "consolidating"
-            ? "Consolidating"
-            : this.summaryReason === "limit"
-              ? "Summarize (limit)"
-              : this.summaryReason
-                ? "Summarize"
-                : this.status.totalTokens === 0
-                  ? "Start"
-                  : "Continue";
+        : this.usesTopicMemory
+          ? this.summaryReason === "limit"
+            ? "Reset context (limit)"
+            : this.summaryReason === "cache-cold"
+              ? "May reset context (cache)"
+              : this.status.totalTokens === 0
+                ? "Start"
+                : "Continue"
+          : this.status.activity === "summarizing"
+            ? "Summarizing"
+            : this.status.activity === "consolidating"
+              ? "Consolidating"
+              : this.summaryReason === "limit"
+                ? "Summarize (limit)"
+                : this.summaryReason
+                  ? "Summarize"
+                  : this.status.totalTokens === 0
+                    ? "Start"
+                    : "Continue";
     return `Cache: ${cache}\nExpires: ${this.cacheExpiry}\nNext: ${next}`;
   }
   get nextSend() {
@@ -186,8 +197,12 @@ export class ContextInspectorStore extends Store<{
     if (this.memoryPause) return "Chat paused — context full and summaries failing";
     if (!status) return "Next message: context status unavailable";
     if (status.totalTokens === 0) return "Next message starts the conversation";
-    if (status.activity) return "Preparing the next model context";
+    if (status.activity && !this.usesTopicMemory) return "Preparing the next model context";
     const reason = this.summaryReason;
+    if (this.usesTopicMemory && reason === "limit")
+      return "Next message resets context · context limit reached";
+    if (this.usesTopicMemory && reason === "cache-cold")
+      return "Next message may reset context · prompt cache expired";
     return reason === "limit"
       ? "Next message summarizes · context limit reached"
       : reason
@@ -195,15 +210,21 @@ export class ContextInspectorStore extends Store<{
         : "Next message continues the current context";
   }
   get summaryReason() {
-    return this.status ? cakeChatSummaryReason(this.status, this.now) : undefined;
+    const reason = this.status ? cakeChatSummaryReason(this.status, this.now) : undefined;
+    return this.usesTopicMemory && reason === "cache-unknown" ? undefined : reason;
   }
   get activityLabel() {
+    if (this.usesTopicMemory) return undefined;
     return this.status?.activity === "summarizing"
       ? "Summarizing memory…"
       : this.status?.activity === "consolidating"
         ? "Consolidating memory…"
         : undefined;
   }
+  get usesTopicMemory() {
+    return isProjectChatSessionId(this.props.sessionId);
+  }
+
   get supportsCompaction() {
     return isCakeChatSessionId(this.props.sessionId);
   }
@@ -212,7 +233,7 @@ export class ContextInspectorStore extends Store<{
       this.supportsCompaction &&
       !this.props.isPending() &&
       !this.props.isBusy() &&
-      !this.status?.activity &&
+      !this.activityLabel &&
       !this.memoryPause &&
       !this.compacting
     );
@@ -395,7 +416,8 @@ export class ContextInspectorStore extends Store<{
   }
 
   async loadMemoryStatus() {
-    if (!this.open || !this.supportsCompaction || this.props.isPending()) return;
+    if (!this.open || !this.supportsCompaction || this.usesTopicMemory || this.props.isPending())
+      return;
     const generation = ++this.statusGeneration;
     const signal = AbortSignal.any([this.signal, this.controller?.signal ?? this.signal]);
     const current = () => this.open && generation === this.statusGeneration && !signal.aborted;

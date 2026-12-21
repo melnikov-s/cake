@@ -229,6 +229,10 @@ export interface CakeSessionRuntimeOptions {
   /** Durable calls this only for committed, consumed input, never send preparation or queued rows. */
   onCakeChatInputConsumed?(text: string, signal: AbortSignal): Promise<void>;
   cakeChatMemory?: CakeChatMemoryOptions;
+  projectChatPreferences?: () => Pick<
+    ReturnType<CakeChatMemoryOptions["preferences"]>,
+    "instructions" | "contextLimitTokens"
+  >;
   /** Owning Project Chat only: permission-checked originals in its linked Project Sessions. */
   projectTopicSources?: ProjectTopicSources;
   /** Replaces Pi's normal prompt and disables context-file loading for an isolated runtime. */

@@ -1,6 +1,8 @@
 import { expectPiProjection } from "../helpers/expectPiProjection";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { defineDoc } from "@earendil-works/pi-durable";
+import { ROOT_CONVERSATION_ID, defineDoc } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import * as projectCutover from "../../src/services/pi-durable/durable-project-memory-cutover";
 import { MEMORY_SUMMARY_ATTEMPTS } from "../../src/contracts/cake-chats/memory-blocker";
 import { durableArchiveRecallInstructions } from "../../src/services/pi-durable/durable-archive-recall";
 import { backendAgentTools } from "../../src/contracts/application/backend-agent-tools";
@@ -494,6 +496,11 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
             ],
             defaultPresetId: ids.first,
           })),
+        projectChatPreferences:
+          scope?.cakeChatMemory?.preferences ??
+          (() => ({
+            instructions: "Coordinate independent Project Sessions",
+          })),
         cakeChatMemory: scope?.cakeChatMemory ?? {
           preferences: () => ({
             memoryViewBytes: 4_000,
@@ -785,16 +792,15 @@ it("does not return a pre-settlement Project Chat snapshot after slow advisory a
   const openEngine = durableChatEngine.openDurableChatEngine;
   vi.spyOn(durableChatEngine, "openDurableChatEngine").mockImplementation(async (options) => {
     const engine = await openEngine(options);
-    return {
-      ...engine,
-      async contextStatus(model) {
-        if (delayedRead.getStore()) {
-          accountingStarted.resolve();
-          await releaseAccounting.promise;
-        }
-        return engine.contextStatus(model);
-      },
-    };
+    const contextStatus = engine.contextStatus;
+    vi.spyOn(engine, "contextStatus").mockImplementation(async (model) => {
+      if (delayedRead.getStore()) {
+        accountingStarted.resolve();
+        await releaseAccounting.promise;
+      }
+      return contextStatus(model);
+    });
+    return engine;
   });
   const f = await fixture();
   const { runtime } = await f.open(undefined, undefined, {
@@ -1111,7 +1117,9 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/overflow-project")])(
     );
     expect(f.requests).toHaveLength(3);
     expect(JSON.stringify(f.requests[2])).toContain("CURRENT_CORRELATED_INPUT");
-    expect(JSON.stringify(f.requests[2])).not.toContain("INTEGRATION_OVERFLOW_ORIGINAL");
+    expect(JSON.stringify(f.requests[2])).not.toContain(
+      "INTEGRATION_OVERFLOW_ORIGINAL ".repeat(100),
+    );
     const results = f.results.filter((result) => result.respondsToSessionId === "creator");
     expect(results).toHaveLength(1);
     expect(results[0]).toMatchObject({ text: "Recovered result", entryId: expect.any(String) });
@@ -1201,7 +1209,7 @@ it("caps diagnostic bodies across eight disposed permanent chat runtimes without
   expect(other.raw).toBe(JSON.stringify(body(7)));
 });
 
-it("isolates global and project originals, OptMem, requests and side-chat Harnesses across reopen", async () => {
+it("isolates global and project originals, requests and side-chat Harnesses across reopen", async () => {
   const f = await fixture();
   const scopes = [
     { sessionId: CAKE_CHAT_SESSION_ID, sessionDir: f.sessionDir },
@@ -2122,6 +2130,7 @@ it("publishes repair and ordinary compaction status without rereading a complete
   const openEngine = durableChatEngine.openDurableChatEngine;
   let legacyEngine: Awaited<ReturnType<typeof openEngine>> | undefined;
   vi.spyOn(durableChatEngine, "openDurableChatEngine").mockImplementationOnce(async (options) => {
+    if (!options.memory) throw new Error("Expected global summary memory");
     legacyEngine = await openEngine({
       ...options,
       memory: {
@@ -2235,9 +2244,13 @@ it("executes the production memory_repair tool for a degraded range written by a
   const openEngine = durableChatEngine.openDurableChatEngine;
   const legacy = vi
     .spyOn(durableChatEngine, "openDurableChatEngine")
-    .mockImplementationOnce((options) =>
-      openEngine({ ...options, memory: { ...options.memory, strictSummaryFailures: false } }),
-    );
+    .mockImplementationOnce((options) => {
+      if (!options.memory) throw new Error("Expected global summary memory");
+      return openEngine({
+        ...options,
+        memory: { ...options.memory, strictSummaryFailures: false },
+      });
+    });
   f.summarize.mockResolvedValue("");
   const first = await f.open();
   await first.runtime.prompt("RECOVER_ORIGINAL ".repeat(100), "prompt", [], true, ids.first);
@@ -2282,146 +2295,408 @@ it("executes the production memory_repair tool for a degraded range written by a
   expect(f.summarize).toHaveBeenCalledTimes(MEMORY_SUMMARY_ATTEMPTS + 1);
 });
 
-it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/blocked-project")])(
-  "keeps %s sendable after an idle memory failure with headroom and backfills it later",
-  async (sessionId) => {
-    const f = await fixture();
-    let model = "fixture/unavailable";
-    const summarize = vi.fn<NonNullable<CakeSessionRuntimeSetup["cakeChatMemory"]>["summarize"]>(
-      async ({ onModel }) => {
-        onModel?.(model);
-        if (model === "fixture/unavailable")
-          throw new Error("private credential and provider details");
-        return "Recovered the original decision";
-      },
-    );
-    const scope = {
-      sessionId,
-      cakeChatMemory: {
-        preferences: () => ({ memoryViewBytes: 4_000, instructions: "" }),
-        summarize,
-      },
-    };
-    const first = await f.open(undefined, undefined, scope);
-    const original = "IDLE_FAILURE_ORIGINAL ".repeat(100);
-    await first.runtime.prompt(original, "prompt", [], false, ids.first);
-    const notice = (
-      await f.waitUsage(first.runtime, (usage) => Boolean(usage.cakeChatMemoryNotice))
-    ).cakeChatMemoryNotice;
-    // The user sees a short excerpt of the provider's message (7eee4ce85). It stays in this
-    // notice: never in the transcript, nor in anything sent to a model.
-    const excerpt = "private credential and provider details";
-    expect(notice).toEqual({ id: 0, n: 1, reason: "completion-failed", model, error: excerpt });
-    expect((await first.runtime.snapshot()).usage?.cakeChatMemoryPause).toBeUndefined();
-    await first.close();
-    const reopened = await f.open(undefined, undefined, scope);
-    const snapshot = await reopened.runtime.snapshot();
-    expect(snapshot.usage?.cakeChatMemoryNotice).toEqual(notice);
-    expect(snapshot.usage?.cakeChatMemoryPause).toBeUndefined();
-    expect(
-      JSON.stringify({
-        ...snapshot,
-        usage: { ...snapshot.usage, cakeChatMemoryNotice: undefined },
-      }),
-    ).not.toContain("private credential");
-    await reopened.runtime.assertMemoryReady?.();
-    expect(summarize).toHaveBeenCalledTimes(1); // No provider replay on boot/admission.
-    // The chat answers with the unsummarized original still in context.
-    await reopened.runtime.prompt("Next answer", "prompt", [], false, ids.second);
-    expect(f.requests).toHaveLength(2);
-    expect(JSON.stringify(f.requests[1]?.messages)).toContain(original);
-    model = "fixture/available";
-    await reopened.runtime.prompt("Backfill now", "prompt", [], false, ids.third);
-    await f.waitUsage(reopened.runtime, (usage) => !usage.cakeChatMemoryNotice);
-    expect(summarize.mock.calls.length).toBeGreaterThan(1);
-    expect(JSON.stringify([f.requests, summarize.mock.calls])).not.toContain("private credential");
-  },
-);
-
-it("reopens a required foreground blocker and continues the same original input once recovered", async () => {
+it("keeps Global Cake Chat sendable after an idle memory failure with headroom and backfills it later", async () => {
   const f = await fixture();
-  const started = Promise.withResolvers<AbortSignal>();
-  let contextLimitTokens = 300_000;
-  let model = "fixture/offline";
-  const summaries: string[] = [];
-  const summaryModels: string[] = [];
+  let model = "fixture/unavailable";
+  const summarize = vi.fn<NonNullable<CakeSessionRuntimeSetup["cakeChatMemory"]>["summarize"]>(
+    async ({ onModel }) => {
+      onModel?.(model);
+      if (model === "fixture/unavailable")
+        throw new Error("private credential and provider details");
+      return "Recovered the original decision";
+    },
+  );
   const scope = {
     cakeChatMemory: {
-      preferences: () => ({ memoryViewBytes: 4_000, contextLimitTokens, instructions: "" }),
-      summarize: async ({
-        signal,
-        onModel,
-        context,
-      }: Parameters<NonNullable<CakeSessionRuntimeSetup["cakeChatMemory"]>["summarize"]>[0]) => {
-        onModel?.(model);
-        summaryModels.push(model);
-        summaries.push(context);
-        if (summaries.length === 1) {
-          started.resolve(signal);
-          return new Promise<string>(() => undefined);
-        }
-        if (model === "fixture/offline") return "";
-        return "Recovered important prior history";
-      },
+      preferences: () => ({ memoryViewBytes: 4_000, instructions: "" }),
+      summarize,
     },
   };
   const first = await f.open(undefined, undefined, scope);
-  const original = "FOREGROUND_ORIGINAL ".repeat(800);
+  const original = "IDLE_FAILURE_ORIGINAL ".repeat(100);
   await first.runtime.prompt(original, "prompt", [], false, ids.first);
-  const signal = await started.promise;
-  const before = (await first.runtime.snapshot()).usage?.cakeChatContext;
-  if (!before) throw new Error("Missing context accounting");
-  contextLimitTokens = before.systemTokens + 1_000;
-  expect(contextLimitTokens).toBeLessThan(before.totalTokens);
-  const pending = "Original pending question, including Ω";
-  await expect(first.runtime.prompt(pending, "prompt", [], false, ids.second)).rejects.toThrow(
-    "Chat is paused",
-  );
-  expect(signal.aborted).toBe(true);
-  expect(f.requests).toHaveLength(1);
-  const failed = await first.runtime.snapshot();
-  expect(failed.usage?.cakeChatMemoryPause).toMatchObject({
-    failure: { reason: "empty-summary", model },
-    fit: { limitTokens: contextLimitTokens, recovery: { kind: "prune-drop" } },
-  });
-  expect(failed.usage?.cakeChatMemoryPause?.fit?.totalTokens).toBeGreaterThan(contextLimitTokens);
-  expect(failed.usage?.cakeChatContext?.lastSummary).toEqual(before.lastSummary);
-  expect(failed.usage?.cakeChatContext?.messageTokens).toBeGreaterThanOrEqual(before.messageTokens);
+  const notice = (
+    await f.waitUsage(first.runtime, (usage) => Boolean(usage.cakeChatMemoryNotice))
+  ).cakeChatMemoryNotice;
+  // The user sees a short excerpt of the provider's message (7eee4ce85). It stays in this
+  // notice: never in the transcript, nor in anything sent to a model.
+  const excerpt = "private credential and provider details";
+  expect(notice).toEqual({ id: 0, n: 1, reason: "completion-failed", model, error: excerpt });
+  expect((await first.runtime.snapshot()).usage?.cakeChatMemoryPause).toBeUndefined();
   await first.close();
   const reopened = await f.open(undefined, undefined, scope);
-  await reopened.runtime.retryMemory?.();
-  expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryPause?.failure.reason).toBe(
-    "empty-summary",
-  );
-  expect(f.requests).toHaveLength(1);
-  // The summarization model chosen in the banner is the live preference Retry reads.
-  model = "fixture/new-summarizer";
-  const attemptsBeforeRetry = summaryModels.length;
-  await reopened.runtime.retryMemory?.();
-  expect(summaryModels.slice(attemptsBeforeRetry)).toEqual(
-    expect.arrayContaining(["fixture/new-summarizer"]),
-  );
-  expect(new Set(summaryModels.slice(attemptsBeforeRetry))).toEqual(
-    new Set(["fixture/new-summarizer"]),
-  );
-  const result = await f.waitSnapshot(
-    reopened.runtime,
-    (snapshot) =>
-      !snapshot.streaming &&
-      snapshot.parts.filter((part) => part.kind === "text" && part.role === "assistant").length ===
-        2,
-  );
-  expect(result.usage?.cakeChatMemoryPause).toBeUndefined();
-  expect(result.usage?.cakeChatContext?.lastSummary?.reason).toBe("limit");
+  const snapshot = await reopened.runtime.snapshot();
+  expect(snapshot.usage?.cakeChatMemoryNotice).toEqual(notice);
+  expect(snapshot.usage?.cakeChatMemoryPause).toBeUndefined();
   expect(
-    result.parts.filter(
-      (part) => part.kind === "text" && part.role === "user" && part.text === pending,
-    ),
-  ).toHaveLength(1);
+    JSON.stringify({
+      ...snapshot,
+      usage: { ...snapshot.usage, cakeChatMemoryNotice: undefined },
+    }),
+  ).not.toContain("private credential");
+  await reopened.runtime.assertMemoryReady?.();
+  expect(summarize).toHaveBeenCalledTimes(1); // No provider replay on boot/admission.
+  // The chat answers with the unsummarized original still in context.
+  await reopened.runtime.prompt("Next answer", "prompt", [], false, ids.second);
   expect(f.requests).toHaveLength(2);
-  expect(JSON.stringify(f.requests[1]?.messages)).toContain("Recovered important prior history");
-  expect(JSON.stringify(f.requests[1]?.messages)).toContain(pending);
+  expect(JSON.stringify(f.requests[1]?.messages)).toContain(original);
+  model = "fixture/available";
+  await reopened.runtime.prompt("Backfill now", "prompt", [], false, ids.third);
+  await f.waitUsage(reopened.runtime, (usage) => !usage.cakeChatMemoryNotice);
+  expect(summarize.mock.calls.length).toBeGreaterThan(1);
+  expect(JSON.stringify([f.requests, summarize.mock.calls])).not.toContain("private credential");
 });
+
+it.each([false, true])(
+  "reopens a required foreground blocker (Project Chat cutover: %s)",
+  async (cutover) => {
+    const f = await fixture();
+    const started = Promise.withResolvers<AbortSignal>();
+    let contextLimitTokens = 300_000;
+    let model = "fixture/offline";
+    const summaries: string[] = [];
+    const summaryModels: string[] = [];
+    const scope = {
+      cakeChatMemory: {
+        preferences: () => ({ memoryViewBytes: 4_000, contextLimitTokens, instructions: "" }),
+        summarize: async ({
+          signal,
+          onModel,
+          context,
+        }: Parameters<NonNullable<CakeSessionRuntimeSetup["cakeChatMemory"]>["summarize"]>[0]) => {
+          onModel?.(model);
+          summaryModels.push(model);
+          summaries.push(context);
+          if (summaries.length === 1) {
+            started.resolve(signal);
+            return new Promise<string>(() => undefined);
+          }
+          if (model === "fixture/offline") return "";
+          return "Recovered important prior history";
+        },
+      },
+    };
+    const first = await f.open(undefined, undefined, scope);
+    const original = "FOREGROUND_ORIGINAL ".repeat(800);
+    await first.runtime.prompt(original, "prompt", [], false, ids.first);
+    const signal = await started.promise;
+    const before = (await first.runtime.snapshot()).usage?.cakeChatContext;
+    if (!before) throw new Error("Missing context accounting");
+    contextLimitTokens = before.systemTokens + 1_000;
+    expect(contextLimitTokens).toBeLessThan(before.totalTokens);
+    const pending = "Original pending question, including Ω";
+    await expect(first.runtime.prompt(pending, "prompt", [], false, ids.second)).rejects.toThrow(
+      "Chat is paused",
+    );
+    expect(signal.aborted).toBe(true);
+    expect(f.requests).toHaveLength(1);
+    const failed = await first.runtime.snapshot();
+    expect(failed.usage?.cakeChatMemoryPause).toMatchObject({
+      failure: { reason: "empty-summary", model },
+      fit: { limitTokens: contextLimitTokens, recovery: { kind: "prune-drop" } },
+    });
+    expect(failed.usage?.cakeChatMemoryPause?.fit?.totalTokens).toBeGreaterThan(contextLimitTokens);
+    expect(failed.usage?.cakeChatContext?.lastSummary).toEqual(before.lastSummary);
+    expect(failed.usage?.cakeChatContext?.messageTokens).toBeGreaterThanOrEqual(
+      before.messageTokens,
+    );
+    await first.close();
+    if (cutover) {
+      const obsoleteSummarizer = vi.fn(async () => {
+        throw new Error("must not summarize");
+      });
+      const reopened = await f.open(undefined, undefined, {
+        ...scope,
+        sessionId: projectChatSessionId(f.directory),
+        cakeChatMemory: { ...scope.cakeChatMemory, summarize: obsoleteSummarizer },
+      });
+      const snapshot = await reopened.runtime.snapshot();
+      expect(snapshot.usage?.cakeChatMemoryPause).toBeUndefined();
+      expect(snapshot.usage?.cakeChatMemoryNotice).toBeUndefined();
+      expect(reopened.runtime.retryMemory).toBeUndefined();
+      expect(reopened.runtime.memoryHeal).toBeUndefined();
+      expect(reopened.runtime.trimMemoryContext).toBeUndefined();
+      contextLimitTokens = before.systemTokens + 3_000;
+      const request = f.requests.length + 1;
+      f.answer((index) =>
+        index === request
+          ? durableAnswer("", [
+              {
+                type: "toolCall",
+                id: "paused-archive",
+                name: "archive_search",
+                arguments: { query: pending },
+              },
+            ])
+          : durableAnswer("Found the old pending question."),
+      );
+      await reopened.runtime.prompt(
+        "Find the old pending question in the archive",
+        "prompt",
+        [],
+        false,
+        ids.third,
+      );
+      const sent = JSON.stringify(f.requests.at(-1)?.messages);
+      expect(sent).toContain(pending);
+      expect(
+        f.requests
+          .at(-1)
+          ?.messages.some(
+            (message) =>
+              message.role === "user" &&
+              typeof message.content === "string" &&
+              message.content.includes("<legacy-project-recall>"),
+          ),
+      ).toBe(false);
+      expect((await reopened.runtime.snapshot()).usage?.cakeChatContext?.lastSummary?.reason).toBe(
+        "topic-cutover",
+      );
+      await reopened.close();
+      expect(obsoleteSummarizer).not.toHaveBeenCalled();
+      return;
+    }
+    const reopened = await f.open(undefined, undefined, scope);
+    await reopened.runtime.retryMemory?.();
+    expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryPause?.failure.reason).toBe(
+      "empty-summary",
+    );
+    expect(f.requests).toHaveLength(1);
+    // The summarization model chosen in the banner is the live preference Retry reads.
+    model = "fixture/new-summarizer";
+    const attemptsBeforeRetry = summaryModels.length;
+    await reopened.runtime.retryMemory?.();
+    expect(summaryModels.slice(attemptsBeforeRetry)).toEqual(
+      expect.arrayContaining(["fixture/new-summarizer"]),
+    );
+    expect(new Set(summaryModels.slice(attemptsBeforeRetry))).toEqual(
+      new Set(["fixture/new-summarizer"]),
+    );
+    const result = await f.waitSnapshot(
+      reopened.runtime,
+      (snapshot) =>
+        !snapshot.streaming &&
+        snapshot.parts.filter((part) => part.kind === "text" && part.role === "assistant")
+          .length === 2,
+    );
+    expect(result.usage?.cakeChatMemoryPause).toBeUndefined();
+    expect(result.usage?.cakeChatContext?.lastSummary?.reason).toBe("limit");
+    expect(
+      result.parts.filter(
+        (part) => part.kind === "text" && part.role === "user" && part.text === pending,
+      ),
+    ).toHaveLength(1);
+    expect(f.requests).toHaveLength(2);
+    expect(JSON.stringify(f.requests[1]?.messages)).toContain("Recovered important prior history");
+    expect(JSON.stringify(f.requests[1]?.messages)).toContain(pending);
+  },
+);
+
+async function storedRootEntries(database: string) {
+  const storage = await openNodeSqliteStorage(database);
+  try {
+    const page = await storage.scanEntries(
+      { conversationId: ROOT_CONVERSATION_ID, order: "ascending" },
+      200,
+      undefined,
+      BACKGROUND_CONTEXT,
+    );
+    expect(page.next).toBeUndefined();
+    return page.items;
+  } finally {
+    await storage.close(BACKGROUND_CONTEXT);
+  }
+}
+
+it.each(["advertised", "index-only", "unreadable", "manual reset"] as const)(
+  "cuts over existing Project Chat once with %s legacy summaries",
+  async (source) => {
+    const f = await fixture();
+    f.warmCache();
+    const readLeads = vi.spyOn(projectCutover, "readLegacyProjectLeads");
+    if (source === "unreadable")
+      readLeads.mockRejectedValueOnce(new Error("fixture legacy read failed"));
+    let legacyEngine:
+      | Awaited<ReturnType<typeof durableChatEngine.openDurableChatEngine>>
+      | undefined;
+    const openEngine = durableChatEngine.openDurableChatEngine;
+    vi.spyOn(durableChatEngine, "openDurableChatEngine").mockImplementationOnce(async (options) => {
+      const engine = await openEngine(options);
+      legacyEngine = engine;
+      return engine;
+    });
+    // Global Cake Chat is the production writer of the same legacy schema and handoff.
+    // Seed it in an isolated database, then open that database as an existing Project Chat.
+    const path = join(f.directory, "pre-topic-project");
+    let contextLimitTokens = 40_000;
+    const preferences = () => ({ memoryViewBytes: 2_400, instructions: "", contextLimitTokens });
+    const legacySummary = `Cinder routing leads for archive lookup. ${"summary-only wording ".repeat(22)}`;
+    const legacy = await f.open(undefined, undefined, {
+      sessionDir: path,
+      cakeChatMemory: { preferences, summarize: async () => legacySummary },
+    });
+    const original = `Old untagged Cinder port 4417. ${"Long original, not summary prose. ".repeat(130).trimEnd()}`;
+    const oldReply = "Exact old answer: Cinder port is 4417.";
+    f.answer(() => durableAnswer(oldReply));
+    await legacy.runtime.prompt(original, "prompt", []);
+    const entryId = entryOf(await legacy.runtime.snapshot(), original);
+    await legacy.runtime.prompt("File this Cinder handoff", "prompt", []);
+    await legacy.runtime.prompt("Finish the old Cinder notes", "prompt", []);
+    if (source === "index-only") {
+      if (!legacyEngine) throw new Error("Missing legacy engine");
+      expect((await legacyEngine.index(new AbortController().signal)).text).toContain(
+        "Cinder routing leads",
+      );
+    } else await legacy.runtime.compactMemory?.();
+    const database = legacy.runtime.sessionFile;
+    await legacy.close();
+    const before = await storedRootEntries(database);
+    const legacyNodes = before.filter(({ kind }) => kind === "cake.chat-memory-node/v1");
+    expect(legacyNodes.length).toBeGreaterThan(0);
+    expect(JSON.stringify(legacyNodes)).toContain("Cinder routing leads");
+
+    const sessionId = projectChatSessionId(f.directory);
+    const summarize = vi.fn(async () => {
+      throw new Error("must not run retired summary work");
+    });
+    const scope = { sessionId, sessionDir: path, cakeChatMemory: { preferences, summarize } };
+    const first = await f.open(undefined, undefined, scope);
+    expect(readLeads).not.toHaveBeenCalled();
+    if (source === "advertised") {
+      contextLimitTokens = 1;
+      const requests = f.requests.length;
+      await expect(
+        first.runtime.prompt("This cannot fit", "prompt", [], false, ids.third),
+      ).rejects.toThrow(/system prompt/i);
+      expect(f.requests).toHaveLength(requests);
+      expect(readLeads).not.toHaveBeenCalled();
+      contextLimitTokens = 40_000;
+    }
+    if (source === "manual reset") {
+      await first.runtime.compactMemory?.();
+      expect(readLeads).toHaveBeenCalledTimes(1);
+    }
+    const entered = Promise.withResolvers<void>();
+    const input = "Continue our Cinder routing discussion";
+    f.answer(() => {
+      entered.resolve();
+      return durableAnswer("Settled after reopen");
+    });
+    f.hold(true);
+    const detached = first.runtime
+      .prompt(input, "prompt", [], false, ids.first)
+      .catch((error: unknown) => error);
+    await entered.promise;
+    const firstRequest = f.requests.at(-1)!;
+    const leads = (messages: readonly Context["messages"][number][]) =>
+      messages.flatMap((message) =>
+        message.role === "user" && typeof message.content === "string"
+          ? [
+              ...message.content.matchAll(
+                /<legacy-project-recall>\n([^\n]*)\n<\/legacy-project-recall>/g,
+              ),
+            ].map((match) => match[1])
+          : [],
+      );
+    const capsule = leads(firstRequest.messages);
+    if (source === "unreadable") expect(capsule).toEqual([]);
+    else {
+      expect(capsule).toHaveLength(1);
+      const imported = JSON.parse(capsule[0]!);
+      expect(imported).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ text: expect.stringContaining("Cinder routing leads") }),
+        ]),
+      );
+      expect(imported.length).toBeLessThanOrEqual(4);
+      expect(imported.every(({ text }: { text: string }) => text.length <= 300)).toBe(true);
+    }
+    expect(JSON.stringify(firstRequest.messages)).not.toContain("<chat>\\n");
+    expect(getSystemMessageText(getCurrentSystemMessage(firstRequest.messages)!)).not.toMatch(
+      /\bzoom\b/i,
+    );
+    expect(topicDirectory(firstRequest.messages).flatMap(({ active }) => active ?? [])).toEqual([]);
+    await first.close();
+    expect(await detached).toBeInstanceOf(TurnDetachedError);
+
+    f.hold(false);
+    const reopened = await f.open(undefined, undefined, scope);
+    await reopened.runtime.prompt(input, "prompt", [], false, ids.first);
+    expect(leads(f.requests.at(-1)!.messages)).toEqual(capsule);
+    expect(readLeads).toHaveBeenCalledTimes(1);
+    expect((await reopened.runtime.snapshot()).usage?.cakeChatContext?.lastSummary?.reason).toBe(
+      source === "manual reset" ? "manual" : "topic-cutover",
+    );
+    await reopened.runtime.compactMemory?.();
+    const next = f.requests.length + 1;
+    f.answer((index) =>
+      index === next
+        ? durableAnswer("", [
+            {
+              type: "toolCall",
+              id: "old-search",
+              name: "archive_search",
+              arguments: { query: "Old untagged Cinder port 4417", role: "user" },
+            },
+            {
+              type: "toolCall",
+              id: "old-read",
+              name: "archive_read",
+              arguments: { entryId: Number(entryId) },
+            },
+            {
+              type: "toolCall",
+              id: "no-synthetic",
+              name: "archive_search",
+              arguments: { query: "summary-only wording", role: "user" },
+            },
+          ])
+        : durableAnswer("Verified in the original."),
+    );
+    await reopened.runtime.prompt("Verify the Cinder port in the original", "prompt", []);
+    const request = f.requests.at(-1)!;
+    expect(leads(request.messages)).toEqual([]);
+    const results = Object.fromEntries(
+      request.messages.flatMap((message) =>
+        message.role === "toolResult"
+          ? [
+              [
+                message.toolCallId,
+                JSON.parse(
+                  message.content
+                    .filter((block) => block.type === "text")
+                    .map((block) => block.text)
+                    .join(""),
+                ),
+              ],
+            ]
+          : [],
+      ),
+    );
+    expect(results["old-search"].matches).toEqual([
+      expect.objectContaining({
+        entryId: Number(entryId),
+        ref: messageReference(sessionId, entryId),
+      }),
+    ]);
+    expect(results["old-read"]).toMatchObject({
+      entryId: Number(entryId),
+      text: original.slice(0, 4_000),
+      nextOffset: 4_000,
+    });
+    expect(results["no-synthetic"].matches).toEqual([]);
+    await reopened.close();
+    const after = await storedRootEntries(database);
+    const originals = before.filter(({ kind }) =>
+      ["pi.user", "pi.assistant", "pi.tool-result"].includes(kind),
+    );
+    expect(after.filter(({ id }) => originals.some((entry) => entry.id === id))).toEqual(originals);
+    expect(after.filter(({ kind }) => kind === "cake.chat-memory-node/v1")).toEqual(legacyNodes);
+    expect(after.flatMap(({ model }) => leads(model ?? []))).toEqual(capsule);
+    expect(summarize).not.toHaveBeenCalled();
+    expect(readLeads).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("uses production SQLite, existing credentials and exact originals across reopen", async () => {
   const f = await fixture();
@@ -3210,7 +3485,14 @@ it.each(["global", "project"] as const)(
               name: "cake",
               arguments: { command: "sessions.list", input: {} },
             },
-            { type: "toolCall", id: "zoom", name: "zoom", arguments: { id: 0, n: 1 } },
+            scope === "global"
+              ? { type: "toolCall", id: "recall", name: "zoom", arguments: { id: 0, n: 1 } }
+              : {
+                  type: "toolCall",
+                  id: "recall",
+                  name: "archive_search",
+                  arguments: { query: "Seed original evidence" },
+                },
           ])
         : durableAnswer("Done"),
     );
@@ -3222,7 +3504,7 @@ it.each(["global", "project"] as const)(
           }
         : undefined;
     const first = await f.open(control, undefined, location);
-    await first.runtime.prompt("Seed zoom originals", "prompt", [], false, ids.second);
+    await first.runtime.prompt("Seed original evidence", "prompt", [], false, ids.second);
     f.hold(true);
     const pending = first.runtime.prompt("Check sessions", "prompt", [], false, ids.first);
     await Effect.runPromise(Deferred.await(f.started));
@@ -3241,7 +3523,7 @@ it.each(["global", "project"] as const)(
     expect(tools(blocked)).toMatchObject([
       { id: "tool-parity", state: "running", startedAt: expect.any(Number) },
       { id: "tool-audit", state: "running", startedAt: null },
-      { id: "tool-zoom", state: "running", startedAt: null },
+      { id: "tool-recall", state: "running", startedAt: null },
     ]);
     expect(call).toBe(1);
     Effect.runSync(Deferred.succeed(release[0]!, undefined));
@@ -3324,7 +3606,9 @@ it("keeps the Project Chat topic directory append-only between resets and recall
       ),
   );
   let externalAccessible = true;
-  let summariesReady = false;
+  const summarize = vi.fn(async () => {
+    throw new Error("Project Chat never summarizes");
+  });
   let limit = 40_000;
   const scope = {
     sessionId: projectChatSessionId(f.directory),
@@ -3336,12 +3620,7 @@ it("keeps the Project Chat topic directory append-only between resets and recall
     },
     cakeChatMemory: {
       preferences: () => ({ instructions: "", memoryViewBytes: 1_200, contextLimitTokens: limit }),
-      summarize: async (input: { context: string }) => {
-        if (!summariesReady) throw new MemorySummaryError({ reason: "completion-skipped" });
-        return input.context.includes("17 minutes")
-          ? "Borealis rollback grace window is 17 minutes."
-          : "Project discussion; open original ranges for particulars.";
-      },
+      summarize,
     },
   };
   let chat = await f.open(undefined, undefined, scope);
@@ -3413,8 +3692,17 @@ it("keeps the Project Chat topic directory append-only between resets and recall
       "topics_search",
       "topic_link",
       "topic_set_state",
-      "zoom",
+      "archive_search",
+      "archive_read",
     ]),
+  );
+  expect(
+    discovery
+      ?.map((tool) => tool.name)
+      .filter((name) => ["zoom", "date", "memory_repair"].includes(name)),
+  ).toEqual([]);
+  expect(getSystemMessageText(getCurrentSystemMessage(f.requests[0]!.messages)!)).not.toMatch(
+    /\bzoom\b/i,
   );
   const first = await chat.runtime.snapshot();
   const firstId = entryOf(first, borealis);
@@ -3504,11 +3792,10 @@ it("keeps the Project Chat topic directory append-only between resets and recall
     ),
   ).toBe(false);
   limit = 40_000;
-  summariesReady = true;
-  // Produce the existing OptMem view from the same history, before the benchmark
-  // search calls can inject any answer or linked-session body into Project Chat.
-  await chat.runtime.compactMemory?.();
-  const benchmarkRequestIndex = f.requests.length;
+  await expect(chat.runtime.compact("Generate a summary")).rejects.toThrow(
+    "without summarization instructions",
+  );
+  await chat.runtime.compact();
   const recalled = await tools("Check the recorded details", [
     ...questions.map(({ id, topicId, query }) =>
       call("topics_search", id, topicId ? { query, topicId } : { query }),
@@ -3534,21 +3821,21 @@ it("keeps the Project Chat topic directory append-only between resets and recall
     ref: externalRef,
     topicIds: [topicA, topicB],
   });
-  // Same questions and corpus: compare the existing OptMem envelope with top-1
-  // FTS evidence, not autonomous model tool selection or Zoom traversal.
-  const optMem = f.requests[benchmarkRequestIndex]!.messages.flatMap((message) =>
-    message.role === "user" && typeof message.content === "string"
-      ? [/<chat>\n([\s\S]*?)\n<\/chat>/.exec(message.content)?.[1] ?? ""]
-      : [],
-  ).join("\n");
-  const scores = questions.map(({ id, answer }) => ({
-    id,
-    optMemInline: optMem.includes(answer),
-    bm25Top1: JSON.parse(recalled[id] ?? "").passages[0]?.text.includes(answer) ?? false,
-  }));
-  expect(scores.map(({ bm25Top1 }) => bm25Top1)).toEqual([true, true, true, false]);
-  expect(scores.map(({ optMemInline }) => optMemInline)).toEqual([true, true, false, false]);
-  console.info("Project topic fixture recall (same questions)", scores);
+  const matches = questions.map(({ id, answer }) =>
+    JSON.parse(recalled[id] ?? "").passages.some((passage: { text: string }) =>
+      passage.text.includes(answer),
+    ),
+  );
+  expect(matches).toEqual([true, true, true, false]);
+  const ranked = JSON.parse(recalled.borealis ?? "").passages;
+  expect(ranked[0].text).toContain("17 minutes");
+  expect(ranked.length).toBeGreaterThan(1);
+  expect(new Set(ranked.map(({ ref }: { ref: string }) => ref)).size).toBe(ranked.length);
+
+  await send(
+    "Correction: make it 23 minutes, not 17.",
+    prefix({}, "Confirmed: the earlier figure is superseded."),
+  );
 
   const state = await tools("Explicitly reopen Borealis", [
     call("topic_set_state", "reopen", { topicId: topicA, state: "active" }),
@@ -3565,18 +3852,30 @@ it("keeps the Project Chat topic directory append-only between resets and recall
     call("topics_list", "list", {}),
     call("topics_search", "shared", { topicId: topicB, query: "Caldera adapter timeout" }),
     call("topics_search", "noncontiguous", { topicId: topicA, query: "Recalled originals" }),
+    call("topics_search", "borealis-after-correction", {
+      topicId: topicA,
+      query: "Borealis rollback grace window",
+    }),
     call("topic_history", "ordered", { topicId: topicA, sessionId: scope.sessionId }),
   ]);
   expect(JSON.parse(replayed.list ?? "").topics).toHaveLength(2);
   expect(replayed.shared).toContain(externalRef);
   expect(replayed.noncontiguous).toContain("Recalled the originals.");
+  // The old wording still ranks first; history is the evidence of the later correction.
+  expect(JSON.parse(replayed["borealis-after-correction"] ?? "").passages[0].text).toContain(
+    "17 minutes",
+  );
   const ordered = JSON.parse(replayed.ordered ?? "").passages;
   expect(ordered.map(({ role }: { role: string }) => role)).toEqual([
     "user",
     "assistant",
     "user",
     "assistant",
+    "user",
+    "assistant",
   ]);
+  expect(ordered.at(-2).text).toBe("Correction: make it 23 minutes, not 17.");
+  expect(ordered.at(-1).text).toContain("superseded");
   expect(ordered[0].entryId).toBe(firstId);
   expect(ordered[1].text).toContain("17 minutes");
   expect(ordered[2].text).toBe("Return to Borealis");
@@ -3656,6 +3955,26 @@ it("keeps the Project Chat topic directory append-only between resets and recall
   ]);
   expect(JSON.parse(another["list-other"] ?? "").topics).toEqual([]);
   expect(JSON.parse(another["search-other"] ?? "").passages).toEqual([]);
+  await chat.close();
+  expect(summarize).not.toHaveBeenCalled();
+  const freshStorage = await openNodeSqliteStorage(chat.runtime.sessionFile);
+  try {
+    expect(
+      await freshStorage.findDocument(
+        {
+          kind: "cake.chat-memory-state",
+          scope: {
+            kind: "conversation",
+            conversationId: ROOT_CONVERSATION_ID,
+          },
+        },
+        "current",
+        BACKGROUND_CONTEXT,
+      ),
+    ).toBeUndefined();
+  } finally {
+    await freshStorage.close(BACKGROUND_CONTEXT);
+  }
 });
 
 it("shows all 50 active topics without a lookup and recovers partial coverage across warm turns and restart", async () => {

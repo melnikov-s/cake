@@ -25,6 +25,8 @@ export const ContextInspector = observer(function ContextInspector({
   const activeTokens = status?.totalTokens;
   const headerTokens = activeTokens ?? store.estimatedTokens;
   const summary = status?.lastSummary;
+  const topicMemory = store.usesTopicMemory;
+  const resetLabel = topicMemory ? "Reset context" : "Compact now";
   const statistics: [string, string][] = status
     ? [
         ["Active", status.totalTokens.toLocaleString()],
@@ -48,14 +50,14 @@ export const ContextInspector = observer(function ContextInspector({
   if (summary) {
     statistics.push(
       [
-        "Last memory update",
+        topicMemory ? "Last context reset" : "Last memory update",
         new Date(summary.completedAt).toLocaleString(undefined, {
           dateStyle: "short",
           timeStyle: "short",
         }),
       ],
       [
-        "Memory change",
+        topicMemory ? "Context change" : "Memory change",
         `${summary.beforeTokens.toLocaleString()} → ${summary.afterTokens.toLocaleString()}`,
       ],
       ["Update reason", summaryReasonText[summary.reason][0]],
@@ -126,7 +128,7 @@ export const ContextInspector = observer(function ContextInspector({
                     disabled={!store.canCompact}
                     onClick={() => void store.compact()}
                   >
-                    {store.compacting ? "Compacting…" : "Compact now"}
+                    {store.compacting ? (topicMemory ? "Resetting…" : "Compacting…") : resetLabel}
                   </Button>
                 )}
                 <IconButton
@@ -145,7 +147,9 @@ export const ContextInspector = observer(function ContextInspector({
               className="min-h-0 space-y-3 overflow-auto px-4 py-3"
               key={store.loading ? "loading" : "content"}
             >
-              {store.compacting && <LoadingSpinner label="Compacting memory" />}
+              {store.compacting && (
+                <LoadingSpinner label={topicMemory ? "Resetting context" : "Compacting memory"} />
+              )}
               {store.compactionError && (
                 <Callout variant="error" role="alert">
                   {store.compactionError}
@@ -153,7 +157,7 @@ export const ContextInspector = observer(function ContextInspector({
               )}
               {store.compactionComplete && (
                 <p role="status" className="px-1 text-xs font-medium text-muted-foreground">
-                  Compaction complete.
+                  {topicMemory ? "Context reset." : "Compaction complete."}
                 </p>
               )}
               {status && (
@@ -192,16 +196,20 @@ export const ContextInspector = observer(function ContextInspector({
                       data-slot="update-reason"
                       className="mt-1.5 px-1 text-xs leading-snug text-muted-foreground"
                     >
-                      <span className="text-foreground">Why memory was last rewritten:</span>{" "}
+                      <span className="text-foreground">
+                        {topicMemory ? "Why context was reset:" : "Why memory was last rewritten:"}
+                      </span>{" "}
                       {summaryReasonText[summary.reason][1]}
                     </p>
                   )}
                 </div>
               )}
               {/* Before the first memory handoff there is no Memory section to hold it. */}
-              {!store.loading && !store.sources.some((node) => node.id === "memory") && (
-                <ContextMemoryStatus store={store} />
-              )}
+              {!topicMemory &&
+                !store.loading &&
+                !store.sources.some((node) => node.id === "memory") && (
+                  <ContextMemoryStatus store={store} />
+                )}
               {store.loading && <LoadingSpinner label="Loading context" />}
               {store.error && (
                 <Callout variant="error" role="alert">

@@ -62,7 +62,7 @@ const ChatMemoryState = Schema.Struct({
   ),
 });
 interface ChatMemoryState extends Schema.Schema.Type<typeof ChatMemoryState> {}
-const StateDoc = defineDoc<ChatMemoryState>({
+export const ChatMemoryStateDoc = defineDoc<ChatMemoryState>({
   kind: "cake.chat-memory-state",
   version: 6,
   scope: "conversation",
@@ -83,7 +83,7 @@ const StateDoc = defineDoc<ChatMemoryState>({
 });
 // Immutable nodes use indexed entry reads, not document families: Durable retains loaded
 // document trackers for its lifetime. Only StateDoc (bounded views/DAG + logarithmic forest) is live.
-const NodeEntry = defineEntry<MemoryNode>("cake.chat-memory-node/v1");
+export const ChatMemoryNodeEntry = defineEntry<MemoryNode>("cake.chat-memory-node/v1");
 /** One main-process log line per failed summary. The excerpt is bounded and single-line
  * (memoryErrorExcerpt); request size is bytes, never the request itself. */
 const logMemorySummaryFailure = (failure: MemorySummaryFailure) =>
@@ -240,18 +240,18 @@ export function createDurableChatMemory(
   /** Runtime boot calls this before admitting new inputs, including for an old
    * conversation that has no index yet. The saved boundary never moves on reopen. */
   const initializeToolPolicy = async (signal: AbortSignal) => {
-    const snapshot = await harness.snapshot(StateDoc, root.id, contextFor(signal));
+    const snapshot = await harness.snapshot(ChatMemoryStateDoc, root.id, contextFor(signal));
     if (snapshot && !snapshot.captureToolHistoryAfter) return;
     const through = (await root.entries({}, 1, undefined, contextFor(signal))).items[0]?.id ?? 0;
     await root.commit(async (tx) => {
-      const doc = await tx.doc(StateDoc, root.id);
+      const doc = await tx.doc(ChatMemoryStateDoc, root.id);
       if (snapshot && !doc.captureToolHistoryAfter) return;
       doc.toolHistoryAfter = through;
       delete doc.captureToolHistoryAfter;
     }, contextFor(signal));
   };
   const state = async (signal: AbortSignal) => {
-    const snapshot = await harness.snapshot(StateDoc, root.id, contextFor(signal));
+    const snapshot = await harness.snapshot(ChatMemoryStateDoc, root.id, contextFor(signal));
     toolHistoryAfter = snapshot?.toolHistoryAfter ?? 0;
     return structuredClone(
       await Schema.decodeUnknownPromise(MemoryTreeState)(snapshot ?? initialMemoryTreeState()),
@@ -259,7 +259,7 @@ export function createDurableChatMemory(
   };
   const node = async (ref: number, signal: AbortSignal): Promise<StoredNode> => {
     const entry = (await storage.entry(root.id, entryId(ref), contextFor(signal)))?.entry;
-    if (!NodeEntry.is(entry)) throw new Error(`Missing Cake Chat summary entry ${ref}`);
+    if (!ChatMemoryNodeEntry.is(entry)) throw new Error(`Missing Cake Chat summary entry ${ref}`);
     return { ...(await Schema.decodeUnknownPromise(MemoryNode)(entry.data)), entry: entry.id };
   };
   const tree = createMemoryTree(
@@ -268,20 +268,20 @@ export function createDurableChatMemory(
       node,
       save: (value, signal) =>
         root.commit(async (tx) => {
-          const doc = await tx.doc(StateDoc, root.id);
+          const doc = await tx.doc(ChatMemoryStateDoc, root.id);
           Object.assign(doc, value);
           if (!value.pending) delete doc.pending;
         }, contextFor(signal)),
       append: async (value, current, assigned, signal) => {
         await root.commit(async (tx) => {
-          const stored = await tx.appendEntry(NodeEntry, root.id, { data: value });
+          const stored = await tx.appendEntry(ChatMemoryNodeEntry, root.id, { data: value });
           assigned(stored.id);
-          Object.assign(await tx.doc(StateDoc, root.id), current);
+          Object.assign(await tx.doc(ChatMemoryStateDoc, root.id), current);
         }, contextFor(signal));
       },
       appendNode: (value, signal) =>
         root.commit(
-          async (tx) => (await tx.appendEntry(NodeEntry, root.id, { data: value })).id,
+          async (tx) => (await tx.appendEntry(ChatMemoryNodeEntry, root.id, { data: value })).id,
           contextFor(signal),
         ),
       original: async (ref, signal) => {
@@ -318,15 +318,15 @@ export function createDurableChatMemory(
   ): Promise<DurableChatMemoryView & { complete: boolean; memoryRanges: MemoryHeadRange[] }> => {
     const work = batch.work ?? memoryWork(signal);
     signal = work.signal;
-    let snapshot = await harness.snapshot(StateDoc, root.id, contextFor(signal));
+    let snapshot = await harness.snapshot(ChatMemoryStateDoc, root.id, contextFor(signal));
     if (snapshot?.captureToolHistoryAfter) {
       await initializeToolPolicy(signal);
-      snapshot = await harness.snapshot(StateDoc, root.id, contextFor(signal));
+      snapshot = await harness.snapshot(ChatMemoryStateDoc, root.id, contextFor(signal));
     }
     if (snapshot?.recoverRetained) {
       const recovered = await recoverRetainedMemory(root, await state(signal), signal);
       await root.commit(async (tx) => {
-        const doc = await tx.doc(StateDoc, root.id);
+        const doc = await tx.doc(ChatMemoryStateDoc, root.id);
         if (!doc.recoverRetained) return;
         if (recovered) {
           Object.assign(doc, recovered);

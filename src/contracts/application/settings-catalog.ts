@@ -279,7 +279,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     category: "Cake Chat",
     label: "Active context limit",
     description:
-      "Global Cake Chat and every Project Chat summarize history at this token limit or the model window (minus the output reserve), whichever is smaller. Applies on the next message.",
+      "Global Cake Chat and Project Chat reset active context at this limit or the model window (minus the output reserve), whichever is smaller. Project Chat uses topic recall without a summary model. Applies on the next message.",
     value: Schema.Literals(CAKE_CHAT_CONTEXT_LIMIT_CHOICES),
   }),
   setting({
@@ -287,7 +287,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     category: "Cake Chat",
     label: "History-view budget",
     description:
-      "Bytes of OptMem history before consolidating toward half. Model-window admission may lower it.",
+      "Bytes of OptMem history before consolidating toward half in Global Cake Chat. Model-window admission may lower it.",
     value: Schema.Literals(CAKE_CHAT_MEMORY_VIEW_CHOICES),
   }),
   setting({
@@ -295,7 +295,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     category: "Cake Chat",
     label: "Summarization model",
     description:
-      "Summarizes permanent-chat history when cache expires, is uncertain, or the active context limit is reached.",
+      "Summarizes Global Cake Chat history when cache expires, is uncertain, or the active context limit is reached.",
     value: CakeModelChoice,
     type: `${modelChoiceType} | {source:model,model:{provider,modelId,thinkingLevel,fastMode?}} (Pi only)`,
   }),

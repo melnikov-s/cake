@@ -127,12 +127,15 @@ it("distinguishes loading, failed reads and true emptiness, then refreshes real 
 it("routes selection changes to the new conversation and ignores the previous late response", async () => {
   const pending = Promise.withResolvers<JsonValue>();
   const nextId = projectChatSessionId("/project");
-  const inspect = vi.fn<Client["sessionChats"]["inspect"]>(async ({ sessionId }) =>
-    sessionId === CAKE_CHAT_SESSION_ID ? pending.promise : toJsonValue(context),
+  const topics = {
+    sources: [{ id: "topics", title: "Project topic recall", text: '{"active":[]}' }],
+  };
+  const inspect = vi.fn<Client["sessionChats"]["inspect"]>(async ({ sessionId, kind }) =>
+    sessionId === nextId ? topics : kind === "context-outline" ? pending.promise : { sources: [] },
   );
   using fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project" })],
-    client: { sessionChats: { inspect: routeMemoryStatus(inspect) }, cakeChats: startedCakeChat },
+    client: { sessionChats: { inspect }, cakeChats: startedCakeChat },
   });
   const global =
     fixture.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID)
@@ -147,10 +150,14 @@ it("routes selection changes to the new conversation and ignores the previous la
     view.rerender(<ContextInspector store={project} />);
     expect(inspect.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
     await user.click(screen.getByRole("button", { name: "Browse context" }));
-    await screen.findByRole("button", { name: "The current compressed summary" });
-    expect(inspect.mock.calls[1]?.[0]).toEqual({ sessionId: nextId, kind: "context-outline" });
+    await screen.findByRole("button", { name: "Project topic recall" });
+    expect(
+      inspect.mock.calls.map(([input]) => input).filter(({ sessionId }) => sessionId === nextId),
+    ).toEqual([{ sessionId: nextId, kind: "context-outline" }]);
+    expect(screen.getByRole("button", { name: "Reset context" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Compact now" })).toBeNull();
     await act(async () => pending.resolve({ sources: [] }));
-    expect(screen.getByRole("button", { name: "The current compressed summary" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Project topic recall" })).toBeTruthy();
     expect(screen.queryByText("No assembled context yet.")).toBeNull();
   } finally {
     view.unmount();
