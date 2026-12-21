@@ -106,5 +106,15 @@ export const makeRecoveryRecordFiles = Effect.fn("RecoveryRecordFiles.make")(fun
       }).pipe(Effect.uninterruptible),
     ),
   );
-  return { get, list, update, remove };
+  /** Deletes a record whose owner is gone, whether or not it can still be read. */
+  const discard = Effect.fn("RecoveryRecordFiles.discard")((id: string) =>
+    lock.withPermit(
+      Effect.gen(function* () {
+        const file = fileFor(id);
+        yield* fs.remove(file, { force: true }).pipe(Effect.mapError(failure("remove", file)));
+        committed.set(file, Option.none());
+      }).pipe(Effect.uninterruptible),
+    ),
+  );
+  return { get, list, update, remove, discard };
 });

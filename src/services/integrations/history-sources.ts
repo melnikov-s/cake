@@ -13,7 +13,7 @@ import { jsonObjectSchema } from "../../contracts/serialization/json-contract";
 import { toJsonValue } from "../../utils/to-json-value";
 import { SessionBindingStorage } from "../storage/SessionBindingStorage";
 import { SessionCardStorage } from "../storage/SessionCardStorage";
-import { cardPointers, cardsThrough, indexCards } from "./cards";
+import { cardPointers, cardsThrough, loadSessionCards } from "./cards";
 import { historyBinding, historyForTarget, type HistoryTarget } from "./history";
 import { integrationMessages } from "./projection";
 import { IntegrationRegistry } from "./IntegrationRegistry";
@@ -143,17 +143,19 @@ export const forkOriginal = Effect.fn("IntegrationHistory.forkOriginal")(functio
   request: { messageId: string; title: string; destinationWorkingDirectory: string },
 ) {
   const cardStorage = yield* Effect.serviceOption(SessionCardStorage);
-  const cards = indexCards(
-    Option.isSome(cardStorage) ? yield* cardStorage.value.get(target.sessionId) : [],
-  );
+  const { cards } = yield* loadSessionCards(Option.getOrUndefined(cardStorage), target.sessionId);
   const { fork, integration, inherited } = yield* withHistory(target, async (history, binding) => {
     if (!history.fork)
       throw new Error(`Integration ${binding.integrationId} does not support cold workspace forks`);
-    const parts = cards.size
-      ? ((await history.inspect(binding, target.workingDirectory))?.parts ?? [])
-      : [];
     return {
-      inherited: cardsThrough(cards, parts, request.messageId),
+      inherited: cards.size
+        ? await cardsThrough(
+            cards,
+            request.messageId,
+            await history.inspect(binding, target.workingDirectory),
+            history.page?.bind(history, binding, target.workingDirectory),
+          )
+        : [],
       fork: await history.fork(binding, target.workingDirectory, request),
       integration: binding.integrationId,
     };

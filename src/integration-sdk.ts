@@ -123,7 +123,8 @@ export interface IntegrationToolCall {
   /**
    * The `id` of the `tool` part, or nested call, that shows this call in your transcript. Cake
    * puts the question, HTML visual or widget it publishes on that row, live and after reload.
-   * Never reuse an ID for a different call in the session. At most 256 characters.
+   * Never reuse an ID for a different call in the session or its forks. Calling again with the
+   * same ID, for example after a reconnect, runs the call again. At most 256 characters.
    */
   readonly callId: string;
   readonly signal?: AbortSignal;
@@ -141,7 +142,8 @@ export interface IntegrationTool {
   /**
    * Runs a call your agent made. Required for cards on the tool row, images in results and
    * building widgets. `interview.open` waits as long as the user needs, so do not add your own
-   * timeout; abort `signal` when the turn stops.
+   * timeout; abort `signal` when the turn stops. It rejects once the turns that were running when
+   * it was called have all settled, because nobody is left to read the answer.
    */
   call(input: Options, call: IntegrationToolCall): Promise<IntegrationToolResult>;
   /** Data only: no card on a tool row and no images. */

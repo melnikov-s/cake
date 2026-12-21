@@ -93,6 +93,8 @@ export async function prepareAgentResources(
 export interface AgentHostSession {
   /** Whether the session's current model can look at an image. */
   readonly acceptsImages: Effect.Effect<boolean, unknown>;
+  /** Turns running right now. A tool call belongs to the ones running when it began. */
+  readonly runningTurns: () => readonly string[];
 }
 
 /** Keep native registration hooks private. The public host carries only the granted tools. */
@@ -100,6 +102,8 @@ export interface AgentHostAccess {
   readonly connect?: (session: AgentHostSession) => void;
   /** Ends every running tool call, including an open question. */
   readonly interruptCalls?: () => void;
+  /** Ends only questions, for calls whose turns have all ended. Other work runs on. */
+  readonly closeQuestions?: (ended: (turnIds: readonly string[]) => boolean) => void;
   readonly fragments: () => ReturnType<typeof prepareAgentResources>;
   readonly operations?: ProjectCakeOperations;
   readonly coordinator?: CoordinatorCakeOperations;
@@ -140,6 +144,10 @@ export const connectIntegrationHost = (host: IntegrationHost, session: AgentHost
   PreparedAgentHost.access(host)?.connect?.(session);
 export const interruptIntegrationCalls = (host: IntegrationHost) =>
   PreparedAgentHost.access(host)?.interruptCalls?.();
+export const closeIntegrationQuestions = (
+  host: IntegrationHost,
+  ended: (turnIds: readonly string[]) => boolean,
+) => PreparedAgentHost.access(host)?.closeQuestions?.(ended);
 
 const missing = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "ENOENT";

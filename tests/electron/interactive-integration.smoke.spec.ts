@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -51,8 +51,9 @@ test("an integration session asks questions, shows HTML and builds a widget with
   // Any request here is a Pi model call. There must be none.
   const server = await startFixtureModelServer({ assistant: (body) => piReply(body) });
   let app: ElectronApplication | undefined;
-  const launch = async () => {
+  const launch = async (whileClosed?: () => Promise<void>) => {
     await app?.close();
+    await whileClosed?.();
     app = await electron.launch({
       args: [repository],
       cwd: repository,
@@ -61,6 +62,7 @@ test("an integration session asks questions, shows HTML and builds a widget with
         CAKE_HOME: cakeHome,
         CAKE_ELECTRON_SMOKE: "1",
         CAKE_ELECTRON_USER_DATA: join(root, "user-data"),
+        CAKE_INTERACTIVE_TIMEOUT_MS: "2000",
         PI_CODING_AGENT_DIR: join(cakeHome, "pi"),
         PI_CODING_AGENT_SESSION_DIR: "",
       },
@@ -177,6 +179,25 @@ test("an integration session asks questions, shows HTML and builds a widget with
     );
     const attached = page.locator('[data-widget-attachment="counter-top"] iframe');
     await expect(attached.contentFrame().locator("#count")).toHaveText("Count 4");
+    await expect(stop()).toHaveCount(0);
+
+    // The agent gives up on its own question. Nothing is left that would swallow an answer.
+    await send("Ask with execute, then time out");
+    const waiting = page.getByRole("button", { name: "Skip", exact: true });
+    await expect(waiting).toBeVisible();
+    await expect(page.getByText("Error: The tool timed out", { exact: true })).toBeVisible();
+    await expect(waiting).toHaveCount(0);
+
+    page = await launch(async () => {
+      const cards = join(cakeHome, "state/session-cards");
+      const [record] = await readdir(cards);
+      await writeFile(join(cards, record!), "damaged");
+    });
+    await openSessionById(page, sessionId);
+    await expect(page.getByText("Questions, visuals and widgets are missing")).toBeVisible();
+    await expect(page.getByText("The counter is ready.", { exact: true })).toBeVisible();
+    await expect(widget()).toHaveCount(0);
+    await capture(page, "integration-damaged-cards");
     expect(server.assistantRequests).toEqual([]);
   } catch (error) {
     const page = app?.windows()[0];

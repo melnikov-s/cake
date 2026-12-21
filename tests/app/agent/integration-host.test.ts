@@ -11,6 +11,7 @@ import { openSessionCards } from "../../../src/services/integrations/cards";
 import { makeIntegrationHost } from "../../../src/layers/IntegrationHost";
 import { configureCakeSessionRuntime } from "../../../src/layers/CakeOperations";
 import {
+  closeIntegrationQuestions,
   connectIntegrationHost,
   PreparedAgentHost,
   refreshIntegrationHost,
@@ -376,6 +377,9 @@ const interactiveHost = Effect.fn("Test.interactiveHost")(function* (acceptsImag
   const saved: SessionCard[] = [];
   const persisted: CakeArtifactV1[] = [];
   const answer = Promise.withResolvers<{ answer: string } | undefined>();
+  const asked = vi.fn();
+  /** A mutation in progress: Cake has started saving and has not finished. */
+  const saving = { started: Promise.withResolvers<void>(), finish: Promise.resolve() };
   const pi = vi.fn(async () => {
     throw new Error("A Pi model ran");
   });
@@ -394,7 +398,15 @@ const interactiveHost = Effect.fn("Test.interactiveHost")(function* (acceptsImag
         cwd,
         agentDir: cwd,
         sessionId: "caller",
-        requestInterview: () => answer.promise,
+        requestInterview: async (_record, signal) => {
+          asked();
+          return Promise.race([
+            answer.promise,
+            new Promise<undefined>((resolve) =>
+              signal.addEventListener("abort", () => resolve(undefined), { once: true }),
+            ),
+          ]);
+        },
         generateInlineWidget: pi,
         reviseInlineWidget: pi,
         renderAuthoredWidget: async ({ files }) => ({
@@ -404,6 +416,8 @@ const interactiveHost = Effect.fn("Test.interactiveHost")(function* (acceptsImag
           retain: async () => ({ digest: "a".repeat(64) }),
         }),
         persistArtifact: async (artifact) => {
+          saving.started.resolve();
+          await saving.finish;
           persisted.push(artifact);
           return {
             artifact,
@@ -439,10 +453,13 @@ const interactiveHost = Effect.fn("Test.interactiveHost")(function* (acceptsImag
     integration,
     cards,
   );
-  connectIntegrationHost(host, { acceptsImages: Effect.succeed(acceptsImages) });
+  connectIntegrationHost(host, {
+    acceptsImages: Effect.succeed(acceptsImages),
+    runningTurns: () => ["turn"],
+  });
   const cake = host.tools?.find((tool) => tool.name === "cake");
   if (!cake) throw new Error("Missing Cake tool");
-  return { cake, answer, saved, persisted, pi, host };
+  return { cake, answer, asked, saving, saved, persisted, pi, host };
 });
 
 it.effect("keeps an integration's question open past five minutes and saves the late answer", () =>
@@ -547,6 +564,51 @@ it.effect("asks for source, not a brief for another model, and publishes only on
       expect(saved.map((card) => [card.kind, card.callId])).toEqual([["artifact", "row-4"]]);
       await expect(cake.call(accept, { callId: "row-5" })).rejects.toThrow("no longer held");
       expect(pi).not.toHaveBeenCalled();
+    });
+  }),
+);
+
+it.effect("ends only questions with their turn; a mutation already running finishes", () =>
+  Effect.gen(function* () {
+    const { cake, asked, saving, persisted, host } = yield* interactiveHost();
+    const endTurn = () => closeIntegrationQuestions(host, (turnIds) => turnIds.includes("turn"));
+    const ask = { command: "interview.open", input: { request: question } };
+    const visual = {
+      command: "html.present",
+      input: { id: "visual", title: "Visual", html: "<p>Hi</p>" },
+    };
+    yield* Effect.promise(async () => {
+      const finish = Promise.withResolvers<void>();
+      saving.finish = finish.promise;
+      const mutation = cake.call(visual, { callId: "row-1" });
+      const questions = [cake.call(ask, { callId: "row-2" }), cake.execute(ask)].map((pending) =>
+        pending.catch((error: unknown) => String(error)),
+      );
+      await saving.started.promise;
+      await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
+      endTurn();
+      expect(await Promise.all(questions)).toEqual([
+        "Error: The turn that asked this question has ended",
+        "Error: The turn that asked this question has ended",
+      ]);
+      expect(persisted).toEqual([]);
+      finish.resolve();
+      expect((await mutation).value).toMatchObject({ lineageId: "visual" });
+      expect(persisted).toHaveLength(1);
+    });
+  }),
+);
+
+it.effect("never asks once the turn has ended, even if the call began before", () =>
+  Effect.gen(function* () {
+    const { cake, asked, host } = yield* interactiveHost();
+    yield* Effect.promise(async () => {
+      const late = cake
+        .execute({ command: "interview.open", input: { request: question } })
+        .catch((error: unknown) => String(error));
+      closeIntegrationQuestions(host, () => true);
+      expect(await late).toContain("has ended");
+      expect(asked).not.toHaveBeenCalled();
     });
   }),
 );

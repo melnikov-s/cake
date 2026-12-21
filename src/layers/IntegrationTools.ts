@@ -134,13 +134,22 @@ interface RunningCall {
   readonly controller: AbortController;
   /** The integration named its own transcript row and can receive images. */
   readonly identified: boolean;
+  /** Turns running when the call began. */
+  readonly turnIds: readonly string[];
+  /** Whether the user is being asked right now. */
+  waiting: boolean;
+  /** Those turns have ended, so an answer would reach nobody. */
+  ended: boolean;
 }
 
 interface IntegrationToolGrant {
   readonly tools: IntegrationTool[];
   /** Ends every call still running, including one waiting for the user. */
   readonly interruptCalls: () => void;
+  readonly closeQuestions: (ended: (turnIds: readonly string[]) => boolean) => void;
 }
+
+const turnEnded = () => new Error("The turn that asked this question has ended");
 
 /** Every tool closes over Cake's authenticated session, never a caller-supplied session ID. */
 export function createIntegrationTools(input: {
@@ -159,6 +168,13 @@ export function createIntegrationTools(input: {
   const interruptCalls = () => {
     for (const { controller } of calls.values())
       controller.abort(new Error("The turn was stopped"));
+  };
+  const closeQuestions: IntegrationToolGrant["closeQuestions"] = (ended) => {
+    for (const call of calls.values()) {
+      if (call.ended || !ended(call.turnIds)) continue;
+      call.ended = true;
+      if (call.waiting) call.controller.abort(turnEnded());
+    }
   };
 
   if (send) {
@@ -182,7 +198,7 @@ export function createIntegrationTools(input: {
       },
     });
   }
-  if (!sessionId) return { tools, interruptCalls };
+  if (!sessionId) return { tools, interruptCalls, closeQuestions };
 
   const save = async (card: SessionCard) => {
     // Without the integration's own row ID there is no row to put a card on.
@@ -202,7 +218,8 @@ export function createIntegrationTools(input: {
     },
     async settleInterview(result) {
       const card = cards?.cards.get(result.interviewId);
-      if (card?.kind === "interview") await save({ ...card, result });
+      // An accepted answer is kept even if its turn ended a moment later.
+      if (cards && card?.kind === "interview") await execute(cards.record({ ...card, result }));
     },
   };
   // The session's own agent writes widgets. Removing the Pi specialist here, rather than
@@ -244,7 +261,7 @@ export function createIntegrationTools(input: {
     ({ command }) =>
       !nativeOnly.has(command) && !(options.globalControl && command === "todos.create"),
   );
-  if (!definitions.length) return { tools, interruptCalls };
+  if (!definitions.length) return { tools, interruptCalls, closeQuestions };
   const registry = new CakeOperationRegistry(definitions, options.sessionReferences?.project);
   const invoke = async (
     value: Options,
@@ -255,12 +272,28 @@ export function createIntegrationTools(input: {
       callId === undefined ? randomUUID() : Schema.decodeUnknownSync(SessionCardCallId)(callId);
     if (calls.has(toolCallId)) throw new Error(`Tool call ${toolCallId} is already running`);
     const controller = new AbortController();
-    calls.set(toolCallId, { controller, identified: callId !== undefined });
+    const call: RunningCall = {
+      controller,
+      identified: callId !== undefined,
+      turnIds: input.session()?.runningTurns() ?? [],
+      waiting: false,
+      ended: false,
+    };
+    calls.set(toolCallId, call);
     try {
       return await registry.invoke(value, {
         runtime: { sessionId },
         toolCallId,
         signal: AbortSignal.any([lifetime, controller.signal, ...(signal ? [signal] : [])]),
+        async waitForPerson(wait) {
+          if (call.ended) throw turnEnded();
+          call.waiting = true;
+          try {
+            return await wait();
+          } finally {
+            call.waiting = false;
+          }
+        },
       });
     } finally {
       calls.delete(toolCallId);
@@ -278,5 +311,5 @@ export function createIntegrationTools(input: {
       return (await invoke(value, undefined, signal)).structuredContent;
     },
   });
-  return { tools, interruptCalls };
+  return { tools, interruptCalls, closeQuestions };
 }

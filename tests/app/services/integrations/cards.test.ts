@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { SessionCard } from "../../../../src/contracts/conversations/session-card";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import {
@@ -65,10 +65,44 @@ it("never puts a card on text or on another call", () => {
   expect(withCards(row("other"), cards, "session")).toEqual([row("other")]);
 });
 
-it("inherits cards through a fork point, including ones on pages not loaded, and links the newest", () => {
-  const cards = indexCards([artifact("unloaded"), artifact("kept", 2), artifact("later", 3)]);
-  const parts = [row("kept"), { kind: "text", id: "answer", entryId: "native-7" }, row("later")];
-  const inherited = cardsThrough(cards, parts, "native-7");
-  expect(inherited.map((card) => card.callId)).toEqual(["unloaded", "kept"]);
-  expect(cardPointers(inherited).map((pointer) => pointer.revision)).toEqual([2]);
+const answer = (id: string): UiPart => ({
+  kind: "text",
+  id: `part-${id}`,
+  entryId: id,
+  role: "assistant",
+  text: id,
+  status: "complete",
+});
+/** Three pages, newest first, as an integration with long histories returns them. */
+const newest = { parts: [row("third"), answer("answer-3")], cursor: "2" };
+const pages: Record<string, { parts: UiPart[]; cursor?: string }> = {
+  "2": { parts: [row("second"), answer("answer-2")], cursor: "1" },
+  "1": { parts: [row("first"), answer("answer-1")] },
+};
+const older = vi.fn(async (cursor: string) => pages[cursor]!);
+const cards = indexCards([artifact("first"), artifact("second", 2), artifact("third", 3)]);
+const inherited = async (...input: Parameters<typeof cardsThrough>) =>
+  (await cardsThrough(...input)).map((card) => card.callId);
+
+it("inherits only cards shown up to the forked message, however far back it is", async () => {
+  older.mockClear();
+  expect(await inherited(cards, "answer-3", newest, older)).toEqual(["first", "second", "third"]);
+  expect(older).not.toHaveBeenCalled();
+  expect(await inherited(cards, "answer-2", newest, older)).toEqual(["first", "second"]);
+  expect(older.mock.calls).toEqual([["2"]]);
+  expect(await inherited(cards, "answer-1", newest, older)).toEqual(["first"]);
+});
+
+it("inherits nothing when the forked message cannot be placed", async () => {
+  expect(await inherited(cards, "answer-1", newest)).toEqual([]);
+  expect(await inherited(cards, "unknown", newest, older)).toEqual([]);
+  expect(await inherited(cards, "answer-1", undefined, older)).toEqual([]);
+  // A cursor that leads back to itself must not hang the fork.
+  expect(await inherited(cards, "answer-1", newest, async () => newest)).toEqual([]);
+});
+
+it("links the newest inherited revision of each artifact", () => {
+  expect(
+    cardPointers([artifact("first"), artifact("second", 2)]).map((pointer) => pointer.revision),
+  ).toEqual([2]);
 });

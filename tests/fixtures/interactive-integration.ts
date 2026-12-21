@@ -84,7 +84,17 @@ interface Agent {
   readonly turnId: string;
   show(part: IntegrationPart): void;
   cake(command: string, input: Options): Promise<IntegrationToolResult>;
+  /** The data-only call that integrations written before `call` use. */
+  execute(command: string, input: Options): Promise<unknown>;
 }
+const giveUpAfterMs = Number(process.env.CAKE_INTERACTIVE_TIMEOUT_MS ?? 50);
+/** The agent's own tool timeout. It gives up without telling Cake, and the turn fails. */
+const giveUp = (work: Promise<unknown>) => {
+  void work.catch(() => undefined);
+  return new Promise<never>((_resolve, reject) => {
+    setTimeout(() => reject(new Error("The tool timed out")), giveUpAfterMs);
+  });
+};
 const field = (result: IntegrationToolResult, name: string) => {
   const { value } = result;
   return value && typeof value === "object" && name in value ? Reflect.get(value, name) : undefined;
@@ -103,6 +113,9 @@ const scripts: Record<string, (agent: Agent) => Promise<string>> = {
       ? "You skipped the question."
       : `Deploying to ${field(answer, "value").region}.`;
   },
+  "Ask, then time out": (agent) => giveUp(agent.cake("interview.open", { request: question })),
+  "Ask with execute, then time out": (agent) =>
+    giveUp(agent.execute("interview.open", { request: question })),
   async "Show the test results"(agent) {
     await agent.cake("html.present", {
       id: "test-results",
@@ -244,6 +257,11 @@ const interactive: CakeIntegration = {
       return {
         turnId,
         show,
+        async execute(command, input) {
+          const cake = host.tools?.find((tool) => tool.name === "cake");
+          if (!cake) throw new Error("Missing the Cake tool");
+          return cake.execute({ command, input });
+        },
         async cake(command, input) {
           const cake = host.tools?.find((tool) => tool.name === "cake");
           if (!cake) throw new Error("Missing the Cake tool");

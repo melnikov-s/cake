@@ -262,7 +262,7 @@ export class CakeOperationRegistry {
       ...operation.examples.slice(0, 1).map((example) => formatExample(operation.command, example)),
       ...(operation.outputSchema ? [`Result schema: ${operation.command}.output-schema`] : []),
       operation.waitsForPerson
-        ? "Waiting for the user's answer has no time limit. Stopping the turn ends the wait."
+        ? "Waiting for the user's answer has no time limit. The wait ends if the turn ends."
         : "Limitation: Cake calls have a 5-minute maximum wait, including blocking calls. Timeout does not imply rollback; inspect state before retrying. Background work continues after its launch receipt.",
       ...(operation.limitations ?? []).map((line) => `Limitation: ${line}`),
     ].join("\n");

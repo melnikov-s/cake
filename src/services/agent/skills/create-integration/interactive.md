@@ -15,9 +15,10 @@ emit({ type: "part-updated", part: { ...row, input, state: "success", outputCont
 ```
 
 1. **Show the running row first.** Use `name: "cake"` and set `command`, whatever your agent calls the tool, so that Cake labels it correctly.
-2. **`callId` is that row's `id`.** For a call inside `nestedCalls`, use the nested call's `id`. Never reuse an ID for a different call. Keep the same ID in live events, `snapshot()`, `history.inspect` and forks, or the card cannot find its row after a reload.
+2. **`callId` is that row's `id`.** For a call inside `nestedCalls`, use the nested call's `id`. Never reuse an ID for a different call in the session or its forks: a fork keeps the cards of the rows it copies, so a reused ID would put an old card on a new row. Use the provider's own tool-call ID, not a counter that restarts. Keep the same ID in live events, `snapshot()`, `history.inspect` and forks, or the card cannot find its row after a reload.
 3. **Give `content` to the model.** It contains text and images in order. `value` is the same result as data.
 4. **On failure, `call` rejects.** Return the message to the model as a tool error and mark the row `error` or, after a stop, `interrupted`.
+5. **Calling again runs it again.** Cake does not remember finished calls. If your provider redelivers a tool call after a reconnect with the same `callId`, Cake asks the question again or repeats the change, such as creating a second session. Save results on your side and return the saved one. While the first call is still running, a second one with its ID is refused.
 
 Cake saves which card belongs to which `callId`. You cannot add a card yourself: `artifactId`, `interview` and similar fields on your parts are ignored.
 
@@ -25,7 +26,7 @@ Cake saves which card belongs to which `callId`. You cannot add a card yourself:
 
 ## Questions
 
-`interview.open` resolves when the user answers or skips. It can take hours. Do not add a timeout, and turn off your SDK's own tool timeout for it. Abort `signal` when the turn stops; Cake also closes open questions on Stop.
+`interview.open` resolves when the user answers or skips. It can take hours. Do not add a timeout, and turn off your SDK's own tool timeout for it. Abort `signal` when the turn stops. Cake also closes the question itself on Stop, and when every turn that was running when it was asked has settled, so that no answer is accepted with nobody to read it. The call then rejects. Other calls still running at that point finish normally.
 
 ## Widgets
 
@@ -52,4 +53,4 @@ Cake suggests them after `/` and submits `/review src` as ordinary input, so you
 
 ## Test it
 
-With a fake host tool, check that the row is emitted before the call, that `callId` matches it, that images reach the model, and that Stop aborts the call. In Cake, check a question (answer, skip, stop), an HTML visual and a widget, then reload and restart: each card must still be on its row.
+With a fake host tool, check that the row is emitted before the call, that `callId` matches it, that images reach the model, that Stop aborts the call, and that a turn which fails while a question is open settles once. In Cake, check a question (answer, skip, stop), an HTML visual and a widget, then reload and restart: each card must still be on its row.

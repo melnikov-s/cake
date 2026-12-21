@@ -13,7 +13,7 @@ import { IntegrationRegistry } from "./IntegrationRegistry";
 import { projectSnapshot } from "./projection";
 import { isRemoteWorkspace } from "./remoteWorkspace";
 import { SessionCardStorage } from "../storage/SessionCardStorage";
-import { indexCards } from "./cards";
+import { loadSessionCards, withCardWarning } from "./cards";
 
 type ColdHistory = Pick<
   CakeSessionRuntimes["Service"],
@@ -105,9 +105,7 @@ export const readColdPage = Effect.fn("Integrations.history.readColdPage")(funct
     });
   const integration = yield* registry.value.get(row.integration);
   const cardStorage = yield* Effect.serviceOption(SessionCardStorage);
-  const cards = indexCards(
-    Option.isSome(cardStorage) ? yield* cardStorage.value.get(row.sessionId) : [],
-  );
+  const { cards } = yield* loadSessionCards(Option.getOrUndefined(cardStorage), row.sessionId);
   const binding = {
     sessionId: row.sessionId,
     integrationId: row.integration,
@@ -216,20 +214,25 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
           message: `Session ${target.sessionId} was not found`,
         });
       const { contextMetadata } = yield* Schema.decodeUnknownEffect(previewMetadata)(snapshot);
-      const cards = indexCards(
-        integration.id === "pi" ? [] : yield* cardStorage.get(binding.sessionId),
+      const { cards, issue } = yield* loadSessionCards(
+        integration.id === "pi" ? undefined : cardStorage,
+        binding.sessionId,
       );
       // Cold and live projections must apply the same validation, ownership and rich-part precedence.
       const projection = yield* Effect.try({
-        try: () =>
-          projectSnapshot(
+        try: () => {
+          const projected = projectSnapshot(
             binding,
             snapshot,
             integration.capabilities,
             target.workingDirectory,
             [],
             cards,
-          ),
+          );
+          return issue === undefined
+            ? projected
+            : withCardWarning(projected, issue, projected.parts.at(-1)?.id);
+        },
         catch: historyError("inspect"),
       });
       const preview = {

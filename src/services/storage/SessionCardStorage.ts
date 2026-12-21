@@ -24,6 +24,7 @@ export class SessionCardStorage extends Context.Service<
       sessionId: string,
       cards: readonly SessionCard[],
     ) => Effect.Effect<void, SessionCardError>;
+    /** For a deleted session only. A damaged record goes with it. */
     readonly remove: (sessionId: string) => Effect.Effect<void, SessionCardError>;
   }
 >()("cake/services/storage/SessionCardStorage") {}
@@ -67,7 +68,7 @@ export const makeSessionCardStorageLive = (stateDirectory: string) =>
             ],
           });
         }, writes.withPermit),
-        remove: (sessionId) => writes.withPermit(records.remove(sessionId)),
+        remove: (sessionId) => writes.withPermit(records.discard(sessionId)),
       });
     }),
   );

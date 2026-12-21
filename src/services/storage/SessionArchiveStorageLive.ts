@@ -543,7 +543,15 @@ export const makeSessionArchiveStorageLive = (
           if (source) yield* fileSystem.remove(source);
           else if (Option.isSome(bindings)) {
             yield* bindings.value.markDeleted(sessionId);
-            if (Option.isSome(cards)) yield* cards.value.remove(sessionId);
+            // The session is gone from here on, so a leftover record cannot undo the delete.
+            if (Option.isSome(cards))
+              yield* cards.value
+                .remove(sessionId)
+                .pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning("Could not remove a deleted session's cards", error),
+                  ),
+                );
           }
           yield* setResolution(sessionId, location, false);
           const entry = yield* readProjectEntry(operation, sessionId);

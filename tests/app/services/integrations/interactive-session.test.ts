@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { it } from "@effect/vitest";
@@ -9,7 +9,11 @@ import type { CakeEvent } from "../../../../src/contracts/application/cake-rpc-c
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import type { JsonObject } from "../../../../src/contracts/serialization/json-contract";
 import { collectGarbage } from "../../../../src/domain/artifacts/artifactGarbageCollection";
-import type { CakeIntegration, IntegrationTool } from "../../../../src/integration-sdk";
+import type {
+  CakeIntegration,
+  IntegrationSnapshot,
+  IntegrationTool,
+} from "../../../../src/integration-sdk";
 import { IntegrationSessionsLive } from "../../../../src/layers/IntegrationSessions";
 import { makeProjectSessionRuntimeHostLive } from "../../../../src/layers/ProjectSessionRuntimeHostLive";
 import { ArtifactProjection } from "../../../../src/services/artifacts/ArtifactProjection";
@@ -17,7 +21,11 @@ import { makeArtifactProjectionLive } from "../../../../src/services/artifacts/A
 import { ClientConnectionsLive } from "../../../../src/services/clients/ClientConnections";
 import { ClientEvents } from "../../../../src/services/clients/ClientEvents";
 import { ClientEventsLive } from "../../../../src/services/clients/ClientEventsLive";
-import { CakeSessionRuntimes } from "../../../../src/services/integrations/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  type CakeSessionRuntimeAcquireOptions,
+} from "../../../../src/services/integrations/CakeSessionRuntimes";
+import { forkOriginal } from "../../../../src/services/integrations/history-sources";
 import {
   IntegrationRegistry,
   makeIntegrationRegistry,
@@ -35,6 +43,8 @@ import { makeArtifactStorageLive } from "../../../../src/services/storage/Artifa
 import { makeMessageBoardStorageLive } from "../../../../src/services/storage/MessageBoardStorageLive";
 import { ReviewStorage } from "../../../../src/services/storage/ReviewStorage";
 import { SessionBindingStorage } from "../../../../src/services/storage/SessionBindingStorage";
+import { SessionCardStorage } from "../../../../src/services/storage/SessionCardStorage";
+import { recoveryRecordFileName } from "../../../../src/services/storage/internal/recoveryRecordFiles";
 import { RenderedWidgetCapture } from "../../../../src/services/widgets/RenderedWidgetCapture";
 import { makeWidgetBrowserOutputsLive } from "../../../../src/services/widgets/WidgetBrowserOutputsLive";
 import { WidgetPackages } from "../../../../src/services/widgets/WidgetPackages";
@@ -142,7 +152,9 @@ const backend = (
 
 /** What the renderer does: open the conversation, see its rows, and answer questions. */
 const attachments = vi.fn(async () => ({ attached: true }));
-const openSession = Effect.gen(function* () {
+const openSessionWith = Effect.fn("Test.openSession")(function* (
+  hooks: Pick<CakeSessionRuntimeAcquireOptions, "onTurnSettled"> = {},
+) {
   const root = join((yield* ProjectSessionConfiguration).agentDirectory, "..");
   const prepared = yield* (yield* ProjectSessionRuntimeHost).prepare(root, sessionId);
   yield* prepared.initialize;
@@ -176,6 +188,7 @@ const openSession = Effect.gen(function* () {
   });
   const handle = yield* (yield* CakeSessionRuntimes).acquire({
     ...rest,
+    ...hooks,
     runtime: {
       ...runtime,
       ...prepared.integrations,
@@ -245,6 +258,7 @@ const openSession = Effect.gen(function* () {
   });
   return { handle, coordinator, events, nextQuestion, rows, send, ask, call, respond };
 });
+const openSession = openSessionWith();
 
 const temporaryRoot = Effect.gen(function* () {
   return yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
@@ -701,53 +715,185 @@ it.effect("instantiates a project skill's widget template from an integration se
   }),
 );
 
-/** Adds branching: the copy keeps every row up to the chosen message, with the same IDs. */
+const nativeFile = (directory: string, ref: string) =>
+  join(
+    directory,
+    ".cake-interactive-fixture",
+    `${createHash("sha256").update(ref).digest("hex")}.json`,
+  );
+/** Pages of one turn each, newest first. The cursor is the number of parts still older. */
+function pageOf(snapshot: IntegrationSnapshot, end = snapshot.parts?.length ?? 0) {
+  const parts = snapshot.parts?.slice(0, end) ?? [];
+  const start = parts.findLastIndex((part) => part.kind === "text" && part.role === "user");
+  return {
+    ...snapshot,
+    parts: parts.slice(Math.max(start, 0)),
+    ...(start > 0 ? { cursor: String(start) } : null),
+  };
+}
+/** Adds branching, and history in pages. A copy keeps every row up to the chosen message. */
+async function branch(directory: string, ref: string, messageId: string) {
+  const { parts, ...rest } = JSON.parse(await readFile(nativeFile(directory, ref), "utf8"));
+  const nativeRef = `${ref}-fork`;
+  const end = parts.findIndex((part: { id: string }) => part.id === messageId);
+  await writeFile(
+    nativeFile(directory, nativeRef),
+    JSON.stringify({ ...rest, parts: parts.slice(0, end + 1) }),
+  );
+  return { nativeRef };
+}
+const { inspect } = interactive.history!;
 const forking: CakeIntegration = {
   ...interactive,
   capabilities: { ...interactive.capabilities, fork: true },
+  history: {
+    async inspect(binding, directory) {
+      const snapshot = await inspect(binding, directory);
+      return snapshot && pageOf(snapshot);
+    },
+    async page(binding, directory, cursor) {
+      return pageOf((await inspect(binding, directory))!, Number(cursor));
+    },
+    fork: ({ nativeRef }, directory, { messageId }) => branch(directory, nativeRef, messageId),
+  },
   async open(request) {
     const session = await interactive.open(request);
     return {
       ...session,
-      async fork(messageId) {
-        const { parts = [] } = await session.snapshot();
-        const nativeRef = `${request.nativeRef}-fork`;
-        await interactive.create?.({
-          sessionId: nativeRef,
-          workingDirectory: request.workingDirectory,
-        });
-        const end = parts.findIndex((part) => part.id === messageId);
-        const path = join(
-          request.workingDirectory,
-          ".cake-interactive-fixture",
-          `${createHash("sha256").update(nativeRef).digest("hex")}.json`,
-        );
-        await writeFile(path, JSON.stringify({ parts: parts.slice(0, end + 1), receipts: {} }));
-        return { nativeRef };
-      },
+      snapshot: async () => pageOf(await session.snapshot()),
+      history: async (cursor) => pageOf(await session.snapshot(), Number(cursor)),
+      fork: (messageId) => branch(request.workingDirectory, request.nativeRef, messageId),
     };
   },
 };
-it.effect("carries cards into a fork, but only those shown before the forked message", () =>
+it.effect.each([{ source: "open" }, { source: "closed" }])(
+  "forks a session that is $source with only the cards shown by then, across pages of history",
+  ({ source }) =>
+    Effect.gen(function* () {
+      const root = yield* temporaryRoot;
+      yield* inBackend(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          const { rows } = yield* session.ask("Show the test results");
+          const forkedAt = (yield* session.handle.snapshot()).parts.at(-1)!.id;
+          // Two later turns, so that the forked message is two pages back.
+          yield* session.ask("Build a counter");
+          yield* session.ask("Rename the button");
+          expect((yield* session.handle.snapshot()).parts.map((part) => part.id)).not.toContain(
+            forkedAt,
+          );
+          const location = { workingDirectory: root, sessionDirectory: join(root, "sessions") };
+          const fork =
+            source === "open"
+              ? yield* session.handle.fork(forkedAt, "Branch")
+              : yield* forkOriginal(
+                  { sessionId, ...location },
+                  { messageId: forkedAt, title: "Branch", destinationWorkingDirectory: root },
+                );
+          expect(fork.artifactPointers.map((pointer) => pointer.lineageId)).toEqual([
+            "test-results",
+          ]);
+          const saved = yield* (yield* SessionCardStorage).get(fork.sessionId);
+          expect(saved.map((card) => card.callId)).toEqual(rows.map((row) => row.id));
+          const cold = yield* (yield* CakeSessionRuntimes).inspect({
+            sessionId: fork.sessionId,
+            ...location,
+          });
+          expect(cold.parts.filter((part) => part.kind === "tool")).toEqual(rows);
+        }),
+        root,
+        forking,
+      );
+    }),
+);
+
+it.effect("opens and previews a conversation whose card record is damaged, and says so", () =>
   Effect.gen(function* () {
     const root = yield* temporaryRoot;
     yield* inBackend(
+      Effect.flatMap(openSession, ({ ask }) => ask("Show the test results")),
+      root,
+    );
+    const file = join(root, "state", "session-cards", recoveryRecordFileName(sessionId));
+    const damaged = (yield* Effect.promise(() => readFile(file, "utf8"))).slice(0, -20);
+    yield* Effect.promise(() => writeFile(file, damaged));
+    const warning = expect.objectContaining({
+      kind: "notice",
+      tone: "warning",
+      title: "Questions, visuals and widgets are missing",
+      detail: expect.stringContaining(file),
+    });
+    yield* inBackend(
       Effect.gen(function* () {
-        const session = yield* openSession;
-        const { rows } = yield* session.ask("Show the test results");
-        const { parts } = yield* session.handle.snapshot();
-        yield* session.ask("Build a counter");
-        const fork = yield* session.handle.fork(parts.at(-1)!.id, "Branch");
-        expect(fork.artifactPointers.map((pointer) => pointer.lineageId)).toEqual(["test-results"]);
         const cold = yield* (yield* CakeSessionRuntimes).inspect({
-          sessionId: fork.sessionId,
+          sessionId,
           workingDirectory: root,
           sessionDirectory: join(root, "sessions"),
         });
-        expect(cold.parts.filter((part) => part.kind === "tool")).toEqual(rows);
+        expect(cold.parts.at(-1)).toEqual(warning);
+        expect(cold.parts).toHaveLength(4);
+        const session = yield* openSession;
+        const opened = (yield* session.handle.snapshot()).parts;
+        expect(opened).toEqual(cold.parts);
+        expect(opened.find((part) => part.kind === "tool")).not.toHaveProperty("artifactId");
+        // New cards still work while the conversation is open, below a warning that stays put.
+        const { rows } = yield* session.ask("Build a counter");
+        expect(rows.at(-1)).toMatchObject({ artifactId: "tap-counter" });
+        expect((yield* session.handle.snapshot()).parts[3]).toEqual(warning);
+        // Cleanup refuses to run past the damage, which is left as it was found.
+        yield* Effect.flip(collectGarbage());
+        expect((yield* catalog).toSorted()).toEqual(["tap-counter", "test-results"]);
+        expect(yield* Effect.promise(() => readFile(file, "utf8"))).toBe(damaged);
       }),
       root,
-      forking,
+    );
+  }),
+);
+
+it.effect.each([{ prompt: "Ask, then time out" }, { prompt: "Ask with execute, then time out" }])(
+  "closes a question when its turn ends without waiting for it: $prompt",
+  ({ prompt }) =>
+    Effect.gen(function* () {
+      yield* inBackend(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          const settled = yield* session.send(prompt);
+          const asked = yield* session.nextQuestion;
+          expect(yield* Fiber.join(settled)).toMatchObject({ outcome: "failed" });
+          let event = yield* Queue.take(session.events);
+          while (event.type !== "interview-closed") event = yield* Queue.take(session.events);
+          expect(event.interviewRequestId).toBe(asked.interviewRequestId);
+          expect(yield* session.coordinator.pendingUserInputs()).toEqual([]);
+          // A click that was already on its way is refused, so the user is not told it was sent.
+          yield* Effect.flip(
+            session.respond(asked, { cancelled: false, value: { region: "eu-west" } }),
+          );
+        }),
+        yield* temporaryRoot,
+      );
+    }),
+);
+
+it.effect("closes the question at once, even while Cake is busy settling an earlier turn", () =>
+  Effect.gen(function* () {
+    yield* inBackend(
+      Effect.gen(function* () {
+        const reached = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const session = yield* openSessionWith({
+          onTurnSettled: () =>
+            Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        });
+        yield* session.send("Hello");
+        yield* Deferred.await(reached);
+        yield* session.handle.prompt("Ask with execute, then time out");
+        yield* session.nextQuestion;
+        let event = yield* Queue.take(session.events);
+        while (event.type !== "interview-closed") event = yield* Queue.take(session.events);
+        expect(yield* session.coordinator.pendingUserInputs()).toEqual([]);
+        yield* Deferred.succeed(release, undefined);
+      }),
+      yield* temporaryRoot,
     );
   }),
 );

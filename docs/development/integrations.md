@@ -80,9 +80,13 @@ An integration with `capabilities.tools` can do these through Cake's `cake` tool
 
 1. **The integration names its row.** It shows a running `tool` part, then calls `tool.call(input, { callId, signal })` with that part's `id`.
 2. **Cake publishes and remembers.** When Cake asks the question or saves the artifact, it records the card under that `callId` in `state/session-cards`. The record holds the question and answer, or a pointer to the exact artifact revision. It never holds conversation text.
-3. **Cake joins them on display.** Live events, snapshots, cold previews and forks all match records to rows by ID. A row that merely claims a card has no record, so nothing appears.
+3. **Cake joins them on display.** Live events, snapshots, cold previews and forks all match records to rows by ID. A row that merely claims a card has no record, so nothing appears. A fork gets only the cards shown up to the forked message. Cake reads older pages to find that message, and copies none if it can't.
 
-For example, `html.present` called with `callId: "tool-7"` shows the visual on row `tool-7`, and shows it there again after a restart. Startup cleanup keeps every artifact these sessions link. Deleting the session deletes its card records.
+For example, `html.present` called with `callId: "tool-7"` shows the visual on row `tool-7`, and shows it there again after a restart. Startup cleanup keeps every artifact these sessions link. Deleting the session deletes its card record, even a damaged one.
+
+A `callId` names one call for good, in the session and its forks. **Repeating a call with the same `callId`, such as after a reconnect, runs it again.** Cake doesn't replay the earlier result. For example, a redelivered `sessions.create` makes a second session, and a redelivered question is asked again. Integrations whose provider redelivers calls should save results and return the saved one. Cake refuses a repeat only while the first is still running.
+
+**If the card record can't be read**, the conversation still opens and previews, with a warning in place of its cards. New cards work until the session closes, but aren't saved, because Cake never overwrites a damaged record. Artifact cleanup stops until the file is repaired or the session is deleted, so nothing is lost by mistake.
 
 `tool.execute(input, signal)` keeps working for older integrations. It returns data only: no card, no images and no widget building.
 
@@ -92,9 +96,9 @@ Results from `tool.call` include images, such as that screenshot or `artifacts.p
 
 `IntegrationSnapshot.commands` lists the agent's slash commands for the composer. Choosing one submits it as ordinary input.
 
-A question waits as long as the user needs. The five-minute limit on Cake commands pauses while a person is deciding; see [headless backend](headless-backend.md).
+A question waits as long as the user needs. The five-minute limit on Cake commands pauses while a person is deciding; see [headless backend](headless-backend.md). It belongs to the turns that were running when it was asked. Once they have all settled, by any outcome, Cake closes it and the call rejects. Otherwise an answer would be accepted with nobody to read it. Other calls keep running after a normal settlement; only Stop ends them.
 
-Where this lives: the contract is in `src/integration-sdk.ts`, the tools in `src/layers/IntegrationTools.ts`, the row matching in `src/services/integrations/cards.ts`, the saved records in `src/services/storage/SessionCardStorage.ts`, and widget candidates in `src/domain/widgets/authoredWidgets.ts`.
+Where this lives: the contract is in `src/integration-sdk.ts`, the tools in `src/layers/IntegrationTools.ts`, the row matching in `src/services/integrations/cards.ts`, which turns are running in `src/services/integrations/running-turns.ts`, the saved records in `src/services/storage/SessionCardStorage.ts`, and widget candidates in `src/domain/widgets/authoredWidgets.ts`.
 
 ## Queues, recovery and installation
 

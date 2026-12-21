@@ -1,4 +1,5 @@
 import {
+  closeIntegrationQuestions,
   connectIntegrationHost,
   interruptIntegrationCalls,
   refreshIntegrationHost,
@@ -38,7 +39,14 @@ import type {
 } from "../storage/RuntimeRecoveryStorage";
 import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
 import type { SessionCardStorage } from "../storage/SessionCardStorage";
-import { cardPointers, cardsThrough, withCards, type OpenSessionCards } from "./cards";
+import {
+  cardPointers,
+  cardsThrough,
+  withCards,
+  withCardWarning,
+  type OpenSessionCards,
+} from "./cards";
+import { trackRunningTurns } from "./running-turns";
 import { run, runtimeError, sessionCommands, unsupported } from "./commands";
 import {
   completedReply,
@@ -143,6 +151,13 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       })),
     });
   const outcomes = new Map<string, "complete" | "failed" | "aborted">();
+  const runningTurns = trackRunningTurns(turns, (ended) => closeIntegrationQuestions(host, ended));
+  /** Every live report enters here, before it waits in the event queue. */
+  const receive = (event: IntegrationObservation) => {
+    if (closed) return;
+    runningTurns.observe(event);
+    Queue.offerUnsafe(events, event);
+  };
   let status: CakeSessionRuntimeStatus = { streaming: false, pending: false, persisted: true };
   let closed = false;
   const active = () => Array.from(turns.keys());
@@ -244,9 +259,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         ...(runtime.initialConfiguration
           ? { model: selection(runtime.initialConfiguration) }
           : null),
-        emit: (event) => {
-          if (!closed) Queue.offerUnsafe(events, event);
-        },
+        emit: receive,
       }),
     ),
     (value) =>
@@ -358,7 +371,16 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     editJournal(journal, (previous) => previous && withState(previous, state));
   const journalSafely = (effect: Effect.Effect<void, unknown>, message: string) =>
     effect.pipe(Effect.catch((error) => Effect.logError(message, error)));
-  const projectLive = async (value: IntegrationSnapshot) => project(value, await queue?.list());
+  /** The row the warning follows: the last one shown when this session opened. */
+  let warnAfter: string | undefined;
+  const projectLive = async (value: IntegrationSnapshot) => {
+    const queued = await queue?.list();
+    runningTurns.queue((queued ?? []).map((item) => item.turnId));
+    const projected = project(value, queued);
+    if (cards?.issue === undefined) return projected;
+    warnAfter ??= projected.parts.findLast((part) => !("queuedInput" in part))?.id;
+    return withCardWarning(projected, cards.issue, warnAfter);
+  };
   const snapshot = () =>
     run("snapshot", async () => {
       const value = await projectLive(hydrate(observed(await session.snapshot())));
@@ -466,6 +488,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         if (!turn) {
           // A turn submitted outside Cake still changes the sidebar, but owes Cake no callbacks.
           const current = hydrate(yield* run("snapshot", () => session.snapshot()));
+          runningTurns.report(current.streaming, current.activeTurnIds);
           yield* syncMetadataSafely(current);
           return;
         }
@@ -606,7 +629,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     // Independent subscriptions must also settle headless turns, without a renderer consumer.
     if (observe)
       yield* feed("updates").pipe(
-        Stream.runForEach((event) => Queue.offer(events, event)),
+        Stream.runForEach((event) => Effect.sync(() => receive(event))),
         Effect.catch((error) =>
           Queue.offer(events, { type: "disconnected", message: error.message }),
         ),
@@ -674,7 +697,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       : (yield* run("snapshot", () => session.snapshot())).model;
     return modelAcceptsImages(catalog, chosen) ?? true;
   });
-  connectIntegrationHost(host, { acceptsImages: acceptsImages() });
+  connectIntegrationHost(host, {
+    acceptsImages: acceptsImages(),
+    runningTurns: runningTurns.current,
+  });
   const submit = Effect.fn("Integrations.submit")(function* (input: Admission) {
     const { delivery, turnId, text, internal } = input;
     if (closed) return yield* unsupported("sending to a closed session");
@@ -966,10 +992,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       function* (id, title) {
         if (!fork) return yield* unsupported("fork");
         const inherited = cards?.cards.size
-          ? cardsThrough(
-              cards.cards,
-              (yield* run("fork", () => session.snapshot())).parts ?? [],
-              id,
+          ? yield* run("fork", async () =>
+              cardsThrough(cards.cards, id, await session.snapshot(), history?.bind(session)),
             )
           : [];
         const result = yield* run("fork", () => fork.call(session, id, title));

@@ -20,7 +20,8 @@ HTML/React widget. The public input protocol is independent of `cake.artifact/v1
   call ID the integration supplied, and projection joins them to that tool row. An
   answer or card claimed only by the integration is ignored. See
   [integrations](../development/integrations.md#questions-html-visuals-and-widgets).
-- Waiting for the user has no time limit. Stop, cancellation and disposal end it.
+- Waiting for the user has no time limit. Stop, cancellation and disposal end it. In an
+  integration session it also ends when the turns running at the time have all settled.
 - Projection attaches the definition and eventual tool result to the originating
   tool part on the active Pi branch. Orphaned or wrongly correlated metadata does
   not create a synthetic transcript row.
