@@ -108,6 +108,47 @@ function ContextDeadEnd({ pause }: { pause: CakeChatMemoryPause }) {
 
 const pausedTitle = "Chat paused: context is full and memory summaries are failing";
 
+export const ChatProjectTurnRecovery = observer(function ChatProjectTurnRecovery({
+  store,
+}: {
+  store: ContextInspectorStore;
+}) {
+  const action = store.recoveringProjectTurn;
+  return (
+    <Callout
+      variant="warning"
+      className={dockedSurface.warning}
+      aria-label="Project Chat turn paused"
+    >
+      <div role="status">
+        <p className="font-medium">Project Chat turn paused</p>
+        <p>
+          Continue the same turn with topic recall, or stop it. Queued messages stay behind it until
+          you choose.
+        </p>
+      </div>
+      {store.projectRecoveryError && <p role="alert">{store.projectRecoveryError}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          disabled={action !== undefined}
+          onClick={() => void store.resolveProjectRecovery("continue")}
+        >
+          {action === "continue" ? "Continuing…" : "Reset and continue"}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={action !== undefined}
+          onClick={() => void store.resolveProjectRecovery("stop")}
+        >
+          {action === "stop" ? "Stopping…" : "Stop paused turn"}
+        </Button>
+      </div>
+    </Callout>
+  );
+});
+
 /** Blocks only when the next turn cannot fit. Offers exactly the actions that can make it fit. */
 export const ChatMemoryPause = observer(function ChatMemoryPause({
   store,

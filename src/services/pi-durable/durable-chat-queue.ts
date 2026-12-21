@@ -1,4 +1,3 @@
-import { cakeChatMemoryBlockedMessage } from "../../contracts/cake-chats/memory-blocker";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import {
   durableQueuedDisplayText,
@@ -63,6 +62,20 @@ export const HeldQueueDoc = defineDoc<{ paused: boolean; items: HeldInput[] }>({
   checkpointWhen: (state) => !state.paused && state.items.length === 0,
 });
 
+function moveWaitingInputs(held: { items: HeldInput[] }, native: { items: InboxItem[] }) {
+  const waiting = native.items.filter((item): item is HeldInput => item.mode !== "write");
+  held.items.push(...copyQueueValue(waiting));
+  for (let index = native.items.length - 1; index >= 0; index--)
+    if (native.items[index]?.mode !== "write") native.items.splice(index, 1);
+}
+
+/** Keep these exact receipts behind a recovery continuation, outside Pi's native boundary. */
+export async function holdDurableWaitingInputs(tx: Tx, id: ConversationId, pause: boolean) {
+  const held = await tx.doc(HeldQueueDoc, id);
+  moveWaitingInputs(held, await tx.doc(InboxDoc, id));
+  if (pause && held.items.length) held.paused = true;
+}
+
 /** Durable queue policy bound to exactly one SDK conversation. */
 export function createDurableConversationQueue(options: {
   readonly harness: Harness;
@@ -71,7 +84,7 @@ export function createDurableConversationQueue(options: {
   readonly kind: "root" | "side-chat";
   readonly executingTurnIds: () => readonly string[];
   readonly beforeSendNow?: () => Promise<() => void>;
-  readonly blocked?: (tx: Tx) => Promise<boolean>;
+  readonly blocked?: (tx: Tx) => Promise<string | undefined>;
   readonly blockerDocumentKind?: string;
   readonly onReport?: (error: unknown) => void;
 }) {
@@ -243,11 +256,8 @@ export function createDurableConversationQueue(options: {
         const { held, native } = await queueState(tx);
         if (paused === held.paused) return;
         if (paused) {
-          const waiting = native.items.filter((item): item is HeldInput => item.mode !== "write");
-          if (!held.items.length && !waiting.length) return;
-          held.items.push(...copyQueueValue(waiting));
-          for (let index = native.items.length - 1; index >= 0; index--)
-            if (native.items[index]?.mode !== "write") native.items.splice(index, 1);
+          moveWaitingInputs(held, native);
+          if (!held.items.length) return;
         }
         held.paused = paused;
         if (!paused) await placeNext(tx);
@@ -363,7 +373,8 @@ export function createDurableConversationQueue(options: {
       await abortDurableActiveTurn(harness, conversation);
       await conversation.commit(async (tx) => {
         assertCurrent?.();
-        if (await options.blocked?.(tx)) throw new Error(cakeChatMemoryBlockedMessage);
+        const blocked = await options.blocked?.(tx);
+        if (blocked) throw new Error(blocked);
         const live = await tx.doc(LiveDoc, conversationId);
         if (live.run)
           throw new Error("Another run started before send-now; the queued message was retained");

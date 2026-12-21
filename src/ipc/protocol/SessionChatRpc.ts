@@ -1,3 +1,4 @@
+import { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
 import {
   CakeChatMemoryHealRequest,
   CakeChatMemoryHealResult,
@@ -125,6 +126,10 @@ export const SessionChatRpc = RpcGroup.make(
   }),
   Rpc.make("sessionChats.compactMemory", {
     payload: SessionChatTarget.fields,
+    error: SessionChatError,
+  }),
+  Rpc.make("sessionChats.resolveProjectChatRecovery", {
+    payload: { ...SessionChatTarget.fields, ...ProjectChatRecoveryRequest.fields },
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.retryMemory", {

@@ -91,9 +91,27 @@ import {
 import { AntigravityReplyEntry, isAntigravityOriginal } from "./durable-antigravity-entries";
 import type { ProjectTopicHandoff, ProjectTopicHandoffInput } from "./durable-project-topics";
 import { fitLegacyProjectLeads, readLegacyProjectLeads } from "./durable-project-memory-cutover";
+import {
+  ProjectTurnRecoveryDoc,
+  blockedProjectTurn,
+  pausedProjectTurn,
+  projectTurnBlockingQueue,
+  projectTurnRecoveryDocumentKind,
+  retryableProjectInput,
+} from "./durable-project-turn-recovery";
+import { holdDurableWaitingInputs } from "./durable-chat-queue";
+import {
+  projectChatPausedMessage,
+  type ProjectChatRecoveryRequest,
+} from "../../contracts/cake-chats/project-chat-recovery";
 
 /** Problem runs returned to the Context dialog; the rest are counted, not listed. */
 const MEMORY_STATUS_RUNS = 200;
+
+class ProjectTurnPausedError extends Schema.TaggedError<ProjectTurnPausedError>()(
+  "ProjectTurnPausedError",
+  {},
+) {}
 
 class MemoryBlockedError extends Schema.TaggedError<MemoryBlockedError>()(
   "MemoryBlockedError",
@@ -157,6 +175,8 @@ const Boundary = Schema.Struct({
       input: Schema.Int,
       submission: Schema.Int,
       reset: Schema.mutableKey(Schema.optionalKey(RequiredReset)),
+      projectRecovery: Schema.optionalKey(Schema.Boolean),
+      projectRecoverySingleInput: Schema.optionalKey(Schema.Boolean),
     }),
   ),
 });
@@ -332,7 +352,13 @@ export async function openDurableChatEngine(
     if (messages[0]?.role === "system") await markSystemCarried(tx, root.id);
     if (input !== undefined) {
       boundary.input = input;
-      if (boundary.resumed?.input === input) delete boundary.resumed.reset;
+      if (boundary.resumed?.input === input) {
+        if (boundary.resumed.projectRecovery) {
+          const recovery = await tx.doc(ProjectTurnRecoveryDoc, root.id);
+          if (recovery.pending?.runInputId === boundary.resumed.submission) delete recovery.pending;
+        }
+        delete boundary.resumed.reset;
+      }
     }
     boundary.marker = reset.id;
   };
@@ -627,6 +653,16 @@ export async function openDurableChatEngine(
             : undefined;
         // SAFETY: resumed.input comes from an SDK SubmissionId saved on recovery.
         const input = resumed ? (resumed.input as SubmissionId) : live?.run?.inputs[0];
+        if (
+          projectTopics &&
+          live &&
+          !resumed?.projectRecovery &&
+          blockedProjectTurn(
+            live,
+            (await harness.snapshot(ProjectTurnRecoveryDoc, root.id, context))?.pending,
+          )
+        )
+          throw new ProjectTurnPausedError();
         const blocked = await readBlocker(signal);
         if (blocked) {
           // Covers an already-admitted input racing the idle worker's final commit.
@@ -954,6 +990,10 @@ export async function openDurableChatEngine(
             todos: options.todos,
             projectChat: options.projectChat,
             topicMemory: projectTopics !== undefined,
+            recoveredInput:
+              resumed?.projectRecoverySingleInput && input !== undefined
+                ? { continuation: resumed.submission, original: input }
+                : undefined,
             linkResponses: options.todoResponses !== undefined,
           });
           const requestedAt = now();
@@ -1045,7 +1085,8 @@ export async function openDurableChatEngine(
           const blocked =
             error instanceof MemoryIndexSummaryError || error instanceof MemoryBlockedError;
           const tooLarge = error instanceof ContextTooLargeError;
-          if (preparing && !aborted && !blocked && !tooLarge)
+          const projectPaused = error instanceof ProjectTurnPausedError;
+          if (preparing && !aborted && !blocked && !tooLarge && !projectPaused)
             options.onReport(
               new Error(
                 `Cake Chat context preparation paused: ${failure}; ${JSON.stringify(preparationWork?.metrics())}.`,
@@ -1063,15 +1104,17 @@ export async function openDurableChatEngine(
             // forward preparation/provider diagnostics (e.g. timeout/429) into that
             // classifier: only a new explicit submission may resume preparation.
             errorMessage:
-              blocked && !aborted
-                ? cakeChatMemoryBlockedMessage
-                : tooLarge && !aborted
-                  ? error.message
-                  : preparing && !aborted
-                    ? `Cake Chat context preparation failed (${failure}). Originals and committed memory progress are preserved. Submit again to continue; if the input cannot fit, shorten it or raise the Cake Chat context limit.`
-                    : error instanceof Error
-                      ? error.message
-                      : String(error),
+              projectPaused && !aborted
+                ? projectChatPausedMessage
+                : blocked && !aborted
+                  ? cakeChatMemoryBlockedMessage
+                  : tooLarge && !aborted
+                    ? error.message
+                    : preparing && !aborted
+                      ? `Cake Chat context preparation failed (${failure}). Originals and committed memory progress are preserved. Submit again to continue; if the input cannot fit, shorten it or raise the Cake Chat context limit.`
+                      : error instanceof Error
+                        ? error.message
+                        : String(error),
             usage: {
               input: 0,
               output: 0,
@@ -1176,6 +1219,34 @@ export async function openDurableChatEngine(
       });
       await memory.initializeToolPolicy(closing.signal);
     }
+    if (
+      projectTopics &&
+      !(await harness.snapshot(ProjectTurnRecoveryDoc, root.id, BACKGROUND_CONTEXT))?.imported
+    ) {
+      // Import the one interrupted input, not the old error, summary DAG or retry policy.
+      const legacy = projectTopics.existing
+        ? (await harness.snapshot(BlockerDoc, root.id, BACKGROUND_CONTEXT))?.blocked?.resume
+        : undefined;
+      await root.commit(async (tx) => {
+        const recovery = await tx.doc(ProjectTurnRecoveryDoc, root.id);
+        recovery.imported = true;
+        if (!legacy) return;
+        const live = await tx.doc(LiveDoc, root.id);
+        const boundary = await tx.doc(BoundaryDoc, root.id);
+        const run = live.run ?? live.runFailure;
+        const runInputId = run?.inputs.find(
+          (id) =>
+            id === legacy.input ||
+            (boundary.resumed?.input === legacy.input && id === boundary.resumed.submission),
+        );
+        if (runInputId === undefined) return;
+        const pending = { taskId: legacy.task, inputId: legacy.input, runInputId };
+        if (blockedProjectTurn(live, pending) && (await retryableProjectInput(tx, root, pending))) {
+          await holdDurableWaitingInputs(tx, root.id, false);
+          recovery.pending = pending;
+        }
+      }, BACKGROUND_CONTEXT);
+    }
     await root.commit(async (tx) => {
       await tx.doc(ChatMetadataDoc, root.id);
       if (projectTopics && !projectTopics.existing)
@@ -1242,6 +1313,12 @@ export async function openDurableChatEngine(
           memory &&
           change.type === "document" &&
           change.record.kind === memoryBlockerDocumentKind
+        )
+          memoryStatusChanged = true;
+        if (
+          projectTopics &&
+          change.type === "document" &&
+          change.record.kind === projectTurnRecoveryDocumentKind
         )
           memoryStatusChanged = true;
         if (
@@ -1353,7 +1430,81 @@ export async function openDurableChatEngine(
       memoryBlocker,
       memoryNotice,
       assertMemoryReady,
-      memoryBlockerDocumentKind,
+      queueBlockerDocumentKind: projectTopics
+        ? projectTurnRecoveryDocumentKind
+        : memoryBlockerDocumentKind,
+      async queueBlocker(tx: Tx) {
+        if (projectTopics)
+          return (await projectTurnBlockingQueue(tx, root)) ? projectChatPausedMessage : undefined;
+        if (await memoryBlocker(tx)) return cakeChatMemoryBlockedMessage;
+      },
+      async projectPausedTurn(tx: Tx) {
+        if (!projectTopics) return undefined;
+        const pending = (await tx.doc(ProjectTurnRecoveryDoc, root.id)).pending;
+        const paused = pending && pausedProjectTurn(await tx.doc(LiveDoc, root.id), pending);
+        return paused ? { taskId: paused.taskId } : undefined;
+      },
+      /** Only an explicit choice may admit a continuation. Move input receipts out
+       * of the SDK inbox first: a native continue otherwise places them in that run. */
+      async resolveProjectRecovery(
+        request: ProjectChatRecoveryRequest,
+        assertCurrent?: () => void,
+      ) {
+        if (!projectTopics) throw new Error("Recovery is only available in Project Chat.");
+        await root.commit(async (tx) => {
+          assertCurrent?.();
+          const state = await tx.doc(ProjectTurnRecoveryDoc, root.id);
+          const live = await tx.doc(LiveDoc, root.id);
+          const pending = pausedProjectTurn(live, state.pending);
+          if (
+            !pending ||
+            pending.taskId !== request.taskId ||
+            !(await retryableProjectInput(tx, root, pending))
+          )
+            throw new Error("That paused turn is no longer available.");
+          await holdDurableWaitingInputs(tx, root.id, request.action === "stop");
+          assertCurrent?.();
+          if (request.action === "stop") {
+            delete state.pending;
+            return;
+          }
+          const boundary = await tx.doc(BoundaryDoc, root.id);
+          // Attribute a reply to the original only when this run definitely had one
+          // input. A legacy continuation or mixed steering run does not prove that.
+          const singleInput =
+            live.runFailure?.inputs.length === 1 &&
+            (pending.runInputId === pending.inputId ||
+              (boundary.resumed?.submission === pending.runInputId &&
+                boundary.resumed.projectRecoverySingleInput));
+          const submission = await root.admit(tx, { type: "continue" });
+          const taskId = live.run?.taskId;
+          if (taskId === undefined) throw new Error("Could not continue the paused turn.");
+          state.pending = { taskId, inputId: pending.inputId, runInputId: submission };
+          boundary.resumed = {
+            input: pending.inputId,
+            submission,
+            reset: "limit",
+            projectRecovery: true,
+            ...(singleInput ? { projectRecoverySingleInput: true } : null),
+          };
+        }, BACKGROUND_CONTEXT);
+        if (request.action === "continue") harness.resume();
+      },
+      async protectProjectRecoveryOnStop() {
+        if (!projectTopics) return;
+        await root.commit(async (tx) => {
+          const state = await tx.doc(ProjectTurnRecoveryDoc, root.id);
+          const live = await tx.doc(LiveDoc, root.id);
+          const resumed = (await tx.doc(BoundaryDoc, root.id)).resumed;
+          if (
+            blockedProjectTurn(live, state.pending) ||
+            (resumed?.projectRecovery && live.run?.inputs.some((id) => id === resumed.submission))
+          ) {
+            await holdDurableWaitingInputs(tx, root.id, true);
+            if (!live.run) delete state.pending;
+          }
+        }, BACKGROUND_CONTEXT);
+      },
       /** "Fix all": preview, start or cancel rebuilding Cake-caused summary failures. */
       async memoryHeal(request: CakeChatMemoryHealRequest) {
         if (!heal) throw unavailable();
@@ -1490,6 +1641,11 @@ export async function openDurableChatEngine(
           if ((await harness.snapshot(LiveDoc, root.id, context))?.run)
             throw new Error("Wait for this chat to finish before compacting.");
           if (await readBlocker(signal)) throw new Error(cakeChatMemoryBlockedMessage);
+          if (
+            projectTopics &&
+            (await root.commit((tx) => projectTurnBlockingQueue(tx, root), context))
+          )
+            throw new Error(projectChatPausedMessage);
           const revision = contextRevision;
           const active = await root.context(context);
           const before = durableContextBreakdown(active.messages);

@@ -15,6 +15,7 @@ export type IntegrationAction =
   | "sendQueuedMessageNow"
   | "editMessage"
   | "convertTopic"
+  | "resolveProjectChatRecovery"
   | "projectChatSections"
   | "setUserMessageMarkdown"
   | "queueCommand"

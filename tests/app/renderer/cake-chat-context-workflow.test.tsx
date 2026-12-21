@@ -75,6 +75,9 @@ function fixture(
   const compact = vi.fn<Client["sessionChats"]["compactMemory"]>().mockResolvedValue(undefined);
   const retry = vi.fn<Client["sessionChats"]["retryMemory"]>().mockResolvedValue(undefined);
   const trim = vi.fn<Client["sessionChats"]["trimMemoryContext"]>().mockResolvedValue(undefined);
+  const resolveRecovery = vi
+    .fn<Client["sessionChats"]["resolveProjectChatRecovery"]>()
+    .mockResolvedValue(undefined);
   const savedPreferences: CakeChatPreferences[] = [];
   let revision = 0;
   const setCakeChatPreferences = vi.fn<Client["workspaces"]["setCakeChatPreferences"]>(
@@ -94,6 +97,7 @@ function fixture(
         compactMemory: compact,
         retryMemory: retry,
         trimMemoryContext: trim,
+        resolveProjectChatRecovery: resolveRecovery,
       },
     },
   });
@@ -104,7 +108,11 @@ function fixture(
   function publish(
     context: CakeChatContextStatus,
     streaming = false,
-    memory: { pause?: CakeChatMemoryPause; notice?: CakeChatMemoryBlocker } = {},
+    memory: {
+      pause?: CakeChatMemoryPause;
+      notice?: CakeChatMemoryBlocker;
+      projectTaskId?: number;
+    } = {},
   ) {
     act(() =>
       applyConversationSnapshot(owner.model, {
@@ -126,6 +134,9 @@ function fixture(
           cakeChatContext: context,
           ...(memory.pause ? { cakeChatMemoryPause: memory.pause } : {}),
           ...(memory.notice ? { cakeChatMemoryNotice: memory.notice } : {}),
+          ...(memory.projectTaskId !== undefined
+            ? { projectChatPausedTurn: { taskId: memory.projectTaskId } }
+            : {}),
         },
       }),
     );
@@ -151,6 +162,7 @@ function fixture(
     compact,
     retry,
     trim,
+    resolveRecovery,
     savedPreferences,
     publish,
     [Symbol.dispose]() {
@@ -318,6 +330,43 @@ it("does not pause Project Chat or forecast summarization from obsolete summary 
   expect(tooltip).toContain("Next: Reset context (limit)");
   expect(tooltip).not.toContain("Summarize");
 });
+
+it.each(["continue", "stop"] as const)(
+  "offers %s for the exact paused Project Chat turn without summary controls",
+  async (action) => {
+    using f = fixture(status, "project-chat");
+    f.publish(status, false, { projectTaskId: 42 });
+    act(() =>
+      f.owner.conversationSessionStore.composerStore.draftStore.setText("A later question"),
+    );
+    expect(f.owner.conversationSessionStore.canSubmit).toBe(false);
+    const recovery = screen.getByLabelText("Project Chat turn paused");
+    expect(within(recovery).queryByRole("combobox")).toBeNull();
+    expect(recovery.textContent).toContain("Queued messages stay behind it until you choose.");
+    const done = Promise.withResolvers<void>();
+    f.resolveRecovery.mockReturnValueOnce(done.promise);
+    const user = userEvent.setup();
+    await user.click(
+      within(recovery).getByRole("button", {
+        name: action === "continue" ? "Reset and continue" : "Stop paused turn",
+      }),
+    );
+    expect(
+      within(recovery)
+        .getAllByRole("button")
+        .every((button) => button.hasAttribute("disabled")),
+    ).toBe(true);
+    expect(f.resolveRecovery).toHaveBeenCalledExactlyOnceWith(
+      { sessionId: f.sessionId, taskId: 42, action },
+      expect.anything(),
+    );
+    expect(f.retry).not.toHaveBeenCalled();
+    await act(async () => done.resolve());
+    f.publish(status);
+    expect(screen.queryByLabelText("Project Chat turn paused")).toBeNull();
+    expect(f.owner.conversationSessionStore.canSubmit).toBe(true);
+  },
+);
 
 it.each([
   ["prune", "Tool prune", false, "Keeps the dialogue: about 120,000 tokens after."],

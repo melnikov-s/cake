@@ -47,6 +47,7 @@ import type { CakeArtifactOperationOptions } from "../../../contracts/artifacts/
 import type { ArtifactExtensionOptions } from "./artifact-extension";
 import type { MessageBoardControl } from "../../../contracts/artifacts/message-board-control";
 import type { CakeModelPresetCatalog } from "../../../contracts/model-presets/cake-model-selection";
+import type { ProjectChatRecoveryRequest } from "../../../contracts/cake-chats/project-chat-recovery";
 import type { CakeChatMemoryOptions } from "../cake-chat-memory-options";
 import { Schema } from "effect";
 import { createCakeSessionRuntimeOperationApi } from "./cake-session-runtime-operation-api";
@@ -377,6 +378,7 @@ export interface CakeSessionRuntime {
     responseMode?: ConversationResponseMode,
   ): Promise<void>;
   convertTopic?(topic: ProjectChatTopic): Promise<string>;
+  resolveProjectChatRecovery?(request: ProjectChatRecoveryRequest): Promise<void>;
   setUserMessageMarkdown(entryId: string, renderAsMarkdown: boolean): Promise<void>;
   compact(instructions?: string): Promise<void>;
   compactMemory?(): Promise<void>;

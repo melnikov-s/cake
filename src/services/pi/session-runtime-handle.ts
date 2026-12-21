@@ -1164,6 +1164,14 @@ export function createSessionRuntimeHandle(input: {
         if (!runtime.convertTopic) throw new Error("Only available in Project Chat");
         return runtime.convertTopic(topic);
       }),
+    resolveProjectChatRecovery: shared.runtime.resolveProjectChatRecovery
+      ? (request) =>
+          call("resolveProjectChatRecovery", (runtime) => {
+            if (!runtime.resolveProjectChatRecovery)
+              throw new Error("Only available in Project Chat");
+            return runtime.resolveProjectChatRecovery(request);
+          })
+      : undefined,
     setUserMessageMarkdown: (entryId, renderAsMarkdown) =>
       call("setUserMessageMarkdown", (runtime) =>
         runtime.setUserMessageMarkdown(entryId, renderAsMarkdown),

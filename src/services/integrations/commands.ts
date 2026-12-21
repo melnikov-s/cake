@@ -245,6 +245,9 @@ export function sessionCommands(
       ? { projectChatSections: () => command("projectChatSections", ProjectChatSectionIndex, []) }
       : null),
     convertTopic: (topic) => command("convertTopic", Schema.String, [topic]),
+    ...(supports("resolveProjectChatRecovery")
+      ? { resolveProjectChatRecovery: (request) => send("resolveProjectChatRecovery", request) }
+      : null),
     setUserMessageMarkdown: (...args) => send("setUserMessageMarkdown", ...args),
     queueCommand: (input) => command("queueCommand", QueuedSessionCommandReceipt, [input]),
     inspectSession: (query) => command("inspectSession", Schema.Json, [query]),

@@ -1,3 +1,4 @@
+import type { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
 import type {
   CakeChatMemoryHealRequest,
   CakeChatMemoryHealResult,
@@ -177,6 +178,9 @@ import type { SessionModelSwitchStatus } from "../../contracts/conversations/ses
 
 export interface CakeSessionHandle {
   readonly convertTopic?: (topic: ProjectChatTopic) => Effect.Effect<string, SessionRuntimeError>;
+  readonly resolveProjectChatRecovery?: (
+    request: ProjectChatRecoveryRequest,
+  ) => Effect.Effect<void, SessionRuntimeError>;
   readonly nativeRef?: string;
   readonly switchModel: (
     configuration: ChatConfiguration,

@@ -5,6 +5,7 @@ import {
   type EntryId,
   type Harness,
   type Storage,
+  type SubmissionId,
 } from "@earendil-works/pi-durable";
 import type { AssistantMessage, AssistantMessageEvent } from "@earendil-works/pi-durable-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -249,6 +250,7 @@ export async function prepareTaskAttribution(options: {
   linkResponses?: boolean;
   projectChat?: boolean;
   topicMemory?: boolean;
+  recoveredInput?: { continuation: number; original: SubmissionId };
 }) {
   const { conversation, harness, storage } = options;
   const todos = () => options.todos?.() ?? [];
@@ -259,8 +261,17 @@ export async function prepareTaskAttribution(options: {
   >();
   const originals: string[] = [];
   for (const id of live?.run?.inputs ?? []) {
-    const submission = await storage.submission(id, BACKGROUND_CONTEXT);
-    if (submission?.type !== "input" || submission.status !== "placed") continue;
+    const recovered =
+      options.recoveredInput?.continuation === id ? options.recoveredInput.original : undefined;
+    const submission = await storage.submission(recovered ?? id, BACKGROUND_CONTEXT);
+    if (
+      submission?.type !== "input" ||
+      submission.conversationId !== conversation.id ||
+      (submission.status !== "placed" &&
+        !(recovered !== undefined && submission.status === "unanswered")) ||
+      submission.entry === undefined
+    )
+      continue;
     originals.push(String(submission.entry));
     const entry = await storage.entry(conversation.id, submission.entry, BACKGROUND_CONTEXT);
     const user = entry?.entry.model?.find((message) => message.role === "user");

@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 import { cn } from "@/lib/utils";
 import { AnnotationSummary } from "@/components/annotation-summary";
 import { ContextInspector } from "./context-inspector";
-import { ChatMemoryNotice, ChatMemoryPause } from "./chat-memory-blocker";
+import { ChatMemoryNotice, ChatMemoryPause, ChatProjectTurnRecovery } from "./chat-memory-blocker";
 import { ContextUsageButton } from "./ui/context-usage-button";
 import { ChatComposer } from "@/components/chat-composer";
 import { ChatComposerInput } from "@/components/chat-composer-input";
@@ -347,6 +347,9 @@ export const Chat = observer(function Chat({
           embedded ? "max-w-[54.25rem]" : "max-w-[57.25rem]",
         )}
       >
+        {store.contextInspector?.projectPausedTurn && (
+          <ChatProjectTurnRecovery store={store.contextInspector} />
+        )}
         {store.contextInspector?.memoryPause && <ChatMemoryPause store={store.contextInspector} />}
         {store.contextInspector?.memoryNotice && (
           <ChatMemoryNotice store={store.contextInspector} />

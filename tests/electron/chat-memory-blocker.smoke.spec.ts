@@ -4,7 +4,14 @@ import { join, resolve } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { openRequestInspectorFixture } from "../../scripts/visual-capture/request-inspector-fixture";
-import { openProjectChat } from "./fixtures/workspace-navigation";
+import { openCakeChat, openProjectChat } from "./fixtures/workspace-navigation";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { Harness, LiveDoc, createRegistry, defineDoc } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { createModels } from "@earendil-works/pi-durable-ai";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-durable-ai/providers/faux";
+import { createHash } from "node:crypto";
+import { ChatMetadataDoc } from "../../src/services/pi-durable/durable-chat-metadata";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 const pausedLabel = "Chat paused: context is full and memory summaries are failing";
@@ -17,7 +24,7 @@ const wireText = (content: unknown) =>
       ? content.map((part: { text?: string }) => part.text ?? "").join("\n")
       : "";
 
-test("Project Chat keeps chatting through summary failures and pauses only when the next turn cannot fit", async ({}, info) => {
+test("Global Cake Chat keeps chatting through summary failures and pauses only when the next turn cannot fit", async ({}, info) => {
   test.setTimeout(180_000);
   const root = await mkdtemp(join(tmpdir(), "cake-chat-memory-blocker-"));
   const cakeHome = join(root, "cake-home");
@@ -103,8 +110,8 @@ test("Project Chat keeps chatting through summary failures and pauses only when 
     });
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1280, height: 900 });
-    await openProjectChat(page, "visual-capture-project");
-    const composer = page.getByRole("combobox", { name: "Message Project Chat" });
+    await openCakeChat(page);
+    const composer = page.getByRole("combobox", { name: "Message Cake Chat" });
     const send = page.getByRole("button", { name: "Send", exact: true });
     const banner = page.getByLabel(pausedLabel);
     const sendMessage = async (text: string) => {
@@ -194,6 +201,168 @@ test("Project Chat keeps chatting through summary failures and pauses only when 
     expect(new Set(summaryModels.slice(attempts))).toEqual(new Set(["inspection-fixture"]));
     await composer.fill("Continue after the retry");
     await expect(send).toBeEnabled();
+  } finally {
+    await app?.close();
+    await closeProvider?.();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Project Chat offers explicit recovery of a legacy paused turn", async ({}, info) => {
+  const root = await mkdtemp(join(tmpdir(), "cake-project-pause-"));
+  const cakeHome = join(root, "cake-home");
+  const project = join(root, "project");
+  const userData = join(root, "user-data");
+  const directory = join(
+    cakeHome,
+    "pi",
+    "project-chats",
+    createHash("sha256").update(project).digest("hex"),
+  );
+  const pause = "Can we ship the release checklist on Thursday?";
+  const later = "Check the rollout notes next.";
+  const replies: string[] = [];
+  let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
+  let closeProvider: (() => Promise<void>) | undefined;
+  try {
+    await Promise.all([
+      mkdir(join(cakeHome, "state"), { recursive: true }),
+      mkdir(directory, { recursive: true }),
+      mkdir(project),
+      mkdir(userData),
+    ]);
+    const faux = fauxProvider({
+      provider: "inspection-fixture",
+      models: [{ id: "inspection-fixture" }],
+    });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const started = Promise.withResolvers<void>();
+    const fail = Promise.withResolvers<void>();
+    faux.setResponses([
+      fauxAssistantMessage("The release checklist is ready for review."),
+      async () => {
+        started.resolve();
+        await fail.promise;
+        return fauxAssistantMessage("", {
+          stopReason: "error",
+          errorMessage: "The legacy summary could not be prepared.",
+        });
+      },
+    ]);
+    const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
+    const legacy = await Harness.open(
+      storage,
+      { models, registry: createRegistry() },
+      BACKGROUND_CONTEXT,
+    );
+    try {
+      const chat = await legacy.root(BACKGROUND_CONTEXT, {
+        agent: { model: { provider: "inspection-fixture", modelId: "inspection-fixture" } },
+      });
+      const prior = await chat.submit(
+        { type: "input", content: "Where is the release checklist?" },
+        BACKGROUND_CONTEXT,
+      );
+      expect((await prior.wait(BACKGROUND_CONTEXT)).status).toBe("done");
+      const paused = await chat.submit({ type: "input", content: pause }, BACKGROUND_CONTEXT);
+      await started.promise;
+      await chat.submit(
+        { type: "input", content: later, requestId: "00000000-0000-4000-8000-000000000321" },
+        BACKGROUND_CONTEXT,
+      );
+      fail.resolve();
+      expect((await paused.wait(BACKGROUND_CONTEXT)).status).toBe("unanswered");
+      const oldBlocker = defineDoc<{
+        blocked?: {
+          failure: { id: number; n: number; reason: string };
+          budget: number;
+          resume: { input: number; task: number; reset: string };
+        };
+      }>({
+        kind: "cake.chat-memory-blocker",
+        version: 2,
+        scope: "conversation",
+        history: "latest",
+        fork: "initial",
+        initial: () => ({}),
+      });
+      await chat.commit(async (tx) => {
+        const failure = (await tx.doc(LiveDoc, chat.id)).runFailure;
+        if (!failure) throw new Error("Fixture failed to seed an unanswered run");
+        (await tx.doc(ChatMetadataDoc, chat.id)).messageCount = 3;
+        (await tx.doc(oldBlocker, chat.id)).blocked = {
+          failure: { id: 0, n: 1, reason: "empty-summary" },
+          budget: 4_000,
+          resume: { input: paused.id, task: failure.taskId, reset: "limit" },
+        };
+      }, BACKGROUND_CONTEXT);
+    } finally {
+      fail.resolve();
+      await legacy.close(BACKGROUND_CONTEXT);
+    }
+    closeProvider = await openRequestInspectorFixture(
+      { cakeHome, project },
+      {
+        script(body) {
+          const { messages } = JSON.parse(body) as { messages: WireMessage[] };
+          replies.push(wireText(messages.findLast((message) => message.role === "user")?.content));
+          return [
+            {
+              role: "assistant",
+              content:
+                replies.length === 1
+                  ? "Thursday works for the checklist."
+                  : "The rollout notes are next.",
+            },
+          ];
+        },
+      },
+    );
+    app = await electron.launch({
+      args: [repositoryRoot],
+      cwd: repositoryRoot,
+      env: {
+        ...process.env,
+        CAKE_ELECTRON_SMOKE: "1",
+        CAKE_ELECTRON_USER_DATA: userData,
+        CAKE_HOME: cakeHome,
+        PI_CODING_AGENT_DIR: join(cakeHome, "pi"),
+        PI_CODING_AGENT_SESSION_DIR: "",
+      },
+    });
+    const page = await app.firstWindow();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const diagnostics: string[] = [];
+    page.on("console", (message) => {
+      if (message.type() === "error") diagnostics.push(message.text());
+    });
+    app.process().stderr?.on("data", (chunk: Buffer) => diagnostics.push(chunk.toString()));
+    await openProjectChat(page, "visual-capture-project");
+    const banner = page.getByLabel("Project Chat turn paused");
+    try {
+      await expect(banner.getByRole("button", { name: "Reset and continue" })).toBeEnabled({
+        timeout: 15_000,
+      });
+    } catch (error) {
+      await info.attach("isolated app diagnostics", {
+        body: diagnostics.join("\n"),
+        contentType: "text/plain",
+      });
+      throw error;
+    }
+    await expect(banner.getByRole("button", { name: "Stop paused turn" })).toBeEnabled();
+    await expect(banner.getByRole("combobox")).toHaveCount(0);
+    await expect(page.getByText(later, { exact: true })).toBeVisible();
+    expect(replies).toEqual([]);
+    await banner.screenshot({ path: info.outputPath("project-chat-paused-turn.png") });
+    await banner.getByRole("button", { name: "Reset and continue" }).click();
+    await expect(
+      page.getByText("Thursday works for the checklist.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("The rollout notes are next.", { exact: true })).toBeVisible();
+    expect(replies).toEqual([expect.stringContaining(pause), expect.stringContaining(later)]);
+    await expect(banner).toHaveCount(0);
   } finally {
     await app?.close();
     await closeProvider?.();

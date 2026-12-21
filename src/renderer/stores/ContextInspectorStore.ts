@@ -1,4 +1,8 @@
 import { batch, Store } from "r-state-tree";
+import type {
+  ProjectChatPausedTurn,
+  ProjectChatRecoveryRequest,
+} from "../../contracts/cake-chats/project-chat-recovery";
 import {
   isCakeChatSessionId,
   isProjectChatSessionId,
@@ -47,6 +51,7 @@ export class ContextInspectorStore extends Store<{
   isBusy(): boolean;
   status?(): CakeChatContextStatus | undefined;
   memoryPause?(): CakeChatMemoryPause | undefined;
+  projectPausedTurn?(): ProjectChatPausedTurn | undefined;
   memoryNotice?(): CakeChatMemoryBlocker | undefined;
   isStreaming?(): boolean;
 }> {
@@ -87,6 +92,30 @@ export class ContextInspectorStore extends Store<{
   get clock() {
     return this.now;
   }
+  get projectPausedTurn() {
+    return this.usesTopicMemory ? this.props.projectPausedTurn?.() : undefined;
+  }
+
+  recoveringProjectTurn: ProjectChatRecoveryRequest["action"] | undefined;
+  projectRecoveryError: string | undefined;
+
+  async resolveProjectRecovery(action: ProjectChatRecoveryRequest["action"]) {
+    const paused = this.projectPausedTurn;
+    if (!paused || this.recoveringProjectTurn || this.signal.aborted) return;
+    this.recoveringProjectTurn = action;
+    this.projectRecoveryError = undefined;
+    try {
+      await ClientContext.consume(this)!.sessionChats.resolveProjectChatRecovery(
+        { sessionId: this.props.sessionId, taskId: paused.taskId, action },
+        { signal: this.signal },
+      );
+    } catch (error) {
+      if (!this.signal.aborted) this.projectRecoveryError = describeError(error).message;
+    } finally {
+      if (!this.signal.aborted) this.recoveringProjectTurn = undefined;
+    }
+  }
+
   get memoryPause() {
     return this.usesTopicMemory ? undefined : this.props.memoryPause?.();
   }
@@ -167,29 +196,31 @@ export class ContextInspectorStore extends Store<{
       uncertain: "Uncertain",
       unknown: "Unknown",
     }[this.cache.state];
-    const next = this.memoryPause
-      ? "Paused — context full"
-      : !this.status
-        ? "Unknown"
-        : this.usesTopicMemory
-          ? this.summaryReason === "limit"
-            ? "Reset context (limit)"
-            : this.summaryReason === "cache-cold"
-              ? "May reset context (cache)"
-              : this.status.totalTokens === 0
-                ? "Start"
-                : "Continue"
-          : this.status.activity === "summarizing"
-            ? "Summarizing"
-            : this.status.activity === "consolidating"
-              ? "Consolidating"
-              : this.summaryReason === "limit"
-                ? "Summarize (limit)"
-                : this.summaryReason
-                  ? "Summarize"
-                  : this.status.totalTokens === 0
-                    ? "Start"
-                    : "Continue";
+    const next = this.projectPausedTurn
+      ? "Paused — choose whether to continue"
+      : this.memoryPause
+        ? "Paused — context full"
+        : !this.status
+          ? "Unknown"
+          : this.usesTopicMemory
+            ? this.summaryReason === "limit"
+              ? "Reset context (limit)"
+              : this.summaryReason === "cache-cold"
+                ? "May reset context (cache)"
+                : this.status.totalTokens === 0
+                  ? "Start"
+                  : "Continue"
+            : this.status.activity === "summarizing"
+              ? "Summarizing"
+              : this.status.activity === "consolidating"
+                ? "Consolidating"
+                : this.summaryReason === "limit"
+                  ? "Summarize (limit)"
+                  : this.summaryReason
+                    ? "Summarize"
+                    : this.status.totalTokens === 0
+                      ? "Start"
+                      : "Continue";
     return `Cache: ${cache}\nExpires: ${this.cacheExpiry}\nNext: ${next}`;
   }
   get nextSend() {
@@ -234,6 +265,7 @@ export class ContextInspectorStore extends Store<{
       !this.props.isPending() &&
       !this.props.isBusy() &&
       !this.activityLabel &&
+      !this.projectPausedTurn &&
       !this.memoryPause &&
       !this.compacting
     );

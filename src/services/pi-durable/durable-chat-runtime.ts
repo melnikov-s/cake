@@ -736,7 +736,10 @@ export async function createDurableCakeChatRuntime(
     },
   });
   const turnStop = createDurableTurnStop({
-    stop: () => abortDurableActiveTurn(engine.harness, engine.root),
+    stop: async () => {
+      if (projectChat) await engine.protectProjectRecoveryOnStop();
+      await abortDurableActiveTurn(engine.harness, engine.root);
+    },
     onEvent: (event) => {
       if (event.type === "snapshot") {
         snapshotInvalidation += 1;
@@ -762,16 +765,13 @@ export async function createDurableCakeChatRuntime(
     conversation: engine.root,
     storage,
     kind: "root",
-    ...(!projectChat
-      ? {
-          blocked: async (tx) => (await engine.memoryBlocker(tx)) !== undefined,
-          blockerDocumentKind: engine.memoryBlockerDocumentKind,
-        }
-      : null),
+    blocked: engine.queueBlocker,
+    blockerDocumentKind: engine.queueBlockerDocumentKind,
     onReport: (error) => diagnostics.push(String(error)),
     executingTurnIds: () => activeTurnIds,
     beforeSendNow: async () => {
-      if (!projectChat) await engine.root.commit(engine.assertMemoryReady, BACKGROUND_CONTEXT);
+      const blocked = await engine.root.commit(engine.queueBlocker, BACKGROUND_CONTEXT);
+      if (blocked) throw new Error(blocked);
       if (isRetiredModel(selection)) throw new Error(retiredModelMessage);
       return turnStop.beforeInput();
     },
@@ -1005,6 +1005,7 @@ export async function createDurableCakeChatRuntime(
     const sums = Object.values(usage?.models ?? {}).concat(Object.values(usage?.tools ?? {}));
     return {
       cakeChatMemoryNotice: projectChat ? undefined : await engine.memoryNotice(tx),
+      projectChatPausedTurn: await engine.projectPausedTurn(tx),
       tokens: sums.reduce(
         (sum, use) => ({
           input: sum.input + use.input,
@@ -1341,6 +1342,16 @@ export async function createDurableCakeChatRuntime(
           },
         }
       : null),
+    resolveProjectChatRecovery: projectChat
+      ? async (request) => {
+          if (disposed) throw new Error("The Cake runtime has been disposed");
+          if (request.action === "stop") return engine.resolveProjectRecovery(request);
+          const assertCurrent = await turnStop.beforeInput();
+          requireSelection();
+          await configureAgent();
+          await engine.resolveProjectRecovery(request, assertCurrent);
+        }
+      : undefined,
     async compactMemory() {
       if (disposed) throw new Error("The Cake runtime has been disposed");
       await engine.compact(requireSelection());

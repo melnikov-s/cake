@@ -1,6 +1,6 @@
 import { expectPiProjection } from "../helpers/expectPiProjection";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { ROOT_CONVERSATION_ID, defineDoc } from "@earendil-works/pi-durable";
+import { LiveDoc, ROOT_CONVERSATION_ID, defineDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import * as projectCutover from "../../src/services/pi-durable/durable-project-memory-cutover";
 import { MEMORY_SUMMARY_ATTEMPTS } from "../../src/contracts/cake-chats/memory-blocker";
@@ -2347,150 +2347,259 @@ it("keeps Global Cake Chat sendable after an idle memory failure with headroom a
   expect(JSON.stringify([f.requests, summarize.mock.calls])).not.toContain("private credential");
 });
 
-it.each([false, true])(
-  "reopens a required foreground blocker (Project Chat cutover: %s)",
-  async (cutover) => {
-    const f = await fixture();
-    const started = Promise.withResolvers<AbortSignal>();
-    let contextLimitTokens = 300_000;
-    let model = "fixture/offline";
-    const summaries: string[] = [];
-    const summaryModels: string[] = [];
-    const scope = {
-      cakeChatMemory: {
-        preferences: () => ({ memoryViewBytes: 4_000, contextLimitTokens, instructions: "" }),
-        summarize: async ({
-          signal,
-          onModel,
-          context,
-        }: Parameters<NonNullable<CakeSessionRuntimeSetup["cakeChatMemory"]>["summarize"]>[0]) => {
-          onModel?.(model);
-          summaryModels.push(model);
-          summaries.push(context);
-          if (summaries.length === 1) {
-            started.resolve(signal);
-            return new Promise<string>(() => undefined);
-          }
-          if (model === "fixture/offline") return "";
-          return "Recovered important prior history";
-        },
+it.each([
+  "global retry",
+  "continue",
+  "stop",
+  "stop choice",
+  "stop active continuation",
+  "superseded",
+] as const)("reopens a required foreground blocker: %s", async (choice) => {
+  const f = await fixture();
+  const cutover = choice !== "global retry";
+  const openEngine = durableChatEngine.openDurableChatEngine;
+  let legacyEngine: Awaited<ReturnType<typeof openEngine>> | undefined;
+  vi.spyOn(durableChatEngine, "openDurableChatEngine").mockImplementationOnce(async (options) => {
+    legacyEngine = await openEngine(options);
+    return legacyEngine;
+  });
+  const started = Promise.withResolvers<AbortSignal>();
+  const foreground = Promise.withResolvers<void>();
+  const releaseForeground = Promise.withResolvers<void>();
+  let contextLimitTokens = 300_000;
+  let model = "fixture/offline";
+  const summaries: string[] = [];
+  const summaryModels: string[] = [];
+  const scope = {
+    cakeChatMemory: {
+      preferences: () => ({ memoryViewBytes: 4_000, contextLimitTokens, instructions: "" }),
+      summarize: async ({
+        signal,
+        onModel,
+        context,
+      }: Parameters<NonNullable<CakeSessionRuntimeSetup["cakeChatMemory"]>["summarize"]>[0]) => {
+        onModel?.(model);
+        summaryModels.push(model);
+        summaries.push(context);
+        if (summaries.length === 1) {
+          started.resolve(signal);
+          return new Promise<string>(() => undefined);
+        }
+        if (cutover && summaries.length === 2) {
+          foreground.resolve();
+          await releaseForeground.promise;
+        }
+        if (model === "fixture/offline") return "";
+        return "Recovered important prior history";
       },
-    };
-    const first = await f.open(undefined, undefined, scope);
-    const original = "FOREGROUND_ORIGINAL ".repeat(800);
-    await first.runtime.prompt(original, "prompt", [], false, ids.first);
-    const signal = await started.promise;
-    const before = (await first.runtime.snapshot()).usage?.cakeChatContext;
-    if (!before) throw new Error("Missing context accounting");
-    contextLimitTokens = before.systemTokens + 1_000;
-    expect(contextLimitTokens).toBeLessThan(before.totalTokens);
-    const pending = "Original pending question, including Ω";
-    await expect(first.runtime.prompt(pending, "prompt", [], false, ids.second)).rejects.toThrow(
-      "Chat is paused",
-    );
-    expect(signal.aborted).toBe(true);
-    expect(f.requests).toHaveLength(1);
-    const failed = await first.runtime.snapshot();
-    expect(failed.usage?.cakeChatMemoryPause).toMatchObject({
-      failure: { reason: "empty-summary", model },
-      fit: { limitTokens: contextLimitTokens, recovery: { kind: "prune-drop" } },
+    },
+  };
+  const first = await f.open(undefined, undefined, scope);
+  const original = "FOREGROUND_ORIGINAL ".repeat(800);
+  await first.runtime.prompt(original, "prompt", [], false, ids.first);
+  const signal = await started.promise;
+  const before = (await first.runtime.snapshot()).usage?.cakeChatContext;
+  if (!before) throw new Error("Missing context accounting");
+  contextLimitTokens = before.systemTokens + 1_000;
+  expect(contextLimitTokens).toBeLessThan(before.totalTokens);
+  const pending = "Original pending question, including Ω";
+  const followUp = "Queued follow-up must not overtake the paused turn";
+  const expectFailure = expect(
+    first.runtime.prompt(pending, "prompt", [], false, ids.second),
+  ).rejects.toThrow("Chat is paused");
+  let waiting: Promise<unknown> | undefined;
+  if (cutover) {
+    await foreground.promise;
+    waiting = first.runtime
+      .prompt(followUp, "follow-up", [], false, ids.third)
+      .catch((error: unknown) => error);
+    try {
+      await f.waitSnapshot(first.runtime, (s) =>
+        s.parts.some((part) => part.kind === "text" && part.queuedInput !== undefined),
+      );
+    } finally {
+      releaseForeground.resolve();
+    }
+  }
+  await expectFailure;
+  expect(signal.aborted).toBe(true);
+  expect(f.requests).toHaveLength(1);
+  const failed = await first.runtime.snapshot();
+  expect(failed.usage?.cakeChatMemoryPause).toMatchObject({
+    failure: { reason: "empty-summary", model },
+    fit: { limitTokens: contextLimitTokens, recovery: { kind: "prune-drop" } },
+  });
+  expect(failed.usage?.cakeChatMemoryPause?.fit?.totalTokens).toBeGreaterThan(contextLimitTokens);
+  expect(failed.usage?.cakeChatContext?.lastSummary).toEqual(before.lastSummary);
+  expect(failed.usage?.cakeChatContext?.messageTokens).toBeGreaterThanOrEqual(before.messageTokens);
+  if (!legacyEngine) throw new Error("Missing isolated legacy engine");
+  const engine = legacyEngine;
+  const failedTask = await engine.root.commit(async (tx) => {
+    const live = await tx.doc(LiveDoc, engine.root.id);
+    const task = live.runFailure?.taskId;
+    // Reproduce the persisted state left when a newer queue start on e13e269eb
+    // had already cleared the failed run, while leaving the old blocker behind.
+    if (choice === "superseded") delete live.runFailure;
+    return task;
+  }, BACKGROUND_CONTEXT);
+  if (failedTask === undefined) throw new Error("Missing failed legacy run");
+  const originalId = entryOf(failed, pending);
+  await first.close();
+  if (cutover) {
+    expect(await waiting).toBeInstanceOf(TurnDetachedError);
+    const obsoleteSummarizer = vi.fn(async () => {
+      throw new Error("must not summarize");
     });
-    expect(failed.usage?.cakeChatMemoryPause?.fit?.totalTokens).toBeGreaterThan(contextLimitTokens);
-    expect(failed.usage?.cakeChatContext?.lastSummary).toEqual(before.lastSummary);
-    expect(failed.usage?.cakeChatContext?.messageTokens).toBeGreaterThanOrEqual(
-      before.messageTokens,
-    );
-    await first.close();
-    if (cutover) {
-      const obsoleteSummarizer = vi.fn(async () => {
-        throw new Error("must not summarize");
-      });
-      const reopened = await f.open(undefined, undefined, {
+    const openProject = () =>
+      f.open(undefined, undefined, {
         ...scope,
         sessionId: projectChatSessionId(f.directory),
         cakeChatMemory: { ...scope.cakeChatMemory, summarize: obsoleteSummarizer },
       });
-      const snapshot = await reopened.runtime.snapshot();
-      expect(snapshot.usage?.cakeChatMemoryPause).toBeUndefined();
-      expect(snapshot.usage?.cakeChatMemoryNotice).toBeUndefined();
-      expect(reopened.runtime.retryMemory).toBeUndefined();
-      expect(reopened.runtime.memoryHeal).toBeUndefined();
-      expect(reopened.runtime.trimMemoryContext).toBeUndefined();
-      contextLimitTokens = before.systemTokens + 3_000;
-      const request = f.requests.length + 1;
-      f.answer((index) =>
-        index === request
-          ? durableAnswer("", [
-              {
-                type: "toolCall",
-                id: "paused-archive",
-                name: "archive_search",
-                arguments: { query: pending },
-              },
-            ])
-          : durableAnswer("Found the old pending question."),
-      );
-      await reopened.runtime.prompt(
-        "Find the old pending question in the archive",
-        "prompt",
-        [],
-        false,
-        ids.third,
-      );
-      const sent = JSON.stringify(f.requests.at(-1)?.messages);
-      expect(sent).toContain(pending);
-      expect(
-        f.requests
-          .at(-1)
-          ?.messages.some(
-            (message) =>
-              message.role === "user" &&
-              typeof message.content === "string" &&
-              message.content.includes("<legacy-project-recall>"),
-          ),
-      ).toBe(false);
-      expect((await reopened.runtime.snapshot()).usage?.cakeChatContext?.lastSummary?.reason).toBe(
-        "topic-cutover",
-      );
-      await reopened.close();
-      expect(obsoleteSummarizer).not.toHaveBeenCalled();
-      return;
-    }
-    const reopened = await f.open(undefined, undefined, scope);
-    await reopened.runtime.retryMemory?.();
-    expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryPause?.failure.reason).toBe(
-      "empty-summary",
+    const reopened = await openProject();
+    const { runtime } = reopened;
+    const snapshot = await runtime.snapshot();
+    expect(snapshot.usage?.cakeChatMemoryPause).toBeUndefined();
+    expect(runtime.retryMemory).toBeUndefined();
+    expect(runtime.memoryHeal).toBeUndefined();
+    expect(snapshot.usage?.projectChatPausedTurn).toEqual(
+      choice === "superseded" ? undefined : { taskId: failedTask },
     );
+    const decide = (action: "continue" | "stop") =>
+      runtime.resolveProjectChatRecovery!({ taskId: failedTask, action });
+    const queued = () => runtime.pendingMessages(true);
+    expect((await queued()).items.map(({ inputId }) => inputId)).toEqual([ids.third]);
     expect(f.requests).toHaveLength(1);
-    // The summarization model chosen in the banner is the live preference Retry reads.
-    model = "fixture/new-summarizer";
-    const attemptsBeforeRetry = summaryModels.length;
-    await reopened.runtime.retryMemory?.();
-    expect(summaryModels.slice(attemptsBeforeRetry)).toEqual(
-      expect.arrayContaining(["fixture/new-summarizer"]),
-    );
-    expect(new Set(summaryModels.slice(attemptsBeforeRetry))).toEqual(
-      new Set(["fixture/new-summarizer"]),
-    );
-    const result = await f.waitSnapshot(
-      reopened.runtime,
-      (snapshot) =>
-        !snapshot.streaming &&
-        snapshot.parts.filter((part) => part.kind === "text" && part.role === "assistant")
-          .length === 2,
-    );
-    expect(result.usage?.cakeChatMemoryPause).toBeUndefined();
-    expect(result.usage?.cakeChatContext?.lastSummary?.reason).toBe("limit");
-    expect(
-      result.parts.filter(
-        (part) => part.kind === "text" && part.role === "user" && part.text === pending,
-      ),
-    ).toHaveLength(1);
-    expect(f.requests).toHaveLength(2);
-    expect(JSON.stringify(f.requests[1]?.messages)).toContain("Recovered important prior history");
-    expect(JSON.stringify(f.requests[1]?.messages)).toContain(pending);
-  },
-);
+    contextLimitTokens = before.systemTokens + 3_000;
+    if (choice === "superseded") {
+      await expect(decide("continue")).rejects.toThrow("no longer available");
+      await runtime.sendQueuedMessageNow(ids.third);
+      await runtime.prompt(followUp, "follow-up", [], false, ids.third);
+      expect(f.requests).toHaveLength(2);
+    } else {
+      await expect(runtime.sendQueuedMessageNow(ids.third)).rejects.toThrow(
+        "paused Project Chat turn",
+      );
+      await expect(runtime.compactMemory?.()).rejects.toThrow("paused Project Chat turn");
+      if (choice === "stop" || choice === "stop choice") {
+        if (choice === "stop choice") await decide("stop");
+        else {
+          await runtime.abort();
+          await runtime.waitForStop?.();
+        }
+        await expect(decide("continue")).rejects.toThrow("no longer available");
+      } else {
+        const continuation = Promise.withResolvers<void>();
+        f.hold(true);
+        f.answer(() => {
+          continuation.resolve();
+          return durableAnswer("");
+        });
+        await decide("continue");
+        await continuation.promise;
+        const sent = JSON.stringify(f.requests.at(-1)?.messages);
+        expect(sent).toContain(pending);
+        expect(sent).not.toContain(followUp);
+        expect((await queued()).items).toHaveLength(1);
+        await expect(decide("continue")).rejects.toThrow("no longer available");
+        if (choice === "stop active continuation") {
+          await runtime.abort();
+          await runtime.waitForStop?.();
+        }
+      }
+      await reopened.close();
+      f.hold(false);
+      const recovered = "Answer to the same paused question";
+      const following = "Answer to the later follow-up";
+      const next = f.requests.length + 1;
+      f.answer((index) =>
+        durableAnswer(choice === "continue" && index === next ? recovered : following),
+      );
+      const again = await openProject();
+      if (choice !== "continue") {
+        expect((await again.runtime.snapshot()).queuePaused).toBe(true);
+        expect(f.requests).toHaveLength(next - 1);
+        await again.runtime.setQueuePaused(false);
+      }
+      await again.runtime.prompt(followUp, "follow-up", [], false, ids.third);
+      const settled = await again.runtime.snapshot();
+      expect(settled.usage?.projectChatPausedTurn).toBeUndefined();
+      expect(
+        settled.parts.filter(
+          (part) => part.kind === "text" && part.role === "user" && part.text === pending,
+        ),
+      ).toHaveLength(1);
+      expect(entryOf(settled, pending)).toBe(originalId);
+      const replies = settled.parts.flatMap((part) =>
+        part.kind === "text" &&
+        part.role === "assistant" &&
+        [recovered, following].includes(part.text)
+          ? [part.text]
+          : [],
+      );
+      expect(replies).toEqual(choice === "continue" ? [recovered, following] : [following]);
+      expect(f.requests).toHaveLength(next + (choice === "continue" ? 1 : 0));
+      if (choice === "continue") {
+        expect(JSON.stringify(f.requests[next - 1]?.messages)).not.toContain(followUp);
+        expect(settled.usage?.cakeChatContext?.lastSummary?.reason).toBe("topic-cutover");
+      }
+      await again.close();
+    }
+    await reopened.close();
+    const storage = await openNodeSqliteStorage(runtime.sessionFile);
+    try {
+      const receipts = await storage.scanSubmissions(
+        { conversationId: ROOT_CONVERSATION_ID },
+        50,
+        undefined,
+        BACKGROUND_CONTEXT,
+      );
+      expect(receipts.items.filter(({ type }) => type === "continue")).toHaveLength(
+        choice === "continue" || choice === "stop active continuation" ? 1 : 0,
+      );
+      expect(receipts.items.filter(({ requestId }) => requestId === ids.second)).toEqual([
+        expect.objectContaining({ entry: Number(originalId) }),
+      ]);
+    } finally {
+      await storage.close(BACKGROUND_CONTEXT);
+    }
+    expect(obsoleteSummarizer).not.toHaveBeenCalled();
+    return;
+  }
+  const reopened = await f.open(undefined, undefined, scope);
+  await reopened.runtime.retryMemory?.();
+  expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryPause?.failure.reason).toBe(
+    "empty-summary",
+  );
+  expect(f.requests).toHaveLength(1);
+  // The summarization model chosen in the banner is the live preference Retry reads.
+  model = "fixture/new-summarizer";
+  const attemptsBeforeRetry = summaryModels.length;
+  await reopened.runtime.retryMemory?.();
+  expect(summaryModels.slice(attemptsBeforeRetry)).toEqual(
+    expect.arrayContaining(["fixture/new-summarizer"]),
+  );
+  expect(new Set(summaryModels.slice(attemptsBeforeRetry))).toEqual(
+    new Set(["fixture/new-summarizer"]),
+  );
+  const result = await f.waitSnapshot(
+    reopened.runtime,
+    (snapshot) =>
+      !snapshot.streaming &&
+      snapshot.parts.filter((part) => part.kind === "text" && part.role === "assistant").length ===
+        2,
+  );
+  expect(result.usage?.cakeChatMemoryPause).toBeUndefined();
+  expect(result.usage?.cakeChatContext?.lastSummary?.reason).toBe("limit");
+  expect(
+    result.parts.filter(
+      (part) => part.kind === "text" && part.role === "user" && part.text === pending,
+    ),
+  ).toHaveLength(1);
+  expect(f.requests).toHaveLength(2);
+  expect(JSON.stringify(f.requests[1]?.messages)).toContain("Recovered important prior history");
+  expect(JSON.stringify(f.requests[1]?.messages)).toContain(pending);
+});
 
 async function storedRootEntries(database: string) {
   const storage = await openNodeSqliteStorage(database);

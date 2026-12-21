@@ -1,4 +1,5 @@
 import { reviewChatReminder } from "../../contracts/reviews/review-chat-context";
+import type { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
 import type { CakeChatMemoryHealRequest } from "../../contracts/cake-chats/memory-heal";
 import * as artifactPresentationContext from "../artifacts/artifactPresentationContext";
 import { prepareForChat } from "../projects/projectTodos";
@@ -723,6 +724,26 @@ export const compactMemory = Effect.fn("SessionChats.compactMemory")(function* (
   yield* handle.compactMemory().pipe(asError("compactMemory"));
   yield* handle.publishSessionChanged().pipe(asError("compactMemory"));
 });
+
+export const resolveProjectChatRecovery = Effect.fn("SessionChats.resolveProjectChatRecovery")(
+  function* ({ sessionId, taskId, action }: SessionChatTarget & ProjectChatRecoveryRequest) {
+    if (!isProjectChatSessionId(sessionId))
+      return yield* new SessionChatError({
+        operation: "resolveProjectChatRecovery",
+        message: "Only available in Project Chat",
+      });
+    const handle = yield* acquire(sessionId);
+    if (!handle.resolveProjectChatRecovery)
+      return yield* new SessionChatError({
+        operation: "resolveProjectChatRecovery",
+        message: "Only available in Project Chat",
+      });
+    yield* handle
+      .resolveProjectChatRecovery({ taskId, action })
+      .pipe(asError("resolveProjectChatRecovery"));
+    yield* handle.publishSessionChanged().pipe(asError("resolveProjectChatRecovery"));
+  },
+);
 
 export const retryMemory = Effect.fn("SessionChats.retryMemory")(function* (
   target: SessionChatTarget,

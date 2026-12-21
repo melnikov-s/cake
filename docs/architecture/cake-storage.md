@@ -717,6 +717,14 @@ request reuses that head; a later reset discards the leads without reading OptMe
 No originals or legacy index data are deleted or backfilled. Old untagged originals
 and exact tool records remain available via `archive_search` and `archive_read`.
 
+On upgrade, Cake imports a still-matching foreground pause separately from the
+summary leads. The paused input and queued follow-ups keep their original SDK
+receipts. Opening the chat does not replay it or drain the queue. **Reset and
+continue** admits one Pi continuation for that input, leaving queued follow-ups
+behind it. **Stop paused turn** abandons recovery and leaves follow-ups paused.
+Restart resumes an authorized continuation, not an unanswered legacy pause.
+Superseded and stopped failures are never offered as a recovery choice.
+
 Topic activity is independent of to-do status. `topic_set_state` explicitly resolves
 or reopens a topic. Historical search, links and originals survive either state.
 A reset supplies all active topic IDs and titles that fit the request, with the
