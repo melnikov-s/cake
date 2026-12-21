@@ -123,8 +123,9 @@ work. A known task outside the loaded list keeps a read-only heading. The Scroll
 fits as many stops as its height allows. The highlight moves within the visible page in either
 direction; the page changes only when the reading position leaves its range. The final page fills
 any empty slots with preceding stops and stays visible while reading within that overlap. The two
-end cues show chevrons where conversation continues and dots at the true start and end,
-independent of the visible stops. The transcript pagers own loading messages. Opening a to-do row
+end cues show chevrons where conversation continues, independent of the visible stops. The cue
+just below the last visible stop stays a dot when the latest content fits above the composer, even
+with whitespace left to scroll. The transcript pagers own loading messages. Opening a to-do row
 shows that conversation and assigns new messages to it until the user switches or chooses All
 messages. The row chevron controls details independently.
 A genuine subject change starts a topic whether or not it has a linked to-do.

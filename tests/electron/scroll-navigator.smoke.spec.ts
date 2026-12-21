@@ -6,7 +6,6 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 import {
   fixtureDefaultPreset,
-  fixtureTextReply,
   startFixtureModelServer,
   writeFixtureModels,
 } from "./fixtures/fixture-model";
@@ -391,8 +390,9 @@ test("the Scroll Navigator moves the highlight in both directions before changin
   });
 });
 
-test("Scroll Navigator edges follow viewport resize and arriving messages", async ({}, info) => {
-  await withScrollNavigator("scroll-navigator-short", async (page) => {
+test("the Scroll Navigator bottom cue tracks the content fold on scroll, resize and streaming", async ({}, info) => {
+  await withScrollNavigator("scroll-navigator-short", async (page, _restart, fixture) => {
+    const model = fixture!;
     await findVisualCaptureScenario("scroll-navigator-short")!.prepare(page, "default");
     const chat = page.locator('[data-slot="chat"]').last();
     const transcript = chat.getByRole("region", { name: "Conversation" });
@@ -400,6 +400,9 @@ test("Scroll Navigator edges follow viewport resize and arriving messages", asyn
     const stop = navigator.getByRole("button", { name: "Topic: Release checklist" });
     await expect(stop).toHaveAttribute("aria-current", "location");
     await expect(navigator.getByRole("button")).toHaveCount(1);
+    await expect(
+      navigator.locator('[data-scroll-navigator-mark] + [data-scroll-navigator-edge="bottom"]'),
+    ).toBeVisible();
     await expectEdges(navigator, false, false);
     await chat.screenshot({
       path: info.outputPath("scroll-navigator-short.png"),
@@ -413,24 +416,102 @@ test("Scroll Navigator edges follow viewport resize and arriving messages", asyn
     await page.mouse.wheel(0, -2_000);
     await atEdge(transcript, "top");
     await expectEdges(navigator, false, true);
-    await transcript.evaluate((el) => {
-      el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+    const latest = transcript
+      .getByText("Review point 7. Check the same behavior with the Workspace pane closed.")
+      .locator('xpath=ancestor::*[@data-slot="message-content"]');
+    const composer = chat.locator('[data-slot="composer-stack"]');
+    const scrollTop = () => transcript.evaluate((el) => el.scrollTop);
+    const composerGap = async (message: Locator) => {
+      const [body, stack] = await Promise.all([message.boundingBox(), composer.boundingBox()]);
+      return stack!.y - (body!.y + body!.height);
+    };
+    const gap = () => composerGap(latest);
+    const scroll = (pixels: number) =>
+      transcript.evaluate((el, dy) => (el.scrollTop += dy), pixels);
+    await expect(latest).toBeAttached();
+    await scroll(8 - (await gap()));
+    await expect.poll(gap).toBeGreaterThan(6);
+    await expect.poll(gap).toBeLessThan(10);
+    // There is still blank space to scroll through below the last message.
+    expect(
+      await transcript.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop),
+    ).toBeGreaterThan(20);
+    await expectEdges(navigator, true, false);
+    await chat.screenshot({
+      path: info.outputPath("dot-latest-visible.png"),
+      animations: "disabled",
     });
+
+    await scroll(-16);
+    await expect.poll(gap).toBeLessThan(-6);
     await expectEdges(navigator, true, true);
+    await scroll(-24);
+    await expect.poll(gap).toBeLessThan(-30);
+    await chat.screenshot({
+      path: info.outputPath("arrow-latest-clipped.png"),
+      animations: "disabled",
+    });
+    await scroll(40);
+    await expectEdges(navigator, true, false);
+
+    const beforeResize = await scrollTop();
+    await page.setViewportSize({ width: 1100, height: 396 });
+    await expect.poll(gap).toBeLessThan(-6);
+    await expectEdges(navigator, true, true);
+    expect(await scrollTop()).toBe(beforeResize);
+    await page.setViewportSize({ width: 1100, height: 420 });
+    await expect.poll(gap).toBeGreaterThan(6);
+    await expectEdges(navigator, true, false);
     await expect(stop).toHaveAttribute("aria-current", "location");
-    await page.setViewportSize({ width: 1440, height: 1050 });
+    await page.setViewportSize({ width: 1440, height: 1250 });
     await expectEdges(navigator, false, false);
 
-    // Button sends must not move a released reading position. Growing the
-    // transcript beyond the viewport changes its lower cue, not the scroll anchor.
+    // Button sends leave the released reading position alone. One streaming
+    // message first fits, then grows below the fold without a reader scroll.
     await chat
       .getByRole("combobox", { name: "Message Project Chat" })
       .fill("Add another release check.");
     await chat.getByRole("button", { name: "Send", exact: true }).click();
-    await expectEdges(navigator, false, true);
+    await expect.poll(() => model.assistantRequests.length).toBe(1);
+    model.write("A short release check.");
+    const shortReply = transcript.getByText("A short release check.", { exact: true });
+    await expect(shortReply).toBeInViewport();
+    await expect
+      .poll(() =>
+        composerGap(shortReply.locator('xpath=ancestor::*[@data-slot="message-content"]')),
+      )
+      .toBeGreaterThan(0);
+    await expectEdges(navigator, false, false);
+    model.write(
+      [
+        "",
+        ...Array.from(
+          { length: 40 },
+          (_, index) => `Check ${index + 1}: verify the newest output.`,
+        ),
+        "Final release check.",
+      ].join("\n\n"),
+    );
+    const finalReply = transcript.getByText("Final release check.", { exact: true });
+    await expect(finalReply).toBeAttached();
     await atEdge(transcript, "top");
+    const finalBody = finalReply.locator('xpath=ancestor::*[@data-slot="message-content"]');
+    await expect.poll(() => composerGap(finalBody)).toBeLessThan(0);
+    await expectEdges(navigator, false, true);
     await chat.locator("[data-chat-scroll-to-bottom]").click();
-    await expect(transcript.getByText("Final release check.", { exact: true })).toBeInViewport();
+    await expect(finalReply).toBeInViewport();
+    await atEdge(transcript, "bottom");
+    await expectEdges(navigator, true, false);
+    model.write("\n\nOne more streamed check.");
+    await expect(
+      transcript.getByText("One more streamed check.", { exact: true }),
+    ).toBeInViewport();
+    await atEdge(transcript, "bottom");
+    await expectEdges(navigator, true, false);
+    const stopResponse = chat.getByRole("button", { name: "Stop", exact: true });
+    await expect(stopResponse).toBeVisible();
+    model.release();
+    await expect(stopResponse).toBeHidden();
     await atEdge(transcript, "bottom");
     await expectEdges(navigator, true, false);
   });
@@ -643,7 +724,11 @@ async function withScrollNavigator(
     | "scroll-navigator-short"
     | "scroll-navigator-long"
     | "scroll-navigator-paged",
-  run: (page: Page, restart: () => Promise<Page>) => Promise<void>,
+  run: (
+    page: Page,
+    restart: () => Promise<Page>,
+    model?: Awaited<ReturnType<typeof startFixtureModelServer>>,
+  ) => Promise<void>,
 ) {
   test.setTimeout(name === "scroll-navigator-paged" ? 120_000 : 90_000);
   const root = await mkdtemp(join(tmpdir(), "cake-scroll-navigator-"));
@@ -658,18 +743,7 @@ async function withScrollNavigator(
   try {
     await scenario.seed(paths, name === "scroll-navigator" ? "dark" : "light");
     if (name === "scroll-navigator-short") {
-      model = await startFixtureModelServer({
-        assistant: () =>
-          fixtureTextReply(
-            [
-              ...Array.from(
-                { length: 40 },
-                (_, index) => `Check ${index + 1}: verify the newest output.`,
-              ),
-              "Final release check.",
-            ].join("\n\n"),
-          ),
-      });
+      model = await startFixtureModelServer();
       await writeFixtureModels(paths.cakeHome, model);
       const file = join(paths.cakeHome, "state", "application.json");
       const state = JSON.parse(await readFile(file, "utf8"));
@@ -702,7 +776,7 @@ async function withScrollNavigator(
       await page.setViewportSize({ width: 1440, height: 1050 });
       return page;
     };
-    await run(await restart(), restart);
+    await run(await restart(), restart, model);
   } finally {
     await app?.close();
     await model?.close();

@@ -17,7 +17,7 @@ export interface ScrollNavigatorMark {
 // Subscribe after the sibling list attaches. These signals only change when a
 // sticky heading or a scrollport edge is crossed, not on every scroll frame.
 function useNavigatorViewport(listRef: RefObject<LegendListRef | null>, lastStickyIndex: number) {
-  const [viewport, setViewport] = useState({ row: -1, atStart: true, atEnd: true });
+  const [viewport, setViewport] = useState({ row: -1, atStart: true });
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
@@ -26,9 +26,9 @@ function useNavigatorViewport(listRef: RefObject<LegendListRef | null>, lastStic
       // A short final passage may never reach the sticky origin.
       const row = isAtEnd ? lastStickyIndex : activeStickyIndex;
       setViewport((previous) =>
-        previous.row === row && previous.atStart === isAtStart && previous.atEnd === isAtEnd
+        previous.row === row && previous.atStart === isAtStart
           ? previous
-          : { row, atStart: isAtStart, atEnd: isAtEnd },
+          : { row, atStart: isAtStart },
       );
     };
     const { listen } = list.getState();
@@ -41,6 +41,71 @@ function useNavigatorViewport(listRef: RefObject<LegendListRef | null>, lastStic
     return () => unsubscribe.forEach((stop) => stop());
   }, [listRef, lastStickyIndex]);
   return viewport;
+}
+
+function rowContentBottom(row: HTMLElement) {
+  // Ordinary messages reserve space below the body for a floating action bar.
+  // That reserve and the row's bottom gutter aren't newer conversation.
+  const message = row.querySelector(
+    ':scope > div > [data-part-id]:only-child > [data-slot="message"]:only-child',
+  );
+  if (message?.lastElementChild?.getAttribute("data-slot") === "message-actions") {
+    return Math.max(
+      ...Array.from(message.children, (child) =>
+        child.matches('[data-slot="message-actions"], [data-slot="message-action-clearance"]')
+          ? -Infinity
+          : child.getBoundingClientRect().bottom,
+      ),
+    );
+  }
+  return row.getBoundingClientRect().bottom - parseFloat(getComputedStyle(row).paddingBottom);
+}
+
+function useContentBelowFold(scroller: HTMLElement | null, lastItemKey: string) {
+  const [below, setBelow] = useState(false);
+  useLayoutEffect(() => {
+    const content = scroller?.querySelector(".transcript-content");
+    const footer = content?.querySelector<HTMLElement>('[data-slot="transcript-footer"]');
+    if (!scroller || !content || !footer) return;
+    const lastItem = `[data-transcript-item-key="${CSS.escape(lastItemKey)}"]`;
+    let frame: number | undefined;
+    const update = () => {
+      frame = undefined;
+      const composer =
+        parseFloat(getComputedStyle(scroller).getPropertyValue("--composer-dock-height")) || 0;
+      const fold = scroller.getBoundingClientRect().bottom - composer;
+      const bounds = footer.getBoundingClientRect();
+      const padding = parseFloat(getComputedStyle(footer).paddingBottom);
+      // The footer stays in flow even while the last row is virtualized away.
+      // Count rendered notices, but not the blank inset reserved for the composer.
+      let tail = bounds.bottom - padding;
+      if (tail - bounds.top <= 0.5 && tail > fold) {
+        const lastRow = scroller.querySelector<HTMLElement>(lastItem);
+        if (lastRow) tail = rowContentBottom(lastRow);
+      }
+      // Ignore subpixel layout rounding at the fold.
+      setBelow(tail - fold > 0.5);
+    };
+    const schedule = () => {
+      frame ??= requestAnimationFrame(update);
+    };
+    // List size signals can precede the DOM commit. Watch the list's layout
+    // writes instead, without adding an observer to its resize delivery.
+    const layout = "MutationObserver" in globalThis ? new MutationObserver(schedule) : undefined;
+    layout?.observe(content, { attributes: true, attributeFilter: ["style"], subtree: true });
+    const resize = "ResizeObserver" in globalThis ? new ResizeObserver(schedule) : undefined;
+    resize?.observe(scroller);
+    resize?.observe(footer, { box: "border-box" });
+    scroller.addEventListener("scroll", schedule, { passive: true });
+    update();
+    return () => {
+      layout?.disconnect();
+      resize?.disconnect();
+      scroller.removeEventListener("scroll", schedule);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [lastItemKey, scroller]);
+  return below;
 }
 
 function ScrollNavigatorEdge({ side, more }: { side: "top" | "bottom"; more: boolean }) {
@@ -68,6 +133,8 @@ export const ScrollNavigator = observer(function ScrollNavigator({
   activeRows,
   todos,
   listRef,
+  scroller,
+  lastItemKey,
   lastStickyIndex,
   hasEarlier,
   hasNewer,
@@ -80,6 +147,8 @@ export const ScrollNavigator = observer(function ScrollNavigator({
   activeRows: readonly { rowIndex: number; index: number }[];
   todos: ProjectTodosStore;
   listRef: RefObject<LegendListRef | null>;
+  scroller: HTMLElement | null;
+  lastItemKey: string;
   lastStickyIndex: number;
   hasEarlier: boolean;
   hasNewer: boolean;
@@ -89,11 +158,12 @@ export const ScrollNavigator = observer(function ScrollNavigator({
   const stops = useRef<HTMLDivElement>(null);
   const measure = useRef<HTMLSpanElement>(null);
   const [capacity, setCapacity] = useState(0);
-  const { row, atStart, atEnd } = useNavigatorViewport(listRef, lastStickyIndex);
+  const { row, atStart } = useNavigatorViewport(listRef, lastStickyIndex);
+  const contentBelowFold = useContentBelowFold(scroller, lastItemKey);
   // Reaching a loaded edge is not reaching the conversation boundary when there
   // are messages beyond it. Browsing stops does not move the transcript at all.
   const moreAbove = hasEarlier || !atStart;
-  const moreBelow = hasNewer || !atEnd;
+  const moreBelow = hasNewer || contentBelowFold;
   useLayoutEffect(() => {
     if (!stops.current || !measure.current) return;
     const space = stops.current;
@@ -221,7 +291,8 @@ export const ScrollNavigator = observer(function ScrollNavigator({
       <div
         ref={stops}
         data-slot="scroll-navigator-stops"
-        className="relative flex min-h-0 flex-1 flex-col"
+        // Reserve one cue slot without stretching the gap after the last mark.
+        className="relative mb-4 flex min-h-0 flex-1 flex-col"
       >
         <span ref={measure} aria-hidden className="invisible absolute h-5" />
         {visible.map((mark, index) => {
@@ -267,8 +338,8 @@ export const ScrollNavigator = observer(function ScrollNavigator({
             </button>
           );
         })}
+        <ScrollNavigatorEdge side="bottom" more={moreBelow} />
       </div>
-      <ScrollNavigatorEdge side="bottom" more={moreBelow} />
     </nav>
   );
 });
