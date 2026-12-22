@@ -174,8 +174,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const receive = (event: IntegrationObservation) => {
     if (closed) return;
     runningTurns.observe(event);
-    noteWork();
     currentRun.observe(event);
+    noteWork();
     Queue.offerUnsafe(events, event);
   };
   let status: CakeSessionRuntimeStatus = { streaming: false, pending: false, persisted: true };
