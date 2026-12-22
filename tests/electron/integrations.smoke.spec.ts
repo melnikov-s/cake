@@ -14,7 +14,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import {
@@ -624,13 +624,23 @@ for (const chat of ["Cake Chat", "Project Chat"]) {
           });
           return { composer, chip };
         };
+        // Listing models is not work.
+        const work = async () =>
+          (await calls()).filter(({ operation }) => ["create", "submit"].includes(operation));
+        // Harbor declares waves, but the user prefers a river. Scripted has no icon of its own.
+        await integrations(page);
+        await page.getByRole("button", { name: "Choose icon for Harbor", exact: true }).click();
+        await page.getByRole("button", { name: "River", exact: true }).click();
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+        await install(page, join(repository, "tests/fixtures/scripted-integration.ts"));
         let { composer, chip } = await open(page);
         await composer.click();
         await page.keyboard.type("Compare ");
         await page.keyboard.press("Shift+Digit3");
         const preview = page.locator('[data-chat-picker-preview][aria-label="Model reference"]');
         // The passive preview has no accessible roles until Tab or a press activates it.
-        await expect(preview.locator("select")).toHaveValue("");
+        await expect(preview.getByText("All", { exact: true })).toBeVisible();
         await expect(preview.getByText("Fleet review", { exact: true })).toBeVisible();
         await capture(page, "reference-preview");
         await page.keyboard.press("Tab");
@@ -643,9 +653,26 @@ for (const chat of ["Cake Chat", "Project Chat"]) {
         await capture(page, "reference-search");
         await search.clear();
         const owner = picker.getByRole("combobox", { name: "Integration" });
-        await expect(owner.locator("option")).toHaveText(["All", "Pi", "Harbor"]);
-        await owner.selectOption("harbor");
-        await expect(picker.getByRole("region", { name: "Harbor" })).toBeVisible();
+        const before = await owner.boundingBox();
+        await owner.click();
+        // The button stays under the pointer, so pressing it again closes the list.
+        expect(await owner.boundingBox()).toEqual(before);
+        await expect(picker.getByRole("option")).toHaveText(["All", "Pi", "Harbor", "Scripted"]);
+        const icon = (within: Locator) => within.locator('[data-slot="integration-icon"]');
+        const option = (name: string) => picker.getByRole("option", { name, exact: true });
+        await expect(icon(option("Harbor"))).toHaveAttribute("data-icon", "river");
+        await expect(icon(option("Scripted"))).toHaveAttribute("data-icon", "fallback");
+        await expect(icon(option("Pi"))).toHaveCount(0);
+        await capture(page, "reference-selector");
+        // Escape leaves the list, not the picker.
+        await page.keyboard.press("Escape");
+        await expect(picker.getByRole("listbox")).toHaveCount(0);
+        await owner.click();
+        await option("Harbor").click();
+        await expect(owner).toHaveText("Harbor");
+        await expect(icon(owner)).toHaveAttribute("data-icon", "river");
+        const section = picker.getByRole("region", { name: "Harbor" });
+        await expect(icon(section)).toHaveAttribute("data-icon", "river");
         await expect(picker.getByRole("button", { name: /Local Pi/ })).toHaveCount(0);
         await capture(page, "reference-integration");
         await picker.getByRole("button", { name: /Harbor Deep/ }).click();
@@ -658,6 +685,15 @@ for (const chat of ["Cake Chat", "Project Chat"]) {
         await expect(composer).toBeFocused();
         await page.keyboard.type(" with the usual one");
         await capture(page, "reference-inserted");
+        // Editing opens a much shorter view, which still has room for the whole list.
+        await chip.click();
+        await expect(picker.getByLabel("Effort")).toHaveValue("high");
+        await owner.click();
+        await expect(option("Scripted")).toBeInViewport({ ratio: 1 });
+        await capture(page, "reference-edit");
+        await page.keyboard.press("Escape");
+        await page.keyboard.press("Escape");
+        await expect(picker).toHaveCount(0);
 
         // The draft survives a restart, and sending a reference by itself starts nothing.
         page = await restart();
@@ -667,7 +703,7 @@ for (const chat of ["Cake Chat", "Project Chat"]) {
         await expect(page.getByText("Noted", { exact: true })).toBeVisible();
         const sent = page.locator('[data-slot="message-content"] [data-slot="model-reference"]');
         await expect(sent).toHaveText("Harbor · harbor-deep · high");
-        expect(await calls()).toEqual([]);
+        expect(await work()).toEqual([]);
 
         // Copying the sent message keeps the whole reference; the agent launches it on request.
         // A synthetic event reads what would be copied without touching the system clipboard.
@@ -694,8 +730,8 @@ for (const chat of ["Cake Chat", "Project Chat"]) {
         await expect(chip).toBeVisible();
         await composer.press("Enter");
         await expect(page.getByText("Started the session", { exact: true })).toBeVisible();
-        await expect.poll(async () => (await calls()).length).toBe(2);
-        const [created, submitted] = await calls();
+        await expect.poll(async () => (await work()).length).toBe(2);
+        const [created, submitted] = await work();
         expect(created).toMatchObject({
           operation: "create",
           model: {
@@ -714,8 +750,8 @@ for (const chat of ["Cake Chat", "Project Chat"]) {
         await openSessionById(page, created!.nativeRef!.replace("harbor://", ""));
         await expect(page.getByText(/Harbor answer:[\s\S]*Chart the course/)).toBeVisible();
         await expect(
-          page.locator('[data-slot="session-pane"]').getByText("Harbor", { exact: true }),
-        ).toBeVisible();
+          page.locator('[data-slot="session-pane"]').getByTestId("integration-badge"),
+        ).toHaveText("Harbor");
         await capture(page, "reference-session");
       },
       referenceReply,

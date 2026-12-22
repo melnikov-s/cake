@@ -6,8 +6,8 @@ import { sessionLink } from "../../contracts/conversations/message-reference";
 import { DictationStore } from "../stores/DictationStore";
 import { RootStore } from "../stores/RootStore";
 import { useChatPickerShortcuts } from "../hooks/use-chat-picker-shortcuts";
-import { IntegrationChoice } from "./integration-choice";
 import { ModelPicker } from "./model-picker";
+import { ModelReferenceIntegrations } from "./model-reference-integrations";
 import {
   modelPresetConfiguration,
   type ModelReferenceSelection,
@@ -220,12 +220,10 @@ export const ChatComposerInput = observer(function ChatComposerInput({
           }}
           ariaLabel="Model reference"
           groups={() => references.groups}
-          ownerIdentity={references.identityOf}
+          owner={references.ownerOf}
           integrationChoice={(showModels) => (
-            <IntegrationChoice
-              all
-              integrations={references.catalog.integrations}
-              value={references.integration}
+            <ModelReferenceIntegrations
+              references={references}
               onChange={(next) => {
                 showModels();
                 references.show(next);

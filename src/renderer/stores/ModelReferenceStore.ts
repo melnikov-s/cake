@@ -13,6 +13,11 @@ import { integrationLabel } from "../components/settings-model-eligibility";
 import type { ChatConfigurationStore } from "./ChatConfigurationStore";
 import { ModelCatalogContext } from "./context/ModelCatalogContext";
 
+interface IntegrationOwner {
+  readonly name: string;
+  readonly identity?: IntegrationIdentity;
+}
+
 interface ModelReferenceStoreProps {
   /** Pi models this chat can already name, from its runtime or the shared directory. */
   piGroups(): ChatConfigurationStore["connectedModelsByProvider"];
@@ -28,7 +33,7 @@ export class ModelReferenceStore extends Store<ModelReferenceStoreProps> {
   /** Which integration the picker lists; empty for all of them. */
   integration = "";
 
-  get catalog() {
+  private get catalog() {
     return ModelCatalogContext.consume(this)!;
   }
 
@@ -84,11 +89,33 @@ export class ModelReferenceStore extends Store<ModelReferenceStoreProps> {
     return integrationLabel(integrations, integration, integrations.nameOf(integration));
   }
 
-  readonly identityOf = (integration: string): IntegrationIdentity => ({
-    ...this.catalog.integrations.identity(integration),
-    // Two integrations can share a name; here it also has to tell them apart.
+  /** Its name here also tells apart two integrations that share one. The identity, for
+   * IntegrationIcon, stays undefined until the integrations are listed. */
+  readonly ownerOf = (integration: string): IntegrationOwner => ({
     name: this.nameOf(integration),
+    identity: this.catalog.integrations.identity(integration),
   });
+
+  /** What the selector offers. An empty ID lists everything. */
+  get choices(): readonly (IntegrationOwner & { readonly id: string })[] {
+    return [
+      { id: "", name: "All" },
+      { id: "pi", name: "Pi" },
+      ...this.integrations.map(({ id }) => ({ id, ...this.ownerOf(id) })),
+    ];
+  }
+
+  /** The current choice, or undefined while there is nothing to choose between. */
+  get selected() {
+    const { integration } = this;
+    const { loaded, error } = this.catalog.integrations;
+    const known = this.choices.find((choice) => choice.id === integration);
+    if (known) return this.integrations.length ? known : undefined;
+    // A reference in the message can name one that is off or gone.
+    if (!loaded && !error) return undefined;
+    const owner = this.ownerOf(integration);
+    return { ...owner, id: integration, name: `${owner.name} (unavailable)` };
+  }
 
   @computed
   get groups() {
@@ -102,7 +129,7 @@ export class ModelReferenceStore extends Store<ModelReferenceStoreProps> {
     const group = {
       id: JSON.stringify([integration]),
       integration,
-      name: this.nameOf(integration),
+      ...this.ownerOf(integration),
     };
     const problem = this.catalog.problem(integration);
     if (problem) return { ...group, problem, models: [] };

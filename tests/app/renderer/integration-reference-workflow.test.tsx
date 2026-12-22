@@ -1,6 +1,15 @@
 /** @vitest-environment jsdom */
 import { StoreProvider } from "r-state-tree/react";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  queries,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -99,11 +108,32 @@ const catalog = (overrides: TestClientOverrides = {}): TestClientOverrides => ({
   ...overrides,
 });
 const input = () => screen.getByRole<ComposerInputElement>("combobox", { name: /^Message/ });
+type Picker = ReturnType<typeof within<typeof queries>>;
+/** The picker focuses its search field in the frame after a view opens, sooner than anyone could
+ * press something else. */
+const focusSettled = () =>
+  act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 async function openPicker() {
   fireEvent.contextMenu(input(), { clientX: 10, clientY: 20 });
-  return within(await screen.findByRole("dialog", { name: "Model reference" }));
+  const picker = within(await screen.findByRole("dialog", { name: "Model reference" }));
+  await focusSettled();
+  return picker;
 }
-const search = (picker: Awaited<ReturnType<typeof openPicker>>) =>
+const iconsIn = (element: Element) =>
+  [...element.querySelectorAll('[data-slot="integration-icon"]')].map((icon) =>
+    icon.getAttribute("data-icon"),
+  );
+const integrationSelector = (picker: Picker) =>
+  picker.getByRole("combobox", { name: "Integration" });
+async function showIntegration(
+  user: ReturnType<typeof userEvent.setup>,
+  picker: Picker,
+  name: string,
+) {
+  await user.click(integrationSelector(picker));
+  await user.click(picker.getByRole("option", { name }));
+}
+const search = (picker: Picker) =>
   picker.getByRole("textbox", { name: "Search presets and models" });
 const referencesIn = (text: string) =>
   splitModelReferences(text).flatMap((part) => (part.model ? [part.model] : []));
@@ -123,29 +153,19 @@ describe("references to integration models", () => {
     expect(picker.getByRole("button", { name: /Fleet review/ })).toBeTruthy();
 
     // Its icon marks the section and each preset or match of its own. Pi stays unmarked.
-    const icons = (element: HTMLElement) =>
-      [...element.querySelectorAll('[data-slot="integration-icon"]')].map((icon) =>
-        icon.getAttribute("data-icon"),
-      );
     const row = (name: RegExp) => picker.getByRole("button", { name });
-    expect(icons(picker.getByRole("region", { name: "Harbor" }))).toEqual(["waves"]);
-    expect(icons(row(/Fleet review/))).toEqual(["waves"]);
-    expect(icons(picker.getByRole("region", { name: "OpenAI" }))).toEqual([]);
+    expect(iconsIn(picker.getByRole("region", { name: "Harbor" }))).toEqual(["waves"]);
+    expect(iconsIn(row(/Fleet review/))).toEqual(["waves"]);
+    expect(iconsIn(picker.getByRole("region", { name: "OpenAI" }))).toEqual([]);
 
     // Like the chat's own picker, it can show one integration at a time.
-    const owner = picker.getByRole("combobox", { name: "Integration" });
     const sections = () =>
       picker.getAllByRole("region").map((region) => region.getAttribute("aria-label"));
-    expect(
-      within(owner)
-        .getAllByRole("option")
-        .map((option) => option.textContent),
-    ).toEqual(["All", "Pi", "Harbor"]);
-    await fixture.user.selectOptions(owner, "Harbor");
+    await showIntegration(fixture.user, picker, "Harbor");
     expect(sections()).toEqual(["Model presets", "Harbor"]);
-    await fixture.user.selectOptions(owner, "Pi");
+    await showIntegration(fixture.user, picker, "Pi");
     expect(sections()).toEqual(["OpenAI"]);
-    await fixture.user.selectOptions(owner, "All");
+    await showIntegration(fixture.user, picker, "All");
     expect(sections()).toEqual(["Model presets", "OpenAI", "Harbor"]);
 
     // The integration's name finds all of it; a model's name finds that model.
@@ -163,7 +183,7 @@ describe("references to integration models", () => {
     await fixture.user.clear(search(picker));
     await fixture.user.type(search(picker), "deep");
     expect(names()).toEqual(["Harbor DeepHarbor · openai/deep"]);
-    expect(icons(row(/Harbor Deep/))).toEqual(["waves"]);
+    expect(iconsIn(row(/Harbor Deep/))).toEqual(["waves"]);
     await fixture.user.click(row(/Harbor Deep/));
 
     // The option holding a credential is not offered: this text goes to a model.
@@ -182,14 +202,84 @@ describe("references to integration models", () => {
     await fixture.user.click(chip);
     const edit = within(await screen.findByRole("dialog", { name: "Model reference" }));
     expect(edit.getByText("Harbor · openai/deep")).toBeTruthy();
-    expect(edit.getByRole<HTMLSelectElement>("combobox", { name: "Integration" }).value).toBe(
-      harbor.id,
-    );
+    expect(integrationSelector(edit).textContent).toBe("Harbor");
     await fixture.user.selectOptions(edit.getByLabelText("Effort"), "low");
     await fixture.user.click(edit.getByRole("button", { name: "Apply" }));
     expect(referencesIn(fixture.chatStore.draft)).toEqual([
       { ...chosen, options: { region: "south", effort: "low" } },
     ]);
+  });
+
+  it("marks integrations with the user's icon, their own or a plug, and follows a change", async () => {
+    const image = { mimeType: "image/png", data: "aWNvbg==" } as const;
+    let plugins: IntegrationPluginInfo[] = [
+      pi,
+      harbor,
+      { id: "dock", name: "Dock", builtin: false, icon: image, iconChosen: true },
+      { id: "pier", name: "Pier", builtin: false },
+    ];
+    using fixture = renderChatConfiguration({
+      models: [local],
+      client: catalog({ integrationPlugins: { list: async () => plugins } }),
+    });
+    const picker = await openPicker();
+    await picker.findByRole("region", { name: "Pier" });
+    const selector = integrationSelector(picker);
+    expect([selector.textContent, iconsIn(selector)]).toEqual(["All", []]);
+    await fixture.user.click(selector);
+    const marks = () =>
+      picker.getAllByRole("option").map((option) => [option.textContent, ...iconsIn(option)]);
+    expect(marks()).toEqual([
+      ["All"],
+      ["Pi"],
+      ["Harbor", "waves"],
+      ["Dock", "image"],
+      ["Pier", "fallback"],
+    ]);
+    const heading = (name: string) => iconsIn(picker.getByRole("region", { name }));
+    expect(["Harbor", "Dock", "Pier"].flatMap(heading)).toEqual(["waves", "image", "fallback"]);
+    expect(
+      picker.getByRole("region", { name: "Dock" }).querySelector("img")?.getAttribute("src"),
+    ).toBe("data:image/png;base64,aWNvbg==");
+
+    // A new choice in Settings shows at once, also in an open list.
+    plugins = plugins.map((entry) =>
+      entry.id === "pier" ? { ...entry, icon: "leaf", iconChosen: true } : entry,
+    );
+    await act(() => fixture.chatStore.configuration!.catalog.integrations.load());
+    expect(marks().at(-1)).toEqual(["Pier", "leaf"]);
+    expect(heading("Pier")).toEqual(["leaf"]);
+    await fixture.user.click(picker.getByRole("option", { name: "Pier" }));
+    expect([selector.textContent, iconsIn(selector)]).toEqual(["Pier", ["leaf"]]);
+  });
+
+  it("works from the keyboard like a select, and Escape closes only its list", async () => {
+    using fixture = renderChatConfiguration({ models: [local], client: catalog() });
+    const picker = await openPicker();
+    await picker.findByRole("region", { name: "Harbor" });
+    const selector = integrationSelector(picker);
+    act(() => selector.focus());
+    const active = () =>
+      document.getElementById(selector.getAttribute("aria-activedescendant") ?? "")?.textContent;
+    await fixture.user.keyboard("{ArrowDown}");
+    expect([selector.getAttribute("aria-expanded"), active()]).toEqual(["true", "All"]);
+    await fixture.user.keyboard("{End}");
+    expect(active()).toBe("Harbor");
+    await fixture.user.keyboard("{ArrowDown}{ArrowUp}");
+    expect(active()).toBe("Pi");
+    await fixture.user.keyboard("{Escape}");
+    expect(picker.queryByRole("listbox")).toBeNull();
+    expect(selector.textContent).toBe("All");
+    await fixture.user.keyboard(" {End}{Enter}");
+    expect(selector.textContent).toBe("Harbor");
+    expect(document.activeElement).toBe(selector);
+    expect(picker.queryByRole("region", { name: "OpenAI" })).toBeNull();
+    // Leaving it closes the list without choosing.
+    await fixture.user.keyboard("{Enter}{Home}{Tab}");
+    expect(picker.queryByRole("listbox")).toBeNull();
+    expect(selector.textContent).toBe("Harbor");
+    await fixture.user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Model reference" })).toBeNull();
   });
 
   it("keeps a Pi model, an integration's model with the same ID, and its default apart", async () => {
@@ -349,13 +439,14 @@ describe("references to integration models", () => {
       "Harbor is turned off. Turn it on in Settings → Integrations.",
     );
     await fixture.user.click(picker.getByRole("button", { name: /Change model/ }));
+    await focusSettled();
     expect(picker.queryByRole("region", { name: "Harbor" })).toBeNull();
     expect(picker.queryByRole("button", { name: /Fleet review/ })).toBeNull();
     // Another integration takes the user's own choice.
     expect(picker.queryByRole("button", { name: /GPT-5/ })).toBeNull();
-    const owner = picker.getByRole("combobox", { name: "Integration" });
-    expect(owner.textContent).toContain("harbor.fleet (unavailable)");
-    await fixture.user.selectOptions(owner, "All");
+    expect(integrationSelector(picker).textContent).toBe("Harbor (unavailable)");
+    expect(iconsIn(integrationSelector(picker))).toEqual(["waves"]);
+    await showIntegration(fixture.user, picker, "All");
     expect(picker.getByRole("button", { name: /GPT-5/ })).toBeTruthy();
 
     // On, but the model was withdrawn. The Pi model with the same provider is no substitute.
@@ -373,6 +464,7 @@ describe("references to integration models", () => {
     await reload();
     picker = await reopen();
     await fixture.user.click(picker.getByRole("button", { name: /Change model/ }));
+    await focusSettled();
     const section = within(picker.getByRole("region", { name: "Harbor" }));
     expect(section.getByText("Sign in to Harbor first.")).toBeTruthy();
     expect(section.queryByRole("button")).toBeNull();
