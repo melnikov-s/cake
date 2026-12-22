@@ -117,11 +117,15 @@ export class ClaudeCode {
         },
       },
     });
-    try {
-      const report = await within(startupTimeout, running.initializationResult());
-      if (!report) throw new ClaudeUnavailable("Claude Code took too long to start. Try again.");
+    const ready = async () => {
+      const report = await running.initializationResult();
       if (isSignedOut(report.account)) throw signedOut(this.env);
       if (settings) await running.applyFlagSettings(settings);
+      return report;
+    };
+    try {
+      const report = await within(startupTimeout, ready());
+      if (!report) throw new ClaudeUnavailable("Claude Code took too long to start. Try again.");
       this.#latest = report;
       return { query: running, report };
     } catch (error) {

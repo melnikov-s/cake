@@ -782,8 +782,16 @@ it.effect(
     }).pipe(Effect.provide(metadata)),
 );
 
-/** The queued fixture with everything a restart needs, over a journal that can fail. */
-const openJournaled = Effect.fn("Test.openJournaled")(function* () {
+const reminders = (text: string) => ({
+  _tag: "UserWithReminders" as const,
+  notices: [],
+  text,
+  userText: text,
+});
+
+/** The queued fixture with everything a restart needs, over a journal that can fail. With
+ * `sendsEdited`, a message starts to run in the same moment as it is edited. */
+const openJournaled = Effect.fn("Test.openJournaled")(function* (sendsEdited = false) {
   const journal: { record?: RuntimeRecoveryRecord; broken?: boolean } = {};
   const integration: CakeIntegration = {
     ...queuedIntegration,
@@ -796,12 +804,18 @@ const openJournaled = Effect.fn("Test.openJournaled")(function* () {
     async open(request) {
       const session = await queuedIntegration.open(request);
       const removed = new Set<string>();
+      const sent = new Set<string>();
       return {
         ...session,
         recover: async () => undefined,
         receipt: async (id) => (removed.has(id) ? "canceled" : undefined),
         queue: {
           ...session.queue!,
+          list: async () => (await session.queue!.list()).filter((item) => !sent.has(item.turnId)),
+          async edit(id, text) {
+            await session.queue!.edit!(id, text);
+            if (sendsEdited) sent.add(id);
+          },
           async remove(id) {
             await session.queue!.remove(id);
             removed.add(id);
@@ -839,12 +853,6 @@ it.effect("saves a queue edit for a restart before it reports the edit done", ()
   Effect.gen(function* () {
     const { handle, journal } = yield* openJournaled();
     const [first, second, third] = [0, 1, 2].map(() => crypto.randomUUID());
-    const reminders = (text: string) => ({
-      _tag: "UserWithReminders" as const,
-      notices: [],
-      text,
-      userText: text,
-    });
     const file = { kind: "file" as const, name: "a.txt", path: "/tmp/a.txt" };
     for (const [id, text] of [
       [first!, "one"],
@@ -888,6 +896,44 @@ it.effect("saves a queue edit for a restart before it reports the edit done", ()
       followUp: ["changed", "unsaved"],
       steering: [],
     });
+    expect(saved()?.at(-1)).toEqual([third, "three"]);
+
+    // The queue has the text already, so saving it again changes only what a restart sends.
+    journal.broken = false;
+    yield* handle.updateQueuedMessage(third!, "unsaved");
+    expect(saved()?.at(-1)).toEqual([third, "unsaved"]);
+    expect(journal.record?.inputs.at(-1)?.internal).toBeUndefined();
+  }).pipe(Effect.provide(metadata)),
+);
+
+it.effect("saves an edit that could not be saved together with the next change", () =>
+  Effect.gen(function* () {
+    const { handle, journal } = yield* openJournaled();
+    const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
+    yield* handle.submit(input(first, "follow-up", "one"));
+    yield* handle.submit(input(second, "follow-up", "two"));
+    journal.broken = true;
+    yield* Effect.flip(handle.updateQueuedMessage(first, "changed"));
+    journal.broken = false;
+    yield* handle.removeQueuedMessage(second);
+    expect(journal.record?.inputs.map(({ turnId, text }) => [turnId, text])).toEqual([
+      [first, "changed"],
+    ]);
+  }).pipe(Effect.provide(metadata)),
+);
+
+it.effect("saves an edit of a message that is sent before Cake looks at the queue again", () =>
+  Effect.gen(function* () {
+    const { handle, journal } = yield* openJournaled(true);
+    const id = crypto.randomUUID();
+    yield* handle.submit({
+      ...input(id, "follow-up", "Delete the old files"),
+      internal: reminders("Delete the old files"),
+    });
+    yield* handle.updateQueuedMessage(id, "Keep the old files");
+    expect(yield* handle.listQueuedMessages()).toEqual({ followUp: [], steering: [] });
+    expect(journal.record?.inputs).toMatchObject([{ turnId: id, text: "Keep the old files" }]);
+    expect(JSON.stringify(journal.record)).not.toContain("Delete the old files");
   }).pipe(Effect.provide(metadata)),
 );
 

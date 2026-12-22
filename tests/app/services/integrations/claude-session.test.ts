@@ -1032,6 +1032,38 @@ it.live("replays the queue after a restart as the user last edited, ordered and 
   }),
 );
 
+it.live("replays an edit that was saved on the second try", () =>
+  Effect.gen(function* () {
+    const { root, fake, cake } = yield* setup();
+    const journal = join(root, "state", "recovery-intents");
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* handle.submit(input(1, "Keep working"));
+        yield* runningTool(session);
+        yield* handle.submit({ ...input(2, "Delete the old files"), delivery: "follow-up" });
+        const edit = handle.updateQueuedMessage(turnId(2), "Keep the old files");
+        yield* Effect.promise(() => chmod(journal, 0o500));
+        const failure = yield* Effect.flip(edit);
+        yield* Effect.promise(() => chmod(journal, 0o700));
+        expect(failure.message).toContain("could not save that for a restart");
+        // The editor stays open after a failure, and the user saves the same text again.
+        yield* edit;
+      }),
+    );
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.replay;
+        yield* settledCount(session, 2);
+        expect(words(fake).at(-1)).toBe("Keep the old files");
+        expect(JSON.stringify(sent(fake))).not.toContain("Delete the old files");
+      }),
+    );
+  }),
+);
+
 it.live("replays messages that a crash returned in the order and with the text last seen", () =>
   Effect.gen(function* () {
     const { fake, cake } = yield* setup();

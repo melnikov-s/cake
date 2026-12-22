@@ -32,6 +32,8 @@ export interface FakeClaudeState {
   projectAccount?: AccountInfo;
   /** How long it takes to start, in milliseconds. */
   startsAfter?: number;
+  /** Never answer when it is given settings. */
+  ignoresSettings?: boolean;
 }
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Fields = Record<string, any>;
@@ -797,6 +799,7 @@ input.on("line", (line) => {
         type: "control_response",
         response: { subtype: "success", request_id, response },
       };
+      if (message.request.subtype === "apply_flag_settings" && state.ignoresSettings) return;
       if (wait) setTimeout(() => send(answer), wait);
       else send(answer);
       // At once, so that nothing which arrives after an interrupt can still affect the turn.

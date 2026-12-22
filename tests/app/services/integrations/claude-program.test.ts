@@ -17,8 +17,10 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "cake-claude-"));
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
-  rmSync(root, { recursive: true, force: true });
+  // A closed fake can still be writing its last line.
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 
 const catalog = (env: NodeJS.ProcessEnv, refresh = false) =>
@@ -115,6 +117,48 @@ describe("Claude Code on this computer", () => {
     await expect(catalog({ HOME: root, ...fake.env })).rejects.toThrow(
       "Claude Code could not start. It said: Your organization blocks this app",
     );
+  });
+
+  it("gives up on a start that never finishes, says so, and starts again when asked", async () => {
+    const fake = installFakeClaude(root, { ignoresSettings: true });
+    const id = "60000000-0000-4000-8000-00000000000a";
+    const settled: string[] = [];
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const session = await claude({ HOME: root, ...fake.env }).open({
+      sessionId: id,
+      integrationId: "cake.claude",
+      nativeRef: id,
+      workingDirectory: root,
+      host: { resources: async () => ({ instructions: "" }) },
+      emit: (event) => {
+        if (event.type === "settled") settled.push(event.result ?? event.outcome);
+      },
+    });
+    const send = (turnId: string) =>
+      session.submit({ turnId, text: "Hello", delivery: "prompt" }).then(
+        () => "sent",
+        (error: Error) => error.message,
+      );
+    const given = () =>
+      fake.log().some(({ request }) => request?.subtype === "apply_flag_settings");
+    let outcome: string | undefined;
+    void send("first").then((value) => {
+      outcome = value;
+    });
+    await vi.waitFor(() => expect(given()).toBe(true), 5_000);
+    expect(outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(60_000);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(outcome).toBe("Claude Code took too long to start. Try again."));
+    // It never reached Claude, and the program that hung is gone.
+    expect(await session.receipt?.("first")).toBeUndefined();
+    expect(fake.log().some(({ event }) => event === "user")).toBe(false);
+    await fake.ended();
+    fake.set({});
+    expect(await send("second")).toBe("sent");
+    await vi.waitFor(() => expect(settled).toEqual(["Echo: Hello"]), 5_000);
+    await session.close();
+    await fake.ended();
   });
 
   it("refuses a model or effort that it does not offer", async () => {

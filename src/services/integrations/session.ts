@@ -392,13 +392,16 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     editJournal(journal, (previous) => previous && withState(previous, state));
   const journalSafely = (effect: Effect.Effect<void, unknown>, message: string) =>
     effect.pipe(Effect.catch((error) => Effect.logError(message, error)));
+  /** New texts that the queue has taken, by message, until the journal holds them too. */
+  const unsavedEdits = new Map<string, string>();
   /**
-   * Restart replays what the user last saw: running messages, then the queue in its order, with
-   * the new text of messages that differ from `before`. A message that is still being accepted
-   * is in neither, and keeps its place.
+   * Restart replays what the user last saw: running messages, then the queue in its order, each
+   * with its edited text. An edit counts even if its message has just left the queue. A message
+   * that is still being accepted is in neither, and keeps its place.
    */
-  const journalQueue = (before: readonly IntegrationInput[] = []) =>
-    changeJournal(queue && journal, (previous) =>
+  const journalQueue = Effect.fn("Integrations.journalQueue")(function* () {
+    let edits: ReadonlyMap<string, string> = new Map();
+    yield* changeJournal(queue && journal, (previous) =>
       run("queue", async () => {
         if (!previous || !queue) return undefined;
         const listed = await queue.list();
@@ -406,23 +409,22 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         const running = new Set(
           executingIds.filter((id) => !listed.some(({ turnId }) => turnId === id)),
         );
+        edits = new Map(unsavedEdits);
+        const saved = previous.inputs.map((input) => {
+          const text = edits.get(input.turnId);
+          // The reminders saved with a message repeat its old text.
+          return text === undefined ? input : { ...Struct.omit(input, ["internal"]), text };
+        });
         const inputs = new Map(
-          previous.inputs.flatMap((input) =>
+          saved.flatMap((input) =>
             running.has(input.turnId) ? [] : [[input.turnId, input] as const],
           ),
         );
-        const texts = new Map(before.map(({ turnId, text }) => [turnId, text]));
-        const waiting = listed.flatMap(({ turnId, text }) => {
-          const input = inputs.get(turnId);
-          if (!input) return [];
-          const edited = texts.has(turnId) && texts.get(turnId) !== text;
-          // The reminders saved with a message repeat its old text.
-          return [edited ? { ...Struct.omit(input, ["internal"]), text } : input];
-        });
+        const waiting = listed.flatMap(({ turnId }) => inputs.get(turnId) ?? []);
         const queued = new Set(waiting.map(({ turnId }) => turnId));
         const next = waiting.values();
         const ordered = [
-          ...previous.inputs.filter(({ turnId }) => running.has(turnId)),
+          ...saved.filter(({ turnId }) => running.has(turnId)),
           ...[...inputs.values()].map((input) =>
             queued.has(input.turnId) ? (next.next().value ?? input) : input,
           ),
@@ -432,6 +434,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           : { ...previous, inputs: ordered };
       }),
     );
+    // After a failed save they stay, so that whatever is saved next includes them.
+    for (const [turnId, text] of edits)
+      if (unsavedEdits.get(turnId) === text) unsavedEdits.delete(turnId);
+  });
   let queuedIds: readonly string[] = [];
   /** Running and queued messages when their order was last saved. */
   let journaledOrder = "";
@@ -976,15 +982,19 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       ),
     );
   /** Saves the user's change before reporting it done, so that a restart cannot undo it. */
-  const edited = <A>(change: Effect.Effect<A, SessionRuntimeError>) =>
+  const edited = <A>(
+    change: Effect.Effect<A, SessionRuntimeError>,
+    edit?: { readonly turnId: string; readonly text: string },
+  ) =>
     guarded(
       Effect.gen(function* () {
         if (!queue || !journal) return yield* change;
         const list = run("queue", () => queue.list());
         const before = yield* list;
         const result = yield* change;
+        if (edit) unsavedEdits.set(edit.turnId, edit.text);
         yield* Effect.gen(function* () {
-          yield* journalQueue(before);
+          yield* journalQueue();
           const left = new Set((yield* list).map(({ turnId }) => turnId));
           for (const { turnId } of before)
             if (
@@ -1010,7 +1020,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     clearQueue: () => edited(commands.clearQueue()),
     cancelSteering: () => edited(commands.cancelSteering()),
     reorderPendingMessage: (input) => edited(commands.reorderPendingMessage(input)),
-    updateQueuedMessage: (...args) => edited(commands.updateQueuedMessage(...args)),
+    updateQueuedMessage: (turnId, text) =>
+      edited(commands.updateQueuedMessage(turnId, text), { turnId, text }),
     removeQueuedMessage: (id) => edited(commands.removeQueuedMessage(id)),
     setQueuePaused: (paused) => guarded(commands.setQueuePaused(paused)),
     steerQueuedMessage: (id) => edited(commands.steerQueuedMessage(id)),
