@@ -30,6 +30,11 @@ Pi original, and `attachment` opens authorized vault text without adding it to a
 `context-topic-browser` exercises the Project Chat composer’s Context inspector with real, locally
 scripted turns. It shows the active directory (`default`), linked originals (`opened`), and resolved topics (`resolved`).
 
+`remote-workspace-session` opens sessions bound to installed fixture integrations. Its
+`default`, `tooltip`, `long` and `long-tooltip` states show statuses in the cloud workspace
+bar; `local` and `worktree` show them without one. Use `--width 760` for the narrowest pane
+and `--capture window` for a tooltip that extends past it.
+
 Useful deterministic controls include:
 
 - `--theme light|dark`

@@ -75,6 +75,8 @@ export interface WorktreePillProps {
   configurationMode?: "new-session" | "activate-draft" | "edit-draft";
   onConfigured(): void;
   header?: ReactNode;
+  /** One-line session statuses, sharing whichever bar this session shows. */
+  status?: ReactNode;
   /** Integration name of a cloud/remote workspace session; replaces all local git controls. */
   cloudWorkspace?: string;
 }
@@ -92,6 +94,7 @@ export const WorktreePill = observer(function WorktreePill({
   configurationMode,
   onConfigured,
   header,
+  status: sessionStatus,
   cloudWorkspace,
 }: WorktreePillProps) {
   const [existingOpen, setExistingOpen] = useState(false);
@@ -127,6 +130,7 @@ export const WorktreePill = observer(function WorktreePill({
         <span className="text-muted-foreground">
           Send a message to restore this session and continue working.
         </span>
+        {sessionStatus}
       </ComposerCap>
     );
 
@@ -154,17 +158,26 @@ export const WorktreePill = observer(function WorktreePill({
       <ComposerCap
         data-testid="cloud-workspace"
         data-slot="worktree-pill"
-        className="flex-row flex-wrap items-center gap-1 text-xs"
+        className="gap-1 text-xs"
       >
         {header}
-        <span
-          data-testid="cloud-workspace-badge"
-          className="flex h-7.5 min-w-0 items-center gap-1.5 px-2 text-muted-foreground"
-        >
-          <CloudIcon />
-          <span className="min-w-0 truncate">Cloud workspace · {cloudWorkspace}</span>
-        </span>
-        {draftChoice}
+        <div className="flex min-w-0 items-center gap-1">
+          <span
+            data-testid="cloud-workspace-badge"
+            className="flex h-7.5 min-w-0 items-center gap-1.5 px-2 text-foreground"
+          >
+            <span className="flex shrink-0 text-muted-foreground">
+              <CloudIcon />
+            </span>
+            {/* The narrowest panes shorten the generic words before the integration's name. */}
+            <span className="min-w-0 truncate">
+              Cloud<span className="@max-[15.5rem]/worktree:sr-only"> workspace</span> ·{" "}
+              {cloudWorkspace}
+            </span>
+          </span>
+          {sessionStatus}
+          {draftChoice}
+        </div>
       </ComposerCap>
     );
 
@@ -254,6 +267,7 @@ export const WorktreePill = observer(function WorktreePill({
             />
           </PopoverContent>
         </Popover>
+        {sessionStatus}
         {draftChoice}
       </ComposerCap>
     );
@@ -262,7 +276,15 @@ export const WorktreePill = observer(function WorktreePill({
   // The catalog Model receives authoritative worktree lifecycle events. Do not let an
   // older status request temporarily mask its landed state.
   const record = knownRecord ?? status?.record;
-  if (!record) return header ? <ComposerCap>{header}</ComposerCap> : null;
+  if (!record)
+    return header || sessionStatus ? (
+      <ComposerCap>
+        {header}
+        {sessionStatus && (
+          <div className="flex h-7.5 min-w-0 items-center px-2">{sessionStatus}</div>
+        )}
+      </ComposerCap>
+    ) : null;
 
   const branch = record.branch.replace(/^agent\//, "");
   const landed = record.state === "landed";
@@ -340,7 +362,7 @@ export const WorktreePill = observer(function WorktreePill({
         className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs"
         data-testid="worktree-pill-toolbar"
       >
-        <span className="flex h-7.5 min-w-0 flex-[9999_1_6rem] items-center gap-1.5 px-2 text-xs font-normal text-foreground">
+        <div className="flex h-7.5 min-w-0 flex-[9999_1_6rem] items-center gap-1.5 px-2 text-xs font-normal text-foreground">
           <span
             ref={branchRef}
             className="flex h-full min-w-0 items-center gap-1.5"
@@ -369,7 +391,8 @@ export const WorktreePill = observer(function WorktreePill({
               <CautionIcon />
             </span>
           )}
-        </span>
+          {sessionStatus && <div className="ml-1.5 flex min-w-8 flex-1">{sessionStatus}</div>}
+        </div>
         {tooltipAnchor && tooltipLabel && (
           <TooltipBubble
             label={tooltipLabel}

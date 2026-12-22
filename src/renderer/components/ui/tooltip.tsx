@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 /** Hover/focus delay before the tooltip appears; far snappier than native titles. */
@@ -66,7 +66,7 @@ export function TooltipBubble({
   wrap = false,
   className,
 }: {
-  label: string;
+  label: ReactNode;
   anchor: HTMLElement;
   placement?: "above" | "below";
   wrap?: boolean;
@@ -94,7 +94,8 @@ export function TooltipBubble({
           ? above
           : below;
     setPosition({ top, left });
-  }, [anchor, placement]);
+    // A live label can change the bubble's size while it is open.
+  }, [anchor, placement, label]);
 
   return createPortal(
     <span

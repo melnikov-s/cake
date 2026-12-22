@@ -59,10 +59,6 @@ export class ExtensionUiStore extends Store<ExtensionUiStoreProps> {
     return this.props.activeSessionModel()?.extensionUi.title;
   }
 
-  get statuses() {
-    return this.props.activeSessionModel()?.extensionUi.statuses ?? [];
-  }
-
   get compatibilityDiagnostics(): readonly ResourceDiagnostic[] {
     return this.props.activeSessionModel()?.extensionUi.compatibilityDiagnostics ?? [];
   }

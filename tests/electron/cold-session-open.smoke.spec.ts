@@ -216,7 +216,9 @@ export default function (pi) {
           };
         });
         initialization!.end("ready");
-        await expect(page.getByText("cold-start ready", { exact: true })).toBeVisible();
+        await expect(page.getByRole("status", { name: "Session status" })).toContainText(
+          "cold-start ready",
+        );
         await expect(input).toHaveValue("An unsent instruction");
         await expect(input).toBeFocused();
         await expect

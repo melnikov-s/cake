@@ -101,6 +101,12 @@ join the composer without reserved vertical space.
 controls attached above the shared composer. Activity occupies its top band, with
 worktree tools beneath it when present. Empty caps collapse without reserved space.
 
+[`StatusStrip`](../../src/renderer/components/ui/status-strip.tsx) shows short key/value
+statuses on exactly one line inside a cap. It measures natural widths, truncates or counts
+(`+2`) what does not fit, and lists every original key and complete value in a hover/focus
+tooltip. `ProjectComposerHeader` passes Pi extension and integration statuses to whichever
+bar the session has (cloud, worktree, session start or resolved), or to a cap of their own.
+
 [`SessionResultNotice`](../../src/renderer/components/ui/session-result-notice.tsx) contains one `SessionMessage` card per application-delivered report or unique batch note, independently of model prose. Repeated exact reports are consolidated; `SessionUpdateEntry` passes the exact original to the card for lazy access. Batch-only notes expand in place.
 
 `ContextUsageButton` presents a compact context icon and estimated total/limit, with a subtle cache-freshness underline. With an inspection action it opens the shared Context Browser, which retains the full system, memory, messages and baseline accounting. Without that action (side chats), it is a read-only indicator of active context against the current model window. The accessible description includes a breakdown only when supplied; unavailable metrics stay unavailable. Cache color never represents context health or retention. Composer context badges respond to their named `context-composer` container, not the viewport: full token counts at 40rem and above, icon and percentage from 28rem, and a 28px icon-only outline below that. Exact counts remain in the accessible description and hover/focus tooltip; inspection actions remain available at every size.

@@ -158,7 +158,9 @@ export default function (pi) {
     await expect(page.getByRole("combobox", { name: "Message", exact: true })).toHaveValue(
       "draft from extension once",
     );
-    await expect(page.getByText("fixture ready", { exact: true })).toBeVisible();
+    await expect(page.getByRole("status", { name: "Session status" })).toContainText(
+      "fixture ready",
+    );
     await page.getByRole("button", { name: "Increment companion" }).click();
     await expect(page.getByText("Companion count: 2", { exact: true })).toBeVisible();
     expect(rendererErrors).toEqual([]);

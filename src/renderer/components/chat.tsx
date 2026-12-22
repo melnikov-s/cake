@@ -173,7 +173,6 @@ export const Chat = observer(function Chat({
   empty,
   footer,
   error,
-  status,
   composerContent,
   composerHeader,
   widgets,
@@ -191,7 +190,6 @@ export const Chat = observer(function Chat({
   empty?: ReactNode;
   footer?: ReactNode;
   error?: { message: string; details?: string; title?: string };
-  status?: ReactNode;
   composerContent?: ReactNode;
   composerHeader?: ReactNode;
   widgets?: Partial<Record<"top" | "bottom" | "left" | "right", ReactNode>>;
@@ -493,7 +491,6 @@ export const Chat = observer(function Chat({
           </IconButton>
         )}
       </div>
-      {status}
     </div>
   );
   return (

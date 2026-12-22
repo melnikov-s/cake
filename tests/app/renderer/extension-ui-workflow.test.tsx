@@ -55,6 +55,7 @@ function renderExtensionUi(respondToUi: Client["artifacts"]["respondToUi"], with
     fixture.root.projectWorkbenchStore.showLoadedSession("session-1");
     fixture.root.sessionLayoutStore.ensureSession("session-1");
   }
+  let revision = 1;
   const view = render(
     <StoreProvider store={fixture.root}>
       <App />
@@ -70,6 +71,19 @@ function renderExtensionUi(respondToUi: Client["artifacts"]["respondToUi"], with
   return {
     user: userEvent.setup(),
     publish,
+    setStatus(key: string, text: string | undefined) {
+      act(() =>
+        applyConversationUpdate(fixture.models.projectConversation("session-1", "/project"), {
+          _tag: "Event",
+          revision: ++revision,
+          event: {
+            _tag: "ExtensionUi",
+            sessionId: "session-1",
+            event: { kind: "status", key, ...(text === undefined ? null : { text }) },
+          },
+        }),
+      );
+    },
     openSettings() {
       act(() => fixture.root.navigationStore.showSettings());
     },
@@ -239,6 +253,18 @@ describe("Extension UI workflow", () => {
     });
     await fixture.user.click(screen.getByRole("button", { name: "Extension Connected" }));
     expect(screen.queryByText("Connected")).toBeNull();
+  });
+
+  it("shows live extension statuses once, above the composer", async () => {
+    using fixture = renderExtensionUi(async () => undefined, true);
+    fixture.setStatus("lens", "ready");
+    const status = screen.getByRole("status", { name: "Session status" });
+    expect(status.textContent).toContain("lens ready");
+    const composer = screen.getByRole("combobox", { name: "Message" });
+    expect(status.closest('[data-slot="composer-stack"]')?.contains(composer)).toBe(true);
+    expect(status.compareDocumentPosition(composer)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    fixture.setStatus("lens", undefined);
+    expect(screen.queryByRole("status", { name: "Session status" })).toBeNull();
   });
 
   it("shows notices from the Project Session that Settings acts on while Settings covers it", async () => {

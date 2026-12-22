@@ -28,9 +28,6 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
   const store = root.projectWorkbenchStore;
   const projectOpen = store.projectOpenStore;
   const settings = root.settingsStore;
-  const extensionUi = root.extensionUiStore;
-  // Observe selection here so conversation-specific composer and status props refresh.
-  const focusedSessionId = root.sessionLayoutStore.focusedSessionId;
   const projectChatProps = (paneSession: ProjectSessionStore) => {
     const temporary = store.sessionRegistry.pendingSessions.isTemporary(paneSession.sessionId);
     const draft = store.sessionRegistry.pendingSessions.isDraft(paneSession.sessionId);
@@ -42,7 +39,6 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
       (paneSession.model.observationError
         ? { message: paneSession.model.observationError, details: undefined }
         : undefined);
-    const focused = focusedSessionId === paneSession.sessionId;
     const errorMessage =
       paneError?.message ??
       paneSession.conversationSessionStore.composerStore.error ??
@@ -106,19 +102,6 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
       ) : (
         <ProjectComposerHeader session={paneSession} />
       ),
-      status:
-        focused && extensionUi.statuses.length > 0 ? (
-          <div
-            className="mx-auto mt-1.5 flex w-full max-w-[51.25rem] gap-2.5 overflow-x-auto font-mono text-xs text-muted-foreground pointer-events-auto"
-            role="status"
-          >
-            {extensionUi.statuses.map((status) => (
-              <span key={status.key} className="whitespace-nowrap">
-                <strong className="text-foreground">{status.key}</strong> {status.text}
-              </span>
-            ))}
-          </div>
-        ) : undefined,
     };
   };
 

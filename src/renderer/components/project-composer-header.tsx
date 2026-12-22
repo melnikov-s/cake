@@ -8,6 +8,8 @@ import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
 import { ConversationActivity } from "./conversation-activity";
 import { DefaultModelNotice } from "./default-model-notice";
 import { ReadOnlyIntegrationNotice } from "./read-only-integration-notice";
+import { StatusStrip } from "./ui/status-strip";
+import { sessionStatusLabel } from "../lib/session-status";
 
 export const ProjectComposerHeader = observer(function ProjectComposerHeader({
   session,
@@ -28,6 +30,16 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
     if (remote && !configuration.catalog.integrations.loaded)
       void configuration.catalog.integrations.load();
   }, [remote, configuration]);
+  // Pi's own keys come from separately named extensions, so only integrations repeat themselves.
+  const integrationNames =
+    configuration.integration === "pi"
+      ? []
+      : [configuration.integration, configuration.integrationName];
+  const statuses = session.model.extensionUi.statuses.map(({ key, text }) => ({
+    id: key,
+    label: sessionStatusLabel(key, integrationNames),
+    text,
+  }));
   const worktreeConfigurationMode = sessionIsDraft
     ? session.conversationSessionStore.composerStore.pendingSessionDraftStore.editing
       ? "edit-draft"
@@ -74,6 +86,9 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
             subagents={session.subagentActivityStore}
             sideChat={session.conversationSessionStore.sideChatStore}
           />
+        }
+        status={
+          statuses.length > 0 ? <StatusStrip label="Session status" items={statuses} /> : undefined
         }
         creation={root.projectSessionCreationStore.worktrees}
         actions={session.worktreeStore}

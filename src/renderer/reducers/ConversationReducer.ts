@@ -295,8 +295,10 @@ function applyExtensionUiEvent(
   const extensionUi = model.extensionUi;
   if (event.kind === "status") {
     const existing = extensionUi.statuses.findIndex((item) => item.key === event.key);
-    if (existing >= 0) extensionUi.statuses.splice(existing, 1);
-    if (event.text !== undefined) extensionUi.statuses.push({ key: event.key, text: event.text });
+    const status = event.text === undefined ? [] : [{ key: event.key, text: event.text }];
+    // Replace in place, as Pi's own snapshot does, so an update never reorders the line.
+    if (existing >= 0) extensionUi.statuses.splice(existing, 1, ...status);
+    else extensionUi.statuses.push(...status);
     return;
   }
   if (event.kind === "title") {
