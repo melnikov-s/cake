@@ -2,7 +2,10 @@ import { sessionPurposeCreationGuidance } from "../../contracts/project-sessions
 import { Effect, Schema } from "effect";
 import { promptFilesGuidance } from "../../contracts/conversations/prompt-files";
 import { resultDeliveryGuidance } from "../../contracts/conversations/result-delivery";
-import { CakeModelSelection } from "../../contracts/model-presets/cake-model-selection";
+import {
+  CakeModelSelection,
+  integrationModelGuidance,
+} from "../../contracts/model-presets/cake-model-selection";
 
 import {
   projectSessionCreateInputSchema,
@@ -30,6 +33,7 @@ export function createProjectSessionOperations(
         "Pass todoId to reuse the existing outcome for implementation/review instead of creating a phase task; carry it from investigation. Session-completed work reopens for the new session; Human Done stays closed.",
         "When worktreeName is omitted, the independent session starts in the Project root, preserving the existing behavior.",
         "Omit model unless requested; configured default preset supplies complete settings, falling back to caller only if no default.",
+        integrationModelGuidance,
         "Use sessions.create-child for recursive Session Family delegation, whether the child shares the caller's checkout or branches into a child Managed Worktree.",
       ],
       inputSchema: projectSessionCreateInputSchema,

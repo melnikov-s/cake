@@ -5,6 +5,7 @@ import type {
   ChatConfiguration,
   ModelOption,
 } from "../../contracts/conversations/session-contract";
+import { isEffortOption, isSecretOption } from "../../contracts/models/model-options";
 import type { ChatConfigurationStore } from "../stores/ChatConfigurationStore";
 import { IntegrationChoice } from "./integration-choice";
 import { ModelPicker, modelChipClassName } from "./model-picker";
@@ -43,7 +44,7 @@ function boundOptions(options: ChatConfiguration["options"], fields: OptionField
   const ids = [...new Set([...order.filter((id) => id in options), ...Object.keys(options)])];
   return ids.flatMap((id) => {
     const value = options[id];
-    if (value == null) return [];
+    if (value == null || isSecretOption(id, fields)) return [];
     const label = fields?.find((field) => field.id === id)?.label ?? id;
     const text = optionText(value);
     return [
@@ -56,18 +57,6 @@ function boundOptions(options: ChatConfiguration["options"], fields: OptionField
   });
 }
 
-/** Names that integrations use for the option that sets reasoning effort. */
-const effortOptions = new Set([
-  "effort",
-  "reasoning",
-  "reasoningeffort",
-  "reasoninglevel",
-  "thinking",
-  "thinkingeffort",
-  "thinkinglevel",
-]);
-const isEffort = (id: string) => effortOptions.has(id.toLowerCase().replaceAll(/[^a-z]/g, ""));
-
 /** How hard an integration's model thinks: what the agent reports, otherwise what the user chose.
  * If neither says, it is the default, and Cake does not guess which level that is. */
 function effortOf(
@@ -77,8 +66,8 @@ function effortOf(
 ) {
   const reported = configuration.deferred ? undefined : configuration.session?.effectiveOptions;
   const fields = integrationOptionFields(configuration, identity);
-  const field = fields?.find(({ id }) => isEffort(id));
-  const id = field?.id ?? Object.keys({ ...options, ...reported }).find(isEffort);
+  const field = fields?.find(({ id }) => isEffortOption(id));
+  const id = field?.id ?? Object.keys({ ...options, ...reported }).find(isEffortOption);
   if (id === undefined) return undefined;
   const label = field?.label ?? "Effort";
   const value = reported?.[id] ?? options?.[id] ?? field?.default;

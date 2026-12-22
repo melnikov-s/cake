@@ -1,5 +1,8 @@
-import { isCoordinatorSelection } from "../../contracts/model-presets/cake-model-selection";
-import { Store, computed } from "r-state-tree";
+import {
+  isCoordinatorSelection,
+  isPiSelection,
+} from "../../contracts/model-presets/cake-model-selection";
+import { Store, child, computed, createStore } from "r-state-tree";
 import type {
   ChatConfiguration,
   ModelOption,
@@ -12,6 +15,7 @@ import { describeError } from "../lib/error-details";
 import { modelAcceptsImages } from "../../contracts/models/model-input";
 import { ModelCatalogContext } from "./context/ModelCatalogContext";
 import { UtilityModelContext } from "./context/UtilityModelContext";
+import { ModelReferenceStore } from "./ModelReferenceStore";
 
 export interface ChatConfigurationStoreProps {
   session(): Conversation | undefined;
@@ -104,25 +108,32 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
 
   get pickerError() {
     if (this.error) return this.error;
-    if (this.integrationStatus === "Unavailable") {
-      const off = this.catalog.integrations.turnedOff(this.integration);
-      return off
-        ? `${off.name} is turned off. Turn it on in Settings → Integrations.`
-        : `${this.ownerLabel} is unavailable.`;
-    }
+    if (this.integrationStatus === "Unavailable")
+      return this.catalog.integrations.unavailableReason(this.integration);
     if (this.integrationStatus === "Not verified") return this.catalog.integrations.error?.message;
     if (this.integration !== "pi" && this.catalog.problem(this.integration))
       return this.catalog.problem(this.integration);
     return this.deferred || this.props.coordinator ? this.directory.error?.message : undefined;
   }
 
-  openModelPicker(reference = false) {
+  openModelPicker() {
     if (this.props.coordinator) {
       if (!this.runtimeModelOptions?.length) void this.directory.ensureLoaded();
-    } else if (reference || this.deferred || this.integration !== "pi")
-      void this.directory.ensureLoaded();
+    } else if (this.deferred || this.integration !== "pi") void this.directory.ensureLoaded();
     else if (this.props.allowIntegrationSelection && !this.catalog.integrations.loaded)
       void this.catalog.integrations.load();
+  }
+
+  @child
+  get references(): ModelReferenceStore {
+    return createStore(ModelReferenceStore, {
+      piGroups: () => this.piModelsByProvider,
+      loadPiModels: () => {
+        if (this.props.coordinator && !this.runtimeModelOptions?.length)
+          void this.directory.ensureLoaded();
+      },
+      presets: () => this.props.presets(),
+    });
   }
 
   get session() {
@@ -205,7 +216,11 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   }
   /** Offered after the presets; choosing it applies the configuration to this chat only. */
   get utilityModel() {
-    return this.integration === "pi" ? UtilityModelContext.consume(this)?.() : undefined;
+    return this.integration === "pi" ? this.configuredUtilityModel : undefined;
+  }
+  /** Always a Pi model, so any chat can name it in a reference. */
+  get configuredUtilityModel() {
+    return UtilityModelContext.consume(this)?.();
   }
   get activeOperations() {
     return this.props.operations.active(this.props.operationOwner);
@@ -221,6 +236,14 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     return this.groupModels(true);
   }
 
+  /** Pi's models, also in a chat that runs on another integration. */
+  @computed
+  private get piModelsByProvider() {
+    return this.integration === "pi"
+      ? this.connectedModelsByProvider
+      : this.groupByProvider(this.catalog.models.filter(isPiSelection), true);
+  }
+
   @computed
   private get runtimeModelOptions() {
     return this.integration === "pi" ? this.session?.modelOptions : undefined;
@@ -232,6 +255,13 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     const models = options?.length
       ? options
       : this.directory.models.filter((model) => (model.integration ?? "pi") === this.integration);
+    return this.groupByProvider(models, connectedOnly);
+  }
+
+  private groupByProvider(
+    models: readonly (ModelOption | RuntimeModelOption)[],
+    connectedOnly: boolean,
+  ) {
     const groups = new Map<
       string,
       { name: string; models: (ModelOption | RuntimeModelOption)[] }

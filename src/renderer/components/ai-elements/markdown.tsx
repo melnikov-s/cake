@@ -46,10 +46,8 @@ import { ModelReferenceChip, modelReferenceChipClassName } from "../ui/model-ref
 import { LinkIcon } from "../ui/icons";
 import type { SessionPurpose } from "../../../contracts/project-sessions/session-purpose";
 import { SessionPurposeIndicator } from "../ui/session-purpose-indicator";
-import {
-  splitModelReferences,
-  type ModelReferenceSelection,
-} from "../../../contracts/model-presets/model-reference";
+import type { ModelReferenceSelection } from "../../../contracts/model-presets/cake-model-selection";
+import { splitModelReferences } from "../../../contracts/model-presets/model-reference";
 import { FullscreenSurface } from "../fullscreen-surface";
 import { PeleDiagram } from "../pele-diagram";
 import { MarkdownImage } from "../markdown-image";

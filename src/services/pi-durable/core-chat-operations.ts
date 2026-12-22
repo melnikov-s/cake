@@ -1,3 +1,4 @@
+import { integrationModelGuidance } from "../../contracts/model-presets/cake-model-selection";
 import type { CakeOperationRegistry } from "../agent/runtime/cake-operation-registry";
 
 /** Curate common options, never copy their schemas or advertise unregistered controls. */
@@ -13,7 +14,8 @@ export function coreChatOperations(operations: CakeOperationRegistry): string {
     if (reference) lines.push(reference);
     return Boolean(reference);
   };
-  add("sessions.create", ["worktreeName", "model", "resultDelivery", "todoId"]);
+  if (add("sessions.create", ["worktreeName", "model", "resultDelivery", "todoId"]))
+    lines.push(`model: ${integrationModelGuidance}`);
   if (add("sessions.fork", ["resultDelivery", "todoId"]))
     lines.push("Fork: include unfinished-exchange specifics in initialPrompt.");
   add("todos.list", ["state", "query", "limit", "offset"]);

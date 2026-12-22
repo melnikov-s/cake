@@ -16,6 +16,17 @@ export const scripted = {
   integration: "scripted",
 };
 
+/** Runs on catalog-integration.ts. Its credential may reach that integration, but no message or
+ * agent. */
+export const fleet = {
+  ...pi,
+  id: "00000000-0000-4000-8000-0000000000f7",
+  name: "Fleet review",
+  integration: "harbor",
+  modelId: "harbor-deep",
+  options: { effort: "high", gatewayPhrase: "harbor-secret-preset" },
+};
+
 // Only the built-in integration talks to the local model server. Inspect the latest input,
 // not the whole conversation, which contains prior requests and tool calls.
 export function piReply(body: string) {

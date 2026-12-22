@@ -1,6 +1,7 @@
 import { IntegrationOptions } from "./integration-options";
 import { isRetiredModel, retiredModelName } from "../../contracts/model-presets/retired-model";
 import type { PresetContext } from "../../contracts/model-presets/preset-context";
+import { isPiSelection } from "../../contracts/model-presets/cake-model-selection";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { observer } from "r-state-tree/react";
 import { cn } from "@/lib/utils";
@@ -28,17 +29,25 @@ import { TooltipBubble, useTooltip } from "./ui/tooltip";
 
 type PickerCatalogModel = Pick<
   ModelOption,
-  "id" | "provider" | "name" | "availableThinkingLevels" | "fastMode" | "options"
->;
+  "id" | "provider" | "name" | "availableThinkingLevels" | "fastMode" | "options" | "integration"
+> & {
+  /** Replaces the model ID under the name. */
+  detail?: string;
+};
 type PickerModel = PickerCatalogModel | RuntimeModelOption;
 
 interface ModelGroup {
   id: string;
   name: string;
+  /** Set when one integration owns the whole group, in a picker that offers several. */
+  integration?: string;
+  /** Why the integration has no models to offer. */
+  problem?: string;
   models: readonly PickerModel[];
 }
 
 interface ModelIdentity {
+  integration?: string;
   provider: string;
   modelId: string;
 }
@@ -68,11 +77,17 @@ export interface ModelPickerProps {
   activePreset?: ModelPreset;
   /** Listed as "Utility" after the presets; selecting it applies this configuration via onSelect. */
   utilityModel?: UtilityModel;
+  /** Names an integration. Pass it when the groups belong to several, so that each model's own
+   * integration decides its settings and is part of the choice. */
+  ownerName?(integration: string): string;
+  /** More groups are on their way. */
+  loading?: boolean;
   integrationOptions?: boolean;
   configureOptions?: boolean;
   /** Integration-level option fields, edited while the integration's default model is selected. */
   catalogOptions?(): ModelOption["options"];
   onSelect(value: {
+    integration?: string;
     options?: ChatConfiguration["options"];
     preset?: PresetContext;
     provider: string;
@@ -104,6 +119,7 @@ type ConfigurationView = "current" | "models" | "configure";
 interface PresetEntry {
   key: string;
   name: string;
+  integration?: string;
   provider: string;
   modelId: string;
   thinkingLevel: ThinkingLevel;
@@ -129,10 +145,22 @@ function pickerModelId(model: PickerModel) {
   return "modelId" in model ? model.modelId : model.id;
 }
 
-function findPickerModel(groups: readonly ModelGroup[], identity?: ModelIdentity) {
+function pickerIntegration(model: PickerModel) {
+  return "integration" in model && !isPiSelection(model) ? model.integration : undefined;
+}
+
+function findPickerModel(groups: readonly ModelGroup[], identity?: ModelIdentity, owner?: string) {
+  // Integrations can use the same model IDs as Pi, and their default model has none.
+  if (owner)
+    return groups
+      .find((group) => group.integration === owner)
+      ?.models.find(
+        (model) =>
+          model.provider === identity?.provider && pickerModelId(model) === identity.modelId,
+      );
   if (!identity?.provider || !identity.modelId) return undefined;
   return groups
-    .find((group) => group.id === identity.provider)
+    .find((group) => !group.integration && group.id === identity.provider)
     ?.models.find((model) => pickerModelId(model) === identity.modelId);
 }
 
@@ -167,8 +195,10 @@ export const ModelPicker = observer(function ModelPicker({
   effort,
   facts,
   integrationChoice,
+  ownerName,
+  loading = false,
   integrationOptions,
-  configureOptions,
+  configureOptions: configurePickerOptions,
   catalogOptions,
 }: ModelPickerProps) {
   const [internalOpen, setInternalOpen] = useState(false);
@@ -188,6 +218,24 @@ export const ModelPicker = observer(function ModelPicker({
   const searchRef = useRef<HTMLInputElement>(null);
   const configureBackRef = useRef<HTMLButtonElement>(null);
 
+  /** The integration that a choice must keep; undefined for Pi and in a single-owner picker. */
+  const ownerOf = (value?: { readonly integration?: string }) =>
+    ownerName && !isPiSelection(value) ? value?.integration : undefined;
+  const runsOnPlugin = (value?: { readonly integration?: string }) =>
+    ownerName ? !isPiSelection(value) : Boolean(integrationOptions);
+  const ownerPart = (value?: { readonly integration?: string }) => {
+    const integration = ownerOf(value);
+    return integration ? { integration } : null;
+  };
+  /** One line that tells models with the same name apart. */
+  const describe = (value: ModelIdentity, detail?: string) => {
+    const owner = ownerOf(value);
+    const text =
+      detail ?? (value.modelId ? modelKey(value.provider, value.modelId) : "Integration default");
+    return owner ? `${ownerName?.(owner)} · ${text}` : text;
+  };
+  const configureOptions = configurePickerOptions || Boolean(ownerName);
+
   const visibleGroups = open ? groups() : emptyGroups;
   const configuration: ModelConfigurationValue | undefined =
     value ??
@@ -199,15 +247,19 @@ export const ModelPicker = observer(function ModelPicker({
           fastMode: activePreset.fastMode,
         }
       : undefined);
-  const selectedModel = findPickerModel(visibleGroups, configuration);
+  const selectedModel = findPickerModel(visibleGroups, configuration, ownerOf(configuration));
+  const currentPlugin = runsOnPlugin(configuration);
   // Resolve against the live list instead of holding a model that could be removed.
   const draftModel =
-    requestedView === "configure" ? findPickerModel(visibleGroups, draftIdentity) : undefined;
+    requestedView === "configure"
+      ? findPickerModel(visibleGroups, draftIdentity, ownerOf(draftIdentity))
+      : undefined;
+  const draftPlugin = runsOnPlugin(draftIdentity);
   const hasValue = Boolean(configuration?.provider && configuration.modelId);
   // An empty identity delegates the model to the integration; its options remain editable.
   const integrationDefault = Boolean(
     configureOptions &&
-    catalogOptions &&
+    (catalogOptions || ownerOf(configuration)) &&
     configuration &&
     !configuration.provider &&
     !configuration.modelId,
@@ -219,13 +271,13 @@ export const ModelPicker = observer(function ModelPicker({
       : requestedView;
   const currentFields =
     open && configureOptions && view === "current"
-      ? integrationDefault
-        ? catalogOptions?.()
+      ? integrationDefault && catalogOptions
+        ? catalogOptions()
         : selectedModel && "options" in selectedModel
           ? selectedModel.options
           : undefined
       : undefined;
-  const draftLevels = integrationOptions ? undefined : draftModel?.availableThinkingLevels;
+  const draftLevels = draftPlugin ? undefined : draftModel?.availableThinkingLevels;
   const draftLevel =
     draftThinkingLevel &&
     (draftThinkingLevel === "off" || draftLevels?.includes(draftThinkingLevel))
@@ -238,6 +290,7 @@ export const ModelPicker = observer(function ModelPicker({
     utilityModel &&
     !activePreset &&
     !configuration?.preset &&
+    !ownerOf(configuration) &&
     configuration?.provider === utilityModel.provider &&
     configuration.modelId === utilityModel.modelId &&
     (configuration.thinkingLevel ?? "off") === utilityModel.thinkingLevel &&
@@ -251,6 +304,7 @@ export const ModelPicker = observer(function ModelPicker({
     const entries: PresetEntry[] = presets.map((preset) => ({
       key: preset.id,
       name: preset.name,
+      ...(preset.integration ? { integration: preset.integration } : null),
       provider: preset.provider,
       modelId: preset.modelId,
       thinkingLevel: preset.thinkingLevel,
@@ -274,7 +328,13 @@ export const ModelPicker = observer(function ModelPicker({
     return searchTerms.length
       ? rankModelMatches(available, searchTerms, (entry) => ({
           names: [entry.name, entry.modelId],
-          qualifiers: [entry.provider, entry.thinkingLevel],
+          qualifiers: [
+            entry.provider,
+            entry.thinkingLevel,
+            ...(ownerName && entry.integration
+              ? [entry.integration, ownerName(entry.integration)]
+              : []),
+          ],
         }))
       : available;
   }, [
@@ -286,6 +346,7 @@ export const ModelPicker = observer(function ModelPicker({
     utilityActive,
     searchTerms,
     integrationOptions,
+    ownerName,
   ]);
 
   let filteredGroups = open && view === "models" ? visibleGroups : emptyGroups;
@@ -296,11 +357,19 @@ export const ModelPicker = observer(function ModelPicker({
     );
     const matches = rankModelMatches(candidates, searchTerms, ({ model, group }) => ({
       names: [model.name, pickerModelId(model)],
-      qualifiers: [group.name, model.provider],
+      qualifiers: [group.name, model.provider, group.integration ?? ""],
     }));
-    filteredGroups = matches.length
-      ? [{ id: "search-results", name: "Models", models: matches.map(({ model }) => model) }]
-      : emptyGroups;
+    const problems = rankModelMatches(
+      visibleGroups.filter((group) => group.problem),
+      searchTerms,
+      ({ name, integration }) => ({ names: [name], qualifiers: [integration ?? ""] }),
+    );
+    filteredGroups = [
+      ...(matches.length
+        ? [{ id: "search-results", name: "Models", models: matches.map(({ model }) => model) }]
+        : emptyGroups),
+      ...problems,
+    ];
   }
 
   const activeName =
@@ -363,13 +432,17 @@ export const ModelPicker = observer(function ModelPicker({
   const configureModel = (model: PickerModel) => {
     const { provider } = model;
     const modelId = pickerModelId(model);
-    const isCurrent = configuration?.provider === provider && configuration.modelId === modelId;
-    const levels = integrationOptions ? undefined : model.availableThinkingLevels;
+    const identity = { integration: pickerIntegration(model), provider, modelId };
+    const isCurrent =
+      configuration?.provider === provider &&
+      configuration.modelId === modelId &&
+      ownerOf(configuration) === ownerOf(identity);
+    const levels = runsOnPlugin(identity) ? undefined : model.availableThinkingLevels;
     const supportedCurrentLevel =
       isCurrent && configuration?.thinkingLevel && levels?.includes(configuration.thinkingLevel)
         ? configuration.thinkingLevel
         : undefined;
-    setDraftIdentity({ provider, modelId });
+    setDraftIdentity({ ...ownerPart(identity), provider, modelId });
     setDraftOptions(isCurrent ? configuration.options : undefined);
     setDraftThinkingLevel(supportedCurrentLevel ?? (levels?.length === 1 ? levels[0] : "off"));
     setDraftFastMode(Boolean(isCurrent && model.fastMode && configuration?.fastMode));
@@ -519,9 +592,7 @@ export const ModelPicker = observer(function ModelPicker({
                       hasValue && "font-mono",
                     )}
                   >
-                    {hasValue
-                      ? modelKey(configuration.provider, configuration.modelId)
-                      : "Integration default"}
+                    {describe(configuration)}
                   </small>
                 </span>
                 <Button
@@ -535,7 +606,7 @@ export const ModelPicker = observer(function ModelPicker({
                   <span aria-hidden="true">›</span>
                 </Button>
               </header>
-              {!integrationOptions &&
+              {!currentPlugin &&
                 selectedModel &&
                 (selectedModel.availableThinkingLevels?.length ?? 0) > 0 && (
                   <section className="mt-3 grid gap-1.5" aria-label="Reasoning effort">
@@ -579,7 +650,7 @@ export const ModelPicker = observer(function ModelPicker({
                     </SegmentedControlGroup>
                   </section>
                 )}
-              {!integrationOptions && showFastMode && selectedModel?.fastMode && (
+              {!currentPlugin && showFastMode && selectedModel?.fastMode && (
                 <section
                   className="mt-3 flex items-center justify-between gap-2"
                   aria-label="Fast mode setting"
@@ -628,6 +699,7 @@ export const ModelPicker = observer(function ModelPicker({
                         const options = editedOptions;
                         close();
                         onSelect({
+                          ...ownerPart(configuration),
                           ...(options ? { options } : null),
                           provider: configuration.provider,
                           modelId: configuration.modelId,
@@ -701,11 +773,7 @@ export const ModelPicker = observer(function ModelPicker({
                             {entry.name}
                           </span>
                         }
-                        description={
-                          entry.modelId
-                            ? `${entry.provider}/${entry.modelId}`
-                            : "Integration default"
-                        }
+                        description={describe(entry)}
                         onClick={() => {
                           close();
                           const preset = entry.preset;
@@ -729,7 +797,7 @@ export const ModelPicker = observer(function ModelPicker({
                             });
                         }}
                         trailing={
-                          !integrationOptions && (
+                          !runsOnPlugin(entry) && (
                             <div className="flex shrink-0 items-center gap-1 font-mono text-xs">
                               <Badge variant="outline" className="text-xs font-medium">
                                 {reasoningLabel(entry.thinkingLevel)}
@@ -755,13 +823,23 @@ export const ModelPicker = observer(function ModelPicker({
                     <h3 className="px-2 py-1 text-xs font-medium text-muted-foreground">
                       {group.name}
                     </h3>
+                    {group.problem && (
+                      <p className="break-words px-2 pb-1 text-muted-foreground">{group.problem}</p>
+                    )}
                     {group.models.map((model) => {
                       const modelId = pickerModelId(model);
+                      const integration = pickerIntegration(model);
+                      const detail = "detail" in model ? model.detail : undefined;
+                      const key = modelKey(model.provider, modelId);
                       return (
                         <NavItem
-                          key={searching ? modelKey(model.provider, modelId) : modelId}
+                          key={searching || group.integration ? `${integration} ${key}` : modelId}
                           label={model.name}
-                          description={searching ? modelKey(model.provider, modelId) : modelId}
+                          description={
+                            searching
+                              ? describe({ integration, provider: model.provider, modelId }, detail)
+                              : (detail ?? (group.integration ? key : modelId))
+                          }
                           onClick={() => configureModel(model)}
                           trailing={
                             <span aria-hidden="true" className="text-muted-foreground">
@@ -773,7 +851,12 @@ export const ModelPicker = observer(function ModelPicker({
                     })}
                   </section>
                 ))}
-                {filteredPresets.length === 0 && filteredGroups.length === 0 && (
+                {loading && (
+                  <p className="px-2 py-1 text-muted-foreground" role="status">
+                    Loading integrations…
+                  </p>
+                )}
+                {!loading && filteredPresets.length === 0 && filteredGroups.length === 0 && (
                   <p className="p-3 text-center text-xs text-muted-foreground">
                     {integrationOptions && !query && !error
                       ? "Using the integration default"
@@ -830,8 +913,18 @@ export const ModelPicker = observer(function ModelPicker({
                   <strong className="block truncate text-xs font-semibold text-foreground">
                     {draftModel.name}
                   </strong>
-                  <small className="block truncate font-mono text-xs text-muted-foreground">
-                    {draftIdentity.modelId}
+                  <small
+                    className={cn(
+                      "block truncate text-xs text-muted-foreground",
+                      draftIdentity.modelId && "font-mono",
+                    )}
+                  >
+                    {ownerOf(draftIdentity)
+                      ? describe(
+                          draftIdentity,
+                          "detail" in draftModel ? draftModel.detail : undefined,
+                        )
+                      : draftIdentity.modelId}
                   </small>
                 </span>
               </header>
@@ -859,7 +952,7 @@ export const ModelPicker = observer(function ModelPicker({
                   </SegmentedControlGroup>
                 </section>
               )}
-              {!integrationOptions && showFastMode && draftModel.fastMode && (
+              {!draftPlugin && showFastMode && draftModel.fastMode && (
                 <section
                   className="mt-3 flex items-center justify-between gap-2"
                   aria-label="Fast mode setting"
@@ -911,7 +1004,7 @@ export const ModelPicker = observer(function ModelPicker({
               </footer>
             </>
           )}
-          {error && (
+          {error && !filteredGroups.some((group) => group.problem === error) && (
             <p className="mt-2 text-xs text-destructive" role="alert">
               {error}
             </p>

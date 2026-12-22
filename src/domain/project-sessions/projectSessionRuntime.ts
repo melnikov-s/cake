@@ -22,6 +22,10 @@ import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
 import * as sessionFamilyMessaging from "../session-families/sessionFamilyMessaging";
 import * as projectSessionAgentPolicy from "./projectSessionAgentPolicy";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
+import {
+  makeIntegrationModelControl,
+  requireIntegrationModel,
+} from "../model-presets/integration-model-control";
 import * as projectSessionLocations from "./projectSessionLocations";
 import { ProjectCanvasStorage } from "../../services/storage/ProjectCanvasStorage";
 import { makeProjectCanvasControl } from "../project-canvas/project-canvas-operations";
@@ -499,6 +503,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
           );
       },
       modelPresets,
+      integrationModels: makeIntegrationModelControl(run, modelPresets),
       // The Subagent default model setting is Cake Chat-only: Project Session subagents
       // resolve an omitted model exactly like session launches (the default preset).
       resolveModelSelection: (selection, caller) =>
@@ -559,6 +564,8 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
         createDraftSession: async (input, signal) => {
           if (Option.isNone(savedDraftStorage))
             throw new Error("Saved Draft storage is unavailable");
+          if (input.model)
+            await run(requireIntegrationModel(input.model, modelPresets()), { signal });
           const record = await run(
             savedDrafts
               .create({

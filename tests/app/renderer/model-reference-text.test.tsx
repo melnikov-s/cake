@@ -2,11 +2,13 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  modelReferenceLabel,
   serializeModelReference,
   splitModelReferences,
 } from "../../../src/contracts/model-presets/model-reference";
 import { Markdown } from "../../../src/renderer/components/ai-elements/markdown";
 import { ModelReferenceText } from "../../../src/renderer/components/model-reference-text";
+import { transcriptTitle } from "../../../src/utils/transcript-title";
 
 const model = {
   provider: "openai-codex",
@@ -45,6 +47,27 @@ describe("model reference message text", () => {
     const serialized = serializeModelReference(preset);
     expect(serialized.match(/<\/cake-model>/g)).toHaveLength(1);
     expect(splitModelReferences(serialized)[0]?.model).toEqual(preset);
+  });
+  it("reads as text in a heading, which cannot show chips", () => {
+    const harbor = serializeModelReference({
+      integration: "harbor",
+      integrationName: "Harbor",
+      provider: "fixture",
+      modelId: "deep",
+      options: { region: "south", effort: "high" },
+      thinkingLevel: "off",
+      fastMode: false,
+    });
+    expect(
+      transcriptTitle(`Compare ${harbor} with ${serializeModelReference(model)}\nin depth`),
+    ).toBe("Compare Harbor · deep · high with sol · high · Fast");
+  });
+  it("rejects a model without a provider, except an integration's own default", () => {
+    const blank = { provider: "", modelId: "", thinkingLevel: "off" as const, fastMode: false };
+    expect(splitModelReferences(serializeModelReference(blank))[0]?.model).toBeUndefined();
+    const named = { ...blank, integration: "harbor" };
+    expect(splitModelReferences(serializeModelReference(named))[0]?.model).toEqual(named);
+    expect(modelReferenceLabel(named)).toBe("harbor · Default model");
   });
   it("leaves invalid tokens literal", () => {
     for (const text of [

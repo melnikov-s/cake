@@ -2,11 +2,23 @@
 
 ## Presets and references
 
-models.list/info: presets. Omit overrides unless requested; strings are preset names, not model IDs. Explicit model settings use provider/modelId/thinkingLevel/fastMode.
+models.list: presets, then turned-on integrations. models.info: one preset. Omit overrides unless requested; strings are preset names, not model IDs. Explicit model settings use provider/modelId/thinkingLevel/fastMode.
 Sessions/drafts/children/workflow agents and project workers use the configured preset; Cake Chat workers use its Subagent default (inherit chat unless changed).
 A preset, including the default, can run on an integration instead of Pi. If that integration is off or no longer offers the model, the launch fails, names the preset and creates nothing. Report it and ask; never retry on another model or provider, which can change who gets billed.
-models.reference produces message chips without launching/switching models. Forward explicit settings/preset, excluding display-only presetName. A reference alone is not launch permission.
-Preserve edited effort/Fast overrides; a preset name alone may lose them. [Model reference details](model-generation.md#model-references) covers canonical text and snapshots.
+models.reference produces message chips without launching/switching models. To launch one, pass the JSON between its `<cake-model>` tags unchanged as model. A reference alone is not launch permission.
+Never rebuild it from a preset name or drop a field: edited settings would be lost, and without integration it means a Pi model with the same ID. [Model reference details](model-generation.md#model-references) covers canonical text and snapshots.
+
+## Use an integration
+
+"Use Aquifer" needs no reference:
+
+1. models.list {}: find its ID under Integrations.
+2. models.list {integration}: its models, their options and its default. query, offset and limit apply.
+3. sessions.create with model `{"integration":"aquifer","provider":"…","modelId":"…","thinkingLevel":"off","options":{…}}`. Omit provider and modelId for its default, options for theirs. thinkingLevel stays off; an integration's reasoning effort is one of its options.
+
+sessions.create-child, session.create, drafts and subagents.start take the same model.
+Not listed: settings.integrations.list says whether it is off, failed or missing. A refused launch creates nothing and says why. Report either; never fall back to Pi, a preset or another integration.
+Options that hold credentials are never listed. Only users set them, in a preset; a reference names them in withheldOptions and the launch reads them from that preset.
 
 ## Switch an existing session
 

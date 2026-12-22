@@ -67,6 +67,14 @@ export class IntegrationsStore extends Store {
     return this.entries.find((entry) => entry.id === id && entry.enabled === false);
   }
 
+  /** Why it cannot run sessions now. */
+  unavailableReason(id: string) {
+    const off = this.turnedOff(id);
+    return off
+      ? `${off.name} is turned off. Turn it on in Settings → Integrations.`
+      : `${this.nameOf(id)} is unavailable.`;
+  }
+
   /** Its sessions can be read although they cannot run. */
   readable(id: string | undefined) {
     return this.entries.find((entry) => entry.id === id && entry.readable === true);

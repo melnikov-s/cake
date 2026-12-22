@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Effect, Layer, Schedule, Stream } from "effect";
+import { chosenIntegrationSessions } from "./chosen-integration-sessions";
 import { defaultIntegrationSessions } from "./default-integration-sessions";
 import { privateWorkers } from "./private-integration-workers";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
@@ -30,6 +31,7 @@ import { IntegrationPlugins } from "../../../src/services/integrations/plugins/I
 import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import {
+  fleet,
   pi,
   scripted,
   piReply,
@@ -49,7 +51,9 @@ const scenario = process.argv[2];
 const paths = resolveCakePaths({ env: { CAKE_HOME: home }, piAgentDirectory: join(home, "pi") });
 const project = join(home, "project");
 const sessionId = "10000000-0000-4000-8000-000000000001";
-const plugin = resolve("tests/fixtures/scripted-integration.ts");
+const chosen =
+  scenario === "chosen-sessions" ? chosenIntegrationSessions(home, project) : undefined;
+const plugin = resolve(`tests/fixtures/${chosen ? "catalog" : "scripted"}-integration.ts`);
 const location = {
   projectPath: project,
   projectName: "Project",
@@ -66,10 +70,10 @@ const defaults =
 const server = await startFixtureModelServer({
   assistant: mySessions
     ? () => fixtureTextReply("Pi reply")
-    : (defaults?.assistant ?? workers?.assistant ?? piReply),
+    : (chosen?.assistant ?? defaults?.assistant ?? workers?.assistant ?? piReply),
 });
 const piParent = scenario === "pi-parent";
-const preset = piParent || workers ? pi : scripted;
+const preset = piParent || workers || chosen ? pi : scripted;
 const lifecycle = scenario === "lifecycle";
 const answer = lifecycle
   ? "Scripted answer: Second turn"
@@ -261,7 +265,7 @@ try {
       data: {
         ...defaultApplicationState(),
         projects: [{ path: project, name: "Project", addedAt: timestamp, lastOpenedAt: timestamp }],
-        modelPresets: [pi, scripted],
+        modelPresets: chosen ? [pi, fleet] : [pi, scripted],
         defaultModelPresetId: preset.id,
         ...(workers?.setting
           ? {
@@ -279,6 +283,7 @@ try {
       const plugins = yield* IntegrationPlugins;
       yield* plugins.install(plugin, approve);
       if (mySessions) return yield* checkMySessions();
+      if (chosen) return yield* chosen.run;
       if (defaults) return yield* defaults.beforeRestart;
       if (workers) {
         if (workers.missing) yield* plugins.remove(scripted.integration, approve);
@@ -312,7 +317,7 @@ try {
       (await calls()).filter((call) => call.operation === "submit").length,
       workers.inherit || workers.missing ? 0 : 2,
     );
-  } else await checkRestart();
+  } else if (!chosen) await checkRestart();
   console.log("integration-acceptance-ok", scenario);
 } finally {
   await server.close();

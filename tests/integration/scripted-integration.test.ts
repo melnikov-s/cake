@@ -9,6 +9,7 @@ it.each([
   "lifecycle",
   "my-sessions",
   "default-sessions",
+  "chosen-sessions",
   "pi-parent",
   "scripted-parent",
   "worker-explicit",

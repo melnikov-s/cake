@@ -1,14 +1,32 @@
 import { Schema } from "effect";
-import { ExplicitCakeModelSelection } from "./cake-model-selection";
+import type { IntegrationOption } from "../../integration-sdk";
+import { isEffortOption, isSecretOption } from "../models/model-options";
+import {
+  ModelReferenceSelection,
+  isPiSelection,
+  type ExplicitCakeModelSelection,
+} from "./cake-model-selection";
 
-export const ModelReferenceSelection = ExplicitCakeModelSelection.pipe(
-  Schema.fieldsAssign({
-    presetName: Schema.optionalKey(Schema.String),
-  }),
-);
-export interface ModelReferenceSelection extends Schema.Schema.Type<
-  typeof ModelReferenceSelection
-> {}
+/**
+ * Describes a selection for message text. That text reaches transcripts and model providers, so
+ * a credential is only named; launching the reference takes its value from the preset.
+ */
+export function modelReference(
+  selection: ExplicitCakeModelSelection,
+  display: Pick<ModelReferenceSelection, "presetName" | "integrationName">,
+  fields: readonly IntegrationOption[] = [],
+): ModelReferenceSelection {
+  if (isPiSelection(selection)) return { ...selection, ...display };
+  const { options = {}, ...rest } = selection;
+  const secret = Object.keys(options).filter((id) => isSecretOption(id, fields));
+  const open = Object.entries(options).filter(([id]) => !secret.includes(id));
+  return {
+    ...rest,
+    ...(open.length ? { options: Object.fromEntries(open) } : null),
+    ...display,
+    ...(secret.length ? { withheldOptions: secret } : null),
+  };
+}
 
 /** Message text, not an instruction to change the current session or launch an agent. */
 export function serializeModelReference(model: ModelReferenceSelection): string {
@@ -46,6 +64,38 @@ export function splitModelReferences(text: string): ModelReferenceSegment[] {
   return segments;
 }
 
+const optionText = (value: Schema.Json) =>
+  Schema.is(Schema.String)(value) ? value : JSON.stringify(value);
+
+/** Like the composer's model button, an integration's reference names the model itself. Its
+ * preset is among the details. */
 export function modelReferenceLabel(model: ModelReferenceSelection): string {
-  return `${model.presetName ?? model.modelId} · ${model.thinkingLevel}${model.fastMode ? " · Fast" : ""}`;
+  if (isPiSelection(model))
+    return `${model.presetName ?? model.modelId} · ${model.thinkingLevel}${model.fastMode ? " · Fast" : ""}`;
+  const effort = Object.entries(model.options ?? {}).find(([id]) => isEffortOption(id));
+  return [
+    model.integrationName ?? model.integration,
+    model.modelId || "Default model",
+    ...(effort ? [optionText(effort[1])] : []),
+  ].join(" · ");
+}
+
+/** Message text for a place that cannot show chips, such as a heading. */
+export function labelModelReferences(text: string): string {
+  return splitModelReferences(text)
+    .map((part) => (part.model ? modelReferenceLabel(part.model) : part.text))
+    .join("");
+}
+
+/** Everything a reference holds, for its tooltip. */
+export function modelReferenceDetails(model: ModelReferenceSelection): string {
+  const identity = `${model.provider}/${model.modelId}`;
+  if (isPiSelection(model)) return identity;
+  return [
+    `Integration: ${model.integrationName ?? model.integration}`,
+    `Model: ${model.modelId ? identity : "Default model"}`,
+    ...(model.presetName ? [`Preset: ${model.presetName}`] : []),
+    ...Object.entries(model.options ?? {}).map(([id, value]) => `${id}: ${optionText(value)}`),
+    ...(model.withheldOptions ?? []).map((id) => `${id}: kept in the preset`),
+  ].join("\n");
 }

@@ -7,7 +7,10 @@ import {
   type HTMLAttributes,
 } from "react";
 import type { SessionPurpose } from "../../../contracts/project-sessions/session-purpose";
-import { modelReferenceLabel } from "../../../contracts/model-presets/model-reference";
+import {
+  modelReferenceDetails,
+  modelReferenceLabel,
+} from "../../../contracts/model-presets/model-reference";
 import {
   splitComposerReferences,
   type ComposerReferenceSegment,
@@ -183,7 +186,7 @@ export const ComposerReferenceInput = observer(function ComposerReferenceInput({
           chip.dataset.slot = "model-reference";
           chip.className = modelReferenceChipClassName;
           chip.textContent = modelReferenceLabel(segment.model);
-          chip.title = `${segment.model.provider}/${segment.model.modelId}`;
+          chip.title = modelReferenceDetails(segment.model);
           chip.setAttribute("aria-label", `Edit model reference: ${chip.textContent}`);
         }
         return chip;

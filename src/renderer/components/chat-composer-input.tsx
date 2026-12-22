@@ -6,11 +6,13 @@ import { sessionLink } from "../../contracts/conversations/message-reference";
 import { DictationStore } from "../stores/DictationStore";
 import { RootStore } from "../stores/RootStore";
 import { useChatPickerShortcuts } from "../hooks/use-chat-picker-shortcuts";
+import { IntegrationChoice } from "./integration-choice";
 import { ModelPicker } from "./model-picker";
 import {
-  serializeModelReference,
+  modelPresetConfiguration,
   type ModelReferenceSelection,
-} from "../../contracts/model-presets/model-reference";
+} from "../../contracts/model-presets/cake-model-selection";
+import { serializeModelReference } from "../../contracts/model-presets/model-reference";
 import type { ComposerInputElement } from "../lib/composer-input-element";
 import { observer } from "r-state-tree/react";
 import {
@@ -65,6 +67,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
     inputRef.current?.blur();
   };
   const configuration = store.configuration;
+  const references = configuration?.references;
   const sessionPicker = store.sessionReferencePicker;
   const sessionReferenceNames = store.sessionReferenceNames;
   const openReference = (
@@ -74,7 +77,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
   ) => {
     referenceAnchor.current = anchor;
     setReference({ ...selection, model });
-    configuration?.openModelPicker(true);
+    references?.open(model);
   };
   const root = useOptionalStore(RootStore);
   const steppedRecent = root?.appShellStore.steppedRecent;
@@ -92,10 +95,10 @@ export const ChatComposerInput = observer(function ChatComposerInput({
           dismiss: () => sessionSearch.dismissPreview(),
         };
       }
-      if (!configuration) return;
+      if (!references) return;
       referenceAnchor.current = input;
       setReference({ draft: store.draft, start: 0, end: 0, text: "", preview: true });
-      configuration.openModelPicker(true);
+      references.open();
       return {
         activate: (selection, via) => {
           restoreWritingFocus.current =
@@ -202,7 +205,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
           />
         </StoreProvider>
       )}
-      {reference && !reference.kind && configuration && (
+      {reference && !reference.kind && configuration && references && (
         <ModelPicker
           anchorRef={referenceAnchor}
           open
@@ -216,37 +219,39 @@ export const ChatComposerInput = observer(function ChatComposerInput({
             }
           }}
           ariaLabel="Model reference"
-          groups={() => configuration.connectedModelsByProvider}
-          presets={configuration.presets}
-          utilityModel={configuration.utilityModel}
-          activePreset={configuration.presets.find(
+          groups={() => references.groups}
+          ownerName={references.nameOf}
+          integrationChoice={(showModels) => (
+            <IntegrationChoice
+              all
+              integrations={references.catalog.integrations}
+              value={references.integration}
+              onChange={(next) => {
+                showModels();
+                references.show(next);
+              }}
+            />
+          )}
+          loading={references.loading}
+          presets={references.presets}
+          utilityModel={
+            references.offersUtilityModel ? configuration.configuredUtilityModel : undefined
+          }
+          activePreset={references.presets.find(
             (preset) => preset.id === reference.model?.preset?.id,
           )}
           value={reference.model}
-          error={configuration.directory.error?.message}
+          error={
+            references.problem(reference.model) ??
+            configuration.directory.error?.message ??
+            references.error
+          }
           onSelect={(model) =>
-            insertReference(
-              serializeModelReference({
-                ...model,
-                ...(model.preset?.id === reference.model?.preset?.id && reference.model?.presetName
-                  ? { presetName: reference.model.presetName }
-                  : null),
-              }),
-            )
+            insertReference(serializeModelReference(references.describe(model, reference.model)))
           }
           onSelectPreset={(preset) =>
             insertReference(
-              serializeModelReference({
-                provider: preset.provider,
-                modelId: preset.modelId,
-                thinkingLevel: preset.thinkingLevel,
-                fastMode: preset.fastMode,
-                preset: {
-                  id: preset.id,
-                  ...(preset.promptFile ? { promptFile: preset.promptFile } : null),
-                },
-                presetName: preset.name,
-              }),
+              serializeModelReference(references.describe(modelPresetConfiguration(preset))),
             )
           }
         />

@@ -123,7 +123,9 @@ export function projectCakeOperations(options: CakeOperationOptions): ProjectCak
             getAvailableOfType: bridge.getAvailableOfType,
           })
         : []),
-      ...(options.modelPresets ? createCakeModelOperations(options.modelPresets) : []),
+      ...(options.modelPresets
+        ? createCakeModelOperations(options.modelPresets, options.integrationModels)
+        : []),
       ...(!options.auxiliary && options.tools === undefined
         ? createWidgetAttachmentOperations((command, input, signal) =>
             bridge.api().invokeAppControl(command, input, signal),
@@ -211,7 +213,10 @@ export function coordinatorCakeOperations(
       ...(options.attachmentReferenceControl
         ? createAttachmentReferenceOperations(options.attachmentReferenceControl)
         : []),
-      ...createCakeModelOperations(options.modelPresets ?? (() => ({ presets: [] }))),
+      ...createCakeModelOperations(
+        options.modelPresets ?? (() => ({ presets: [] })),
+        options.integrationModels,
+      ),
       ...(options.agentControl
         ? createAgentControlOperations(
             options.agentControl,

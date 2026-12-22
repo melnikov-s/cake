@@ -5,7 +5,7 @@ Use [models](models.md) for the decision rule. Before native generation, read Pi
 ## Model references
 
 models.reference returns canonical <cake-model> JSON text for insertion through ordinary messages; no desktop/caret control is required. Composing chips can be edited; sent chips are read-only. References never switch models or launch work.
-The snapshot contains provider/modelId/thinkingLevel/fastMode and optional preset:{id,prompt?}, plus display-only presetName. Pass the settings and optional preset to a requested launch, excluding presetName; preserve edited effort/Fast overrides.
+The snapshot contains provider/modelId/thinkingLevel/fastMode, optional preset:{id,prompt?}, and for an integration's model integration and options. Empty provider and modelId mean the integration's default. presetName and integrationName are display only; withheldOptions names credentials left in the preset. Pass the whole object to a requested launch; Cake drops the display fields and restores the credentials.
 Drafts/queues/recovery/Pi history store the same text, not separate chip state. Copying a chip copies canonical text; invalid tokens remain literal.
 A reference alone is not authorization to create an agent.
 

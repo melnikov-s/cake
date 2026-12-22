@@ -82,6 +82,11 @@ export interface IntegrationOption {
   readonly type: "string" | "number" | "boolean" | "select";
   readonly choices?: readonly string[];
   readonly default?: Json;
+  /**
+   * The value is a credential. Cake never shows it in a picker, writes it into a message or
+   * gives it to an agent. Users can still save one in a model preset.
+   */
+  readonly secret?: boolean;
 }
 export interface AuthenticationInteraction {
   readonly request: (input: {

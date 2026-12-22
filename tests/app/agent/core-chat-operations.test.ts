@@ -77,6 +77,12 @@ describe("core coordinator calling reference", () => {
       'sessions.create {workspacePath, name, initialPrompt, worktreeName?, model?, resultDelivery?:"reply"|"notification"|"ignore", todoId?}',
     );
     expect(inputSchema("sessions.create").properties).toHaveProperty("landingHold");
+    // "Use Aquifer" and a pasted reference both work from the prompt alone, without a fallback.
+    for (const text of [reference, operations.operationHelp("sessions.create")]) {
+      expect(text).toContain("pass a model from models.list {integration}");
+      expect(text).toContain("For a <cake-model> reference in a message, pass its JSON unchanged");
+      expect(text).toContain("never substitute another model, integration or Pi");
+    }
     expect(operations.operationHelp("sessions.release-review")).toContain("fresh readiness");
     expect(line("sessions.fork")).toBe(
       'sessions.fork {workspacePath, name, initialPrompt, worktreeName, resultDelivery?:"reply"|"notification"|"ignore", todoId?}',

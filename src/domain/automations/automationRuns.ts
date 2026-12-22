@@ -35,6 +35,7 @@ import {
   runNotesToolDescriptions,
 } from "../../contracts/automations/agent-automations";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
+import { makeIntegrationModelControl } from "../model-presets/integration-model-control";
 import { AutomationRecords } from "../../services/automations/AutomationRecords";
 import type { AutomationLedger } from "../../services/storage/AutomationStorage";
 import {
@@ -333,6 +334,9 @@ const acquireOptions = Effect.fn("Automations.acquireOptions")(function* (
         "models.reference",
       ],
       modelPresets: () => cakeModelCatalog(application.snapshot()),
+      integrationModels: makeIntegrationModelControl(execute, () =>
+        cakeModelCatalog(application.snapshot()),
+      ),
       resolveModelSelection: (selection, caller) =>
         resolveCakeModelSelection(selection, cakeModelCatalog(application.snapshot()), caller),
       fastMode: {

@@ -8,6 +8,7 @@ import {
 import type {
   CakeModelSelection,
   ExplicitCakeModelSelection,
+  ModelReferenceSelection,
   CakeModelLaunch,
   CakeModelPresetCatalog,
   CakeModelChoice,
@@ -35,6 +36,29 @@ function requireActiveSelection(selection: ExplicitCakeModelSelection) {
   return selection;
 }
 
+/** Drops what a reference only displays, and puts back the credentials that its text left out. */
+function referencedSelection(
+  {
+    presetName: _preset,
+    integrationName: _name,
+    withheldOptions,
+    ...exact
+  }: ModelReferenceSelection,
+  catalog: CakeModelPresetCatalog,
+): ExplicitCakeModelSelection {
+  if (!withheldOptions?.length) return exact;
+  const preset = catalog.presets.find((entry) => entry.id === exact.preset?.id);
+  const saved = preset?.integration === exact.integration ? (preset?.options ?? {}) : {};
+  // Running without the credential could use another account, so this is never optional.
+  const missing = withheldOptions.filter((id) => !(id in saved));
+  if (missing.length)
+    throw new Error(
+      `This model reference relies on ${missing.join(", ")} from a preset that has since changed or been removed. Choose the model again.`,
+    );
+  const restored = Object.fromEntries(withheldOptions.map((id) => [id, saved[id] ?? null]));
+  return { ...exact, options: { ...exact.options, ...restored } };
+}
+
 /**
  * Resolves one snapshot of Cake-owned preset configuration at operation execution time.
  *
@@ -58,7 +82,8 @@ export function resolveCakeModelSelection(
       catalog,
       caller,
     );
-  if (!Predicate.isString(selection)) return requireActiveSelection({ ...selection });
+  if (!Predicate.isString(selection))
+    return requireActiveSelection(referencedSelection(selection, catalog));
 
   const matches = catalog.presets.filter((preset) => preset.name === selection);
   if (matches.length === 0)

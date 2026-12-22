@@ -6,7 +6,6 @@ import {
 import { LandingHold } from "../project-sessions/session-reporting";
 import { AgentContextFork } from "../cake-chats/agent-context-fork";
 import { themeOperationDefinitions } from "../themes/theme-operations";
-import { PresetContext } from "../model-presets/preset-context";
 import { ResultDelivery, resultDeliveryGuidance } from "../conversations/result-delivery";
 import { Effect, Schema } from "effect";
 import { WorkspaceNavigatorInput } from "./workspace-navigator-mode";
@@ -26,11 +25,15 @@ import {
   windowSettingsUpdateHelp,
 } from "./cake-settings-schema";
 import { QueuedSessionCommand } from "../conversations/session-query-data";
-import { SESSION_TITLE_MAX_LENGTH, thinkingLevelSchema } from "../conversations/session-contract";
+import { SESSION_TITLE_MAX_LENGTH } from "../conversations/session-contract";
 import { messageRefsSchema } from "../conversations/message-reference";
 import { inputRefsSchema } from "../conversations/task-input";
 import { promptFilesSchema, promptFilesGuidance } from "../conversations/prompt-files";
-import { CakeModelSelection } from "../model-presets/cake-model-selection";
+import {
+  CakeModelSelection,
+  ExplicitCakeModelSelection,
+  integrationModelGuidance,
+} from "../model-presets/cake-model-selection";
 import { SessionNavigationInput, sessionNavigationHelp } from "./session-navigation";
 import { SessionReviewInput, sessionReviewHelp } from "./session-review";
 import { PROJECT_TODO_AUTO_COMPLETION_RULE } from "../projects/project-todos";
@@ -56,17 +59,7 @@ const createSessionArgs = Schema.Struct({
   workspacePath: bounded(1, 4096),
   name: trimmed(1, 500),
   initialPrompt: trimmed(1, 100000),
-  model: Schema.optionalKey(
-    Schema.Struct({
-      preset: Schema.optionalKey(PresetContext),
-      provider: trimmed(1, 256),
-      modelId: trimmed(1, 512),
-      thinkingLevel: thinkingLevelSchema.pipe(
-        Schema.withDecodingDefaultKey(Effect.succeed("off" as const)),
-      ),
-      fastMode: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-    }),
-  ),
+  model: Schema.optionalKey(ExplicitCakeModelSelection),
   worktreeName: Schema.optionalKey(
     Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/)),
   ),
@@ -82,17 +75,7 @@ const createDraftSessionArgs = Schema.Struct({
   workspacePath: bounded(1, 4096),
   name: trimmed(1, 500),
   initialPrompt: trimmed(1, 100000),
-  model: Schema.optionalKey(
-    Schema.Struct({
-      preset: Schema.optionalKey(PresetContext),
-      provider: trimmed(1, 256),
-      modelId: trimmed(1, 512),
-      thinkingLevel: thinkingLevelSchema.pipe(
-        Schema.withDecodingDefaultKey(Effect.succeed("off" as const)),
-      ),
-      fastMode: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-    }),
-  ),
+  model: Schema.optionalKey(ExplicitCakeModelSelection),
 });
 /** Data-only window controls shared by chat runtime discovery and renderer execution. */
 export const windowControlDefinitions = {
@@ -312,6 +295,7 @@ export const windowControlDefinitions = {
         "Pass todoId to attach to the existing outcome instead of creating a phase task; session-completed work reopens for the new wave, Human Done stays closed. Carry the same ID from investigation to implementation/review. Omit for normal new-task tracking.",
         "Launch asynchronously/non-blocking. Minimize cross-session chatter; completion is automatic.",
         "Omit model unless requested; configured default preset supplies complete settings, falling back to caller only if no default.",
+        integrationModelGuidance,
         promptFilesGuidance,
         "Pass exact attachment IDs from input metadata or attachments.list in inputRefs to forward without reading. Use attachments.read only when you want to inspect the content yourself.",
         resultDeliveryGuidance,

@@ -527,6 +527,33 @@ describe("Application controls over the real Root host", () => {
     expect(listAppControlTools().map(({ command }) => command)).not.toContain("projects.remove");
   });
 
+  it("keeps the chosen integration, options and default model on an agent's saved draft", async () => {
+    const drafts = fakeSavedDrafts();
+    using fixture = createCommandClientFinishFixture({ savedDrafts: drafts.client });
+    const chosen = {
+      integration: "harbor",
+      provider: "fixture",
+      modelId: "harbor-deep",
+      options: { effort: "high" },
+      thinkingLevel: "off",
+      fastMode: false,
+    };
+    // An empty model leaves the choice to the integration. Neither draft may become a Pi draft.
+    for (const model of [chosen, { ...chosen, provider: "", modelId: "" }])
+      expect(
+        await fixture.invoke("sessions.create-draft", {
+          workspacePath: "/project",
+          name: "Harbor draft",
+          initialPrompt: "Implement this later",
+          model,
+        }),
+      ).toMatchObject({ ok: true, status: "saved-draft" });
+    expect(drafts.snapshot().map((draft) => draft.configuration)).toEqual([
+      chosen,
+      { ...chosen, provider: "", modelId: "" },
+    ]);
+  });
+
   it("keeps command targets in another project independent of focused selection and attributes agent stop reasons", async () => {
     const abort = vi.fn<Client["sessionChats"]["abort"]>(async () => undefined);
     const queue = vi.fn<Client["sessionChats"]["queueCommand"]>(async () => ({

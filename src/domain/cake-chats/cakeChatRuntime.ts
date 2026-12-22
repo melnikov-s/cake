@@ -63,12 +63,16 @@ import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
 import {
+  makeIntegrationModelControl,
+  requireIntegrationModel,
+} from "../model-presets/integration-model-control";
+import {
   getCakeChatInstructions,
   updateCakeChatInstructions,
   setSessionFastMode,
 } from "../application/application";
 import type { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
-import {} from "../../contracts/model-presets/cake-model-selection";
+import { ExplicitCakeModelSelection } from "../../contracts/model-presets/cake-model-selection";
 import { ProjectSessionRuntimeHost } from "../../services/pi/ProjectSessionRuntimeHost";
 import { defaultCakeChatPreferences } from "../../contracts/cake-chats/cake-chat-preferences";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
@@ -952,6 +956,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       slashCommands: cakeChatBuiltinSlashCommands.map((command) => command.name),
       requestUi: async () => undefined,
       modelPresets,
+      integrationModels: makeIntegrationModelControl(run, modelPresets),
       resolveModelSelection: (selection, caller, launch) =>
         resolveCakeModelSelection(selection, modelPresets(), caller, launch),
       fastMode: {
@@ -1068,6 +1073,14 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 };
               yield* Effect.scoped(validateMessageReferenceControl(invocation));
               const forwarded = yield* forwardTaskInputControl(target.sessionId, invocation);
+              // A window saves the draft, but only the backend can ask the integration.
+              if (invocation.name === "sessions.create-draft")
+                yield* requireIntegrationModel(
+                  (yield* Schema.decodeUnknownEffect(
+                    Schema.Struct({ model: ExplicitCakeModelSelection }),
+                  )(forwarded.arguments)).model,
+                  modelPresets(),
+                );
               // Explicit selection reads are allowed. Attachment pixels use the scoped
               // attachments.read capability rather than renderer previews or filesystem paths.
               if (

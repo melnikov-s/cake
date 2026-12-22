@@ -51,7 +51,7 @@ export function IntegrationOptions({
         ) : (
           <Input
             className="max-w-40 text-xs"
-            type={field.type === "number" ? "number" : "text"}
+            type={field.type === "number" ? "number" : field.secret ? "password" : "text"}
             step={field.type === "number" ? "any" : undefined}
             value={String(value ?? "")}
             placeholder={fallback}

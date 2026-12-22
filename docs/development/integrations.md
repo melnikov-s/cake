@@ -147,6 +147,16 @@ These places cannot use an integration default. Settings and each surface say so
 - Project icon generation disables **Default model**.
 - **Subagent default model** set to **Default preset** follows the integration.
 
+**Naming an integration in a message.** Typing `#` in any composer, or choosing **Insert model reference**, opens the model picker with Pi's models followed by one section for each integration that is turned on. Search matches the integration's name, its ID and its models. This also works in Global Chat and Project Chats: a reference changes nothing about the chat itself, so it does not have to be a Pi model.
+
+1. The user picks Harbor Deep and sets Effort to high. The composer inserts a chip that reads "Harbor · harbor-deep · high".
+2. The message holds `<cake-model>{"integration":"harbor","provider":"fixture","modelId":"harbor-deep","options":{"effort":"high"},…}</cake-model>`. Drafts, queues and history store that text, so nothing is lost on the way.
+3. If the user asked for a session, the agent passes the JSON to `sessions.create` unchanged. Cake checks it with the integration, as above, and starts it or explains why not.
+
+Without a reference, an agent finds integrations with `models.list` and their models with `models.list {"integration": "harbor"}`. Account labels are left out of both.
+
+**Credentials in options.** Message text reaches transcripts and model providers. Mark an option that holds a credential with `secret: true`. Cake then masks its field, leaves it out of the `#` picker and of agent results, and never sends its `default` out of the backend. A reference to a preset that sets one lists its ID in `withheldOptions`, and launching reads the value from the preset. If the preset has changed or is gone, the launch fails, because another credential could mean another account. A text option without `secret` is treated the same way if its ID or label looks like a credential, such as `apiKey`; set `secret: false` if it is not one.
+
 Titles, labels, worktree names, prompt cleanup and to-do updates use the separate Utility model, which is always a Pi model.
 
 Write one standalone `.ts` module that default-exports a `CakeIntegration`. The [public SDK](../../src/integration-sdk.ts) is type-only. Use `import type { CakeIntegration } from "cake/integration-sdk"` where the Cake package is available, or copy that standalone contract into your project for local type checking. The packaged app includes `src/integration-sdk.ts`. Use `node:` specifiers for runtime imports; bundle other dependencies into your file before installing. Cake does not run package installers or resolve project-relative modules.

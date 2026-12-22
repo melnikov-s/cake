@@ -1,6 +1,7 @@
 import { sessionReviewMenuItems } from "../../contracts/application/session-review";
 import type { Client } from "./Client";
 import type { ComposerInputElement } from "../lib/composer-input-element";
+import { selectedText } from "../lib/selected-text";
 import type { BrowserMenuStore, BrowserMenuItem } from "../stores/BrowserMenuStore";
 
 async function copyText(text: string) {
@@ -44,7 +45,7 @@ export function browserMenus(
   });
   return {
     showTranscriptSelectionContextMenu: async (input) => {
-      const selection = window.getSelection()?.toString() ?? "";
+      const selection = selectedText();
       const action = await store.show("Selected text", [
         copy("Copy", selection),
         ...(input.canAnnotate ? [{ label: "Add annotation", action: "add-annotation" }] : []),

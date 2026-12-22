@@ -22,6 +22,7 @@ import type {
   ModelSelection as NativeSelection,
 } from "../../integration-sdk";
 import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
+import { publicCatalog } from "../../contracts/models/model-options";
 import { announceCatalogChange } from "./model-catalog-changes";
 
 const catalogSchema = Schema.Struct({
@@ -87,9 +88,10 @@ export const modelDirectory = Effect.fn("Models.directory")(function* (
       integrations.push({ integration: id, name, providers: [], error: outcome.failure.message });
       continue;
     }
-    const { models: _models, ...metadata } = outcome.success.catalog;
+    const catalog = publicCatalog(outcome.success.catalog);
+    const { models: _models, ...metadata } = catalog;
     integrations.push({ integration: id, name, ...metadata });
-    models.push(...catalogRows(id, outcome.success.catalog));
+    models.push(...catalogRows(id, catalog));
   }
   if (refresh && errors.length)
     return yield* new ModelCatalogError({

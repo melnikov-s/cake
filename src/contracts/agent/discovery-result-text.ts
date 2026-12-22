@@ -6,6 +6,7 @@ import { workflowRosterText } from "./workflow-roster-text";
 import { TaskInputReference } from "../conversations/task-input";
 import { MessageListResult } from "../conversations/message-reference";
 import type { JsonValue } from "../serialization/json-contract";
+import { IntegrationOption } from "../models/integration-model-data";
 import { SettingsListOutput } from "../application/settings-catalog";
 
 export const compactDiscoveryGuidance =
@@ -56,6 +57,24 @@ const reports = Schema.Struct({
 const models = Schema.Struct({
   ...page,
   presets: Schema.Array(Schema.Struct({ name: Schema.String, default: Schema.Boolean })),
+  integrations: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ integration: Schema.String, name: Schema.String })),
+  ),
+});
+const integrationModels = Schema.Struct({
+  ...page,
+  integration: Schema.String,
+  name: Schema.String,
+  default: Schema.Struct({ uses: Schema.NullOr(Schema.String) }),
+  options: Schema.Array(IntegrationOption),
+  models: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      available: Schema.Boolean,
+      model: Schema.Struct({ provider: Schema.String, modelId: Schema.String }),
+      options: Schema.Array(IntegrationOption),
+    }),
+  ),
 });
 const attachments = Schema.Struct({
   references: Schema.Array(
@@ -134,6 +153,15 @@ const heading = (noun: string, result: { total: number; nextOffset: number | nul
   `${result.total} ${noun}${result.nextOffset === null ? "" : `; next=${result.nextOffset}`}`;
 const table = (header: string, columns: readonly string[], rows: readonly (readonly Cell[])[]) =>
   [header, ...(rows.length ? [row(columns), ...rows.map(row)] : [])].join("\n");
+
+const optionList = (options: readonly (typeof IntegrationOption.Type)[]) =>
+  options
+    .map((option) => {
+      const values = option.choices?.join("|") ?? option.type;
+      const fallback = option.default == null ? "" : ` (default ${valueCell(option.default)})`;
+      return `${option.id}=${values}${fallback}`;
+    })
+    .join("; ");
 
 /** Opt-in discovery text only, after authorization/redaction and identity projection.
  * The registry retains the original validated result for details and typed callers.
@@ -236,12 +264,42 @@ export function discoveryResultText(command: string, value: JsonValue): string |
       );
     }
     case "models.list": {
+      if (Schema.is(integrationModels)(value)) {
+        const target = JSON.stringify({ integration: value.integration });
+        const uses = value.default.uses ? `, ${value.default.uses}` : "";
+        return [
+          `${cell(value.name)}: ${heading("models", value)}`,
+          `Launch with model: ${target.slice(0, -1)},"provider":…,"modelId":…,"thinkingLevel":"off","options":{…}}. Leave out provider and modelId for its default${uses}.`,
+          ...(value.options.length
+            ? [`Options for every model: ${optionList(value.options)}`]
+            : []),
+          ...(value.models.length
+            ? [row(["available", "provider", "modelId", "name", "more options"])]
+            : []),
+          ...value.models.map((item) =>
+            row([
+              item.available,
+              item.model.provider,
+              item.model.modelId,
+              item.name,
+              optionList(item.options) || undefined,
+            ]),
+          ),
+        ].join("\n");
+      }
       const result = Schema.decodeUnknownSync(models)(value);
-      return table(
+      const presets = table(
         heading("presets", result),
         ["default", "name"],
         result.presets.map((item) => [item.default, item.name]),
       );
+      if (!result.integrations?.length) return presets;
+      return [
+        presets,
+        'Integrations; models.list {"integration":id} lists models and options',
+        row(["id", "name"]),
+        ...result.integrations.map((item) => row([item.integration, item.name])),
+      ].join("\n");
     }
     case "attachments.list": {
       const result = Schema.decodeUnknownSync(attachments)(value);

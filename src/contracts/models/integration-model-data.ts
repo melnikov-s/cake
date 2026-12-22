@@ -22,6 +22,7 @@ export const IntegrationOption = Schema.Struct({
   type: Schema.Literals(["string", "number", "boolean", "select"]),
   choices: Schema.optionalKey(Schema.Array(Schema.String)),
   default: Schema.optionalKey(Schema.Json),
+  secret: Schema.optionalKey(Schema.Boolean),
 });
 
 export const IntegrationDefaults = Schema.Struct({

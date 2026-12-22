@@ -253,3 +253,45 @@ it.effect(
     }).pipe(Effect.provideService(IntegrationRegistry, registry));
   },
 );
+
+it.effect("keeps a credential's default in the backend, where launches still use it", () => {
+  const registry = makeIntegrationRegistry(fixture("pi", [], []));
+  return Effect.gen(function* () {
+    yield* registry.register({
+      ...fixture("vault", [], []),
+      models: {
+        catalog: async () => ({
+          providers: [],
+          models: [],
+          options: [
+            { id: "phrase", label: "Phrase", type: "string", default: "hush", secret: true },
+            { id: "accessToken", label: "Token", type: "string", default: "hush" },
+            { id: "tokenLabel", label: "Token label", type: "string", default: "shown" },
+            { id: "password", label: "Password", type: "string", default: "shown", secret: false },
+          ],
+          defaults: { options: { accessToken: "hush", tokenLabel: "own" } },
+        }),
+      },
+    });
+    const { integrations } = yield* modelDirectory("vault");
+    assert.deepStrictEqual(integrations[0]?.options, [
+      { id: "phrase", label: "Phrase", type: "string", secret: true },
+      { id: "accessToken", label: "Token", type: "string", secret: true },
+      { id: "tokenLabel", label: "Token label", type: "string", default: "shown" },
+      { id: "password", label: "Password", type: "string", default: "shown", secret: false },
+    ]);
+    assert.deepStrictEqual(integrations[0]?.defaults, { options: { tokenLabel: "own" } });
+    const launched = yield* resolveIntegrationModel({
+      ...selection,
+      integration: "vault",
+      provider: "",
+      modelId: "",
+    });
+    assert.deepStrictEqual(launched.options, {
+      phrase: "hush",
+      accessToken: "hush",
+      tokenLabel: "own",
+      password: "shown",
+    });
+  }).pipe(Effect.provideService(IntegrationRegistry, registry));
+});

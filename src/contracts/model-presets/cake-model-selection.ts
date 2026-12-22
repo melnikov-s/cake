@@ -21,12 +21,29 @@ export const ExplicitCakeModelSelection = Schema.Struct({
   fastMode: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 }).check(validModelIdentity);
 
+/** What a reference in message text carries: an exact selection, plus how to show it. */
+export const ModelReferenceSelection = ExplicitCakeModelSelection.pipe(
+  Schema.fieldsAssign({
+    presetName: Schema.optionalKey(Schema.String),
+    integrationName: Schema.optionalKey(Schema.String),
+    /** Credentials that stay in the preset. Launching reads them from there. */
+    withheldOptions: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
+).check(validModelIdentity);
+export interface ModelReferenceSelection extends Schema.Schema.Type<
+  typeof ModelReferenceSelection
+> {}
+
+/** An agent can pass a reference on as it is, so nothing in it gets lost along the way. */
 export const CakeModelSelection = Schema.Union([
   trimmed(80).annotate({
     description: "Configured Cake model preset name. Strings are never raw model IDs.",
   }),
-  ExplicitCakeModelSelection,
+  ModelReferenceSelection,
 ]);
+
+export const integrationModelGuidance =
+  'For an integration ("use X"), find it with models.list, then pass a model from models.list {integration}. For a <cake-model> reference in a message, pass its JSON unchanged; a reference alone is not a launch request. If the integration is off or refuses the model, nothing starts: report it, never substitute another model, integration or Pi.';
 
 export type ExplicitCakeModelSelection = typeof ExplicitCakeModelSelection.Type;
 export type CakeModelSelection = typeof CakeModelSelection.Type;

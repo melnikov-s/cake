@@ -1,4 +1,5 @@
 import {
+  fleet,
   pi,
   scripted,
   piReply,
@@ -88,7 +89,7 @@ async function isolated(
     project: string;
   }) => Promise<void>,
   assistant: (body: string, project: string) => string = piReply,
-  owner: "scripted" | "pi" | "rich" = "scripted",
+  owner: "scripted" | "pi" | "rich" | "catalog" = "scripted",
 ) {
   test.setTimeout(120_000);
   const root = await mkdtemp(join(tmpdir(), "cake-integrations-"));
@@ -97,6 +98,7 @@ async function isolated(
   const native = join(root, "native");
   const plugin = join(root, `${owner}.ts`);
   const trace = join(native, "calls.jsonl");
+  const preset = { pi, rich, scripted, catalog: fleet }[owner];
   const server = await startFixtureModelServer({ assistant: (body) => assistant(body, project) });
   let app: ElectronApplication | undefined;
   async function restart(whileClosed?: () => Promise<void>) {
@@ -163,7 +165,7 @@ async function isolated(
         data: {
           ...defaultApplicationState(),
           projects,
-          modelPresets: owner === "pi" ? [pi] : [pi, owner === "rich" ? rich : scripted],
+          modelPresets: owner === "pi" ? [pi] : [pi, preset],
           defaultModelPresetId: defaultPreset,
         },
       }),
@@ -174,8 +176,7 @@ async function isolated(
         .filter(Boolean)
         .map((line): Call => JSON.parse(line));
     const page = await restart();
-    if (owner !== "pi")
-      await install(page, plugin, owner === "rich" ? rich.integration : scripted.integration);
+    if ("integration" in preset) await install(page, plugin, preset.integration);
     await run({
       page,
       restart,
@@ -584,5 +585,141 @@ for (const parent of [pi, scripted]) {
           status: "consumed",
         });
     });
+  });
+}
+
+/** Plays a permanent chat: it launches a referenced model only when the message asks for it. */
+function referenceReply(body: string, project: string) {
+  const last = JSON.parse(body).messages.at(-1);
+  if (last.role === "tool") return fixtureTextReply("Started the session");
+  const text: string =
+    typeof last.content === "string"
+      ? last.content
+      : last.content.map((part: { text?: string }) => part.text ?? "").join("\n");
+  const reference = /<cake-model>(.*?)<\/cake-model>/.exec(text)?.[1];
+  if (!reference || !text.includes("Start a session")) return fixtureTextReply("Noted");
+  return fixtureCakeCall("launch-reference", {
+    command: "sessions.create",
+    input: {
+      workspacePath: project,
+      name: "Harbor work",
+      initialPrompt: "Chart the course",
+      resultDelivery: "ignore",
+      model: JSON.parse(reference),
+    },
+  });
+}
+
+for (const chat of ["Cake Chat", "Project Chat"]) {
+  test(`${chat} offers integration models after #, and launches exactly the one it is given`, async () => {
+    await isolated(
+      pi.id,
+      async ({ page, calls, restart }) => {
+        const open = async (page: Page) => {
+          await (chat === "Cake Chat" ? openCakeChat(page) : openProjectChat(page, "Project"));
+          const composer = page.getByRole("combobox", { name: `Message ${chat}`, exact: true });
+          const chip = composer.getByRole("button", {
+            name: "Edit model reference: Harbor · harbor-deep · high",
+            exact: true,
+          });
+          return { composer, chip };
+        };
+        let { composer, chip } = await open(page);
+        await composer.click();
+        await page.keyboard.type("Compare ");
+        await page.keyboard.press("Shift+Digit3");
+        const preview = page.locator('[data-chat-picker-preview][aria-label="Model reference"]');
+        // The passive preview has no accessible roles until Tab or a press activates it.
+        await expect(preview.locator("select")).toHaveValue("");
+        await expect(preview.getByText("Fleet review", { exact: true })).toBeVisible();
+        await capture(page, "reference-preview");
+        await page.keyboard.press("Tab");
+        const picker = page.getByRole("dialog", { name: "Model reference" });
+        const search = picker.getByLabel("Search presets and models");
+        await expect(search).toBeFocused();
+        await page.keyboard.type("harbor");
+        await expect(picker.getByRole("button", { name: /Fixture model/ })).toHaveCount(0);
+        await expect(picker.getByRole("button", { name: /^Harbor Swift/ })).toBeVisible();
+        await capture(page, "reference-search");
+        await search.clear();
+        const owner = picker.getByRole("combobox", { name: "Integration" });
+        await expect(owner.locator("option")).toHaveText(["All", "Pi", "Harbor"]);
+        await owner.selectOption("harbor");
+        await expect(picker.getByRole("region", { name: "Harbor" })).toBeVisible();
+        await expect(picker.getByRole("button", { name: /Local Pi/ })).toHaveCount(0);
+        await capture(page, "reference-integration");
+        await picker.getByRole("button", { name: /Harbor Deep/ }).click();
+        await expect(picker.getByLabel("Gateway phrase")).toHaveCount(0);
+        await picker.getByLabel("Region").selectOption("south");
+        await picker.getByLabel("Effort").selectOption("high");
+        await capture(page, "reference-options");
+        await picker.getByRole("button", { name: "Apply", exact: true }).click();
+        await expect(chip).toBeVisible();
+        await expect(composer).toBeFocused();
+        await page.keyboard.type(" with the usual one");
+        await capture(page, "reference-inserted");
+
+        // The draft survives a restart, and sending a reference by itself starts nothing.
+        page = await restart();
+        ({ composer, chip } = await open(page));
+        await expect(chip).toBeVisible();
+        await composer.press("Enter");
+        await expect(page.getByText("Noted", { exact: true })).toBeVisible();
+        const sent = page.locator('[data-slot="message-content"] [data-slot="model-reference"]');
+        await expect(sent).toHaveText("Harbor · harbor-deep · high");
+        expect(await calls()).toEqual([]);
+
+        // Copying the sent message keeps the whole reference; the agent launches it on request.
+        // A synthetic event reads what would be copied without touching the system clipboard.
+        const copied = await sent.evaluate((element) => {
+          const message = element.closest('[data-slot="message-content"]')!;
+          getSelection()!.selectAllChildren(message);
+          const clipboardData = new DataTransfer();
+          message.dispatchEvent(
+            new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
+          );
+          return clipboardData.getData("text/plain");
+        });
+        expect(copied).toMatch(/^Compare <cake-model>.*<\/cake-model> with the usual one\s*$/);
+        await expect(sent).toHaveText("Harbor · harbor-deep · high");
+        await composer.click();
+        await page.keyboard.type("Start a session. ");
+        await composer.evaluate((element, text) => {
+          const clipboardData = new DataTransfer();
+          clipboardData.setData("text/plain", text);
+          element.dispatchEvent(
+            new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+          );
+        }, copied.trim());
+        await expect(chip).toBeVisible();
+        await composer.press("Enter");
+        await expect(page.getByText("Started the session", { exact: true })).toBeVisible();
+        await expect.poll(async () => (await calls()).length).toBe(2);
+        const [created, submitted] = await calls();
+        expect(created).toMatchObject({
+          operation: "create",
+          model: {
+            provider: "fixture",
+            modelId: "harbor-deep",
+            options: { region: "south", effort: "high" },
+          },
+        });
+        expect(submitted).toMatchObject({ operation: "submit", nativeRef: created!.nativeRef });
+        // The topic heading of the first message names the model too, not its JSON.
+        const heading = page.locator('[data-slot="topic-section-header"]').first();
+        await expect(heading).toContainText("Compare Harbor · harbor-deep · high");
+        await capture(page, "reference-sent");
+        // The global list keeps delegated sessions folded under their project.
+        await openProjectChat(page, "Project");
+        await openSessionById(page, created!.nativeRef!.replace("harbor://", ""));
+        await expect(page.getByText(/Harbor answer:[\s\S]*Chart the course/)).toBeVisible();
+        await expect(
+          page.locator('[data-slot="session-pane"]').getByText("Harbor", { exact: true }),
+        ).toBeVisible();
+        await capture(page, "reference-session");
+      },
+      referenceReply,
+      "catalog",
+    );
   });
 }

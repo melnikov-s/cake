@@ -1,10 +1,7 @@
 import { useRef, useState } from "react";
 import { QueuedPromptPopover } from "./queued-prompt-popover";
 import { QueuedAttachmentIndicator } from "./queued-attachment-indicator";
-import {
-  modelReferenceLabel,
-  splitModelReferences,
-} from "../../contracts/model-presets/model-reference";
+import { labelModelReferences } from "../../contracts/model-presets/model-reference";
 import { observer } from "r-state-tree/react";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
@@ -88,9 +85,7 @@ export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store:
               {laneEntries.map((entry) => {
                 const promptKey = queueRowKey(entry);
                 const label =
-                  splitModelReferences(queuedPromptText(entry))
-                    .map((part) => (part.model ? modelReferenceLabel(part.model) : part.text))
-                    .join("") ||
+                  labelModelReferences(queuedPromptText(entry)) ||
                   `${entry.attachments.length} attachment${entry.attachments.length === 1 ? "" : "s"}`;
                 const scheduled = entry.scheduled
                   ? describeScheduledOrigin(entry.scheduled)
