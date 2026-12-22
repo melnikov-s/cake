@@ -92,7 +92,7 @@ if (mode?.startsWith("start"))
         ...defaultApplicationState(),
         ...(worker
           ? {
-              cakeChatPreferences: { memoryViewBytes: 128_000, instructions: "" },
+              cakeChatPreferences: { instructions: "" },
               utilityModel: {
                 provider: "restart-fixture",
                 modelId: "fixture",

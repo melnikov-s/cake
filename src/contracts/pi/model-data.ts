@@ -35,7 +35,7 @@ export const PiNonChatModel = Schema.Struct({
 export interface PiNonChatModel extends Schema.Schema.Type<typeof PiNonChatModel> {}
 
 /** Plain provider context for memory compactions sharing the coordinator prefix. */
-export const CompletionChat = Schema.Struct({
+const CompletionChat = Schema.Struct({
   tools: Schema.Array(
     Schema.Struct({
       name: Schema.String,
@@ -47,7 +47,6 @@ export const CompletionChat = Schema.Struct({
     Schema.Struct({ role: Schema.Literals(["user", "assistant"]), text: Schema.String }),
   ),
 });
-export interface CompletionChat extends Schema.Schema.Type<typeof CompletionChat> {}
 
 const completionFields = {
   selection: ModelSelection,
@@ -79,7 +78,7 @@ export interface ChatCompletionInput extends Schema.Schema.Type<typeof ChatCompl
 /** Decode by kind (`chat` present or not) so a failure names the kind's own limit. */
 export type BoundedCompletionInput = UtilityCompletionInput | ChatCompletionInput;
 
-export const CompletionFailureCategory = Schema.Literals([
+const CompletionFailureCategory = Schema.Literals([
   "configuration",
   /** Cake built a request its own contract rejects: a Cake bug, never a model choice. */
   "invalid-request",
@@ -90,7 +89,6 @@ export const CompletionFailureCategory = Schema.Literals([
   "output-limit",
   "completion-failed",
 ]);
-export type CompletionFailureCategory = Schema.Schema.Type<typeof CompletionFailureCategory>;
 
 export class PiModelCompletionError extends Schema.TaggedError<PiModelCompletionError>()(
   "PiModelCompletionError",

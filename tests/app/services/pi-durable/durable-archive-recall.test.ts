@@ -52,7 +52,7 @@ async function fixture(
       instructions: durableArchiveRecallInstructions(sessionId),
       tools: [...tools],
     },
-    memory: { budget: () => 4_000, summarize: async () => "user: compressed decision" },
+    topics: { existing: false, handoff: async () => undefined },
     settings: { contextRetentionMs: 0 },
     onChanged: vi.fn(),
     onReport: vi.fn(),
@@ -143,7 +143,7 @@ it("side-chat archive recall reads inherited and own originals, not siblings or 
   ).toContain("Side-chat decision");
 });
 
-it("searches originals outside memory and reads dialogue, tool arguments and failure evidence without changing the head", async () => {
+it("searches originals outside active context and reads dialogue, tool arguments and failure evidence without changing the head", async () => {
   const f = await fixture();
   const user = await f.append("We chose the violet storage plan.");
   const records = await f.engine.root.commit(async (tx) => {
@@ -192,8 +192,6 @@ it("searches originals outside memory and reads dialogue, tool arguments and fai
     });
     return { call, result, report };
   }, BACKGROUND_CONTEXT);
-  const view = await f.engine.index(new AbortController().signal);
-  expect(view.sourceCount).toBe(4); // dialogue, tool-only call/result and report all have leaves
   await f.engine.root.commit(
     (tx) =>
       tx.appendEntry(ResetEntry, f.engine.root.id, {
@@ -241,7 +239,7 @@ it("searches originals outside memory and reads dialogue, tool arguments and fai
   expect(await f.engine.root.context(BACKGROUND_CONTEXT)).toEqual(before);
 });
 
-it("retains direct authorized user and assistant dialogue access without a Zoom prerequisite", async () => {
+it("retains direct authorized user and assistant dialogue access without topic links", async () => {
   const f = await fixture();
   const user = await f.append("archive-dialogue user decision");
   const assistant = await f.engine.root.commit(
@@ -251,8 +249,6 @@ it("retains direct authorized user and assistant dialogue access without a Zoom 
       }),
     BACKGROUND_CONTEXT,
   );
-  await f.engine.index(new AbortController().signal);
-  // Policy is Zoom-first, not a runtime ordering gate or a tool-record-only boundary.
   const found = await f.search({ query: "archive-dialogue" });
   expect(found.matches.map((match: { entryId: number }) => match.entryId)).toEqual([
     user.id,
@@ -288,64 +284,6 @@ it("matches literal paths, quotes and newlines and applies role filters before p
     { entryId: user.id },
   ]);
   expect((await f.search({ query: literal, role: "toolResult" })).matches).toEqual([]);
-});
-
-it("uses Zoom leaf entry IDs to search the archived originals of a successful summary across pages", async () => {
-  const f = await fixture();
-  const a = await f.append("needle first ".repeat(100));
-  const tool = await f.engine.root.commit(
-    (tx) =>
-      tx.appendEntry(ToolResultEntry, f.engine.root.id, {
-        data: { diagnostics: [] },
-        model: [
-          {
-            role: "toolResult",
-            toolCallId: "bounded",
-            toolName: "inspect",
-            content: [{ type: "text", text: "needle tool evidence ".repeat(100) }],
-            isError: false,
-            timestamp: 2,
-          },
-        ],
-      }),
-    BACKGROUND_CONTEXT,
-  );
-  const b = await f.append("needle second ".repeat(100));
-  await f.append("needle outside third ".repeat(100));
-  const signal = new AbortController().signal;
-  const view = await f.engine.index(signal, undefined, 128);
-  expect(view.partCount).toBe(1);
-  const zoom = await f.engine.memory.zoom(0, 4, signal);
-  expect(zoom.text).toContain("0+2|user: compressed decision");
-  expect(zoom.text).not.toContain("[originals=");
-  // Recover dialogue and tool evidence through Zoom after consolidation; archive
-  // lookup uses inclusive original-entry IDs, not memory coordinates.
-  const dialogue = await f.engine.memory.zoom(0, 1, signal);
-  expect(dialogue.text).toContain("needle first");
-  const toolLeaf = await f.engine.memory.zoom(1, 1, signal);
-  expect(toolLeaf.text).toContain("needle tool evidence");
-  expect(toolLeaf.text).toContain('"toolCallId":"bounded"');
-  const bounds = { fromEntryId: dialogue.page?.entryId, throughEntryId: toolLeaf.page?.entryId };
-  expect(bounds).toEqual({ fromEntryId: a.id, throughEntryId: tool.id });
-  const first = await f.search({ ...bounds, query: "needle", limit: 1 });
-  expect(first).toMatchObject({ ...bounds, matches: [{ entryId: a.id }], complete: false });
-  const rest = await f.search({ ...bounds, query: "needle", afterEntryId: first.nextAfterEntryId });
-  expect(rest).toMatchObject({ complete: true, nextAfterEntryId: null });
-  expect(rest.matches.map((match: { entryId: number }) => match.entryId)).toEqual([tool.id]);
-  const record = JSON.parse((await f.read({ entryId: tool.id, section: "record" })).text);
-  expect(record.message).toMatchObject({
-    role: "toolResult",
-    toolCallId: "bounded",
-    content: [{ type: "text", text: "needle tool evidence ".repeat(100) }],
-    isError: false,
-  });
-  expect((await f.search({ ...bounds, afterEntryId: 0 })).matches).toHaveLength(2);
-  expect((await f.search({ fromEntryId: b.id, throughEntryId: b.id })).matches).toMatchObject([
-    { entryId: b.id },
-  ]);
-  await expect(f.search({ fromEntryId: b.id, throughEntryId: a.id })).rejects.toThrow(
-    "fromEntryId must not exceed throughEntryId",
-  );
 });
 
 it("paginates matches with a fixed high water mark and can browse surrounding originals", async () => {
@@ -450,17 +388,15 @@ it("rejects non-original entries, other conversations, and side-chat callers", a
   expect((await f.search({ query: "other conversation" })).matches).toEqual([]);
 });
 
-it("keeps the stable reference, original lookup and memory state across SQLite reopen", async () => {
+it("keeps the stable reference, original lookup across SQLite reopen", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cake-recall-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, "chat.sqlite");
   const first = await fixture(await openNodeSqliteStorage(database));
   const entry = await first.append("restart-stable original");
-  const view = await first.engine.index(new AbortController().signal);
   await first.engine.close();
   cleanup.pop();
   const reopened = await fixture(await openNodeSqliteStorage(database));
-  expect(await reopened.engine.index(new AbortController().signal)).toEqual(view);
   expect(await reopened.read({ entryId: entry.id })).toMatchObject({
     conversationRef,
     ref: `${conversationRef}?message=${entry.id}`,

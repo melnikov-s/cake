@@ -39,10 +39,7 @@ import {
   cakeChatModelSettingDefaults,
   defaultCakeChatPreferences,
 } from "../../contracts/cake-chats/cake-chat-preferences";
-import {
-  CakeModelChoice,
-  coordinatorModelCatalog,
-} from "../../contracts/model-presets/cake-model-selection";
+import { CakeModelChoice } from "../../contracts/model-presets/cake-model-selection";
 import { NonChatModelReference } from "../../contracts/models/non-chat-model-data";
 import {
   piSettingUpdateSchema,
@@ -109,10 +106,6 @@ function applicationValue(state: ApplicationStateValue, key: string) {
       return state.leftToolbar?.recentCount ?? defaultRecentCount;
     case "cakeChat.contextLimitTokens":
       return chat.contextLimitTokens ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS;
-    case "cakeChat.memoryViewBytes":
-      return chat.memoryViewBytes;
-    case "cakeChat.summarizationModel":
-      return chat.summarizationModel ?? cakeChatModelSettingDefaults.summarizationModel;
     case "cakeChat.subagentDefaultModel":
       return chat.subagentDefaultModel ?? cakeChatModelSettingDefaults.subagentDefaultModel;
     case "models.defaultPreset":
@@ -155,10 +148,6 @@ function defaultValue(key: string, piDefaults: PiSettingsValue | undefined) {
       return defaultRecentCount;
     case "cakeChat.contextLimitTokens":
       return DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS;
-    case "cakeChat.memoryViewBytes":
-      return defaultCakeChatPreferences().memoryViewBytes;
-    case "cakeChat.summarizationModel":
-      return cakeChatModelSettingDefaults.summarizationModel;
     case "cakeChat.subagentDefaultModel":
       return cakeChatModelSettingDefaults.subagentDefaultModel;
     case "instructions.global":
@@ -325,27 +314,10 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
       }));
       return;
     }
-    case "cakeChat.memoryViewBytes": {
-      const memoryViewBytes = yield* typed(CakeChatPreferences.fields.memoryViewBytes, key, value);
-      yield* application.updateCakeChatPreferences((current) => ({
-        ...current,
-        memoryViewBytes,
-      }));
-      return;
-    }
-    case "cakeChat.summarizationModel":
     case "cakeChat.subagentDefaultModel": {
-      const setting =
-        key === "cakeChat.summarizationModel" ? "summarizationModel" : "subagentDefaultModel";
       const choice = yield* typed(CakeModelChoice, key, value);
       const state = (yield* ApplicationState).snapshot();
-      const defaultPresetId =
-        setting === "summarizationModel" && choice.source === "default"
-          ? coordinatorModelCatalog({
-              presets: state.modelPresets,
-              defaultPresetId: state.defaultModelPresetId,
-            }).defaultPresetId
-          : state.defaultModelPresetId;
+      const defaultPresetId = state.defaultModelPresetId;
       const chosen =
         choice.source === "model"
           ? choice.model
@@ -366,10 +338,10 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
       // Choosing the setting's default source stores nothing, matching Settings.
       yield* application.updateCakeChatPreferences((current) => {
         const next = { ...current };
-        delete next[setting];
-        return choice.source === cakeChatModelSettingDefaults[setting].source
+        delete next.subagentDefaultModel;
+        return choice.source === cakeChatModelSettingDefaults.subagentDefaultModel.source
           ? next
-          : { ...next, [setting]: choice };
+          : { ...next, subagentDefaultModel: choice };
       });
       return;
     }

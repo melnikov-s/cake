@@ -138,47 +138,6 @@ const createOne = Effect.gen(function* () {
 });
 
 describe("Model Presets domain", () => {
-  it.effect("restricts coordinator summaries to Pi without restricting delegated presets", () => {
-    const { effect } = run(
-      Effect.gen(function* () {
-        const model = { ...input(), integration: "offline" };
-        const [plugin] = (yield* create(model)).presets;
-        assert.ok(plugin);
-        const choice = { source: "preset" as const, presetId: plugin.id };
-        const preferences = {
-          memoryViewBytes: 8000,
-          instructions: "",
-          subagentDefaultModel: choice,
-        };
-        yield* setCakeChatPreferences(preferences);
-        const direct = yield* Effect.flip(
-          setCakeChatPreferences({
-            ...preferences,
-            summarizationModel: { source: "model", model },
-          }),
-        );
-        assert.match(direct.message, /local Pi/);
-        const linked = yield* Effect.flip(
-          updateCakeChatPreferences((current) => ({
-            ...current,
-            summarizationModel: choice,
-          })),
-        );
-        assert.match(linked.message, /local Pi/);
-        assert.deepEqual((yield* ApplicationState).snapshot().cakeChatPreferences, preferences);
-        const [, local] = (yield* create(input("Local"))).presets;
-        assert.ok(local);
-        const stored = yield* setCakeChatPreferences({
-          ...preferences,
-          summarizationModel: { source: "preset", presetId: local.id },
-        });
-        assert.deepEqual(stored.cakeChatPreferences?.subagentDefaultModel, choice);
-        assert.equal(stored.defaultModelPresetId, plugin.id);
-      }),
-    );
-    return effect;
-  });
-
   it.effect("preserves prompts through unrelated updates and supports explicit clearing", () => {
     const { test, effect } = run(
       Effect.gen(function* () {

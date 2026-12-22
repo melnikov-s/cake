@@ -2,7 +2,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
-import { MemorySummaryError } from "../../../src/services/opt-memory/memory-work";
 import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
 import { makeArtifactStorageLive } from "../../../src/services/storage/ArtifactStorageLive";
 import { makeArtifactProjectionLive } from "../../../src/services/artifacts/ArtifactProjectionLive";
@@ -712,10 +711,7 @@ describe("permanent Cake Chat", () => {
           newSession: false,
         });
         expect(options.runtime.tools).toEqual(["cake", "read", "bash", "mcp"]);
-        expect(options.runtime.cakeChatMemory).toBeUndefined();
-        expect(options.runtime.projectChatPreferences?.()).toMatchObject({
-          instructions: expect.any(String),
-        });
+        expect(options.runtime.cakeChatPreferences?.()).toEqual(defaultCakeChatPreferences());
         const configured = configureCakeSessionRuntime({
           ...options.runtime,
           onEvent: () => undefined,
@@ -1242,127 +1238,43 @@ describe("permanent Cake Chat", () => {
     },
   );
 
-  it.effect(
-    "grants coordination and memory tools, with live dedicated preferences and utility fallback",
-    () => {
-      const f = fixture();
-      return Effect.gen(function* () {
-        const options = yield* acquireOptions({
-          configuration,
-          target: { sessionId: CAKE_CHAT_SESSION_ID, tools: [] },
-          newSession: true,
-        });
-        expect(options.runtime.tools).toEqual([
-          "cake",
-          "zoom",
-          "date",
-          "read",
-          "bash",
-          "mcp",
-          "edit",
-          "write",
-        ]);
-        expect(options.runtime.allowedCakeOperations).toContain("sessions.create");
-        expect(options.runtime.allowedCakeOperations).toContain("settings.cake-chat.get");
-        expect(options.runtime.allowedCakeOperations).toContain("settings.cake-chat.update");
-        expect(
-          options.runtime.allowedCakeOperations?.some((name) => name.startsWith("workflows.")),
-        ).toBe(false);
-        expect(options.runtime.allowedCakeOperations).not.toContain("sessions.create-child");
-        expect(options.runtime.allowedCakeOperations).toContain("worktrees.merge");
-        expect(options.runtime.allowedCakeOperations).not.toContain("worktrees.discard");
-        expect(options.runtime.cakeChatWorktrees?.merge).toBeTypeOf("function");
-        for (const command of [
-          "projects.list",
-          "projects.add",
-          "projects.rename",
-          "projects.remove",
-          "projects.settings.get",
-          "projects.settings.update",
-        ])
-          expect(options.runtime.allowedCakeOperations).toContain(command);
-        expect(options.runtime.cakeChatProjects?.add).toBeTypeOf("function");
-        expect(options.runtime.cakeChatMemory?.preferences()).toEqual(defaultCakeChatPreferences());
-        f.setState({
-          ...defaultApplicationState(),
-          utilityModel: { provider: "p", modelId: "cheap", thinkingLevel: "off" },
-        });
-        const summarize = options.runtime.cakeChatMemory!.summarize;
-        expect(
-          yield* Effect.promise(() =>
-            summarize({
-              instructions: "compress",
-              context: "history",
-              signal: new AbortController().signal,
-            }),
-          ),
-        ).toBe("summary");
-        f.setState({
-          ...defaultApplicationState(),
-          cakeChatPreferences: {
-            memoryViewBytes: 5_000,
-            instructions: "Always create worktrees",
-            summarizationModel: {
-              source: "model",
-              model: { provider: "p", modelId: "chosen", thinkingLevel: "off", fastMode: false },
-            },
-          },
-        });
-        yield* Effect.promise(() =>
-          summarize({
-            instructions: "compress",
-            context: "history",
-            signal: new AbortController().signal,
-          }),
-        );
-        // Inherit summarizes with Cake Chat's current model.
-        const preferences = { memoryViewBytes: 5_000, instructions: "Always create worktrees" };
-        f.setState({
-          ...defaultApplicationState(),
-          cakeChatPreferences: { ...preferences, summarizationModel: { source: "inherit" } },
-        });
-        yield* Effect.promise(() =>
-          summarize({
-            instructions: "compress",
-            context: "history",
-            signal: new AbortController().signal,
-            caller: { provider: "p", modelId: "chat", thinkingLevel: "high", fastMode: false },
-          }),
-        );
-        // A missing utility model fails as a configuration error instead of substituting
-        // another model; the memory boundary deliberately carries only the failure reason.
-        f.setState({ ...defaultApplicationState(), cakeChatPreferences: preferences });
-        yield* Effect.promise(() =>
-          summarize({
-            instructions: "compress",
-            context: "history",
-            signal: new AbortController().signal,
-          }).then(
-            () => expect.fail("Expected summarization to require a utility model"),
-            (error: unknown) => {
-              expect(error).toBeInstanceOf(MemorySummaryError);
-              expect(error).toMatchObject({ reason: "configuration" });
-            },
-          ),
-        );
-        expect(f.completions).toEqual(["cheap", "chosen", "chat"]);
-        expect(f.completionTimeouts).toEqual([undefined, undefined, undefined]);
-        f.setState({
-          ...defaultApplicationState(),
-          cakeChatPreferences: {
-            ...preferences,
-            summarizationModel: {
-              source: "model",
-              model: { provider: "p", modelId: "chosen", thinkingLevel: "off", fastMode: false },
-            },
-          },
-        });
-        expect(options.runtime.cakeChatMemory?.preferences().instructions).toBe(
-          "Always create worktrees",
-        );
-      }).pipe(Effect.provide(f.layer));
-    },
-  );
+  it.effect("grants Global Chat coordination tools and reads live dedicated preferences", () => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      const options = yield* acquireOptions({
+        configuration,
+        target: { sessionId: CAKE_CHAT_SESSION_ID, tools: [] },
+        newSession: true,
+      });
+      expect(options.runtime.tools).toEqual(["cake", "read", "bash", "mcp", "edit", "write"]);
+      expect(options.runtime.allowedCakeOperations).toContain("sessions.create");
+      expect(options.runtime.allowedCakeOperations).toContain("settings.cake-chat.get");
+      expect(options.runtime.allowedCakeOperations).toContain("settings.cake-chat.update");
+      expect(
+        options.runtime.allowedCakeOperations?.some((name) => name.startsWith("workflows.")),
+      ).toBe(false);
+      expect(options.runtime.allowedCakeOperations).not.toContain("sessions.create-child");
+      expect(options.runtime.allowedCakeOperations).toContain("worktrees.merge");
+      expect(options.runtime.allowedCakeOperations).not.toContain("worktrees.discard");
+      expect(options.runtime.cakeChatWorktrees?.merge).toBeTypeOf("function");
+      for (const command of [
+        "projects.list",
+        "projects.add",
+        "projects.rename",
+        "projects.remove",
+        "projects.settings.get",
+        "projects.settings.update",
+      ])
+        expect(options.runtime.allowedCakeOperations).toContain(command);
+      expect(options.runtime.cakeChatProjects?.add).toBeTypeOf("function");
+      expect(options.runtime.cakeChatPreferences?.()).toEqual(defaultCakeChatPreferences());
+      f.setState({
+        ...defaultApplicationState(),
+        cakeChatPreferences: { instructions: "Always create worktrees" },
+      });
+      expect(options.runtime.cakeChatPreferences?.().instructions).toBe("Always create worktrees");
+    }).pipe(Effect.provide(f.layer));
+  });
 
   it.effect.each([CAKE_CHAT_SESSION_ID, chatLocations.projectChatSessionId("/zombies")])(
     "wires universal guidance live without normal-session scopes for %s",
@@ -1395,8 +1307,7 @@ describe("permanent Cake Chat", () => {
         const guidance = yield* Effect.promise(() => options.runtime.personalInstructions!());
         expect(guidance.split("UNIVERSAL_SCOPE")).toHaveLength(2);
         expect(guidance).not.toMatch(/USER_SCOPE|DELEGATED_SCOPE|DURABLE_SCOPE/);
-        const preferences =
-          options.runtime.projectChatPreferences ?? options.runtime.cakeChatMemory?.preferences;
+        const preferences = options.runtime.cakeChatPreferences;
         expect(preferences?.().instructions).toBe("DURABLE_SCOPE");
         f.setState({ ...f.state(), globalCustomInstructions: "UPDATED_SCOPE" });
         expect(yield* Effect.promise(() => options.runtime.personalInstructions!())).toContain(
@@ -1430,7 +1341,7 @@ describe("permanent Cake Chat", () => {
         expect(saved).toEqual({ instructions: "User-approved guidance." });
         expect(yield* Effect.promise(() => control.get(signal))).toEqual(saved);
         // The next run's prompt reads this same live preference; no runtime reload is needed.
-        expect(options.runtime.cakeChatMemory?.preferences().instructions).toBe(saved.instructions);
+        expect(options.runtime.cakeChatPreferences?.().instructions).toBe(saved.instructions);
         expect(f.state().globalCustomInstructions).toBe("");
       }).pipe(Effect.provide(f.layer));
     },

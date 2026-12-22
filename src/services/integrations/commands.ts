@@ -1,6 +1,5 @@
 import { Effect, Schema } from "effect";
 import { ProjectChatSectionIndex } from "../../contracts/cake-chats/project-chat-sections";
-import { CakeChatMemoryHealResult } from "../../contracts/cake-chats/memory-heal";
 import { IdleCompactionResult } from "../../contracts/project-sessions/session-compaction";
 import {
   PiPendingMessages,
@@ -262,9 +261,6 @@ export function sessionCommands(
     navigate: (...args) => send("navigate", ...args),
     compact: (...args) => send("compact", ...args),
     compactMemory: () => send("compactMemory"),
-    retryMemory: () => send("retryMemory"),
-    memoryHeal: (request) => command("memoryHeal", CakeChatMemoryHealResult, [request]),
-    trimMemoryContext: (drop) => send("trimMemoryContext", drop),
     compactIfIdle: (...args) => command("compactIfIdle", IdleCompactionResult, args),
     toolPruneIfIdle: () => command("toolPruneIfIdle", IdleCompactionResult, []),
     rename: (name, onlyIfUnnamed) =>

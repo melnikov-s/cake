@@ -10,7 +10,6 @@ import type { AutomationTriggerResult } from "../../contracts/automations/automa
 import type { AutomationCatalog } from "../models/AutomationCatalog";
 import { AutomationEditorStore } from "./AutomationEditorStore";
 import { AutomationHistoryStore } from "./AutomationHistoryStore";
-import { AutomationMemoryStore } from "./AutomationMemoryStore";
 import { ClientContext } from "./context/ClientContext";
 
 /** Management/status hub workflow, distinct from independently living run conversations. */
@@ -23,7 +22,7 @@ export class AutomationsStore extends Store<{
   runningOnly = false;
   globalHistory = false;
   selectedId: AutomationId | undefined;
-  tab: "definition" | "runs" | "memory" = "definition";
+  tab: "definition" | "runs" = "definition";
   changing = false;
   error: string | undefined;
   lastTrigger: AutomationTriggerResult | undefined;
@@ -41,10 +40,6 @@ export class AutomationsStore extends Store<{
   @child get history(): AutomationHistoryStore {
     return createStore(AutomationHistoryStore);
   }
-  @child get memory(): AutomationMemoryStore {
-    return createStore(AutomationMemoryStore);
-  }
-
   get filtered() {
     const context = this.project;
     return this.catalog.automations.filter(
@@ -103,7 +98,6 @@ export class AutomationsStore extends Store<{
     this.lastTrigger = undefined;
     this.archiveConfirmationId = undefined;
     this.history.select(automationId);
-    this.memory.select(automationId);
     await this.editor.open(automationId);
   }
 
@@ -114,7 +108,6 @@ export class AutomationsStore extends Store<{
     this.archiveConfirmationId = undefined;
     this.lastTrigger = undefined;
     this.history.select(undefined);
-    this.memory.select(undefined);
     this.editor.beginCreate(definition);
   }
 
@@ -123,13 +116,11 @@ export class AutomationsStore extends Store<{
     if (!automation || this.editor.automation?.id !== automation.id) return;
     this.selectedId = automation.id;
     this.history.select(automation.id);
-    this.memory.select(automation.id);
   }
 
   async showTab(tab: AutomationsStore["tab"]) {
     this.tab = tab;
     if (tab === "runs" && !this.history.loaded) await this.history.load();
-    if (tab === "memory" && !this.memory.view) await this.memory.load();
   }
 
   async pause(automationId: AutomationId) {

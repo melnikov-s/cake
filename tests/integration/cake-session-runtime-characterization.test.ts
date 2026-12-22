@@ -885,7 +885,7 @@ describe("CakeSessionRuntime characterization", () => {
         globalCustomInstructions: "UNIVERSAL_SCOPE",
         userSessionInstructions: "USER_SCOPE",
         delegatedSessionInstructions: "DELEGATED_SCOPE",
-        cakeChatPreferences: { memoryViewBytes: 40000, instructions: "DURABLE_SCOPE" },
+        cakeChatPreferences: { instructions: "DURABLE_SCOPE" },
       };
       const scope = kind === "user" ? "user" : kind === "automation" ? "global" : "delegated";
       const runtime = await createFixtureRuntime(directory, [], {

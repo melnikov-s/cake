@@ -4,12 +4,8 @@ import { Select } from "./ui/select";
 import { SettingsModelChoiceField } from "./settings-model-choice-field";
 import {
   CAKE_CHAT_CONTEXT_LIMIT_CHOICES,
-  CAKE_CHAT_MEMORY_VIEW_CHOICES,
   DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS,
-  defaultCakeChatPreferences,
 } from "../../contracts/cake-chats/cake-chat-preferences";
-
-const defaultMemoryViewBytes = defaultCakeChatPreferences().memoryViewBytes;
 
 export const SettingsCakeChatSection = observer(function SettingsCakeChatSection({
   settings,
@@ -27,8 +23,8 @@ export const SettingsCakeChatSection = observer(function SettingsCakeChatSection
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <strong className="text-xs font-medium text-foreground">Active context limit</strong>
             <small className="text-xs text-muted-foreground">
-              Reset at this limit or the model window minus output room, whichever is smaller.
-              Project Chat uses topics and originals rather than summaries.
+              Reset at this limit or the model window minus output room, whichever is smaller. Both
+              permanent chats use topics and original messages for recall.
             </small>
           </span>
           <Select
@@ -47,33 +43,6 @@ export const SettingsCakeChatSection = observer(function SettingsCakeChatSection
             ))}
           </Select>
         </label>
-        <label className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm">
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <strong className="text-xs font-medium text-foreground">History-view budget</strong>
-            <small className="text-xs text-muted-foreground">
-              Global Cake Chat only. OptMem consolidates toward half this size. Model-window
-              admission may lower it. Originals are retained.
-            </small>
-          </span>
-          <Select
-            aria-label="Cake Chat history-view budget"
-            className="h-8 w-44 rounded-sm text-xs"
-            value={String(store.preferences.memoryViewBytes)}
-            onChange={(event) => void store.setBudget(Number(event.target.value))}
-          >
-            {CAKE_CHAT_MEMORY_VIEW_CHOICES.map((bytes) => (
-              <option key={bytes} value={bytes}>
-                {bytes / 1_000} KB{bytes === defaultMemoryViewBytes ? " (default)" : ""}
-              </option>
-            ))}
-          </Select>
-        </label>
-        <SettingsModelChoiceField
-          settings={settings}
-          setting="summarizationModel"
-          label="Summarization model"
-          description="Summarizes history in Global Cake Chat. Project Chat does not use this model."
-        />
         <SettingsModelChoiceField
           settings={settings}
           setting="subagentDefaultModel"

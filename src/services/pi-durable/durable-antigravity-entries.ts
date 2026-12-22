@@ -26,7 +26,7 @@ export const AntigravityAdmissionDoc = defineDoc<{ turnId?: string }>({
   fork: "initial",
   initial: () => ({}),
 });
-export const AntigravityReplyEntry = defineEntry<
+const AntigravityReplyEntry = defineEntry<
   Omit<AntigravityTurnDetails, "segments"> & {
     cakeDataAccessed?: boolean;
     segments: AntigravityTurnDetails["segments"][number][];

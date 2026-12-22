@@ -93,7 +93,7 @@ describe("Session model policy composition", () => {
           assert.equal(sessionDefault.modelId, "gpt-5.6");
           const subagent = () => resolve(undefined, inherited, "subagent");
           assert.deepEqual(subagent(), kind === "cake-chat" ? inherited : sessionDefault);
-          const preferences = { memoryViewBytes: 40_000, instructions: "" };
+          const preferences = { instructions: "" };
           state = {
             ...state,
             cakeChatPreferences: { ...preferences, subagentDefaultModel: { source: "default" } },

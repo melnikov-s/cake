@@ -8,11 +8,6 @@ import { admitTurnAttachments } from "./AttachmentUploadHandlers";
 import * as definitions from "../../domain/automations/automationDefinitions";
 import * as runs from "../../domain/automations/automationRuns";
 import * as webhooks from "../../domain/automations/githubWebhooks";
-import { OptMemory } from "../../services/opt-memory/OptMemory";
-
-const memoryError = (cause: { readonly message: string }) =>
-  new AutomationError({ operation: "memory", code: "unavailable", message: cause.message });
-
 const admitTaskAttachments = <A extends { readonly definition: AutomationDefinition }>(input: A) =>
   (input.definition.task.attachments.length
     ? admitTurnAttachments(input.definition.task)
@@ -51,23 +46,4 @@ export const automationHandlers = AutomationRpc.of({
   "automations.history": definitions.history,
   "automations.cancelRun": (input) => runs.cancelRun(input.runId),
   "automations.cancelQueued": (input) => runs.cancelQueued(input.occurrenceId),
-  "automations.readMemory": (input) =>
-    Effect.gen(function* () {
-      const automation = yield* definitions.lookup(input.automationId);
-      return yield* (yield* OptMemory)
-        .read({ memoryId: automation.memoryId })
-        .pipe(Effect.mapError(memoryError));
-    }),
-  "automations.zoomMemory": (input) =>
-    Effect.gen(function* () {
-      const automation = yield* definitions.lookup(input.automationId);
-      return yield* (yield* OptMemory)
-        .zoom({
-          memoryId: automation.memoryId,
-          range: input.range,
-          ...(input.offset === undefined ? null : { offset: input.offset }),
-          ...(input.maxChars === undefined ? null : { maxChars: input.maxChars }),
-        })
-        .pipe(Effect.mapError(memoryError));
-    }),
 });

@@ -3,7 +3,7 @@ import { RootStore } from "../../stores/RootStore";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
 import { Select } from "../ui/select";
-import { PlusIcon, RepeatIcon, SettingsIcon, ContextIcon } from "../ui/icons";
+import { PlusIcon, RepeatIcon, SettingsIcon } from "../ui/icons";
 import { LoadingState } from "../ui/loading-state";
 import { cn } from "../../lib/utils";
 
@@ -169,17 +169,6 @@ export const AutomationOverview = observer(function AutomationOverview() {
                   </td>
                   <td>
                     <div className="flex justify-end gap-1">
-                      <IconButton
-                        tooltip={`Memory for ${item.name}`}
-                        onClick={() => {
-                          if (item.id)
-                            void root.navigationStore
-                              .editAutomation(item.id)
-                              .then(() => hub.showTab("memory"));
-                        }}
-                      >
-                        <ContextIcon />
-                      </IconButton>
                       <IconButton
                         tooltip={`Settings for ${item.name}`}
                         onClick={() => {

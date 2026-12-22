@@ -19,7 +19,6 @@ import {
 import {
   AutomationAgentInvocation,
   automationToolDescriptions,
-  automationMemoryToolDescriptions,
 } from "../automations/agent-automations";
 import { sessionTargetDescription } from "../project-sessions/session-reference";
 import { SessionLabelColor } from "./application-data";
@@ -170,7 +169,6 @@ export type BackendAgentInvocation = Schema.Schema.Type<typeof BackendAgentInvoc
 
 export const backendAgentCommands: ReadonlySet<string> = new Set([
   ...automationToolDescriptions.map((item) => item.command),
-  ...automationMemoryToolDescriptions.map((item) => item.command),
   "projects.list",
   "projects.info",
   "project.settings.get",

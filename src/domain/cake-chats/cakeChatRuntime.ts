@@ -1,4 +1,3 @@
-import { MemorySummaryError } from "../../services/opt-memory/memory-work";
 import { personalInstructions } from "../../contracts/application/personal-instructions";
 import { AgentContextFork } from "../../contracts/cake-chats/agent-context-fork";
 import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
@@ -61,31 +60,17 @@ import { ProjectError } from "../../contracts/projects/project-error";
 import type { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
-import {
-  cakeModelCatalog,
-  resolveCakeModelChoice,
-  resolveCakeModelSelection,
-} from "../model-presets/cake-model-selection";
+import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
 import {
   getCakeChatInstructions,
   updateCakeChatInstructions,
   setSessionFastMode,
 } from "../application/application";
 import type { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
-import {
-  coordinatorModelCatalog,
-  isCoordinatorSelection,
-} from "../../contracts/model-presets/cake-model-selection";
-import { PiModels } from "../../services/pi/PiModels";
+import {} from "../../contracts/model-presets/cake-model-selection";
 import { ProjectSessionRuntimeHost } from "../../services/pi/ProjectSessionRuntimeHost";
-import {
-  cakeChatModelSettingDefaults,
-  defaultCakeChatPreferences,
-} from "../../contracts/cake-chats/cake-chat-preferences";
-import {
-  CAKE_CHAT_SESSION_ID,
-  isProjectChatSessionId,
-} from "../../contracts/cake-chats/cake-chat-identity";
+import { defaultCakeChatPreferences } from "../../contracts/cake-chats/cake-chat-preferences";
+import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type { CakeChatTarget } from "../../contracts/cake-chats/cake-chat-data";
 import {
   CakeChatConfiguration,
@@ -267,7 +252,6 @@ export type CakeChatRuntimeServices =
   | DiscussionTitleRequests
   | ModelPresetPrompts
   | ProjectSessionRuntimeHost
-  | PiModels
   | IntegrationRegistry
   | CakeSessionRuntimes
   | RendererRequestCoordinator
@@ -303,7 +287,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
 }): Effect.fn.Return<CakeSessionRuntimeAcquireOptions, never, CakeChatRuntimeServices> {
   const application = yield* ApplicationState;
   const senderSessionId = sideChatSessionId ?? target.sessionId;
-  const models = yield* PiModels;
   const runtimeHost = yield* ProjectSessionRuntimeHost;
   const catalogs = yield* SessionCatalogChanges;
   const rendererRequests = yield* RendererRequests;
@@ -773,7 +756,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       // selection, which does not necessarily activate extension tools.
       tools: [
         "cake",
-        ...(!isProjectChatSessionId(target.sessionId) ? ["zoom", "date"] : []),
         "read",
         "bash",
         "mcp",
@@ -944,48 +926,8 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         update: (input, signal) =>
           run(projectChatInstructions.update(input, project?.path), { signal }),
       },
-      ...(isProjectChatSessionId(target.sessionId)
-        ? {
-            projectChatPreferences: () =>
-              application.snapshot().cakeChatPreferences ?? defaultCakeChatPreferences(),
-          }
-        : {
-            cakeChatMemory: {
-              preferences: () =>
-                application.snapshot().cakeChatPreferences ?? defaultCakeChatPreferences(),
-              summarize: (input) => {
-                const state = application.snapshot();
-                let selection;
-                try {
-                  selection = resolveCakeModelChoice(
-                    state.cakeChatPreferences?.summarizationModel ??
-                      cakeChatModelSettingDefaults.summarizationModel,
-                    coordinatorModelCatalog(cakeModelCatalog(state)),
-                    input.caller,
-                  );
-                  if (!isCoordinatorSelection(selection, { presets: state.modelPresets }))
-                    return Promise.reject(new MemorySummaryError({ reason: "configuration" }));
-                } catch {
-                  return Promise.reject(new MemorySummaryError({ reason: "configuration" }));
-                }
-                input.onModel?.(`${selection.provider}/${selection.modelId}`);
-                return run(
-                  models.complete(
-                    {
-                      selection,
-                      instructions: input.instructions,
-                      context: input.context,
-                      chat: { tools: input.tools ?? [], previous: input.previous ?? [] },
-                      maximumOutputCharacters: 4_096,
-                    },
-                    input.observeRequest,
-                    input.onUsage,
-                  ),
-                  { signal: input.signal },
-                );
-              },
-            },
-          }),
+      cakeChatPreferences: () =>
+        application.snapshot().cakeChatPreferences ?? defaultCakeChatPreferences(),
       browserControl,
       vscodeControl: project
         ? makeVscodeControl({

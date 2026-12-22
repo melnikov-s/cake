@@ -165,7 +165,6 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
         selected={openingSelection === `${origin}:${item.id}`}
         behavior={source}
         loadingStartedAt={undefined}
-        loadingLabel={undefined}
       />
     ));
   useLayoutEffect(() => {

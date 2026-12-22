@@ -17,7 +17,6 @@ import { normalizeLeftToolbarPreferences } from "../../utils/left-toolbar-prefer
 import { clearProjectTodoSelection } from "../../utils/project-todo-selection";
 import {
   ApplicationState,
-  CakeChatPreferences,
   ModelPreset,
   ProjectRecord,
   ProjectSettings,
@@ -207,21 +206,8 @@ const ApplicationStateV4 = Schema.Struct({
 });
 type ApplicationStateV4 = typeof ApplicationStateV4.Type;
 
-// Versions five and six stored the Cake Chat summarization model as a bare utility-style
-// model; version seven stores a model choice shared with the Subagent default model.
-const ApplicationStateV6 = Schema.Struct({
-  ...ApplicationStateV8.fields,
-  cakeChatPreferences: Schema.optionalKey(
-    Schema.Struct({
-      ...CakeChatPreferences.fields,
-      summarizationModel: Schema.optionalKey(UtilityModel),
-    }),
-  ),
-});
-type ApplicationStateV6 = typeof ApplicationStateV6.Type;
-
 const ApplicationStateV5 = Schema.Struct({
-  ...ApplicationStateV6.fields,
+  ...ApplicationStateV8.fields,
   cakePrompts: CakePrompts,
 });
 type ApplicationStateV5 = typeof ApplicationStateV5.Type;
@@ -361,43 +347,6 @@ const migrateVersionFive = Effect.fn("ApplicationStorage.migrateVersionFive")((
   }
   return Effect.succeed({ ...state, cakePrompts: prompts });
 });
-
-// A stored summarization override becomes an explicit model choice with Fast mode off, which
-// is how summaries already ran; an absent value keeps meaning the utility model.
-const migrateVersionSix = Effect.fn("ApplicationStorage.migrateVersionSix")((
-  state: ApplicationStateV6,
-) => {
-  const { cakeChatPreferences, ...rest } = state;
-  if (!cakeChatPreferences) return Effect.succeed<ApplicationStateV8>(rest);
-  const { summarizationModel, ...preferences } = cakeChatPreferences;
-  return Effect.succeed<ApplicationStateV8>({
-    ...rest,
-    cakeChatPreferences: summarizationModel
-      ? {
-          ...preferences,
-          summarizationModel: {
-            source: "model",
-            model: { ...summarizationModel, fastMode: false },
-          },
-        }
-      : preferences,
-  });
-});
-
-// Restore the deliberately small view after the shipped default was raised.
-// v7 stored no provenance: explicit 128k and a copied default are indistinguishable.
-// Preserve every other budget/field; v8 saves may explicitly select 128k again.
-const migrateVersionSeven = Effect.fn("ApplicationStorage.migrateVersionSeven")(
-  (state: ApplicationStateV8) =>
-    Effect.succeed<ApplicationStateV8>(
-      state.cakeChatPreferences?.memoryViewBytes === 128_000
-        ? {
-            ...state,
-            cakeChatPreferences: { ...state.cakeChatPreferences, memoryViewBytes: 40_000 },
-          }
-        : state,
-    ),
-);
 
 const migrateVersionEight = Effect.fn("ApplicationStorage.migrateVersionEight")(
   (state: ApplicationStateV8) =>
@@ -720,28 +669,9 @@ export const makeApplicationStorageLive = (
               ),
             );
             data = yield* migrateVersionFive(previous);
-          } else if (version === 6) {
-            const previous = yield* Schema.decodeUnknownEffect(ApplicationStateV6)(data).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ApplicationMigrationError({
-                    fromVersion: 6,
-                    message: cause.message,
-                  }),
-              ),
-            );
-            data = yield* migrateVersionSix(previous);
-          } else if (version === 7) {
-            const previous = yield* Schema.decodeUnknownEffect(ApplicationStateV8)(data).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ApplicationMigrationError({
-                    fromVersion: 7,
-                    message: cause.message,
-                  }),
-              ),
-            );
-            data = yield* migrateVersionSeven(previous);
+          } else if (version === 6 || version === 7) {
+            // These versions only transformed retired chat summary settings. Their
+            // surviving fields are decoded by the next migration.
           } else if (version === 8) {
             const previous = yield* Schema.decodeUnknownEffect(ApplicationStateV8)(data).pipe(
               Effect.mapError(

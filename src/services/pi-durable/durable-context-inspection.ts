@@ -10,55 +10,45 @@ import type {
 import { contextMessage, contextSources } from "../pi/runtime/context-outline";
 import { withoutDurableInputPresentation } from "./durable-input-presentation";
 
-/** Read the committed active head. Never synchronize/recompress memory or prepare a model request. */
+/** Read the committed active context without a provider request or a topic-index pass. */
 export function durableContextInspection(
   messages: readonly Message[],
   cwd: string,
-  memoryHandoff: Message | undefined,
-  topicOnly = false,
+  handoff: Message | undefined,
+  topicDeltas: ReadonlySet<Message>,
 ): ContextInspection {
   const sources = contextSources(getCurrentSystemPrompt(messages), getCurrentTools(messages), cwd);
   const originals: ContextInspectionNode[] = [];
-  const memories: ContextInspectionNode[] = [];
   let handoffRead = false;
   for (const [index, raw] of messages.entries()) {
     if (raw.role === "system") continue;
+    if (topicDeltas.has(raw) && raw.role === "user" && typeof raw.content === "string") {
+      sources.push({ id: `topics-${index}`, title: "Topic recall", text: raw.content });
+      continue;
+    }
     const message = withoutDurableInputPresentation(raw);
     const remembered =
       !handoffRead &&
-      memoryHandoff &&
-      raw.timestamp === memoryHandoff.timestamp &&
-      raw.content === memoryHandoff.content &&
+      handoff &&
+      raw.timestamp === handoff.timestamp &&
+      raw.content === handoff.content &&
       message.role === "user" &&
       typeof message.content === "string"
         ? message.content.match(
-            /^(?:<chat>\n([\s\S]*?)\n<\/chat>\n\n)?(<current-time>Backend clock \(UTC\):[^<]*<\/current-time>)(?:\n\n(<legacy-project-recall>[^<]*<\/legacy-project-recall>))?(?:\n\n(<project-topic-recall>[^<]*<\/project-topic-recall>))?$/,
+            /^(?:<chat>\n[\s\S]*?\n<\/chat>\n\n)?(<current-time>Backend clock \(UTC\):[^<]*<\/current-time>)(?:\n\n(<legacy-project-recall>[^<]*<\/legacy-project-recall>))?(?:\n\n(<project-topic-recall>[^<]*<\/project-topic-recall>))?$/,
           )
         : null;
     if (remembered) {
       handoffRead = true;
-      for (const line of topicOnly ? [] : (remembered[1]?.split("\n") ?? [])) {
-        const range = line.match(/^(\d+)\+(\d+)\|([\s\S]*)$/);
-        if (!range) continue;
-        memories.push({
-          id: `memory-${range[1]}+${range[2]}`,
-          title: range[3]!,
-          kind: "summary",
-          summaryDepth: 1 + Math.log2(Number(range[2])),
-          source: `Pi Durable summary ${range[1]}+${range[2]}`,
-          detail: { memoryId: Number(range[1]), memoryCount: Number(range[2]) },
-        });
-      }
-      sources.push({ id: `clock-${index}`, title: "Clock", text: remembered[2]! });
+      sources.push({ id: `clock-${index}`, title: "Clock", text: remembered[1]! });
+      if (remembered[2])
+        sources.push({ id: `legacy-${index}`, title: "Legacy recall leads", text: remembered[2] });
       if (remembered[3])
-        sources.push({ id: `legacy-${index}`, title: "Legacy recall leads", text: remembered[3] });
-      if (remembered[4])
-        sources.push({ id: `topics-${index}`, title: "Project topic recall", text: remembered[4] });
+        sources.push({ id: `topics-${index}`, title: "Topic recall", text: remembered[3] });
     } else {
       originals.push(contextMessage(`message-${index}`, message.role, message.content));
     }
   }
   if (originals.length) sources.push({ id: "messages", title: "Messages", children: originals });
-  if (memories.length) sources.push({ id: "memory", title: "Memory", children: memories });
   return { sources };
 }

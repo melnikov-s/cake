@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 import { cn } from "@/lib/utils";
 import { AnnotationSummary } from "@/components/annotation-summary";
 import { ContextInspector } from "./context-inspector";
-import { ChatMemoryNotice, ChatMemoryPause, ChatProjectTurnRecovery } from "./chat-memory-blocker";
+import { ChatTurnRecovery } from "./chat-turn-recovery";
 import { ContextUsageButton } from "./ui/context-usage-button";
 import { ChatComposer } from "@/components/chat-composer";
 import { ChatComposerInput } from "@/components/chat-composer-input";
@@ -329,11 +329,7 @@ export const Chat = observer(function Chat({
         )}
       >
         {store.contextInspector?.projectPausedTurn && (
-          <ChatProjectTurnRecovery store={store.contextInspector} />
-        )}
-        {store.contextInspector?.memoryPause && <ChatMemoryPause store={store.contextInspector} />}
-        {store.contextInspector?.memoryNotice && (
-          <ChatMemoryNotice store={store.contextInspector} />
+          <ChatTurnRecovery store={store.contextInspector} />
         )}
         <DictationSubmission store={store} />
         <ChatComposer

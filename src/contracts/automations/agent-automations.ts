@@ -12,26 +12,12 @@ import {
   AutomationRunTarget,
   AutomationTarget,
 } from "./automation-control";
-import { OptMemoryZoomInput, OptMemoryWriteInput } from "../memory/opt-memory-data";
 
 const AutomationTaskReadInput = Schema.Struct({
   ...AutomationTarget.fields,
   offset: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   maxChars: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20_000 }))),
 });
-const AutomationMemoryZoomInput = Schema.Struct({
-  ...AutomationTarget.fields,
-  range: OptMemoryZoomInput.fields.range,
-  offset: OptMemoryZoomInput.fields.offset,
-  maxChars: OptMemoryZoomInput.fields.maxChars,
-});
-const SessionMemoryZoomInput = Schema.Struct({
-  range: OptMemoryZoomInput.fields.range,
-  offset: OptMemoryZoomInput.fields.offset,
-  maxChars: OptMemoryZoomInput.fields.maxChars,
-});
-const SessionMemoryWriteInput = Schema.Struct({ text: OptMemoryWriteInput.fields.text });
-
 const AutomationAgentUpdateInput = Schema.Struct({
   ...AutomationTarget.fields,
   changes: Schema.Struct({
@@ -67,11 +53,6 @@ export const AutomationAgentInvocation = Schema.Union([
   operation("automations.history", AutomationHistoryInput),
   operation("automations.cancel-run", AutomationRunTarget),
   operation("automations.cancel-queued", AutomationOccurrenceTarget),
-  operation("automations.memory", AutomationTarget),
-  operation("automations.zoom-memory", AutomationMemoryZoomInput),
-  operation("memory.read", Schema.Struct({})),
-  operation("memory.zoom", SessionMemoryZoomInput),
-  operation("memory.write", SessionMemoryWriteInput),
 ]);
 export type AutomationAgentInvocation = typeof AutomationAgentInvocation.Type;
 
@@ -133,7 +114,7 @@ export const automationToolDescriptions = [
   {
     command: "automations.archive",
     summary: "Retire automation; cancel queued work",
-    result: "Archived state; memory and history remain.",
+    result: "Archived state; run history remains.",
   },
   {
     command: "automations.trigger",
@@ -157,16 +138,6 @@ export const automationToolDescriptions = [
     summary: "Cancel queued occurrence",
     result: "Canceled occurrence identity.",
   },
-  {
-    command: "automations.memory",
-    summary: "Read shared memory",
-    result: "Budgeted summary lines with id+n ranges for Zoom.",
-  },
-  {
-    command: "automations.zoom-memory",
-    summary: "Expand shared memory",
-    result: "Children or original text; offset/maxChars apply only to leaf originals.",
-  },
 ] as const;
 
 export const automationSessionToolDescriptions = [
@@ -187,23 +158,3 @@ export const automationSessionToolDescriptions = [
       "Started Project Session identity and link. This creates no Session Family and does not automatically relay its result to the automation.",
   },
 ];
-
-export const automationMemoryToolDescriptions = [
-  {
-    command: "memory.read",
-    summary: "Read shared automation notes",
-    result: "The compact shared OptMem view, not previous session transcripts.",
-  },
-  {
-    command: "memory.zoom",
-    summary: "Expand note originals",
-    result:
-      "Children or paged original text; no other automation's memory is accessible through this tool.",
-  },
-  {
-    command: "memory.write",
-    summary: "Save shared automation note",
-    result:
-      "Saved note sourceId; ownership and author session are bound by Cake, never supplied by the model.",
-  },
-] as const;

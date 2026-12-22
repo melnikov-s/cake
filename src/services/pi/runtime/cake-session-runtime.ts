@@ -8,10 +8,6 @@ import type { ProjectTopicSources } from "../../pi-durable/project-topic-index";
 import type { SharedTodoRecall } from "../../pi-durable/durable-shared-todo-recall";
 import { createSubagentParentTool } from "../subagent-parent-tool";
 import { retiredSessionModel } from "./retired-session-model";
-import type {
-  CakeChatMemoryHealRequest,
-  CakeChatMemoryHealResult,
-} from "../../../contracts/cake-chats/memory-heal";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
 import {
   SessionManager,
@@ -49,7 +45,7 @@ import type { ArtifactExtensionOptions } from "./artifact-extension";
 import type { MessageBoardControl } from "../../../contracts/artifacts/message-board-control";
 import type { CakeModelPresetCatalog } from "../../../contracts/model-presets/cake-model-selection";
 import type { ProjectChatRecoveryRequest } from "../../../contracts/cake-chats/project-chat-recovery";
-import type { CakeChatMemoryOptions } from "../cake-chat-memory-options";
+import type { CakeChatPreferences } from "../../../contracts/application/application-data";
 import { Schema } from "effect";
 import { createCakeSessionRuntimeOperationApi } from "./cake-session-runtime-operation-api";
 import {
@@ -232,11 +228,7 @@ export interface CakeSessionRuntimeOptions {
   onCakeChatTodoResponse?(todoId: string, ref: string, score: number): Promise<void>;
   /** Durable calls this only for committed, consumed input, never send preparation or queued rows. */
   onCakeChatInputConsumed?(text: string, signal: AbortSignal): Promise<void>;
-  cakeChatMemory?: CakeChatMemoryOptions;
-  projectChatPreferences?: () => Pick<
-    ReturnType<CakeChatMemoryOptions["preferences"]>,
-    "instructions" | "contextLimitTokens"
-  >;
+  cakeChatPreferences?: () => Pick<CakeChatPreferences, "instructions" | "contextLimitTokens">;
   /** Owning Project Chat only: permission-checked originals in its linked Project Sessions. */
   projectTopicSources?: ProjectTopicSources;
   sharedTodoEvidence?: SharedTodoRecall;
@@ -386,12 +378,8 @@ export interface CakeSessionRuntime {
   setUserMessageMarkdown(entryId: string, renderAsMarkdown: boolean): Promise<void>;
   compact(instructions?: string): Promise<void>;
   compactMemory?(): Promise<void>;
-  retryMemory?(): Promise<void>;
   /** "Fix all" for Cake-caused summary failures: preview, start or cancel. */
-  memoryHeal?(request: CakeChatMemoryHealRequest): Promise<CakeChatMemoryHealResult>;
   /** Limit-time recovery without a model call: prune tools, optionally drop the oldest dialogue. */
-  trimMemoryContext?(dropOldest: boolean): Promise<void>;
-  assertMemoryReady?(): Promise<void>;
   compactIfIdle?(instructions?: string): Promise<IdleCompactionResult>;
   toolPruneIfIdle?(): Promise<IdleCompactionResult>;
   queueCommand(command: string, onSettled?: () => void): Promise<QueuedSessionCommandReceipt>;

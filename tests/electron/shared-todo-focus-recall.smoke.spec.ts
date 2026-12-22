@@ -291,8 +291,8 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
     // The links must survive a real context replacement as well as a cold GUI restart.
     await page.getByRole("button", { name: "Browse context", exact: true }).click();
     const context = page.getByRole("dialog", { name: "Context", exact: true });
-    await context.getByRole("button", { name: "Compact now", exact: true }).click();
-    await expect(context.getByText("Compaction complete.")).toBeVisible();
+    await context.getByRole("button", { name: "Reset context", exact: true }).click();
+    await expect(context.getByText("Context reset.")).toBeVisible();
     await context.getByRole("button", { name: "Close context", exact: true }).click();
 
     await openProjectChat(page, projectName);

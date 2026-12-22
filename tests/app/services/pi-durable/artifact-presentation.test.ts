@@ -224,7 +224,7 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
         models,
         registry,
         agent: { model: { provider: "fixture", modelId: "fixture" }, tools: [tool] },
-        memory: { budget: () => 20_000, summarize: async () => "summary" },
+        topics: { existing: false, handoff: async () => undefined },
         settings: { compaction: { enabled: false } },
         onChanged: () => undefined,
         onReport: () => undefined,

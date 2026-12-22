@@ -542,12 +542,6 @@ export function createSessionRuntimeHandle(input: {
           catch: (cause) =>
             new SessionRuntimeError({ operation: delivery, message: messageOf(cause) }),
         });
-        if (retained.runtime.assertMemoryReady)
-          yield* Effect.tryPromise({
-            try: () => retained.runtime.assertMemoryReady?.() ?? Promise.resolve(),
-            catch: (cause) =>
-              new SessionRuntimeError({ operation: delivery, message: messageOf(cause) }),
-          });
         yield* persistInput(
           retained,
           {
@@ -1245,26 +1239,6 @@ export function createSessionRuntimeHandle(input: {
         return runtime.compactMemory();
       });
     }),
-    retryMemory: () =>
-      call("retryMemory", (runtime) => {
-        if (!runtime.retryMemory)
-          throw new Error("Memory recovery is only available for chats that use summaries.");
-        return runtime.retryMemory();
-      }),
-    memoryHeal: (request) =>
-      call("memoryHeal", (runtime) => {
-        if (!runtime.memoryHeal)
-          throw new Error("Memory repair is only available for chats that use summaries.");
-        return runtime.memoryHeal(request);
-      }),
-    trimMemoryContext: (dropOldest) =>
-      call("trimMemoryContext", (runtime) => {
-        if (!runtime.trimMemoryContext)
-          throw new Error(
-            "Summary recovery trimming is only available for chats that use summaries.",
-          );
-        return runtime.trimMemoryContext(dropOldest);
-      }),
     compactIfIdle: Effect.fn("CakeSessionRuntimes.compactIfIdle")(function* (instructions) {
       // Accepted work can precede the runtime's asynchronous preparation.
       if ((yield* Ref.get(shared.activeTurns)).size > 0) return { status: "busy" as const };

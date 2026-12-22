@@ -219,16 +219,6 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
         description: "Persistent assistant and memory",
         settings: [
           {
-            label: "History-view budget",
-            targetId: "cake-chat-settings-title",
-            keywords: "memory context tokens cost",
-          },
-          {
-            label: "Summarization model",
-            targetId: "cake-chat-settings-title",
-            keywords: "utility background",
-          },
-          {
             label: "Drop-down Cake Chat",
             targetId: "cake-chat-overlay-settings-title",
             keywords: "global shortcut hotkey quake overlay command backquote",

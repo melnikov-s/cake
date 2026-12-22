@@ -1,9 +1,17 @@
+import { HeldQueueDoc } from "../../src/services/pi-durable/durable-chat-queue";
 import { expectPiProjection } from "../helpers/expectPiProjection";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { LiveDoc, ROOT_CONVERSATION_ID, defineDoc } from "@earendil-works/pi-durable";
+import {
+  Harness,
+  LiveDoc,
+  ROOT_CONVERSATION_ID,
+  ResetEntry,
+  createRegistry,
+  defineDoc,
+  defineEntry,
+} from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import * as projectCutover from "../../src/services/pi-durable/durable-project-memory-cutover";
-import { MEMORY_SUMMARY_ATTEMPTS } from "../../src/contracts/cake-chats/memory-blocker";
 import { durableArchiveRecallInstructions } from "../../src/services/pi-durable/durable-archive-recall";
 import { backendAgentTools } from "../../src/contracts/application/backend-agent-tools";
 import type { PiTurnResult } from "../../src/contracts/pi/turn-result-data";
@@ -73,8 +81,7 @@ import type {
   ConversationSnapshot,
   SessionUsage,
 } from "../../src/contracts/conversations/session-contract";
-import { MemorySummaryError } from "../../src/services/opt-memory/memory-work";
-import { durableAnswer, durableModel } from "../fixtures/durable-chat";
+import { durableAnswer, durableModel, durableModels } from "../fixtures/durable-chat";
 import { TurnDetachedError } from "../../src/services/pi/runtime/RuntimeTurnCompletion";
 import * as pendingReports from "../../src/domain/conversations/pendingReports";
 import { PendingReportAcknowledge } from "../../src/contracts/conversations/pending-report";
@@ -171,33 +178,6 @@ it("says why a permanent chat has no model when only sessions can follow the def
     /always run on Pi, and the default preset “Plugin” runs on remote/,
   );
   expect(h.requests).toHaveLength(0);
-});
-
-it("inherits the live local Pi model for summaries after its preset moves to a plugin", async () => {
-  const f = await fixture();
-  const local = {
-    id: ids.first,
-    name: "Local",
-    provider: "openai",
-    modelId: "fixture",
-    thinkingLevel: "off" as const,
-    fastMode: false,
-  };
-  let presets: ReturnType<NonNullable<CakeSessionRuntimeSetup["modelPresets"]>>["presets"] = [
-    local,
-  ];
-  const { runtime } = await f.open(undefined, undefined, {
-    modelPresets: () => ({ presets, defaultPresetId: local.id }),
-  });
-  expect((await runtime.snapshot()).preset?.id).toBe(local.id);
-  presets = [{ ...local, integration: "scripted", promptFile: "/not-a-pi-prompt" }];
-  expect((await runtime.snapshot()).preset).toBeUndefined();
-  await runtime.prompt("REMEMBER_THIS ".repeat(125), "prompt", [], true, ids.first);
-  await vi.waitFor(() => expect(f.summarize).toHaveBeenCalled());
-  for (const [request] of f.summarize.mock.calls) {
-    expect(request).toMatchObject({ caller: { provider: "openai", modelId: "fixture" } });
-    expect(request).not.toHaveProperty("caller.preset.id");
-  }
 });
 
 it("prefers an explicit Cake Chat launch and restores it without a configured default", async () => {
@@ -405,9 +385,6 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
   );
   cleanup.push(() => serviceRuntime.dispose());
   const service = await serviceRuntime.runPromise(CakeChatDurable);
-  const summarize = vi.fn<(input: { signal: AbortSignal }) => Promise<string>>(
-    async () => "talk: exact original details remain available through zoom",
-  );
   const snapshots: ConversationSnapshot[] = [];
   const results: PiTurnResult[] = [];
   const watchers = new Set<(snapshot: ConversationSnapshot) => void>();
@@ -458,7 +435,7 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
         | "modelPresets"
         | "initialConfiguration"
         | "utilityModel"
-        | "cakeChatMemory"
+        | "cakeChatPreferences"
         | "projectTopicSources"
       >
     >,
@@ -489,18 +466,11 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
             ],
             defaultPresetId: ids.first,
           })),
-        projectChatPreferences:
-          scope?.cakeChatMemory?.preferences ??
+        cakeChatPreferences:
+          scope?.cakeChatPreferences ??
           (() => ({
             instructions: "Coordinate independent Project Sessions",
           })),
-        cakeChatMemory: scope?.cakeChatMemory ?? {
-          preferences: () => ({
-            memoryViewBytes: 4_000,
-            instructions: "Coordinate independent Project Sessions",
-          }),
-          summarize,
-        },
         onTurnResult: (_turnId, result) => results.push(result),
         onEvent(event) {
           onRuntimeEvent?.(event);
@@ -572,7 +542,6 @@ async function fixture(requestBody?: (requestNumber: number) => { marker: string
     selectedModels,
     keys,
     providerSessions,
-    summarize,
     snapshots,
     results,
     waitSnapshot,
@@ -1873,7 +1842,7 @@ it("switches a running permanent chat only after Durable cleanup, retaining queu
   expect((await reopened.runtime.snapshot()).model?.id).toBe("switched");
 });
 
-it("keeps attachment bytes out of provider input, originals, zoom and future memory across compaction and reopen", async () => {
+it("keeps attachment bytes out of provider input, the original archive and active context across compaction and reopen", async () => {
   const f = await fixture();
   const vault = ManagedRuntime.make(makeTaskInputStorageLive(f.directory));
   cleanup.push(() => vault.dispose());
@@ -1896,24 +1865,33 @@ it("keeps attachment bytes out of provider input, originals, zoom and future mem
     false,
     ids.first,
   );
-  await first.runtime.compact("Retain task references");
+  const originalEntry = Number(
+    (await first.runtime.snapshot()).parts.flatMap((part) =>
+      part.kind === "text" && part.role === "user" && part.entryId ? [part.entryId] : [],
+    )[0],
+  );
+  expect(originalEntry).toBeGreaterThan(0);
+  await first.runtime.compact();
   await first.close();
   const before = f.requests.length;
   f.answer((index) =>
     index === before + 1
       ? durableAnswer("", [
-          { type: "toolCall", id: "zoom-input", name: "zoom", arguments: { id: 1, n: 1 } },
+          {
+            type: "toolCall",
+            id: "read-input",
+            name: "archive_read",
+            arguments: { entryId: originalEntry },
+          },
         ])
       : durableAnswer("Done"),
   );
   const reopened = await f.open();
   await reopened.runtime.prompt("Continue coordination", "prompt", [], false, ids.second);
-  expect(f.summarize).toHaveBeenCalled();
-  // zoom reads the exact original, not merely the currently compacted provider view.
   const history = await reopened.runtime.snapshot();
   expect(f.requests.length).toBeGreaterThanOrEqual(before + 2);
-  expect(JSON.stringify(f.requests)).toContain("zoom-input");
-  const combined = JSON.stringify([f.requests, f.summarize.mock.calls, history]);
+  expect(JSON.stringify(f.requests)).toContain("read-input");
+  const combined = JSON.stringify([f.requests, history]);
   for (const payload of ["PRIVATE_LOG_SENTINEL", "PRIVATE_IMAGE_SENTINEL", secret, data])
     expect(combined).not.toContain(payload);
   expect(JSON.stringify(history.parts)).toContain("Pasted text");
@@ -1961,7 +1939,7 @@ it("explicitly inspects a historical screenshot as provider image pixels after c
   );
   const first = await f.open(undefined, control);
   await first.runtime.prompt(`Keep the reference. ${"context ".repeat(700)}`, "prompt", [...refs]);
-  await first.runtime.compact("Keep attachment IDs");
+  await first.runtime.compact();
   expect(JSON.stringify(f.requests)).not.toContain(data);
   const messages = Schema.decodeUnknownSync(MessageListResult)(
     await first.runtime.inspectSession({ kind: "messages-list", roles: ["user"], limit: 10 }),
@@ -2118,497 +2096,216 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/catalog-project")])(
   },
 );
 
-it("publishes repair and ordinary compaction status without rereading a completed 13-call transcript", async () => {
-  const f = await fixture();
-  const openEngine = durableChatEngine.openDurableChatEngine;
-  let legacyEngine: Awaited<ReturnType<typeof openEngine>> | undefined;
-  vi.spyOn(durableChatEngine, "openDurableChatEngine").mockImplementationOnce(async (options) => {
-    if (!options.memory) throw new Error("Expected global summary memory");
-    legacyEngine = await openEngine({
-      ...options,
-      memory: {
-        ...options.memory,
-        strictSummaryFailures: false,
-        healGenerations: [],
-      },
-    });
-    return legacyEngine;
-  });
-  const control: NonNullable<CakeSessionRuntimeSetup["globalControl"]> = {
-    tools: [
-      {
-        command: "sessions.list",
-        topic: "sessions",
-        summary: "List sessions",
-        parameters: { type: "object", properties: {} },
-      },
-    ],
-    invoke: async () => ({ sessions: [] }),
-  };
-  f.answer((index) =>
-    index === 1
-      ? durableAnswer(
-          "",
-          Array.from({ length: 13 }, (_, i) => ({
-            type: "toolCall",
-            id: `work-${i}`,
-            name: "cake",
-            arguments: { command: "sessions.list" },
-          })),
-        )
-      : durableAnswer("All 13 calls finished."),
-  );
-  f.summarize.mockRejectedValue(new MemorySummaryError({ reason: "configuration" }));
-  const legacy = await f.open(control);
-  await legacy.runtime.prompt("REPAIR_ORIGINAL ".repeat(110), "prompt", []);
-  await legacy.runtime.compactMemory?.();
-  const original = await legacy.runtime.snapshot();
-  expect(original.parts.filter((part) => part.kind === "tool").map((part) => part.state)).toEqual(
-    Array(13).fill("success"),
-  );
-  if (!legacyEngine) throw new Error("Missing legacy engine");
-  const root = legacyEngine.root;
-  await root.commit(async (tx) => {
-    // Orphaned derived nodes need not be reachable from the memory tree to
-    // reproduce the storage scan boundary on a fresh runtime.
-    for (let i = 0; i < 398; i++)
-      await tx.appendEntry(root.id, {
-        kind: "cake.chat-memory-node/v1",
-        data: { text: "Derived" },
-      });
-  }, BACKGROUND_CONTEXT);
-  await legacy.close();
-
-  const events: CakeSessionRuntimeEvent[] = [];
-  const firstPublication = Promise.withResolvers<void>();
-  const running = Promise.withResolvers<void>();
-  const finished = Promise.withResolvers<void>();
-  const summaryTime = original.usage?.cakeChatContext?.lastSummary?.completedAt;
-  const summarized = Promise.withResolvers<void>();
-  const summary = Promise.withResolvers<string>();
-  f.summarize.mockImplementation(() => summary.promise);
-  const { runtime } = await f.open(control, undefined, undefined, (event) => {
-    events.push(event);
-    if (event.type === "snapshot" && event.snapshot.thinkingLevel === "low")
-      firstPublication.resolve();
-    if (event.type !== "usage-updated") return;
-    const status = event.usage.cakeChatContext;
-    if (status?.memoryHeal?.running) running.resolve();
-    if (status?.memoryHeal?.state === "done") finished.resolve();
-    if (
-      status?.lastSummary?.reason === "manual" &&
-      status.lastSummary.completedAt !== summaryTime &&
-      !status.activity
-    )
-      summarized.resolve();
-  });
-  await runtime.setThinkingLevel("low");
-  await firstPublication.promise;
-  const reconnected = await runtime.snapshot();
-  expect(reconnected.parts).toEqual(original.parts);
-  expect(reconnected.historyCursor).toBe(original.historyCursor);
-  const readHistory = vi.spyOn(durableChatHistory, "readDurableOriginalPage");
-  events.length = 0;
-  if (!runtime.memoryHeal || !runtime.compactMemory) throw new Error("Missing memory operations");
-  const preview = await runtime.memoryHeal({ action: "preview" });
-  expect(preview.preview?.broken).toBeGreaterThan(0);
-  await runtime.memoryHeal({ action: "start", concurrency: 1 });
-  await running.promise;
-  summary.resolve("Rebuilt context only.");
-  await finished.promise;
-  await runtime.compactMemory();
-  await summarized.promise;
-  expect(readHistory).not.toHaveBeenCalled();
-  expect(events.every((event) => event.type === "usage-updated")).toBe(true);
-  const after = await runtime.snapshot();
-  expect(after.parts).toEqual(original.parts);
-  expect(after.historyCursor).toBe(original.historyCursor);
-  expect(after.usage?.cakeChatContext?.memoryHeal).toMatchObject({
-    state: "done",
-    failed: 0,
-    remaining: 0,
-  });
-  await runtime.prompt("Read the rebuilt context", "prompt", []);
-  expect(JSON.stringify(f.requests.at(-1)?.messages)).toContain("Rebuilt context only.");
-});
-
-it("executes the production memory_repair tool for a degraded range written by an older runtime", async () => {
-  const f = await fixture();
-  const openEngine = durableChatEngine.openDurableChatEngine;
-  const legacy = vi
-    .spyOn(durableChatEngine, "openDurableChatEngine")
-    .mockImplementationOnce((options) => {
-      if (!options.memory) throw new Error("Expected global summary memory");
-      return openEngine({
-        ...options,
-        memory: { ...options.memory, strictSummaryFailures: false },
-      });
-    });
-  f.summarize.mockResolvedValue("");
-  const first = await f.open();
-  await first.runtime.prompt("RECOVER_ORIGINAL ".repeat(100), "prompt", [], true, ids.first);
-  await vi.waitFor(async () =>
-    expect(
-      (await first.runtime.snapshot()).diagnostics.some((diagnostic) =>
-        diagnostic.startsWith("Cake Chat memory degraded:"),
-      ),
-    ).toBe(true),
-  );
-  await first.close();
-  legacy.mockRestore();
-  const chat = await f.open();
-  f.summarize.mockResolvedValue("Recovered original decision");
-  f.answer((index) =>
-    index === 2
-      ? durableAnswer("", [
-          {
-            type: "toolCall",
-            id: "repair",
-            name: "memory_repair",
-            arguments: { id: 0, n: 1 },
-          },
-        ])
-      : durableAnswer("Recovery finished"),
-  );
-  await chat.runtime.prompt("Repair the degraded range", "prompt", [], true, ids.second);
-  const results = f.requests
-    .flatMap((request) => request.messages)
-    .filter((message) => message.role === "toolResult" && message.toolName === "memory_repair");
-  expect(results).toHaveLength(1);
-  expect(results[0]).toMatchObject({
-    role: "toolResult",
-    isError: false,
-    content: [{ type: "text", text: expect.stringContaining('"repaired":1') }],
-  });
-  expect(results[0]?.content).toContainEqual({
-    type: "text",
-    text: expect.stringContaining('"automaticRetry":false'),
-  });
-  // Three silent attempts degraded the range; the explicit repair made one call.
-  expect(f.summarize).toHaveBeenCalledTimes(MEMORY_SUMMARY_ATTEMPTS + 1);
-});
-
-it("keeps Global Cake Chat sendable after an idle memory failure with headroom and backfills it later", async () => {
-  const f = await fixture();
-  let model = "fixture/unavailable";
-  const summarize = vi.fn<NonNullable<CakeSessionRuntimeSetup["cakeChatMemory"]>["summarize"]>(
-    async ({ onModel }) => {
-      onModel?.(model);
-      if (model === "fixture/unavailable")
-        throw new Error("private credential and provider details");
-      return "Recovered the original decision";
+const withLegacyChat = async <T>(
+  directory: string,
+  models: ReturnType<typeof durableModels>["models"],
+  seed: (root: Awaited<ReturnType<Harness["root"]>>) => Promise<T>,
+) => {
+  await mkdir(directory, { recursive: true });
+  const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
+  const harness = await Harness.open(
+    storage,
+    {
+      models,
+      registry: createRegistry(),
+      settings: { compaction: { enabled: false } },
     },
+    BACKGROUND_CONTEXT,
   );
-  const scope = {
-    cakeChatMemory: {
-      preferences: () => ({ memoryViewBytes: 4_000, instructions: "" }),
-      summarize,
-    },
+  try {
+    const root = await harness.root(BACKGROUND_CONTEXT, {
+      agent: { model: { provider: "openai", modelId: "fixture" }, instructions: "Old chat" },
+    });
+    return await seed(root);
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+};
+
+const LegacyBlockerFixture = defineDoc<{
+  blocked?: {
+    resume: { task: number; input: number; reset: "limit" };
+    failure: { reason: string };
+    budget: number;
   };
-  const first = await f.open(undefined, undefined, scope);
-  const original = "IDLE_FAILURE_ORIGINAL ".repeat(100);
-  await first.runtime.prompt(original, "prompt", [], false, ids.first);
-  const notice = (await f.waitUsage(first.runtime, (usage) => Boolean(usage.cakeChatMemoryNotice)))
-    .cakeChatMemoryNotice;
-  // The user sees a short excerpt of the provider's message (7eee4ce85). It stays in this
-  // notice: never in the transcript, nor in anything sent to a model.
-  const excerpt = "private credential and provider details";
-  expect(notice).toEqual({ id: 0, n: 1, reason: "completion-failed", model, error: excerpt });
-  expect((await first.runtime.snapshot()).usage?.cakeChatMemoryPause).toBeUndefined();
-  await first.close();
-  const reopened = await f.open(undefined, undefined, scope);
-  const snapshot = await reopened.runtime.snapshot();
-  expect(snapshot.usage?.cakeChatMemoryNotice).toEqual(notice);
-  expect(snapshot.usage?.cakeChatMemoryPause).toBeUndefined();
-  expect(
-    JSON.stringify({
-      ...snapshot,
-      usage: { ...snapshot.usage, cakeChatMemoryNotice: undefined },
-    }),
-  ).not.toContain("private credential");
-  await reopened.runtime.assertMemoryReady?.();
-  expect(summarize).toHaveBeenCalledTimes(1); // No provider replay on boot/admission.
-  // The chat answers with the unsummarized original still in context.
-  await reopened.runtime.prompt("Next answer", "prompt", [], false, ids.second);
-  expect(f.requests).toHaveLength(2);
-  expect(JSON.stringify(f.requests[1]?.messages)).toContain(original);
-  model = "fixture/available";
-  await reopened.runtime.prompt("Backfill now", "prompt", [], false, ids.third);
-  await f.waitUsage(reopened.runtime, (usage) => !usage.cakeChatMemoryNotice);
-  expect(summarize.mock.calls.length).toBeGreaterThan(1);
-  expect(JSON.stringify([f.requests, summarize.mock.calls])).not.toContain("private credential");
+}>({
+  kind: "cake.chat-memory-blocker",
+  version: 2,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  checkpointWhen: () => false,
+  initial: () => ({}),
 });
 
 it.each([
-  "global retry",
-  "continue",
-  "stop",
-  "stop choice",
-  "stop active continuation",
-  "superseded",
-] as const)("reopens a required foreground blocker: %s", async (choice) => {
+  ["global", "continue"],
+  ["project", "continue"],
+  ["project", "stop"],
+  ["project", "stop choice"],
+  ["project", "stop active continuation"],
+  ["project", "superseded"],
+] as const)("reopens a legacy %s foreground blocker: %s", async (kind, choice) => {
   const f = await fixture();
-  const cutover = choice !== "global retry";
-  const openEngine = durableChatEngine.openDurableChatEngine;
-  let legacyEngine: Awaited<ReturnType<typeof openEngine>> | undefined;
-  vi.spyOn(durableChatEngine, "openDurableChatEngine").mockImplementationOnce(async (options) => {
-    legacyEngine = await openEngine(options);
-    return legacyEngine;
-  });
-  const started = Promise.withResolvers<AbortSignal>();
-  const foreground = Promise.withResolvers<void>();
-  const releaseForeground = Promise.withResolvers<void>();
-  let contextLimitTokens = 300_000;
-  let model = "fixture/offline";
-  const summaries: string[] = [];
-  const summaryModels: string[] = [];
-  const scope = {
-    cakeChatMemory: {
-      preferences: () => ({ memoryViewBytes: 4_000, contextLimitTokens, instructions: "" }),
-      summarize: async ({
-        signal,
-        onModel,
-        context,
-      }: Parameters<NonNullable<CakeSessionRuntimeSetup["cakeChatMemory"]>["summarize"]>[0]) => {
-        onModel?.(model);
-        summaryModels.push(model);
-        summaries.push(context);
-        if (summaries.length === 1) {
-          started.resolve(signal);
-          return new Promise<string>(() => undefined);
-        }
-        if (cutover && summaries.length === 2) {
-          foreground.resolve();
-          await releaseForeground.promise;
-        }
-        if (model === "fixture/offline") return "";
-        return "Recovered important prior history";
-      },
-    },
-  };
-  const first = await f.open(undefined, undefined, scope);
-  const original = "FOREGROUND_ORIGINAL ".repeat(800);
-  await first.runtime.prompt(original, "prompt", [], false, ids.first);
-  const signal = await started.promise;
-  const before = (await first.runtime.snapshot()).usage?.cakeChatContext;
-  if (!before) throw new Error("Missing context accounting");
-  contextLimitTokens = before.systemTokens + 1_000;
-  expect(contextLimitTokens).toBeLessThan(before.totalTokens);
+  const sessionId = kind === "global" ? CAKE_CHAT_SESSION_ID : projectChatSessionId(f.directory);
   const pending = "Original pending question, including Ω";
   const followUp = "Queued follow-up must not overtake the paused turn";
-  const expectFailure = expect(
-    first.runtime.prompt(pending, "prompt", [], false, ids.second),
-  ).rejects.toThrow("Chat is paused");
-  let waiting: Promise<unknown> | undefined;
-  if (cutover) {
-    await foreground.promise;
-    waiting = first.runtime
-      .prompt(followUp, "follow-up", [], false, ids.third)
-      .catch((error: unknown) => error);
-    try {
-      await f.waitSnapshot(first.runtime, (s) =>
-        s.parts.some((part) => part.kind === "text" && part.queuedInput !== undefined),
-      );
-    } finally {
-      releaseForeground.resolve();
-    }
-  }
-  await expectFailure;
-  expect(signal.aborted).toBe(true);
-  expect(f.requests).toHaveLength(1);
-  const failed = await first.runtime.snapshot();
-  expect(failed.usage?.cakeChatMemoryPause).toMatchObject({
-    failure: { reason: "empty-summary", model },
-    fit: { limitTokens: contextLimitTokens, recovery: { kind: "prune-drop" } },
-  });
-  expect(failed.usage?.cakeChatMemoryPause?.fit?.totalTokens).toBeGreaterThan(contextLimitTokens);
-  expect(failed.usage?.cakeChatContext?.lastSummary).toEqual(before.lastSummary);
-  expect(failed.usage?.cakeChatContext?.messageTokens).toBeGreaterThanOrEqual(before.messageTokens);
-  if (!legacyEngine) throw new Error("Missing isolated legacy engine");
-  const engine = legacyEngine;
-  const failedTask = await engine.root.commit(async (tx) => {
-    const live = await tx.doc(LiveDoc, engine.root.id);
-    const task = live.runFailure?.taskId;
-    // Reproduce the persisted state left when a newer queue start on e13e269eb
-    // had already cleared the failed run, while leaving the old blocker behind.
-    if (choice === "superseded") delete live.runFailure;
-    return task;
-  }, BACKGROUND_CONTEXT);
-  if (failedTask === undefined) throw new Error("Missing failed legacy run");
-  const originalId = entryOf(failed, pending);
   const originalTodo = "00000000-0000-4000-8000-000000000777";
-  if (choice === "continue")
-    await engine.root.commit(async (tx) => {
-      const doc = await tx.doc(TaskAttributionDoc, engine.root.id);
-      doc.inputs[originalId] = { todoId: originalTodo, pending: false };
-    }, BACKGROUND_CONTEXT);
-  await first.close();
-  if (cutover) {
-    expect(await waiting).toBeInstanceOf(TurnDetachedError);
-    const obsoleteSummarizer = vi.fn(async () => {
-      throw new Error("must not summarize");
-    });
-    const openProject = () =>
-      f.open(undefined, undefined, {
-        ...scope,
-        sessionId: projectChatSessionId(f.directory),
-        cakeChatMemory: { ...scope.cakeChatMemory, summarize: obsoleteSummarizer },
-      });
-    const reopened = await openProject();
-    const { runtime } = reopened;
-    const snapshot = await runtime.snapshot();
-    expect(snapshot.usage?.cakeChatMemoryPause).toBeUndefined();
-    expect(runtime.retryMemory).toBeUndefined();
-    expect(runtime.memoryHeal).toBeUndefined();
-    expect(snapshot.usage?.projectChatPausedTurn).toEqual(
-      choice === "superseded" ? undefined : { taskId: failedTask },
+  const { models } = durableModels(() => ({
+    ...durableAnswer(""),
+    stopReason: "error",
+    errorMessage: "Old blocked request",
+  }));
+  const { failedTask, originalId } = await withLegacyChat(f.sessionDir, models, async (root) => {
+    const input = await root.submit(
+      { type: "input", content: pending, requestId: ids.second },
+      BACKGROUND_CONTEXT,
     );
-    const decide = (action: "continue" | "stop") =>
-      runtime.resolveProjectChatRecovery!({ taskId: failedTask, action });
-    const queued = () => runtime.pendingMessages(true);
-    expect((await queued()).items.map(({ inputId }) => inputId)).toEqual([ids.third]);
-    expect(f.requests).toHaveLength(1);
-    contextLimitTokens = before.systemTokens + 3_000;
-    if (choice === "superseded") {
-      await expect(decide("continue")).rejects.toThrow("no longer available");
-      await runtime.sendQueuedMessageNow(ids.third);
-      await runtime.prompt(followUp, "follow-up", [], false, ids.third);
-      expect(f.requests).toHaveLength(2);
-    } else {
-      await expect(runtime.sendQueuedMessageNow(ids.third)).rejects.toThrow(
-        "paused Project Chat turn",
-      );
-      await expect(runtime.compactMemory?.()).rejects.toThrow("paused Project Chat turn");
-      if (choice === "stop" || choice === "stop choice") {
-        if (choice === "stop choice") await decide("stop");
-        else {
-          await runtime.abort();
-          await runtime.waitForStop?.();
-        }
-        await expect(decide("continue")).rejects.toThrow("no longer available");
-      } else {
-        const continuation = Promise.withResolvers<void>();
-        f.hold(true);
-        const partial = "Streaming the recovered checklist answer";
-        f.answer(() => {
-          continuation.resolve();
-          return durableAnswer(partial);
-        });
-        await decide("continue");
-        await continuation.promise;
-        if (choice === "continue")
-          await expect
-            .poll(async () =>
-              (await runtime.snapshot()).parts.find(
-                (part) => part.kind === "text" && part.text === partial,
-              ),
-            )
-            .toMatchObject({
-              status: "streaming",
-              taskFocus: { inputIds: [originalId], todoId: originalTodo, active: true },
-            });
-        const sent = JSON.stringify(f.requests.at(-1)?.messages);
-        expect(sent).toContain(pending);
-        expect(sent).not.toContain(followUp);
-        expect((await queued()).items).toHaveLength(1);
-        await expect(decide("continue")).rejects.toThrow("no longer available");
-        if (choice === "stop active continuation") {
-          await runtime.abort();
-          await runtime.waitForStop?.();
-        }
-      }
-      await reopened.close();
-      f.hold(false);
-      const recovered = "Answer to the same paused question";
-      const following = "Answer to the later follow-up";
-      const next = f.requests.length + 1;
-      f.answer((index) =>
-        durableAnswer(choice === "continue" && index === next ? recovered : following),
-      );
-      const again = await openProject();
-      if (choice !== "continue") {
-        expect((await again.runtime.snapshot()).queuePaused).toBe(true);
-        expect(f.requests).toHaveLength(next - 1);
-        await again.runtime.setQueuePaused(false);
-      }
-      await again.runtime.prompt(followUp, "follow-up", [], false, ids.third);
-      const settled = await again.runtime.snapshot();
-      expect(settled.usage?.projectChatPausedTurn).toBeUndefined();
-      expect(
-        settled.parts.filter(
-          (part) => part.kind === "text" && part.role === "user" && part.text === pending,
-        ),
-      ).toHaveLength(1);
-      expect(entryOf(settled, pending)).toBe(originalId);
-      const replies = settled.parts.flatMap((part) =>
-        part.kind === "text" &&
-        part.role === "assistant" &&
-        [recovered, following].includes(part.text)
-          ? [part.text]
-          : [],
-      );
-      expect(replies).toEqual(choice === "continue" ? [recovered, following] : [following]);
-      expect(f.requests).toHaveLength(next + (choice === "continue" ? 1 : 0));
+    expect((await input.wait(BACKGROUND_CONTEXT)).status).toBe("unanswered");
+    return root.commit(async (tx) => {
+      const live = await tx.doc(LiveDoc, root.id);
+      const task = live.runFailure?.taskId;
+      const placed = await tx.submission(input.id);
+      if (task === undefined || placed?.type !== "input" || placed.entry === undefined)
+        throw new Error("Missing original failed turn");
+      const originalId = String(placed.entry);
       if (choice === "continue") {
-        expect(JSON.stringify(f.requests[next - 1]?.messages)).not.toContain(followUp);
-        expect(settled.usage?.cakeChatContext?.lastSummary?.reason).toBe("topic-cutover");
+        const doc = await tx.doc(TaskAttributionDoc, root.id);
+        doc.inputs[originalId] = { todoId: originalTodo, pending: false };
       }
-      await again.close();
+      if (choice === "superseded") delete live.runFailure;
+      const held = await tx.doc(HeldQueueDoc, root.id);
+      const saved = await tx.doc(LegacyBlockerFixture, root.id);
+      saved.blocked = {
+        resume: { task, input: input.id, reset: "limit" },
+        failure: { reason: "empty-summary" },
+        budget: 4_000,
+      };
+      const waiting = await tx.createSubmission({
+        conversationId: root.id,
+        requestId: ids.third,
+        type: "input",
+        status: "queued",
+      });
+      held.items.push({ id: waiting.id, mode: "followUp", content: followUp });
+      held.paused = choice === "superseded";
+      return { failedTask: task, originalId };
+    }, BACKGROUND_CONTEXT);
+  });
+  const openProject = () => f.open(undefined, undefined, { sessionId });
+  const reopened = await openProject();
+  const { runtime } = reopened;
+  const snapshot = await runtime.snapshot();
+  expect(snapshot.usage?.projectChatPausedTurn).toEqual(
+    choice === "superseded" ? undefined : { taskId: failedTask },
+  );
+  const decide = (action: "continue" | "stop") =>
+    runtime.resolveProjectChatRecovery!({ taskId: failedTask, action });
+  const queued = () => runtime.pendingMessages(true);
+  expect((await queued()).items.map(({ inputId }) => inputId)).toEqual([ids.third]);
+  expect(f.requests).toHaveLength(0);
+  if (choice === "superseded") {
+    await expect(decide("continue")).rejects.toThrow("no longer available");
+    await runtime.sendQueuedMessageNow(ids.third);
+    await runtime.prompt(followUp, "follow-up", [], false, ids.third);
+    expect(f.requests).toHaveLength(1);
+  } else {
+    await expect(runtime.sendQueuedMessageNow(ids.third)).rejects.toThrow("paused Cake Chat turn");
+    await expect(runtime.compactMemory?.()).rejects.toThrow("paused Cake Chat turn");
+    if (choice === "stop" || choice === "stop choice") {
+      if (choice === "stop choice") await decide("stop");
+      else {
+        await runtime.abort();
+        await runtime.waitForStop?.();
+      }
+      await expect(decide("continue")).rejects.toThrow("no longer available");
+    } else {
+      const continuation = Promise.withResolvers<void>();
+      f.hold(true);
+      const partial = "Streaming the recovered checklist answer";
+      f.answer(() => {
+        continuation.resolve();
+        return durableAnswer(partial);
+      });
+      await decide("continue");
+      await continuation.promise;
+      if (choice === "continue")
+        await expect
+          .poll(async () =>
+            (await runtime.snapshot()).parts.find(
+              (part) => part.kind === "text" && part.text === partial,
+            ),
+          )
+          .toMatchObject({
+            status: "streaming",
+            taskFocus: { inputIds: [originalId], todoId: originalTodo, active: true },
+          });
+      const sent = JSON.stringify(f.requests.at(-1)?.messages);
+      expect(sent).toContain(pending);
+      expect(sent).not.toContain(followUp);
+      expect((await queued()).items).toHaveLength(1);
+      await expect(decide("continue")).rejects.toThrow("no longer available");
+      if (choice === "stop active continuation") {
+        await runtime.abort();
+        await runtime.waitForStop?.();
+      }
     }
     await reopened.close();
-    const storage = await openNodeSqliteStorage(runtime.sessionFile);
-    try {
-      const receipts = await storage.scanSubmissions(
-        { conversationId: ROOT_CONVERSATION_ID },
-        50,
-        undefined,
-        BACKGROUND_CONTEXT,
-      );
-      expect(receipts.items.filter(({ type }) => type === "continue")).toHaveLength(
-        choice === "continue" || choice === "stop active continuation" ? 1 : 0,
-      );
-      expect(receipts.items.filter(({ requestId }) => requestId === ids.second)).toEqual([
-        expect.objectContaining({ entry: Number(originalId) }),
-      ]);
-    } finally {
-      await storage.close(BACKGROUND_CONTEXT);
+    f.hold(false);
+    const recovered = "Answer to the same paused question";
+    const following = "Answer to the later follow-up";
+    const next = f.requests.length + 1;
+    f.answer((index) =>
+      durableAnswer(choice === "continue" && index === next ? recovered : following),
+    );
+    const again = await openProject();
+    if (choice !== "continue") {
+      expect((await again.runtime.snapshot()).queuePaused).toBe(true);
+      expect(f.requests).toHaveLength(next - 1);
+      await again.runtime.setQueuePaused(false);
     }
-    expect(obsoleteSummarizer).not.toHaveBeenCalled();
-    return;
+    await again.runtime.prompt(followUp, "follow-up", [], false, ids.third);
+    const settled = await again.runtime.snapshot();
+    expect(settled.usage?.projectChatPausedTurn).toBeUndefined();
+    expect(
+      settled.parts.filter(
+        (part) => part.kind === "text" && part.role === "user" && part.text === pending,
+      ),
+    ).toHaveLength(1);
+    expect(entryOf(settled, pending)).toBe(originalId);
+    const replies = settled.parts.flatMap((part) =>
+      part.kind === "text" &&
+      part.role === "assistant" &&
+      [recovered, following].includes(part.text)
+        ? [part.text]
+        : [],
+    );
+    expect(replies).toEqual(choice === "continue" ? [recovered, following] : [following]);
+    expect(f.requests).toHaveLength(next + (choice === "continue" ? 1 : 0));
+    if (choice === "continue") {
+      expect(JSON.stringify(f.requests[next - 1]?.messages)).not.toContain(followUp);
+      expect(settled.usage?.cakeChatContext?.lastSummary?.reason).toBe("topic-cutover");
+    }
+    await again.close();
   }
-  const reopened = await f.open(undefined, undefined, scope);
-  await reopened.runtime.retryMemory?.();
-  expect((await reopened.runtime.snapshot()).usage?.cakeChatMemoryPause?.failure.reason).toBe(
-    "empty-summary",
-  );
-  expect(f.requests).toHaveLength(1);
-  // The summarization model chosen in the banner is the live preference Retry reads.
-  model = "fixture/new-summarizer";
-  const attemptsBeforeRetry = summaryModels.length;
-  await reopened.runtime.retryMemory?.();
-  expect(summaryModels.slice(attemptsBeforeRetry)).toEqual(
-    expect.arrayContaining(["fixture/new-summarizer"]),
-  );
-  expect(new Set(summaryModels.slice(attemptsBeforeRetry))).toEqual(
-    new Set(["fixture/new-summarizer"]),
-  );
-  const result = await f.waitSnapshot(
-    reopened.runtime,
-    (snapshot) =>
-      !snapshot.streaming &&
-      snapshot.parts.filter((part) => part.kind === "text" && part.role === "assistant").length ===
-        2,
-  );
-  expect(result.usage?.cakeChatMemoryPause).toBeUndefined();
-  expect(result.usage?.cakeChatContext?.lastSummary?.reason).toBe("limit");
-  expect(
-    result.parts.filter(
-      (part) => part.kind === "text" && part.role === "user" && part.text === pending,
-    ),
-  ).toHaveLength(1);
-  expect(f.requests).toHaveLength(2);
-  expect(JSON.stringify(f.requests[1]?.messages)).toContain("Recovered important prior history");
-  expect(JSON.stringify(f.requests[1]?.messages)).toContain(pending);
+  await reopened.close();
+  const storage = await openNodeSqliteStorage(runtime.sessionFile);
+  try {
+    const receipts = await storage.scanSubmissions(
+      { conversationId: ROOT_CONVERSATION_ID },
+      50,
+      undefined,
+      BACKGROUND_CONTEXT,
+    );
+    expect(receipts.items.filter(({ type }) => type === "continue")).toHaveLength(
+      choice === "continue" || choice === "stop active continuation" ? 1 : 0,
+    );
+    expect(receipts.items.filter(({ requestId }) => requestId === ids.second)).toEqual([
+      expect.objectContaining({ entry: Number(originalId) }),
+    ]);
+  } finally {
+    await storage.close(BACKGROUND_CONTEXT);
+  }
 });
 
 async function storedRootEntries(database: string) {
@@ -2627,195 +2324,223 @@ async function storedRootEntries(database: string) {
   }
 }
 
-it.each(["advertised", "index-only", "unreadable", "manual reset"] as const)(
-  "cuts over existing Project Chat once with %s legacy summaries",
-  async (source) => {
-    const f = await fixture();
-    f.warmCache();
-    const readLeads = vi.spyOn(projectCutover, "readLegacyProjectLeads");
-    if (source === "unreadable")
-      readLeads.mockRejectedValueOnce(new Error("fixture legacy read failed"));
-    let legacyEngine:
-      | Awaited<ReturnType<typeof durableChatEngine.openDurableChatEngine>>
-      | undefined;
-    const openEngine = durableChatEngine.openDurableChatEngine;
-    vi.spyOn(durableChatEngine, "openDurableChatEngine").mockImplementationOnce(async (options) => {
-      const engine = await openEngine(options);
-      legacyEngine = engine;
-      return engine;
-    });
-    // Global Cake Chat is the production writer of the same legacy schema and handoff.
-    // Seed it in an isolated database, then open that database as an existing Project Chat.
-    const path = join(f.directory, "pre-topic-project");
-    let contextLimitTokens = 40_000;
-    const preferences = () => ({ memoryViewBytes: 2_400, instructions: "", contextLimitTokens });
-    const legacySummary = `Cinder routing leads for archive lookup. ${"summary-only wording ".repeat(22)}`;
-    const legacy = await f.open(undefined, undefined, {
-      sessionDir: path,
-      cakeChatMemory: { preferences, summarize: async () => legacySummary },
-    });
-    const original = `Old untagged Cinder port 4417. ${"Long original, not summary prose. ".repeat(130).trimEnd()}`;
-    const oldReply = "Exact old answer: Cinder port is 4417.";
-    f.answer(() => durableAnswer(oldReply));
-    await legacy.runtime.prompt(original, "prompt", []);
-    const entryId = entryOf(await legacy.runtime.snapshot(), original);
-    await legacy.runtime.prompt("File this Cinder handoff", "prompt", []);
-    await legacy.runtime.prompt("Finish the old Cinder notes", "prompt", []);
-    if (source === "index-only") {
-      if (!legacyEngine) throw new Error("Missing legacy engine");
-      expect((await legacyEngine.index(new AbortController().signal)).text).toContain(
-        "Cinder routing leads",
-      );
-    } else await legacy.runtime.compactMemory?.();
-    const database = legacy.runtime.sessionFile;
-    await legacy.close();
-    const before = await storedRootEntries(database);
-    const legacyNodes = before.filter(({ kind }) => kind === "cake.chat-memory-node/v1");
-    expect(legacyNodes.length).toBeGreaterThan(0);
-    expect(JSON.stringify(legacyNodes)).toContain("Cinder routing leads");
-
-    const sessionId = projectChatSessionId(f.directory);
-    const summarize = vi.fn(async () => {
-      throw new Error("must not run retired summary work");
-    });
-    const scope = { sessionId, sessionDir: path, cakeChatMemory: { preferences, summarize } };
-    const first = await f.open(undefined, undefined, scope);
+it.each([
+  ["global", "advertised"],
+  ["global", "index-only"],
+  ["global", "manual reset"],
+  ["project", "advertised"],
+  ["project", "unreadable"],
+] as const)("cuts over existing %s chat once with %s legacy data", async (kind, source) => {
+  const f = await fixture();
+  f.warmCache();
+  const readLeads = vi.spyOn(projectCutover, "readLegacyProjectLeads");
+  if (source === "unreadable")
+    readLeads.mockRejectedValueOnce(new Error("fixture legacy read failed"));
+  const path = join(f.directory, "pre-topic-chat");
+  const database = join(path, "coordinator.sqlite");
+  let contextLimitTokens = 40_000;
+  const cakeChatPreferences = () => ({ instructions: "", contextLimitTokens });
+  const legacySummary = `Cinder routing leads for archive lookup. ${"summary-only wording ".repeat(22)}`;
+  const original = `Old untagged Cinder port 4417. ${"Long original, not summary prose. ".repeat(130).trimEnd()}`;
+  const oldReply = "Exact old answer: Cinder port is 4417.";
+  const LegacyTreeFixture = defineDoc<{ parts: { id: number; n: number; entry: number }[] }>({
+    kind: "cake.chat-memory-state",
+    version: 6,
+    scope: "conversation",
+    history: "latest",
+    fork: "initial",
+    checkpointWhen: () => false,
+    initial: () => ({ parts: [] }),
+  });
+  const node = defineEntry<{ id: number; n: number; text: string }>("cake.chat-memory-node/v1");
+  const reset = defineEntry<{
+    memoryRanges: { id: number; n: number; fromEntryId: number; throughEntryId: number }[];
+  }>(ResetEntry.kind);
+  const { models } = durableModels((_request, index) =>
+    index === 1
+      ? durableAnswer("", [
+          { type: "toolCall", id: "old-lookup", name: "lookup", arguments: { port: 4417 } },
+        ])
+      : durableAnswer(oldReply),
+  );
+  const entryId = await withLegacyChat(path, models, async (root) => {
+    const accepted = await root.submit({ type: "input", content: original }, BACKGROUND_CONTEXT);
+    expect((await accepted.wait(BACKGROUND_CONTEXT)).status).toBe("done");
+    return root.commit(async (tx) => {
+      const input = await tx.submission(accepted.id);
+      if (input?.type !== "input" || input.entry === undefined)
+        throw new Error("Expected legacy input");
+      const state = await tx.doc(LegacyTreeFixture, root.id);
+      const stored = await tx.appendEntry(node, root.id, {
+        data: { id: 0, n: 2, text: legacySummary },
+      });
+      state.parts.push({ id: 0, n: 2, entry: stored.id });
+      if (source !== "index-only")
+        await tx.appendEntry(reset, root.id, {
+          head: "self",
+          data: {
+            memoryRanges: [{ id: 0, n: 2, fromEntryId: input.entry, throughEntryId: stored.id }],
+          },
+          model: [
+            {
+              role: "user",
+              content: `<chat>\n0+2|${legacySummary}\n</chat>\n\n<current-time>Backend clock (UTC): 2025-01-01T00:00:00.000Z</current-time>`,
+              timestamp: 1,
+            },
+          ],
+        });
+      return String(input.entry);
+    }, BACKGROUND_CONTEXT);
+  });
+  const before = await storedRootEntries(database);
+  const legacyNodes = before.filter(({ kind }) => kind === "cake.chat-memory-node/v1");
+  expect(legacyNodes).toHaveLength(1);
+  const tool = before.find(({ kind }) => kind === "pi.tool-result");
+  expect(tool).toBeDefined();
+  const sessionId = kind === "global" ? CAKE_CHAT_SESSION_ID : projectChatSessionId(f.directory);
+  const scope = { sessionId, sessionDir: path, cakeChatPreferences };
+  const first = await f.open(undefined, undefined, scope);
+  expect(readLeads).not.toHaveBeenCalled();
+  if (source === "advertised") {
+    contextLimitTokens = 1;
+    const requests = f.requests.length;
+    await expect(
+      first.runtime.prompt("This cannot fit", "prompt", [], false, ids.third),
+    ).rejects.toThrow(/system prompt/i);
+    expect(f.requests).toHaveLength(requests);
     expect(readLeads).not.toHaveBeenCalled();
-    if (source === "advertised") {
-      contextLimitTokens = 1;
-      const requests = f.requests.length;
-      await expect(
-        first.runtime.prompt("This cannot fit", "prompt", [], false, ids.third),
-      ).rejects.toThrow(/system prompt/i);
-      expect(f.requests).toHaveLength(requests);
-      expect(readLeads).not.toHaveBeenCalled();
-      contextLimitTokens = 40_000;
-    }
-    if (source === "manual reset") {
-      await first.runtime.compactMemory?.();
-      expect(readLeads).toHaveBeenCalledTimes(1);
-    }
-    const entered = Promise.withResolvers<void>();
-    const input = "Continue our Cinder routing discussion";
-    f.answer(() => {
-      entered.resolve();
-      return durableAnswer("Settled after reopen");
-    });
-    f.hold(true);
-    const detached = first.runtime
-      .prompt(input, "prompt", [], false, ids.first)
-      .catch((error: unknown) => error);
-    await entered.promise;
-    const firstRequest = f.requests.at(-1)!;
-    const leads = (messages: readonly Context["messages"][number][]) =>
-      messages.flatMap((message) =>
-        message.role === "user" && typeof message.content === "string"
-          ? [
-              ...message.content.matchAll(
-                /<legacy-project-recall>\n([^\n]*)\n<\/legacy-project-recall>/g,
-              ),
-            ].map((match) => match[1])
-          : [],
-      );
-    const capsule = leads(firstRequest.messages);
-    if (source === "unreadable") expect(capsule).toEqual([]);
-    else {
-      expect(capsule).toHaveLength(1);
-      const imported = JSON.parse(capsule[0]!);
-      expect(imported).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ text: expect.stringContaining("Cinder routing leads") }),
-        ]),
-      );
-      expect(imported.length).toBeLessThanOrEqual(4);
-      expect(imported.every(({ text }: { text: string }) => text.length <= 300)).toBe(true);
-    }
-    expect(JSON.stringify(firstRequest.messages)).not.toContain("<chat>\\n");
-    expect(getSystemMessageText(getCurrentSystemMessage(firstRequest.messages)!)).not.toMatch(
-      /\bzoom\b/i,
+    contextLimitTokens = 40_000;
+  }
+  if (source === "manual reset") {
+    await first.runtime.compactMemory?.();
+    expect(readLeads).toHaveBeenCalledTimes(1);
+  }
+  const entered = Promise.withResolvers<void>();
+  const input = "Continue our Cinder routing discussion";
+  f.answer(() => {
+    entered.resolve();
+    return durableAnswer("Settled after reopen");
+  });
+  f.hold(true);
+  const detached = first.runtime
+    .prompt(input, "prompt", [], false, ids.first)
+    .catch((error: unknown) => error);
+  await entered.promise;
+  const firstRequest = f.requests.at(-1)!;
+  const leads = (messages: readonly Context["messages"][number][]) =>
+    messages.flatMap((message) =>
+      message.role === "user" && typeof message.content === "string"
+        ? [
+            ...message.content.matchAll(
+              /<legacy-project-recall>\n([^\n]*)\n<\/legacy-project-recall>/g,
+            ),
+          ].map((match) => match[1])
+        : [],
     );
-    expect(topicDirectory(firstRequest.messages).flatMap(({ active }) => active ?? [])).toEqual([]);
-    await first.close();
-    expect(await detached).toBeInstanceOf(TurnDetachedError);
+  const capsule = leads(firstRequest.messages);
+  if (source === "unreadable") expect(capsule).toEqual([]);
+  else {
+    expect(capsule).toHaveLength(1);
+    const imported = JSON.parse(capsule[0]!);
+    expect(imported).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ text: expect.stringContaining("Cinder routing leads") }),
+      ]),
+    );
+    expect(imported.length).toBeLessThanOrEqual(4);
+    expect(imported.every(({ text }: { text: string }) => text.length <= 300)).toBe(true);
+  }
+  expect(JSON.stringify(firstRequest.messages)).not.toContain("<chat>\\n");
+  expect(getSystemMessageText(getCurrentSystemMessage(firstRequest.messages)!)).not.toMatch(
+    /\bzoom\b/i,
+  );
+  expect(topicDirectory(firstRequest.messages).flatMap(({ active }) => active ?? [])).toEqual([]);
+  await first.close();
+  expect(await detached).toBeInstanceOf(TurnDetachedError);
 
-    f.hold(false);
-    const reopened = await f.open(undefined, undefined, scope);
-    await reopened.runtime.prompt(input, "prompt", [], false, ids.first);
-    expect(leads(f.requests.at(-1)!.messages)).toEqual(capsule);
-    expect(readLeads).toHaveBeenCalledTimes(1);
-    expect((await reopened.runtime.snapshot()).usage?.cakeChatContext?.lastSummary?.reason).toBe(
-      source === "manual reset" ? "manual" : "topic-cutover",
-    );
-    await reopened.runtime.compactMemory?.();
-    const next = f.requests.length + 1;
-    f.answer((index) =>
-      index === next
-        ? durableAnswer("", [
-            {
-              type: "toolCall",
-              id: "old-search",
-              name: "archive_search",
-              arguments: { query: "Old untagged Cinder port 4417", role: "user" },
-            },
-            {
-              type: "toolCall",
-              id: "old-read",
-              name: "archive_read",
-              arguments: { entryId: Number(entryId) },
-            },
-            {
-              type: "toolCall",
-              id: "no-synthetic",
-              name: "archive_search",
-              arguments: { query: "summary-only wording", role: "user" },
-            },
-          ])
-        : durableAnswer("Verified in the original."),
-    );
-    await reopened.runtime.prompt("Verify the Cinder port in the original", "prompt", []);
-    const request = f.requests.at(-1)!;
-    expect(leads(request.messages)).toEqual([]);
-    const results = Object.fromEntries(
-      request.messages.flatMap((message) =>
-        message.role === "toolResult"
-          ? [
-              [
-                message.toolCallId,
-                JSON.parse(
-                  message.content
-                    .filter((block) => block.type === "text")
-                    .map((block) => block.text)
-                    .join(""),
-                ),
-              ],
-            ]
-          : [],
-      ),
-    );
-    expect(results["old-search"].matches).toEqual([
-      expect.objectContaining({
-        entryId: Number(entryId),
-        ref: messageReference(sessionId, entryId),
-      }),
-    ]);
-    expect(results["old-read"]).toMatchObject({
+  f.hold(false);
+  const reopened = await f.open(undefined, undefined, scope);
+  await reopened.runtime.prompt(input, "prompt", [], false, ids.first);
+  expect(leads(f.requests.at(-1)!.messages)).toEqual(capsule);
+  expect(readLeads).toHaveBeenCalledTimes(1);
+  expect((await reopened.runtime.snapshot()).usage?.cakeChatContext?.lastSummary?.reason).toBe(
+    source === "manual reset" ? "manual" : "topic-cutover",
+  );
+  await reopened.runtime.compactMemory?.();
+  const next = f.requests.length + 1;
+  f.answer((index) =>
+    index === next
+      ? durableAnswer("", [
+          {
+            type: "toolCall",
+            id: "old-search",
+            name: "archive_search",
+            arguments: { query: "Old untagged Cinder port 4417", role: "user" },
+          },
+          {
+            type: "toolCall",
+            id: "old-read",
+            name: "archive_read",
+            arguments: { entryId: Number(entryId) },
+          },
+          {
+            type: "toolCall",
+            id: "old-tool",
+            name: "archive_read",
+            arguments: { entryId: Number(tool?.id), section: "record" },
+          },
+          {
+            type: "toolCall",
+            id: "no-synthetic",
+            name: "archive_search",
+            arguments: { query: "summary-only wording", role: "user" },
+          },
+        ])
+      : durableAnswer("Verified in the original."),
+  );
+  await reopened.runtime.prompt("Verify the Cinder port in the original", "prompt", []);
+  const request = f.requests.at(-1)!;
+  expect(leads(request.messages)).toEqual([]);
+  const results = Object.fromEntries(
+    request.messages.flatMap((message) =>
+      message.role === "toolResult"
+        ? [
+            [
+              message.toolCallId,
+              JSON.parse(
+                message.content
+                  .filter((block) => block.type === "text")
+                  .map((block) => block.text)
+                  .join(""),
+              ),
+            ],
+          ]
+        : [],
+    ),
+  );
+  expect(results["old-search"].matches).toEqual([
+    expect.objectContaining({
       entryId: Number(entryId),
-      text: original.slice(0, 4_000),
-      nextOffset: 4_000,
-    });
-    expect(results["no-synthetic"].matches).toEqual([]);
-    await reopened.close();
-    const after = await storedRootEntries(database);
-    const originals = before.filter(({ kind }) =>
-      ["pi.user", "pi.assistant", "pi.tool-result"].includes(kind),
-    );
-    expect(after.filter(({ id }) => originals.some((entry) => entry.id === id))).toEqual(originals);
-    expect(after.filter(({ kind }) => kind === "cake.chat-memory-node/v1")).toEqual(legacyNodes);
-    expect(after.flatMap(({ model }) => leads(model ?? []))).toEqual(capsule);
-    expect(summarize).not.toHaveBeenCalled();
-    expect(readLeads).toHaveBeenCalledTimes(1);
-  },
-);
+      ref: messageReference(sessionId, entryId),
+    }),
+  ]);
+  expect(results["old-read"]).toMatchObject({
+    entryId: Number(entryId),
+    text: original.slice(0, 4_000),
+    nextOffset: 4_000,
+  });
+  expect(results["no-synthetic"].matches).toEqual([]);
+  expect(JSON.stringify(results["old-tool"])).toContain("old-lookup");
+  await reopened.close();
+  const after = await storedRootEntries(database);
+  const originals = before.filter(({ kind }) =>
+    ["pi.user", "pi.assistant", "pi.tool-result"].includes(kind),
+  );
+  expect(after.filter(({ id }) => originals.some((entry) => entry.id === id))).toEqual(originals);
+  expect(after.filter(({ kind }) => kind === "cake.chat-memory-node/v1")).toEqual(legacyNodes);
+  expect(after.flatMap(({ model }) => leads(model ?? []))).toEqual(capsule);
+  expect(readLeads).toHaveBeenCalledTimes(1);
+});
 
 it("uses production SQLite, existing credentials and exact originals across reopen", async () => {
   const f = await fixture();
@@ -2828,19 +2553,11 @@ it("uses production SQLite, existing credentials and exact originals across reop
   const offered = f.requests[0]?.messages.flatMap((message) =>
     message.role === "system" ? (message.toolsAdded ?? []) : [],
   );
-  const zoomParameters = offered?.find((tool) => tool.name === "zoom")?.parameters as
-    | { required?: string[]; properties?: Record<string, unknown> }
-    | undefined;
-  expect(zoomParameters?.required).toEqual(["id", "n"]);
-  expect(Object.keys(zoomParameters?.properties ?? {})).toEqual(["id", "n", "offset", "maxChars"]);
   expect(JSON.stringify(f.requests[0])).toContain(
     JSON.stringify(durableArchiveRecallInstructions(CAKE_CHAT_SESSION_ID)).slice(1, -1),
   );
   expect(offered?.map((tool) => tool.name)).toEqual([
     "cake",
-    "zoom",
-    "memory_repair",
-    "date",
     "archive_search",
     "archive_read",
     "read",
@@ -2848,6 +2565,12 @@ it("uses production SQLite, existing credentials and exact originals across reop
     // Global Cake Chat offers guarded non-project edit/write; Project Chat does not.
     "edit",
     "write",
+    "topics_list",
+    "topic_set_state",
+    "topic_sessions",
+    "topic_history",
+    "topics_search",
+    "topic_link",
     "mcp",
   ]);
   expect(
@@ -2855,6 +2578,7 @@ it("uses production SQLite, existing credentials and exact originals across reop
       (part) => part.kind === "text" && part.role === "user" && part.renderAs === "markdown",
     ),
   ).toBe(true);
+  const originalEntry = Number(entryOf(await first.runtime.snapshot(), original));
   const liveSummary = await f.serviceRuntime.runPromise(f.service.catalogEntry(f.sessionDir));
   const livePreview = await f.serviceRuntime.runPromise(
     f.service.inspect(f.sessionDir, CAKE_CHAT_SESSION_ID),
@@ -2874,13 +2598,19 @@ it("uses production SQLite, existing credentials and exact originals across reop
   f.answer((index) =>
     index === before + 1
       ? durableAnswer("", [
-          { type: "toolCall", id: "zoom-original", name: "zoom", arguments: { id: 1, n: 1 } },
+          {
+            type: "toolCall",
+            id: "read-original",
+            name: "archive_read",
+            arguments: { entryId: originalEntry },
+          },
         ])
       : durableAnswer("Done"),
   );
   const second = await f.open();
   await second.runtime.prompt("Remember this", "prompt", [], true, ids.first);
   expect(f.requests).toHaveLength(before);
+  await second.runtime.compact();
   await second.runtime.prompt("Open the exact original", "prompt", [], false, ids.second);
   expect(JSON.stringify(f.requests[before])).not.toContain(original);
   expect(JSON.stringify(f.requests[before + 1])).toContain(original);
@@ -2889,85 +2619,6 @@ it("uses production SQLite, existing credentials and exact originals across reop
   expect(
     snapshot.parts.filter((part) => part.kind === "text" && part.role === "user"),
   ).toHaveLength(2);
-});
-
-it("retrieves a large dialogue original to its tail across bounded Zoom pages through the SDK loop", async () => {
-  const f = await fixture();
-  // Exceeds both SDK output limits; control characters also exercise JSON expansion.
-  const original = `HEAD_MARK\n${"\u0000".repeat(9_000)}${"\n界😀".repeat(12_000)}\nTAIL_MARK`;
-  expect(Buffer.byteLength(original)).toBeGreaterThan(50 * 1024);
-  expect(original.split("\n").length).toBeGreaterThan(2_000);
-  f.answer(() => durableAnswer(original));
-  const first = await f.open();
-  await first.runtime.prompt("Keep this original", "prompt", [], false, ids.first);
-  await first.close();
-  const before = f.requests.length;
-  const Page = Schema.Struct({
-    id: Schema.Number,
-    n: Schema.Number,
-    entryId: Schema.Number,
-    text: Schema.String,
-    offset: Schema.Number,
-    totalChars: Schema.Number,
-    nextOffset: Schema.NullOr(Schema.Number),
-  });
-  const pages: Array<Schema.Schema.Type<typeof Page>> = [];
-  const outputs: string[] = [];
-  f.answer((index) => {
-    let offset = 0;
-    if (index > before + 1) {
-      const result = f.requests
-        .at(-1)
-        ?.messages.findLast(
-          (message) => message.role === "toolResult" && message.toolName === "zoom",
-        );
-      if (result?.role !== "toolResult") throw new Error("Missing SDK Zoom result");
-      const output = result.content
-        .flatMap((block) => (block.type === "text" ? [block.text] : []))
-        .join("");
-      outputs.push(output);
-      const page = Schema.decodeUnknownSync(Page)(JSON.parse(output));
-      pages.push(page);
-      if (page.nextOffset === null || pages.length > 30) return durableAnswer("Read the tail");
-      offset = page.nextOffset;
-    }
-    return durableAnswer("", [
-      {
-        type: "toolCall",
-        id: `zoom-page-${pages.length}`,
-        name: "zoom",
-        arguments: { id: 1, n: 1, offset },
-      },
-    ]);
-  });
-  const reopened = await f.open();
-  await reopened.runtime.prompt(
-    "Retrieve the complete saved original",
-    "prompt",
-    [],
-    false,
-    ids.second,
-  );
-  expect(JSON.stringify(f.requests[before])).not.toContain("TAIL_MARK");
-  expect(pages.length).toBeGreaterThan(1);
-  expect(pages.at(-1)?.nextOffset).toBeNull();
-  expect(pages.at(-1)?.text).toContain("TAIL_MARK");
-  const combined = pages.map((page) => page.text).join("");
-  expect(combined.slice(combined.indexOf("talk: ") + 6)).toBe(original);
-  for (const [index, page] of pages.entries()) {
-    expect(page).toMatchObject({
-      id: 1,
-      n: 1,
-      entryId: pages[0]?.entryId,
-      totalChars: combined.length,
-    });
-    expect(page.offset).toBe(index === 0 ? 0 : pages[index - 1]?.nextOffset);
-    expect(page.text.length).toBeLessThanOrEqual(8_000);
-  }
-  for (const output of outputs) {
-    expect(Buffer.byteLength(output)).toBeLessThan(50 * 1024);
-    expect(output.split("\n").length).toBeLessThan(2_000);
-  }
 });
 
 it.each(["global", "project"])(
@@ -3253,44 +2904,6 @@ it("cancels only queued inputs and warm-cache steering continues without a fresh
   await expect(runtime.removeQueuedMessage(`queued-${ids.third}`)).rejects.toThrow();
 });
 
-it("closing during slow summarization preserves the accepted request checkpoint for restart", async () => {
-  const f = await fixture();
-  const summaryStarted = Deferred.makeUnsafe<void>();
-  const blocked = Deferred.makeUnsafe<string>();
-  f.summarize.mockImplementation(({ signal }) => {
-    Effect.runSync(Deferred.succeed(summaryStarted, undefined));
-    return Effect.runPromise(Deferred.await(blocked), { signal });
-  });
-  const first = await f.open();
-  await first.runtime.prompt("LARGE_ORIGINAL ".repeat(100), "prompt", [], false, ids.first);
-  const pending = first.runtime
-    .prompt("Accepted before slow preparation", "prompt", [], false, ids.second)
-    .catch((error: unknown) => error);
-  await Effect.runPromise(Deferred.await(summaryStarted));
-  await f.waitSnapshot(first.runtime, (snapshot) =>
-    snapshot.parts.some(
-      (part) => part.kind === "text" && part.text === "Accepted before slow preparation",
-    ),
-  );
-  await first.close();
-  await pending;
-  f.summarize.mockResolvedValue("user: large original retained; zoom for exact detail");
-  const second = await f.open();
-  const settled = await f.waitSnapshot(
-    second.runtime,
-    (snapshot) =>
-      !snapshot.streaming &&
-      snapshot.parts.filter((part) => part.kind === "text" && part.role === "assistant").length ===
-        2,
-  );
-  expect(
-    settled.parts.filter(
-      (part) => part.kind === "text" && part.text === "Accepted before slow preparation",
-    ),
-  ).toHaveLength(1);
-  expect(f.requests).toHaveLength(2);
-});
-
 it("does not replay a session-creation mutation interrupted after its external side effect", async () => {
   const f = await fixture();
   const invoked = Deferred.makeUnsafe<void>();
@@ -3386,13 +2999,7 @@ it("forks a side chat from Cake Chat's exact provider context and leaves Cake Ch
   const { runtime } = await f.open();
   await runtime.prompt("First question", "prompt", [], false, ids.first);
   await runtime.prompt("Second question", "prompt", [], false, ids.second);
-  // Finish the parent's background summaries before comparing its complete usage
-  // and summary count on either side of the fork.
-  await vi.waitFor(async () =>
-    expect((await runtime.snapshot()).usage?.cakeChatContext?.memoryProgress).toBeUndefined(),
-  );
   const before = await runtime.snapshot();
-  const summaries = f.summarize.mock.calls.length;
 
   // Anchored at a user message whose reply needed a tool round: the fork lands on the
   // completed reply, never on a dangling tool call.
@@ -3445,14 +3052,12 @@ it("forks a side chat from Cake Chat's exact provider context and leaves Cake Ch
   expect(after.parts).toEqual(before.parts);
   expect(after.usage).toEqual(before.usage);
   expect(await runtime.pendingMessages()).toEqual({ items: [] });
-  expect(f.summarize.mock.calls.length).toBe(summaries);
   await runtime.prompt("Third question", "prompt", [], false, ids.third);
   const next = JSON.stringify(f.requests[4]);
   expect(next).toContain("Second answer");
   expect(next).not.toContain("Side question");
   expect(next).not.toContain("Side answer");
   expect(next).not.toContain("<cake-side-chat>");
-  expect(JSON.stringify(f.summarize.mock.calls)).not.toContain("Side answer");
   expect(sideTextParts((await side.runtime.snapshot()).parts).own).toHaveLength(2);
 });
 
@@ -3604,14 +3209,12 @@ it.each(["global", "project"] as const)(
               name: "cake",
               arguments: { command: "sessions.list", input: {} },
             },
-            scope === "global"
-              ? { type: "toolCall", id: "recall", name: "zoom", arguments: { id: 0, n: 1 } }
-              : {
-                  type: "toolCall",
-                  id: "recall",
-                  name: "archive_search",
-                  arguments: { query: "Seed original evidence" },
-                },
+            {
+              type: "toolCall",
+              id: "recall",
+              name: "archive_search",
+              arguments: { query: "Seed original evidence" },
+            },
           ])
         : durableAnswer("Done"),
     );
@@ -3687,6 +3290,131 @@ const fixtureCakeTurnId = (messages: Context["messages"]) => {
   if (!id) throw new Error("Provider did not receive the exact Cake turn ID");
   return id;
 };
+
+it("recalls Global Cake Chat topics chronologically after reset and restart without reading Project Chat", async () => {
+  const f = await fixture();
+  f.warmCache();
+  const respondTo = (
+    reply: string,
+    metadata: { newTopic?: boolean; topicTitle?: string; recallTopicId?: string },
+  ) =>
+    f.answer((index) =>
+      durableAnswer(
+        `<cake-todo>${JSON.stringify({ turnId: fixtureCakeTurnId(f.requests[index - 1]!.messages), todoId: null, ...metadata })}</cake-todo>${reply}`,
+      ),
+    );
+  const projectId = projectChatSessionId(f.directory);
+  const project = await f.open(undefined, undefined, {
+    sessionId: projectId,
+    sessionDir: join(f.directory, "private-project"),
+  });
+  respondTo("Private heliotrope decision", { newTopic: true, topicTitle: "Private heliotrope" });
+  await project.runtime.prompt("Private heliotrope input", "prompt", []);
+  const projectRef = messageReference(
+    projectId,
+    entryOf(await project.runtime.snapshot(), "Private heliotrope input"),
+  );
+  await project.close();
+
+  const global = await f.open();
+  respondTo("Initial cobalt port is 4417", { newTopic: true, topicTitle: "Cobalt routing" });
+  await global.runtime.prompt("Check the cobalt port", "prompt", []);
+  const topicId = `topic-${entryOf(await global.runtime.snapshot(), "Check the cobalt port")}`;
+  respondTo("Correction: use 5518", {});
+  await global.runtime.prompt("Check the newer config", "prompt", []);
+  respondTo("A different subject", { newTopic: true, topicTitle: "Interface layout" });
+  await global.runtime.prompt("Arrange the toolbar", "prompt", []);
+  respondTo("Use the corrected value", {
+    newTopic: true,
+    topicTitle: "Cobalt routing follow-up",
+    recallTopicId: topicId,
+  });
+  await global.runtime.prompt("Return to cobalt", "prompt", []);
+  const before = await global.runtime.snapshot();
+  expect(before.parts).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ text: "Check the cobalt port", topicTitle: "Cobalt routing" }),
+    ]),
+  );
+  const requestCount = f.requests.length;
+  expect(
+    JSON.stringify(await global.runtime.inspectSession?.({ kind: "context-outline" })),
+  ).toContain("Topic recall");
+  await global.runtime.compact();
+  expect(f.requests).toHaveLength(requestCount);
+  expect((await global.runtime.snapshot()).usage?.cakeChatContext?.lastSummary?.reason).toBe(
+    "manual",
+  );
+  await global.close();
+
+  const reopened = await f.open();
+  const next = f.requests.length + 1;
+  f.answer((index) =>
+    index === next
+      ? durableAnswer("", [
+          {
+            type: "toolCall",
+            id: "ranked",
+            name: "topics_search",
+            arguments: { query: "cobalt", topicId },
+          },
+          { type: "toolCall", id: "ordered", name: "topic_history", arguments: { topicId } },
+          {
+            type: "toolCall",
+            id: "private",
+            name: "topics_search",
+            arguments: { query: "heliotrope" },
+          },
+          {
+            type: "toolCall",
+            id: "foreign-link",
+            name: "topic_link",
+            arguments: { topicId, ref: projectRef },
+          },
+        ])
+      : durableAnswer("Verified against the newer original."),
+  );
+  await reopened.runtime.prompt("Find the latest routing decision", "prompt", []);
+  const results = Object.fromEntries(
+    f.requests
+      .at(-1)!
+      .messages.flatMap((message) =>
+        message.role === "toolResult" ? [[message.toolCallId, message]] : [],
+      ),
+  );
+  const payload = (id: string) =>
+    JSON.parse(
+      results[id]!.content.map((block) => (block.type === "text" ? block.text : "")).join(""),
+    );
+  expect(payload("ranked").passages).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        sessionId: CAKE_CHAT_SESSION_ID,
+        text: "Initial cobalt port is 4417",
+      }),
+    ]),
+  );
+  expect(payload("ordered").passages.map(({ text }: { text: string }) => text)).toEqual([
+    "Check the cobalt port",
+    "Initial cobalt port is 4417",
+    "Check the newer config",
+    "Correction: use 5518",
+    "Return to cobalt",
+    "Use the corrected value",
+  ]);
+  expect(payload("private").passages).toEqual([]);
+  expect(results["foreign-link"]?.isError).toBe(true);
+  expect(JSON.stringify(f.requests.slice(requestCount))).not.toContain("Private heliotrope");
+  expect(
+    topicDirectory(f.requests[next - 1]!.messages)
+      .flatMap(({ active }) => active ?? [])
+      .map(({ id }) => id)
+      .filter((id) => id === topicId),
+  ).toHaveLength(1);
+  await reopened.close();
+  const stored = await storedRootEntries(join(f.sessionDir, "coordinator.sqlite"));
+  expect(stored.some(({ kind }) => kind === "cake.chat-memory-node/v1")).toBe(false);
+});
 
 it("browses attributed and explicitly linked topic originals without requests, index writes or transcript changes", async () => {
   const f = await fixture();
@@ -3863,9 +3591,6 @@ it("keeps the Project Chat topic directory append-only between resets and recall
       ),
   );
   let externalAccessible = true;
-  const summarize = vi.fn(async () => {
-    throw new Error("Project Chat never summarizes");
-  });
   let limit = 40_000;
   const scope = {
     sessionId: projectChatSessionId(f.directory),
@@ -3875,10 +3600,7 @@ it("keeps the Project Chat topic directory append-only between resets and recall
         sessions.filter((id) => id === externalId && externalAccessible),
       read,
     },
-    cakeChatMemory: {
-      preferences: () => ({ instructions: "", memoryViewBytes: 1_200, contextLimitTokens: limit }),
-      summarize,
-    },
+    cakeChatPreferences: () => ({ instructions: "", contextLimitTokens: limit }),
   };
   let chat = await f.open(undefined, undefined, scope);
   const prefix = (fields: object, text: string) =>
@@ -4176,7 +3898,7 @@ it("keeps the Project Chat topic directory append-only between resets and recall
   );
   await side.runtime.prompt("Try the parent topic tool", "prompt", []);
   const sideRequest = JSON.stringify(f.requests.at(-1)?.messages);
-  expect(sideRequest).toContain("only available in its owning Project Chat");
+  expect(sideRequest).toContain("only available in its owning chat");
   expect(sideRequest).not.toContain(externalRef);
   await side.close();
 
@@ -4213,7 +3935,6 @@ it("keeps the Project Chat topic directory append-only between resets and recall
   expect(JSON.parse(another["list-other"] ?? "").topics).toEqual([]);
   expect(JSON.parse(another["search-other"] ?? "").passages).toEqual([]);
   await chat.close();
-  expect(summarize).not.toHaveBeenCalled();
   const freshStorage = await openNodeSqliteStorage(chat.runtime.sessionFile);
   try {
     expect(
@@ -4248,10 +3969,7 @@ it("shows all 50 active topics without a lookup and recovers partial coverage ac
   const scope = {
     sessionId: projectChatSessionId(f.directory),
     sessionDir: join(f.directory, "topic-directory"),
-    cakeChatMemory: {
-      preferences: () => ({ instructions: "", memoryViewBytes: 1_200, contextLimitTokens: limit }),
-      summarize: async () => "Earlier subjects remain accessible in originals.",
-    },
+    cakeChatPreferences: () => ({ instructions: "", contextLimitTokens: limit }),
   };
   let chat = await f.open(undefined, undefined, scope);
   let { runtime } = chat;

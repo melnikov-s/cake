@@ -32,7 +32,7 @@ export type ExplicitCakeModelSelection = typeof ExplicitCakeModelSelection.Type;
 export type CakeModelSelection = typeof CakeModelSelection.Type;
 
 /**
- * A stored Cake Chat model setting (Subagent default model, Summarization model). Each
+ * A stored Cake Chat model choice. Each
  * setting has its own unstored default source.
  * - default: the configured default model preset.
  * - inherit: Cake Chat's current model, thinking level, and Fast mode.

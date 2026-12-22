@@ -6,7 +6,6 @@ import {
   type AutomationRecordSnapshot,
 } from "../../../src/services/automations/AutomationRecords";
 import { AutomationConfiguration } from "../../../src/services/automations/AutomationConfiguration";
-import { OptMemory } from "../../../src/services/opt-memory/OptMemory";
 
 const empty: AutomationRecordSnapshot = {
   revision: 0,
@@ -31,7 +30,6 @@ export const unusedAutomationEndpointCapabilities = Layer.mergeAll(
     snapshot: () => empty,
     changes: () => Stream.concat(Stream.succeed(empty), Stream.never),
   }),
-  Layer.mock(OptMemory, {}),
   Layer.succeed(AutomationConfiguration, { homeDirectory: "/home/test" }),
   Layer.succeed(FileSystem.FileSystem, FileSystem.makeNoop({})),
   Path.layer,

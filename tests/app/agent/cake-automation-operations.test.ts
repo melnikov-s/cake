@@ -17,8 +17,6 @@ import { createAutomationOperations } from "../../../src/domain/automations/cake
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { projectCakeOperations } from "../../../src/layers/AgentOperations";
 import { makePiCallbackExecutor } from "../../../src/services/pi/PiCallbackAdapter";
-import { makeOptMemoryLive } from "../../../src/services/opt-memory/OptMemoryLive";
-import { OptMemory } from "../../../src/services/opt-memory/OptMemory";
 import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage";
 import { toJsonValue } from "../../../src/utils/to-json-value";
 import { AttachmentUploads } from "../../../src/services/filesystem/AttachmentUploads";
@@ -229,7 +227,6 @@ describe("automation Cake tools parity", () => {
               "session.info",
               "session.set-model",
               "models.list",
-              "memory.write",
               "sessions.create",
             ]),
           );
@@ -490,77 +487,6 @@ describe("automation Cake tools parity", () => {
               .details,
           ).toMatchObject({ total: 0 });
         }).pipe(Effect.provide(f.context));
-      }),
-  );
-
-  it.effect(
-    "derives the caller's memory identity and write provenance instead of trusting supplied session IDs",
-    () =>
-      Effect.gen(function* () {
-        const f = yield* automationFixture();
-        const directory = yield* Effect.acquireRelease(
-          Effect.promise(() => mkdtemp(join(tmpdir(), "cake-automation-tools-"))),
-          (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
-        );
-        const memoryContext = yield* Layer.build(
-          makeOptMemoryLive(directory, { summarize: async () => "A note summary" }),
-        );
-        const context = Context.merge(f.context, memoryContext);
-        yield* Effect.gen(function* () {
-          const a = yield* definitions.create({
-            definition: automationDefinition({ overlap: "parallel" }),
-            initialState: "active",
-          });
-          const other = yield* definitions.create({
-            definition: automationDefinition(),
-            initialState: "active",
-          });
-          yield* runs.trigger(a.id);
-          const started = yield* Queue.take(f.started);
-          const gateway = f.captured[0]?.automationControl;
-          expect(gateway).toBeDefined();
-          if (!gateway) return;
-          const registry = new CakeOperationRegistry(
-            createAutomationOperations(gateway, true, false),
-          );
-          const written = yield* invoke(registry, "memory.write", {
-            text: "Remember this deployment choice.",
-          });
-          expect(written.details).toMatchObject({
-            ok: true,
-            result: { sourceId: expect.any(String) },
-          });
-          const invalid = yield* invoke(registry, "memory.write", {
-            text: "Wrong owner",
-            memoryId: other.memoryId,
-            sourceSessionId: "forged",
-          }).pipe(Effect.result);
-          expect(invalid._tag).toBe("Failure");
-          const memory = yield* OptMemory;
-          const shared = yield* memory.read({ memoryId: a.memoryId });
-          expect(shared.sourceCount).toBe(1);
-          expect(shared.lines[0]?.text).toContain(started.sessionId);
-          expect((yield* memory.read({ memoryId: other.memoryId })).sourceCount).toBe(0);
-          yield* runs.trigger(a.id);
-          const second = yield* Queue.take(f.started);
-          const secondGateway = f.captured[1]?.automationControl;
-          expect(secondGateway).toBeDefined();
-          if (secondGateway) {
-            const secondRegistry = new CakeOperationRegistry(
-              createAutomationOperations(secondGateway, true, false),
-            );
-            const refreshed = yield* invoke(secondRegistry, "memory.read", {});
-            expect(JSON.stringify(refreshed.details)).toContain("Remember this deployment choice.");
-            const original = yield* invoke(secondRegistry, "memory.zoom", {
-              range: { id: 0, n: 1 },
-            });
-            expect(original.details).toMatchObject({
-              result: { _tag: "Original", text: "Remember this deployment choice." },
-            });
-          }
-          yield* finish(f, started.sessionId);
-          yield* finish(f, second.sessionId);
-        }).pipe(Effect.provide(context));
       }),
   );
 });

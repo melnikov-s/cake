@@ -53,7 +53,7 @@ describe("Global instructions workflow", () => {
     let state = {
       ...defaultApplicationState(),
       globalCustomInstructions: "Latest writing guidance",
-      cakeChatPreferences: { memoryViewBytes: 8000, instructions: "Existing durable guidance" },
+      cakeChatPreferences: { instructions: "Existing durable guidance" },
     };
     let revision = 0;
     const save = vi.fn<Client["workspaces"]["setSessionInstructions"]>(

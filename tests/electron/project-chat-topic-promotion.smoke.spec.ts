@@ -86,8 +86,6 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
           ...fixtureDefaultPreset(),
           cakeChatPreferences: {
             instructions: "",
-            memoryViewBytes: 40_000,
-            summarizationModel: { source: "inherit" },
           },
           projects: [
             {

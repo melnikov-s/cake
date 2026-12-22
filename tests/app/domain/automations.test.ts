@@ -543,7 +543,6 @@ describe("automation lifecycle and execution", () => {
         const b = yield* definitions
           .create({ definition: automationDefinition(), initialState: "paused" })
           .pipe(Effect.provide(f.context));
-        expect(a.memoryId).not.toBe(b.memoryId);
         expect(a.definition).toEqual(automationDefinition());
         expect(b.state._tag).toBe("paused");
         expect((yield* Ref.get(f.persisted)).automations).toHaveLength(2);
@@ -835,7 +834,6 @@ describe("automation lifecycle and execution", () => {
           yield* f.complete(started.sessionId);
           yield* waitForSettlement(f, started.sessionId);
           expect((yield* definitions.lookup(a.id)).state._tag).toBe("archived");
-          expect((yield* definitions.lookup(a.id)).memoryId).toBe(a.memoryId);
           expect(
             f.records.snapshot().occurrences.find((item) => item.id === queued.occurrenceId)
               ?.disposition._tag,

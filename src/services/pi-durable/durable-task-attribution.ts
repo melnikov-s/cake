@@ -440,7 +440,7 @@ export async function prepareTaskAttribution(options: {
             // A promotion tool can run before any prose. Preserve an explicit
             // new-topic boundary from that tool-calling round as well.
             const toolTopic =
-              options.projectChat &&
+              options.topicMemory &&
               event.type === "done" &&
               event.message.stopReason === "toolUse" &&
               validTodo &&

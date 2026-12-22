@@ -113,7 +113,6 @@ import { makeAutomationStorageLive } from "../services/storage/AutomationStorage
 import { AutomationRecords } from "../services/automations/AutomationRecords";
 import { AutomationConfiguration } from "../services/automations/AutomationConfiguration";
 import { AutomationEvents } from "../services/automations/AutomationEvents";
-import { makeAutomationMemoryLive } from "../layers/AutomationMemoryLive";
 import * as automationWorker from "../domain/automations/automationWorker";
 import { openGitHubWebhookListener } from "../services/automations/GitHubWebhookListener";
 
@@ -256,7 +255,6 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
       PlatformLive,
       StorageLive,
       PiLive,
-      makeAutomationMemoryLive(paths.state).pipe(Layer.provide(Layer.merge(PiLive, StorageLive))),
       ClientStateLive,
       WidgetRunGateLive,
       ArtifactRuntimeLive.pipe(

@@ -1,3 +1,4 @@
+import { summaryReasonText } from "../lib/context-reset-text";
 import { useEffect, useRef } from "react";
 import { observer } from "r-state-tree/react";
 import type { ContextInspectorStore } from "../stores/ContextInspectorStore";
@@ -10,8 +11,6 @@ import { Button } from "./ui/button";
 import { LoadingSpinner } from "./ui/loading-state";
 import { ContextUsageButton } from "./ui/context-usage-button";
 import { formatEstimatedContextTokens } from "../lib/context-token-estimate";
-import { summaryReasonText } from "../lib/memory-status-text";
-import { ContextMemoryStatus } from "./context-memory-status";
 import { ContextTopicBrowser } from "./context-topic-browser";
 import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
 
@@ -29,7 +28,6 @@ export const ContextInspector = observer(function ContextInspector({
   const summary = status?.lastSummary;
   const topicMemory = store.usesTopicMemory;
   const showOutline = !topicMemory || store.view === "context";
-  const resetLabel = topicMemory ? "Reset context" : "Compact now";
   const statistics: [string, string][] = status
     ? [
         ["Active", status.totalTokens.toLocaleString()],
@@ -53,14 +51,14 @@ export const ContextInspector = observer(function ContextInspector({
   if (summary) {
     statistics.push(
       [
-        topicMemory ? "Last context reset" : "Last memory update",
+        "Last context reset",
         new Date(summary.completedAt).toLocaleString(undefined, {
           dateStyle: "short",
           timeStyle: "short",
         }),
       ],
       [
-        topicMemory ? "Context change" : "Memory change",
+        "Context change",
         `${summary.beforeTokens.toLocaleString()} → ${summary.afterTokens.toLocaleString()}`,
       ],
       ["Update reason", summaryReasonText[summary.reason][0]],
@@ -124,14 +122,14 @@ export const ContextInspector = observer(function ContextInspector({
                 )}
               </div>
               <div className="flex items-center gap-1">
-                {store.supportsCompaction && (
+                {store.usesTopicMemory && (
                   <Button
                     variant="outline"
                     size="sm"
                     disabled={!store.canCompact}
                     onClick={() => void store.compact()}
                   >
-                    {store.compacting ? (topicMemory ? "Resetting…" : "Compacting…") : resetLabel}
+                    {store.compacting ? "Resetting…" : "Reset context"}
                   </Button>
                 )}
                 <IconButton
@@ -176,9 +174,7 @@ export const ContextInspector = observer(function ContextInspector({
               className="min-h-0 space-y-3 overflow-auto px-4 py-3"
               key={showOutline ? (store.loading ? "loading" : "context") : "topics"}
             >
-              {store.compacting && (
-                <LoadingSpinner label={topicMemory ? "Resetting context" : "Compacting memory"} />
-              )}
+              {store.compacting && <LoadingSpinner label="Resetting context" />}
               {store.compactionError && (
                 <Callout variant="error" role="alert">
                   {store.compactionError}
@@ -186,7 +182,7 @@ export const ContextInspector = observer(function ContextInspector({
               )}
               {store.compactionComplete && (
                 <p role="status" className="px-1 text-xs font-medium text-muted-foreground">
-                  {topicMemory ? "Context reset." : "Compaction complete."}
+                  Context reset.
                 </p>
               )}
               {!showOutline && <ContextTopicBrowser store={store.topicBrowser} />}
@@ -226,20 +222,12 @@ export const ContextInspector = observer(function ContextInspector({
                       data-slot="update-reason"
                       className="mt-1.5 px-1 text-xs leading-snug text-muted-foreground"
                     >
-                      <span className="text-foreground">
-                        {topicMemory ? "Why context was reset:" : "Why memory was last rewritten:"}
-                      </span>{" "}
+                      <span className="text-foreground">Why context was reset:</span>{" "}
                       {summaryReasonText[summary.reason][1]}
                     </p>
                   )}
                 </div>
               )}
-              {/* Before the first memory handoff there is no Memory section to hold it. */}
-              {!topicMemory &&
-                !store.loading &&
-                !store.sources.some((node) => node.id === "memory") && (
-                  <ContextMemoryStatus store={store} />
-                )}
               {showOutline && store.loading && <LoadingSpinner label="Loading context" />}
               {showOutline && store.error && (
                 <Callout variant="error" role="alert">

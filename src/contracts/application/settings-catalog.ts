@@ -10,10 +10,7 @@ import {
   TodoListLayout,
   RecentConversationCount,
 } from "./application-data";
-import {
-  CAKE_CHAT_CONTEXT_LIMIT_CHOICES,
-  CAKE_CHAT_MEMORY_VIEW_CHOICES,
-} from "../cake-chats/cake-chat-preferences";
+import { CAKE_CHAT_CONTEXT_LIMIT_CHOICES } from "../cake-chats/cake-chat-preferences";
 
 /**
  * Data-only catalog of the scalar user settings that agents read and change by key through
@@ -278,25 +275,8 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     category: "Cake Chat",
     label: "Active context limit",
     description:
-      "Global Cake Chat and Project Chat reset active context at this limit or the model window (minus the output reserve), whichever is smaller. Project Chat uses topic recall without a summary model. Applies on the next message.",
+      "Global Cake Chat and Project Chat reset active context at this limit or the model window (minus the output reserve), whichever is smaller. Both chats use topic recall. Applies on the next message.",
     value: Schema.Literals(CAKE_CHAT_CONTEXT_LIMIT_CHOICES),
-  }),
-  setting({
-    key: "cakeChat.memoryViewBytes",
-    category: "Cake Chat",
-    label: "History-view budget",
-    description:
-      "Bytes of OptMem history before consolidating toward half in Global Cake Chat. Model-window admission may lower it.",
-    value: Schema.Literals(CAKE_CHAT_MEMORY_VIEW_CHOICES),
-  }),
-  setting({
-    key: "cakeChat.summarizationModel",
-    category: "Cake Chat",
-    label: "Summarization model",
-    description:
-      "Summarizes Global Cake Chat history when cache expires, is uncertain, or the active context limit is reached.",
-    value: CakeModelChoice,
-    type: `${modelChoiceType} | {source:model,model:{provider,modelId,thinkingLevel,fastMode?}} (Pi only)`,
   }),
   setting({
     key: "cakeChat.subagentDefaultModel",

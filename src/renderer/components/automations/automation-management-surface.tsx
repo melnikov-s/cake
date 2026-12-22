@@ -8,7 +8,6 @@ import { DialogBackdrop, DialogContent, DialogTitle, DialogFooter } from "../ui/
 import { cn } from "../../lib/utils";
 import { AutomationOverview } from "./automation-overview";
 import { AutomationDefinition } from "./automation-definition";
-import { AutomationMemory } from "./automation-memory";
 import { AutomationRuns } from "./automation-runs";
 
 export const AutomationManagementSurface = observer(function AutomationManagementSurface() {
@@ -139,7 +138,7 @@ export const AutomationManagementSurface = observer(function AutomationManagemen
               className="flex shrink-0 gap-6 border-b border-border/65 px-8"
               aria-label="Automation panes"
             >
-              {(["definition", "runs", "memory"] as const).map((tab) => (
+              {(["definition", "runs"] as const).map((tab) => (
                 <Button
                   key={tab}
                   variant="ghost"
@@ -161,10 +160,8 @@ export const AutomationManagementSurface = observer(function AutomationManagemen
             </div>
           ) : hub.tab === "definition" || editor.creating ? (
             <AutomationDefinition />
-          ) : hub.tab === "runs" ? (
-            <AutomationRuns />
           ) : (
-            <AutomationMemory />
+            <AutomationRuns />
           )}
         </>
       )}

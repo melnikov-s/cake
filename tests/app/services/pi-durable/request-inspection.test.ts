@@ -277,7 +277,7 @@ it("captures every real Durable tool-loop call after bounded-head reset and rema
       instructions: "CURRENT_INSTRUCTIONS",
       tools: [tool],
     },
-    memory: { budget: () => 4000, summarize: async () => "bounded summary" },
+    topics: { existing: false, handoff: async () => undefined },
     settings: { contextRetentionMs: 0, compaction: { enabled: false, keepRecentTokens: 1 } },
     onChanged: () => {},
     onReport: () => {},
@@ -298,18 +298,13 @@ it("captures every real Durable tool-loop call after bounded-head reset and rema
     expect(history.get(requests[1]!.id)!.raw).toBe(sent[1]);
     expect(sent[1]).toContain("EXACT_TOOL_RESULT");
     expect(requests[0]!.callId).not.toBe(requests[1]!.callId);
-    // Idle maintenance indexes the finished turn (including its tool round) in the background;
-    // compaction's model call preempts it. Finish indexing first so the next turn's bounded
-    // reset can use ready memory instead of racing that background work.
-    expect((await engine.index(new AbortController().signal)).complete).toBe(true);
-    const compact = await engine.root.compact(undefined, BACKGROUND_CONTEXT);
-    await engine.harness.waitForTask(compact, BACKGROUND_CONTEXT);
+    await engine.compact(model);
     const next = await engine.root.submit(
       { type: "input", content: "Next independent turn", requestId: "next" },
       BACKGROUND_CONTEXT,
     );
     await next.wait(BACKGROUND_CONTEXT);
-    expect(sent.at(-1)).toContain("<chat>");
+    expect(sent.at(-1)).not.toContain("First turn");
     expect(sent.at(-1)).toContain("<current-time>");
     expect(history.get(requests[0]!.id)).toEqual(first);
     expect(history.list().entries.filter((entry) => entry.boundary === "http-body")).toHaveLength(
@@ -459,13 +454,13 @@ it("counts UTF-8 across chat IDs and frees bytes when chat metadata is cleared o
   expect(history.get(history.list("fifth").entries[0]!.id, "fifth")?.raw).toBe('"n"');
 });
 
-it("labels non-fetch payloads and unavailable hooks honestly, including memory-summary identities and binary data", () => {
+it("labels non-fetch payloads and unavailable hooks honestly, including coordinator identity and binary data", () => {
   const history = createRequestInspectionHistory();
-  const capture = history.begin(CAKE_CHAT_SESSION_ID, model, undefined, false, "memory-summary");
+  const capture = history.begin(CAKE_CHAT_SESSION_ID, model, undefined, false);
   capture.payload({ source: { bytes: new Uint8Array([0, 1, 2]) } });
   capture.settle(false);
   const entry = history.list().entries[0]!;
-  expect(entry.purpose).toBe("memory-summary");
+  expect(entry.purpose).toBe("coordinator");
   expect(entry.boundary).toBe("provider-payload");
   expect(entry.limitation).toContain("WebSocket/Bedrock");
   expect(JSON.parse(history.get(entry.id)!.raw!)).toEqual({

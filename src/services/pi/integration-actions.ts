@@ -1,7 +1,6 @@
 import { ProjectChatTopic } from "../../contracts/cake-chats/project-chat-topic";
 import { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
 import { Effect, Schema } from "effect";
-import { CakeChatMemoryHealRequest } from "../../contracts/cake-chats/memory-heal";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { PiPendingMessageReorder } from "../../contracts/conversations/pending-message-data";
 import { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
@@ -92,10 +91,6 @@ export function piActions(handle: CakeSessionHandle) {
     navigate: ([id, options]) => handle.navigate(string(id), navigate(options)),
     compact: ([instructions]) => handle.compact(optional(string, instructions)),
     compactMemory: handle.compactMemory,
-    retryMemory: handle.retryMemory,
-    memoryHeal: ([request]) =>
-      handle.memoryHeal(Schema.decodeUnknownSync(CakeChatMemoryHealRequest)(request)),
-    trimMemoryContext: ([drop]) => handle.trimMemoryContext(boolean(drop)),
     compactIfIdle: ([instructions]) => handle.compactIfIdle(optional(string, instructions)),
     toolPruneIfIdle: handle.toolPruneIfIdle,
     rename: ([name, onlyIfUnnamed]) =>

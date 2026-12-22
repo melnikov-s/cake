@@ -229,7 +229,7 @@ session links carry individual cues without classifying or reordering to-dos.
 A permanent conversational assistant, either Global Chat or a Project Chat
 bound to one registered Project. Both use the same runtime, tools, conversation UI,
 and independently observed Conversation. Each scope owns separate Pi Durable
-originals, persisted inbox, checkpoints, OptMem tree, request inspection and side-chat
+originals, persisted inbox, checkpoints, topic associations, request inspection and side-chat
 Harness. Project Chat is not an ordinary task Project Session or a Session Family.
 
 Global Chat retains its stable identity. A Project Chat's stable address derives

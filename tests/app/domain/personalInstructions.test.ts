@@ -17,7 +17,7 @@ describe("personal instruction compatibility and selection", () => {
     const existing = {
       ...legacy,
       globalCustomInstructions: "  Concurrent user writing guidance\nKeep concrete headings.  ",
-      cakeChatPreferences: { memoryViewBytes: 40000, instructions: " Existing durable guidance " },
+      cakeChatPreferences: { instructions: " Existing durable guidance " },
       projects: [
         {
           path: "/project",
@@ -49,7 +49,7 @@ describe("personal instruction compatibility and selection", () => {
         globalCustomInstructions: "UNIVERSAL",
         userSessionInstructions: "USER_ONLY",
         delegatedSessionInstructions: "DELEGATED_ONLY",
-        cakeChatPreferences: { memoryViewBytes: 40000, instructions: "DURABLE_ONLY" },
+        cakeChatPreferences: { instructions: "DURABLE_ONLY" },
       };
       const prompt = personalInstructions(state, scope);
       expect(prompt.split("UNIVERSAL")).toHaveLength(2);

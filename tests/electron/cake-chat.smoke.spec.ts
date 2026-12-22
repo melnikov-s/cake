@@ -2,9 +2,6 @@ import { createServer } from "node:http";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type ElectronApplication } from "@playwright/test";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
@@ -57,34 +54,17 @@ test("permanent Cake Chat retains its input, history and settings across restart
     mkdir(userData),
   ]);
   const requests: unknown[] = [];
-  const summaryBodies: string[] = [];
   let releaseFirstReply: (() => void) | undefined;
   const firstReplyGate = new Promise<void>((resolve) => {
     releaseFirstReply = resolve;
   });
-  const summaryGate = Promise.withResolvers<void>();
-  let stalledSummaries = 0;
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
     const parsed: { messages: { role: string; content: unknown }[] } = JSON.parse(body);
-    // Compaction shares ordinary system instructions; identify its actual task.
-    const summary = parsed.messages.some(
-      ({ role, content }) =>
-        role === "user" &&
-        /Compaction: (?:compress message|merge lines) \d/.test(JSON.stringify(content)),
-    );
-    if (summary) summaryBodies.push(body);
-    if (!summary) {
-      requests.push(parsed);
-      if (requests.length <= 2) await firstReplyGate;
-    } else if (requests.length >= 3) {
-      stalledSummaries += 1;
-      await summaryGate.promise;
-    }
-    const text = summary
-      ? "talk: coordinated project work; user asked about priorities"
-      : `Coordinator reply. ${"Detailed task context. ".repeat(requests.length >= 3 ? 1000 : 50)}`;
+    requests.push(parsed);
+    if (requests.length <= 2) await firstReplyGate;
+    const text = `Coordinator reply. ${"Detailed task context. ".repeat(50)}`;
     response.writeHead(200, { "content-type": "text/event-stream" });
     const chunk = (delta: object, finish_reason: string | null) =>
       `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
@@ -110,8 +90,6 @@ test("permanent Cake Chat retains its input, history and settings across restart
               reasoning: false,
               input: ["text"],
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-              // Admit startup, but make the long reply require a memory rebuild
-              // before another request, rather than merely deferring idle work.
               contextWindow: 16_000,
               maxTokens: 4_096,
             },
@@ -359,26 +337,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
         ),
       )
       .toBe(true);
-    await expect
-      .poll(async () => {
-        const storage = await openNodeSqliteStorage(database);
-        try {
-          return (
-            await storage.scanEntries(
-              { conversationId: ROOT_CONVERSATION_ID, kind: "cake.chat-memory-node/v1" },
-              1,
-              undefined,
-              BACKGROUND_CONTEXT,
-            )
-          ).items.length;
-        } finally {
-          await storage.close(BACKGROUND_CONTEXT);
-        }
-      })
-      .toBe(1);
-    expect(summaryBodies.length).toBeGreaterThan(0);
     await inspectButton.click();
-    // Background summaries do not replace the selected conversation with a summarizer request.
     await contextDialog.getByRole("button", { name: "Messages", exact: true }).click();
     await expect(contextDialog).toContainText("Discuss my priorities again");
     await page.getByRole("button", { name: "Close context", exact: true }).click();
@@ -399,12 +358,12 @@ test("permanent Cake Chat retains its input, history and settings across restart
       .toContain(CAKE_CHAT_SESSION_ID);
     await openSettings(page);
     await page.getByRole("button", { name: /^Cake Chat\b/ }).click();
-    await expect(page.getByRole("combobox", { name: "Cake Chat history-view budget" })).toHaveValue(
-      "40000",
-    );
+    await expect(
+      page.getByRole("combobox", { name: "Cake Chat active context limit" }),
+    ).toHaveValue("300000");
     await page
-      .getByRole("combobox", { name: "Cake Chat history-view budget" })
-      .selectOption("10000");
+      .getByRole("combobox", { name: "Cake Chat active context limit" })
+      .selectOption("64000");
     await page.getByRole("button", { name: /^Instructions & prompts\b/ }).click();
     const instructions = page.getByRole("textbox", {
       name: "Durable-chat instructions",
@@ -415,7 +374,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
     await instructions.pressSequentially("Always create a worktree for coding sessions.");
     await instructions.press("Shift+Tab");
     await expect.poll(preferences).toMatchObject({
-      memoryViewBytes: 10_000,
+      contextLimitTokens: 64000,
       instructions: "Always create a worktree for coding sessions.",
     });
     await app.close();
@@ -423,17 +382,17 @@ test("permanent Cake Chat retains its input, history and settings across restart
     page = await app.firstWindow();
     await openSettings(page);
     await page.getByRole("button", { name: /^Cake Chat\b/ }).click();
-    await expect(page.getByRole("combobox", { name: "Cake Chat history-view budget" })).toHaveValue(
-      "10000",
-    );
+    await expect(
+      page.getByRole("combobox", { name: "Cake Chat active context limit" }),
+    ).toHaveValue("64000");
     await page.getByRole("button", { name: /^Instructions & prompts\b/ }).click();
     await expect(
       page.getByRole("textbox", { name: "Durable-chat instructions", exact: true }),
     ).toHaveValue("Always create a worktree for coding sessions.");
     await page.getByRole("button", { name: /^Cake Chat\b/ }).click();
-    await expect(page.getByRole("combobox", { name: "Cake Chat history-view budget" })).toHaveValue(
-      "10000",
-    );
+    await expect(
+      page.getByRole("combobox", { name: "Cake Chat active context limit" }),
+    ).toHaveValue("64000");
     // Relaunch always opens global Cake Chat first (40566199), which reads it.
     await expect
       .poll(async () => JSON.parse(await readFile(document, "utf8")).data.unreadSessionIds)
@@ -458,53 +417,10 @@ test("permanent Cake Chat retains its input, history and settings across restart
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => requests.length).toBe(3);
     expect(JSON.stringify(requests[2])).toContain("Always create a worktree for coding sessions.");
-    expect(JSON.stringify(requests[2])).not.toContain(
-      "Detailed task context. Detailed task context.",
-    );
 
-    // The reply exceeds the memory budget, so background indexing starts a slow
-    // summary. The next turn stalls before its provider request, not in streaming.
-    await expect.poll(() => stalledSummaries).toBeGreaterThan(0);
-    await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
-    await input.fill("Stop while waiting for memory");
-    await page.getByRole("button", { name: "Send", exact: true }).click();
-    // The original input commits before preparation. A replacement pi.reset
-    // is deliberately not published until its complete memory view is ready.
-    await expect
-      .poll(async () => {
-        const storage = await openNodeSqliteStorage(database);
-        try {
-          const page = await storage.scanEntries(
-            { conversationId: ROOT_CONVERSATION_ID, order: "descending" },
-            16,
-            undefined,
-            BACKGROUND_CONTEXT,
-          );
-          return JSON.stringify(page.items.find((entry) => entry.kind === "pi.user")?.model);
-        } finally {
-          await storage.close(BACKGROUND_CONTEXT);
-        }
-      })
-      .toContain("Stop while waiting for memory");
-    expect(requests).toHaveLength(3);
-    const summarizing = page.getByRole("status", { name: /^Summarizing memory.*in progress$/ });
-    await expect(summarizing).toBeVisible();
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
-    await expect(summarizing).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
-    expect(requests).toHaveLength(3);
-    summaryGate.resolve();
-    await input.click();
-    await expect(input).toBeFocused();
-    await input.pressSequentially("Retry after stopping memory wait");
-    await expect(input).toHaveValue("Retry after stopping memory wait");
-    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
-    await page.getByRole("button", { name: "Send", exact: true }).click();
-    await expect.poll(() => requests.length).toBe(4);
-    await expect(page.getByLabel("Churning in progress")).toHaveCount(0);
+    await expect(page.getByText(/^Coordinator reply\./).last()).toBeVisible();
   } finally {
     releaseFirstReply?.();
-    summaryGate.resolve();
     await app.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });

@@ -6,7 +6,6 @@ import {
 } from "../../contracts/cake-chats/cake-chat-preferences";
 import { isRetiredModel, retiredModelName } from "../../contracts/model-presets/retired-model";
 import {
-  isCoordinatorSelection,
   isPiSelection,
   type CakeModelChoice,
 } from "../../contracts/model-presets/cake-model-selection";
@@ -24,22 +23,16 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   setting,
   label,
   description,
-  inline = false,
 }: {
   settings: SettingsStore;
   setting: CakeChatModelSetting;
   label: string;
   description: string;
-  /** Compact label + select for banners; the description stays available as a tooltip. */
-  inline?: boolean;
 }) {
   const store = settings.cakeChat;
   const fallback: CakeModelChoice = cakeChatModelSettingDefaults[setting];
   const stored = store.preferences[setting] ?? fallback;
-  const summary = setting === "summarizationModel";
-  const { presets, defaultPresetId: defaultId } = summary
-    ? settings.modelPresets.coordinatorCatalog
-    : settings.modelPresets;
+  const { presets, defaultPresetId: defaultId } = settings.modelPresets;
   const catalog = settings.providers.catalog;
   const presetLabel = (preset: (typeof presets)[number]) => {
     if (isRetiredModel(preset)) return `${preset.name} — ${retiredModelName}`;
@@ -55,10 +48,7 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   // "Specific model" needs a picked model before it can be saved.
   const [choosingModel, setChoosingModel] = useState(false);
   const unavailableModel =
-    stored.source === "model" &&
-    (summary
-      ? !isCoordinatorSelection(stored.model, settings.modelPresets)
-      : catalog.integrations.unavailable(stored.model.integration, true))
+    stored.source === "model" && catalog.integrations.unavailable(stored.model.integration, true)
       ? stored.model
       : undefined;
   const specific = stored.source === "model" && !unavailableModel ? stored.model : undefined;
@@ -69,7 +59,7 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   const selected = (specific?.integration ?? "pi") === owner ? specific : undefined;
   const pluginGroups =
     plugin && catalog.integrations.available(owner) ? catalog.groupsFor(owner) : [];
-  const showIntegration = !summary && catalog.integrations.hasCustom;
+  const showIntegration = catalog.integrations.hasCustom;
   const loadOwner = (id: string) => {
     if (id === "pi") void catalog.coordinator.ensureLoaded();
     else void catalog.ensureLoaded();
@@ -110,36 +100,15 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   };
 
   return (
-    <div
-      className={
-        inline
-          ? "flex min-w-0 flex-wrap items-center gap-2 text-xs"
-          : "flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm max-[620px]:flex-col max-[620px]:items-stretch"
-      }
-      title={inline ? description : undefined}
-    >
-      {inline ? (
-        <span className="font-medium text-foreground">{label}</span>
-      ) : (
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <strong className="text-xs font-medium text-foreground">{label}</strong>
-          <small className="text-xs text-muted-foreground">{description}</small>
-        </span>
-      )}
-      <span
-        className={
-          inline
-            ? "flex min-w-0 flex-wrap items-center gap-2"
-            : "flex shrink-0 flex-col items-end gap-2"
-        }
-      >
+    <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm max-[620px]:flex-col max-[620px]:items-stretch">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <strong className="text-xs font-medium text-foreground">{label}</strong>
+        <small className="text-xs text-muted-foreground">{description}</small>
+      </span>
+      <span className="flex shrink-0 flex-col items-end gap-2">
         <Select
           aria-label={label}
-          className={
-            inline
-              ? "h-7 w-72 max-w-full rounded-sm bg-background text-xs"
-              : "h-8 w-64 rounded-sm text-xs max-[620px]:w-full"
-          }
+          className="h-8 w-64 rounded-sm text-xs max-[620px]:w-full"
           value={value}
           onChange={(event) => choose(event.target.value)}
         >
@@ -178,18 +147,14 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
           )}
           {missingPresetId && (
             <option value={`${PRESET_PREFIX}${missingPresetId}`} disabled>
-              {settings.modelPresets.presets.some((preset) => preset.id === missingPresetId)
-                ? "Preset unavailable for permanent chats"
-                : "Deleted preset"}
+              Deleted preset
             </option>
           )}
           {unavailableModel && (
             <option value="unavailable-model" disabled>
-              {summary
-                ? "Model unavailable for permanent chats"
-                : !catalog.integrations.loaded && !catalog.integrations.error
-                  ? unavailableModel.modelId || "Specific model…"
-                  : `${integrationName(catalog, unavailableModel.integration)} · ${unavailableModel.modelId || "Integration default"} (unavailable)`}
+              {!catalog.integrations.loaded && !catalog.integrations.error
+                ? unavailableModel.modelId || "Specific model…"
+                : `${integrationName(catalog, unavailableModel.integration)} · ${unavailableModel.modelId || "Integration default"} (unavailable)`}
             </option>
           )}
           <option value="model">Specific model…</option>
@@ -200,7 +165,7 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
             placeholder="Choose model"
             groups={() => (plugin ? pluginGroups : catalog.coordinatorModelsByProvider)}
             onOpen={() => {
-              if (!summary && !catalog.integrations.loaded) void catalog.integrations.load();
+              if (!catalog.integrations.loaded) void catalog.integrations.load();
               loadOwner(owner);
             }}
             onOpenChange={(open) => {

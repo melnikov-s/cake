@@ -10,7 +10,6 @@ import { makeTurnLifecycle } from "./projectSessionTurnLifecycle";
 import type { invokeGlobalArtifactCommand } from "../artifacts/globalArtifacts";
 import type { AutomationRecords } from "../../services/automations/AutomationRecords";
 import type { AutomationConfiguration } from "../../services/automations/AutomationConfiguration";
-import type { OptMemory } from "../../services/opt-memory/OptMemory";
 import * as sessionFamilyAdmission from "../session-families/sessionFamilyAdmission";
 import * as backendAgentControl from "../application/agentControl";
 import type { PiSettings } from "../../services/pi/PiSettings";
@@ -132,7 +131,6 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   ProjectSessionRuntimeCompositionError,
   | AutomationRecords
   | AutomationConfiguration
-  | OptMemory
   | FileSystem.FileSystem
   | Path.Path
   | HttpClient.HttpClient
@@ -182,7 +180,6 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   const context = yield* Effect.context<
     | AutomationRecords
     | AutomationConfiguration
-    | OptMemory
     | FileSystem.FileSystem
     | Path.Path
     | HttpClient.HttpClient

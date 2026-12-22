@@ -271,22 +271,20 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
   const historical = !focused ? navigatorStore?.window : undefined;
   const parts = focused ? store.parts : store.transcriptParts;
   const loadingStartedAt = store.transcriptInteraction.loadingStartedAt;
-  const loadingLabel = store.contextInspector?.activityLabel;
   const visibleParts = store.hideThinking
     ? parts.filter((part) => part.kind !== "reasoning")
     : parts;
   const showAssistantLoading =
     !historical &&
     (!focused || matchingParts.some((part) => part.taskFocus?.active)) &&
-    (Boolean(loadingLabel) ||
-      chatWorkIsActive(
-        parts,
-        store.streaming,
-        store.submitting,
-        Boolean(
-          behavior.waitingForUser || behavior.interviews?.some((interview) => interview.requested),
-        ),
-      ));
+    chatWorkIsActive(
+      parts,
+      store.streaming,
+      store.submitting,
+      Boolean(
+        behavior.waitingForUser || behavior.interviews?.some((interview) => interview.requested),
+      ),
+    );
   const groupedParts = groupTranscriptParts(parts);
   const visibleGroupedParts = store.hideThinking
     ? groupedParts.flatMap((item): TranscriptItem[] => {
@@ -1022,7 +1020,6 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
               : transcriptBehavior
           }
           loadingStartedAt={loadingStartedAt}
-          loadingLabel={focused ? undefined : loadingLabel}
           taskSection={rowOwnsTodo(visibleIndices[index]!) ? section : undefined}
         />
       </FullscreenTranscriptContext>
@@ -1255,9 +1252,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
             ) : (
               empty
             )}
-            {showAssistantLoading && (
-              <LoadingState label={loadingLabel} startedAt={loadingStartedAt} />
-            )}
+            {showAssistantLoading && <LoadingState startedAt={loadingStartedAt} />}
             {footer}
             {error?.message && (
               <ErrorNotice

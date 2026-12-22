@@ -2,7 +2,6 @@ import { Schema } from "effect";
 import { AgentListInput } from "../agent/agent-list-data";
 import { SessionChatConfiguration } from "../conversations/conversation-data";
 import { attachmentSchema } from "../conversations/session-contract";
-import { OptMemoryId } from "../memory/opt-memory-data";
 import { GitHubDeliveryId, GitHubReviewData, GitHubWebhookFilter } from "./github-webhooks";
 
 const boundedId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
@@ -12,8 +11,6 @@ const timestamp = Schema.String.check(
 );
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const reason = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096));
-
-export const AUTOMATION_MEMORY_VIEW_BYTES = 10_000;
 
 export const AutomationId = Schema.String.check(Schema.isUUID(4)).pipe(
   Schema.brand("AutomationId"),
@@ -128,7 +125,8 @@ export const Automation = Schema.Struct({
   id: AutomationId,
   definition: AutomationDefinition,
   state: AutomationState,
-  memoryId: OptMemoryId,
+  /** Historical notes stay on disk; this preserves their owner across saves. */
+  memoryId: Schema.optionalKey(Schema.String),
   createdAt: timestamp,
   updatedAt: timestamp,
   nextScheduledAt: Schema.optionalKey(timestamp),

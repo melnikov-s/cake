@@ -272,7 +272,7 @@ describe("settings catalog through the cake tool", () => {
     });
 
     const overview = Schema.decodeUnknownSync(Overview)(await h.call("settings.list"));
-    expect(overview.categories).toContainEqual({ category: "Cake Chat", settings: 4, changed: 0 });
+    expect(overview.categories).toContainEqual({ category: "Cake Chat", settings: 2, changed: 0 });
     expect(overview.categories).toContainEqual({
       category: "Instructions & prompts",
       settings: 12,
@@ -329,8 +329,6 @@ describe("settings catalog through the cake tool", () => {
     );
     expect(chat.settings.map((setting) => setting.key)).toEqual([
       "cakeChat.contextLimitTokens",
-      "cakeChat.memoryViewBytes",
-      "cakeChat.summarizationModel",
       "cakeChat.subagentDefaultModel",
     ]);
     // Unchanged settings omit their default.
@@ -396,16 +394,8 @@ describe("settings catalog through the cake tool", () => {
     expect(h.saved().cakeChatPreferences?.contextLimitTokens).toBe(500_000);
     await waitFor(() => expect(limit.value).toBe("500000"));
 
-    // A user's later Settings edit preserves the agent's change (no stale full-record overwrite).
-    await userEvent
-      .setup()
-      .selectOptions(
-        screen.getByRole("combobox", { name: "Cake Chat history-view budget" }),
-        "80000",
-      );
-    await waitFor(() => expect(h.saved().cakeChatPreferences?.memoryViewBytes).toBe(80_000));
-    expect(h.saved().cakeChatPreferences?.contextLimitTokens).toBe(500_000);
-    expect(limit.value).toBe("500000");
+    await userEvent.setup().selectOptions(limit, "64000");
+    await waitFor(() => expect(h.saved().cakeChatPreferences?.contextLimitTokens).toBe(64_000));
   });
 
   it("updates Pi, model-choice, prompt and instruction settings through their own authorities", async () => {
@@ -454,16 +444,16 @@ describe("settings catalog through the cake tool", () => {
     );
 
     await h.call("settings.update", {
-      key: "cakeChat.summarizationModel",
+      key: "cakeChat.subagentDefaultModel",
       value: { source: "default" },
     });
-    expect(h.saved().cakeChatPreferences?.summarizationModel).toEqual({ source: "default" });
+    expect(h.saved().cakeChatPreferences?.subagentDefaultModel).toEqual({ source: "default" });
     // Choosing the default source stores nothing, matching the Settings control.
     await h.call("settings.update", {
-      key: "cakeChat.summarizationModel",
-      value: { source: "utility" },
+      key: "cakeChat.subagentDefaultModel",
+      value: { source: "inherit" },
     });
-    expect(h.saved().cakeChatPreferences).not.toHaveProperty("summarizationModel");
+    expect(h.saved().cakeChatPreferences).not.toHaveProperty("subagentDefaultModel");
 
     await h.call("settings.update", { key: "prompts.worktreeCommit", value: "Commit first." });
     expect(h.saved().cakePrompts).toMatchObject({ worktreeCommit: "Commit first." });
@@ -492,7 +482,7 @@ describe("settings catalog through the cake tool", () => {
       { key: "dictation.cleanupMinimumCharacters", value: "280" },
       { key: "pi.transport", value: "carrier-pigeon" },
       { key: "experimental.dynamicWorkflows", value: true },
-      { key: "cakeChat.summarizationModel", value: { source: "telepathy" } },
+      { key: "cakeChat.subagentDefaultModel", value: { source: "telepathy" } },
       { key: "models.defaultPreset", value: "00000000-0000-4000-8000-000000000001" },
       { key: "providers.openai.apiKey", value: "sk-never" },
     ])

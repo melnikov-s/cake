@@ -17,7 +17,6 @@ import type {
   AutomationHistoryInput,
   AutomationUpdateInput,
 } from "../../contracts/automations/automation-control";
-import { OptMemoryId } from "../../contracts/memory/opt-memory-data";
 import { agentListPage } from "../../contracts/agent/agent-list-data";
 import { AutomationRecords } from "../../services/automations/AutomationRecords";
 import type { AutomationLedger } from "../../services/storage/AutomationStorage";
@@ -224,7 +223,6 @@ export const create = Effect.fn("Automations.create")(function* (input: Automati
     id,
     definition,
     state: { _tag: definition.trigger._tag === "Webhook" ? "paused" : input.initialState },
-    memoryId: OptMemoryId.make(crypto.randomUUID()),
     createdAt: DateTime.formatIso(now),
     updatedAt: DateTime.formatIso(now),
   };

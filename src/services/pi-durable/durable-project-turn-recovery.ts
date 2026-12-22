@@ -7,7 +7,6 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { Schema } from "effect";
-import { holdDurableWaitingInputs } from "./durable-chat-queue";
 
 const Pending = Schema.Struct({ taskId: Schema.Int, inputId: Schema.Int, runInputId: Schema.Int });
 interface Pending extends Schema.Schema.Type<typeof Pending> {}

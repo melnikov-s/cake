@@ -12,4 +12,4 @@ export interface ProjectChatRecoveryRequest extends Schema.Schema.Type<
 > {}
 
 export const projectChatPausedMessage =
-  "Choose whether to continue or stop the paused Project Chat turn.";
+  "Choose whether to continue or stop the paused Cake Chat turn.";

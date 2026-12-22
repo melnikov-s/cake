@@ -145,7 +145,7 @@ it("expands current skill content with arguments and projects it through Durable
       tools: [],
       instructions: commands.instructions(),
     },
-    memory: { budget: () => 4_000, summarize: async () => "Summary" },
+    topics: { existing: false, handoff: async () => undefined },
     onChanged: () => {},
     onReport: () => {},
   });

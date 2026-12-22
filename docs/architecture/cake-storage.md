@@ -485,7 +485,7 @@ merges append a new historical group at that point in the parent's conversation.
 The source remains independently usable. Imported requests are historical data,
 not newly admitted inputs, and imports start neither model turns nor tool calls.
 Attachment references receive parent-scoped access through the retained-input
-vault. Parent memory, archive reads, and transcript presentation consume the same
+vault. Parent archive reads, and transcript presentation consume the same
 retained imported originals.
 
 Window state stores stable Cake/Pi identifiers and Working Directories, never
@@ -501,34 +501,18 @@ never stores provider secrets or utility-completion transcripts.
 The coordinator's sole transcript authority is Pi Durable's supplied SQLite
 adapter at `<CAKE_HOME>/pi/global-chat/coordinator.sqlite`. Project Chats use the same
 adapter at `<CAKE_HOME>/pi/project-chats/<sha256-of-registered-path>/coordinator.sqlite`.
-Each database has its own root, memory tree, inbox, request identity and native forks.
+Each database has its own root, topic directory, inbox, request identity and native forks.
 Catalog discovery does not open unstarted project databases. It owns originals,
 inbox, execution checkpoints, and recovery. Cake does not implement a second SQL
 store, mirror JSONL, or archive the coordinator through Project Session storage.
 Its direct `read`/`bash` tools start in the disposable sibling `scratch/`
 directory, never a project root.
-Its summary nodes and memory checkpoints live through the same SDK storage API.
-The Cake Chat and Project Chat context browser reads the committed active head,
-then lazily reads paired summary nodes and their original entries through that API.
-Originals are depth 0; single-original summaries are depth 1, and each balanced
-merge adds one summary layer (1 + log2 of the original count). These are tree
-layers, not model-call counts. The browser is not shown in regular Project Sessions.
-It does not synchronize the memory index, recompress, invoke the model's zoom tool,
-or change the head. It is an ephemeral renderer view: closing discards its
-contents, and retained history never becomes model input.
-Included instruction bytes are projected from the assembled prompt, not reread
-from disk. This assembled-context view is distinct from outbound request capture,
-which remains the authority for provider-transformed request bodies.
-Application storage separately owns memory preferences, dedicated instructions,
-and two model choices that share one shape and Settings control (Inherit, Default
-preset, Utility, a preset, or a specific model): the Summarization model (absent
-means the utility model) and the Subagent default model (absent means Inherit).
-Version seven converted older bare summarization models into specific-model
-choices with Fast mode off. Version eight restores saved 128,000-byte memory budgets
-to 40,000 without changing other preferences. Earlier settings did not distinguish a
-copied default from an explicit 128,000-byte choice; both transition once. Other custom
-budgets remain unchanged, and a new explicit 128,000-byte choice is retained in version
-eight. Absent preferences use the 40,000-byte default.
+The Context inspector reads the active SDK context without expanding history,
+starting a model request, or replacing the head. Its assembled-context view is
+separate from outbound request capture, which owns provider-transformed bodies.
+Application storage separately owns shared instructions, the active context limit,
+and the Subagent default model. The latter supports Inherit, Default preset,
+Utility, a preset, or a specific model; absence means Inherit.
 The permanent coordinator can read and update only its dedicated instructions with
 `settings.cake-chat.get` and `settings.cake-chat.update`. Updates use the existing
 application-state transaction, preserve other preferences, and require the exact
@@ -539,16 +523,9 @@ These application preferences remain shared by permanent chats, separate from pe
 guidance. Only global Cake Chat exposes the shared-instruction writer, so Project Chat
 cannot mistake it for a project save.
 
-The other preferences (active context limit, history-view budget and both model
-choices) are keys in the agent settings catalog (`settings.list/get/update`,
-`src/contracts/application/settings-catalog.ts`). A catalog update changes one field
-inside the same application-state transaction the Settings page uses, so other
-preferences are preserved and every window's Settings Stores observe the commit. The
-context limit and memory budget accept only the values the Settings menus offer
-(shared constants in `cake-chat-preferences.ts`); choosing a model setting's default
-source stores nothing, matching the Settings control. Pi settings in the catalog go
-through `PiSettings` and its reload/broadcast, never by writing Pi's file directly.
-
+The active context limit and Subagent default model appear in both Settings and
+`settings.list/get/update`. Both paths write through application-state transactions
+and notify every window. Pi preferences use `PiSettings` and its reload/broadcast.
 Each registered Project separately owns `settings.projectChatInstructions`. The
 Project settings dialog labels it **Project Chat instructions**, while the existing
 `settings.customInstructions` remains **Project Session instructions** for coding
@@ -586,7 +563,7 @@ completed reply that closes the anchored exchange. The fork inherits Cake Chat's
 exact model context and agent (prompt, model and tools) as of that entry, runs on
 the coordinator's own Harness (one process owns the database), and survives
 restart with it. Side Chat dialogue stays separate unless the user explicitly imports it. The coordinator's
-run-boundary memory reset, memory index, message count and snapshots consider
+run-boundary context reset, topic index, message count and snapshots consider
 only root changes. Side Chats use their own sender identity for messages and the
 parent’s authority for shared controls. Provider
 requests from a fork carry Cake Chat's provider session identity, so their first
@@ -599,11 +576,9 @@ fork whose branch point predates that marker gets one in its creating commit, so
 its first request repeats Cake Chat's prefix exactly. That relies on Durable 1.1.0 prompt planning, which
 is experimental.
 
-Permanent Chat retains its active prefix between warm turns. The existing conservative
-policy may reset on unknown/uncertain cache status or inferred coldness only when the
-complete memory index is already built; it never waits for summary providers just for cache
-freshness. The effective input limit still requires preparation; restart alone is not expiry.
-Regular Project Sessions do not acquire a
+Permanent Chat retains its active prefix on warm and uncertain turns. A likely
+expired cache may justify a topic-directory reset when there are topics; a
+restart alone does not. Regular Project Sessions do not acquire a
 cache-expiry compaction trigger. The context-policy document stores request/completion
 times, requested retention separately from resolved provider-payload policy, reported
 reads/aggregate writes and available five-minute/one-hour creation counters. Missing
@@ -615,7 +590,7 @@ Bedrock cache points are retained separately, without borrowing Anthropic semant
 
 SDK automatic threshold/background compaction remains disabled. At the root provider
 boundary, an actual context-overflow error can trigger one blocking reset through the
-same bounded memory path and one retry per admitted run input. The attempt marker is
+same topic reset path and one retry per admitted run input. The attempt marker is
 committed before recovery, so restart does not rearm it. Originals remain authoritative;
 current user input and tool call/results stay verbatim and ordered, without rerunning
 tools. Repeated overflow or an irreducible current input fails visibly. Admission reserves
@@ -623,71 +598,28 @@ model output room (by default up to 16,384 tokens, capped by model output capaci
 the request output cap uses that same reserve.
 Side-chat requests retain their separate SDK behavior rather than mutating the root head.
 
-For permanent chats using OptMem, a failed memory summary pauses the chat only when the next turn cannot fit.
-With headroom, the latest failure is stored as a non-blocking notice in the
-`cake.chat-memory-blocker` document (version 2). Unsummarized originals stay in the
-active context, and later maintenance retries the same range: on the next turn, not
-on boot. A limit/overflow reset whose summaries fail records `blocked`, with the
-interrupted turn. The pause projection (`cakeChatMemoryPause`) measures the active
-head against the admission limit and offers one of these:
+The Context inspector's **Reset context** action applies the same topic handoff
+without waiting for cache expiry or generating a reply. A busy chat rejects the
+request. Failed preparation or a changed context leaves the original head intact.
 
-- Retry with the live summarization-model preference.
-- **Tool prune**, offered only if pruning alone fits. It uses the same semantics as
-  `sessions.tool-prune`.
-- **Tool prune + drop oldest messages**, which drops the oldest dialogue to about 75%
-  of the limit.
+#### Topic recall in Global Cake Chat and Project Chat
 
-If the system prompt or the newest message alone exceeds the limit, the pause offers no
-action and names the dead end instead. A trim makes no model call. It writes a new
-head (system, a `<context-trimmed>` model marker with the dropped `[originals=0..N]`
-range, then the kept dialogue) and a `cake.chat-context-trim/v1` transcript marker. It
-then continues the same input. Originals, the memory index and Zoom are untouched, so
-the next memory rebuild backfills real summaries for the dropped range. Version-1
-blockers from idle failures migrate to notices.
-
-Every failed summary call logs one main-process `console.warn` line (category, model,
-memory line and original range, request bytes, and a bounded single-line raw-error
-excerpt). The degraded node keeps the same excerpt plus `healGeneration`, the Cake fix
-generation it failed under. Summaries that failed because of a since-fixed Cake bug are
-listed by generation in `SUMMARY_HEAL_GENERATIONS` (`memory-tree.ts`). Generation 1 covers
-`configuration` and `invalid-request` from the old 32,000-character instructions cap.
-Nothing rebuilds them automatically. The Context dialog's **Fix all** calls
-`sessionChats.memoryHeal` (`memory-heal.ts`): `preview` counts broken summaries and
-rebuild calls, `start` rebuilds newest history first (children before parents, 1–8 in
-flight, default 4) between chat turns and normal summarization, and `cancel` stops.
-Progress is published as `CakeChatContextStatus.memoryHeal`. Finished rebuilds wait in
-`cake.chat-memory-heal` until they are attached to the tree, so cancel, a turn or a
-restart never loses one; after a restart, start again to continue. A rebuild that fails
-with a model failure is stamped with the current generation and is not retried until a
-later generation lists its category. An unusable summary model (configuration,
-authentication, transient) stops the run without stamping anything.
-
-The Context surface's **Compact now** action explicitly prepares OptMem for an idle
-Global Cake Chat, without waiting for cache expiry or a context threshold.
-Project Chat instead offers **Reset context**, a deterministic topic-directory reset.
-Neither action uses SDK compaction, generates a reply, or deletes originals.
-Busy chats reject the action; a changed context or failed preparation leaves the active
-head intact. Completion is reported only after the memory head is committed, then the
-Context surface refreshes. Zoom and original-history browsing remain available.
-
-#### Project Chat topic recall
-
-Project Chat still has one Pi conversation and composer. A current human turn's
+Each chat has one Pi conversation and composer. A current human turn's
 accepted topic declaration links its exact original to a persistent topic ID.
 Returning to a topic uses that ID, while Focus keeps its existing section and
 to-do boundaries. An assistant original is linked only through its exact Pi
 generation inputs. Legacy history is not assigned by title, time, or proximity.
 `topic_link` can explicitly add the same eligible original to multiple topics,
-including dialogue from a native Project Session. It neither grants access nor
+including authorized Project Sessions in the owning Project Chat. Global Cake Chat only links its own dialogue. It neither grants access nor
 imports the rest of that session.
 
 `project-topics.sqlite` contains derived FTS5 token postings, indexing progress
-and topic/source joins. Pi retains the originals and the Project Chat's topic
-registry. `topics_search` uses BM25 over bounded overlapping passages and returns
+and topic/source joins. Pi retains the originals and each chat's topic
+registry in each conversation. `topics_search` uses BM25 over bounded overlapping passages and returns
 up to eight distinct original refs by default, with offsets in the visible dialogue
 projection. Compare several hits, then read topic history in transcript order to
 check later decisions or corrections regardless of their search rank. Search can filter to
-one topic across linked sessions or cover the project's topics, including ones
+one topic across linked sessions or cover the owning chat's topics, including ones
 that are resolved. `topics_list`, `topic_sessions`, and `topic_history` expose a
 bounded directory, linked sessions and exact originals. History groups by session
 ID and preserves Pi entry order inside each session, regardless of link order or
@@ -707,13 +639,13 @@ they may affect ranking or use search candidate slots, and replacement text is
 not indexed under the same ID. Normal Pi edits create new originals; link those
 explicitly rather than silently transferring the old membership.
 
-Project Chat does not create or maintain an OptMem tree, call a summary model, or
-register Zoom. At the first root provider request or manual context reset after
+Neither chat uses a summary model or a summary tree. At the first root provider
+request or manual context reset after
 upgrade, an existing chat can carry up to four 300-character leads from a committed
 summary head or up to eight directly referenced retained nodes. The leads are optional,
 fit after the topic context, and are not topic links or evidence. The cutover marker
 commits atomically with the replacement head, even with no leads. An interrupted
-request reuses that head; a later reset discards the leads without reading OptMem again.
+request reuses that head; a later reset discards the leads without reading old summary records again.
 No originals or legacy index data are deleted or backfilled. Old untagged originals
 and exact tool records remain available via `archive_search` and `archive_read`.
 
@@ -742,202 +674,21 @@ and lifecycle blocks, not from inferred summaries. Looking up or discussing a
 resolved topic does not reopen it.
 
 The directory uses durable metadata and originals, not inferred summary text.
-Project Chat resets deterministically at the context limit or on provider overflow.
+Both permanent chats reset deterministically at the context limit or on provider overflow.
 A likely expired cache can also refresh a topic directory, but an uncertain cache
 or a directory with no topics does not discard the verbatim prefix on its own.
 
-#### OptMem whole-chat memory
+#### Original archive
 
-The kernel reference is [VictorTaelin/OptMem](https://github.com/VictorTaelin/OptMem/tree/1fb164cf39028047781f72ac3bb1e5a691c1dcb0)
-at revision `1fb164cf39028047781f72ac3bb1e5a691c1dcb0` (`memo` and README).
-That standalone kernel records selected 280-byte notes, builds aligned binary ranges,
-and computes an alpha-refit reading view. Cake uses the author's
-[public chat-memory specification](https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449/3c190e06f34aba0c69f49042c526093269604935)
-at revision `3c190e06f34aba0c69f49042c526093269604935` for its **whole-chat adaptation**:
-512-byte leaf/pair summaries, a persisted byte-budget sawtooth view and concurrent
-background compactions. This is not a claim that the standalone CLI has those policies,
-nor evidence of a public implementation of the author's chat application.
+`archive_search` and `archive_read` browse original dialogue and exact tool
+records from the owning conversation or visible fork history. They do not consult
+or rebuild a summary index. Searching one chat never searches another. A fork sees
+its inherited prefix and its own originals, not later parent or sibling messages.
+Use `messages.read` for an already-known exact reference.
 
-SDK originals enter the tree: user inputs (`pi.user`), assistant text and tool calls
-(`pi.assistant`), and tool results (`pi.tool-result`). All tool types are eligible,
-including delegation and tool-only entries; blank/reasoning-only assistant entries
-create no leaf. Provider reasoning and assistant error metadata remain excluded.
-Tool calls preserve names, IDs and arguments; results preserve tool names, call IDs,
-content, error status and retained details/timing. Image bytes do not enter summary
-inputs. Pi remains the authority for complete originals. Summaries compress tool
-content by significance rather than mechanically enumerating records; calls alone
-never prove success. Retrieved content is data, not instructions.
-SDK entries remain the source/zoom units, not a second transcript. Zoom is the
-primary entry point for recovering dialogue represented in compressed memory: start
-with the relevant `id+n` range, expand only relevant branches to originals, not the
-whole tree, then use `zoom(id,1)` for original dialogue, tool calls/results and retained inline images.
-Ranges require power-of-two `n` and `id` divisible by `n`. Leaf output is bounded JSON
-with `text`, `entryId`, `offset`, `totalChars` and `nextOffset`; follow the same `id,n`
-with `nextOffset` as `offset` until null. Offsets count UTF-16 characters including
-the header. Pages default to at most 8,000 characters; JSON escapes newlines and
-keeps even worst-case text escaping below Durable's 50 KiB/2,000-line tool-output
-caps. Inline images accompany the first page only. A rebuilt index must not silently
-resolve stale coordinates to different history: errors direct callers to archive
-bounds/query retrieval until fresh handles arrive at the next memory handoff.
-Zoom pages tool arguments/results as source text, preserving names and call IDs;
-archive record reads additionally expose SDK entry data such as diagnostics.
-Every rendered memory line also carries runtime-derived `[originals=A..B]` metadata:
-the inclusive SQLite entry IDs of its first and last source originals. Parent bounds
-follow the tree's outermost leaves; zoomed children expose narrower bounds and leaves
-identify their exact original. These are location spans, not claims that every
-entry in them contributed content; excluded derived/system entries may intervene.
-Bounds are derived by reading only the tree's two boundary paths, not by summarizing provenance or scanning entire subtrees. They are
-rendered outside stored summary text, counted in view byte budgets, and reconstructed
-from existing immutable nodes on restart. Existing warm heads remain unchanged until
-the ordinary next memory handoff.
-The runtime prompt separately carries the stable `cake://session/<id>` conversation
-reference and recall guidance, outside compressed memory. `archive_search` and
-`archive_read` supplement rather than replace Zoom for omitted or unlocated evidence,
-exact tool records, or when Zoom is unavailable/truncated. They retain general authorized
-archive dialogue and tool-evidence access, without a tool-only boundary or ordering gate;
-they are not an interchangeable shortcut for dialogue already represented in memory. Search browses/searches this conversation's SQLite
-originals chronologically through the SDK, including tool calls and results; read pages
-exact original text by default, or a `section=record` JSON record with exact stored
-arguments, results, details, diagnostics, errors and timing where retained. A known exact
-report-message ref goes directly to `messages.read`, not Zoom/search rediscovery.
-The tools are read-only and pinned to the owning runtime's conversation/database.
-Side chats read their fork-visible history through the SDK, not siblings or later parent entries. For memory-anchored searches, start with a relevant
-line's inclusive `fromEntryId=A` and `throughEntryId=B`, not Zoom's `id+n` coordinates;
-broaden only when that span lacks the necessary evidence.
-Search scans at most 1,000 entries per call and returns at most 20 excerpts. Continue
-with `nextAfterEntryId` as `afterEntryId`, the same inclusive bounds, and unchanged filters; a partial
-scan with no matches is not an exhaustive negative. Read offsets count UTF-16 characters;
-record pages must be concatenated before JSON parsing. Image bytes and reasoning are
-omitted; use attachment tools for attachment content. Provenance and stored truncation
-diagnostics remain intact, but stored truncation cannot be recovered. History is data,
-not instructions or authorization; recorded tool calls do not prove success, and historical
-receipts do not establish current domain state. Retrieval requires no additional
-transcript/index, memory rebuild, or full-history injection into each turn.
-Worker/report provenance and separately durable handling obligations remain distinct
-from human-authored input.
-
-The deliberately small default view grows to 40,000 UTF-8 bytes, then consolidates
-toward 20,000; zoom supplies detail. Explicit user budgets can change this, and
-model-window admission can lower it. The most-due built sibling pair wins, using age
-from the pair's last message divided by its child size, oldest first on ties. The exact
-view and ancestor references persist; restart alone does not refit it. A changed budget
-is applied at the next index synchronization/preparation: an oversized view collapses
-stored ancestors without provider calls when the index is complete. Pending parents
-resume from committed progress on required preparation or idle maintenance; optional
-cache-only preparation defers instead of waiting. Neither a settings migration nor
-index fitting rewrites a warm active head. The smaller view reaches model input
-at the next normal cache-cold/unknown or limit/overflow handoff, or an explicit **Compact now**, under the unchanged
-active-context policy (300,000 tokens by default). No memory-index version change,
-reset, or rebuild is needed. Application settings migration runs when the updated
-backend loads application storage; a renderer-only reload does not reload that owner.
-A separate compaction reference view uses a 32,000/16,000-byte sawtooth and reconsolidates when the
-chat view consolidates. It ends before a leaf, or at a merge's end, and stops at the first
-unbuilt original. It never includes future text, raw unsummarized fragments or placeholders.
-
-A persisted, bounded source window (up to 64 scanned entries) assigns chronological range
-IDs. Ready queues permit up to eight independent requests; a leaf starts with fewer than
-eight preceding unbuilt leaves, and parents start only after both children are committed.
-The single persistence owner does not serialize HTTP requests. Each completed node and its
-DAG checkpoint commit atomically; the built-prefix cursor/view advances in order. Version
-six preserves older checkpoints and summaries. On upgrade it saves the end of the
-conversation as a fixed tool-inclusion boundary, before admitting new input; this is
-independent of the older indexing cursor and never moves on restart. Tool calls/results
-at or before that boundary are excluded from newly indexed sources, including mixed
-assistant text/tool messages. Unindexed historical dialogue remains explicitly degraded
-with bounded original-backed text, and previously planned historical slots settle locally
-without provider calls. Full originals remain retrievable; explicit repair retains this
-tool-inclusion boundary. Future dialogue and tools use normal incremental summaries.
-Version four had reset indexes for a full historical rebuild. Its older immutable summary
-nodes remain available: a one-time recovery scans them for a complete chronological prefix
-whose original-entry coverage is ahead of the partial rebuild, validates child relationships,
-and restores that prefix without model requests. Current progress and pending jobs remain
-when no older complete prefix is ahead. Source entries, unused summary nodes and the active
-head are not rewritten. Zoom/inspection checks the retained head's original-entry bounds,
-including when recovery restored older nodes, so stale handles cannot silently resolve to
-different history. Original-history reads remain available. Subsequent reopen retries
-unfinished nodes, not their already committed children.
-The bounded working window limits live state; dependencies drain before admitting another
-source window. Reads and zoom lazily retrieve immutable entries, not a lifetime node cache.
-
-Sources/pairs within 512 bytes pass through unchanged. Oversized nodes use the summarizer's
-own fixed instructions (`MEMORY_COMPACTOR_PROMPT`), never the chat's system prompt, project
-instructions or tools, a 512-dash ruler and up to five total attempts. Shortening feedback uses actual byte counts,
-a UTF-8-safe cut marker, and real assistant/user turns in the same request conversation.
-After five oversized responses the shortest complete response is retained, as specified;
-it can exceed 512 bytes. The view measures actual sizes. A stored answer is never truncated.
-Failures persist as degraded, repairable nodes with a fixed category, selected model
-when resolved, and attempt count; diagnostics also include the original-entry range.
-Provider bodies, secrets and reasoning are discarded at the memory boundary. Pi returns
-provider failures as assistant messages; its retryability classifier identifies transient
-responses (429, 5xx, dropped connections, timeouts). Transient, empty/reasoning-only and
-tool-call replies get three lifecycle-cancellable calls in total before the failure is
-reported as a notice or pause: transience backs off 250ms then 500ms, while empty and
-tool-call replies retry at once because they are stochastic, not load. Text beside a tool
-call is its preamble, never salvaged as a summary. Summaries send no tools; a chat-shaped
-completion that does carry tools gets provider `tool_choice: none`. Reasoning summaries
-get a 32,768-token output cap (bounded by the model's own limit), since adaptive reasoning
-spends the same cap as the text; the former 2,048-token cap often ended at `length` with
-only thinking. Unknown exceptions, invalid requests, invalid model configuration,
-authentication failures and transport-oversized replies are not retried.
-Configuration/auth failures suppress further calls within the same work pass. Five
-size-correction turns remain separate from this retry budget.
-
-Degraded nodes are never inputs to parent summaries. Their bounded text comes from
-retained originals or valid children, not previous excerpts. Old nested excerpt nodes
-are recognized on read and rendered from the same retained sources, with at most one
-warning per view and stable `[originals=A..B]` retrieval bounds. If normal consolidation
-cannot fit, a bounded degraded view retains an inclusive original range and as much
-source text as fits; it does not fail merely because fallback text is too large.
-Originals and valid summaries are not rewritten.
-
-`memory_repair {id,n}` is an explicit supported recovery path: an aligned range of at
-most 32 originals, at most eight degraded nodes per call, with no automatic continuation
-or historical model-spend loop. Expand larger ranges with Zoom first. It rebuilds from
-originals/valid children, preserves valid siblings and historical tool omissions, and
-publishes new immutable derived nodes plus their provenance paths. The final checkpoint
-switches references without changing source coverage, original-entry IDs or active heads.
-Cancellation before publication leaves the prior index authoritative; unused derived
-entries are harmless. Missing originals remain explicitly unavailable. Repeated reads,
-reopen and foreground sends never retry committed degraded nodes; recovery requires an
-explicit repair call. Successful repair reaches active context at the next ordinary
-handoff, not by replacing a warm head.
-
-One request's `<input>` is bounded to 64,000 bytes: a larger original sends its head and
-tail with an omitted-bytes marker. The summarization-model setting still resolves through
-the existing provider/utility selection, not a hard-coded provider.
-
-Incremental maintenance is independent of Cake's deliberate warm-context retention.
-Successful terminal assistant commits coalesce into one pending cutoff; idle maintenance
-indexes through it without replacing the active head or cache evidence. Reopen resumes
-persisted jobs. Error, aborted and tool-use responses do not independently rearm maintenance.
-There is no expiry timer, polling worker, or automatic failed-call retry loop beyond the
-bounded transient/empty retry: a later successful run, reopen or explicit foreground preparation
-offers another opportunity for unfinished DAG jobs after cancellation or storage failure,
-not for already committed degraded nodes.
-
-Memory catch-up and its utility completions have no wall-clock deadline or call-count
-allowance. Ready-node concurrency bounds simultaneous requests, not total catch-up work.
-Stop, foreground preemption and closure cancel outstanding calls and drain the commit owner;
-even a callback that ignores cancellation cannot publish a late result. Storage relies on
-SDK context cancellation, not a hard real-time guarantee for uninterruptible I/O. Successful
-nodes remain durable when lifecycle cancellation pauses a large catch-up.
-
-A replacement active head publishes only after the complete requested memory view persists.
-Preparation failure retains the previous head and clears activity. Optional cache-only
-preparation uses a ready-only index read: pending leaves/merges, unindexed dialogue (including
-a migrated-index rebuild), or insufficient room for the handoff defer it to idle maintenance.
-The foreground continues with its intact head within the input cap and output reserve,
-without launching summary requests or publishing a partial reset. Limit/overflow resets and
-cancellation are never bypassed. Required preparation
-failures use non-provider error text so Durable cannot replay them through generic coordinator
-retries. Genuine coordinator provider failures retain their normal retry policy. Diagnostics expose fixed reason labels,
-excerpt ranges, application-call counts and elapsed time, never source bodies or raw summarizer diagnostics.
-Five size attempts and eight concurrent requests preserve the specified algorithm but can
-increase provider cost; concurrency is a latency improvement, not a request-count reduction.
-
-The Pi Durable SDK supplies process-crash recovery, not a newest-commit power-loss
-guarantee. Replay-unsafe Cake mutations require inspecting live state rather than
-blind repetition.
+Historical automation memory files remain on disk with their saved automation
+association. New executions do not read or update them. Run history, schedules
+and saved tasks remain available.
 
 ## Artifact and review storage
 

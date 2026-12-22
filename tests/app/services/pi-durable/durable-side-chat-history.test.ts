@@ -28,7 +28,6 @@ import {
 import { readDurableOriginalPage } from "../../../../src/services/pi-durable/durable-chat-history";
 import { exportRegularSideChatHistory } from "../../../../src/services/pi/runtime/side-chat-history";
 import { internalInputEntryType } from "../../../../src/services/pi/runtime/internal-input-projection";
-import { createDurableChatMemory } from "../../../../src/services/pi-durable/durable-chat-memory";
 import { createDurableArchiveRecallTools } from "../../../../src/services/pi-durable/durable-archive-recall";
 import { readDurableMessageReference } from "../../../../src/services/pi-durable/durable-message-references";
 import { durableAnswer, durableModels } from "../../../fixtures/durable-chat";
@@ -421,19 +420,10 @@ it("projects attributed original roles, timestamps, references and images as one
   expect(JSON.stringify(page.parts)).toContain(attachment.id);
 });
 
-it("keeps imported dialogue recallable through OptMem Zoom, archive search/read and exact message refs", async () => {
+it("keeps imported dialogue recallable through archive search/read and exact message refs", async () => {
   const f = await fixture();
   const history = input();
   await importDurableSideChatHistory(f.root, history);
-  const memory = createDurableChatMemory(f.harness, f.root, f.storage, {
-    budget: () => 4_000,
-    summarize: async () => "historical side-chat decision",
-  });
-  const signal = new AbortController().signal;
-  expect((await memory.synchronize(signal)).sourceCount).toBe(1);
-  const zoom = await memory.zoom(0, 1, signal);
-  expect(zoom.text).toContain('Literal "quotes" and C:\\source.');
-  expect(zoom.text).toContain("historical assistant");
   const tools = createDurableArchiveRecallTools({ sessionId: "parent-chat", storage: f.storage });
   const api = { conversationId: f.root.id } as Parameters<(typeof tools)[0]["execute"]>[1];
   const search = await tools[0].execute(

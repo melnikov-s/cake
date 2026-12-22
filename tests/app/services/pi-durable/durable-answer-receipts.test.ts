@@ -217,7 +217,7 @@ it("recovers legacy Focus from more than 200 Pi admissions across pages and reop
       sessionDir: directory,
       cwd: directory,
       agentDir,
-      projectChatPreferences: defaultCakeChatPreferences,
+      cakeChatPreferences: defaultCakeChatPreferences,
       coordinator: { operations: () => [] },
       cakeChatTodos: () => [todo(A), todo(B)],
       requestUi: async () => undefined,

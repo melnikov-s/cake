@@ -82,10 +82,6 @@ describe("generated renderer command adaptation", () => {
       (client: Client) => client.cakeChats.setComposing({ sessionId: "session", composing: true }),
     ],
     ["read marker", (client: Client) => client.workspaces.setSessionUnread("session", false)],
-    [
-      "automation memory zoom",
-      (client: Client) => client.automations.zoomMemory({ automationId, range: { id: 0, n: 1 } }),
-    ],
   ] as const)("does not lock future sends or replay a failed routine %s", async (_name, invoke) => {
     let uncertain: string | undefined;
     let fail = true;

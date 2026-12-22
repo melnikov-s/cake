@@ -87,8 +87,6 @@ for (const theme of ["dark", "light"] as const)
       state.data.defaultModelPresetId = presetId;
       state.data.cakeChatPreferences = {
         instructions: "",
-        memoryViewBytes: 128_000,
-        summarizationModel: { source: "inherit" },
       };
       await writeFile(applicationPath, JSON.stringify(state));
 

@@ -115,7 +115,7 @@ In Cake, ask for `cake:create-integration` or run `/skill:cake:create-integratio
 
 An integration runs inside the Cake backend, **not in a sandbox**. Review the code before approving it. It has the same file, network and credential access as the backend.
 
-Global Cake Chat and each permanent Project Chat always run on local Pi Durable. Their reserved addresses never consult selectable-session bindings, and their own model choices use Pi only. Global Cake Chat also uses Pi for OptMem summaries; Project Chat uses topic recall without a summary model. A stored Durable conversation resumes its own model and history. Its native side chats remain forks. This restriction does not apply to delegated tasks: ordinary sessions can select any installed integration and default to regular Pi when no integration is specified.
+Global Cake Chat and each permanent Project Chat always run on local Pi Durable. Their reserved addresses never consult selectable-session bindings, and their own model choices use Pi only. Both use the same topic recall without a summary model. A stored Durable conversation resumes its own model and history. Its native side chats remain forks. This restriction does not apply to delegated tasks: ordinary sessions can select any installed integration and default to regular Pi when no integration is specified.
 
 To make an integration the default for new sessions, save a Model Preset with that integration in **Settings → Models** and choose **Set default** (or update `models.defaultPreset` with `settings.update`). New Project Sessions, saved drafts and `sessions.create` without a model then start on that preset's integration and model. The choice survives a restart.
 
@@ -126,7 +126,7 @@ These places cannot use an integration default. Settings and each surface say so
 - Global Chat and Project Chats use the first Pi preset. A Side Chat of an integration session does too. Without a Pi preset they ask for a model.
 - New automations start with no model selected.
 - Project icon generation disables **Default model**.
-- Global Cake Chat's **Summarization model**, when set to **Default preset**, uses the first Pi preset. **Subagent default model** set to **Default preset** does follow the integration.
+- **Subagent default model** set to **Default preset** follows the integration.
 
 Titles, labels, worktree names, prompt cleanup and to-do updates use the separate Utility model, which is always a Pi model.
 

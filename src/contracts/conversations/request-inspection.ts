@@ -8,7 +8,7 @@ export const RequestInspectionEntry = Schema.Struct({
   provider: Schema.String,
   modelId: Schema.String,
   api: Schema.String,
-  purpose: Schema.Literals(["coordinator", "memory-summary"]),
+  purpose: Schema.Literal("coordinator"),
   boundary: Schema.Literals(["http-body", "provider-payload"]),
   state: Schema.Literals(["assembled", "sent", "completed", "failed"]),
   attempt: Schema.Int,

@@ -266,7 +266,6 @@ try {
         ...(workers?.setting
           ? {
               cakeChatPreferences: {
-                memoryViewBytes: 128000,
                 instructions: "",
                 subagentDefaultModel: workers.setting,
               },

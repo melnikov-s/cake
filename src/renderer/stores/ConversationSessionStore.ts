@@ -152,7 +152,6 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   get canSubmit() {
     return (
       (DeliveryAvailabilityContext.consume(this)?.() ?? true) &&
-      !this.contextInspectorStore.memoryPause &&
       !this.contextInspectorStore.projectPausedTurn &&
       !this.configurationStore.integrationStatus &&
       !this.configurationStore.needsModelSelection &&
@@ -257,10 +256,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return createStore(ContextInspectorStore, {
       sessionId: this.sessionId,
       status: () => this.model.usage?.cakeChatContext,
-      memoryPause: () => this.model.usage?.cakeChatMemoryPause,
       projectPausedTurn: () => this.model.usage?.projectChatPausedTurn,
-      memoryNotice: () => this.model.usage?.cakeChatMemoryNotice,
-      isStreaming: () => this.streaming,
       isPending: () => this.props.configuration.deferredNewSession?.() ?? false,
       isBusy: () => this.streaming || this.model.activeTurnIds.length > 0,
     });

@@ -100,7 +100,6 @@ describe("Application domain", () => {
         Effect.gen(function* () {
           yield* setGlobalCustomInstructions("Current user writing guidance");
           yield* setCakeChatPreferences({
-            memoryViewBytes: 8000,
             instructions: "Durable guidance",
           });
           yield* setSessionInstructions("user", "  User guidance  ");
@@ -109,7 +108,6 @@ describe("Application domain", () => {
           assert.equal(state.userSessionInstructions, "User guidance");
           assert.equal(state.delegatedSessionInstructions, "Delegated guidance");
           assert.deepEqual(state.cakeChatPreferences, {
-            memoryViewBytes: 8000,
             instructions: "Durable guidance",
           });
           const cleared = yield* setSessionInstructions("user", "");
@@ -125,9 +123,7 @@ describe("Application domain", () => {
       const f = makeLayer();
       const instructions = "Original guidance.\n\n## Tool Gateway\nUse read-only searches.\n";
       const preferences = {
-        memoryViewBytes: 8_000,
         instructions: "Original guidance.",
-        summarizationModel: { source: "inherit" as const },
         // Instruction updates preserve, and reloads restore, the Subagent default model.
         subagentDefaultModel: {
           source: "model" as const,
@@ -177,7 +173,6 @@ describe("Application domain", () => {
         instructions: "Remember this.",
       });
       assert.deepEqual(f.persisted().cakeChatPreferences, {
-        memoryViewBytes: 40_000,
         instructions: "Remember this.",
       });
     }).pipe(Effect.provide(f.layer));

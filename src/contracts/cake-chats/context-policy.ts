@@ -1,7 +1,4 @@
 import { Schema } from "effect";
-import { CakeChatMemoryHealProgress } from "./memory-heal";
-import { CakeChatMemoryProgress } from "./memory-status";
-
 const tokens = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const CakeChatCacheRequest = Schema.Struct({
   provider: Schema.String,
@@ -63,11 +60,7 @@ export const CakeChatContextStatus = Schema.Struct({
   configuredLimitTokens: Schema.Int.check(Schema.isGreaterThan(0)),
   modelLimitTokens: Schema.Int.check(Schema.isGreaterThan(0)),
   cache: Schema.optionalKey(CakeChatCacheRequest),
-  activity: Schema.optionalKey(Schema.Literals(["summarizing", "consolidating"])),
-  memoryProgress: Schema.optionalKey(CakeChatMemoryProgress),
   lastSummary: Schema.optionalKey(CakeChatSummary),
-  /** Live "Fix all" progress; absent until started in this app session. */
-  memoryHeal: Schema.optionalKey(CakeChatMemoryHealProgress),
 });
 export interface CakeChatContextStatus extends Schema.Schema.Type<typeof CakeChatContextStatus> {}
 
@@ -158,3 +151,13 @@ export function cakeChatSummaryReason(
   if (cache.state === "likely-warm") return undefined;
   return cache.state === "likely-cold" ? ("cache-cold" as const) : ("cache-unknown" as const);
 }
+
+const tokenCount = (tokens: number) => `about ${tokens.toLocaleString("en-US")} tokens`;
+const limitText = (limit: number) =>
+  `this chat’s ${limit.toLocaleString("en-US")}-token context limit`;
+/** A true dead end: a reset cannot shrink the system prompt. */
+export const systemTooLargeMessage = (systemTokens: number, limit: number) =>
+  `The system prompt (instructions and tools) alone is ${tokenCount(systemTokens)}, over ${limitText(limit)}. Raise the Cake Chat context limit or choose a model with a larger context window.`;
+/** A true dead end: a reset cannot shorten the newest message. */
+export const messageTooLargeMessage = (messageTokens: number, limit: number) =>
+  `Your latest message alone is ${tokenCount(messageTokens)}; with the system prompt it exceeds ${limitText(limit)}. Shorten it, or raise the Cake Chat context limit.`;

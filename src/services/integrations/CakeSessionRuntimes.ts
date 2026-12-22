@@ -1,8 +1,4 @@
 import type { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
-import type {
-  CakeChatMemoryHealRequest,
-  CakeChatMemoryHealResult,
-} from "../../contracts/cake-chats/memory-heal";
 import type { ProjectChatSectionIndex } from "../../contracts/cake-chats/project-chat-sections";
 import type { ProjectChatTopic } from "../../contracts/cake-chats/project-chat-topic";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
@@ -307,11 +303,6 @@ export interface CakeSessionHandle {
   ) => Effect.Effect<void, SessionRuntimeError>;
   readonly compact: (instructions?: string) => Effect.Effect<void, SessionRuntimeError>;
   readonly compactMemory: () => Effect.Effect<void, SessionRuntimeError>;
-  readonly retryMemory: () => Effect.Effect<void, SessionRuntimeError>;
-  readonly memoryHeal: (
-    request: CakeChatMemoryHealRequest,
-  ) => Effect.Effect<CakeChatMemoryHealResult, SessionRuntimeError>;
-  readonly trimMemoryContext: (dropOldest: boolean) => Effect.Effect<void, SessionRuntimeError>;
   readonly compactIfIdle: (
     instructions?: string,
   ) => Effect.Effect<IdleCompactionResult, SessionRuntimeError>;

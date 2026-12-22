@@ -1,15 +1,79 @@
-import type { Context } from "@earendil-works/chord/context";
-import type {
-  Conversation,
-  EntryId,
-  EntryRecord,
-  Harness,
-  Storage,
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import {
+  defineDoc,
+  ResetEntry,
+  type Conversation,
+  type EntryId,
+  type EntryRecord,
+  type Harness,
+  type Storage,
 } from "@earendil-works/pi-durable";
 import { Schema } from "effect";
-import { MemoryNode } from "../opt-memory/memory-tree";
-import { ChatMemoryNodeEntry, ChatMemoryStateDoc } from "./durable-chat-memory";
-import { advertisedMemoryHead } from "./durable-memory-head";
+
+// Read-only upgrade decoders. Never rebuild, migrate on disk, or write the former index.
+const Part = Schema.Struct({ id: Schema.Int, n: Schema.Int, entry: Schema.Int });
+const LegacyState = Schema.Struct({ parts: Schema.mutable(Schema.Array(Part)) });
+const LegacyStateDoc = defineDoc<Schema.Schema.Type<typeof LegacyState>>({
+  kind: "cake.chat-memory-state",
+  version: 6,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  checkpointWhen: () => false,
+  initial: () => ({ parts: [] }),
+  migrate: (value) => Schema.decodeUnknownSync(LegacyState)(value),
+});
+const LegacyNode = Schema.Struct({
+  id: Schema.Int,
+  n: Schema.Int,
+  text: Schema.String,
+  degraded: Schema.optionalKey(Schema.Unknown),
+});
+const LegacyHead = Schema.Struct({
+  memoryRanges: Schema.Array(
+    Schema.Struct({
+      id: Schema.Int,
+      n: Schema.Int,
+      fromEntryId: Schema.Int,
+      throughEntryId: Schema.Int,
+    }),
+  ),
+});
+const LegacyPause = Schema.Struct({
+  blocked: Schema.optionalKey(
+    Schema.Struct({
+      resume: Schema.optionalKey(
+        Schema.Struct({
+          input: Schema.Int,
+          task: Schema.Int,
+          reset: Schema.optionalKey(Schema.Literals(["limit", "overflow"])),
+        }),
+      ),
+    }),
+  ),
+});
+const LegacyPauseDoc = defineDoc<Schema.Schema.Type<typeof LegacyPause>>({
+  kind: "cake.chat-memory-blocker",
+  version: 2,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  checkpointWhen: () => false,
+  initial: () => ({}),
+  migrate: (value) => {
+    const previous = Schema.decodeUnknownSync(LegacyPause)(value);
+    return previous.blocked?.resume?.reset ? previous : {};
+  },
+});
+
+export async function readLegacyPausedTurn(harness: Harness, root: Conversation) {
+  const snapshot = await harness.snapshot(LegacyPauseDoc, root.id, BACKGROUND_CONTEXT);
+  const decoded = Schema.decodeUnknownOption(LegacyPause)(snapshot);
+  return decoded._tag === "Some" ? decoded.value.blocked?.resume : undefined;
+}
+
+export const legacySummaryHead = (head: EntryRecord | undefined) =>
+  ResetEntry.is(head) && Schema.decodeUnknownOption(LegacyHead)(head.data)._tag === "Some";
 
 const MAX_LEADS = 4;
 const MAX_LEAD_CHARS = 300;
@@ -36,7 +100,8 @@ export async function readLegacyProjectLeads(
   // already give the model recent context. The highest priorities are kept last.
   const selected = () => [...leaves, ...leads].slice(-MAX_LEADS);
   if (head) {
-    const { ranges } = advertisedMemoryHead(head);
+    const decoded = Schema.decodeUnknownOption(LegacyHead)(head.data);
+    const ranges = decoded._tag === "Some" ? decoded.value.memoryRanges : [];
     const bounds = new Map(ranges.map((range) => [`${range.id}+${range.n}`, range]));
     const handoff = head.model?.find(
       (message) =>
@@ -64,14 +129,15 @@ export async function readLegacyProjectLeads(
   }
   // Idle indexing may have committed summaries without ever publishing a head.
   // The snapshot does not initialize, migrate on disk, or advance the old index.
-  const state = await harness.snapshot(ChatMemoryStateDoc, root.id, context);
-  const parts = state?.parts?.slice(0, MAX_NODE_READS) ?? [];
+  const state = await harness.snapshot(LegacyStateDoc, root.id, context);
+  const decoded = Schema.decodeUnknownOption(LegacyState)(state);
+  const parts = decoded._tag === "Some" ? decoded.value.parts.slice(0, MAX_NODE_READS) : [];
   for (const part of parts) {
     if (!Number.isSafeInteger(part.entry) || part.entry <= 0) continue;
     // SAFETY: entry is a validated positive ID from the old committed state.
     const entry = (await storage.entry(root.id, part.entry as EntryId, context))?.entry;
-    if (!ChatMemoryNodeEntry.is(entry)) continue;
-    const node = Schema.decodeUnknownOption(MemoryNode)(entry.data);
+    if (entry?.kind !== "cake.chat-memory-node/v1") continue;
+    const node = Schema.decodeUnknownOption(LegacyNode)(entry.data);
     if (
       node._tag !== "Some" ||
       node.value.degraded ||

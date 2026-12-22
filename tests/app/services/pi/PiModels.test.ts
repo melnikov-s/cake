@@ -211,7 +211,7 @@ describe("PiModels", () => {
         });
       const tools = [
         {
-          name: "zoom",
+          name: "read_source",
           description: "Open original detail",
           parameters: { type: "object", properties: {} },
         },
@@ -234,7 +234,7 @@ describe("PiModels", () => {
           );
           assert.equal(
             context.messages[0]?.content,
-            "<chat>built prefix</chat>\\nCompaction: compress message 4",
+            "<chat>built prefix</chat>\\nPrepare the decision brief",
           );
           assert.deepEqual(context.messages[1]?.content, [
             { type: "text", text: previous[0]!.text },
@@ -264,7 +264,7 @@ describe("PiModels", () => {
             return yield* (yield* PiModels).complete({
               selection: { provider: "openai", modelId, thinkingLevel, fastMode: false },
               instructions: "Stable summarizer rules",
-              context: "<chat>built prefix</chat>\\nCompaction: compress message 4",
+              context: "<chat>built prefix</chat>\\nPrepare the decision brief",
               chat: { tools, previous },
               maximumOutputCharacters: 4_096,
               timeoutMs: 120_000,
@@ -327,7 +327,7 @@ describe("PiModels", () => {
               fastMode: false,
             },
             instructions: "Summarizer rules",
-            context: "Compaction: compress message 4",
+            context: "Prepare the decision brief",
             chat: { tools: [], previous: [] },
             maximumOutputCharacters: 4_096,
             timeoutMs: 120_000,
@@ -636,7 +636,7 @@ describe("PiModels", () => {
       const result = yield* (yield* PiModels).complete({
         selection,
         instructions,
-        context: "Compaction: compress message 0",
+        context: "Extract the status",
         chat: { tools: [], previous: [] },
         maximumOutputCharacters: 4_096,
       });

@@ -449,17 +449,19 @@ test("Project Chat isolates history and restores its root workspace, while globa
     const skillRequest = JSON.parse(requests[2]);
     expect(
       skillRequest.tools.map((tool: { function: { name: string } }) => tool.function.name).sort(),
-      // memory_repair rebuilds failed memory summaries from originals (b04cd230).
     ).toEqual([
       "archive_read",
       "archive_search",
       "bash",
       "cake",
-      "date",
       "mcp",
-      "memory_repair",
       "read",
-      "zoom",
+      "topic_history",
+      "topic_link",
+      "topic_sessions",
+      "topic_set_state",
+      "topics_list",
+      "topics_search",
     ]);
 
     // Mouse selection and Enter on a skill option both complete without sending; a second

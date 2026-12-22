@@ -186,7 +186,7 @@ test("Project Chat Focus restores commentary and final across engine resets and 
       tools: [tool],
       instructions: TASK_ATTRIBUTION_INSTRUCTIONS,
     },
-    memory: { budget: () => 4000, summarize: async () => "Earlier startup evidence" },
+    topics: { existing: false, handoff: async () => undefined },
     contextLimitTokens: () => limit,
     todos: () => [
       {

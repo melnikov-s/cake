@@ -10,7 +10,6 @@ import {
   type AutomationSummary,
   type AutomationSessionSummary,
 } from "../../../../src/contracts/automations/automation-data";
-import { OptMemoryId } from "../../../../src/contracts/memory/opt-memory-data";
 
 export const automationId = Schema.decodeUnknownSync(AutomationId)(
   "10000000-0000-4000-8000-000000000001",
@@ -49,7 +48,6 @@ export function automation(overrides: Partial<Automation> = {}): Automation {
     id: automationId,
     definition: automationDefinition(),
     state: { _tag: "active" },
-    memoryId: Schema.decodeUnknownSync(OptMemoryId)("40000000-0000-4000-8000-000000000001"),
     createdAt: timestamp,
     updatedAt: timestamp,
     ...overrides,

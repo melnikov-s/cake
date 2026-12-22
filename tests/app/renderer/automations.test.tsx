@@ -787,59 +787,6 @@ describe("automation product workflows", () => {
     expect(screen.queryByRole("button", { name: "Cancel queued" })).toBeNull();
   });
 
-  it("zooms shared memory to paged originals and navigates back without losing its automation", async () => {
-    const readMemory = vi.fn<Client["automations"]["readMemory"]>(async () => ({
-      lines: [{ range: { id: 0, n: 2 }, text: "Summary", depth: 1 }],
-      bytes: 7,
-      budgetBytes: 10000,
-      sourceCount: 2,
-    }));
-    const zoomMemory = vi.fn<Client["automations"]["zoomMemory"]>(async ({ range, offset }) =>
-      range.n === 2
-        ? { _tag: "Branch", children: [{ range: { id: 0, n: 1 }, text: "First note", depth: 0 }] }
-        : {
-            _tag: "Original",
-            sourceId: "note-0",
-            text: offset ? "world" : "Hello ",
-            offset: offset ?? 0,
-            totalChars: 11,
-            nextOffset: offset ? null : 6,
-          },
-    );
-    using fixture = setup({
-      client: {
-        automations: {
-          inspect: async () => ({
-            automation: automation(),
-            activity: { runningSessions: 0, queuedOccurrences: 0 },
-          }),
-          readMemory,
-          zoomMemory,
-        },
-      },
-    });
-    await openDefinition(fixture.user);
-    await fixture.user.click(
-      within(screen.getByRole("navigation", { name: "Automation panes" })).getByRole("button", {
-        name: "Memory",
-      }),
-    );
-    await fixture.user.click(await screen.findByRole("button", { name: "Zoom" }));
-    expect(await screen.findByText("First note")).toBeTruthy();
-    await fixture.user.click(screen.getByRole("button", { name: "Zoom" }));
-    await fixture.user.click(await screen.findByRole("button", { name: "Load more original" }));
-    expect(await screen.findByText("Hello world")).toBeTruthy();
-    await fixture.user.click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.getByText("First note")).toBeTruthy();
-    await fixture.user.click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.getByText("Summary")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Daily review" })).toBeTruthy();
-    expect(zoomMemory).toHaveBeenLastCalledWith(
-      { automationId, range: { id: 0, n: 1 }, offset: 6, maxChars: 8000 },
-      expect.anything(),
-    );
-  });
-
   it("preselects a registered Project from its actual native context-menu action", async () => {
     const menu = vi.fn<Client["electron"]["showProjectContextMenu"]>(async () => "new-automation");
     using fixture = setup({ client: { electron: { showProjectContextMenu: menu } } });

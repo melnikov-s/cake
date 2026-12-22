@@ -10,7 +10,7 @@ import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-f
 import { configurationModel } from "./chat-configuration-workflow-fixture";
 
 afterEach(cleanup);
-it("persists the active context limit, memory budget and dedicated instructions through the real Settings workflow", async () => {
+it("persists the active context limit and dedicated instructions through the real Settings workflow", async () => {
   let revision = 0;
   const save = vi.fn<Client["workspaces"]["setCakeChatPreferences"]>(async (preferences) => {
     const state = { ...defaultApplicationState(), cakeChatPreferences: preferences };
@@ -25,25 +25,14 @@ it("persists the active context limit, memory budget and dedicated instructions 
   const view = render(<SettingsPage settings={fixture.root.settingsStore} />);
   try {
     const user = userEvent.setup();
-    const budget = screen.getByRole("combobox", { name: "Cake Chat history-view budget" });
-    expect(budget).toHaveProperty("value", "40000");
-    expect(within(budget).getByRole("option", { name: "40 KB (default)" })).toHaveProperty(
-      "selected",
-      true,
-    );
-    await user.selectOptions(budget, "10000");
-    await waitFor(() =>
-      expect(save).toHaveBeenCalledWith(
-        { ...defaultCakeChatPreferences(), memoryViewBytes: 10_000 },
-        expect.anything(),
-      ),
-    );
+    expect(screen.queryByRole("combobox", { name: "Cake Chat history-view budget" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Summarization model" })).toBeNull();
     const limit = screen.getByRole("combobox", { name: "Cake Chat active context limit" });
     expect(limit).toHaveProperty("value", "300000");
     await user.selectOptions(limit, "64000");
     await waitFor(() =>
       expect(save).toHaveBeenLastCalledWith(
-        { ...defaultCakeChatPreferences(), memoryViewBytes: 10_000, contextLimitTokens: 64_000 },
+        { ...defaultCakeChatPreferences(), contextLimitTokens: 64_000 },
         expect.anything(),
       ),
     );
@@ -56,7 +45,7 @@ it("persists the active context limit, memory budget and dedicated instructions 
       expect(save).toHaveBeenLastCalledWith(
         {
           instructions: "Always create worktrees.",
-          memoryViewBytes: 10_000,
+
           contextLimitTokens: 64_000,
         },
         expect.anything(),
@@ -71,7 +60,7 @@ it("persists the active context limit, memory budget and dedicated instructions 
 it("shows a failed preference save and permits retry without discarding persisted instructions", async () => {
   const save = vi
     .fn<Client["workspaces"]["setCakeChatPreferences"]>()
-    .mockRejectedValueOnce(new Error("Could not save memory settings"))
+    .mockRejectedValueOnce(new Error("Could not save chat settings"))
     .mockImplementation(async (preferences) => ({
       ...defaultApplicationState(),
       cakeChatPreferences: preferences,
@@ -85,86 +74,22 @@ it("shows a failed preference save and permits retry without discarding persiste
   try {
     const user = userEvent.setup();
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Cake Chat history-view budget" }),
-      "10000",
+      screen.getByRole("combobox", { name: "Cake Chat active context limit" }),
+      "64000",
     );
-    expect(await screen.findByText("Could not save memory settings")).toBeDefined();
+    expect(await screen.findByText("Could not save chat settings")).toBeDefined();
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Cake Chat history-view budget" }),
-      "20000",
+      screen.getByRole("combobox", { name: "Cake Chat active context limit" }),
+      "32000",
     );
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByText("Could not save memory settings")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Could not save chat settings")).toBeNull());
   } finally {
     view.unmount();
   }
 });
 
-it("limits summaries to permanent-chat presets while allowing named integrations for subagents", async () => {
-  const local = {
-    id: "00000000-0000-4000-8000-000000000001",
-    name: "Local",
-    provider: "same",
-    modelId: "same",
-    thinkingLevel: "off" as const,
-    fastMode: false,
-  };
-  const remote = {
-    ...local,
-    id: "00000000-0000-4000-8000-000000000002",
-    name: "Remote",
-    integration: "other",
-  };
-  const save = vi.fn<Client["workspaces"]["setCakeChatPreferences"]>(
-    async (cakeChatPreferences) => ({ ...defaultApplicationState(), cakeChatPreferences }),
-  );
-  using fixture = createRendererStoreFixture({
-    client: {
-      integrationPlugins: {
-        list: async () => [
-          { id: "pi", name: "Pi", builtin: true },
-          { id: "other", name: "Other engine", builtin: false },
-        ],
-      },
-      workspaces: { setCakeChatPreferences: save },
-    },
-  });
-  fixture.root.settingsStore.applyApplicationState(0, {
-    ...defaultApplicationState(),
-    modelPresets: [remote, local],
-    defaultModelPresetId: remote.id,
-  });
-  fixture.root.settingsStore.selectPage("cake-chat");
-  const view = render(<SettingsPage settings={fixture.root.settingsStore} />);
-  try {
-    const summary = within(screen.getByLabelText("Summarization model"));
-    expect(summary.getByRole("option", { name: "Default preset (Local)" })).toBeDefined();
-    expect(summary.queryByRole("option", { name: /Remote/ })).toBeNull();
-    const worker = screen.getByLabelText("Subagent default model");
-    expect(within(worker).getByRole("option", { name: "Default preset (Remote)" })).toHaveProperty(
-      "disabled",
-      true,
-    );
-    expect(worker.textContent).not.toContain("other");
-    fixture.root.navigationStore.showSettings();
-    expect(
-      await within(worker).findByRole("option", { name: "Default preset (Remote — Other engine)" }),
-    ).toHaveProperty("disabled", false);
-    await userEvent.setup().selectOptions(worker, "Remote — Other engine");
-    await waitFor(() =>
-      expect(save).toHaveBeenCalledWith(
-        expect.objectContaining({
-          subagentDefaultModel: { source: "preset", presetId: remote.id },
-        }),
-        expect.anything(),
-      ),
-    );
-  } finally {
-    view.unmount();
-  }
-});
-
-it("picks an explicit worker integration and options without exposing it to summaries or reusing colliding model IDs", async () => {
+it("picks an explicit worker integration and options without reusing colliding model IDs", async () => {
   const user = userEvent.setup();
   const pi = { id: "pi", name: "Pi", builtin: true };
   const plugin = { id: "other", name: "Other engine", builtin: false };
@@ -192,14 +117,6 @@ it("picks an explicit worker integration and options without exposing it to summ
   settings.selectPage("cake-chat");
   fixture.root.navigationStore.showSettings();
   using _view = unmountOnDispose(render(<SettingsPage settings={settings} />));
-  await user.selectOptions(screen.getByLabelText("Summarization model"), "model");
-  const summary = screen.getByRole("button", { name: "Summarization model configuration" });
-  await user.click(summary);
-  expect(await screen.findByRole("button", { name: /Local model/ })).toBeDefined();
-  expect(screen.queryByLabelText("Integration")).toBeNull();
-  expect(discover).not.toHaveBeenCalled();
-  await user.keyboard("{Escape}");
-
   const worker = screen.getByLabelText("Subagent default model");
   await user.selectOptions(worker, "model");
   const trigger = screen.getByRole("button", { name: "Subagent default model configuration" });
@@ -227,7 +144,6 @@ it("picks an explicit worker integration and options without exposing it to summ
     ),
   );
   expect(trigger.textContent).toContain(plugin.name);
-  await user.click(summary);
   expect(screen.queryByLabelText("Integration")).toBeNull();
   expect(screen.queryByRole("button", { name: /Remote model/ })).toBeNull();
   await user.keyboard("{Escape}");
@@ -318,64 +234,8 @@ it("restores an explicit worker owner without presets and never implies an empty
   expect(save).not.toHaveBeenCalled();
 });
 
-it("never shows a reassigned summary model as Pi or offers a removed owner's preset to subagents", async () => {
-  const remote = {
-    id: "00000000-0000-4000-8000-000000000001",
-    name: "Remote",
-    integration: "other",
-    provider: "same",
-    modelId: "same",
-    thinkingLevel: "off" as const,
-    fastMode: false,
-  };
-  using fixture = createRendererStoreFixture({
-    client: { integrationPlugins: { list: async () => [{ id: "pi", name: "Pi", builtin: true }] } },
-  });
-  fixture.root.settingsStore.applyApplicationState(0, {
-    ...defaultApplicationState(),
-    modelPresets: [remote],
-    defaultModelPresetId: remote.id,
-    cakeChatPreferences: {
-      ...defaultCakeChatPreferences(),
-      summarizationModel: {
-        source: "model",
-        model: {
-          provider: "same",
-          modelId: "same",
-          thinkingLevel: "off",
-          fastMode: false,
-          preset: { id: remote.id },
-        },
-      },
-    },
-  });
-  fixture.root.settingsStore.selectPage("cake-chat");
-  const view = render(<SettingsPage settings={fixture.root.settingsStore} />);
-  try {
-    const summary = within(screen.getByLabelText("Summarization model"));
-    expect(
-      summary.getByRole("option", {
-        name: "Model unavailable for permanent chats",
-        selected: true,
-      }),
-    ).toHaveProperty("disabled", true);
-    expect(screen.queryByRole("button", { name: "Summarization model configuration" })).toBeNull();
-    const worker = within(screen.getByLabelText("Subagent default model"));
-    fixture.root.navigationStore.showSettings();
-    expect(
-      await worker.findByRole("option", { name: "Remote — other (unavailable)" }),
-    ).toHaveProperty("disabled", true);
-    expect(
-      worker.getByRole("option", { name: "Default preset (Remote — other (unavailable))" }),
-    ).toHaveProperty("disabled", true);
-  } finally {
-    view.unmount();
-  }
-});
-
 it.each([
   ["subagentDefaultModel", "Subagent default model", "inherit", "Inherit chat model (default)"],
-  ["summarizationModel", "Summarization model", "utility", "Utility model (default, gpt-mini)"],
 ] as const)(
   "persists every %s choice through the shared Settings model-choice field",
   async (setting, label, defaultSource, defaultOption) => {
@@ -427,7 +287,10 @@ it.each([
       );
       expect(options.getByRole("option", { name: "Default preset (Astra)" })).toBeDefined();
 
-      const choices = [
+      const choices: readonly (readonly [
+        string,
+        import("../../../src/contracts/model-presets/cake-model-selection").CakeModelChoice,
+      ])[] = [
         ["inherit", { source: "inherit" }],
         ["default", { source: "default" }],
         ["utility", { source: "utility" }],

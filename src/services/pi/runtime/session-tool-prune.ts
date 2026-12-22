@@ -39,7 +39,7 @@ export function toolPruneDialogueMessage(
 }
 
 /** The same replay policy for one model message, independent of Pi's session tree. */
-export function toolPruneDialogue(
+function toolPruneDialogue(
   message: Message,
   internal?: InternalInput,
 ): UserMessage | AssistantMessage | undefined {

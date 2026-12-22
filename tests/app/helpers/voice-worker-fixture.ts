@@ -130,7 +130,7 @@ export async function voiceWorkerParent(
       tools: [tool],
       instructions: "Local fixture",
     },
-    memory: { budget: () => 4000, summarize: async () => "memory" },
+    topics: { existing: false, handoff: async () => undefined },
     todos: () => [],
     projectChat: true,
     onReport: (error) => {

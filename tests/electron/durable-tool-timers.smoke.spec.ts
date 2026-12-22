@@ -37,7 +37,7 @@ test("Project and global Cake Chat restore Pi-recorded ordinary tool timers afte
         arguments: { command: "sessions.list", input: { query: "audit" } },
         durationMs: 38_224,
       },
-      { id: "zoom", name: "zoom", arguments: { id: 0, n: 1 }, durationMs: 5 },
+      { id: "archive", name: "archive_search", arguments: { query: "tool timers" }, durationMs: 5 },
     ];
     for (const directory of [
       join(paths.cakeHome, "pi", "global-chat"),

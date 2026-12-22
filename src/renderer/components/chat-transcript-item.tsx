@@ -21,7 +21,6 @@ interface ChatTranscriptItemProps {
   selected: boolean;
   behavior: CanonicalTranscriptBehavior;
   loadingStartedAt: number | undefined;
-  loadingLabel: string | undefined;
   taskSection?: { todoId: string | undefined; key: string; expanded: boolean };
 }
 
@@ -52,7 +51,6 @@ export const ChatTranscriptItem = memo(
     selected,
     behavior,
     loadingStartedAt,
-    loadingLabel,
     taskSection,
   }: ChatTranscriptItemProps) {
     return (
@@ -109,7 +107,7 @@ export const ChatTranscriptItem = memo(
               ))}
             </div>
           ) : item.kind === "loading-state" ? (
-            <LoadingState label={loadingLabel} startedAt={loadingStartedAt} />
+            <LoadingState startedAt={loadingStartedAt} />
           ) : item.kind === "review-run" ? (
             <ReviewRunMessage run={item} onOpen={behavior.onOpenReviewRun} />
           ) : (
@@ -131,7 +129,5 @@ export const ChatTranscriptItem = memo(
     previous.errorFollowsUser === next.errorFollowsUser &&
     previous.behavior === next.behavior &&
     sameItem(previous.item, next.item) &&
-    (next.item.kind !== "loading-state" ||
-      (previous.loadingStartedAt === next.loadingStartedAt &&
-        previous.loadingLabel === next.loadingLabel)),
+    (next.item.kind !== "loading-state" || previous.loadingStartedAt === next.loadingStartedAt),
 );

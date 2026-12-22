@@ -22,7 +22,6 @@ import { attachSessionScenario } from "./attach-session.ts";
 import { serializeModelReference } from "../../src/contracts/model-presets/model-reference.ts";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos.ts";
 import { toolCallRowsScenario } from "./tool-call-rows";
-import { workLogTimelineScenario } from "./work-log-timeline";
 import {
   createDeltaPrsGroupsScenario,
   createWidgetComposerAttachScenario,
@@ -51,7 +50,6 @@ import {
   cakeChatSideChatSessionId,
 } from "../../src/contracts/cake-chats/cake-chat-identity.ts";
 import { openRequestInspectorFixture } from "./request-inspector-fixture.ts";
-import { createContextMemoryStatusScenarios } from "./context-memory-status.ts";
 import { createContextTopicBrowserScenario } from "./context-topic-browser.ts";
 import { addResponseModeReminder } from "../../src/contracts/conversations/response-mode-reminders.ts";
 import {
@@ -2348,7 +2346,6 @@ const automationUiScenario: VisualCaptureScenario = {
     "event-settings",
     "event-filters",
     "create",
-    "memory",
     "history",
     "running",
     "completed",
@@ -2413,12 +2410,6 @@ const automationUiScenario: VisualCaptureScenario = {
     if (state === "event-filters") {
       await page.getByRole("button", { name: /^Filter events/ }).click();
       await expect(page.getByRole("combobox", { name: "From session", exact: true })).toBeVisible();
-    } else if (state === "memory") {
-      await page
-        .getByRole("navigation", { name: "Automation panes" })
-        .getByRole("button", { name: "Memory", exact: true })
-        .click();
-      await expect(page.getByRole("button", { name: "Zoom", exact: true }).first()).toBeVisible();
     } else if (state === "completed") {
       await page
         .getByRole("navigation", { name: "Automation panes" })
@@ -2432,7 +2423,7 @@ const automationUiScenario: VisualCaptureScenario = {
         await expect(page.locator('[data-slot="automation-session"]')).toBeVisible();
         await expect(
           page.getByText(
-            "The review is complete. Shared memory retains recurring decisions and unresolved work.",
+            "The review is complete. Recurring decisions and unresolved work are in this run.",
             { exact: true },
           ),
         ).toBeVisible();
@@ -2443,7 +2434,7 @@ const automationUiScenario: VisualCaptureScenario = {
       await page.getByRole("button", { name: "Run now", exact: true }).click();
       await expect(page.locator('[data-slot="automation-session"]')).toBeVisible();
       await expect(
-        page.getByText("Reviewing the latest project changes and shared automation memory.", {
+        page.getByText("Reviewing the latest project changes.", {
           exact: true,
         }),
       ).toBeVisible();
@@ -2455,7 +2446,7 @@ const automationUiScenario: VisualCaptureScenario = {
 const automationApprovedWalkthrough: VisualCaptureScenario = {
   name: "automation-approved-walkthrough",
   description: "Fresh native rendering of the immutable accepted automation walkthrough @r1",
-  states: ["default", "running", "settings", "memory", "history", "completed"],
+  states: ["default", "running", "settings", "history", "completed"],
   async seed(paths, theme) {
     const path = process.env.CAKE_AUTOMATION_DESIGN_SOURCE;
     if (!path)
@@ -2519,7 +2510,6 @@ const automationApprovedWalkthrough: VisualCaptureScenario = {
       default: "route-overview",
       running: "route-run-morning-19",
       settings: "route-settings-review",
-      memory: "route-memory-review",
       history: "route-history-all",
       completed: "route-run-morning-19",
     };
@@ -4628,7 +4618,7 @@ const pendingTaskTurn: VisualCaptureScenario = {
 const cakeChatScenario: VisualCaptureScenario = {
   name: "cake-chat",
   description:
-    "Permanent coordinator with original history, memory settings and Pi context browsing",
+    "Permanent coordinator with original history, context settings and Pi context browsing",
   states: [
     "default",
     "settings",
@@ -4644,7 +4634,7 @@ const cakeChatScenario: VisualCaptureScenario = {
       "I prefer coding tasks to run in their own worktrees.",
       "I'll coordinate the work here and use independent Project Sessions for implementation.",
       "Will I still see my original conversation history?",
-      "Yes. Your original messages and replies remain visible here. The summary tree is used behind the scenes to give the model a smaller history view.",
+      "Yes. Your original messages and replies remain visible here. Topics help the model find relevant originals after the active context resets.",
     ]);
   },
   async prepare(page, state) {
@@ -8631,8 +8621,8 @@ function existingWorktreePopover(page: Page) {
 
 const contextOutlineScenario: VisualCaptureScenario = {
   name: "context-outline",
-  description: "Cake Chat and Project Chat context sources, memory depths and retained originals",
-  states: ["default", "system", "memory", "project-chat", "composer", "composer-hover"],
+  description: "Cake Chat and Project Chat context sources, topic recall and active messages",
+  states: ["default", "system", "project-chat", "composer", "composer-hover"],
   async seed(paths, theme) {
     await cakeChatScenario.seed(paths, theme);
     return openRequestInspectorFixture(paths);
@@ -8676,11 +8666,6 @@ const contextOutlineScenario: VisualCaptureScenario = {
     if (state === "project-chat") {
       await dialog.getByRole("button", { name: "Messages", exact: true }).click();
       await expect(dialog).toContainText("Keep the context view quiet and simple.");
-    }
-    if (state === "memory") {
-      const memory = dialog.locator('[data-source-id="memory"]');
-      await memory.getByRole("button").nth(1).click();
-      await expect(memory.locator("blockquote").first()).toBeVisible();
     }
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);
@@ -10940,7 +10925,6 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   emptyAssistantScenario,
   nestedToolActivityScenario,
   toolCallRowsScenario,
-  workLogTimelineScenario,
   readImageToolScenario,
   vscodeTerminalScenario,
   sourceSelectionScenario,
@@ -11053,14 +11037,6 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
       .first()
       .click();
     await leaveRail(page);
-  }),
-  ...createContextMemoryStatusScenarios(cakeChatScenario.seed, async (page) => {
-    await assistantMarkdownCode.prepare(page, "default");
-    await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
-    await leaveRail(page);
-    await expect(page.getByRole("navigation", { name: "Conversation breadcrumb" })).toContainText(
-      "Cake Chat",
-    );
   }),
   queuedPromptsScenario,
   queuedAttentionScenario,

@@ -317,11 +317,6 @@ export const invoke: (
         case "automations.history":
         case "automations.cancel-run":
         case "automations.cancel-queued":
-        case "automations.memory":
-        case "automations.zoom-memory":
-        case "memory.read":
-        case "memory.zoom":
-        case "memory.write":
           return yield* automationControl.invoke(invocation.name, input, caller?.sessionId);
         case "projects.list":
           return toJsonValue({

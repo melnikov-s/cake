@@ -268,7 +268,7 @@ test("creates through native inputs and model popover, runs a real Automation Se
     await expect(page.getByRole("button", { name: "Save changes", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Run now", exact: true }).click();
     await expect(
-      page.getByText("Reviewing the latest project changes and shared automation memory.", {
+      page.getByText("Reviewing the latest project changes.", {
         exact: true,
       }),
     ).toBeVisible();
@@ -297,7 +297,7 @@ test("creates through native inputs and model popover, runs a real Automation Se
   }
 });
 
-test("global history and shared memory open real originals; restore is visibility-only and window navigation retains each run", async () => {
+test("global history opens real originals; restore is visibility-only and window navigation retains each run", async () => {
   test.setTimeout(90000);
   const fixture = await launchAutomationFixture("dark");
   const { page } = fixture;
@@ -306,17 +306,7 @@ test("global history and shared memory open real originals; restore is visibilit
       .getByRole("table", { name: "Automations", exact: true })
       .getByRole("button", { name: "Morning brief", exact: true })
       .click();
-    await page
-      .getByRole("navigation", { name: "Automation panes" })
-      .getByRole("button", { name: "Memory", exact: true })
-      .click();
-    await page.getByRole("button", { name: "Zoom", exact: true }).first().click();
-    const original = page.getByRole("heading", { name: /Original/ });
-    await expect(original).toBeVisible();
-    await page.getByRole("button", { name: "Load more original", exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: "Load more original", exact: true }),
-    ).not.toBeAttached();
+    await expect(page.getByRole("button", { name: "Memory", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "All automations", exact: true }).click();
     await page.getByRole("button", { name: "History", exact: true }).click();
     await expect(
@@ -325,7 +315,7 @@ test("global history and shared memory open real originals; restore is visibilit
     await page.getByRole("button", { name: "Open run", exact: true }).first().click();
     await expect(
       page.getByText(
-        "The review is complete. Shared memory retains recurring decisions and unresolved work.",
+        "The review is complete. Recurring decisions and unresolved work are in this run.",
         { exact: true },
       ),
     ).toBeVisible();

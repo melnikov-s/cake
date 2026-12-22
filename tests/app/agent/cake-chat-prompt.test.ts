@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { coordinatorSystemPrompt } from "../../../src/services/pi-durable/coordinator-system-prompt";
 import { durableArchiveRecallInstructions } from "../../../src/services/pi-durable/durable-archive-recall";
-import { MEMORY_COMPACTOR_PROMPT } from "../../../src/services/pi-durable/durable-memory-policy";
 import { worktreeSystemPrompt } from "../../../src/services/agent/runtime/worktree-system-prompt";
 import mergeLanding from "../../../src/services/agent/runtime/prompts/worktree-landing-merge.md?raw";
 import pullRequestLanding from "../../../src/services/agent/runtime/prompts/worktree-landing-pull-request.md?raw";
@@ -24,7 +23,6 @@ describe("compact Cake Chat guidance", () => {
 
   it("links the task guide and carries no summarizer rules", () => {
     expect(prompt).toContain("/cake/docs/index.md");
-    expect(prompt).not.toContain(MEMORY_COMPACTOR_PROMPT);
     expect(prompt).not.toContain("Compaction:");
   });
 

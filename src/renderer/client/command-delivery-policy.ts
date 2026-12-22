@@ -15,7 +15,6 @@ export function requiresDeliveryReview(operation: string): boolean {
     case "cakeChats.lookup":
     case "cakeChats.open":
     case "modelPresets.resolve":
-    case "automations.zoomMemory":
     case "piSettings.extensions":
     case "models.refresh":
     case "artifacts.stateRead":

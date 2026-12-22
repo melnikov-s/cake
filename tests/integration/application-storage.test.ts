@@ -61,7 +61,7 @@ describe("ApplicationStorage filesystem integration", () => {
       globalCustomInstructions: "keep me",
       userSessionInstructions: undefined,
       delegatedSessionInstructions: undefined,
-      cakeChatPreferences: { memoryViewBytes: 8000, instructions: "Existing durable guidance" },
+      cakeChatPreferences: { instructions: "Existing durable guidance" },
       leftToolbar: { autoHide: true, layout: "dynamic" },
     };
     await writeFile(target, JSON.stringify({ version: 11, data }));

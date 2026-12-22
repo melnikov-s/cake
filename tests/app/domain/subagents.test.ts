@@ -120,7 +120,7 @@ const applicationValue: ApplicationStateValue = {
   globalCustomInstructions: "UNIVERSAL_SCOPE",
   userSessionInstructions: "USER_SCOPE",
   delegatedSessionInstructions: "DELEGATED_SCOPE",
-  cakeChatPreferences: { memoryViewBytes: 40000, instructions: "DURABLE_SCOPE" },
+  cakeChatPreferences: { instructions: "DURABLE_SCOPE" },
   projects: ["/project", "/another", "/repo/src/system/agents"].map((path) => ({
     path,
     name: path.slice(1),

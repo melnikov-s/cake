@@ -104,14 +104,13 @@ async function fixture() {
       }),
   });
   await runtime.setRuntimeApiKey("anthropic", "fixture-key");
-  const summarize = vi.fn(async () => "talk: preserved history via zoom");
   const open = async () => {
     const engine = await openDurableChatEngine({
       storage: await openNodeSqliteStorage(join(directory, "chat.sqlite")),
       models: durableModels(runtime),
       registry: createRegistry(),
       agent: { model: { provider: model.provider, modelId: model.id }, instructions: "Fixture" },
-      memory: { budget: () => 2000, summarize },
+      topics: { existing: false, handoff: async () => undefined },
       now: () => clock,
       settings: {
         contextRetentionMs: 0,
@@ -143,7 +142,6 @@ async function fixture() {
   };
   return {
     open,
-    summarize,
     payloads,
     model,
     advance: (ms: number) => {
@@ -193,7 +191,7 @@ it("roundtrips installed Anthropic TTL usage through ModelRuntime, Durable and S
   expect((await second.status()).cache).toEqual(cache);
   const head = (await second.engine.root.context(BACKGROUND_CONTEXT)).head?.id;
   expect((await second.send("Still warm after restart", "second")).status).toBe("done");
-  // Incremental maintenance may summarize, but must not replace the cached prefix.
+  // A restart alone does not replace the cached prefix.
   expect((await second.engine.root.context(BACKGROUND_CONTEXT)).head?.id).toBe(head);
   expect((await second.status()).lastSummary).toBeUndefined();
   expect(JSON.stringify(f.payloads[1])).toContain("ORIGINAL_ONE_HOUR");
@@ -225,7 +223,6 @@ it("keeps requested policy distinct from resolved defaults and compatibility, an
   expect(cakeChatCacheFreshness(cache, at + 5 * 60_000).state).toBe("likely-cold");
   f.advance(6 * 60_000);
   await chat.send("Cold now", "second");
-  expect(f.summarize).toHaveBeenCalled();
 });
 
 it("roundtrips mixed Anthropic TTL counters and does not rewrite on the next warm independent turn", async () => {
@@ -242,14 +239,13 @@ it("roundtrips mixed Anthropic TTL counters and does not rewrite on the next war
   f.advance(60_000);
   f.usage(0, 0, 500);
   await chat.send("Mixed prefix read", "second");
-  expect(f.summarize).not.toHaveBeenCalled();
   expect((await chat.status()).cache?.anthropicEstimate).toMatchObject({
     fiveMinuteAt: at,
     oneHourAt: at,
   });
 });
 
-it("captures the installed five-minute default and retains conservative unknown resets with no reported cached input", async () => {
+it("captures the installed five-minute default and preserves active context when cache is unknown with no reported cached input", async () => {
   const f = await fixture();
   f.env("");
   f.usage(0, 0);
@@ -259,10 +255,9 @@ it("captures the installed five-minute default and retains conservative unknown 
   expect(cache.retention).toBeUndefined();
   expect(cache.resolvedRetention).toMatchObject({ anthropic5m: true, anthropic1h: false });
   expect(cakeChatCacheFreshness(cache, at).state).toBe("unknown");
-  await chat.engine.index(new AbortController().signal); // Only completed idle work can reset for cache freshness.
   await chat.send("Conservative independent input", "second");
-  expect((await chat.status()).lastSummary?.reason).toBe("cache-unknown");
-  expect(f.summarize).toHaveBeenCalled();
+  expect((await chat.status()).lastSummary).toBeUndefined();
+  expect(JSON.stringify(f.payloads.at(-1))).toContain("UNKNOWN_ORIGINAL");
 });
 
 it("captures structured Bedrock TTLs and explicit OpenAI options without transferring Anthropic semantics", () => {

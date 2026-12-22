@@ -53,9 +53,7 @@ export const CakeChatPreferences = Schema.Struct({
   contextLimitTokens: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 2_048, maximum: 2_000_000 })),
   ),
-  memoryViewBytes: Schema.Int.check(Schema.isBetween({ minimum: 2_048, maximum: 128_000 })),
   /** Model for history summaries; absent means the utility model. */
-  summarizationModel: Schema.optionalKey(CakeModelChoice),
   /** What Cake Chat subagents launched without a model use; absent means inherit. */
   subagentDefaultModel: Schema.optionalKey(CakeModelChoice),
   instructions: boundedString(16_384),

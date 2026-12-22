@@ -111,8 +111,6 @@ export const SessionInspectionQuery = Schema.Struct({
     "messages-read",
   ]),
   entryId: Schema.optionalKey(entryId),
-  memoryId: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-  memoryCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
   topicMemory: Schema.optionalKey(ProjectTopicBrowseRequest),
   ...SessionHistoryQuery.fields,
 });

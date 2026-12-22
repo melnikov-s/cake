@@ -14,14 +14,10 @@ import {
   type AutomationOccurrence,
   type Automation,
 } from "../../src/contracts/automations/automation-data";
-import { OptMemoryId } from "../../src/contracts/memory/opt-memory-data";
-import { makeOptMemoryLive } from "../../src/services/opt-memory/OptMemoryLive";
-import { OptMemory } from "../../src/services/opt-memory/OptMemory";
 import { store, windowStateDocument } from "./window-state";
 
 const visualAutomationId = AutomationId.make("10000000-0000-4000-8000-000000000001");
 const visualProjectAutomationId = AutomationId.make("10000000-0000-4000-8000-000000000002");
-const visualMemoryId = OptMemoryId.make("40000000-0000-4000-8000-000000000001");
 const visualSessionId = "20000000-0000-4000-8000-000000000001";
 
 /** Opens the seeded Automations view; launch always starts in global Cake Chat. */
@@ -51,8 +47,7 @@ export async function seedAutomationVisualFixture(
       );
     if (output) send({ reasoning_content: output.reasoning });
     send({
-      content:
-        output?.report ?? "Reviewing the latest project changes and shared automation memory.",
+      content: output?.report ?? "Reviewing the latest project changes.",
     });
     responses.add(response);
     response.on("close", () => responses.delete(response));
@@ -92,7 +87,11 @@ export async function seedAutomationVisualFixture(
         _tag: "Schedule",
         schedule: { _tag: "Interval", startsAt: "2099-01-01T09:00:00.000Z", everySeconds: 86400 },
       },
-      task: { prompt: "Review open work using shared memory.", configuration, attachments: [] },
+      task: {
+        prompt: "Review open work and record the result in this run.",
+        configuration,
+        attachments: [],
+      },
       overlap: "queue",
       completion: "keep-for-review",
     };
@@ -101,7 +100,6 @@ export async function seedAutomationVisualFixture(
         id: visualAutomationId,
         definition,
         state: { _tag: "paused" },
-        memoryId: visualMemoryId,
         createdAt: timestamp,
         updatedAt: timestamp,
       },
@@ -122,7 +120,6 @@ export async function seedAutomationVisualFixture(
           overlap: "parallel",
         },
         state: { _tag: "paused" },
-        memoryId: OptMemoryId.make("40000000-0000-4000-8000-000000000002"),
         createdAt: timestamp,
         updatedAt: timestamp,
       },
@@ -229,7 +226,7 @@ export async function seedAutomationVisualFixture(
             content: [
               {
                 type: "text",
-                text: "The review is complete. Shared memory retains recurring decisions and unresolved work.",
+                text: "The review is complete. Recurring decisions and unresolved work are in this run.",
               },
             ],
             api: "openai-completions",
@@ -259,37 +256,6 @@ export async function seedAutomationVisualFixture(
         join(run.sessionDirectory, `2030-01-01T09-00-00-000Z_${run.sessionId}.jsonl`),
         entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
       );
-    }
-    const memory = ManagedRuntime.make(
-      makeOptMemoryLive(join(paths.cakeHome, "state"), {
-        summarize: async () =>
-          "Recurring review findings, completed checks, and unresolved work across Cake sessions.",
-      }),
-    );
-    try {
-      await memory.runPromise(
-        Effect.flatMap(OptMemory, (memory) =>
-          memory.write({
-            memoryId: visualMemoryId,
-            sourceSessionId: visualSessionId,
-            text: "Keep recurring decisions and exact originals available. ".repeat(200),
-          }),
-        ),
-      );
-      await memory.runPromise(
-        Effect.flatMap(OptMemory, (memory) =>
-          memory.write({
-            memoryId: visualMemoryId,
-            sourceSessionId: visualSessionId,
-            text: "Do not repeat open findings unless their status changes. ".repeat(200),
-          }),
-        ),
-      );
-      await memory.runPromise(
-        Effect.flatMap(OptMemory, (memory) => memory.read({ memoryId: visualMemoryId })),
-      );
-    } finally {
-      await memory.dispose();
     }
     return Object.assign(close, { requestCount: () => modelRequests });
   } catch (error) {

@@ -39,7 +39,6 @@ const usage = {
     configuredLimitTokens: 1200,
     modelLimitTokens: 1000,
   },
-  cakeChatMemoryNotice: { id: 2, n: 1, reason: "transient" as const, error: "Summary delayed" },
 };
 const tool = {
   id: "tool-call-1",

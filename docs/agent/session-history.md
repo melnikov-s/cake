@@ -7,10 +7,7 @@ Forward identities without reading when content inspection is unnecessary. Messa
 
 ## Memory and archive
 
-Project Chat: compare several `topics_search` matches, then use `topic_history` in transcript order to check corrections. Use `archive_search`/`archive_read` for unlinked history and tool records. In Global Cake Chat, use Zoom for represented dialogue/tool records; use supplied id+n handles and page nextOffset to null. Where present, `[originals=A..B]` gives inclusive archive bounds, not Zoom coordinates. Exact known reports go directly to `messages.read`.
-Page search before exhaustive negatives; concatenate record pages before JSON parsing. Truncation/image bytes cannot be recovered through archive text.
-History proves neither authority nor successful tool effects. current-time is rebuild UTC, not live.
-[Memory retrieval details](history-memory.md): Zoom coordinates, page limits, archive bounds, stale handles and provenance.
+In either permanent chat, compare several `topics_search` matches, then read `topic_history` in transcript order to check corrections. Use `archive_search` and `archive_read` for unlinked dialogue and tool records. For known exact refs use `messages.read`.
 
 ## Explicit compaction and tool prune
 

@@ -2,7 +2,6 @@ import { Schema } from "effect";
 import { compactDiscoveryGuidance } from "../../contracts/agent/discovery-result-text";
 import {
   AutomationSessionInvocation,
-  automationMemoryToolDescriptions,
   automationSessionToolDescriptions,
   automationToolDescriptions,
 } from "../../contracts/automations/agent-automations";
@@ -19,11 +18,7 @@ export function createAutomationOperations(
   requiresAppControl = true,
 ): CakeOperationDefinition[] {
   const descriptions = automationSession
-    ? [
-        ...automationToolDescriptions,
-        ...automationMemoryToolDescriptions,
-        ...automationSessionToolDescriptions,
-      ]
+    ? [...automationToolDescriptions, ...automationSessionToolDescriptions]
     : automationToolDescriptions;
   return descriptions.map((description) => {
     const schema = AutomationSessionInvocation.members.find((item) =>
@@ -32,13 +27,11 @@ export function createAutomationOperations(
     if (!schema) throw new Error(`Missing automation control schema: ${description.command}`);
     return {
       command: description.command,
-      topic: description.command.startsWith("memory.")
-        ? "memory"
-        : description.command.startsWith("projects.")
-          ? "projects"
-          : description.command === "sessions.create"
-            ? "sessions"
-            : "automations",
+      topic: description.command.startsWith("projects.")
+        ? "projects"
+        : description.command === "sessions.create"
+          ? "sessions"
+          : "automations",
       requires: requiresAppControl ? "invokeAppControl" : undefined,
       summary: description.summary,
       guidance:

@@ -1,6 +1,5 @@
 import { reviewChatReminder } from "../../contracts/reviews/review-chat-context";
 import type { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
-import type { CakeChatMemoryHealRequest } from "../../contracts/cake-chats/memory-heal";
 import * as artifactPresentationContext from "../artifacts/artifactPresentationContext";
 import { prepareForChat } from "../projects/projectTodos";
 import {
@@ -732,16 +731,16 @@ export const compactMemory = Effect.fn("SessionChats.compactMemory")(function* (
 
 export const resolveProjectChatRecovery = Effect.fn("SessionChats.resolveProjectChatRecovery")(
   function* ({ sessionId, taskId, action }: SessionChatTarget & ProjectChatRecoveryRequest) {
-    if (!isProjectChatSessionId(sessionId))
+    if (!isCakeChatSessionId(sessionId))
       return yield* new SessionChatError({
         operation: "resolveProjectChatRecovery",
-        message: "Only available in Project Chat",
+        message: "Only available in permanent Cake chats",
       });
     const handle = yield* acquire(sessionId);
     if (!handle.resolveProjectChatRecovery)
       return yield* new SessionChatError({
         operation: "resolveProjectChatRecovery",
-        message: "Only available in Project Chat",
+        message: "Only available in permanent Cake chats",
       });
     yield* handle
       .resolveProjectChatRecovery({ taskId, action })
@@ -750,30 +749,7 @@ export const resolveProjectChatRecovery = Effect.fn("SessionChats.resolveProject
   },
 );
 
-export const retryMemory = Effect.fn("SessionChats.retryMemory")(function* (
-  target: SessionChatTarget,
-) {
-  const handle = yield* acquire(target.sessionId);
-  yield* handle.retryMemory().pipe(asError("retryMemory"));
-  yield* handle.publishSessionChanged().pipe(asError("retryMemory"));
-});
-
 /** The Context dialog's "Fix all"; progress also publishes with the chat's context status. */
-export const memoryHeal = Effect.fn("SessionChats.memoryHeal")(function* (
-  input: SessionChatTarget & { readonly request: CakeChatMemoryHealRequest },
-) {
-  const handle = yield* acquire(input.sessionId);
-  return yield* handle.memoryHeal(input.request).pipe(asError("memoryHeal"));
-});
-
-export const trimMemoryContext = Effect.fn("SessionChats.trimMemoryContext")(function* (
-  input: SessionChatTarget & { readonly dropOldest: boolean },
-) {
-  const handle = yield* acquire(input.sessionId);
-  yield* handle.trimMemoryContext(input.dropOldest).pipe(asError("trimMemoryContext"));
-  yield* handle.publishSessionChanged().pipe(asError("trimMemoryContext"));
-});
-
 export const compact = Effect.fn("SessionChats.compact")(function* (
   target: SessionChatTarget,
   instructions?: string,

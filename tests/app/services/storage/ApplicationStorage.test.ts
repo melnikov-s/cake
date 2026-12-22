@@ -450,11 +450,6 @@ describe("ApplicationStorage", () => {
               { key: "appearance.leftToolbar.layout", value: "slim" },
               { key: "appearance.leftToolbar.recentCount", value: 0 },
               { key: "cakeChat.contextLimitTokens", value: 128_000 },
-              { key: "cakeChat.memoryViewBytes", value: 20_000 },
-              {
-                key: "cakeChat.summarizationModel",
-                value: { source: "preset", presetId: preset.id },
-              },
               {
                 key: "cakeChat.subagentDefaultModel",
                 value: {
@@ -803,104 +798,34 @@ describe("ApplicationStorage", () => {
     }),
   );
 
-  it.effect(
-    "restores the raised saved memory default once while preserving custom budgets and unrelated preferences",
-    () =>
-      Effect.gen(function* () {
-        for (const memoryViewBytes of [undefined, 5_000, 20_000, 40_000, 80_000, 128_000]) {
-          const preferences =
-            memoryViewBytes === undefined
-              ? undefined
-              : {
-                  memoryViewBytes,
-                  instructions: "Keep this guidance",
-                  contextLimitTokens: 300_000,
-                  summarizationModel: { source: "utility" as const },
-                  subagentDefaultModel: { source: "inherit" as const },
-                };
-          const before = {
-            ...current,
-            globalCustomInstructions: "Keep global guidance",
-            cakePrompts: { worktreeCommit: "Custom commit guidance" },
-            ...(preferences ? { cakeChatPreferences: preferences } : {}),
-          };
-          const expected = preferences
-            ? {
-                ...before,
-                cakeChatPreferences: {
-                  ...preferences,
-                  memoryViewBytes: memoryViewBytes === 128_000 ? 40_000 : memoryViewBytes,
-                },
-              }
-            : before;
-          yield* withStorage(
-            { [documentPath]: JSON.stringify({ version: 7, data: before }) },
-            (storage, controls) =>
-              Effect.gen(function* () {
-                const loaded = yield* storage.load();
-                assert.equal(loaded.source, "migrated");
-                assert.deepEqual(loaded.state, expected);
-                assert.equal(
-                  (loaded.state.cakeChatPreferences ?? defaultCakeChatPreferences())
-                    .memoryViewBytes,
-                  memoryViewBytes === undefined || memoryViewBytes === 128_000
-                    ? 40_000
-                    : memoryViewBytes,
-                );
-                const persisted = controls.files.get(documentPath);
-                assert.ok(persisted);
-                assert.deepEqual(JSON.parse(persisted), { version: 12, data: expected });
-                assert.deepEqual(yield* storage.load(), { source: "current", state: expected });
-
-                // An explicit choice after the one-time transition must not be remapped.
-                const customized = {
-                  ...loaded.state,
-                  cakeChatPreferences: {
-                    ...defaultCakeChatPreferences(),
-                    ...preferences,
-                    memoryViewBytes: 128_000,
-                  },
-                };
-                yield* storage.save(customized);
-                assert.deepEqual(yield* storage.load(), { source: "current", state: customized });
-              }),
-          );
-        }
-      }),
-  );
-
-  it.effect("migrates a version-six summarization model to an explicit model choice", () =>
+  it.effect("loads old chat preferences without retaining obsolete summary settings", () =>
     Effect.gen(function* () {
-      const legacy = { provider: "p", modelId: "summary", thinkingLevel: "low" };
-      for (const [summarizationModel, expected] of [
-        [legacy, { source: "model", model: { ...legacy, fastMode: false } }],
-        [undefined, undefined],
-      ] as const) {
-        const preferences = { memoryViewBytes: 8_000, instructions: "Guidance" };
+      const preferences = {
+        instructions: "Keep this guidance",
+        contextLimitTokens: 64_000,
+        subagentDefaultModel: { source: "inherit" as const },
+      };
+      for (const version of [6, 7, 12]) {
         yield* withStorage(
           {
             [documentPath]: JSON.stringify({
-              version: 6,
+              version,
               data: {
                 ...current,
-                cakeChatPreferences: summarizationModel
-                  ? { ...preferences, summarizationModel }
-                  : preferences,
+                cakeChatPreferences: {
+                  ...preferences,
+                  memoryViewBytes: 128_000,
+                  summarizationModel:
+                    version === 6 ? { provider: "p", modelId: "offline" } : { source: "utility" },
+                },
               },
             }),
           },
-          (storage, controls) =>
+          (storage) =>
             Effect.gen(function* () {
               const loaded = yield* storage.load();
-              assert.equal(loaded.source, "migrated");
-              assert.deepEqual(
-                loaded.state.cakeChatPreferences,
-                expected ? { ...preferences, summarizationModel: expected } : preferences,
-              );
-              const persistedText = controls.files.get(documentPath);
-              assert.ok(persistedText);
-              assert.equal(JSON.parse(persistedText).version, 12);
-              assert.equal((yield* storage.load()).source, "current");
+              assert.deepEqual(loaded.state.cakeChatPreferences, preferences);
+              assert.deepEqual((yield* storage.load()).state.cakeChatPreferences, preferences);
             }),
         );
       }

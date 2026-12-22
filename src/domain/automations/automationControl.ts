@@ -8,7 +8,6 @@ import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/ca
 import type { AutomationInspection } from "../../contracts/automations/automation-control";
 import { AutomationError } from "../../contracts/automations/automation-data";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
-import { OptMemory } from "../../services/opt-memory/OptMemory";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import type { Attachment } from "../../contracts/conversations/session-contract";
 import * as definitions from "./automationDefinitions";
@@ -39,13 +38,12 @@ const forwardInputs = Effect.fn("Automations.forwardInputs")(function* (
   return parts.flat();
 });
 
-/** Agent inspection stays metadata-only; task text and memory originals are independently bounded reads. */
+/** Agent inspection stays metadata-only; task text has its own bounded read. */
 function inspectMetadata(info: AutomationInspection) {
   const automation = info.automation;
   return {
     id: automation.id,
     state: automation.state,
-    memoryId: automation.memoryId,
     createdAt: automation.createdAt,
     updatedAt: automation.updatedAt,
     nextScheduledAt: automation.nextScheduledAt,
@@ -278,55 +276,6 @@ export const invoke = Effect.fn("Automations.agentControl")(
                   }
                 : source,
           })),
-        });
-      }
-      case "automations.memory": {
-        const automation = yield* definitions.lookup(invocation.arguments.automationId);
-        return toJsonValue({
-          ok: true,
-          command,
-          memory: yield* (yield* OptMemory).read({ memoryId: automation.memoryId }),
-        });
-      }
-      case "automations.zoom-memory": {
-        const automation = yield* definitions.lookup(invocation.arguments.automationId);
-        const { automationId: _id, ...page } = invocation.arguments;
-        void _id;
-        return toJsonValue({
-          ok: true,
-          command,
-          result: yield* (yield* OptMemory).zoom({ ...page, memoryId: automation.memoryId }),
-        });
-      }
-      case "memory.read":
-      case "memory.zoom":
-      case "memory.write": {
-        // Scope and provenance come from the actual runtime caller, never model-supplied IDs.
-        if (!callerSessionId)
-          return yield* definitions.automationError(
-            "memory",
-            "Automation memory requires an actual run Session; use automations.memory with an explicit automationId for inspection.",
-          );
-        const run = yield* runs.runForSession(callerSessionId);
-        const automation = yield* definitions.lookup(run.automationId);
-        const memory = yield* OptMemory;
-        const memoryId = automation.memoryId;
-        if (invocation.name === "memory.read")
-          return toJsonValue({ ok: true, command, memory: yield* memory.read({ memoryId }) });
-        if (invocation.name === "memory.zoom")
-          return toJsonValue({
-            ok: true,
-            command,
-            result: yield* memory.zoom({ ...invocation.arguments, memoryId }),
-          });
-        return toJsonValue({
-          ok: true,
-          command,
-          result: yield* memory.write({
-            memoryId,
-            text: invocation.arguments.text,
-            sourceSessionId: callerSessionId,
-          }),
         });
       }
     }

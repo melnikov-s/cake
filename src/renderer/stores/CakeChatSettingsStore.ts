@@ -37,9 +37,6 @@ export class CakeChatSettingsStore extends Store {
     return this.save({ ...this.preferences, contextLimitTokens: tokens });
   }
 
-  setBudget(bytes: number) {
-    return this.save({ ...this.preferences, memoryViewBytes: bytes });
-  }
   setInstructions(instructions: string) {
     return this.save({ ...this.preferences, instructions }, "prompts");
   }

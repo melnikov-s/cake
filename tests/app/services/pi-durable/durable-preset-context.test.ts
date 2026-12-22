@@ -29,7 +29,7 @@ async function fixture(storage: Storage, catalog?: () => CakeModelPresetCatalog)
       instructions: "Shared and project instructions.",
     },
     settings: { contextRetentionMs: 0 },
-    memory: { budget: () => 4_000, summarize: async () => "summary" },
+    topics: { existing: false, handoff: async () => undefined },
     onChanged() {},
     onReport() {},
   });

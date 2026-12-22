@@ -716,7 +716,7 @@ it.each(chats)(
       registry: createRegistry(),
       models: models.models,
       agent: { model: { provider: "fixture", modelId: "fixture" } },
-      memory: { budget: () => 4000, summarize: async () => "memory" },
+      topics: { existing: false, handoff: async () => undefined },
       todos: () => todos.items,
       onChanged: () => {},
       onReport: (error) => {

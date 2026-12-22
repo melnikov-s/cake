@@ -6,11 +6,6 @@ import {
 } from "../../contracts/automations/github-webhooks";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
-  OptMemoryView,
-  OptMemoryZoom,
-  OptMemoryZoomInput,
-} from "../../contracts/memory/opt-memory-data";
-import {
   Automation,
   AutomationError,
   AutomationListInput,
@@ -108,21 +103,6 @@ export const AutomationRpc = RpcGroup.make(
   }),
   Rpc.make("automations.cancelQueued", {
     payload: AutomationOccurrenceTarget,
-    error: AutomationError,
-  }),
-  Rpc.make("automations.readMemory", {
-    payload: AutomationTarget,
-    success: OptMemoryView,
-    error: AutomationError,
-  }),
-  Rpc.make("automations.zoomMemory", {
-    payload: Schema.Struct({
-      ...AutomationTarget.fields,
-      range: OptMemoryZoomInput.fields.range,
-      offset: OptMemoryZoomInput.fields.offset,
-      maxChars: OptMemoryZoomInput.fields.maxChars,
-    }),
-    success: OptMemoryZoom,
     error: AutomationError,
   }),
 );

@@ -23,7 +23,6 @@ import {
   type CakeSessionRuntimeSetup,
 } from "../../../src/services/integrations/CakeSessionRuntimes";
 import type { Attachment } from "../../../src/contracts/conversations/session-contract";
-import { OptMemory } from "../../../src/services/opt-memory/OptMemory";
 import type {
   RuntimeRecoveryInput,
   RuntimeRecoveryRecord,
@@ -228,11 +227,6 @@ export const automationFixture = Effect.fn("AutomationFixture.make")(function* (
       resolvedSessionDirectory: "/resolved",
     }),
     Layer.succeed(AutomationConfiguration, { homeDirectory: "/home/user" }),
-    Layer.succeed(OptMemory, {
-      read: () => Effect.succeed({ lines: [], bytes: 0, budgetBytes: 10_000, sourceCount: 0 }),
-      zoom: () => Effect.die("Unexpected Zoom"),
-      write: () => Effect.die("Unexpected memory write"),
-    }),
     makeTaskInputStorageLive(inputDirectory),
   );
   const context = yield* Layer.build(layer);

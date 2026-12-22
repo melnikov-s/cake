@@ -207,7 +207,7 @@ async function fixture(
       tools,
       instructions: TASK_ATTRIBUTION_INSTRUCTIONS,
     },
-    memory: { budget: () => 4000, summarize: async () => "memory" },
+    topics: { existing: false, handoff: async () => undefined },
     contextLimitTokens: () => contextLimit,
     todos: () => items,
     projectChat: !!projectWork,

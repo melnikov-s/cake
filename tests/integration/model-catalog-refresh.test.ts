@@ -139,10 +139,7 @@ it("refreshes the picker and already-open standard and Durable runtimes from one
             sessionId: CAKE_CHAT_SESSION_ID,
             sessionDir: join(directory, "coordinator"),
             globalControl: { tools: [], invoke: async () => ({}) },
-            cakeChatMemory: {
-              preferences: () => ({ memoryViewBytes: 4_000, instructions: "" }),
-              summarize: async () => "",
-            },
+            cakeChatPreferences: () => ({ instructions: "" }),
           },
         });
         expect((yield* modelHandlers["models.list"]()).models).not.toContainEqual(

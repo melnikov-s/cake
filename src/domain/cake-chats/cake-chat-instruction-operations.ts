@@ -36,7 +36,7 @@ export function createCakeChatInstructionOperations(
       guidance: [
         ...guidance,
         "Read current instructions; pass exact expectedInstructions and complete merged instructions. Conflict: reread/reconcile. Empty clears.",
-        "Only dedicated instructions change; memory budget, summarization model, Project Session instructions and other settings remain untouched. Read back before claiming the save succeeded.",
+        "Only dedicated instructions change; context limit, Project Session instructions and other settings remain untouched. Read back before claiming the save succeeded.",
       ],
       inputSchema: CakeChatInstructionsUpdate,
       outputSchema: CakeChatInstructions,
