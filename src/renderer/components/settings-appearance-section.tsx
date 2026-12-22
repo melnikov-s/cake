@@ -130,7 +130,7 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
           <SettingsToggle
             id="setting-left-toolbar-auto-hide"
             label="Auto-hide"
-            description="Reveal at the left edge, or use the Show left toolbar button with keyboard or touch."
+            description="Reveal at the left edge, or use Shift+Tab to reach the toolbar controls."
             checked={appearance.leftToolbar.preferences.autoHide}
             onChange={(autoHide) => void appearance.leftToolbar.change({ autoHide })}
           />
@@ -157,8 +157,8 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
             <p id="left-toolbar-help" className="text-xs text-muted-foreground">
               Full shows names; Slim shows icons. Dynamic expands on hover or keyboard focus.
               Dynamic requires Auto-hide off. Turning Auto-hide off restores your previous layout.
-              On touch, tap the reveal button or the editor’s left edge. Escape dismisses after any
-              open menu.
+              In the native editor, tapping the left edge also reveals the toolbar. Escape dismisses
+              it after any open menu.
             </p>
             <label htmlFor="left-toolbar-recents" className="text-xs font-medium">
               Recent conversations

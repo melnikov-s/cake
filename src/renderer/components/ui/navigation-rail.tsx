@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -45,8 +44,7 @@ export function NavigationRail({
   onOverlayRightChange(right: number): void;
 }) {
   const ref = useRef<HTMLElement>(null);
-  const edgeRef = useRef<HTMLButtonElement>(null);
-  const id = useId();
+  const focusBeforeRail = useRef<HTMLElement>(null);
   const [hovered, setHovered] = useState(false);
   const [canHover, setCanHover] = useState(() => window.matchMedia("(hover: hover)").matches);
   useLayoutEffect(() => {
@@ -120,9 +118,10 @@ export function NavigationRail({
       event.preventDefault();
       setHovered(false);
       onRevealChange?.(false);
-      if (ref.current?.contains(document.activeElement)) {
-        if (autoHide) edgeRef.current?.focus({ preventScroll: true });
-        else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      const activeElement = document.activeElement;
+      if (activeElement instanceof HTMLElement && ref.current?.contains(activeElement)) {
+        if (autoHide) focusBeforeRail.current?.focus({ preventScroll: true });
+        if (document.activeElement === activeElement) activeElement.blur();
       }
       setFocused(false);
     };
@@ -151,40 +150,24 @@ export function NavigationRail({
     <NavigationRailLabelsContext.Provider value={labelsVisible}>
       <NavigationRailContext.Provider value={context}>
         {autoHide && (
-          <>
-            <div
-              aria-hidden="true"
-              data-slot="project-rail-edge"
-              className="absolute bottom-0 left-0 top-title-bar z-40 w-2 [app-region:no-drag]"
-              onPointerEnter={(event) => {
-                if (event.pointerType !== "touch") onRevealChange?.(true);
-              }}
-              onPointerLeave={(event) => {
-                if (
-                  !(event.relatedTarget instanceof Node) ||
-                  !ref.current?.contains(event.relatedTarget)
-                )
-                  onRevealChange?.(false);
-              }}
-              onDragEnter={() => onRevealChange?.(true)}
-            />
-            <IconButton
-              ref={edgeRef}
-              tooltip="Show left toolbar"
-              aria-controls={id}
-              aria-expanded={visible}
-              className="absolute left-0 top-title-bar z-40 bg-sidebar"
-              onClick={() => {
-                onRevealChange?.(true);
-                ref.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
-              }}
-            >
-              <SidebarIcon size={18} />
-            </IconButton>
-          </>
+          <div
+            aria-hidden="true"
+            data-slot="project-rail-edge"
+            className="absolute bottom-0 left-0 top-title-bar z-40 w-2 [app-region:no-drag]"
+            onPointerEnter={(event) => {
+              if (event.pointerType !== "touch") onRevealChange?.(true);
+            }}
+            onPointerLeave={(event) => {
+              if (
+                !(event.relatedTarget instanceof Node) ||
+                !ref.current?.contains(event.relatedTarget)
+              )
+                onRevealChange?.(false);
+            }}
+            onDragEnter={() => onRevealChange?.(true)}
+          />
         )}
         <nav
-          id={id}
           ref={ref}
           aria-label={label}
           data-slot="project-rail"
@@ -215,11 +198,18 @@ export function NavigationRail({
             )
               setDragging(false);
           }}
-          // Only keyboard focus holds the rail open: a clicked rail action keeps focus, and the
-          // expanded rail would otherwise stay over the destination after the pointer leaves.
-          onFocusCapture={(event) =>
-            setFocused(!pointerFocus.current && event.currentTarget.contains(event.target))
-          }
+          // Tabbing into the rail reveals it. Pointer focus must not hold it over the destination.
+          onFocusCapture={(event) => {
+            const { currentTarget, relatedTarget, target } = event;
+            if (!currentTarget.contains(target)) return;
+            if (autoHide && !currentTarget.contains(relatedTarget)) {
+              focusBeforeRail.current =
+                !pointerFocus.current && relatedTarget instanceof HTMLElement
+                  ? relatedTarget
+                  : null;
+            }
+            setFocused(!pointerFocus.current);
+          }}
           onBlurCapture={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
           }}

@@ -66,7 +66,9 @@ test("VS Code navigation has no rail gap and reveals from both DOM and native ed
     await expect(
       page.getByRole("combobox", { name: "Message Cake Chat", exact: true }),
     ).toBeVisible({ timeout: 20_000 });
-    await page.getByRole("button", { name: "Show left toolbar", exact: true }).click();
+    const edge = page.locator('[data-slot="project-rail-edge"]');
+    const edgeAtLaunch = (await edge.boundingBox())!;
+    await page.mouse.move(1, edgeAtLaunch.y + 100);
     await page
       .getByRole("button", { name: "Open Project Chat for Rail fixture", exact: true })
       .click();
@@ -76,7 +78,6 @@ test("VS Code navigation has no rail gap and reveals from both DOM and native ed
     const rail = page.getByRole("navigation", { name: "Projects and global utilities" });
     const workspace = page.locator('[data-slot="workspace"]');
     const input = page.getByRole("combobox", { name: /^Message/ }).first();
-    const edge = page.locator('[data-slot="project-rail-edge"]');
     const width = async () => (await rail.boundingBox())!.width;
     await input.focus();
     await page.mouse.move(600, 220);

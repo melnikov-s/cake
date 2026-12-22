@@ -136,8 +136,10 @@ test("all left toolbar disclosures preserve a populated transcript's scroll and 
       { autoHide: true, layout: "full" },
       { autoHide: true, layout: "slim" },
     ]) {
-      if (!(await rail.isVisible()))
-        await page.getByRole("button", { name: "Show left toolbar", exact: true }).click();
+      if (!(await rail.isVisible())) {
+        const edge = (await page.locator('[data-slot="project-rail-edge"]').boundingBox())!;
+        await page.mouse.move(1, edge.y + 100);
+      }
       await rail.getByRole("button", { name: "Settings", exact: true }).click();
       await page.getByRole("button", { name: /^Appearance/ }).click();
       if (autoHide !== mode.autoHide) {
