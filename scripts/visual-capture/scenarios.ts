@@ -22,6 +22,7 @@ import { attachSessionScenario } from "./attach-session.ts";
 import { serializeModelReference } from "../../src/contracts/model-presets/model-reference.ts";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos.ts";
 import { toolCallRowsScenario } from "./tool-call-rows";
+import { workLogTimelineScenario } from "./work-log-timeline";
 import {
   createDeltaPrsGroupsScenario,
   createWidgetComposerAttachScenario,
@@ -10939,6 +10940,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   emptyAssistantScenario,
   nestedToolActivityScenario,
   toolCallRowsScenario,
+  workLogTimelineScenario,
   readImageToolScenario,
   vscodeTerminalScenario,
   sourceSelectionScenario,

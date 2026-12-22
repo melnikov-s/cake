@@ -174,8 +174,14 @@ for (const { theme, width } of [
 
       // Dragging across the next row's text replaces this selection, as it does for a reader.
       const command = row("bash").locator("[aria-expanded]");
+      const preview = command.locator('[data-slot="tool-command-preview"]');
       await wheelIntoView(page, transcript, command);
-      await dragText(page, command.locator("span.truncate"));
+      const labelBounds = (await command.getByText("bash", { exact: true }).boundingBox())!;
+      const previewBounds = (await preview.boundingBox())!;
+      expect(previewBounds.x).toBeCloseTo(labelBounds.x, 0);
+      expect(previewBounds.y).toBeGreaterThanOrEqual(labelBounds.y + labelBounds.height);
+      await expect(command.locator("svg")).toBeVisible();
+      await dragText(page, preview);
       await expect
         .poll(() => page.evaluate(() => window.getSelection()?.toString()))
         .toContain("tool calls are selectable");

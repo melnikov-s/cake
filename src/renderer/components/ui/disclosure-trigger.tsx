@@ -12,7 +12,7 @@ export interface DisclosureTriggerProps extends ButtonHTMLAttributes<HTMLButtonE
   badge?: ReactNode;
   trailing?: ReactNode;
   showChevron?: boolean;
-  chevronPosition?: "start" | "end";
+  chevronPosition?: "start" | "inline" | "end";
   wrapTitle?: boolean;
 }
 
@@ -76,6 +76,16 @@ export const DisclosureTrigger = forwardRef<HTMLButtonElement, DisclosureTrigger
             <span className="font-normal text-muted-foreground truncate">{subtitle}</span>
           )}
           {badge}
+          {showChevron && chevronPosition === "inline" && (
+            <IconSizeProvider size="navigation">
+              <ChevronIcon
+                className={cn(
+                  "shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
+                  !open && "-rotate-90",
+                )}
+              />
+            </IconSizeProvider>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
           {trailing}

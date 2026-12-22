@@ -57,9 +57,17 @@ function WorkLogList<Item extends { id: string }>({
       data={items}
       extraData={renderItem}
       keyExtractor={(item) => item.id}
-      renderItem={({ item }) => <div className="pb-2">{renderItem(item)}</div>}
+      renderItem={({ item, index }) => (
+        <div
+          className="work-log-step relative min-w-0 pb-1"
+          data-first={index === 0 || undefined}
+          data-last={index === items.length - 1 || undefined}
+        >
+          {renderItem(item)}
+        </div>
+      )}
       recycleItems={false}
-      estimatedItemSize={40}
+      estimatedItemSize={36}
       maintainVisibleContentPosition={false}
     />
   );
@@ -277,7 +285,7 @@ export const ActivityGroup = observer(function ActivityGroup({
               <div
                 ref={attachLog}
                 data-slot="work-log-scroll"
-                className="max-h-64 min-h-0 shrink-0 overflow-y-auto border-b border-border bg-muted/20 p-2.5"
+                className="max-h-64 min-h-0 shrink-0 overflow-y-auto border-b border-border bg-muted/20 px-2.5 py-1.5"
               >
                 <div ref={logContentRef} className="min-w-0">
                   {logElement && (
@@ -311,7 +319,7 @@ export const ActivityGroup = observer(function ActivityGroup({
           <div
             ref={attachLog}
             data-slot="work-log-content"
-            className="mt-1.5 ml-1 max-h-[32rem] overflow-y-auto border-l border-hairline pl-3.5 py-0.5"
+            className="mt-1.5 ml-3.5 max-h-[32rem] overflow-y-auto py-0.5"
           >
             <div ref={logContentRef} className="min-w-0">
               {logElement && (

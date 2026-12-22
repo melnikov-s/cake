@@ -48,6 +48,7 @@ export const SubagentTool = observer(function SubagentTool({
   protocolParts,
   subagents,
   timer,
+  timeline = false,
 }: {
   part: ToolPart;
   startPart?: ToolPart;
@@ -57,6 +58,7 @@ export const SubagentTool = observer(function SubagentTool({
   live?: boolean;
   timer?: ReactNode;
   expansion?: { open: boolean; toggle(): void };
+  timeline?: boolean;
 }) {
   const sideChat = useContext(SideChatContext);
   const persistedParts = protocolParts ?? (startPart ? [startPart, part] : [part]);
@@ -91,8 +93,14 @@ export const SubagentTool = observer(function SubagentTool({
   const parallel = toolOperationName(part) === "subagents.parallel";
 
   return (
-    <div className="rounded-xl border border-border bg-muted/35 px-3 py-2">
-      <div className={cn("flex min-w-0 items-center text-xs", statusDotGapClassName)}>
+    <div className={timeline ? "min-w-0" : "rounded-xl border border-border bg-muted/35 px-3 py-2"}>
+      <div
+        className={cn(
+          "flex min-w-0 items-center text-xs",
+          statusDotGapClassName,
+          timeline && "work-log-step-trigger relative",
+        )}
+      >
         <StatusDot
           status={
             activeCount > 0
@@ -123,7 +131,10 @@ export const SubagentTool = observer(function SubagentTool({
         </span>
       </div>
 
-      <div className="mt-2 grid gap-1.5" aria-label={parallel ? "Delegated agents" : undefined}>
+      <div
+        className={cn("grid gap-1.5", timeline ? "ms-[23px] me-2 mb-1" : "mt-2")}
+        aria-label={parallel ? "Delegated agents" : undefined}
+      >
         {runs.map((run) => {
           const activity = currentActivity(run);
           const released = run.released;

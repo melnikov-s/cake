@@ -162,6 +162,7 @@ export const Tool = observer(function Tool({
   homeDirectory,
   activity,
   nestedExpansion,
+  timeline = false,
 }: {
   part: Extract<UiPart, { kind: "tool" }>;
   onOpenSourceLocation?: (location: SourceLocation) => void | Promise<void>;
@@ -184,6 +185,7 @@ export const Tool = observer(function Tool({
   /** Child metadata is separate from an ordinary transcript tool result. */
   activity?: NestedToolCall;
   nestedExpansion?: (partId: string) => { open: boolean; toggle(): void };
+  timeline?: boolean;
 }) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = expansion ? expansion.open : uncontrolledOpen;
@@ -206,6 +208,7 @@ export const Tool = observer(function Tool({
         live={live}
         timer={timer}
         expansion={expansion}
+        timeline={timeline}
       />
     );
   const diff = omitDiff ? undefined : toolDiff(part);
@@ -216,10 +219,13 @@ export const Tool = observer(function Tool({
     onOpenSourceLocation && displayPath
       ? toHomeRelativePath(displayPath, homeDirectory)
       : undefined;
-  const title = toolDisplayTitle(part, Boolean(path), workspacePath, homeDirectory);
   const elapsed = formatVisibleElapsed(activity?.durationMs);
   const read = part.name === "read";
   const bash = part.name === "bash" && part.input ? part.input : undefined;
+  const bashPreview = timeline ? bash?.replace(/\s+/g, " ").trim() : undefined;
+  const title = bashPreview
+    ? "bash"
+    : toolDisplayTitle(part, Boolean(path), workspacePath, homeDirectory);
   const script = part.name === "codemode" && part.input ? part.input : undefined;
   const hasDetails = Boolean(
     diff ||
@@ -230,36 +236,55 @@ export const Tool = observer(function Tool({
     part.nestedCalls ||
     activity?.outputAvailability === "unavailable",
   );
+  const status =
+    part.state === "running"
+      ? "running"
+      : part.state === "success"
+        ? "complete"
+        : part.state === "error" || part.state === "denied"
+          ? "failed"
+          : part.state === "interrupted"
+            ? "interrupted"
+            : "ready";
   return (
-    <div data-slot="tool" className="rounded-xl border border-border bg-muted/35 px-4 py-3">
+    <div
+      data-slot="tool"
+      className={timeline ? "min-w-0" : "rounded-xl border border-border bg-muted/35 px-4 py-3"}
+    >
       <div className="flex items-center justify-between gap-3 min-w-0">
         <div className="group/path flex min-w-0 flex-1 items-center gap-2">
           <DisclosureTrigger
-            className={cn("flex-1 select-text", path && "min-w-max")}
+            className={cn(
+              "flex-1 select-text",
+              path && "min-w-max",
+              timeline && "work-log-step-trigger relative disabled:opacity-100",
+              bashPreview && "flex-col items-stretch gap-0",
+            )}
             title={title}
             subtitle={
               part.nestedCalls
                 ? `${part.nestedCalls.calls.length} tool call${part.nestedCalls.calls.length === 1 ? "" : "s"}`
                 : undefined
             }
-            showChevron={false}
-            status={
-              part.state === "running"
-                ? "running"
-                : part.state === "success"
-                  ? "complete"
-                  : part.state === "error" || part.state === "denied"
-                    ? "failed"
-                    : part.state === "interrupted"
-                      ? "interrupted"
-                      : "ready"
-            }
+            showChevron={timeline && hasDetails}
+            chevronPosition="inline"
+            status={status}
+            aria-description={timeline ? (part.state === "denied" ? "denied" : status) : undefined}
             onClick={(event) => {
               if (!selectingText(event)) toggleOpen();
             }}
             open={open}
             disabled={!hasDetails}
-          />
+          >
+            {bashPreview && (
+              <code
+                data-slot="tool-command-preview"
+                className="ms-[15px] block min-w-0 truncate font-mono font-normal text-muted-foreground"
+              >
+                {bashPreview}
+              </code>
+            )}
+          </DisclosureTrigger>
           {path && onOpenSourceLocation ? (
             <Button
               variant="ghost"
@@ -287,7 +312,11 @@ export const Tool = observer(function Tool({
       </div>
       {/* Once opened, keep details mounted so later toggles do not feed Streamdown's passive update back into transcript measurement. */}
       {hasDetails && detailsMounted && (
-        <div data-slot="tool-details" className="mt-1" hidden={!open}>
+        <div
+          data-slot="tool-details"
+          className={cn("mt-1", timeline && "ps-[23px] pe-2")}
+          hidden={!open}
+        >
           {activity?.inputUnavailable && (
             <p className="mt-3 text-xs text-muted-foreground">
               Arguments not recorded

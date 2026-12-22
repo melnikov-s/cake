@@ -399,6 +399,37 @@
   }
 }
 
+/* One segment per measured item keeps the spine continuous in the virtual list,
+   including through expanded results. The endpoints sit at the header dots. */
+.work-log-step::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 11px;
+  width: 1px;
+  background: var(--hairline);
+  pointer-events: none;
+}
+.work-log-step[data-first]::before {
+  inset-block-start: 16px;
+}
+.work-log-step[data-last]::before {
+  inset-block-end: auto;
+  height: 16px;
+}
+.work-log-step[data-first][data-last]::before {
+  content: none;
+}
+.work-log-step-trigger {
+  min-height: 2rem;
+  padding: 6px 8px;
+  line-height: 20px;
+  border-radius: var(--radius-sm);
+}
+button.work-log-step-trigger:enabled:hover {
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+
 .syntax-token {
   font-style: normal;
 }

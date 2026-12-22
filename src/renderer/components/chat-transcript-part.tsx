@@ -271,6 +271,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
         }
         streaming={part.status === "streaming"}
         hasContent={Boolean(part.text.trim())}
+        timeline={workLogItem}
         timer={<WorkLogRunTimer store={behavior.store} partId={part.id} />}
       >
         {behavior.plainText ? (
@@ -286,7 +287,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
         )}
       </Reasoning>
     );
-  if (part.kind === "command") return <ShellCommand part={part} />;
+  if (part.kind === "command") return <ShellCommand part={part} timeline={workLogItem} />;
   if (part.kind === "tool") {
     if (part.messageReference) {
       const source = behavior.store.messageSources.find((store) => store.props.partId === part.id);
@@ -355,6 +356,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
         subagentParts={subagentParts}
         subagents={behavior.subagents}
         live={live}
+        timeline={workLogItem}
         omitDiff={omitToolDiff}
         omitOutputImages={workLogItem && toolImagesAreConversationResults(part)}
         workspacePath={behavior.workspacePath}
