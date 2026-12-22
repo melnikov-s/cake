@@ -54,6 +54,22 @@ if (state.broken) {
   console.error(state.broken);
   process.exit(1);
 }
+/** The settings on the command line: a file's path or the settings themselves. */
+const settingsArgument = () => {
+  const inline = args.find((arg) => arg.startsWith("--settings="))?.slice("--settings=".length);
+  const value = inline ?? (args.includes("--settings") ? args[args.indexOf("--settings") + 1] : "");
+  return value
+    ? (JSON.parse(existsSync(value) ? readFileSync(value, "utf8") : value) as Fields)
+    : {};
+};
+const given = settingsArgument();
+if (
+  Object.keys(given).length &&
+  args.some((arg) => arg.startsWith("--initialize-fields=") && arg.includes("settings"))
+) {
+  console.error("Error: --initialize-fields=settings cannot be used with --settings.");
+  process.exit(1);
+}
 
 const option = (name: string) => {
   const inline = args.find((arg) => arg.startsWith(`${name}=`));
@@ -180,6 +196,12 @@ const models = [
     supportedEffortLevels: ["low", "medium", "high"],
   },
   { value: "haiku", displayName: "Haiku 4.5", description: "Fast" },
+  // A company can offer its own models through the settings its launcher adds.
+  ...(given.modelPicker?.options ?? []).map((offered: Fields) => ({
+    value: offered.model,
+    displayName: offered.label,
+    description: "",
+  })),
 ];
 const home = process.env.HOME && existsSync(process.env.HOME) && realpathSync(process.env.HOME);
 const account =
@@ -609,8 +631,19 @@ const plain = (content: Json) =>
         .map((block) => block.text)
         .at(-1);
 
+/** Lines about the conversation that are not part of it. The real program writes many. */
+const record = (entry: Fields) => {
+  if (!saves) return;
+  mkdirSync(directory, { recursive: true });
+  appendFileSync(file, `${JSON.stringify({ sessionId, ...entry })}\n`);
+};
 function read_(message: Fields) {
+  record({ type: "queue-operation", operation: "enqueue", timestamp: new Date().toISOString() });
   save({ type: "user", uuid: message.uuid, message: message.message });
+  save({ type: "attachment", attachment: { type: "environment" } });
+  // A copy of what was sent to the model. It looks like a message, but has no place of its own.
+  record({ type: "api-request-blob", hash: "0", message: message.message });
+  record({ type: "last-prompt", lastPrompt: plain(message.message.content), leafUuid: parent });
 }
 async function run(message: Fields) {
   const current: Turn = {

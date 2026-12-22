@@ -316,9 +316,13 @@ it.live("runs with full access and the user's settings, never their API key", ()
     expect(JSON.stringify(fake.log())).not.toContain("sk-secret");
 
     const initialize = controls(fake, "initialize").find((request) => request.sdkMcpServers);
-    expect(initialize.settings.pluginConfigs).toEqual({
+    // On top of whatever settings Claude Code was started with, and before the first message.
+    const events = fake.log().filter(({ event }) => event === "control" || event === "user");
+    const applied = events.findIndex(({ request }) => request?.subtype === "apply_flag_settings");
+    expect(events[applied]?.request.settings.pluginConfigs).toEqual({
       "cc-plugin-agents-md@builtin": { options: { instructionFiles: "claude-md-and-agents-md" } },
     });
+    expect(applied).toBeLessThan(events.findIndex(({ event }) => event === "user"));
     // Claude Code reads AGENTS.md by itself, so Cake's copy would be a second one.
     expect(initialize.appendSystemPrompt).toContain("mcp__cake__cake");
     expect(initialize.appendSystemPrompt).toContain("cake:create-integration");
@@ -330,6 +334,21 @@ it.live("runs with full access and the user's settings, never their API key", ()
       true,
       false,
     ]);
+  }),
+);
+
+it.live("runs a session through a company's launcher that adds its own settings", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    fake.wrap({ modelPicker: { options: [{ model: "company/fast", label: "Company Fast" }] } });
+    yield* cake(
+      Effect.gen(function* () {
+        const { handle, ask } = yield* openSession;
+        yield* handle.applyConfiguration({ ...configuration, modelId: "company/fast" });
+        expect(yield* ask("Hello")).toMatchObject({ outcome: "complete", answer: "Echo: Hello" });
+        expect((yield* handle.snapshot()).model).toMatchObject({ name: "Company Fast" });
+      }),
+    );
   }),
 );
 
@@ -1540,6 +1559,8 @@ it.live.each([{ source: "open" }, { source: "closed" }])(
       yield* cake(
         Effect.gen(function* () {
           const session = yield* openSession;
+          const chosen = { ...configuration, options: { effort: "high" } };
+          yield* session.handle.applyConfiguration(chosen);
           const { rows } = yield* session.ask("Show the test results");
           const answer = (yield* session.handle.snapshot()).parts.at(-1);
           yield* session.ask("Something later");
@@ -1552,6 +1573,9 @@ it.live.each([{ source: "open" }, { source: "closed" }])(
                   { messageId: entryId, title: "Branch", destinationWorkingDirectory: worktree },
                 );
           expect(fork.artifactPointers.map(({ lineageId }) => lineageId)).toEqual(["test-results"]);
+          // The copy goes on with the same model and effort.
+          const binding = yield* (yield* SessionBindingStorage).get(fork.sessionId);
+          expect(binding?.configuration).toEqual(chosen);
           const saved = yield* (yield* SessionCardStorage).get(fork.sessionId);
           expect(saved.map(({ callId }) => callId)).toEqual(rows.map(({ id }) => id));
           const cold = yield* (yield* CakeSessionRuntimes).inspect({

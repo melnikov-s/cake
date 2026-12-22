@@ -193,9 +193,12 @@ function conversationLines(lines: readonly Line[]): readonly Line[] | undefined 
 const linkTypes = ["attachment", "progress", "system"];
 
 /** Whether a line holds part of the conversation, judged before its exact format is known. */
-function isConversation({ type, subtype, message, attachment }: typeof Fields.Type) {
+function isConversation(fields: typeof Fields.Type) {
+  const { type, subtype, message, attachment } = fields;
   if (type === "user" || type === "assistant" || subtype === "compact_boundary") return true;
   if (Schema.is(Schema.Struct({ type: Schema.Literal("queued_command") }))(attachment)) return true;
+  // Claude Code also keeps copies of what it sent to the model. Those have no place in the chain.
+  if (!("uuid" in fields) && !("parentUuid" in fields)) return false;
   return Schema.is(
     Schema.Union([
       Schema.Struct({ role: Schema.Unknown }),

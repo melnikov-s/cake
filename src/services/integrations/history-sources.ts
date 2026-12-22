@@ -190,16 +190,23 @@ export const forkOriginal = Effect.fn("IntegrationHistory.forkOriginal")(functio
   );
   const sessionId = integration === "pi" ? nativeRef : crypto.randomUUID();
   const storage = yield* Effect.serviceOption(SessionBindingStorage);
-  if (Option.isSome(storage))
+  if (Option.isSome(storage)) {
+    // Pi keeps the model in its own transcript.
+    const configuration =
+      integration === "pi"
+        ? undefined
+        : (yield* storage.value.get(target.sessionId))?.configuration;
     yield* storage.value.bind({
       sessionId,
       integration,
+      ...(configuration ? { configuration } : null),
       nativeRef,
       workingDirectory: request.destinationWorkingDirectory,
       sessionDirectory: target.sessionDirectory,
       createdAt: yield* Clock.currentTimeMillis,
       name: request.title,
     });
+  }
   if (inherited.length && Option.isSome(cardStorage))
     yield* cardStorage.value.put(sessionId, inherited);
   return { sessionId, artifactPointers: [...artifactPointers, ...cardPointers(inherited)] };

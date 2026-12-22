@@ -38,6 +38,22 @@ export function installFakeClaude(
   };
   return {
     executable,
+    /**
+     * Puts a company's launcher in front, which adds settings of its own to every start, unless
+     * the caller passes some. Modeled on a real one.
+     */
+    wrap(settings: Record<string, unknown>) {
+      const added = join(directory, "company-settings.json");
+      writeFileSync(added, JSON.stringify(settings));
+      writeFileSync(
+        executable,
+        `#!/bin/sh
+for arg in "$@"; do case "$arg" in --settings|--settings=*|--version) own=1;; esac; done
+[ -n "$own" ] || set -- --settings "${added}" "$@"
+exec "${process.execPath}" "${program}" "$@"
+`,
+      );
+    },
     config,
     env: {
       CAKE_CLAUDE_EXECUTABLE: executable,

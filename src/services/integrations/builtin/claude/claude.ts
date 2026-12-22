@@ -3,6 +3,7 @@ import type {
   Options as ClaudeOptions,
   SDKControlInitializeResponse,
   SDKUserMessage,
+  Settings,
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
   IntegrationCatalog,
@@ -91,8 +92,17 @@ export class ClaudeCode {
     return import("@anthropic-ai/claude-agent-sdk");
   }
 
-  /** Every start of Claude Code goes through here, so none can use another program or an API key. */
-  async start(prompt: AsyncIterable<SDKUserMessage>, options: ClaudeOptions) {
+  /**
+   * Every start of Claude Code goes through here, so none can use another program or an API key.
+   * `settings` apply once it runs, on top of all others. They must not be start options: a
+   * company's launcher can pass its own then, such as a proxy and models, and Claude Code either
+   * refuses both or the launcher drops its own.
+   */
+  async start(
+    prompt: AsyncIterable<SDKUserMessage>,
+    options: Omit<ClaudeOptions, "settings" | "settingsDelivery">,
+    settings?: Settings,
+  ) {
     const path = await findClaude(this.env);
     const { query } = await this.sdk();
     let errors = "";
@@ -102,8 +112,6 @@ export class ClaudeCode {
         ...options,
         pathToClaudeCodeExecutable: path,
         env: claudeEnvironment(this.env),
-        // Settings can hold credentials, and other users can read a command line.
-        settingsDelivery: "initialize",
         stderr: (text) => {
           errors = `${errors}${text}`.slice(-2_000);
         },
@@ -113,6 +121,7 @@ export class ClaudeCode {
       const report = await within(startupTimeout, running.initializationResult());
       if (!report) throw new ClaudeUnavailable("Claude Code took too long to start. Try again.");
       if (isSignedOut(report.account)) throw signedOut(this.env);
+      if (settings) await running.applyFlagSettings(settings);
       this.#latest = report;
       return { query: running, report };
     } catch (error) {
@@ -125,7 +134,7 @@ export class ClaudeCode {
     }
   }
 
-  /** Starts Claude Code just long enough to read its report. Sends no message and runs no hooks. */
+  /** Starts Claude Code just long enough to read its report. Sends no message. */
   async #ask(workingDirectory: string | undefined): Promise<Report> {
     const done = new AbortController();
     const managed = await access(managedServers).then(
@@ -135,7 +144,8 @@ export class ClaudeCode {
     const { query, report } = await this.start(silence(done.signal), {
       cwd: workingDirectory ?? homeDirectory(this.env),
       persistSession: false,
-      settings: { disableAllHooks: true },
+      // The user's hooks are for real sessions. A company's own policy can overrule this.
+      managedSettings: { disableAllHooks: true },
       ...(managed ? null : { strictMcpConfig: true }),
     });
     done.abort();

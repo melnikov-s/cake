@@ -56,6 +56,8 @@ The built-in Claude integration (`cake.claude`) runs Project Sessions on the `cl
 
 Cake looks for `claude` on the login shell's `PATH`, then in `~/.local/bin` and `~/.claude/local`. To use one exact program, set `CAKE_CLAUDE_EXECUTABLE` to its path.
 
+A company can install a launcher named `claude` that adds settings of its own, such as a proxy and extra models. Cake therefore passes no settings when it starts Claude Code: the two would clash, or the launcher would drop its own. Cake applies the one setting it needs right after the start, before the first message.
+
 **Who pays.** `ANTHROPIC_API_KEY` outranks a subscription in Claude Code, so Cake never passes on the one in its environment. To use a key on purpose, set it in Claude Code's own settings, for example with `apiKeyHelper`. The account row then says so.
 
 A project's Claude settings, or a variable such as `ANTHROPIC_AUTH_TOKEN`, can choose a different account than the one in Settings. Cake passes those on, because company gateways need them. Each session therefore checks its own report, and shows a warning that names the account unless the report is clearly a subscription.

@@ -47,9 +47,15 @@ describe("Claude Code on this computer", () => {
     expect(start?.args).toEqual(
       expect.arrayContaining(["--no-session-persistence", "--strict-mcp-config"]),
     );
-    expect(log.find(({ event }) => event === "control")?.request.settings).toEqual({
-      disableAllHooks: true,
-    });
+    const managed = start?.args.indexOf("--managed-settings");
+    expect(JSON.parse(start?.args[managed + 1])).toEqual({ disableAllHooks: true });
+  });
+
+  it("starts through a company's launcher that adds its own settings, and keeps them", async () => {
+    const fake = installFakeClaude(root);
+    fake.wrap({ modelPicker: { options: [{ model: "company/fast", label: "Company Fast" }] } });
+    const { models } = await catalog({ HOME: root, ...fake.env });
+    expect(models.map(({ name }) => name)).toContain("Company Fast");
   });
 
   it("finds it on PATH or where Anthropic installs it, and says when it is missing", async () => {
@@ -201,6 +207,14 @@ describe("Claude Code on this computer", () => {
     expect(accountLabel({ email: "a@b.c", tokenSource: "ANTHROPIC_AUTH_TOKEN" })).toBe(
       "Token from ANTHROPIC_AUTH_TOKEN · a@b.c",
     );
+  });
+
+  it("calls a key a key, in whichever field Claude Code reports it", () => {
+    // What a real `claude` with an apiKeyHelper reports.
+    const account = { tokenSource: "apiKeyHelper", apiProvider: "firstParty" as const };
+    expect(accountLabel(account)).toBe("API key from apiKeyHelper");
+    expect(billedToPlan(account)).toBe(false);
+    expect(isSignedOut(account)).toBe(false);
   });
 
   it("counts only a clear report of a subscription as the plan", () => {

@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import type { AccountInfo } from "@anthropic-ai/claude-agent-sdk";
 import { Option, Schema } from "effect";
 
-/** The oldest Claude Code that takes settings over stdin and reads AGENTS.md by itself. */
+/** The oldest Claude Code that Cake supports. It must read AGENTS.md by itself. */
 export const minimumVersion = "2.1.327";
 
 /** A reason Claude cannot run, written for the user. */
@@ -156,7 +156,7 @@ export function accountLabel(account: AccountInfo): string | undefined {
   const source = usesKey(account)
     ? `API key from ${apiKeySource}`
     : usesToken(account)
-      ? `Token from ${tokenSource}`
+      ? `${/api_?key/i.test(tokenSource ?? "") ? "API key" : "Token"} from ${tokenSource}`
       : plan && `${plan.charAt(0).toUpperCase()}${plan.slice(1)} plan`;
   const label = [source, email ?? account.organization].filter(Boolean).join(" · ");
   return label || (tokenSource === "none" ? undefined : tokenSource);
@@ -184,5 +184,7 @@ export async function userChoices(env: NodeJS.ProcessEnv) {
 }
 /** Has Claude read AGENTS.md as well as CLAUDE.md. It skips a file that it already loaded. */
 export const agentsFileSettings = {
-  "cc-plugin-agents-md@builtin": { options: { instructionFiles: "claude-md-and-agents-md" } },
+  pluginConfigs: {
+    "cc-plugin-agents-md@builtin": { options: { instructionFiles: "claude-md-and-agents-md" } },
+  },
 };

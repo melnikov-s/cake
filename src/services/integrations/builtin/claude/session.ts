@@ -414,7 +414,7 @@ export class ClaudeSession implements IntegrationSession {
       },
     };
     const inbox = new Inbox();
-    const { query, report } = await this.#claude.start(inbox, {
+    const options: Parameters<ClaudeCode["start"]>[1] = {
       cwd: workingDirectory,
       ...(transcript ? { resume: nativeRef } : { sessionId: nativeRef }),
       ...claudeSelection(this.#selection),
@@ -424,10 +424,6 @@ export class ClaudeSession implements IntegrationSession {
       disallowedTools: unavailableTools,
       includePartialMessages: true,
       ...(thinking ? { thinking: { type: "adaptive", display: "summarized" } } : null),
-      settings: {
-        pluginConfigs: agentsFileSettings,
-        ...(thinking ? { showThinkingSummaries: true } : null),
-      },
       systemPrompt: {
         type: "preset",
         preset: "claude_code",
@@ -435,7 +431,8 @@ export class ClaudeSession implements IntegrationSession {
         snapshot: true,
       },
       ...(tools.tools().length ? { mcpServers: { cake: cakeServer(tools) } } : null),
-    });
+    };
+    const { query, report } = await this.#claude.start(inbox, options, agentsFileSettings);
     if (!transcript) {
       const lost = this.#notes.turn !== undefined && !this.#notes.lost;
       if (lost) this.#conversation.notice(deleted);
